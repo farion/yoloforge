@@ -332,7 +332,9 @@ pub fn router_with_shutdown(
         )
         .route("/v1/inbox", get(desktop::inbox))
         .route("/v1/inbox/badge", get(desktop::inbox_badge))
+        .route("/v1/inbox/offline-runners", get(desktop::offline_runner_inbox))
         .route("/v1/inbox/{id}/open", post(desktop::open_inbox_entry))
+        .route("/v1/inbox/{id}/restart", post(desktop::restart_offline_intent))
         .route("/v1/projects/{id}/directs", get(direct_routes::list))
         .route("/v1/projects/{id}/releases", get(releases::overview).post(releases::start))
         .route("/v1/projects/{id}/release-agent", post(releases::agent))
@@ -354,6 +356,9 @@ pub fn router_with_shutdown(
         .route("/v1/commands/{id}/manual-prompt", post(review_routes::manual_prompt)
             .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/directs/{id}/archive", post(direct_routes::archive))
+        .route("/v1/directs/{id}/finish", get(direct_routes::preview).post(direct_routes::finish))
+        .route("/v1/directs/{id}/finish/intent/{source}/{mode}", post(direct_routes::convert).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)))
+        .route("/v1/directs/{id}/result-intent", get(direct_routes::result_intent))
         .route(
             "/v1/projects/{id}/supervisor",
             get(supervisor_routes::read).put(supervisor_routes::configure),
@@ -379,6 +384,15 @@ pub fn router_with_shutdown(
             get(compaction_routes::runner_read).put(compaction_routes::report),
         )
         .route("/v1/commands/{id}/archive", get(archive_routes::read))
+        .route("/v1/commands/{id}/subagents", get(archive_routes::subagents))
+        .route("/v1/commands/{id}/subagents/{child}", get(archive_routes::subagent_window))
+        .route("/v1/commands/{id}/subagent-assets/{hash}/{offset}", get(archive_routes::subagent_asset_chunk))
+        .route("/v1/runners/{runner}/commands/{id}/subagent-scan", axum::routing::put(archive_routes::scan_subagent)
+            .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)))
+        .route("/v1/runners/{runner}/commands/{id}/subagent-assets", axum::routing::put(archive_routes::write_subagent_asset)
+            .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)))
+        .route("/v1/runners/{runner}/commands/{id}/subagents", axum::routing::put(archive_routes::write_subagent)
+            .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)))
         .route("/v1/commands/{id}/files", get(archive_routes::files))
         .route(
             "/v1/commands/{id}/files/{hash}/{offset}",
@@ -488,6 +502,8 @@ pub fn router_with_shutdown(
         .route("/v1/tasks/{id}/input-purge/scope", axum::routing::put(input_purge_routes::scope))
         .route("/v1/runners/{runner}/input-purges", get(input_purge_routes::pending))
         .route("/v1/runners/{runner}/input-purges/{request}", axum::routing::put(input_purge_routes::report))
+        .route("/v1/runners/{runner}/direct-discard", get(direct_routes::pending_discard))
+        .route("/v1/runners/{runner}/direct-discard/{request}", post(direct_routes::confirm_discard))
         .route("/v1/streams/{id}/handoff", post(checkpoint_routes::handoff))
         .route(
             "/v1/runners/{runner}/commands/{command}/checkpoint-bundle",
@@ -1210,6 +1226,9 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_core::INTENT_STATE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::inbox::CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::inbox::OFFLINE_RESTART_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::directs::COMPLETION_CAPABILITY.into());
     snapshot
 }
 

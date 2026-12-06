@@ -1,4 +1,4 @@
-use crate::{app::{App, AMBER, BLUE, GREEN, MUTED, RED}, design, dialogs::TaskDialog, model::*};
+use crate::{app::{App, AMBER, BLUE, GREEN, MUTED, RED}, design, dialogs::{Dialog,TaskDialog}, model::*};
 use factory_core::*;
 use factory_protocol::{directs::*, models::ModelSelection, AnswerQuestion, Snapshot};
 use serde_json::json;
@@ -27,17 +27,18 @@ pub(crate) fn create(app: &mut App, project: ProjectId) {
 
 pub(crate) fn title(s: &Snapshot, direct: &Direct) -> String {
     if direct.release_agent { return crate::tr!("Release-Agent").into(); }
-    direct.root_command_id.and_then(|root| {
+    let title = direct.root_command_id.and_then(|root| {
         s.session_titles.get(&agent_session_id(root))
             .map(|title| title.trim())
             .filter(|title| !title.is_empty() && *title != format!("Factory {root}"))
-    }).unwrap_or(crate::tr!("Manuelle Session")).into()
+    }).unwrap_or(crate::tr!("Manuelle Session"));
+    direct.reference.as_ref().map_or_else(|| title.to_owned(), |reference| format!("{reference} · {title}"))
 }
 
 pub(crate) fn status(s: &Snapshot, direct: &Direct) -> (&'static str, egui::Color32) {
     match direct.state {
         DirectState::Archived => (crate::tr!("Archiviert"), MUTED),
-        DirectState::Archiving => (crate::tr!("Archiviert nach der Antwort"), AMBER),
+        DirectState::Archiving => (crate::tr!("Abschluss offen"), AMBER),
         DirectState::Open if direct.preparation_failed => (crate::tr!("Fehlgeschlagen"), RED),
         DirectState::Open => {
             if let Some(c) = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id)) {
@@ -55,35 +56,36 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct) -> (&'static str, egui::Colo
     }
 }
 
+pub(crate) fn finish_menu(ui: &mut egui::Ui, app: &mut App, direct: &Direct) {
+    if direct.release_agent || direct.state == DirectState::Archived { return; }
+    let path = format!("/v1/directs/{}",direct.id);
+    let archive_path = format!("{path}/archive");
+    let blocked = design::offline(app.online)
+        .or(design::incompatible(!app.snapshot.as_ref().is_some_and(|s|server_supports(s,COMPLETION_CAPABILITY))))
+        .or(design::pending(pending(app,&archive_path) || pending(app,&format!("{path}/finish"))));
+    let label = crate::tr!("Direct abschließen …");
+    if design::button(ui,egui::Button::new(label),blocked).clicked() {
+        if direct.state == DirectState::Open {
+            app.dialog = Some(Dialog::form(label,
+                crate::tr!("Der laufende Turn endet regulär. Weitere Prompts sind bis zur Entscheidung gesperrt. Es wird noch nichts übernommen oder verworfen."),
+                "POST", archive_path, json!(SetDirectArchived {request_id:RequestId::new(),archived:true})));
+        } else { app.read(label,format!("{path}/finish")); }
+        ui.close();
+    }
+}
+
 pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct, prompt_blocked: bool,
     footer: &mut crate::dialogs::SessionPromptFooter) -> Option<u64> {
     let s = app.snapshot.clone()?;
-    let supported = server_supports(&s, CAPABILITY);
     let current = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id));
     let busy = direct.current_command_id.is_some()
         && current.is_none_or(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted));
-    let archive_path = format!("/v1/directs/{}/archive", direct.id);
-    let archive_pending = pending(app, &archive_path);
-    if !direct.release_agent { ui.horizontal(|ui| {
-        let label = match direct.state {
-            DirectState::Open => crate::tr!("Session archivieren"),
-            DirectState::Archiving => crate::tr!("Archiviert nach der Antwort"),
-            DirectState::Archived => crate::tr!("Session reaktivieren"),
-        };
-        if design::button(ui, egui::Button::new(label), design::offline(app.online)
-            .or(design::incompatible(!supported)).or(design::pending(archive_pending))
-            .or((direct.state == DirectState::Archiving).then_some(crate::tr!("Die Session wird nach der laufenden Antwort archiviert."))))
-            .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-        {
-            app.write(label, "POST", archive_path, json!(SetDirectArchived {
-                request_id: RequestId::new(), archived: direct.state == DirectState::Open,
-            }));
-        }
-    }); }
+    if direct.state == DirectState::Archiving { ui.colored_label(MUTED,crate::tr!("Abschluss offen")); }
     if prompt_blocked || direct.state != DirectState::Open {
         return None;
     }
     let prompt_pending = pending(app, &format!("/v1/directs/{}/prompt", direct.id));
+    let archive_pending = pending(app, &format!("/v1/directs/{}/archive", direct.id));
     let mut selection = None;
     if direct.selection.is_none() {
         let project = s.projects.iter().find(|p| p.id == direct.project_id)?;
@@ -170,6 +172,7 @@ mod tests {
         command.agent_spec.as_mut().unwrap().role = ROLE.into();
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         let manual = Direct {
+            reference: None,
             release_agent: false,
             id: CommandId::new(), project_id: project, state: DirectState::Open,
             created_unix_ms: 1, stream_id: Some(command.stream_id), selection: None,
@@ -187,14 +190,14 @@ mod tests {
     }
 
     #[test]
-    fn sessions_lists_manual_and_automatic_work_and_plus_opens_the_confirmed_session() {
+    fn directs_list_excludes_intent_work_and_plus_opens_the_confirmed_direct() {
         let mut app = crate::tests::fixture();
         let project = app.settings.project.unwrap();
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-        let worker = sessions_for_page(snapshot, project, Page::Sessions).into_iter()
-            .find(|c| !session_closed(snapshot, c)).unwrap();
+        let worker = snapshot.commands[0].session_root();
         snapshot.server_capabilities.push(CAPABILITY.into());
         let manual = Direct {
+            reference: None,
             release_agent: false,
             id: CommandId::new(), project_id: project, state: DirectState::Open,
             created_unix_ms: 1, stream_id: None, selection: None,
@@ -212,7 +215,7 @@ mod tests {
         }, |ctx| app.draw_shell(ctx));
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
         let rect = |name, id| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new((name, id))));
-        assert!(rect("test-session-row-open", worker.session_root()).is_some());
+        assert!(rect("test-session-row-open", worker).is_none());
         assert!(rect("test-manual-session-open", manual.id).is_some());
         assert!(rect("test-manual-session-open", archived.id).is_none());
         let add = || ctx.data_mut(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-session-add-manual"))).unwrap();
@@ -268,6 +271,7 @@ mod tests {
         command.agent_spec.as_mut().unwrap().role = ROLE.into();
         command.state = CommandState::Accepted;
         let direct = Direct {
+            reference: None,
             release_agent: false,
             id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,
             created_unix_ms: 1, stream_id: Some(command.stream_id),

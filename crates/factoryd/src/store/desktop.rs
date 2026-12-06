@@ -259,8 +259,18 @@ impl Store {
         after: Option<u64>,
         before: Option<u64>,
     ) -> Result<ArchiveWindow> {
+        Ok(self.scoped_conversation_window(id, after, before, None)?.history)
+    }
+
+    pub fn subagent_window(&self, id: CommandId, child: &str, before: Option<u64>) -> Result<factory_protocol::subagents::SubagentWindow> {
+        if !super::archive::valid_child_session_id(child) { return Err(StoreError::Invalid("Invalid subagent identity")); }
+        self.scoped_conversation_window(id, None, before, Some(child))
+    }
+
+    fn scoped_conversation_window(&self, id: CommandId, after: Option<u64>, before: Option<u64>, child: Option<&str>) -> Result<factory_protocol::subagents::SubagentWindow> {
+        use factory_protocol::subagents::SubagentWindow;
         if after.is_some() {
-            return self.archive_window(id, after, before);
+            return Ok(SubagentWindow { history:self.archive_window(id, after, before)?, files:vec![] });
         }
         if before.is_some_and(|v| v > i64::MAX as u64) {
             return Err(StoreError::Invalid("Invalid conversation cursor"));
@@ -275,15 +285,29 @@ impl Store {
         if !exists {
             return Err(StoreError::NotFound);
         }
-        let status = super::archive_state_storage::status(&tx, id)?;
+        if let Some(child) = child {
+            let complete: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_subagents WHERE command_id=$1 AND session_id=$2 AND complete)",
+                params![id.to_string(),child], |r|r.get(0))?;
+            if !complete { return Err(StoreError::NotFound); }
+        }
+        let status = if child.is_none() { super::archive_state_storage::status(&tx, id)? } else { None };
         let latest_sequence = tx.query_row(
-            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=$1",
-            [id.to_string()],
+            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=$1 AND
+                (($2::text IS NULL AND child_session_id IS NULL) OR child_session_id=$2)",
+            params![id.to_string(),child],
             |r| r.get(0),
         )?;
-        let mut stmt = tx.prepare("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,m.position FROM archive_messages a JOIN (SELECT message_id,MIN(sequence) position,MAX(sequence) latest FROM archive_messages WHERE command_id=$1 GROUP BY message_id) m ON a.sequence=m.latest WHERE m.position<$2 ORDER BY m.position DESC NULLS LAST LIMIT 33")?;
+        let mut stmt = if child.is_some() {
+            tx.prepare("SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes,sequence FROM archive_messages
+                WHERE command_id=$1 AND sequence<$2 AND child_session_id=$3 ORDER BY sequence DESC LIMIT 33")?
+        } else {
+            tx.prepare("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,m.position FROM archive_messages a
+                JOIN (SELECT message_id,MIN(sequence) position,MAX(sequence) latest FROM archive_messages WHERE command_id=$1
+                    AND child_session_id IS NULL AND $3::text IS NULL GROUP BY message_id) m ON a.sequence=m.latest
+                WHERE m.position<$2 ORDER BY m.position DESC NULLS LAST LIMIT 33")?
+        };
         let rows = stmt.query_map(
-            params![id.to_string(), before.unwrap_or(i64::MAX as u64)],
+            params![id.to_string(), before.unwrap_or(i64::MAX as u64),child],
             |r| {
                 Ok((
                     r.get::<_, u64>(0)?,
@@ -322,15 +346,21 @@ impl Store {
             });
         }
         entries.reverse();
-        Ok(ArchiveWindow {
+        let files=if child.is_some() {
+            let root:Option<String>=tx.query_row("SELECT continuation_root FROM command_agents WHERE command_id=$1",
+                [id.to_string()],|r|r.get(0)).optional()?.flatten();
+            let root=root.map(|s|s.parse::<CommandId>().map_err(|_|StoreError::Internal)).transpose()?.unwrap_or(id);
+            super::subagent_assets::page_files(&tx,root,&seqs)?
+        } else { vec![] };
+        Ok(SubagentWindow { files, history:ArchiveWindow {
             status,
             entries,
             positions,
             next_after: latest_sequence,
             next_before: if more { oldest } else { None },
             latest_sequence,
-            more_newer: false,
-        })
+            more_newer: child.is_some() && before.is_some_and(|cursor| cursor <= latest_sequence),
+        }})
     }
     pub fn event_payload(&self, id: u64) -> Result<FactoryEvent> {
         if id == 0 || id > i64::MAX as u64 {
@@ -589,14 +619,14 @@ impl Store {
         }
         let status = super::archive_state_storage::status(&tx, id)?;
         let latest_sequence = tx.query_row(
-            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=$1",
+            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=$1 AND child_session_id IS NULL",
             [id.to_string()],
             |r| r.get(0),
         )?;
         let (sql, cursor) = if let Some(after) = after {
-            ("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,(SELECT MIN(m.sequence) FROM archive_messages m WHERE m.command_id=a.command_id AND m.message_id=a.message_id) FROM archive_messages a WHERE a.command_id=$1 AND a.sequence>$2 ORDER BY a.sequence ASC NULLS FIRST LIMIT 33", after)
+            ("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,(SELECT MIN(m.sequence) FROM archive_messages m WHERE m.command_id=a.command_id AND m.message_id=a.message_id AND m.child_session_id IS NULL) FROM archive_messages a WHERE a.command_id=$1 AND a.child_session_id IS NULL AND a.sequence>$2 ORDER BY a.sequence ASC NULLS FIRST LIMIT 33", after)
         } else {
-            ("SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes,NULL::bigint FROM archive_messages WHERE command_id=$1 AND sequence<$2 ORDER BY sequence DESC NULLS LAST LIMIT 33", before.unwrap_or(i64::MAX as u64))
+            ("SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes,NULL::bigint FROM archive_messages WHERE command_id=$1 AND child_session_id IS NULL AND sequence<$2 ORDER BY sequence DESC NULLS LAST LIMIT 33", before.unwrap_or(i64::MAX as u64))
         };
         let mut stmt = tx.prepare(sql)?;
         let rows = stmt.query_map(params![id.to_string(), cursor], |r| {

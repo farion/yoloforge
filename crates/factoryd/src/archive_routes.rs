@@ -41,6 +41,45 @@ pub(super) async fn write(
     response
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct SubagentsQuery { after: Option<String>, before: Option<u64> }
+
+pub(super) async fn subagents(State(app): State<App>, Path(id): Path<CommandId>, Query(query): Query<SubagentsQuery>) -> Response {
+    db_call(RequestId::new(), move || app.store.subagents(id, query.after)).await
+}
+
+pub(super) async fn subagent_window(State(app): State<App>, Path((id, child)): Path<(CommandId,String)>,
+    Query(query): Query<SubagentsQuery>) -> Response {
+    db_call(RequestId::new(), move || app.store.subagent_window(id,&child,query.before)).await
+}
+
+pub(super) async fn write_subagent(State(app): State<App>, Path((runner,id)): Path<(RunnerId,CommandId)>, headers: HeaderMap,
+    Json(body): Json<factory_protocol::subagents::ReportSubagent>) -> Response {
+    let guard = match work_routes::runner_access(&app, runner, &headers).await { Ok(g) => g, Err(e) => return *e };
+    let store = app.store.clone();
+    let response = db_call(RequestId::new(), move || store.report_subagent(runner,id,body)).await;
+    drop(guard);
+    response
+}
+
+pub(super) async fn scan_subagent(State(app): State<App>, Path((runner,id)): Path<(RunnerId,CommandId)>, headers: HeaderMap,
+    Json(body): Json<factory_protocol::subagents::SubagentScanPage>) -> Response {
+    let _guard = match work_routes::runner_access(&app, runner, &headers).await { Ok(g) => g, Err(e) => return *e };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || store.scan_subagent(runner,id,body)).await
+}
+
+pub(super) async fn write_subagent_asset(State(app): State<App>, Path((runner,id)): Path<(RunnerId,CommandId)>, headers: HeaderMap,
+    Json(body): Json<factory_protocol::subagents::SubagentAssetChunk>) -> Response {
+    let _guard = match work_routes::runner_access(&app, runner, &headers).await { Ok(g) => g, Err(e) => return *e };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || store.report_subagent_asset(runner,id,body)).await
+}
+
+pub(super) async fn subagent_asset_chunk(State(app): State<App>, Path((root,sha,offset)): Path<(CommandId,String,u64)>) -> Response {
+    db_call(RequestId::new(),move || app.store.subagent_asset_chunk(root,&sha,offset)).await
+}
+
 pub(super) async fn files(
     State(app): State<App>,
     Path(id): Path<CommandId>,

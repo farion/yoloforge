@@ -295,6 +295,7 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
     }).unwrap();
     configure_models(&s);
     let submit = |prompt: &str| SubmitTask {
+        include_project_knowledge: false,
         task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
             project_id: project.id, requested_session: None, prompt: prompt.into(), images: vec![] },
         edit_token: None, draft: false, files: vec![],
@@ -403,6 +404,7 @@ async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
     let prompt = format!("Implement changes\n{}Do not push.", "Details: ä, ö, ü.\n".repeat(3_000));
     let ticket = post_prompt(&store, "/v1/tasks/submit-with-model", &models::SubmitTaskWithModel {
         submission: SubmitTask {
+            include_project_knowledge: false,
             task: SaveTask {
                 request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None, prompt: prompt.clone(), images: vec![],
@@ -2661,6 +2663,7 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_orchestration() {
         project_id: project.id, requested_session: None, prompt: prompt.into(), images: vec![],
     };
     store.submit_task(SubmitTask {
+        include_project_knowledge: false,
         task: submission("Draft only"), draft: true, files: vec![], edit_token: None,
     }).unwrap();
     assert!(wakeup.notified().now_or_never().is_none());
@@ -2777,18 +2780,12 @@ fn published_session_cannot_be_reused_even_after_reopening_it() {
         request_id: RequestId::new(), expected_revision: Revision(0),
         repo_skills: vec!["new-skill".into()], factory_skills: vec![],
     }).unwrap();
-    let queued = store.prompt_session(original.id, PromptSession {
+    assert!(store.prompt_session(original.id, PromptSession {
         request_id: RequestId::new(), prompt: "Follow up in this session".into(), images: vec![], files: vec![],
-    }).unwrap();
-    assert_eq!(queued.requested_session, Some(original.id));
-    assert!(store.session_closure(original.id).unwrap().is_none());
-    store.scheduler_tick().unwrap();
-    store.scheduler_tick().unwrap();
+    }).is_err());
+    assert!(store.session_closure(original.id).unwrap().is_some());
     let snapshot = store.desktop_snapshot().unwrap();
     assert!(snapshot.commands.iter().all(|c| c.id == original.id || c.session_root() != original.id));
-    assert!(snapshot.intent_problems.iter().any(|problem| problem.ticket_id == queued.id
-        && problem.solution == Some(IntentSolution::ReassignSession)));
-
 }
 
 #[tokio::test]
@@ -2845,12 +2842,9 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
         request_id: RequestId::new(), prompt: format!("Add multiplication\n{}End of follow-up.", "Details: ä, ö, ü.\n".repeat(3_000)), images: vec![],
         files: vec![PromptFile::from_bytes("details.txt".into(), b"Direct session details").unwrap()],
     };
-    let routing_count = s.snapshot().unwrap().commands.iter()
-        .filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator")).count();
     let follow = post_prompt(&s, &format!("/v1/commands/{}/prompt", c.id), &direct).await;
-    assert_eq!(follow.prompt.as_deref(), Some(direct.prompt.as_str()));
-    assert_eq!(follow.session_prompt_request, Some(direct.request_id));
-    assert_eq!(follow.requested_session, Some(c.id));
+    assert_eq!(follow.id, first.id);
+    assert_eq!(follow.prompt, first.prompt);
     assert_eq!(follow.project_id, p.id);
     assert_eq!(s.prompt_session(c.id, direct.clone()).unwrap().id, follow.id);
     let controller = s.snapshot().unwrap().commands.into_iter()
@@ -2860,14 +2854,6 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     s.scheduler_tick().unwrap();
     assert!(s.desktop_snapshot().unwrap().intent_problems.iter().all(|problem| problem.ticket_id != follow.id),
         "Waiting for an active session is not an Inbox problem");
-    let naming = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
-        .is_some_and(|a| a.role == "orchestrator" && a.prompt.contains("title-only request"))).unwrap();
-    decide(&s, &naming, r#"{"intent_title":"Add multiplication","action":"discard","reason":"Must not be used"}"#);
-    s.scheduler_tick().unwrap();
-    let titled = s.task_payload(follow.id).unwrap();
-    assert_eq!(titled.intent_title.as_deref(), Some("Add multiplication"));
-    assert_eq!(titled.requested_session, Some(c.id));
-    assert_eq!(titled.status, TicketState::Backlog);
     let orphan = s.save_task(task("A formerly fixed follow-up", Some(c.id))).unwrap();
     let missing = CommandId::new();
     {
@@ -2890,16 +2876,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     let separate = before.execution_command.and_then(|id| s.snapshot().unwrap().commands.into_iter().find(|run| run.id == id)).unwrap();
     assert_eq!(separate.kind, CommandKind::PrepareWorkspace);
     assert_ne!(separate.stream_id, c.stream_id);
-    let orphan_naming = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
-        .is_some_and(|a| a.role == "orchestrator" && a.prompt.contains("formerly fixed follow-up"))).unwrap();
-    decide(&s, &orphan_naming, r#"{"intent_title":"Formerly fixed follow-up"}"#);
     s.delete_task(orphan.id, DeleteTask { request_id: RequestId::new() }).unwrap();
-    assert!(!s
-        .snapshot()
-        .unwrap()
-        .streams
-        .iter()
-        .any(|s| s.ticket_ids.contains(&follow.id)));
     complete(
         &s,
         &c,
@@ -2913,12 +2890,6 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
         },
     );
     s.scheduler_tick().unwrap();
-    assert!(!s
-        .snapshot()
-        .unwrap()
-        .streams
-        .iter()
-        .any(|s| s.ticket_ids.contains(&follow.id)));
     s.report_archive(
         runner,
         c.id,
@@ -2934,25 +2905,16 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
         },
     )
     .unwrap();
-    approve_review(&s, runner);
-    finish_publication(&s, runner);
     s.scheduler_tick().unwrap();
-    let snapshot = s.desktop_snapshot().unwrap();
-    let fixed = snapshot.tickets.iter().find(|ticket| ticket.id == follow.id).unwrap();
-    assert!(fixed.execution_command.is_none());
-    assert_eq!(fixed.requested_session, Some(c.id));
-    assert!(snapshot.intent_problems.iter().any(|problem| problem.ticket_id == fixed.id
-        && problem.solution == Some(IntentSolution::ReassignSession)));
-    assert_eq!(s.snapshot().unwrap().commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator"
-        && !a.prompt.contains("title-only request"))).count(), routing_count);
+    let continuing = s.pending(runner).unwrap().into_iter().find(|run| run.id != c.id && run.session_root() == c.id).unwrap();
+    assert_eq!(continuing.stream_id, c.stream_id);
+    assert_eq!(continuing.agent_spec.as_ref().unwrap().files, direct.files);
+    assert_eq!(s.task_payload(first.id).unwrap().execution_command, Some(continuing.id));
     let automatic = s.save_task(task("Add division", None)).unwrap();
     s.scheduler_tick().unwrap();
-    let routing = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
-        .is_some_and(|a| a.role == "orchestrator")).unwrap();
-    assert!(!routing.agent_spec.as_ref().unwrap().prompt.contains(&c.id.to_string()));
-    decide(&s, &routing, r#"{"action":"new","reason":"Use a fresh worktree"}"#);
-    s.scheduler_tick().unwrap();
-    let preparation = s.pending(runner).unwrap().into_iter().find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+    let automatic_command = s.task_payload(automatic.id).unwrap().execution_command;
+    let preparation = s.pending(runner).unwrap().into_iter().find(|c| Some(c.id) == automatic_command).unwrap();
+    assert_eq!(preparation.kind, CommandKind::PrepareWorkspace);
     assert_ne!(preparation.stream_id, c.stream_id);
     assert_eq!(s.task_payload(automatic.id).unwrap().execution_command, Some(preparation.id));
     let p = s.snapshot().unwrap().projects[0].clone();

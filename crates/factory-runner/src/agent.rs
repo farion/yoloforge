@@ -178,6 +178,10 @@ async fn steer_followup(client: &OpenCodeClient, session: &str, request: Request
             return Ok(()); // A previous PATCH succeeded but its receipt was lost.
         }
         ensure!(item["delivery"] == "queue", "OpenCode inbox delivery differs");
+        // Stop the current turn without resuming pending inputs. Promoting
+        // first would wake the session and could interrupt the new prompt
+        // instead. PATCH wakes only the promoted item; leave other items queued.
+        client.interrupt(session).await?;
         if client.steer_inbox_prompt(session, &id).await? {
             return Ok(());
         }
@@ -596,6 +600,7 @@ async fn advance(
         rules.push(serde_json::json!({"action":"question","resource":"*","effect":"deny"}));
         if spec.role == factory_protocol::directs::ROLE {
             rules.push(serde_json::json!({"action":factory_protocol::directs::INTENT_APPROVAL,"resource":"*","effect":"ask"}));
+            rules.push(serde_json::json!({"action":factory_protocol::directs::PROPOSE_FINISH,"resource":"*","effect":"ask"}));
         }
     }
     if spec.profile.provider_id.trim().is_empty() || spec.profile.model_id.trim().is_empty() {
@@ -1318,6 +1323,9 @@ mod tests {
         let projected = Arc::new(std::sync::Mutex::new(None::<serde_json::Value>));
         let inbox = projected.clone();
         let update_inbox = projected.clone();
+        let interrupts = Arc::new(AtomicUsize::new(0));
+        let stop_count = interrupts.clone();
+        let observed_stops = interrupts.clone();
         let other_id = queued_prompt_message_id(RequestId::new());
         let expected = id.clone();
         let app = Router::new()
@@ -1327,11 +1335,17 @@ mod tests {
                 async move { Json(json!({"data":data})) }
             }))
             .route("/api/session/ses_test/message/{id}", get(|| async { StatusCode::NOT_FOUND }))
+            .route("/api/session/ses_test/interrupt", post(move |axum::extract::Query(query): axum::extract::Query<std::collections::BTreeMap<String, String>>| {
+                assert_eq!(query.get("resume").map(String::as_str), Some("false"));
+                stop_count.fetch_add(1, Ordering::SeqCst);
+                async { Json(json!({"data":{"interrupted":true}})) }
+            }))
             .route("/api/session/ses_test/inbox/{id}", patch(move |Path(id): Path<String>, Json(body): Json<serde_json::Value>| async move {
                 let mut guard = update_inbox.lock().unwrap();
                 let item = guard.as_mut().unwrap();
                 assert_eq!(item["id"], id);
                 assert_eq!(item["delivery"], "queue", "Do not repeat a confirmed promotion");
+                assert_eq!(observed_stops.load(Ordering::SeqCst), 1, "Stop the old turn before promoting the new prompt");
                 assert_eq!(body, json!({"delivery":"steer"}));
                 item["delivery"] = body["delivery"].clone();
                 StatusCode::SERVICE_UNAVAILABLE // Native state changed, but the reply was lost.
@@ -1364,6 +1378,7 @@ mod tests {
         let inbox = client.session_items("ses_test", "inbox").await.unwrap();
         assert_eq!(inbox[0]["delivery"], "queue", "The other prompt retains its normal delivery");
         assert_eq!(inbox[1]["delivery"], "steer");
+        assert_eq!(interrupts.load(Ordering::SeqCst), 1, "Retry must not interrupt the promoted prompt");
         server.abort();
     }
 

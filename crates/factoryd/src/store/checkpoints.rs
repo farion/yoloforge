@@ -336,6 +336,9 @@ impl Store {
         epoch: u64,
         bytes: Vec<u8>,
     ) -> Result<BundleReceipt> {
+        self.upload_snapshot_bundle(runner, id, epoch, None, bytes)
+    }
+    pub fn upload_snapshot_bundle(&self, runner: RunnerId, id: CommandId, epoch: u64, snapshot: Option<&str>, bytes: Vec<u8>) -> Result<BundleReceipt> {
         if bytes.is_empty() || bytes.len() > CHECKPOINT_BUNDLE_LIMIT {
             return Err(StoreError::Invalid(
                 "Checkpoint bundle exceeds 64 MiB limit",
@@ -348,11 +351,13 @@ impl Store {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let c=super::command_storage::outcome(&tx,id)?;
-        if c.runner_id != runner
-            || c.ownership_epoch != epoch
-            || c.kind != CommandKind::Checkpoint
-            || load(&tx, id)?.is_none()
-        {
+        let authorized = if let Some(commit) = snapshot {
+            matches!(commit.len(),40|64) && commit.bytes().all(|b|b.is_ascii_hexdigit()) && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM directs d JOIN command_agents a ON a.command_id=$1
+                    WHERE d.stream_id=$2 AND a.role='direct' AND NOT d.release_agent)",
+                params![id.to_string(),c.stream_id.to_string()], |r|r.get::<_,bool>(0))?
+        } else { c.kind == CommandKind::Checkpoint && load(&tx, id)?.is_some() };
+        if c.runner_id != runner || c.ownership_epoch != epoch || !authorized {
             return Err(StoreError::WorkConflict);
         }
         let previous: Option<(String, u64)> = tx
@@ -363,7 +368,9 @@ impl Store {
             )
             .optional()?;
         if let Some((sha, size)) = previous {
-            return if sha == receipt.sha256 && size == receipt.bytes {
+            let previous_snapshot: Option<String> = tx.query_row("SELECT commit_oid FROM direct_snapshot_bundles WHERE command_id=$1",
+                [id.to_string()],|r|r.get(0)).optional()?;
+            return if sha == receipt.sha256 && size == receipt.bytes && previous_snapshot.as_deref() == snapshot {
                 Ok(receipt)
             } else {
                 Err(StoreError::WorkConflict)
@@ -379,6 +386,9 @@ impl Store {
             "INSERT INTO checkpoint_bundles(command_id,sha256,size,content) VALUES($1,$2,$3,$4)",
             params![id.to_string(), receipt.sha256, receipt.bytes, bytes],
         )?;
+        if let Some(commit) = snapshot {
+            tx.execute("INSERT INTO direct_snapshot_bundles(command_id,commit_oid) VALUES($1,$2)",params![id.to_string(),commit])?;
+        }
         event(&tx, "checkpoint.bundle", id.to_string(), &receipt)?;
         tx.commit()?;
         Ok(receipt)

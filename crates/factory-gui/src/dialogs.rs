@@ -210,6 +210,7 @@ pub enum Dialog {
     LocalFactory { starting: bool },
     RemoveLocalRunner { id: RunnerId, name: String },
     RestartLocalRunner { id: RunnerId, name: String },
+    RestartOfflineIntent { case: u64, summary: String },
     RunnerDetails(Box<RunnerEditor>),
     RemoveOfflineTask(RequestId),
     Task(Box<TaskDialog>),
@@ -270,6 +271,7 @@ impl ImagePreview {
     }
 }
 pub struct TaskDialog {
+    pub(crate) direct_conversion: Option<(CommandId,Option<CommandId>,bool)>,
     pub(crate) advanced: bool,
     pub(crate) local_task: Option<RequestId>,
     local_done: bool,
@@ -344,6 +346,7 @@ impl Dialog {
     }
     pub fn task(server: String, project: ProjectId, ticket: Option<&Ticket>) -> Self {
         Self::Task(Box::new(TaskDialog {
+            direct_conversion: None,
             advanced: false,
             local_task: None,
             local_done: false,
@@ -367,6 +370,7 @@ impl Dialog {
                 images: ticket.map_or_else(Vec::new, |t| t.images.clone()),
                 files: ticket.map_or_else(Vec::new, |t| t.files.clone()),
                 requested_session: ticket.and_then(|t| t.requested_session),
+                include_project_knowledge: false,
                 local_mcps: None,
                 implementer: None,
                 model_loaded: false,
@@ -484,6 +488,9 @@ impl Dialog {
             // Reserve room for the frame stroke and the spacing around the footer divider.
             content_size.y = (content_size.y - 16.0).max(0.0);
         }
+        if matches!(self, Self::RestartOfflineIntent { .. }) {
+            content_size.x = content_size.x.min(440.0);
+        }
         let width = content_size.x;
         let body_height = (content_size.y - 62.0).max(40.0);
         let height = (body_height - 160.0).max(80.0);
@@ -493,6 +500,7 @@ impl Dialog {
             Self::LocalFactory { .. } => crate::tr!("Lokale Factory").into(),
             Self::RemoveLocalRunner { .. } => crate::tr!("Lokalen Runner entfernen").into(),
             Self::RestartLocalRunner { .. } => crate::tr!("Lokalen Runner neu starten").into(),
+            Self::RestartOfflineIntent { .. } => crate::tr!("Intent neu starten").into(),
             Self::RunnerDetails(editor) if editor.confirm_remove => crate::tr!("Runner entfernen").into(),
             Self::RunnerDetails(_) => crate::tr!("Runner-Details").into(),
             Self::RemoveOfflineTask(_) => crate::tr!("Lokale Aufgabe entfernen").into(),
@@ -533,6 +541,7 @@ impl Dialog {
             Self::ModelSetupRequired => egui::Id::new("factory-model-setup-required"),
             Self::ModelDefaultsConfigured { .. } => egui::Id::new("factory-model-defaults-configured"),
             Self::RestartLocalRunner { id, .. } => egui::Id::new(("factory-runner-restart", *id)),
+            Self::RestartOfflineIntent { case, .. } => egui::Id::new(("factory-offline-intent-restart", *case)),
             Self::RunnerDetails(editor) => egui::Id::new(("factory-runner-details", editor.id)),
             Self::LocalCopy { project, .. } => egui::Id::new(("factory-local-copy", *project)),
             _ => egui::Id::new("factory-dialog"),
@@ -632,6 +641,35 @@ impl Dialog {
                     close = editor.show(ui, app, body_height, modal_id);
                     return;
                 }
+                if let Self::RestartOfflineIntent { case, summary } = self {
+                    let text_limit = (body_height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0);
+                    let text = egui::WidgetText::from(summary.as_str()).into_galley(
+                        ui, Some(egui::TextWrapMode::Wrap), ui.available_width(), egui::TextStyle::Body,
+                    );
+                    let _body = if text.size().y <= text_limit {
+                        ui.label(text).rect
+                    } else {
+                        egui::ScrollArea::vertical().id_salt((modal_id, "offline-restart"))
+                            .max_height(text_limit).min_scrolled_height(0.0).auto_shrink([false, true])
+                            .show(ui, |ui| { ui.label(text); }).inner_rect
+                    };
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| d.insert_temp(modal_id.with("test-restart-body"), _body));
+                    ui.add(egui::Separator::default().spacing(6.0));
+                    design::dialog_footer(ui, |ui| {
+                        let confirm = design::button(ui, egui::Button::new(crate::tr!("Intent neu starten")),
+                            design::offline(app.online));
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| d.insert_temp(modal_id.with("test-restart-confirm"), confirm.rect));
+                        if confirm.clicked() {
+                            app.write(crate::tr!("Auf anderem Runner neu starten"), "POST",
+                                format!("/v1/inbox/{case}/restart"),
+                                json!(factory_protocol::inbox::RestartOffline { request_id: RequestId::new() }));
+                            close = true;
+                        }
+                    });
+                    return;
+                }
                 if let Self::RestartLocalRunner { id, name } = self {
                   let blocked = app.snapshot.as_ref().is_none_or(|s| crate::local_runners::restart_blocked(s, *id));
                   let recovery_start = blocked && app.snapshot.as_ref()
@@ -727,6 +765,7 @@ impl Dialog {
              match self {
                  Self::About => unreachable!("About uses its own full-bleed layout"),
                   Self::RestartLocalRunner { .. } => unreachable!("Restart uses a fixed footer"),
+                  Self::RestartOfflineIntent { .. } => unreachable!("Restart uses a fixed footer"),
                    Self::RunnerDetails(_) => unreachable!("Runner details use a fixed footer"),
                    Self::LocalCopy { .. } => unreachable!("Local copy uses a fixed footer"),
                 Self::ConnectionInfo=>crate::connection_info::show(ui,app),
@@ -796,6 +835,75 @@ impl Dialog {
                  Self::ModelDefaultsConfigured { .. }=>{},
                   Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!(),
                 Self::Form(form) => close = form.show(ui, app, if form.is_project_editor() { body_height } else { height }),
+                Self::Read { request, path, .. } if path.starts_with("/v1/directs/") && path.ends_with("/finish") => {
+                    use factory_protocol::directs::{DirectFinishAction,DirectFinishPreview,FinishDirect};
+                    match app.responses.get(request).map(|result|result.as_ref().ok()
+                        .and_then(|v|serde_json::from_value::<DirectFinishPreview>(v.clone()).ok())) {
+                        None => { ui.spinner(); }
+                        Some(None) => {
+                            app.notice(crate::tr!("Änderungsvorschau konnte nicht geladen werden."));
+                            close = true;
+                        }
+                        Some(Some(preview)) => {
+                            if let Some(proposal)=&preview.proposal { ui.label(&proposal.title); }
+                            let text = if !preview.ready { crate::tr!("Der laufende Turn wird noch abgeschlossen.") }
+                                else if preview.changes.as_deref() == Some(NO_GIT_CHANGES_MARKER) { crate::tr!("Keine Git-Änderungen.") }
+                                else { preview.changes.as_deref().unwrap_or(crate::tr!("Keine gesicherte Änderungsvorschau verfügbar.")) };
+                            egui::ScrollArea::vertical().max_height((body_height - 90.0).max(0.0)).show(ui, |ui| { ui.monospace(text); });
+                            let blocked = design::offline(app.online).or((!preview.ready || preview.changes.is_none())
+                                .then_some(crate::tr!("Keine gesicherte Änderungsvorschau verfügbar.")));
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.button(crate::tr!("Aktualisieren")).clicked() { app.read(crate::tr!("Direct abschließen …"),path.clone()); close=true; }
+                                for (action,label) in [(DirectFinishAction::Adopt,crate::tr!("Durch Merger übernehmen")),
+                                    (DirectFinishAction::Discard,crate::tr!("Änderungen verwerfen"))] {
+                                    let blocked = blocked.or((action==DirectFinishAction::Adopt && !preview.can_adopt).then_some(crate::tr!("Keine Git-Änderungen.")));
+                                    if design::button(ui,egui::Button::new(label),blocked).clicked() {
+                                        let confirmation=if action==DirectFinishAction::Discard {
+                                            format!("{}\n\n{text}",crate::tr!("Der lokale Direct-Arbeitsstand wird entfernt. Der archivierte Verlauf bleibt erhalten."))
+                                        } else { text.to_owned() };
+                                        app.dialog=Some(Dialog::form(label,&confirmation,"POST",path.clone(),json!(FinishDirect {
+                                            request_id: RequestId::new(), action, source:preview.source,
+                                        })));
+                                        close=true;
+                                    }
+                                }
+                                for (with_changes,label) in [(true,crate::tr!("Intent mit Änderungen erstellen")),
+                                    (false,crate::tr!("Intent ohne Änderungen erstellen"))] {
+                                let conversion_blocked=blocked.or((with_changes && !preview.can_convert_with_changes)
+                                    .then_some(crate::tr!("Kein übertragbarer Git-Stand verfügbar.")));
+                                if design::button(ui,egui::Button::new(label),conversion_blocked).clicked() {
+                                    if let Some(direct) = path.split('/').nth(3).and_then(|id|id.parse::<CommandId>().ok())
+                                        .and_then(|id|app.snapshot.as_ref()?.directs.iter().find(|d|d.id==id)) {
+                                        let mut composer=Dialog::task(app.server.clone(),direct.project_id,None);
+                                        if let Dialog::Task(task)=&mut composer {
+                                            task.direct_conversion=Some((direct.id,preview.source,with_changes));
+                                            task.draft.prompt=preview.proposal.as_ref().map(|p|format!("{}\n\n{}",p.title,p.summary))
+                                                .unwrap_or_else(||crate::tr!("Folge-Intent aus {}",direct.reference.as_deref().unwrap_or("Direct")));
+                                            task.draft.include_project_knowledge=app.settings.task_include_project_knowledge;
+                                            if let Some(saved)=app.settings.direct_intent_drafts.iter().find(|saved|
+                                                saved.direct==direct.id && saved.draft.server==app.server && saved.draft.project==direct.project_id) {
+                                                task.draft=saved.draft.clone();
+                                            }
+                                        }
+                                        app.dialog=Some(composer);close=true;
+                                    }
+                                }
+                                }
+                            });
+                        }
+                    }
+                }
+                Self::Read { request, path, .. } if path.starts_with("/v1/directs/") && path.ends_with("/result-intent") => {
+                    match app.responses.get(request) {
+                        None => { ui.spinner(); }
+                        Some(Ok(value)) => {
+                            if let Some(ticket)=value["ticket_id"].as_str().and_then(|id|id.parse().ok()) {
+                                if ui.button(crate::tr!("Verknüpften Intent öffnen")).clicked() { app.view_intent(ticket);close=true; }
+                            } else { ui.label(crate::tr!("Kein Intent aus diesem Direct erstellt.")); }
+                        }
+                        Some(Err(_)) => { app.notice(crate::tr!("Verknüpfter Intent konnte nicht geladen werden."));close=true; }
+                    }
+                }
                 Self::Read { request, path, .. } if is_project_usage(path) => {
                     match app.responses.get(request) {
                         Some(Ok(value)) => match serde_json::from_value::<ProjectUsage>(value.clone()) {
@@ -1597,6 +1705,14 @@ impl TaskDialog {
         if self.read_only {
             return;
         }
+        if let Some((direct,_,_)) = self.direct_conversion {
+            app.settings.direct_intent_drafts.retain(|d| d.direct != direct || d.draft.server != self.draft.server);
+            if !self.request.is_some_and(|id|app.responses.get(&id).is_some_and(Result::is_ok)) {
+                app.settings.direct_intent_drafts.push(crate::persistence::DirectIntentDraft { direct, draft: self.draft.clone() });
+            }
+            app.settings_dirty = true;
+            return;
+        }
         if let Some(id) = self.local_task {
             if !self.local_done {
                 if let Some(task) = app.settings.offline_tasks.iter_mut().find(|t| t.id == id) {
@@ -1823,27 +1939,6 @@ impl TaskDialog {
             self.error = Some(crate::tr!("OpenCode zuerst in den Factory-Einstellungen einrichten.").into());
             return;
         }
-        if !save_draft && app.models.managed() {
-            let effective = self.draft.implementer.as_ref()
-                .or_else(|| crate::model_settings::effective_implementer(app, self.draft.project));
-            if let Some((root, model)) = self.draft.requested_session.zip(effective) {
-                if app.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c| c.id == root))
-                    .and_then(|c| c.agent_spec.as_ref()).is_some_and(|agent|
-                        agent.profile.provider_id != model.access_id || agent.profile.model_id != model.model_id)
-                {
-                    self.error = Some(crate::tr!("Die ausgewählte Session nutzt einen anderen Zugang oder ein anderes Modell. Bitte Auto Runner wählen, damit eine neue Session möglich ist.").into());
-                    return;
-                }
-            }
-        }
-        if self.draft.requested_session.is_some_and(|root| {
-            app.snapshot.as_ref().is_none_or(|snapshot| {
-                !assignable_sessions(snapshot, self.draft.project).iter().any(|c| c.session_root() == root)
-            })
-        }) {
-            self.error = Some(crate::tr!("Die zugeordnete Session ist nicht mehr verfügbar. Bitte eine offene Session oder Auto Runner wählen.").into());
-            return;
-        }
         if !self.has_prompt_content() {
             self.error = Some(crate::tr!("Bitte Text oder Anhänge angeben.").into());
             return;
@@ -1862,10 +1957,12 @@ impl TaskDialog {
             return;
         }
         self.submit_action = action;
+        self.draft.requested_session = None;
         let body = SubmitTask {
+            include_project_knowledge: self.draft.include_project_knowledge,
             edit_token: self.draft.edit_token,
             task: SaveTask {
-                requested_session: self.draft.requested_session,
+                requested_session: None,
                 request_id: RequestId::new(),
                 id: self.draft.ticket,
                 expected_revision: self.draft.revision,
@@ -1877,13 +1974,18 @@ impl TaskDialog {
             files: self.draft.files.clone(),
         };
         let label = if body.draft { crate::tr!("Entwurf speichern") } else { crate::tr!("Aufgabe einreihen") };
-        let (path, value) = if app.models.managed() || self.draft.implementer.is_some() || self.draft.local_mcps.is_some() {
-            ("/v1/tasks/submit-with-model", json!(factory_protocol::models::SubmitTaskWithModel {
+        let (path, value) = if let Some((direct,source,with_changes)) = self.direct_conversion {
+            let mode=if with_changes { "with-changes" } else { "without-changes" };
+            (format!("/v1/directs/{direct}/finish/intent/{}/{mode}",source.map_or_else(||"none".into(),|id|id.to_string())),
+                json!(factory_protocol::models::SubmitTaskWithModel {submission:body,
+                    implementer:self.draft.implementer.clone(),local_mcps:self.draft.local_mcps.clone()}))
+        } else if app.models.managed() || self.draft.implementer.is_some() || self.draft.local_mcps.is_some() {
+            ("/v1/tasks/submit-with-model".into(), json!(factory_protocol::models::SubmitTaskWithModel {
                 submission: body, implementer: self.draft.implementer.clone(),
                 local_mcps: self.draft.local_mcps.clone(),
             }))
-        } else { ("/v1/tasks/submit", json!(body)) };
-        self.request = Some(app.write(label, "POST", path.into(), value));
+        } else { ("/v1/tasks/submit".into(), json!(body)) };
+        self.request = Some(app.write(label, "POST", path, value));
     }
 
     fn queue_from_list(&mut self, app: &mut App) -> bool {
@@ -2023,42 +2125,14 @@ impl TaskDialog {
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-model", self.id)), _model_control.response.rect));
                 });
             }
-            if app.online && self.local_task.is_none() {
-            let choices=app.snapshot.as_ref().map(|s|assignable_sessions(s,self.draft.project)).unwrap_or_default();
-            let selected=match self.draft.requested_session {
-                None=>"Auto Runner".to_string(),
-                Some(root)=>choices.iter().find(|c|c.session_root()==root).and_then(|c|app.snapshot.as_ref().map(|s|session_title(s,c))).unwrap_or_else(||crate::tr!("Nicht verfügbar").into()),
-            };
-             let width=156.0;
-            ui.add_enabled_ui(editable,|ui| {
-                let combo=egui::ComboBox::from_id_salt(("task-target",self.id)).selected_text(&selected).width(width)
-                    .wrap_mode(egui::TextWrapMode::Truncate)
-                    .height(320.0)
-                    .show_ui(ui,|ui| {
-                        ui.set_width((ui.ctx().content_rect().width()-64.0).clamp(160.0,296.0));
-                        ui.spacing_mut().item_spacing.y=2.0;
-                        if design::session_choice(ui,"Auto Runner",None,self.draft.requested_session.is_none()).on_hover_text(crate::tr!("Automatische Zuordnung durch den Orchestrator")).clicked() {
-                            self.dirty|=self.draft.requested_session.take().is_some();
-                            ui.close();
-                        }
-                        for command in choices {
-                            if let Some(snapshot)=&app.snapshot {
-                                let status=session_status(snapshot,&command);
-                                if design::session_choice(ui,&session_title(snapshot,&command),Some((status,crate::views::status_color(status))),self.draft.requested_session==Some(command.session_root())).on_hover_text(command.session_id()).clicked() {
-                                    self.dirty|=self.draft.requested_session!=Some(command.session_root());
-                                    self.draft.requested_session=Some(command.session_root());
-                                    ui.close();
-                                }
-                            }
-                        }
-                    }).response.on_hover_text(crate::tr!("Zuordnung: {selected}", selected = selected))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                let combo = design::action_tooltip(ui, combo, design::pending(!editable));
-                #[cfg(test)]
-                ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new(("test-task-target",self.id)),combo.rect));
-                #[cfg(not(test))]
-                let _=combo;
-            });
+            let knowledge = design::action_widget(ui, egui::Checkbox::new(&mut self.draft.include_project_knowledge,
+                crate::tr!("Projektwissen hinzufügen")), design::pending(!editable));
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-knowledge", self.id)), knowledge.rect));
+            if knowledge.changed() {
+                self.dirty = true;
+                app.settings.task_include_project_knowledge = self.draft.include_project_knowledge;
+                app.settings_dirty = true;
             }
              let attachments = design::icon_button(ui,egui_phosphor::regular::PAPERCLIP,crate::tr!("Bilder und Dateien hinzufügen"),design::pending(!editable));
              #[cfg(test)]

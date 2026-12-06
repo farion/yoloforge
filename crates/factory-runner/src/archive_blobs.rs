@@ -19,7 +19,7 @@ pub struct Pending {
     pub(crate) path: PathBuf,
 }
 
-fn spool(
+pub(crate) fn spool(
     uri: &str,
     roots: &[PathBuf],
     directory: &Path,

@@ -398,6 +398,7 @@ pub(crate) fn receive(app: &mut App,event: Event) {
 
 fn navigate(app: &mut App,entry: Entry) {
     app.set_project(Some(entry.project_id));
+    if entry.kind == Kind::RunnerOffline { app.inbox.detail=Some(entry); return; }
     if let Some(release)=entry.release_id {crate::releases::open(app,entry.project_id,release);return;}
     if entry.kind==Kind::Sync {app.set_page(Page::Synchronization);return;}
     if let Some(ticket)=entry.ticket_id {
@@ -419,6 +420,7 @@ fn kind(kind:Kind) -> (&'static str,egui::Color32) {
         Kind::Blocker=>(crate::tr!("Blockiert"),RED),
         Kind::Sync=>(crate::tr!("Synchronisierung"),BLUE),
         Kind::Error=>(crate::tr!("Fehler"),RED),
+        Kind::RunnerOffline=>(crate::tr!("Runner offline"),AMBER),
     }
 }
 
@@ -428,6 +430,16 @@ pub(crate) fn show(app: &mut App,ui: &mut egui::Ui) {
         if ui.button(crate::tr!("Zurück")).clicked() {state.detail=None;}
         ui.label(egui::RichText::new(&entry.project_name).strong());
         ui.label(&entry.summary);
+        if entry.kind == Kind::RunnerOffline && entry.open {
+            let path=format!("/v1/inbox/{}/restart",entry.id);
+            let pending=app.settings.pending.iter().any(|r|r.server==app.server&&r.path==path);
+            if design::button(ui,egui::Button::new(crate::tr!("Auf anderem Runner neu starten")),
+                design::offline(app.online).or(design::pending(pending))).clicked() {
+                app.dialog=Some(crate::dialogs::Dialog::RestartOfflineIntent {
+                    case:entry.id, summary:entry.summary.clone(),
+                });
+            }
+        }
         ui.horizontal(|ui|{
             if ui.button(crate::tr!("Intents")).clicked() {app.set_page(Page::Tasks);}
             if ui.button("Log").clicked() {app.set_page(Page::Diagnostics);}

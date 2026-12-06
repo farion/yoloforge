@@ -17,7 +17,7 @@ fn postgres_prompt_schema_survives_restart() {
 }
 
 #[test]
-fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
+fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let store = Store::open_test(&path).unwrap();
@@ -46,7 +46,6 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     assert_eq!(store.prompt_direct(direct.id, first.clone()).unwrap().current_command_id, Some(prepare));
     assert!(store.prompt_direct(direct.id, PromptDirect { request_id: RequestId::new(), ..first }).is_err());
     let archive = |archived| SetDirectArchived { request_id: RequestId::new(), archived };
-    assert_eq!(store.set_direct_archived(direct.id, archive(true)).unwrap().state, DirectState::Archiving);
     drop(store);
     let store = Store::open_test(&path).unwrap();
     let command = store.pending(runner).unwrap().pop().unwrap();
@@ -66,9 +65,9 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     assert_eq!(agent.agent_spec.as_ref().unwrap().prompt, "What should we build?");
     let state = store.list_directs(project.id).unwrap().pop().unwrap();
     assert_eq!(state.root_command_id, Some(agent.id));
-    assert_eq!(state.state, DirectState::Archiving);
+    assert_eq!(state.state, DirectState::Open);
     assert!(store.snapshot().unwrap().tickets.is_empty());
-    assert_eq!(store.set_direct_archived(direct.id, archive(false)).unwrap().state, DirectState::Open);
+    assert!(store.set_direct_archived(direct.id, archive(false)).is_err());
     store.acknowledge(runner, agent.id, ack()).unwrap();
     let running = AgentProgress { session_id: agent.session_id(), message_id: agent_message_id(agent.id),
         phase: AgentPhase::Running, summary: "OpenCode execution active".into() };
@@ -95,7 +94,7 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
         request_id: RequestId::new(), ownership_epoch: agent.ownership_epoch,
         result: CommandOutput::Agent { agent: AgentProgress {
             session_id: agent.session_id(), message_id: agent_message_id(agent.id),
-            phase: AgentPhase::Succeeded, summary: "Done".into(),
+            phase: AgentPhase::Succeeded, summary: format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}"),
         }},
     };
     assert!(matches!(store.complete(runner, agent.id, complete()), Err(factoryd::store::StoreError::WorkConflict)));
@@ -120,39 +119,56 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
         request_id: RequestId::new(), prompt_request_id: third.request_id, ..steer
     }, &[runner]).is_err());
     assert_eq!(store.set_direct_archived(direct.id, archive(true)).unwrap().state, DirectState::Archiving);
-    let proposal = |id: &str, enqueue| ExternalQuestion {
+    let proposal = |id: &str| ExternalQuestion {
         kind: QuestionKind::Permission,
         external_id: id.into(),
         payload: serde_json::json!({
-            "id": id, "sessionID": agent.session_id(), "action": INTENT_APPROVAL, "resources": [id],
-            "metadata": {"direct_intent":{"title":"Implement feature","prompt":"Use the agreed interface.","enqueue":enqueue}}
+            "id": id, "sessionID": agent.session_id(), "action": PROPOSE_FINISH, "resources": ["intent_without_changes"],
+            "metadata": {"direct_intent":{"title":"Implement feature","prompt":"Use the agreed interface.","enqueue":false}}
         }),
     };
     let questions = QuestionSnapshot {
         ownership_epoch: agent.ownership_epoch,
-        questions: vec![proposal("per_draft", false), proposal("per_enqueue", true)],
+        questions: vec![proposal("per_draft")],
     };
     let observe = || store.sync_questions(runner, agent.id, questions.clone()).unwrap();
     let proposed = observe();
     assert_eq!(proposed[0].state, QuestionState::AnswerQueued);
-    assert_eq!(proposed[1].state, QuestionState::Pending);
     observe();
-    let tickets = store.snapshot().unwrap().tickets;
-    assert_eq!(tickets.len(), 1);
-    assert!(tickets[0].draft);
-    let approve = |decision| AnswerQuestion {
-        request_id: RequestId::new(), legacy_revision: None,
-        answer: serde_json::json!({"decision":decision}),
-    };
-    assert!(store.answer_question(proposed[1].id, approve("always")).is_err());
-    assert_eq!(store.snapshot().unwrap().tickets.len(), 1);
-    let answer = approve("once");
-    store.answer_question(proposed[1].id, answer.clone()).unwrap();
-    store.answer_question(proposed[1].id, answer).unwrap();
-    let tickets = store.snapshot().unwrap().tickets;
-    assert_eq!(tickets.len(), 2);
-    assert_eq!(tickets.iter().filter(|t| !t.draft).count(), 1);
-    assert!(tickets.iter().all(|t| t.project_id == project.id && t.requested_session.is_none()));
+    assert!(store.snapshot().unwrap().tickets.is_empty());
+    let finish = FinishDirect {request_id:RequestId::new(),action:DirectFinishAction::Discard,source:Some(agent.id)};
+    assert!(!store.direct_finish_preview(direct.id).unwrap().ready);
+    assert!(store.finish_direct(direct.id,finish.clone()).is_err());
+    assert!(store.pending_direct_discard(runner).unwrap().is_none());
+    {
+        use factory_protocol::subagents::*;
+        use sha2::{Digest,Sha256};
+        let session_id="ses_attachment_test".to_owned();
+        let child=Subagent {session_id:session_id.clone(),parent_session_id:agent.session_id(),title:"Child".into(),complete:false};
+        let uri="file:///workspace/child.txt";
+        let message=serde_json::json!({"id":"msg_file", "sessionID":session_id,"parts":[{"type":"file","uri":uri,"mime":"text/plain"}]});
+        let scan=|messages,message_count,verify_only| SubagentScanPage {ownership_epoch:agent.ownership_epoch,
+            child:child.clone(),messages,message_count,verify_only};
+        let missing=store.scan_subagent(runner,agent.id,scan(vec![message.clone()],None,false)).unwrap();
+        assert_eq!(missing.len(),1);
+        store.scan_subagent(runner,agent.id,scan(vec![],Some(1),false)).unwrap();
+        assert!(store.scan_subagent(runner,agent.id,scan(vec![],Some(1),true)).is_err());
+        let bytes=b"durably captured subagent attachment";
+        let sha256=format!("{:x}",Sha256::digest(bytes));
+        let chunk=ArchiveBlobChunk::new(ArchiveBlob {sha256,bytes:bytes.len() as u64,uri:uri.into(),name:"child.txt".into(),
+            mime:"text/plain".into(),message_id:"msg_file".into(),source_revision:1,captured_unix_ms:1},0,bytes);
+        for _ in 0..2 {
+            assert!(store.report_subagent_asset(runner,agent.id,SubagentAssetChunk {ownership_epoch:agent.ownership_epoch,
+                session_id:session_id.clone(),chunk:chunk.clone()}).unwrap().complete);
+        }
+        store.scan_subagent(runner,agent.id,scan(vec![],Some(1),false)).unwrap();
+        store.scan_subagent(runner,agent.id,scan(vec![message],None,true)).unwrap();
+        store.scan_subagent(runner,agent.id,scan(vec![],Some(1),true)).unwrap();
+        let window=store.subagent_window(agent.id,&session_id,None).unwrap();
+        assert_eq!(window.history.entries.len(),1);
+        assert_eq!(window.files.len(),1);
+        assert_eq!(store.subagent_asset_chunk(agent.id,&window.files[0].file.sha256,0).unwrap().bytes().unwrap(),bytes);
+    }
     store.report_archive(runner, agent.id, ReportArchive {
         ownership_epoch: agent.ownership_epoch,
         batch: ArchiveBatch {
@@ -161,18 +177,31 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
         },
     }).unwrap();
     store.complete(runner, agent.id, complete()).unwrap();
+    assert_eq!(store.list_directs(project.id).unwrap()[0].state, DirectState::Archiving);
+    let preview=store.direct_finish_preview(direct.id).unwrap();
+    assert!(preview.ready && !preview.can_adopt);
+    assert_eq!(preview.proposal.unwrap().title,"Implement feature");
+    assert!(store.finish_direct(direct.id,FinishDirect {source:Some(CommandId::new()),..finish.clone()}).is_err());
+    store.finish_direct(direct.id,finish.clone()).unwrap();
+    store.finish_direct(direct.id,finish.clone()).unwrap();
+    assert!(store.pending_direct_discard(RunnerId::new()).unwrap().is_none());
+    let cleanup=store.pending_direct_discard(runner).unwrap().unwrap();
+    assert_eq!((cleanup.request_id,cleanup.direct_id,cleanup.prepare_id,cleanup.last_command_id,cleanup.remove_worktree),
+        (finish.request_id,direct.id,prepare,agent.id,true));
+    assert!(store.report_direct_discard(RunnerId::new(),cleanup.request_id,true).is_err());
+    assert!(store.report_direct_discard(runner,cleanup.request_id,true).unwrap());
+    assert!(store.pending_direct_discard(runner).unwrap().is_none());
     assert_eq!(store.list_directs(project.id).unwrap()[0].state, DirectState::Archived);
-    store.set_direct_archived(direct.id, archive(false)).unwrap();
+    assert!(store.set_direct_archived(direct.id, archive(false)).is_err());
     let next = store.prompt_direct(direct.id, PromptDirect {
         request_id: RequestId::new(), prompt: "And now?".into(),
         selection: None, images: vec![], files: vec![],
-    }).unwrap();
-    let next_agent = store.pending(runner).unwrap().into_iter().find(|c| Some(c.id) == next.current_command_id).unwrap();
-    assert_eq!(next_agent.session_id(), agent.session_id());
+    });
+    assert!(next.is_err());
 }
 
 #[test]
-fn empty_direct_can_be_archived_and_reactivated_without_commands() {
+fn empty_direct_requires_confirmation_without_commands() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_test(&dir.path().join("db")).unwrap();
     let project = store.create_project(CreateProject {
@@ -180,11 +209,10 @@ fn empty_direct_can_be_archived_and_reactivated_without_commands() {
         repository: "/tmp/direct-project".into(), base_branch: "main".into(), runner_mapping: None,
     }).unwrap();
     let direct = store.create_direct(CreateDirect { request_id: RequestId::new(), project_id: project.id }).unwrap();
-    for (archived, expected) in [(true, DirectState::Archived), (false, DirectState::Open)] {
-        assert_eq!(store.set_direct_archived(direct.id, SetDirectArchived {
-            request_id: RequestId::new(), archived,
-        }).unwrap().state, expected);
-    }
+    assert_eq!(store.set_direct_archived(direct.id, SetDirectArchived {request_id: RequestId::new(), archived:true}).unwrap().state,
+        DirectState::Archiving);
+    let receipt=store.finish_direct(direct.id,FinishDirect {request_id:RequestId::new(),action:DirectFinishAction::Discard,source:None}).unwrap();
+    assert_eq!(receipt.state,DirectState::Archived);
     let snapshot = store.snapshot().unwrap();
     assert!(snapshot.commands.is_empty() && snapshot.tickets.is_empty());
     assert_eq!(snapshot.directs[0].id, direct.id);

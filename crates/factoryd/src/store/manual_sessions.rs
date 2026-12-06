@@ -97,8 +97,11 @@ fn context_for_prompt(tx: &Transaction<'_>, root: CommandId, reopen: bool) -> Re
          AND factory_intent_lifecycle(t.status) NOT IN ('cancelled','done')
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
              params![owner.id.to_string(), latest.id.to_string()])?
-         .pop()
+        .pop()
         .ok_or(StoreError::WorkConflict)?;
+    if owner.ticket_ids.as_slice() != [ticket.id] {
+        return Err(StoreError::Invalid("Diese historische Session gehört mehreren Intents. Der Verlauf bleibt lesbar; zur Umsetzung einen eigenen Intent starten."));
+    }
     Ok((latest, owner, ticket))
 }
 

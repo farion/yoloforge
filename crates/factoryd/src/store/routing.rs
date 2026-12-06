@@ -317,7 +317,7 @@ fn cannot_continue(command: &RunnerCommand) -> bool {
 }
 
 pub(super) fn route(
-    tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket, seed: Option<&CheckpointImport>,
+    tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket,
 ) -> Result<Route> {
     let restart: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
         WHERE e.aggregate_id=$1 AND e.kind='task.workspace_requeued'
@@ -325,11 +325,6 @@ pub(super) fn route(
             AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence))",
         [t.id.to_string()], |row| row.get(0))?;
     if restart { return Ok(Route::New); }
-    let fresh_retry: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
-        WHERE e.aggregate_id=$1 AND e.kind='task.retried' AND COALESCE(e.bool_flag,false)
-        AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
-            AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence))",
-        [t.id.to_string()], |row| row.get(0))?;
     let explicit = super::manual_sessions::pending_discussion_action(tx, t.id)?;
     if explicit.as_deref() == Some("discussion.restart") {
         t.status=TicketState::DiscussionQueued;
@@ -337,19 +332,15 @@ pub(super) fn route(
         return Ok(Route::Discussion);
     }
     if explicit.as_deref() == Some("discussion.implement") {
+        if !super::intent_knowledge::prepare(tx, p, t)? { return Ok(Route::Pending); }
         t.status=TicketState::ImplementationQueued;
         note(tx, t, IMPLEMENT_DISCUSSION)?;
         return Ok(Route::New);
     }
-    if let Some(root) = t.requested_session {
+    if let Some(root) = t.requested_session.filter(|_| t.session_prompt_request.is_some()) {
         return Ok(Route::Session(root));
     }
-    // Legacy technical tickets retain their explicit scheduler workflow.
-    if t.prompt.is_none() && !fresh_retry {
-        return Ok(Route::New);
-    }
-    let available = if fresh_retry { Vec::new() } else { candidates(tx, t.project_id)? };
-    evaluate(tx, p, t, seed, available, false)
+    if super::intent_knowledge::prepare(tx, p, t)? { Ok(Route::New) } else { Ok(Route::Pending) }
 }
 
 /// Let ordinary routing supply the title first. If it is skipped, delayed or
@@ -798,29 +789,6 @@ pub(super) fn assigned_git(tx: &Transaction<'_>, id: TicketId) -> Result<Option<
     })
 }
 
-pub(super) fn session_context(
-    tx: &Transaction<'_>, project: ProjectId, root: CommandId,
-) -> Result<Option<String>> {
-    // Context transfer does not require a live OpenCode session or access to
-    // the old checkout. Only read the last saved result in this project.
-    let report: Option<Vec<u8>> = tx.query_row(
-        "SELECT cr.agent_summary_utf8
-         FROM commands c JOIN streams s ON s.id=c.stream_id
-         LEFT JOIN command_agents ca ON ca.command_id=c.id
-         JOIN command_results cr ON cr.command_id=c.id AND cr.kind='agent'
-         WHERE s.project_id=$1 AND c.state='succeeded'
-           AND COALESCE(ca.continuation_root,c.id)=$2
-           AND c.kind='run_agent'
-           AND COALESCE(ca.role,'')=''
-         ORDER BY c.rowid DESC NULLS LAST LIMIT 1",
-        params![project.to_string(), root.to_string()], |row| row.get(0),
-    ).optional()?;
-    let report = report
-        .map(|bytes| String::from_utf8(bytes).map_err(|_| StoreError::Internal))
-        .transpose()?;
-    Ok(report.map(|report| report.chars().take(6000).collect()))
-}
-
 pub(super) fn continue_task(
     tx: &Transaction<'_>,
     t: &mut Ticket,
@@ -832,7 +800,16 @@ pub(super) fn continue_task(
         unusable_session(tx, t, root)?;
         return Ok(None);
     };
-    let mut owner = super::work::stream(tx, previous.stream_id)?;
+    let owner = super::work::stream(tx, previous.stream_id)?;
+    if owner.ticket_ids.as_slice() != [t.id] {
+        // A pre-upgrade queued prompt is already a separate Intent. Keep its
+        // input, but do not append it to another Intent's native history.
+        t.requested_session = None;
+        t.session_prompt_request = None;
+        t.status = TicketState::Ready;
+        note(tx, t, "Dieser Intent erhält eine eigene OpenCode-Session.")?;
+        return Ok(None);
+    }
     if retired_session(tx, root, owner.id)? || cannot_continue(previous) {
         unusable_session(tx, t, root)?;
         return Ok(None);
@@ -853,7 +830,6 @@ pub(super) fn continue_task(
         return Ok(None);
     }
     tx.execute_batch("SAVEPOINT routed_continue")?;
-    // Enqueue before linking this ticket so historical attachments cannot accumulate.
     let pins = super::models::ticket(tx, t.id)?;
     let repo_skills = super::skills::for_ticket(tx, t.id, t.project_id)?;
     let local_mcps = super::mcp::for_ticket(tx, t.id, t.project_id)?;
@@ -884,15 +860,10 @@ pub(super) fn continue_task(
             c.agent_spec.as_mut().ok_or(StoreError::Internal)?.images = t.images.clone();
             c.agent_spec.as_mut().ok_or(StoreError::Internal)?.files = t.files.clone();
             super::work::save_command(tx, &c, "pending")?;
-            owner = super::work::stream(tx, owner.id)?;
-            owner.ticket_ids.push(t.id);
-            tx.execute(
-                "INSERT INTO stream_tickets(stream_id,ticket_id) VALUES($1,$2)",
-                params![owner.id.to_string(), t.id.to_string()],
-            )?;
-            super::work::save_stream(tx, &mut owner, StreamState::Queued)?;
             let prepare:String=tx.query_row("SELECT id FROM commands WHERE stream_id=$1 AND state='succeeded' AND kind='prepare_workspace' ORDER BY rowid DESC NULLS LAST LIMIT 1",[owner.id.to_string()],|r|r.get(0))?;
-            tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id) VALUES($1,$2,$3,$4,$5)",params![t.id.to_string(),owner.id.to_string(),prepare,prompt,c.id.to_string()])?;
+            tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id) VALUES($1,$2,$3,$4,$5)
+                ON CONFLICT(ticket_id) DO UPDATE SET stream_id=excluded.stream_id,prepare_id=excluded.prepare_id,
+                    prompt=excluded.prompt,agent_id=excluded.agent_id",params![t.id.to_string(),owner.id.to_string(),prepare,prompt,c.id.to_string()])?;
             t.execution_command = Some(c.id);
             t.status = TicketState::ImplementationStarting;
             note(tx, t, "Prompt an ausgewaehlte Session uebergeben")?;

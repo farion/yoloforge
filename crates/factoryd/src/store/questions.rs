@@ -195,7 +195,9 @@ impl Store {
                 }
             } else {
                 let handoff = super::agent_handoff::is_request(external);
-                let try_automatic = if handoff { false } else { match can_check {
+                let direct_proposal = external.kind == QuestionKind::Permission
+                    && external.payload["action"] == factory_protocol::directs::PROPOSE_FINISH;
+                let try_automatic = if handoff || direct_proposal { false } else { match can_check {
                     Some(enabled) => enabled,
                     None => {
                         let enabled = super::question_orchestrator::can_check(&tx, &command)?;
@@ -237,20 +239,28 @@ impl Store {
                     existing.push(value);
                     continue;
                 }
+                if direct_proposal {
+                    let decision = match super::directs::stage_finish_proposal(&tx,&command,&value) {
+                        Ok(()) => "once",
+                        Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::NotFound) => "reject",
+                        Err(error) => return Err(error),
+                    };
+                    value.answer=Some(serde_json::json!({"decision":decision}));
+                    value.answer_request=Some(RequestId::new());
+                    value.state=QuestionState::AnswerQueued;
+                    value.orchestration_note="Direct-Abschlussvorschlag; keine Abschlussaktion ausgeführt.".into();
+                    save(&tx,&mut value)?;
+                    existing.push(value);
+                    continue;
+                }
                 if try_automatic && external.kind == QuestionKind::Form {
                     super::question_orchestrator::try_documented_form(&tx, &value)?;
                     value = load(&tx, value.id)?;
                 }
                 super::inbox::question(&tx,&value,None)?;
-                if let Some(intent) = super::directs::intent_request(&tx, &command, &value)? {
-                    if !intent.enqueue {
-                        super::directs::save_intent(&tx, &command, &value, &intent)?;
-                        value.answer = Some(serde_json::json!({"decision":"once"}));
-                        value.answer_request = Some(RequestId::new());
-                        value.state = QuestionState::AnswerQueued;
-                        save(&tx, &mut value)?;
-                    }
-                }
+                // A tool call proposes an action; neither saving a draft nor
+                // enqueueing it is implicit. Only an explicit answer may proceed.
+                super::directs::intent_request(&tx, &command, &value)?;
                 existing.push(value);
             }
         }
@@ -339,12 +349,14 @@ impl Store {
                 "Permission decision must be once, always or reject",
             ));
         }
-        if let Some(intent) = super::directs::intent_request(tx, &command, &value)? {
+        if super::directs::intent_request(tx, &command, &value)?.is_some() {
             if body.answer["decision"] == "always" {
                 return Err(StoreError::Invalid("Each Direct Intent requires individual approval"));
             }
             if body.answer["decision"] == "once" {
-                super::directs::save_intent(tx, &command, &value, &intent)?;
+                let mut proposal=value.clone();
+                proposal.external.payload["resources"]=serde_json::json!(["intent_without_changes"]);
+                super::directs::stage_finish_proposal(tx,&command,&proposal)?;
             }
         }
         value.answer = Some(body.answer.clone());

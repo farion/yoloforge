@@ -740,17 +740,10 @@ impl Store {
                 line(&project.profile.provider_id, 120)?;
                 line(&project.profile.model_id, 200)?;
             }
-            let context = Self::select_knowledge(
-                tx,
-                owner.project_id,
-                &owner.ticket_ids,
-                Some(&owner.branch),
-                if supervised { 0 } else { 8192 },
-            )?;
-            let knowledge = if context.notes.is_empty() {
-                String::new()
-            } else {
-                embedded_prompt!("shared/project-knowledge.md", omitted = context.omitted, knowledge = context.text)
+            let knowledge = match owner.ticket_ids.as_slice() {
+                [ticket] if !supervised && previous.is_none() && !direct && !publication =>
+                    super::intent_knowledge::context(tx, *ticket)?.unwrap_or_default(),
+                _ => String::new(),
             };
             let continuation = if let Some(previous) = previous {
                 let parent=super::command_storage::select(tx,"SELECT c.id FROM commands c
@@ -951,13 +944,12 @@ impl Store {
                 if value.state == CommandState::Pending {
                     super::tasks::require_no_publication_recovery(tx, stream(tx, value.stream_id)?.project_id)?;
                     if let Some(spec) = value.workspace_spec.as_ref().filter(|_| sync_first_turn(&value)) {
-                        if let Some(pinned) = spec.setup.as_ref().and_then(|s| sync_commit(&s.repository_source)) {
+                        if spec.setup.as_ref().and_then(|s| sync_commit(&s.repository_source)).is_some() {
                             let scheduled_first: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE COALESCE(agent_id,prepare_id)=$1)",
                                 [value.id.to_string()], |row| row.get(0))?;
                             let sync = super::project_sync::state(tx, spec.project_id)?;
                             if scheduled_first && sync.as_ref().is_none_or(|s|
-                                s.head.as_deref() != Some(pinned) || !s.conflict.is_empty()
-                                    || s.blocked.contains_key(&runner.to_string()))
+                                !s.conflict.is_empty() || s.blocked.contains_key(&runner.to_string()))
                             {
                                 return Err(StoreError::WorkConflict);
                             }

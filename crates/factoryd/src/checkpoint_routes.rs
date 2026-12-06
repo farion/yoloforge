@@ -5,6 +5,7 @@ pub(super) async fn read(State(app): State<App>, Path(id): Path<CommandId>) -> R
 #[derive(serde::Deserialize)]
 pub(super) struct Epoch {
     epoch: u64,
+    snapshot: Option<String>,
 }
 pub(super) async fn handoff(
     State(app): State<App>,
@@ -45,7 +46,7 @@ pub(super) async fn upload(
     }
     let store = app.store.clone();
     db_call(RequestId::new(), move || {
-        store.upload_checkpoint_bundle(runner, id, query.epoch, bytes.to_vec())
+        store.upload_snapshot_bundle(runner, id, query.epoch, query.snapshot.as_deref(), bytes.to_vec())
     })
     .await
 }

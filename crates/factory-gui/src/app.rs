@@ -466,6 +466,7 @@ pub struct App {
     pub connection_log: VecDeque<(u64, crate::diagnostics::Severity, String)>,
     pub(crate) runner_log: VecDeque<(u64, RunnerId, crate::diagnostics::Severity, String)>,
     pub responses: BTreeMap<u64, Result<Value, Failure>>,
+    pub(crate) subagents: crate::views::SubagentView,
     pub in_flight: BTreeSet<u64>,
     discussion_implementation_requests: BTreeMap<u64, CommandId>,
     delivery_retry_after: BTreeMap<u64, Instant>,
@@ -646,6 +647,7 @@ impl App {
             factory_skills: Default::default(),
             mcp_settings: Default::default(),
             responses: BTreeMap::new(),
+            subagents: Default::default(),
             releases: Default::default(),
             in_flight: BTreeSet::new(),
             discussion_implementation_requests: BTreeMap::new(),
@@ -1589,6 +1591,7 @@ impl App {
                             images: submitted.task.images,
                             files: submitted.files,
                             requested_session: submitted.task.requested_session,
+                            include_project_knowledge: submitted.include_project_knowledge,
                             implementer,
                             local_mcps,
                             model_loaded: true,
@@ -1940,6 +1943,7 @@ impl App {
             task.keep_queued = ticket.status != TicketState::Draft;
             task.draft.edit_token = (ticket.status == TicketState::Draft).then_some(edit.edit_token);
             task.draft.local_mcps = Some(edit.local_mcps.clone());
+            task.draft.include_project_knowledge = edit.include_project_knowledge;
             task.draft.base = Some(TaskDraftBase {
                 content: task.draft.content_digest(), model_known: false, implementer: None,
             });
@@ -3319,8 +3323,8 @@ impl App {
                             if let Some((submitted, implementer, local_mcps)) =
                                 crate::model_settings::submitted(&request.path, &request.body)
                             {
-                                self.settings.task_drafts.retain(|d| {
-                                    !(d.server == request.server
+                                let matches_draft = |d: &crate::persistence::TaskDraft| {
+                                    d.server == request.server
                                         && d.project == submitted.task.project_id
                                         && d.ticket == submitted.task.id
                                         && d.revision == submitted.task.expected_revision
@@ -3329,8 +3333,14 @@ impl App {
                                         && d.images == submitted.task.images
                                         && d.files == submitted.files
                                         && d.implementer == implementer
-                                        && d.local_mcps == local_mcps)
-                                });
+                                        && d.local_mcps == local_mcps
+                                };
+                                if request.path.starts_with("/v1/directs/") {
+                                    let direct=request.path.split('/').nth(3).and_then(|id|id.parse::<CommandId>().ok());
+                                    self.settings.direct_intent_drafts.retain(|d| Some(d.direct)!=direct || !matches_draft(&d.draft));
+                                } else {
+                                    self.settings.task_drafts.retain(|d| !matches_draft(d));
+                                }
                                 task_notice = Some(if submitted.draft {
                                     crate::tr!("Entwurf gespeichert.").into()
                                 } else if let Some(key) = value["key"].as_str().filter(|key| !key.trim().is_empty()) {

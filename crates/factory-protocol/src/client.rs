@@ -63,6 +63,14 @@ impl From<ClientError> for RequestFailure {
 }
 
 impl FactoryClient {
+    pub async fn pending_direct_discard(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<crate::directs::DirectWorktreeDiscard>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/direct-discard",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+    }
+    pub async fn report_direct_discard(&self, runner: RunnerId, registration: RegistrationId, request: RequestId, complete: bool) -> Result<bool, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/direct-discard/{request}",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).json(&complete).send().await).await
+    }
     pub async fn inbox(&self, query: &crate::inbox::Query) -> Result<crate::inbox::Page, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/inbox",self.base)).query(query).send().await).await
     }
@@ -552,6 +560,10 @@ impl FactoryClient {
         )
         .await
     }
+    pub async fn subagent_asset_chunk(&self, root: CommandId, hash: &str, offset: u64) -> Result<ArchiveBlobChunk, ClientError> {
+        if hash.len()!=64 || !hash.bytes().all(|c|c.is_ascii_hexdigit()) { return Err(ClientError::InvalidResponse); }
+        Self::decode(self.http.get(format!("{}/v1/commands/{root}/subagent-assets/{hash}/{offset}",self.base)).send().await).await
+    }
     pub async fn report_archive_file(
         &self,
         runner: RunnerId,
@@ -834,14 +846,17 @@ impl FactoryClient {
         epoch: u64,
         bytes: Vec<u8>,
     ) -> Result<BundleReceipt, ClientError> {
+        self.upload_snapshot_bundle(runner, registration, id, epoch, None, bytes).await
+    }
+    pub async fn upload_snapshot_bundle(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId, epoch: u64,
+        snapshot: Option<&str>, bytes: Vec<u8>,
+    ) -> Result<BundleReceipt, ClientError> {
+        let query = self.http.post(format!("{}/v1/runners/{runner}/commands/{id}/checkpoint-bundle", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).query(&[("epoch", epoch)]);
+        let query = if let Some(snapshot) = snapshot { query.query(&[("snapshot", snapshot)]) } else { query };
         Self::decode(
-            self.http
-                .post(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/checkpoint-bundle",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .query(&[("epoch", epoch)])
+            query
                 .body(bytes)
                 .send()
                 .await,
@@ -1181,6 +1196,24 @@ impl FactoryClient {
                 .await,
         )
         .await
+    }
+
+    pub async fn report_subagent(&self, runner: RunnerId, registration: RegistrationId, id: CommandId,
+        body: &crate::subagents::ReportSubagent) -> Result<bool, ClientError> {
+        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/subagents",self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
+    }
+    pub async fn scan_subagent(&self, command: &RunnerCommand, registration: RegistrationId,
+        body: &crate::subagents::SubagentScanPage) -> Result<Vec<crate::subagents::SubagentFileRef>, ClientError> {
+        let (runner,id)=(command.runner_id,command.id);
+        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/subagent-scan",self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
+    }
+    pub async fn report_subagent_asset(&self, command: &RunnerCommand, registration: RegistrationId,
+        body: &crate::subagents::SubagentAssetChunk) -> Result<ArchiveBlobProgress, ClientError> {
+        let (runner,id)=(command.runner_id,command.id);
+        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/subagent-assets",self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
     }
     pub async fn create_knowledge(
         &self,

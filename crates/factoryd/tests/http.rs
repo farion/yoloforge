@@ -161,6 +161,7 @@ async fn task_edit_endpoint_reserves_full_payload_and_requires_owner_to_release(
     let project:Project=serde_json::from_value(client.management_request("POST","/v1/projects",&serde_json::json!({"request_id":RequestId::new(),"name":"Bearbeiten","repository":"factory:managed","base_branch":"main"})).await.unwrap()).unwrap();
     let file = PromptFile::from_bytes("grüße.txt".into(), "Vollständige Daten".as_bytes()).unwrap();
     let mut submission = SubmitTask {
+        include_project_knowledge: false,
         edit_token: None,
         task: SaveTask {
             request_id: RequestId::new(),

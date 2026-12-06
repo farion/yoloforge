@@ -28,6 +28,7 @@ fn row(r: &pg::Row) -> pg::Result<Entry> {
         "discussion" => Kind::Discussion,
         "sync" => Kind::Sync,
         "error" => Kind::Error,
+        "runner_offline" => Kind::RunnerOffline,
         _ => return Err(pg::Error::Conversion),
     };
     Ok(Entry {
@@ -63,6 +64,13 @@ fn open_case(tx: &Connection, key: &str, kind: Kind, project: ProjectId, ticket:
 fn resolve(tx: &Connection, key: &str) -> Result<()> {
     tx.execute("UPDATE inbox_entries SET is_open=false,seen=true WHERE case_key=$1 AND is_open",[key])?;
     Ok(())
+}
+
+pub(super) fn runner_offline(tx: &Transaction<'_>, ticket: &Ticket) -> Result<()> {
+    open_case(tx,&format!("runner-offline/{}",ticket.id),Kind::RunnerOffline,ticket.project_id,
+        Some(ticket.id),None,root_for(tx,ticket.execution_command)?,&format!(
+            "{} {}\nOriginal-Runner verbinden oder ausdrücklich auf einem anderen Runner neu starten: aus einem bestätigten Checkpoint oder mit dessen verfügbarem Projektstand. Nur auf dem Original-Runner vorhandene Änderungen und die native Session werden nicht übertragen.",
+            ticket.key,ticket.title))
 }
 
 fn question_kind(state: QuestionState, saved: bool, automation: bool) -> Option<Kind> {
@@ -178,6 +186,10 @@ pub(super) fn ticket_deleted(tx: &Transaction<'_>, ticket: &str) -> Result<()> {
 
 impl Store {
     pub fn inbox_page(&self, query: Query) -> Result<Page> {
+        self.inbox_page_for_kind(query, None)
+    }
+
+    pub fn inbox_page_for_kind(&self, query: Query, kind: Option<Kind>) -> Result<Page> {
         if query.q.len()>512 || query.before.is_some_and(|id|id>i64::MAX as u64) {
             return Err(StoreError::Invalid("Invalid Inbox query"));
         }
@@ -185,9 +197,10 @@ impl Store {
         let mut stmt=db.prepare(&format!("SELECT {COLUMNS} FROM inbox_entries i JOIN projects p ON p.id=i.project_id
             WHERE i.archived=$1 AND i.id<$2 AND ($3::text IS NULL OR i.project_id=$3)
             AND ($4='' OR strpos(factory_archive_lower(i.summary||' '||p.name),factory_archive_lower($4))>0)
+            AND ($5::text IS NULL OR (i.kind=$5 AND i.is_open))
             ORDER BY i.id DESC LIMIT {}", PAGE_SIZE+1))?;
         let mut entries=stmt.query_map(params![query.archive,query.before.unwrap_or(i64::MAX as u64),
-            query.project.map(|p|p.to_string()),query.q.trim()],row)?.collect::<pg::Result<Vec<_>>>()?;
+            query.project.map(|p|p.to_string()),query.q.trim(),kind.map(Kind::code)],row)?.collect::<pg::Result<Vec<_>>>()?;
         let more=entries.len()>PAGE_SIZE;
         entries.truncate(PAGE_SIZE);
         let next_before=entries.last().filter(|_|more).map(|e|e.id);

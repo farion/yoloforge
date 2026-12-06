@@ -5,6 +5,17 @@ use serde::{Deserialize, Serialize};
 pub const ROLE: &str = "direct";
 pub const CAPABILITY: &str = "direct-sessions-v1";
 pub const INTENT_APPROVAL: &str = "factory_direct_intent";
+pub const COMPLETION_CAPABILITY: &str = "direct-confirmed-close-v1";
+pub const PROPOSE_FINISH: &str = "factory_direct_propose_finish";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DirectWorktreeDiscard {
+    pub request_id: RequestId,
+    pub direct_id: CommandId,
+    pub prepare_id: CommandId,
+    pub last_command_id: CommandId,
+    pub remove_worktree: bool,
+}
 
 pub fn is_manual_role(role: &str) -> bool {
     matches!(role, ROLE | crate::releases::AGENT_ROLE)
@@ -37,6 +48,8 @@ pub enum DirectState {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Direct {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
     #[serde(default)]
     pub release_agent: bool,
     pub id: CommandId,
@@ -83,4 +96,35 @@ pub struct PromptDirect {
 pub struct SetDirectArchived {
     pub request_id: RequestId,
     pub archived: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectFinishAction { Adopt, Discard }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DirectFinishPreview {
+    pub ready: bool,
+    pub source: Option<CommandId>,
+    pub changes: Option<String>,
+    pub can_adopt: bool,
+    #[serde(default)]
+    pub can_convert_with_changes: bool,
+    #[serde(default)]
+    pub proposal: Option<DirectFinishProposal>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DirectFinishProposal {
+    pub action: String,
+    pub title: String,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FinishDirect {
+    pub request_id: RequestId,
+    pub action: DirectFinishAction,
+    pub source: Option<CommandId>,
 }

@@ -1,6 +1,7 @@
 //! Factory v1 wire contract, separate from the OpenCode API contract.
 use factory_core::*;
 pub mod directs;
+pub mod subagents;
 pub mod releases;
 
 pub const DELETE_TASK_CAPABILITY: &str = "delete-intent-v2";
@@ -604,7 +605,7 @@ pub struct PromptSession {
 }
 
 pub const SESSION_PROMPT_QUEUE_CAPABILITY: &str = "session-prompt-queue-v1";
-pub const SESSION_PROMPT_STEERING_CAPABILITY: &str = "session-prompt-steering-v1";
+pub const SESSION_PROMPT_STEERING_CAPABILITY: &str = "session-prompt-interrupt-v2";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -958,6 +959,8 @@ pub struct SaveTask {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitTask {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_project_knowledge: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_token: Option<RequestId>,
     pub task: SaveTask,
@@ -981,6 +984,8 @@ pub struct BeginTaskEdit {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TaskEdit {
     pub ticket: Ticket,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_project_knowledge: bool,
     pub edit_token: RequestId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_mcps: Vec<String>,

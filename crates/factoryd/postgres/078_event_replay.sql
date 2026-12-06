@@ -2878,6 +2878,8 @@ CREATE TABLE history_hosted_review (
 );
 CREATE TABLE history_direct (
     version_id bigserial PRIMARY KEY,
+    reference_present boolean,
+    reference_value bytea,
     event_sequence bigint UNIQUE REFERENCES events(sequence) ON DELETE CASCADE,
     request_id text COLLATE "C" UNIQUE REFERENCES requests(id) ON DELETE CASCADE,
     CHECK((event_sequence IS NULL)<>(request_id IS NULL)),
@@ -3055,6 +3057,8 @@ CREATE TABLE history_draft_reset_merger_commands (
 );
 CREATE TABLE history_task_edit (
     version_id bigserial PRIMARY KEY,
+    include_project_knowledge_present boolean,
+    include_project_knowledge_value boolean,
     event_sequence bigint UNIQUE REFERENCES events(sequence) ON DELETE CASCADE,
     request_id text COLLATE "C" UNIQUE REFERENCES requests(id) ON DELETE CASCADE,
     CHECK((event_sequence IS NULL)<>(request_id IS NULL)),

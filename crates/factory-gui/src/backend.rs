@@ -1120,6 +1120,14 @@ impl Backend {
             s.send(Event::Saved(result.map_err(|e| e.to_string())));
         });
     }
+    pub fn save_subagent_file(&self, root: CommandId, file: ArchiveBlob) {
+        let Some(client)=self.client.clone() else { return; };
+        let s=self.sender();
+        self.runtime.spawn(async move {
+            let result=crate::persistence::download_archive_bytes(&client,root,&file,&file.name,true).await;
+            s.send(Event::Saved(result.map_err(|e|e.to_string())));
+        });
+    }
     pub fn export_archive(&self, commands: Vec<CommandId>) {
         let Some(client) = self.client.clone() else {
             return;

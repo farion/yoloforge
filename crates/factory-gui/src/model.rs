@@ -89,7 +89,7 @@ impl Page {
         match self {
             Self::Tasks => crate::tr!("Intents"),
             Self::Questions => crate::tr!("Inbox"),
-            Self::Sessions => crate::tr!("Sessions"),
+            Self::Sessions => "Directs",
             Self::Releases => crate::tr!("Releases"),
             Self::ProjectActivity => crate::tr!("Projektaktivität"),
             Self::Synchronization => crate::tr!("Synchronisierung"),
@@ -718,19 +718,12 @@ pub(crate) fn session_role_page(c: &RunnerCommand) -> Page {
 }
 
 pub fn sessions_for_page(s: &Snapshot, project: ProjectId, page: Page) -> Vec<RunnerCommand> {
-    if page == Page::Sessions {
-        let mut commands = sessions(s, project, false);
-        commands.extend(sessions(s, project, true));
-        commands.extend(sessions_for_page(s, project, Page::Merger)
-            .into_iter().filter(|c| c.kind == CommandKind::RunAgent));
-        commands.sort_by_key(|c| std::cmp::Reverse((c.created_unix_ms, c.id)));
-        let mut seen = std::collections::BTreeSet::new();
-        commands.retain(|c| seen.insert(c.session_root()));
-        return commands;
-    }
+    if page == Page::Sessions { return Vec::new(); }
     if page == Page::ProjectActivity {
         let mut commands = sessions_for_page(s, project, Page::Supervisor);
         commands.extend(sessions_for_page(s, project, Page::Memorizer));
+        commands.extend(sessions_for_page(s, project, Page::Orchestrator)
+            .into_iter().filter(|command| command.kind == CommandKind::RunAgent));
         commands.sort_by_key(|c| std::cmp::Reverse((c.created_unix_ms, c.id)));
         return commands;
     }
