@@ -290,7 +290,6 @@ pub(super) async fn unregister(
 
 #[derive(Clone)]
 pub(crate) struct Entry {
-    pub key: String,
     pub kind: &'static str,
     pub id: String,
 }
@@ -512,22 +511,20 @@ mod tests {
                 token: "fcm-token".into(),
             },
             &Entry {
-                id: "inbox-id".into(),
-                kind: "question",
-                key: "internal-key".into(),
+                id: "42".into(),
+                kind: "entry",
             },
         );
         assert_eq!(
             data["message"]["data"],
             json!({
-                "id":"inbox-id","registration":"registration-id","kind":"question","factory":"Werkstatt"
+                "id":"42","registration":"registration-id","kind":"entry","factory":"Werkstatt"
             })
         );
         assert!(
             data["message"].get("notification").is_none(),
             "the app must validate its active binding before display"
         );
-        assert!(!data.to_string().contains("internal-key"));
     }
 
     #[tokio::test]

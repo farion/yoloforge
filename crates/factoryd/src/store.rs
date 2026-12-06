@@ -22,7 +22,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 86;
+pub const SCHEMA_VERSION: u32 = 87;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -270,6 +270,11 @@ impl Store {
             intent_state::migrate(&tx).map_err(|error|anyhow::anyhow!("Canonical intent migration failed: {error:?}"))?;
             tx.execute_batch("UPDATE factory_schema SET version=86")?;
             version=86;
+        }
+        if version == 86 {
+            tx.execute_batch(include_str!("../postgres/087_inbox.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=87")?;
+            version=87;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
@@ -925,6 +930,7 @@ mod command_storage;
 mod controls;
 mod desktop;
 mod desktop_reads;
+mod inbox;
 pub use desktop_reads::DesktopRead;
 mod relational;
 mod harness_storage;
@@ -983,12 +989,12 @@ fn append_event(tx: &Connection, kind: &str, id: &str, payload: &impl Serialize)
     structured_storage::insert_event(tx, kind, id, &serde_json::to_value(payload)?)
 }
 fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize) -> Result<()> {
-    let sequence = append_event(tx, kind, &id, payload)?;
-    if matches!(
-        kind,
-        "question.created" | "question.updated" | "scheduler.blocked" | INTENT_ATTENTION_EVENT
-    ) {
-        desktop::record_notification(tx, sequence, kind, &id, &serde_json::to_value(payload)?)?;
+    append_event(tx, kind, &id, payload)?;
+    match kind {
+        INTENT_ATTENTION_EVENT => inbox::problem(tx,&serde_json::from_value(serde_json::to_value(payload)?)?)?,
+        "project.deleted" => inbox::project_deleted(tx,&id)?,
+        "task.deleted" => inbox::ticket_deleted(tx,&id)?,
+        _ => {},
     }
     Ok(())
 }

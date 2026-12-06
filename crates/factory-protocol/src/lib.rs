@@ -1082,3 +1082,4 @@ pub mod client;
 pub mod project_sync;
 #[cfg(test)]
 mod intent_state_contract_tests;
+pub mod inbox;

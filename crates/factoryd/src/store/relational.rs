@@ -523,7 +523,9 @@ pub(super) fn save_ticket(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<(
 /// State/title/routing updates must never replace deferred or unloaded inputs.
 pub(super) fn save_ticket_header(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     ticket.draft=ticket.status==TicketState::Draft;
-    upsert_ticket_header(tx,ticket)
+    let previous=super::inbox::previous_ticket(tx,ticket.id)?;
+    upsert_ticket_header(tx,ticket)?;
+    super::inbox::ticket(tx,ticket,previous)
 }
 
 fn upsert_ticket_header(tx:&Transaction<'_>,ticket:&mut Ticket)->Result<()> {
@@ -578,6 +580,7 @@ pub(super) fn update_ticket_header(
     expected: Revision,
 ) -> Result<usize> {
     ticket.draft=ticket.status==TicketState::Draft;
+    let previous=super::inbox::previous_ticket(tx,ticket.id)?;
     let mut values = ticket_header_values(ticket);
     values.pop(); // state time is derived atomically, never client-supplied
     values.push(pg::ToValue::to_value(&expected.0));
@@ -587,7 +590,11 @@ pub(super) fn update_ticket_header(
         created_ms=$18,updated_ms=$19,state_changed_ms=CASE WHEN status IS DISTINCT FROM $6
             THEN $19 ELSE state_changed_ms END
         WHERE id=$1 AND revision=$20 RETURNING state_changed_ms",values,|r|r.get::<_,u64>(0)).optional()?;
-    if let Some(changed)=updated {ticket.state_changed_unix_ms=changed;Ok(1)} else {Ok(0)}
+    if let Some(changed)=updated {
+        ticket.state_changed_unix_ms=changed;
+        super::inbox::ticket(tx,ticket,previous)?;
+        Ok(1)
+    } else {Ok(0)}
 }
 
 pub(super) fn replace_ticket_dependencies(tx: &Transaction<'_>, ticket: &Ticket) -> Result<()> {

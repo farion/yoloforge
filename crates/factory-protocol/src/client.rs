@@ -63,6 +63,17 @@ impl From<ClientError> for RequestFailure {
 }
 
 impl FactoryClient {
+    pub async fn inbox(&self, query: &crate::inbox::Query) -> Result<crate::inbox::Page, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/inbox",self.base)).query(query).send().await).await
+    }
+
+    pub async fn inbox_badge(&self) -> Result<crate::inbox::Badge, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/inbox/badge",self.base)).send().await).await
+    }
+
+    pub async fn open_inbox_entry(&self,id:u64) -> Result<crate::inbox::Entry, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/inbox/{id}/open",self.base)).send().await).await
+    }
     fn with_ping(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let ping = self.ping_ms.load(std::sync::atomic::Ordering::Relaxed);
         if ping == u64::MAX { request } else { request.header("x-factory-ping-ms", ping) }

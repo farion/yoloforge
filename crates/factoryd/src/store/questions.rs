@@ -20,6 +20,7 @@ pub(super) fn request_clarification(
         orchestration_note: String::new(),
     };
     super::structured_storage::save_question(tx, &value)?;
+    super::inbox::question(tx,&value,None)?;
     event(tx, "question.created", id.to_string(), &value)
 }
 
@@ -95,12 +96,14 @@ fn answer_intent_clarification(tx: &Transaction<'_>, value: &mut Question, body:
 }
 
 pub(super) fn save(tx: &Transaction<'_>, question: &mut Question) -> Result<()> {
+    let previous=super::inbox::previous_question(tx,question.id)?;
     question.update_seq.0 = question
         .update_seq
         .0
         .checked_add(1)
         .ok_or(StoreError::Internal)?;
     super::structured_storage::save_question(tx, question)?;
+    super::inbox::question(tx,question,previous)?;
     event(tx, "question.updated", question.id.to_string(), question)
 }
 pub(super) fn load(tx: &Transaction<'_>, id: QuestionId) -> Result<Question> {
@@ -215,7 +218,7 @@ impl Store {
                     answer_request: None,
                 };
                 super::structured_storage::save_question(&tx, &value)?;
-                let sequence = append_event(&tx, "question.created", &value.id.to_string(), &value)?;
+                append_event(&tx, "question.created", &value.id.to_string(), &value)?;
                 if handoff {
                     let (decision, note) = match super::agent_handoff::request(&tx, &command, external) {
                         Ok(()) => ("once", "Übergabewunsch gespeichert; Runner sichert nach Turn-Ende den Review-Snapshot."),
@@ -238,8 +241,7 @@ impl Store {
                     super::question_orchestrator::try_documented_form(&tx, &value)?;
                     value = load(&tx, value.id)?;
                 }
-                super::desktop::record_notification(&tx, sequence, "question.created",
-                    &value.id.to_string(), &serde_json::to_value(&value)?)?;
+                super::inbox::question(&tx,&value,None)?;
                 if let Some(intent) = super::directs::intent_request(&tx, &command, &value)? {
                     if !intent.enqueue {
                         super::directs::save_intent(&tx, &command, &value, &intent)?;

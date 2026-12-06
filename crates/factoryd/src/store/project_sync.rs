@@ -609,7 +609,9 @@ pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oi
 }
 
 fn save(db: &Transaction<'_>, id: ProjectId, s: &wire::State) -> Result<()> {
-    super::project_sync_storage::save(db,id,s)
+    let previous=state(db,id)?.unwrap_or_default();
+    super::project_sync_storage::save(db,id,s)?;
+    super::inbox::sync(db,id,&previous,s)
 }
 
 pub(super) fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {

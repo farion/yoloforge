@@ -56,7 +56,8 @@ impl Store {
         )?;
         let count = tx
             .execute(
-                "INSERT INTO android_push_devices(id,owner,sender,token) VALUES($1,$2,$3,$4)
+                "INSERT INTO android_push_devices(id,owner,sender,token,inbox_cursor)
+                 VALUES($1,$2,$3,$4,COALESCE((SELECT max(id) FROM inbox_entries),0))
              ON CONFLICT(id) DO UPDATE SET sender=excluded.sender,token=excluded.token,retry_after=0
              WHERE android_push_devices.owner=excluded.owner AND (android_push_devices.sender<>excluded.sender OR android_push_devices.token<>excluded.token)",
                 params![id, owner, input.sender, input.token],
@@ -100,99 +101,16 @@ impl Store {
             (SELECT 1 FROM devices WHERE id=owner AND revoked=0)",
             [bootstrap],
         )?;
-        let targets = {
-            let mut stmt = tx.prepare("SELECT id,token FROM android_push_devices WHERE sender=$1 AND retry_after<=$2 ORDER BY rowid NULLS FIRST")?;
-            let rows = stmt.query_map(params![sender, now], |r| {
-                Ok(Target {
-                    id: r.get(0)?,
-                    token: r.get(1)?,
-                })
+        let batch = {
+            let mut stmt = tx.prepare("SELECT d.id,d.token,i.id FROM android_push_devices d
+                JOIN LATERAL (SELECT id FROM inbox_entries WHERE id>d.inbox_cursor ORDER BY id LIMIT 1) i ON true
+                WHERE d.sender=$1 AND d.retry_after<=$2 ORDER BY i.id,d.id LIMIT 32")?;
+            let rows = stmt.query_map(params![sender,now], |r| {
+                let id = r.get::<_,u64>(2)?.to_string();
+                Ok((Target { id:r.get(0)?, token:r.get(1)? }, Entry {kind:"entry",id}))
             })?;
-            rows.collect::<std::result::Result<Vec<_>, _>>()?
+            rows.collect::<pg::Result<Vec<_>>>()?
         };
-        if targets.is_empty() {
-            tx.commit()?;
-            return Ok(Vec::new());
-        }
-        let questions: Vec<Question> = super::structured_storage::query_questions(
-            &tx,
-            &format!(
-                "SELECT {} FROM questions q JOIN commands c ON c.id=q.command_id
-                 JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
-                 WHERE q.state IN ('pending','rejected')
-                 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
-                 ORDER BY q.rowid NULLS FIRST",
-                super::structured_storage::QUESTION_HEADER_COLS,
-            ),
-            [],
-        )?;
-        let mut entries: Vec<Entry> = questions
-            .into_iter()
-            .filter(|q| {
-                q.state != QuestionState::Pending
-                    || q.orchestration_note != QUESTION_AUTOMATION_PENDING
-            })
-            .map(|q| Entry {
-                key: format!("question/{}/{}", q.id, q.update_seq.0),
-                kind: "question",
-                id: q.id.to_string(),
-            })
-            .collect();
-        let problems = desktop::intent_problems(&tx)?;
-        let resets: Vec<DraftReset> = workflow_storage::query_draft_resets(
-            &tx,
-            "SELECT request_id,ticket_id,command_id,root_id,stream_id,ownership_epoch::text AS ownership_epoch,completed<>0 AS is_completed
-             FROM draft_resets WHERE completed=0",
-            [],
-        )?.into_iter().map(|(d, _)| d).collect();
-        let problem_ids: Vec<String> = problems.iter().map(|p| p.ticket_id.to_string()).collect();
-        let active_tickets: std::collections::BTreeMap<TicketId, Ticket> = relational::select_tickets_without_blobs(
-            &tx,
-            "SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
-             WHERE t.id=ANY($1::text[]) AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-            [problem_ids],
-        )?.into_iter().map(|t| (t.id, t)).collect();
-        for problem in problems {
-            let Some(t) = active_tickets.get(&problem.ticket_id) else { continue };
-            if !t.draft
-                && !delivery_retry_pending(t)
-                && !resets
-                    .iter()
-                    .any(|r| r.ticket_id == t.id && r.command_id == problem.command_id)
-                && t.status.requires_attention()
-                && (matches!(t.status.lifecycle(), TicketState::Blocked | TicketState::InProgress)
-                    && t.execution_command == Some(problem.command_id)
-                    || problem.solution == Some(IntentSolution::ReassignSession)
-                        && matches!(t.status.lifecycle(), TicketState::Backlog | TicketState::Ready)
-                        && t.execution_command.is_none()
-                        && t.requested_session == Some(problem.command_id))
-            {
-                entries.push(Entry {
-                    key: format!("problem/{}/{}", t.id, problem.command_id),
-                    kind: "problem",
-                    id: t.id.to_string(),
-                });
-            }
-        }
-        let mut batch = Vec::new();
-        {
-            let mut delivered = tx.prepare(
-                "SELECT EXISTS(SELECT 1 FROM android_push_delivered WHERE device=$1 AND entry=$2)",
-            )?;
-            for target in targets {
-                for entry in &entries {
-                    if !delivered
-                        .query_row(params![target.id, entry.key], |r| r.get::<_, bool>(0))?
-                    {
-                        batch.push((target, entry.clone()));
-                        break;
-                    }
-                }
-                if batch.len() >= 32 {
-                    break;
-                }
-            }
-        }
         tx.commit()?;
         Ok(batch)
     }
@@ -207,9 +125,8 @@ impl Store {
         let db = self.0.get().map_err(|_| StoreError::Internal)?;
         match result {
             Delivery::Sent => db.execute(
-                "INSERT INTO android_push_delivered(device,entry)
-                 SELECT id,$3 FROM android_push_devices WHERE id=$1 AND token=$2 ON CONFLICT DO NOTHING",
-                params![target.id, target.token, entry.key],
+                "UPDATE android_push_devices SET inbox_cursor=GREATEST(inbox_cursor,$3) WHERE id=$1 AND token=$2",
+                params![target.id, target.token, entry.id.parse::<u64>().map_err(|_|StoreError::Internal)?],
             )?,
             Delivery::Unregistered => db.execute(
                 "DELETE FROM android_push_devices WHERE id=$1 AND token=$2",

@@ -97,6 +97,7 @@ fn blocker(tx: &Transaction<'_>, ticket: TicketId, reason: &str, solution: &str)
     tx.execute("UPDATE input_purges SET checked_ms=$2,blocker=$3,solution=$4 WHERE ticket_id=$1",
         params![ticket.to_string(), super::super::unix_ms(), reason, solution])?;
     if previous != (Some(reason.into()), Some(solution.into())) {
+        super::inbox::purge(tx,ticket,Some(&format!("{reason} {solution}")))?;
         event(tx, "attachments.purge_blocked", ticket.to_string(),
             &serde_json::json!({"ticket_id":ticket,"blocker":reason,"solution":solution}))?;
     }
@@ -484,6 +485,7 @@ fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
             tx.execute("UPDATE input_purges SET complete=1,cleanup_phase=0,cleanup_item=0,cleanup_after=0,
                 blocker=NULL,solution=NULL WHERE ticket_id=$1",
                 [ticket.to_string()])?;
+            super::inbox::purge(tx,ticket,None)?;
             event(tx, "attachments.purged", ticket.to_string(), &serde_json::json!({"ticket_id":ticket}))?;
             return Ok(());
         }

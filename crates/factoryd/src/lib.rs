@@ -330,10 +330,9 @@ pub fn router_with_shutdown(
             "/v1/runners/{runner}/instances",
             axum::routing::put(desktop::report_instances),
         )
-        .route("/v1/notifications", get(desktop::notifications))
-        .route("/v1/notifications/unread", get(desktop::unread_notifications))
-        .route("/v1/notifications/read", post(desktop::mark_notifications))
-        .route("/v1/notifications/read-all", post(desktop::mark_all_notifications))
+        .route("/v1/inbox", get(desktop::inbox))
+        .route("/v1/inbox/badge", get(desktop::inbox_badge))
+        .route("/v1/inbox/{id}/open", post(desktop::open_inbox_entry))
         .route("/v1/projects/{id}/directs", get(direct_routes::list))
         .route("/v1/projects/{id}/releases", get(releases::overview).post(releases::start))
         .route("/v1/projects/{id}/release-agent", post(releases::agent))
@@ -355,10 +354,6 @@ pub fn router_with_shutdown(
         .route("/v1/commands/{id}/manual-prompt", post(review_routes::manual_prompt)
             .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/directs/{id}/archive", post(direct_routes::archive))
-        .route(
-            "/v1/notifications/status",
-            post(desktop::notification_states),
-        )
         .route(
             "/v1/projects/{id}/supervisor",
             get(supervisor_routes::read).put(supervisor_routes::configure),

@@ -544,72 +544,14 @@ pub(super) async fn event_history(
     .await
 }
 
-pub(super) async fn notifications(
-    State(app): State<App>,
-    axum::Extension(p): axum::Extension<Principal>,
-    Query(query): Query<NotificationQuery>,
-) -> Response {
-    let owner = p
-        .device_id
-        .map_or_else(|| "bootstrap".to_string(), |id| id.to_string());
-    db_call(RequestId::new(), move || {
-        app.store.notifications_filtered(&owner, query.before, query.unread_only)
-    })
-    .await
+pub(super) async fn inbox(State(app): State<App>, Query(query): Query<factory_protocol::inbox::Query>) -> Response {
+    db_call(RequestId::new(), move || app.store.inbox_page(query)).await
 }
-pub(super) async fn unread_notifications(
-    app: State<App>,
-    principal: axum::Extension<Principal>,
-    Query(mut query): Query<NotificationQuery>,
-) -> Response {
-    query.unread_only = true;
-    notifications(app, principal, Query(query)).await
+
+pub(super) async fn inbox_badge(State(app): State<App>) -> Response {
+    db_call(RequestId::new(), move || app.store.inbox_badge()).await
 }
-pub(super) async fn mark_all_notifications(
-    State(app): State<App>,
-    axum::Extension(p): axum::Extension<Principal>,
-    Json(body): Json<MarkAllNotifications>,
-) -> Response {
-    let owner = p.device_id.map_or_else(|| "bootstrap".to_string(), |id| id.to_string());
-    db_call(body.request_id, move || app.store.mark_all_notifications(&owner,body)).await
-}
-pub(super) async fn mark_notifications(
-    State(app): State<App>,
-    axum::Extension(p): axum::Extension<Principal>,
-    body: Result<Json<MarkNotifications>, JsonRejection>,
-) -> Response {
-    let Ok(Json(body)) = body else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            ErrorCode::InvalidRequest,
-            "Invalid read receipt",
-        );
-    };
-    let owner = p
-        .device_id
-        .map_or_else(|| "bootstrap".to_string(), |id| id.to_string());
-    db_call(body.request_id, move || {
-        app.store.mark_notifications(&owner, body)
-    })
-    .await
-}
-pub(super) async fn notification_states(
-    State(app): State<App>,
-    axum::Extension(p): axum::Extension<Principal>,
-    body: Result<Json<NotificationReadQuery>, JsonRejection>,
-) -> Response {
-    let Ok(Json(body)) = body else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            ErrorCode::InvalidRequest,
-            "Invalid notification status query",
-        );
-    };
-    let owner = p
-        .device_id
-        .map_or_else(|| "bootstrap".to_string(), |id| id.to_string());
-    db_call(RequestId::new(), move || {
-        app.store.notification_states(&owner, &body.ids)
-    })
-    .await
+
+pub(super) async fn open_inbox_entry(State(app): State<App>, Path(id): Path<u64>) -> Response {
+    db_call(RequestId::new(), move || app.store.open_inbox_entry(id)).await
 }
