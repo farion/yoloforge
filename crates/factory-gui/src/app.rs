@@ -160,6 +160,62 @@ mod indexed_context_tests {
     }
 
     #[test]
+    fn completed_reviewer_from_compact_poll_remains_selectable_in_opencode() {
+        let mut app = crate::tests::fixture();
+        let original = app.snapshot.as_deref().unwrap().clone();
+        let intent = &original.tickets[0];
+        let implementation = &original.commands[0];
+        let mut compact = original.clone();
+        compact.questions.clear();
+        compact.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        app.snapshot = Some(std::sync::Arc::new(compact.clone()));
+        app.view_intent_run(intent.id, Some(implementation.id));
+        app.backend.emit_for_test(Event::IntentContext(intent.id, Ok(desktop_reads::IntentContext {
+            intent: desktop_reads::IntentRow::from_ticket(intent), commands: compact.commands.clone(),
+            streams: compact.streams.clone(), questions: vec![], next_before: None,
+        })));
+        app.receive();
+
+        let mut review = implementation.clone();
+        review.id = CommandId::new();
+        review.created_unix_ms += 1;
+        review.state = CommandState::Succeeded;
+        review.agent_progress = None;
+        let mut controller = original.streams.iter().find(|s| s.id == implementation.stream_id).unwrap().clone();
+        controller.id = StreamId::new();
+        controller.ticket_ids.clear();
+        review.stream_id = controller.id;
+        let spec = review.agent_spec.as_mut().unwrap();
+        spec.role = "reviewer".into();
+        spec.read_only = true;
+        spec.review_of = Some(intent.id);
+        spec.review_source = Some(implementation.id);
+        let mut with_review = compact.clone();
+        with_review.streams.push(controller);
+        with_review.commands.push(review.clone());
+        app.backend.emit_for_test(Event::Snapshot(Ok(with_review)));
+        app.receive();
+        app.backend.emit_for_test(Event::Snapshot(Ok(compact)));
+        app.receive();
+
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let _ = draw(&mut app, vec![]);
+        let mut text = Vec::new();
+        for shape in draw(&mut app, vec![]).shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|line| line == "Reviewer"));
+        let rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", "Reviewer")))).unwrap();
+        let _ = draw(&mut app, crate::tests::click_events(rect.center()));
+        assert_eq!(app.tabs.len(), 1);
+        let tab = &app.tabs[app.active_tab - 1];
+        assert_eq!(tab.selected_execution, Some(review.id));
+        assert_eq!(tab.root, review.id);
+    }
+
+    #[test]
     fn indexed_list_preview_without_attachments_still_requires_full_intent_read() {
         let mut app=crate::tests::fixture();
         let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -2250,7 +2306,9 @@ impl App {
                     }
                     if s.server_capabilities.iter().any(|c| c==factory_protocol::desktop_reads::CAPABILITY) {
                         if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get_mut(i)) {
-                            let refreshed=s.commands.iter().filter(|c|tab.phase_commands.contains_key(&c.id))
+                            let refreshed=s.commands.iter().filter(|c|tab.phase_commands.contains_key(&c.id)
+                                || tab.intent.is_some_and(|id| c.agent_spec.as_ref()
+                                    .is_some_and(|spec| spec.role == "reviewer" && spec.review_of == Some(id))))
                                 .cloned().collect::<Vec<_>>();
                             tab.remember_phases(refreshed);
                             for command in tab.phase_commands.values() {

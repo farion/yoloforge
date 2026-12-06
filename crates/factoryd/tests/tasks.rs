@@ -340,6 +340,30 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
     assert_eq!(review.agent_spec.as_ref().unwrap().review_source, Some(implementer.id));
     assert!(s.run_intent_action(ticket.id, RunIntentAction { request_id: RequestId::new(),
         expected_revision: validating.revision, action: IntentAction::Merge }, None).is_err());
+
+    assert_ne!(review.stream_id, implementer.stream_id);
+    agent_reply(&s, &review, r#"{"action":"approve"}"#);
+    assert!(s.task_history(ticket.id, None).unwrap().entries.iter().any(|entry|
+        entry.command_id == Some(review.id) && entry.message == "Reviewer-Lauf abgeschlossen"));
+    let assert_review = |commands: &[RunnerCommand]| {
+        let [found]: [&RunnerCommand; 1] = commands.iter().filter(|c| c.id == review.id)
+            .collect::<Vec<_>>().try_into().unwrap();
+        assert_eq!(found.state, CommandState::Succeeded);
+        let spec = found.agent_spec.as_ref().unwrap();
+        assert_eq!(spec.role, "reviewer");
+        assert_eq!(spec.review_of, Some(ticket.id));
+        assert_eq!(spec.review_source, Some(implementer.id));
+        assert!(spec.prompt.is_empty(), "Reviewer prompt is execution detail");
+    };
+    let context = s.intent_context(ticket.id, None).unwrap();
+    assert_review(&context.commands);
+    assert!(context.streams.iter().any(|stream| stream.id == review.stream_id));
+    let view = |id| s.desktop_view(&desktop_reads::ViewQuery {
+        view: "intent".into(), project: Some(project.id), intent: Some(id), ..Default::default()
+    }).unwrap();
+    assert_review(&view(ticket.id).snapshot.commands);
+    assert!(!view(normal.id).snapshot.commands.iter().any(|c| c.id == review.id));
+    assert!(!s.intent_context(normal.id, None).unwrap().commands.iter().any(|c| c.id == review.id));
 }
 
 #[test]
