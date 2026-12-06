@@ -895,9 +895,9 @@ mod automatic_runner_tests {
                 .into_iter().find(|entry|entry.ticket_id==Some(ticket.id)
                     && entry.kind==factory_protocol::inbox::Kind::RunnerOffline).unwrap();
             let restart=|| factory_protocol::inbox::RestartOffline {request_id:RequestId::new()};
-            if started {
+            if accepted {
                 assert!(store.restart_offline_intent(case.id,restart()).is_err(),
-                    "Start authorization fences restarts until the old execution is safely stopped");
+                    "Accepted ownership fences restarts until the old execution is safely stopped");
                 if !rebooted {continue;}
                 store.observe_native_runner_boot(source, Some(boot("b", "2"))).unwrap();
                 assert!(store.restart_offline_intent(case.id,restart()).is_err());

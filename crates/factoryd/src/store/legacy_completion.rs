@@ -167,7 +167,7 @@ mod tests {
         for guard in ["expected_revision","s.runner_id=c.runner_id","s.ownership_epoch=c.ownership_epoch",
             "mt.revision=$6","live.state IN ('pending','accepted')","r.publication_confirmed",
             "SELECT version FROM factory_schema"] {assert!(code.contains(guard),"{guard}");}
-        let migration=include_str!("../../postgres/086_canonical_intent_state.sql");
+        let migration=include_str!("../../postgres/086_canonical_intent_state.sql").replace("\r\n","\n");
         assert!(migration.contains("WHEN t.status='done' AND c.state='succeeded' AND result.publication_confirmed\n     THEN 'legacy_factory_confirmed'"));
     }
 }

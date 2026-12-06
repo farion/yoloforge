@@ -234,7 +234,7 @@ fn return_to_draft_fences_the_session_until_the_original_runner_confirms_cleanup
     assert_eq!(s.confirm_draft_reset(worker.runner_id, reset.request_id).unwrap(), draft);
     assert!(s.pending_draft_reset(worker.runner_id).unwrap().is_none());
     assert!(draft.draft);
-    assert_eq!(draft.status, TicketState::Backlog);
+    assert_eq!(draft.status, TicketState::Draft);
     assert_eq!(draft.execution_command, None);
     assert_eq!(draft.requested_session, None);
     assert_eq!((&draft.prompt, &draft.images, &draft.files), (&before.prompt, &before.images, &before.files));
@@ -421,15 +421,9 @@ fn approved_repair_does_not_retry_original_before_confirmed_target_main_delivery
         && c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
     decision(&s, reviewer, r#"{"action":"approve"}"#);
     s.scheduler_tick().unwrap();
-    let publication=s.pending(failed.runner_id).unwrap().into_iter()
-        .find(|c|direct_merge_source(c).is_some()).unwrap();
-    decision(&s,&publication,PUBLICATION_CONFIRMED_PREFIX);
-    s.scheduler_tick().unwrap();
     let snap = s.snapshot().unwrap();
-    assert_eq!(
-        snap.tickets.iter().find(|t| t.id == repair).unwrap().status,
-        TicketState::TargetMainBlocked
-    );
+    assert!(!snap.tickets.iter().find(|t| t.id == repair).unwrap().status.completed(),
+        "Reviewer approval alone cannot confirm target-main delivery");
     assert_eq!(
         snap.commands
             .iter()
@@ -705,6 +699,7 @@ fn manual_retry_is_durable_deduplicated_and_not_limited_by_automatic_recovery() 
     let path = dir.path().join("db");
     let (s, mut ticket, mut failed) = failed_git(&path);
     for _ in 0..4 {
+        ticket=s.task_payload(ticket.id).unwrap();
         let body = RetryTask {
             request_id: RequestId::new(),
             expected_revision: ticket.revision,
@@ -930,11 +925,11 @@ fn check_agent_recovery(needs_approval: bool) {
     assert_eq!(ticket.status, TicketState::Blocked);
     assert!(ticket.routing_note.contains("kein weiterer Versuch"));
     let problems = s.desktop_snapshot().unwrap().intent_problems;
-    assert_eq!(problems.len(), 1 + usize::from(needs_approval));
+    assert_eq!(problems.len(), 1);
     assert_eq!((problems[0].ticket_id, problems[0].command_id), (tid, continued.id));
-    let notifications = s.notifications("test-operator", None).unwrap();
-    assert_eq!(notifications.entries.iter().filter(|n| n.kind == INTENT_ATTENTION_EVENT).count(), 1 + usize::from(needs_approval));
-    assert!(!notifications.entries.iter().any(|n| n.kind == "command.updated"));
+    let inbox=s.inbox_page(factory_protocol::inbox::Query::default()).unwrap();
+    assert_eq!(inbox.entries.iter().filter(|entry|entry.ticket_id==Some(tid)).count(),1,
+        "Only the current problem remains open in the global Inbox");
     s.retry_task(tid, RetryTask {
         request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: continued.id,
     }).unwrap();

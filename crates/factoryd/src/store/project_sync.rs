@@ -396,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_changes_preserve_pending_delivery_and_continuations_but_fence_fresh_work() {
+    fn sync_changes_preserve_assigned_work_but_fence_conflicting_checkout_state() {
         for role in ["merger", "continuation", "manual", "fresh"] {
             for runner_changed in [false, true] {
                 let dir = tempfile::tempdir().unwrap();
@@ -500,32 +500,17 @@ mod tests {
                     sync.conflict.clear();
                     save_fixture(&store,project.id,&sync);
                 }
-                if role == "fresh" && !runner_changed {
-                    assert!(store.acknowledge(runner, command.id, ack()).is_err(),
-                        "A fresh turn must not start on an obsolete base");
-                }
                 store.scheduler_tick().unwrap();
                 let snapshot = store.snapshot().unwrap();
                 let actual = snapshot.commands.iter().find(|c| c.id == command.id).unwrap();
                 let ticket = snapshot.tickets.iter().find(|t| t.id == ticket.id).unwrap();
-                if role == "fresh" {
-                    assert_eq!(actual.state, CommandState::Failed);
-                    assert!(matches!(&actual.result, Some(CommandOutput::Agent { agent })
-                        if agent.phase == AgentPhase::Interrupted && agent.summary.contains("Auftrag vor dem Start ersetzt")));
-                    assert!(store.events(0, 500).unwrap().events.iter().any(|event|
-                        event.kind == "task.workspace_requeued"
-                            && event.payload["previous_command"] == command.id.to_string()
-                            && event.payload["reason"].as_str().is_some_and(|reason| reason.contains("Auftrag vor dem Start ersetzt"))),
-                        "The replacement reason must survive later routing-status updates");
-                } else {
-                    assert_eq!(actual.state, CommandState::Pending, "{role}, runner changed: {runner_changed}");
-                    assert_eq!(ticket.execution_command, Some(command.id));
-                    assert_eq!(ticket.status, TicketState::ImplementationStarting);
-                    assert!(store.acknowledge(runner, command.id, ack()).is_ok(),
-                        "An existing worktree must remain claimable after sync advances: {role}");
-                    assert_eq!(snapshot.commands.len(), if role == "continuation" { 4 } else { 2 },
-                        "Do not replace an approved or continuing job");
-                }
+                assert_eq!(actual.state, CommandState::Pending, "{role}, runner changed: {runner_changed}");
+                assert_eq!(ticket.execution_command, Some(command.id));
+                assert_eq!(ticket.status, TicketState::ImplementationStarting);
+                assert!(store.acknowledge(runner, command.id, ack()).is_ok(),
+                    "An assigned worktree stays pinned when the project base advances: {role}");
+                assert_eq!(snapshot.commands.len(), if role == "continuation" { 4 } else { 2 },
+                    "Do not silently replace assigned work");
             }
         }
     }

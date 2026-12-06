@@ -40,7 +40,8 @@ mod tests {
     #[test]
     fn takeover_requires_a_fresh_absolute_exact_commit_observation() {
         let mut receipt=factory_protocol::project_sync::AdoptEmptyMerger {
-            request_id:RequestId::new(),command:CommandId::new(),directory:"/retired/merger".into(),
+            request_id:RequestId::new(),command:CommandId::new(),
+            directory:if cfg!(windows) {r"C:\retired\merger"} else {"/retired/merger"}.into(),
             head:"a".repeat(40),session:"ses_factory_example".into(),observed_ms:1_000_000,
         };
         assert!(valid_takeover_observation(&receipt,1_600_000));
@@ -48,7 +49,7 @@ mod tests {
         assert!(!valid_takeover_observation(&receipt,999_999));
         receipt.directory="relative/path".into();
         assert!(!valid_takeover_observation(&receipt,1_000_000));
-        receipt.directory="/retired/merger".into();
+        receipt.directory=if cfg!(windows) {r"C:\retired\merger"} else {"/retired/merger"}.into();
         receipt.head="main".into();
         assert!(!valid_takeover_observation(&receipt,1_000_000));
     }
