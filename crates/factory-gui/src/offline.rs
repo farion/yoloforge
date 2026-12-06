@@ -257,6 +257,7 @@ impl App {
                 "/v1/tasks/submit-with-model".into(),
                 json!(factory_protocol::models::SubmitTaskWithModel {
                     submission: SubmitTask {
+                        include_project_knowledge: item.draft.include_project_knowledge,
                         edit_token: None,
                         draft: true,
                         files: item.draft.files,
@@ -265,7 +266,7 @@ impl App {
                             id: None,
                             expected_revision: Revision(0),
                             project_id: item.draft.project,
-                            requested_session: item.draft.requested_session,
+                            requested_session: None,
                             prompt: item.draft.prompt,
                             images: item.draft.images
                         },

@@ -1,4 +1,4 @@
-//! Extract branch-scoped observations once, only from finalized successful work.
+//! Extract project-wide observations only from a successfully integrated main commit.
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +35,48 @@ fn clip(s: &str, max: usize) -> String {
     }
     s[..end].into()
 }
-pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
+pub(super) struct Input {
+    source: CommandId,
+    integrated: String,
+    base: String,
+    details: String,
+}
+
+pub(super) fn inputs(store: &Store) -> Result<std::collections::BTreeMap<ProjectId, Input>> {
+    let rows = {
+        let db = store.0.read().map_err(|_| StoreError::Internal)?;
+        let confirmed = super::main_delivery::CONFIRMED_SQL;
+        let mut stmt = db.prepare(&format!("SELECT p.id,i.command_id,i.base_oid,i.result_oid
+            FROM active_projects p JOIN scheduler_policies policy ON policy.project_id=p.id AND policy.enabled
+            JOIN LATERAL (SELECT i.command_id,i.base_oid,i.result_oid FROM project_integrations i
+                JOIN commands c ON c.id=i.command_id AND c.state='succeeded'
+                JOIN archive_status a ON a.command_id=c.id AND a.final_scan_complete
+                WHERE i.project_id=p.id AND i.status='integrated' AND i.command_id IS NOT NULL
+                    AND i.base_oid IS NOT NULL AND i.base_oid<>i.result_oid AND ({confirmed})
+                    AND NOT EXISTS(SELECT 1 FROM memory_evaluations e WHERE e.source_command_id=i.command_id)
+                ORDER BY i.sequence LIMIT 1) i ON true
+            WHERE NOT p.paused AND p.base_branch='main'
+                AND NOT EXISTS(SELECT 1 FROM memory_evaluations e JOIN commands c ON c.id=e.command_id
+                    JOIN streams s ON s.id=c.stream_id WHERE s.project_id=p.id AND e.outcome='pending')
+            ORDER BY p.id LIMIT 4"))?;
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
+            .collect::<pg::Result<Vec<_>>>()?
+    };
+    let mut inputs = std::collections::BTreeMap::new();
+    for (project, source, base, integrated) in rows {
+        if !valid_git_oid(&base) || !valid_git_oid(&integrated) { continue; }
+        let project: ProjectId = project.parse().map_err(|_| StoreError::Internal)?;
+        let repo = store.3.join(project.to_string());
+        let Ok(details) = super::project_sync::checked(&repo, &[
+            "diff", "--no-ext-diff", "--no-textconv", "--stat=120,90,100", &base, &integrated, "--",
+        ]) else { continue; };
+        inputs.insert(project, Input { source: source.parse().map_err(|_| StoreError::Internal)?,
+            base, integrated, details: clip(&details, 8192) });
+    }
+    Ok(inputs)
+}
+
+pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Input>) -> Result<()> {
     let pending = super::workflow_storage::pending_memory_evaluations(tx, p.project_id)?;
     for mut e in pending {
         let c = load(tx, e.command_id)?;
@@ -55,14 +96,11 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                             .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
                     {
                         let source = load(tx, e.source_command_id)?;
-                        let owner = super::work::stream(tx, source.stream_id)?;
-                        if source.state == CommandState::Succeeded
-                            && owner.project_id == p.project_id
-                        {
+                        if let Some(integrated) = integrated_commit(tx, p.project_id, source.id)? {
                             let replacement = if let Some(id) = extraction.supersedes {
                                 let candidate = e.candidates.iter().find(|n| n.id == id);
                                 let old = super::catalog_storage::load_knowledge(tx, id)?;
-                                if !matches!((candidate,old.as_ref()),(Some(candidate),Some(old)) if old.revision==candidate.expected_revision && !old.retired && old.superseded_by.is_none() && old.project_id==p.project_id && old.branch.as_deref()==Some(owner.branch.as_str()) && old.ticket_id.is_none() && old.priority==1)
+                                if !matches!((candidate,old.as_ref()),(Some(candidate),Some(old)) if old.revision==candidate.expected_revision && !old.retired && old.superseded_by.is_none() && old.project_id==p.project_id && old.branch.is_none() && old.ticket_id.is_none() && old.priority==1)
                                 {
                                     e.outcome = "stale_or_unoffered_knowledge_replacement".into();
                                     save(tx, &e)?;
@@ -73,13 +111,13 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                                 None
                             };
                             let note=Store::create_knowledge_in(tx,&CreateKnowledge{
-                                request_id:RequestId::new(),project_id:p.project_id,ticket_id:None,branch:Some(owner.branch),
-                                title:format!("Session-Erkenntnisse {}",source.id),
-                                content:format!("Modellabgeleitete Beobachtungen; gegen das Quellenarchiv pruefen. Keine projektweit bestaetigten Vorgaben.\n{}",extraction.memory),
-                                source:format!("Automatic extraction {}; source archive {}",e.command_id,source.id),source_command:Some(source.id),priority:1,supersedes:replacement,
+                                request_id:RequestId::new(),project_id:p.project_id,ticket_id:None,branch:None,
+                                title:format!("Erkenntnisse aus main · {}",&integrated[..12]),
+                                content:format!("Modellabgeleitete Beobachtungen, keine verbindlichen Projektvorgaben.\n{}",extraction.memory),
+                                source:format!("Memorizer {}; integrated main commit {}",e.command_id,integrated),source_command:Some(source.id),priority:1,supersedes:replacement,
                             })?;
                             e.knowledge_id = Some(note.id);
-                            e.outcome = "stored_branch_observation".into();
+                            e.outcome = "stored_project_observation".into();
                         }
                     }
                 }
@@ -96,38 +134,32 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     if working {
         return Ok(());
     }
-    let source=super::command_storage::select(tx,"SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id JOIN archive_status a ON a.command_id=c.id LEFT JOIN command_agents ca ON ca.command_id=c.id LEFT JOIN memory_evaluations e ON e.source_command_id=c.id WHERE s.project_id=$1 AND c.state='succeeded' AND c.kind='run_agent' AND NOT COALESCE(ca.read_only,false) AND a.final_scan_complete AND e.source_command_id IS NULL
-         AND NOT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE r.agent_id=c.id AND factory_intent_lifecycle(t.status) IN ('in_progress','validating','rework_queued','blocked','cancelled'))
-         AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=c.id AND v.rework_id IS NOT NULL)
-         AND NOT EXISTS(SELECT 1 FROM validations v JOIN tickets t ON t.id=v.ticket_id
-             WHERE v.source_id=c.id AND v.retired=0 AND factory_intent_lifecycle(t.status)<>'done')
-        AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
-        AND NOT EXISTS(SELECT 1 FROM manual_sessions m LEFT JOIN commands source ON source.id=m.review_source
-            WHERE m.stream_id=c.stream_id AND (m.held=1 OR c.rowid<source.rowid))
-        ORDER BY c.rowid NULLS FIRST LIMIT 1",[p.project_id.to_string()])?.pop();
-    let Some(source) = source else {
+    let Some(input) = input else {
         return Ok(());
     };
+    if integrated_commit(tx, p.project_id, input.source)?.as_deref() != Some(&input.integrated)
+        || tx.query_row("SELECT EXISTS(SELECT 1 FROM memory_evaluations WHERE source_command_id=$1)",
+            [input.source.to_string()], |r| r.get::<_, bool>(0))? { return Ok(()); }
+    let source = load(tx, input.source)?;
     let Some(controller) = super::question_orchestrator::controller(tx, p)? else {
         return Ok(());
     };
-    let owner = super::work::stream(tx, source.stream_id)?;
     let summary = match &source.result {
         Some(CommandOutput::Agent { agent }) => agent.summary.as_str(),
-        _ => return Ok(()),
+        _ => "",
     };
     let candidates = super::catalog_storage::query_knowledge(
         tx,
-        "WHERE k.project_id=$1 AND k.ticket_id IS NULL AND k.priority=1 AND k.branch=$2 AND k.retired=0 AND k.superseded_by IS NULL
-         AND EXISTS(SELECT 1 FROM memory_evaluations e WHERE e.knowledge_id=k.id AND e.outcome='stored_branch_observation')
+        "WHERE k.project_id=$1 AND k.ticket_id IS NULL AND k.priority=1 AND k.branch IS NULL AND k.retired=0 AND k.superseded_by IS NULL
+         AND EXISTS(SELECT 1 FROM memory_evaluations e WHERE e.knowledge_id=k.id AND e.outcome='stored_project_observation')
          ORDER BY k.rowid DESC NULLS LAST LIMIT 8",
-        params![p.project_id.to_string(), owner.branch],
+        params![p.project_id.to_string()],
     )?;
     let offered = candidates
         .iter()
         .map(|n| serde_json::json!({"id":n.id,"revision":n.revision,"memory":n.content}))
         .collect::<Vec<_>>();
-    let evidence = serde_json::json!({"command":source.id,"branch":owner.branch,"task":source.agent_spec.as_ref().map(|a|clip(&a.prompt,4000)),"reported_result":clip(summary,4000),"previous_model_observations":offered});
+    let evidence = serde_json::json!({"command":source.id,"base_commit":input.base,"integrated_main_commit":input.integrated,"verified_change_stat":input.details,"reported_result":clip(summary,4000),"previous_model_observations":offered});
     let prompt = embedded_prompt!("memorizer/extract-observations.md", evidence = evidence);
     let pins = super::models::for_command(tx, &source)?;
     let c = Store::enqueue_with_model(
@@ -159,4 +191,11 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                 .collect(),
         },
     )
+}
+
+fn integrated_commit(tx: &Transaction<'_>, project: ProjectId, source: CommandId) -> Result<Option<String>> {
+    let confirmed = super::main_delivery::CONFIRMED_SQL;
+    Ok(tx.query_row(&format!("SELECT i.result_oid FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
+        WHERE i.project_id=$1 AND i.command_id=$2 AND i.status='integrated' AND i.base_oid<>i.result_oid
+            AND p.base_branch='main' AND ({confirmed})"), params![project.to_string(), source.to_string()], |r| r.get(0)).optional()?)
 }

@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 
-const toolName = "factory_save_intent"
-const approval = "factory_direct_intent"
+const toolName = "factory_propose_direct_completion"
+const approval = "factory_direct_propose_finish"
 
 export default Plugin.define({
   id: "yoloforge.direct-intents",
@@ -43,16 +43,16 @@ export default Plugin.define({
       })
       editor.add({
         name: toolName,
-        description: FACTORY_SAVE_INTENT_DESCRIPTION,
+        description: "Propose how to finish this Direct. The turn ends normally; only the user's later GUI confirmation can act on its final Git snapshot.",
         options: { codemode: false },
         input: {
           type: "object",
           properties: {
             title: { type: "string", minLength: 1, maxLength: 80 },
             prompt: { type: "string", minLength: 1, maxLength: 12000, description: FACTORY_INTENT_BRIEF_DESCRIPTION },
-            enqueue: { type: "boolean" },
+            action: { type: "string", enum: ["intent_with_changes", "intent_without_changes", "adopt", "discard"] },
           },
-          required: ["title", "prompt", "enqueue"],
+          required: ["title", "prompt", "action"],
           additionalProperties: false,
         },
         execute: async (input, context) => {
@@ -67,11 +67,11 @@ export default Plugin.define({
             agent: context.agent,
             source: { type: "tool", messageID: context.messageID, id: context.id },
             action: approval,
-            resources: [context.id],
+            resources: [input.action],
             save: [],
-            metadata: { direct_intent: { title, prompt, enqueue: input.enqueue } },
+            metadata: { direct_intent: { title, prompt, enqueue: false } },
           })
-          return { content: "The Intent request was acknowledged. The Factory Intent list shows the actual saved or queued result." }
+          return { content: "The proposal was recorded. No changes were adopted or discarded and no Intent was created. Finish the current turn; the user must make the final decision in the GUI." }
         },
       })
     })

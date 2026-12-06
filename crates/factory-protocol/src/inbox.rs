@@ -2,6 +2,7 @@ use crate::{CommandId, ProjectId, QuestionId, RequestId, TicketId};
 use serde::{Deserialize, Serialize};
 
 pub const CAPABILITY: &str = "inbox-v1";
+pub const OFFLINE_RESTART_CAPABILITY: &str = "inbox-offline-restart-v1";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -12,6 +13,7 @@ pub enum Kind {
     Discussion,
     Sync,
     Error,
+    RunnerOffline,
 }
 
 impl Kind {
@@ -23,6 +25,7 @@ impl Kind {
             Self::Discussion => "discussion",
             Self::Sync => "sync",
             Self::Error => "error",
+            Self::RunnerOffline => "runner_offline",
         }
     }
 }
@@ -62,4 +65,10 @@ pub struct Page {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Badge {
     pub count: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestartOffline {
+    pub request_id: RequestId,
 }

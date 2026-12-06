@@ -578,7 +578,8 @@ fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_
         (plan.target.clone(), git(&repository, &["rev-parse", &format!("{snapshot}^1")])?)
     } else {
         let workspace = execution_workspace(j, r, args, false)?;
-        (PathBuf::from(workspace.path), workspace.base_commit)
+        let base = crate::checkpoint::publication_base(&repository,root,spec.checkpoint.as_ref(),workspace.base_commit)?;
+        (PathBuf::from(workspace.path), base)
     };
     let mut plan: Plan = if let Some(plan) = previous {
         ensure!(plan.target == work && plan.repository == repository
@@ -868,12 +869,13 @@ fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepa
     } else {
         ensure!(!is_approved_publication(&r.command), "Missing reviewed publication plan");
         let workspace = snapshot_workspace(j, r, args, prepare_only)?;
-        let current = if prepare_only { workspace.base_commit.clone() } else if reviewed {
+        let base = crate::checkpoint::publication_base(&repository,root,spec.checkpoint.as_ref(),workspace.base_commit)?;
+        let current = if prepare_only { base.clone() } else if reviewed {
             git(&target, &["rev-parse", "--verify", &format!("refs/heads/{}", spec.base_branch)])?
         } else { git(&target, &["rev-parse", "HEAD"])? };
         check_merger_target(j, r, &current, None)?;
         let parent = if merger_parent(r)?.is_some() { current.clone() } else {
-            previous_implementation(j, r, false)?.unwrap_or_else(|| workspace.base_commit.clone())
+            previous_implementation(j, r, false)?.unwrap_or(base)
         };
         if !prepare_only && !reviewed {
             target_at(&target, &spec.base_branch, &current)?;
@@ -1324,6 +1326,48 @@ pub(crate) fn review_diff(journal: &Journal, id: CommandId) -> Result<String> {
         diff.push_str("\n[Diff truncated]");
     }
     Ok(diff)
+}
+
+pub(crate) fn prepared_snapshot(journal: &Journal, id: CommandId) -> Result<String> {
+    load(journal, id)?.and_then(|plan| plan.snapshot).context("Missing prepared snapshot")
+}
+
+/// A Direct confirmation covers the previewed tree, not edits made afterwards.
+pub(crate) fn verify_direct_discard_tree(journal: &Journal, command: CommandId, workspace: &Workspace,
+    root: &Path) -> Result<()> {
+    let path=Path::new(&workspace.path);
+    let snapshot=load(journal,command)?.and_then(|p|p.snapshot).unwrap_or_else(||workspace.base_commit.clone());
+    safe_checkout_filters(path)?;
+    crate::input_files::verify_untracked(path)?;
+    let index=tempfile::tempdir_in(root)?;
+    let index_path=git_path(&index.path().join("preview-index"))?.into_owned();
+    let env=[("GIT_INDEX_FILE",index_path.as_str())];
+    let expected=git(path,&["rev-parse",&format!("{snapshot}^{{tree}}")])?;
+    let head=git(path,&["rev-parse","HEAD^{tree}"])?;
+    let staged=git(path,&["write-tree"])?;
+    git_env(path,&["read-tree","HEAD"],&env)?;
+    git_env(path,&["add","--all","--",".",":(exclude).factory-inputs"],&env)?;
+    let tree=git_env(path,&["write-tree"],&env)?;
+    ensure!(tree==expected && (staged==expected || staged==head),"Direct worktree changed after the confirmed preview");
+    Ok(())
+}
+
+#[test]
+fn direct_discard_rejects_worktree_edits_after_confirmation() {
+    let root=tempfile::tempdir().unwrap();
+    let path=root.path().join("work");
+    std::fs::create_dir(&path).unwrap();
+    git(&path,&["init","-b","main"]).unwrap();
+    std::fs::write(path.join("tracked"),"confirmed").unwrap();
+    git(&path,&["add","tracked"]).unwrap();
+    git(&path,&["-c","user.name=Test","-c","user.email=test@example.invalid","commit","-m","confirmed"]).unwrap();
+    let workspace=Workspace {path:path.display().to_string(),branch:"main".into(),base_commit:git(&path,&["rev-parse","HEAD"]).unwrap()};
+    let journal=Journal::open(&root.path().join("journal"),"http://127.0.0.1:1",RunnerId::new()).unwrap();
+    let id=CommandId::new();
+    verify_direct_discard_tree(&journal,id,&workspace,root.path()).unwrap();
+    std::fs::write(path.join("tracked"),"new local changes").unwrap();
+    assert!(verify_direct_discard_tree(&journal,id,&workspace,root.path()).is_err());
+    assert_eq!(std::fs::read_to_string(path.join("tracked")).unwrap(),"new local changes");
 }
 
 pub(crate) fn recovery_candidate(journal: &Journal, position: usize) -> Result<Option<CommandId>> {

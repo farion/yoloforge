@@ -584,7 +584,8 @@ impl Store {
             if !editable(tx,&ticket)? {return Err(StoreError::Invalid("Die Factory hat diese Aufgabe bereits übernommen. Bearbeiten ist nicht mehr möglich"));}
             if body.keep_queued {
                 let local_mcps = super::mcp::task_optional(tx, ticket.id)?;
-                return Ok(TaskEdit { ticket, edit_token: body.request_id, local_mcps });
+                let include_project_knowledge = super::intent_knowledge::enabled(tx, ticket.id)?;
+                return Ok(TaskEdit { ticket, edit_token: body.request_id, local_mcps, include_project_knowledge });
             }
             let now = super::super::unix_ms();
             tx.execute("DELETE FROM task_edits WHERE ticket_id=$1 AND expires_ms<=$2", params![id.to_string(), now])?;
@@ -605,7 +606,8 @@ impl Store {
                 token
             };
             let local_mcps = super::mcp::task_optional(tx, ticket.id)?;
-            Ok(TaskEdit {ticket,edit_token:token, local_mcps})
+            let include_project_knowledge = super::intent_knowledge::enabled(tx, ticket.id)?;
+            Ok(TaskEdit {ticket,edit_token:token, local_mcps, include_project_knowledge})
         })
     }
     pub fn delete_project(&self, id: ProjectId, body: DeleteProject) -> Result<Project> {
@@ -670,6 +672,7 @@ impl Store {
     pub fn save_task(&self, b: SaveTask) -> Result<Ticket> {
         self.submit_task_in(
             SubmitTask {
+                include_project_knowledge: false,
                 edit_token: None,
                 task: b,
                 draft: false,
@@ -678,31 +681,49 @@ impl Store {
             true,
             None,
             None,
-            false,
+            None,
         )
     }
     pub fn submit_task(&self, submission: SubmitTask) -> Result<Ticket> {
-        self.submit_task_in(submission, false, None, None, false)
+        self.submit_task_in(submission, false, None, None, None)
     }
     pub fn submit_task_with_model(&self, body: SubmitTaskWithModel) -> Result<Ticket> {
-        self.submit_task_in(body.submission, false, Some(&body.implementer), body.local_mcps.as_deref(), false)
+        self.submit_task_in(body.submission, false, Some(&body.implementer), body.local_mcps.as_deref(), None)
+    }
+    pub fn submit_direct_conversion(&self, direct: CommandId, source: Option<CommandId>, with_changes: bool, body: SubmitTaskWithModel) -> Result<Ticket> {
+        if body.submission.task.id.is_some() || body.submission.task.requested_session.is_some() {
+            return Err(StoreError::Invalid("Ein Direct muss einen neuen Intent erzeugen"));
+        }
+        self.submit_task_in(body.submission, false, Some(&body.implementer), body.local_mcps.as_deref(), Some((direct,source,with_changes)))
     }
     pub fn prompt_session(&self, root: CommandId, body: PromptSession) -> Result<Ticket> {
+        // Preserve the request identity and Ticket-shaped receipt of the legacy
+        // endpoint, but deliver the turn to the session's current Intent.
+        let submission = self.legacy_session_submission(root, &body)?;
+        let result = self.mutate(body.request_id, "session.prompt", &submission, |tx| {
+            Self::prompt_manual_session_in(tx, root, &body, true).map(|(_, ticket)| ticket)
+        });
+        if result.is_ok() { self.wake_scheduler(); }
+        result
+    }
+
+    fn legacy_session_submission(&self, root: CommandId, body: &PromptSession) -> Result<SubmitTask> {
         let project = {
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
             db.query_row("SELECT s.project_id FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1",
                 [root.to_string()], |r| r.get::<_, String>(0)).optional()?.ok_or(StoreError::NotFound)?
                 .parse().map_err(|_| StoreError::Internal)?
         };
-        self.submit_task_in(SubmitTask {
+        Ok(SubmitTask {
+            include_project_knowledge: false,
             task: SaveTask {
                 request_id: body.request_id, id: None, expected_revision: Revision(0),
-                project_id: project, requested_session: Some(root), prompt: body.prompt, images: body.images,
+                project_id: project, requested_session: Some(root), prompt: body.prompt.clone(), images: body.images.clone(),
             },
-            files: body.files, draft: false, edit_token: None,
-        }, false, None, None, true)
+            files: body.files.clone(), draft: false, edit_token: None,
+        })
     }
-    fn submit_task_in(&self, submission: SubmitTask, legacy: bool, implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>, direct: bool) -> Result<Ticket> {
+    fn submit_task_in(&self, submission: SubmitTask, legacy: bool, implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>, direct: Option<(CommandId,Option<CommandId>,bool)>) -> Result<Ticket> {
         let b = &submission.task;
         // Preserve the legacy fingerprint so a previously accepted SaveTask is replayable.
         #[derive(serde::Serialize)]
@@ -710,20 +731,19 @@ impl Store {
         enum Fingerprint<'a> {
             Legacy(&'a SaveTask),
             Extended(&'a SubmitTask),
-            SessionPrompt(&'a SubmitTask),
             WithModel { submission: &'a SubmitTask, implementer: &'a Option<ModelSelection>,
                 #[serde(skip_serializing_if = "Option::is_none")] local_mcps: Option<&'a [String]> },
         }
-        let fingerprint = if direct {
-            Fingerprint::SessionPrompt(&submission)
-        } else if legacy {
+        let fingerprint = if legacy {
             Fingerprint::Legacy(b)
         } else if let Some(implementer) = implementer {
             Fingerprint::WithModel { submission: &submission, implementer, local_mcps: requested_mcps }
         } else {
             Fingerprint::Extended(&submission)
         };
-         let result = self.mutate(b.request_id,if direct { "session.prompt" } else if legacy { "task.save" } else if implementer.is_some() { "task.submit_with_model" } else { "task.submit" },&fingerprint,|tx|{
+         let operation = direct.map(|(id,source,with_changes)|format!("direct.convert/{id}/{}/{with_changes}",source.map_or_else(||"none".into(), |id|id.to_string())));
+         let result = self.mutate(b.request_id,operation.as_deref().unwrap_or(if legacy { "task.save" } else if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,|tx|{
+            if let Some((id,source,with_changes)) = direct { super::directs::validate_conversion(tx,id,b.project_id,source,with_changes)?; }
             if b.prompt.trim().is_empty() && b.images.is_empty() && submission.files.is_empty() {
                 return Err(StoreError::Invalid("Intent braucht Text oder Anhänge"));
             }
@@ -734,20 +754,6 @@ impl Store {
             validate_files(&submission.files).map_err(StoreError::Invalid)?;
             let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",[b.project_id.to_string()],|r|r.get(0))?;if !exists{return Err(StoreError::NotFound);}
             let now=super::super::unix_ms();
-             let session = if let Some(root)=b.requested_session {
-                let c=super::command_storage::select(tx,"SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
-                    WHERE c.id=$1 AND s.project_id=$2",params![root.to_string(),b.project_id.to_string()])?
-                    .pop().ok_or(StoreError::Invalid("Session gehoert nicht zu diesem Projekt"))?;
-                 if super::manual_sessions::held(tx, c.stream_id)? { return Err(StoreError::WorkConflict); }
-                 if super::draft_resets::retired(tx, c.stream_id)? { return Err(StoreError::WorkConflict); }
-                 if c.kind!=CommandKind::RunAgent || c.session_root()!=root || c.agent_spec.as_ref().is_none_or(|a|a.read_only || factory_protocol::directs::is_manual_role(&a.role)){return Err(StoreError::Invalid("Keine auswaehlbare Arbeitssession"));}
-                 if direct && tx.query_row(
-                     "SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=$1)",
-                     [c.stream_id.to_string()], |r| r.get::<_, bool>(0))? {
-                     return Err(StoreError::Invalid("Session-Laufzeit wurde beendet oder wird beendet"));
-                 }
-                 c.agent_spec
-             } else { None };
             let mut t=if let Some(id)=b.id {
                 let t=super::relational::load_ticket(tx,id)?;
                 if t.project_id!=b.project_id{return Err(StoreError::WorkConflict);}
@@ -767,53 +773,23 @@ impl Store {
             }
             t.draft = submission.draft;
             t.status = if t.draft {TicketState::Draft} else {TicketState::Backlog};
-            t.session_prompt_request = direct.then_some(b.request_id);
+            t.session_prompt_request = None;
             t.files = submission.files.clone();
             t.title=b.prompt.lines().next().unwrap_or("").chars().take(80).collect();if t.title.trim().is_empty(){t.title=if !submission.files.is_empty() { "Dateiaufgabe" } else { "Bildaufgabe" }.into();}
             t.description=b.prompt.clone();t.prompt=Some(b.prompt.clone());t.images=b.images.clone();t.revision.0+=1;t.updated_unix_ms=now;
-             t.requested_session=b.requested_session;t.routing_note=if t.draft { "Entwurf — noch nicht freigegeben".into() } else if b.requested_session.is_some(){"Fest an ausgewaehlte Session gebunden".into()}else{"Wartet auf Orchestrator".into()};
-               let models = if direct {
-                   let agent = session.as_ref().ok_or(StoreError::Invalid("Arbeitssession fehlt"))?;
-                   if super::models::factory(tx)?.is_some() {
-                       let model = ModelSelection { access_id: agent.profile.provider_id.clone(), model_id: agent.profile.model_id.clone() };
-                       super::models::require_available(tx, &model)?;
-                       Some(factory_protocol::models::TaskModels {
-                           implementer_override: Some(model.clone()), implementer: Some(model),
-                           orchestrator: None,
-                           supervisor: super::models::role_selection(tx, t.project_id, "supervisor")?,
-                            memorizer: super::models::role_selection(tx, t.project_id, "memorizer")?,
-                            reviewer: super::models::role_selection(tx, t.project_id, "reviewer")?,
-                       })
-                   } else { None }
-               } else { super::models::for_task(tx, t.id, t.project_id, implementer, t.draft)? };
-               let selected_skills = super::skills::selected(tx, t.project_id)?;
-               let repo_skills = if direct {
-                   selected_skills.for_session_prompt(session.as_ref().ok_or(StoreError::Internal)?)
-                       .ok_or(StoreError::Invalid("Mindestens ein Skill dieser Session ist nicht mehr freigegeben; neue Session wählen"))?
-               } else { selected_skills };
+             t.requested_session=None;t.routing_note=if t.draft { "Entwurf — noch nicht freigegeben".into() } else {"Für eine neue Session eingereiht".into()};
+               let models = super::models::for_task(tx, t.id, t.project_id, implementer, t.draft)?;
+               let repo_skills = super::skills::selected(tx, t.project_id)?;
                 let optional_mcps = match requested_mcps {
                     Some(requested) => requested.to_vec(),
-                    None if b.id.is_none() && !direct => super::mcp::default_optional(tx, t.project_id)?,
+                    None if b.id.is_none() => super::mcp::default_optional(tx, t.project_id)?,
                     None => super::mcp::task_optional(tx, t.id)?,
                };
-                let local_mcps = if direct {
-                    let agent = session.as_ref().ok_or(StoreError::Invalid("Arbeitssession fehlt"))?;
-                    let pinned = McpProfile { local: agent.local_mcps.clone(), remote: agent.remote_mcps.clone() };
-                    if !super::mcp::allowed(tx, t.project_id, &pinned)? {
-                        return Err(StoreError::Invalid("MCP-Freigabe der Session ist nicht mehr gültig"));
-                    }
-                    pinned
-                } else { super::mcp::resolve(tx, t.project_id, &optional_mcps)? };
-                if !t.draft && session.as_ref().is_some_and(|agent|
-                    (!direct && !repo_skills.matches(agent)) || !local_mcps.matches(agent)) {
-                  return Err(StoreError::Invalid("Skill-Freigabe oder MCP-Auswahl passt nicht zur ausgewählten Session; neue Session wählen"));
-              }
-             if let Some((model, agent)) = models.as_ref().and_then(|m| m.implementer.as_ref()).zip(session.as_ref()) {
-                 if agent.profile.provider_id != model.access_id || agent.profile.model_id != model.model_id {
-                     return Err(StoreError::Invalid("Gewähltes Modell oder Zugang passt nicht zur ausgewählten Session; neue Session wählen"));
-                 }
-             }
+                let local_mcps = super::mcp::resolve(tx, t.project_id, &optional_mcps)?;
               super::relational::save_ticket(tx,&mut t)?;
+              if !legacy {
+                  super::intent_knowledge::configure(tx, t.id, submission.include_project_knowledge)?;
+              }
               if !t.draft {
                   super::skills::pin(tx, t.id, &repo_skills)?;
                }
@@ -823,10 +799,9 @@ impl Store {
              }
             tx.execute("DELETE FROM task_edits WHERE ticket_id=$1",[t.id.to_string()])?;
             if !t.draft && legacy { super::scheduler::activate_prompts(tx,t.project_id)?; }
-             if direct {
-                 super::sessions::reopen_for_prompt(tx, b.requested_session.ok_or(StoreError::Internal)?, t.id)?;
-             }
-             event(tx,"task.saved",t.id.to_string(),&t)?;Ok(t)
+            event(tx,"task.saved",t.id.to_string(),&t)?;
+            if let Some((id,source,with_changes)) = direct { super::directs::converted(tx,id,&t,source.filter(|_|with_changes),b.request_id)?; }
+            Ok(t)
         });
         if result.is_ok() && !submission.draft {
             self.wake_scheduler();
@@ -843,7 +818,7 @@ fn legacy_rollout_interruption(db: &Connection, command: CommandId) -> Result<bo
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM
             (SELECT n.error_message_utf8 FROM archive_messages m JOIN archive_native n USING(sequence)
-             WHERE m.command_id=$1 ORDER BY m.sequence DESC LIMIT 1) last
+             WHERE m.command_id=$1 AND m.child_session_id IS NULL ORDER BY m.sequence DESC LIMIT 1) last
             WHERE last.error_message_utf8=convert_to($2,'UTF8'))",
         params![command.to_string(), ROLLOUT_GATEWAY_ERROR], |r| r.get(0))?)
 }
@@ -864,7 +839,7 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
                     AND EXISTS(SELECT 1 FROM
                         (SELECT n.error_message_utf8 FROM archive_messages m
                          JOIN archive_native n USING(sequence)
-                         WHERE m.command_id=c.id ORDER BY m.sequence DESC LIMIT 1) last
+                         WHERE m.command_id=c.id AND m.child_session_id IS NULL ORDER BY m.sequence DESC LIMIT 1) last
                         WHERE last.error_message_utf8=convert_to($4,'UTF8'))))
                 AND t.status IS DISTINCT FROM $2
                AND (COALESCE(a.final_scan_complete,false)
@@ -935,7 +910,7 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     let owner = super::work::stream(tx, failed.stream_id)?;
     if ticket.execution_command != Some(failed.id)
         || failed.kind != CommandKind::RunAgent || failed.state != CommandState::Failed
-        || owner.project_id != ticket.project_id || !owner.ticket_ids.contains(&ticket.id)
+        || owner.project_id != ticket.project_id || owner.ticket_ids.as_slice() != [ticket.id]
         || failed.requires_target_git()
         || failed.agent_spec.as_ref().is_none_or(|s| s.read_only || !s.role.is_empty())
         || !matches!(&failed.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed)

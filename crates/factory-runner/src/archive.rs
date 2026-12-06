@@ -288,6 +288,9 @@ pub async fn step(
         crate::archive_blobs::capture(record, args, &messages, revision)
     })?;
     let native_final_page = record.archive.final_scan && next.is_none();
+    if native_final_page {
+        archive_children(factory, &client, record, args, registration, false).await?;
+    }
     record.archive.native_final_page_queued = native_final_page && record.publication_notice.is_some();
     let batch = ArchiveBatch {
         session_id,
@@ -307,6 +310,93 @@ pub async fn step(
             .iter()
             .all(|b| b.offset == b.file.bytes))
         || !final_result)
+}
+
+async fn require_idle(client: &OpenCodeClient, id: &str) -> Result<()> {
+    ensure!(!client.active(id).await?, "Native session still active");
+    for kind in ["inbox", "form", "permission"] {
+        ensure!(client.session_items(id, kind).await?.as_array().is_some_and(Vec::is_empty),
+            "Native session has pending input");
+    }
+    Ok(())
+}
+
+pub(crate) async fn verify_native_idle(client: &OpenCodeClient, record: &Record) -> Result<bool> {
+    let id = record.command.session_id();
+    let Some(session) = client.session(&id).await? else { return Ok(false); };
+    let execution = record.agent.as_ref().context("Archive execution missing")?;
+    ensure!(session["id"] == id && session["metadata"]["factory_command"] == record.command.session_root().to_string()
+        && execution.matches_session_directory(&record.command, &session), "Native session identity changed");
+    require_idle(client,&id).await?;
+    Ok(true)
+}
+
+pub(crate) async fn delete_final_children(factory: &FactoryClient, client: &OpenCodeClient, record: &Record,
+    args: &Args, registration: RegistrationId) -> Result<()> {
+    ensure!(record.reported && record.result.is_some() && record.archive.finished
+        && record.archive.blobs.iter().all(|b|b.offset==b.file.bytes),"No final archive and result receipt");
+    if !verify_native_idle(client,record).await? { return Ok(()); }
+    // Archive and then independently verify the complete current tree before
+    // any cascading delete. A retry sees only the children still present.
+    archive_children(factory,client,record,args,registration,false).await?;
+    let children=archive_children(factory,client,record,args,registration,true).await?;
+    for child in children.into_iter().rev() {
+        require_idle(client,&record.command.session_id()).await?;
+        require_idle(client,&child).await?;
+        client.ensure_no_session_children(&child).await?;
+        client.delete_session(&child).await?;
+    }
+    client.ensure_no_session_children(&record.command.session_id()).await
+}
+
+async fn archive_children(factory: &FactoryClient, client: &OpenCodeClient, record: &Record, args: &Args,
+    registration: RegistrationId, verify_only: bool) -> Result<Vec<String>> {
+    use factory_protocol::subagents::{SubagentScanPage, Subagent};
+    let command=&record.command;
+    let root=command.session_id();
+    // Depth-first pagination holds only the current page per parent. A retry
+    // can restart the scan: complete children and identical messages are idempotent.
+    let mut stack = vec![(root.to_owned(), None, Vec::new(), false)];
+    let mut visited = std::collections::HashSet::from([root.clone()]);
+    let mut ordered=Vec::new();
+    while let Some((parent, cursor, mut children, fetched)) = stack.pop() {
+        if let Some(child) = children.pop() {
+            let child: serde_json::Value = child;
+            let id = child["id"].as_str().context("Child session identity missing")?.to_owned();
+            ensure!(visited.insert(id.clone()), "Repeated child session identity");
+            stack.push((parent.clone(),cursor,children,true));
+            if verify_only { require_idle(client,&id).await?; }
+            else { ensure!(!client.active(&id).await?, "Subagent still active; final archive deferred"); }
+            ordered.push(id.clone());
+            let title = child["title"].as_str().unwrap_or(&id).chars().take(400).collect::<String>();
+            let child=Subagent {session_id:id.clone(), parent_session_id:parent, title, complete:false};
+            let mut messages_cursor = None;
+            let mut count=0;
+            loop {
+                let (messages,next) = client.archive_page(&id,messages_cursor.as_deref()).await?;
+                count+=messages.len() as u64;
+                let missing = factory.scan_subagent(command,registration,&SubagentScanPage {
+                    ownership_epoch: command.ownership_epoch, child:child.clone(), messages, message_count:None, verify_only,
+                }).await?;
+                for file in missing {
+                    if let Err(error)=crate::subagent_files::capture(factory,record,args,registration,&id,file).await {
+                        eprintln!("Subagent attachment not archived for {}: {error:#}",command.id);
+                    }
+                }
+                if next.is_none() { break; }
+                messages_cursor = next;
+            }
+            factory.scan_subagent(command,registration,&SubagentScanPage {
+                ownership_epoch:command.ownership_epoch,child,messages:vec![],message_count:Some(count),verify_only,
+            }).await?;
+            stack.push((id,None,Vec::new(),false));
+        } else if !fetched || cursor.is_some() {
+            let (mut children,next) = client.session_children(&parent,cursor.as_deref()).await?;
+            children.reverse();
+            stack.push((parent,next,children,true));
+        }
+    }
+    Ok(ordered)
 }
 
 fn publication_message(command: CommandId, notice: &PublicationNotice) -> serde_json::Value {
@@ -484,14 +574,34 @@ mod tests {
         let id = CommandId::new();
         let sid = agent_session_id(id);
         let session = sid.clone();
+        let parent = sid.clone();
+        let children = Arc::new(Mutex::new(Vec::<factory_protocol::subagents::SubagentScanPage>::new()));
+        let child_receipts = children.clone();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let router = Router::new()
+            .route("/api/session", get(move |axum::extract::Query(query): axum::extract::Query<std::collections::BTreeMap<String,String>>| {
+                let parent = parent.clone();
+                async move {
+                    let data = match (query.get("parentID").map(String::as_str),query.get("cursor").map(String::as_str)) {
+                        (Some(id), None) if id==parent => json!([{"id":"ses_child","parentID":parent,"title":"Child"}]),
+                        (Some("ses_child"), None) => json!([{"id":"ses_nested","parentID":"ses_child","title":"Nested"}]),
+                        _ => json!([]),
+                    };
+                    Json(json!({"data":data,"cursor":{"next":null}}))
+                }
+            }))
+            .route("/api/session/active", get(|| async { Json(json!({"data":{}})) }))
             .route("/api/session/{id}", get(move || {
                 let session = session.clone();
                 async move { Json(json!({"data":{"id":session,"metadata":{"factory_command":id},"location":{"directory":"/work"}}})) }
             }))
-            .route("/api/session/{id}/message", get(|| async {
-                Json(json!({"data":(0..16).map(|i| json!({"id":format!("msg_{i}"),"type":"assistant"})).collect::<Vec<_>>(),"cursor":{"next":null}}))
+            .route("/api/session/{id}/message", get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                let count = if id.starts_with("ses_factory_") {16} else {1};
+                Json(json!({"data":(0..count).map(|i| json!({"id":format!("msg_{i}"),"type":"assistant","sessionID":id})).collect::<Vec<_>>(),"cursor":{"next":null}}))
+            }))
+            .route("/v1/runners/{runner}/commands/{id}/subagent-scan", put(move |Json(body): Json<factory_protocol::subagents::SubagentScanPage>| {
+                let receipts=child_receipts.clone();
+                async move { receipts.lock().unwrap().push(body); Json(Vec::<factory_protocol::subagents::SubagentFileRef>::new()) }
             }))
             .route("/v1/runners/{runner}/commands/{id}/archive", put(receive))
             .with_state(seen.clone());
@@ -515,7 +625,7 @@ mod tests {
             "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
         })).unwrap());
         record.result = Some(CommandOutput::Agent { agent: AgentProgress {
-            session_id: sid, message_id: agent_message_id(id), phase: AgentPhase::Succeeded, summary: "Done".into(),
+            session_id: sid.clone(), message_id: agent_message_id(id), phase: AgentPhase::Succeeded, summary: "Done".into(),
         }});
         record.publication_notice = Some(PublicationNotice { unix_ms: 100, outcome: PublicationOutcome::Local });
         let registration = RegistrationId::new();
@@ -532,6 +642,82 @@ mod tests {
         assert!(!seen[1].batch.final_scan_complete);
         assert!(seen[2].batch.final_scan_complete);
         assert_eq!(seen[2].batch.messages, vec![publication_message(id, record.publication_notice.as_ref().unwrap())]);
+        let children=children.lock().unwrap();
+        assert_eq!(children.len(),4);
+        assert_eq!(children[0].child.parent_session_id,sid);
+        assert_eq!(children[2].child.parent_session_id,"ses_child");
+        assert!(children.chunks_exact(2).all(|pages|pages[0].messages.len()==1 && pages[1].message_count==Some(1)));
+        server.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn native_child_deletion_requires_the_final_verified_receipt_and_is_retryable() {
+        use axum::routing::get;
+        use clap::Parser;
+        use serde_json::json;
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let runner=RunnerId::new();
+        let id=CommandId::new();
+        let child_exists=Arc::new(AtomicBool::new(true));
+        let verify_allowed=Arc::new(AtomicBool::new(false));
+        let listed=child_exists.clone();
+        let lookup=child_exists.clone();
+        let delete=child_exists.clone();
+        let verify=verify_allowed.clone();
+        let root=agent_session_id(id);
+        let router=Router::new()
+            .route("/api/session",get(move |axum::extract::Query(q):axum::extract::Query<std::collections::BTreeMap<String,String>>| {
+                let listed=listed.clone(); let root=root.clone();
+                async move { Json(json!({"data":if q.get("parentID")==Some(&root) && listed.load(SeqCst) {
+                    json!([{"id":"ses_child","parentID":root}]) } else {json!([])},"cursor":{"next":null}})) }
+            }))
+            .route("/api/session/active",get(||async {Json(json!({"data":{}}))}))
+            .route("/api/session/{sid}",get(move |axum::extract::Path(sid):axum::extract::Path<String>| {
+                let lookup=lookup.clone();
+                async move {
+                    if sid=="ses_child" && !lookup.load(SeqCst) { return StatusCode::NOT_FOUND.into_response(); }
+                    Json(json!({"data":{"id":sid,"metadata":{"factory_command":id},"location":{"directory":"/work"}}})).into_response()
+                }
+            }).delete(move || {let delete=delete.clone();async move { delete.store(false,SeqCst); Json(json!({"data":true})) }}))
+            .route("/api/session/{sid}/inbox",get(||async {Json(json!({"data":[]}))}))
+            .route("/api/session/{sid}/form",get(||async {Json(json!({"data":[]}))}))
+            .route("/api/session/{sid}/permission",get(||async {Json(json!({"data":[]}))}))
+            .route("/api/session/{sid}/message",get(||async {Json(json!({"data":[{"id":"msg_1"}],"cursor":{"next":null}}))}))
+            .route("/v1/runners/{runner}/commands/{id}/subagent-scan",put(move |Json(page):Json<factory_protocol::subagents::SubagentScanPage>| {
+                let verify=verify.clone();
+                async move {
+                    if page.verify_only && page.message_count.is_some() && !verify.load(SeqCst) {
+                        return StatusCode::CONFLICT.into_response();
+                    }
+                    Json(Vec::<factory_protocol::subagents::SubagentFileRef>::new()).into_response()
+                }
+            }));
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint=format!("http://{}",listener.local_addr().unwrap());
+        let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+        let native=OpenCodeClient::from_credentials(endpoint.clone(),"mock-password".into()).unwrap();
+        let factory=FactoryClient::new(&endpoint,"test-archive-token-0123456789abcdef").unwrap();
+        let dir=tempfile::tempdir().unwrap();
+        let journal=Journal::open(&dir.path().join("journal"),&endpoint,runner).unwrap();
+        let mut record=journal.receive(serde_json::from_value(json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
+            "kind":"run_agent","state":"succeeded","created_unix_ms":1
+        })).unwrap()).unwrap();
+        record.agent=Some(serde_json::from_value(json!({"workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},
+            "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true})).unwrap());
+        let args=Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test"]).unwrap();
+        let registration=RegistrationId::new();
+        assert!(delete_final_children(&factory,&native,&record,&args,registration).await.is_err());
+        record.reported=true;
+        record.archive.finished=true;
+        record.result=Some(CommandOutput::Agent {agent:AgentProgress {session_id:record.command.session_id(),
+            message_id:agent_message_id(id),phase:AgentPhase::Succeeded,summary:"Done".into()}});
+        assert!(delete_final_children(&factory,&native,&record,&args,registration).await.is_err());
+        assert!(child_exists.load(SeqCst));
+        verify_allowed.store(true,SeqCst);
+        delete_final_children(&factory,&native,&record,&args,registration).await.unwrap();
+        assert!(!child_exists.load(SeqCst));
+        delete_final_children(&factory,&native,&record,&args,registration).await.unwrap();
         server.abort();
     }
 

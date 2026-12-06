@@ -36,7 +36,7 @@ fn store_blob(tx: &Transaction<'_>, data: &str) -> Result<String> {
 }
 
 // ---- Directs ----
-const DIRECT_COLS: &str = "d.id,d.project_id,d.stream_id,d.release_agent,d.state,
+const DIRECT_COLS: &str = "d.id,d.project_id,d.stream_id,d.release_agent,d.state,d.reference,
     d.created_ms::text AS created_ms,d.selection_runner,d.model_access_id,d.model_id,
     d.optional_mcps_selected,d.root_command_id,d.current_command_id,d.preparation_failed";
 
@@ -70,6 +70,7 @@ fn direct_row(row: &pg::Row) -> pg::Result<Direct> {
         None => None,
     };
     Ok(Direct {
+        reference: row.get("reference")?,
         id: id(row, "id")?,
         project_id: id(row, "project_id")?,
         stream_id: opt_id(row, "stream_id")?,

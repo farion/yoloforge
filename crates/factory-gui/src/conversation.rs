@@ -100,7 +100,7 @@ impl SubmittedPrompt {
             }
             if let Some(blocked) = action {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let link = design::action_widget(ui, egui::Link::new(crate::tr!("Jetzt senden")), blocked);
+                    let link = design::action_widget(ui, egui::Link::new(crate::tr!("Sofort")), blocked);
                     #[cfg(test)]
                     if let Some((_, request)) = self.steering {
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-steer-link", request)), link.rect));

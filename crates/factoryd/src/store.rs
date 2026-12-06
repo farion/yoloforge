@@ -7,6 +7,7 @@ pub(crate) mod releases;
 use sha2::{Digest, Sha256};
 mod termination_storage;
 mod checkpoint_storage;
+mod intent_knowledge;
 use std::{
     path::Path,
     sync::Arc,
@@ -22,7 +23,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 87;
+pub const SCHEMA_VERSION: u32 = 90;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -275,6 +276,21 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/087_inbox.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=87")?;
             version=87;
+        }
+        if version == 87 {
+            tx.execute_batch(include_str!("../postgres/088_intent_project_knowledge.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=88")?;
+            version=88;
+        }
+        if version == 88 {
+            tx.execute_batch(include_str!("../postgres/089_subagent_archive.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=89")?;
+            version=89;
+        }
+        if version == 89 {
+            tx.execute_batch(include_str!("../postgres/090_direct_cleanup.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=90")?;
+            version=90;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
@@ -919,6 +935,7 @@ mod skills;
 mod factory_skills;
 
 mod archive;
+mod subagent_assets;
 mod archive_blobs;
 mod archive_state_storage;
 mod catalog_storage;

@@ -12,6 +12,8 @@ mod input_files;
 mod input_purges;
 mod archive;
 mod draft_reset;
+mod direct_cleanup;
+mod subagent_files;
 mod archive_blobs;
 mod archive_files;
 mod attach;
@@ -136,14 +138,21 @@ async fn report(
 ) -> Result<()> {
     let effective = setup::effective(args, &record.command)?;
     let args = &effective;
-    if let Some(CommandOutput::Checkpoint { checkpoint }) = &record.result {
+    let bundle = match &record.result {
+        Some(CommandOutput::Checkpoint { checkpoint }) => Some((checkpoint, None)),
+        Some(CommandOutput::Agent { .. }) if record.command.agent_spec.as_ref().is_some_and(|s| s.role == factory_protocol::directs::ROLE) =>
+            record.checkpoint.as_ref().and_then(|p| p.artifact.as_ref()).map(|a| (a,Some(a.commit.as_str()))),
+        _ => None,
+    };
+    if let Some((checkpoint, snapshot)) = bundle {
         let bytes = tokio::task::block_in_place(|| checkpoint::bundle_bytes(checkpoint))?;
         let receipt = client
-            .upload_checkpoint_bundle(
+            .upload_snapshot_bundle(
                 record.command.runner_id,
                 registration,
                 record.command.id,
                 record.command.ownership_epoch,
+                snapshot,
                 bytes,
             )
             .await?;
@@ -298,6 +307,9 @@ async fn commands(
     // Run before dispatch: active agents and several other command paths
     // return early and must not starve completed discussions' final scans.
     archive::backfill(client, journal, args, registration).await?;
+    if let Err(error) = direct_cleanup::step(client, journal, args, registration).await {
+        eprintln!("Direct cleanup deferred: {error:#}");
+    }
     if let Err(error) = input_files::collect(client, journal, args, registration).await {
         eprintln!("Input cleanup deferred: {error:#}");
     }
@@ -500,6 +512,30 @@ async fn commands(
                     && record.agent.as_ref().is_some_and(|a| a.prompt_attempted)
                     && implementer_needs_review_snapshot(&record.command)
                     && !record.command.requires_target_git();
+                let direct_preview = record.command.agent_spec.as_ref().is_some_and(|spec| spec.role == factory_protocol::directs::ROLE)
+                    && record.agent.as_ref().is_some_and(|a| a.prompt_attempted)
+                    && progress.phase == AgentPhase::Succeeded;
+                if direct_preview {
+                    let preview = tokio::task::block_in_place(|| -> anyhow::Result<String> {
+                        publication::prepare_for_review(journal, &record, args, "Direct")?
+                            .context("Kein Git-Snapshot für den Direct")?;
+                        if publication::published_unchanged_tree(journal, record.command.id)? {
+                            return Ok(NO_GIT_CHANGES_MARKER.into());
+                        }
+                        let diff = publication::review_diff(journal, record.command.id)?;
+                        if let Err(error) = checkpoint::capture_direct(journal, &mut record, args) {
+                            eprintln!("Direct {}: portable snapshot unavailable: {error:#}", record.command.id);
+                        }
+                        Ok(diff)
+                    });
+                    match preview {
+                        Ok(diff) => progress.summary = format!("{PUBLICATION_PREPARED_PREFIX}\n{diff}"),
+                        Err(error) => {
+                            eprintln!("Direct {}: Änderungsvorschau nicht verfügbar: {error:#}", record.command.id);
+                            progress.summary = format!("Direct-Änderungsvorschau nicht verfügbar.\n\n{}", progress.summary);
+                        }
+                    }
+                }
                 if progress.phase == AgentPhase::Succeeded && is_implementer(&record.command)
                     && record.command.requires_target_git()
                 {

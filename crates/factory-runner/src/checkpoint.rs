@@ -111,11 +111,13 @@ pub fn import_objects(repository: &Path, root: &Path, import: &CheckpointImport)
         sha == import.bundle_sha256 && size == import.bundle_bytes,
         "Imported checkpoint digest differs"
     );
-    let reference = format!("refs/yoloforge/checkpoints/{}", import.command_id);
     let file = git_path(&bundle)?;
+    let heads = git(repository, &["bundle", "list-heads", &file])?;
+    let standard = format!("refs/yoloforge/checkpoints/{}", import.command_id);
+    let direct = direct_snapshot_ref(import.command_id);
+    let reference = if heads == format!("{} {}", import.commit, direct) { direct } else { standard };
     ensure!(
-        git(repository, &["bundle", "list-heads", &file])?
-            == format!("{} {}", import.commit, reference),
+        heads == format!("{} {}", import.commit, reference),
         "Bundle does not contain the pinned checkpoint ref"
     );
     git(repository, &["bundle", "verify", &file])?;
@@ -143,6 +145,24 @@ pub fn import_objects(repository: &Path, root: &Path, import: &CheckpointImport)
     );
     Ok(import.commit.clone())
 }
+
+fn direct_snapshot_ref(id: CommandId) -> String {
+    format!("refs/yoloforge/direct-snapshots/{id}")
+}
+
+/// Direct imports start at the reviewed tree, but their inherited changes must
+/// still be included in the new Intent's first review and publication.
+pub(crate) fn publication_base(repository: &Path, root: &Path, import: Option<&CheckpointImport>, checkout_base: String) -> Result<String> {
+    let Some(import) = import.filter(|i| i.commit == checkout_base) else { return Ok(checkout_base); };
+    let bundle = root.join(".checkpoint-inbox").join(format!("{}.bundle", import.command_id));
+    if !bundle.try_exists()? { return Ok(checkout_base); }
+    let heads = git(repository, &["bundle", "list-heads", &git_path(&bundle)?])?;
+    if heads == format!("{} {}", import.commit, direct_snapshot_ref(import.command_id)) {
+        ensure!(digest(&bundle)? == (import.bundle_sha256.clone(), import.bundle_bytes), "Direct bundle digest differs");
+        return git(repository, &["rev-parse", &format!("{}^1", import.commit)]);
+    }
+    Ok(checkout_base)
+}
 fn persist_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     if fs::symlink_metadata(path).is_ok() {
         ensure!(
@@ -162,10 +182,17 @@ fn persist_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 fn capture(
+    journal: &Journal, record: &mut Record, args: &Args, spec: &CheckpointSpec,
+) -> Result<GitCheckpoint> {
+    capture_snapshot(journal, record, args, spec, None)
+}
+
+fn capture_snapshot(
     journal: &Journal,
     record: &mut Record,
     args: &Args,
     spec: &CheckpointSpec,
+    pinned_snapshot: Option<&str>,
 ) -> Result<GitCheckpoint> {
     let root = args
         .workspace_root
@@ -189,11 +216,14 @@ fn capture(
         } else {
             None
         };
-        let parent = match &published {
-            Some(commit) => commit.clone(),
-            None => git(path, &["rev-parse", "--verify", "HEAD^{commit}"])?,
+        let parent = match (&published, pinned_snapshot) {
+            (_, Some(commit)) => git(path, &["rev-parse", &format!("{commit}^1")])?,
+            (Some(commit), None) => commit.clone(),
+            (None, None) => git(path, &["rev-parse", "--verify", "HEAD^{commit}"])?,
         };
-        let tree = if spec.committed_only {
+        let tree = if let Some(commit) = pinned_snapshot {
+            git(path, &["rev-parse", &format!("{commit}^{{tree}}")])?
+        } else if spec.committed_only {
             if spec.project_result.is_some() {
                 ensure!(
                     published.is_some() || git(path, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
@@ -242,7 +272,7 @@ fn capture(
         };
         let date = format!("@{} +0000", record.command.created_unix_ms / 1000);
         let message = format!("YoloForge checkpoint {}", record.command.id);
-        let commit = git_env(
+        let commit = if let Some(commit) = pinned_snapshot { commit.to_owned() } else { git_env(
             path,
             &["commit-tree", &tree, "-p", &parent, "-m", &message],
             &[
@@ -253,7 +283,7 @@ fn capture(
                 ("GIT_AUTHOR_DATE", &date),
                 ("GIT_COMMITTER_DATE", &date),
             ],
-        )?;
+        )? };
         let directory = fs::canonicalize(root)?
             .join(".checkpoints")
             .join(record.command.id.to_string());
@@ -274,7 +304,8 @@ fn capture(
         journal.save(record)?;
         plan
     };
-    let reference = format!("refs/yoloforge/checkpoints/{}", record.command.id);
+    let reference = if pinned_snapshot.is_some() { direct_snapshot_ref(record.command.id) }
+        else { format!("refs/yoloforge/checkpoints/{}", record.command.id) };
     let current = git(
         path,
         &["for-each-ref", "--format=%(objectname)", &reference],
@@ -357,6 +388,15 @@ fn capture(
         "Checkpoint bundle modified"
     );
     Ok(artifact)
+}
+
+pub(crate) fn capture_direct(journal: &Journal, record: &mut Record, args: &Args) -> Result<()> {
+    let id = record.command.id;
+    let snapshot = crate::publication::prepared_snapshot(journal, id)?;
+    let spec = CheckpointSpec { command_id: id, source_commands: vec![id], stopped_runtimes: vec![],
+        context: String::new(), committed_only: true, project_result: None };
+    capture_snapshot(journal, record, args, &spec, Some(&snapshot))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -626,5 +666,33 @@ mod tests {
             fs::read_to_string(path.join("tracked")).unwrap(),
             "later user edit"
         );
+    }
+
+    #[test]
+    fn imported_direct_snapshot_keeps_its_inherited_changes_in_the_review_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let target = dir.path().join("target");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&target).unwrap();
+        git(&source, &["init", "-b", "main"]).unwrap();
+        git(&target, &["init", "-b", "main"]).unwrap();
+        git(&source, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "base"]).unwrap();
+        let base = git(&source, &["rev-parse", "HEAD"]).unwrap();
+        fs::write(source.join("change"), "from the Direct").unwrap();
+        git(&source, &["add", "change"]).unwrap();
+        git(&source, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "snapshot"]).unwrap();
+        let commit = git(&source, &["rev-parse", "HEAD"]).unwrap();
+        let command_id = CommandId::new();
+        let reference = direct_snapshot_ref(command_id);
+        git(&source, &["update-ref", &reference, &commit]).unwrap();
+        let bundle = dir.path().join("test.bundle");
+        git(&source, &["bundle", "create", &git_path(&bundle).unwrap(), &reference]).unwrap();
+        let (bundle_sha256, bundle_bytes) = digest(&bundle).unwrap();
+        let import = CheckpointImport { command_id, commit:commit.clone(), bundle_sha256, bundle_bytes };
+        install_bundle(dir.path(), &import, &fs::read(bundle).unwrap()).unwrap();
+        assert_eq!(import_objects(&target, dir.path(), &import).unwrap(), commit);
+        assert_eq!(git(&target, &["show", &format!("{commit}:change")]).unwrap(), "from the Direct");
+        assert_eq!(publication_base(&target,dir.path(),Some(&import),commit).unwrap(),base);
     }
 }

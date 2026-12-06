@@ -1,4 +1,17 @@
 use super::*;
+
+pub(super) async fn pending_discard(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap) -> Response {
+    let _guard=match work_routes::runner_access(&app,runner,&headers).await { Ok(g)=>g,Err(e)=>return *e };
+    let store=app.store.clone();
+    db_call(RequestId::new(),move ||store.pending_direct_discard(runner)).await
+}
+
+pub(super) async fn confirm_discard(State(app): State<App>, Path((runner,request)): Path<(RunnerId,RequestId)>, headers: HeaderMap,
+    Json(complete): Json<bool>) -> Response {
+    let _guard=match work_routes::runner_access(&app,runner,&headers).await { Ok(g)=>g,Err(e)=>return *e };
+    let store=app.store.clone();
+    db_call(request,move ||store.report_direct_discard(runner,request,complete)).await
+}
 use factory_protocol::directs::*;
 
 pub(super) async fn list(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
@@ -22,6 +35,25 @@ pub(super) async fn prompt(State(app): State<App>, Path(id): Path<CommandId>, bo
 pub(super) async fn archive(State(app): State<App>, Path(id): Path<CommandId>, body: Result<Json<SetDirectArchived>, JsonRejection>) -> Response {
     let Ok(Json(body)) = body else { return invalid(); };
     db_call(body.request_id, move || app.store.set_direct_archived(id, body)).await
+}
+
+pub(super) async fn preview(State(app): State<App>, Path(id): Path<CommandId>) -> Response {
+    db_call(RequestId::new(), move || app.store.direct_finish_preview(id)).await
+}
+
+pub(super) async fn finish(State(app): State<App>, Path(id): Path<CommandId>, Json(body): Json<FinishDirect>) -> Response {
+    db_call(body.request_id, move || app.store.finish_direct(id, body)).await
+}
+
+pub(super) async fn convert(State(app): State<App>, Path((id,source,mode)): Path<(CommandId,String,String)>,
+    Json(body): Json<factory_protocol::models::SubmitTaskWithModel>) -> Response {
+    let source = if source == "none" { None } else if let Ok(source) = source.parse() { Some(source) } else { return invalid(); };
+    let with_changes = match mode.as_str() { "with-changes" => true, "without-changes" => false, _ => return invalid() };
+    db_call(body.submission.task.request_id, move || app.store.submit_direct_conversion(id,source,with_changes,body)).await
+}
+
+pub(super) async fn result_intent(State(app): State<App>, Path(id): Path<CommandId>) -> Response {
+    db_call(RequestId::new(), move || app.store.direct_result_intent(id).map(|ticket_id|serde_json::json!({"ticket_id":ticket_id}))).await
 }
 
 fn invalid() -> Response {

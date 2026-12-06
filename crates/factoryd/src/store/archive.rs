@@ -1,5 +1,74 @@
 use super::*;
 impl Store {
+    pub fn report_subagent(&self, runner: RunnerId, id: CommandId, body: factory_protocol::subagents::ReportSubagent) -> Result<bool> {
+        let child = body.child;
+        if !valid_child_session_id(&child.session_id) || !valid_child_session_id(&child.parent_session_id)
+            || child.session_id == child.parent_session_id || child.title.len() > 2048
+            || body.messages.len() > 16 || serde_json::to_vec(&body.messages)?.len() > 8 * 1024 * 1024 {
+            return Err(StoreError::Invalid("Invalid subagent archive page"));
+        }
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
+        let root = command.session_id();
+        let key = id.to_string();
+        if command.kind != CommandKind::RunAgent || command.state == CommandState::Pending || child.session_id == root
+            || super::termination::load(&tx,id)?.is_some_and(|t|t.state==TerminationState::Stopped) {
+            return Err(StoreError::WorkConflict);
+        }
+        if child.parent_session_id != root && !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archive_subagents WHERE command_id=$1 AND session_id=$2)",
+            params![key,child.parent_session_id], |r|r.get::<_,bool>(0))? {
+            return Err(StoreError::WorkConflict);
+        }
+        tx.execute("INSERT INTO archive_subagents(command_id,session_id,parent_session_id,title) VALUES($1,$2,$3,$4)
+            ON CONFLICT(command_id,session_id) DO NOTHING", params![key,child.session_id,child.parent_session_id,child.title])?;
+        let (parent, complete): (String,bool) = tx.query_row("SELECT parent_session_id,complete FROM archive_subagents
+            WHERE command_id=$1 AND session_id=$2", params![key,child.session_id], |r|Ok((r.get(0)?,r.get(1)?)))?;
+        if parent != child.parent_session_id { return Err(StoreError::WorkConflict); }
+        if complete { return Ok(true); }
+        let mut seen = std::collections::HashSet::new();
+        for message in &body.messages {
+            let mid = message["id"].as_str().ok_or(StoreError::Invalid("Missing subagent message ID"))?;
+            line(mid,200)?;
+            if !seen.insert(mid) || message.get("sessionID").is_some_and(|v|v != &child.session_id)
+                || message["type"] == PUBLICATION_ARCHIVE_TYPE { return Err(StoreError::Invalid("Foreign subagent message")); }
+            let data = serde_json::to_vec(message)?;
+            let hash = format!("{:x}", Sha256::digest(&data));
+            let previous: Option<(u64,String)> = tx.query_row("SELECT sequence,fingerprint FROM archive_messages WHERE command_id=$1 AND child_session_id=$2
+                AND message_id=$3",params![key,child.session_id,mid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+            if let Some((seq,previous)) = previous {
+                if previous != hash { return Err(StoreError::WorkConflict); }
+                debug_assert!(seq > 0);
+                continue;
+            }
+            let seq = super::structured_storage::insert_archive_message(&tx,id,mid,&hash,1,super::super::unix_ms(),message,data.len())?;
+            tx.execute("UPDATE archive_messages SET child_session_id=$2 WHERE sequence=$1",params![seq,child.session_id])?;
+        }
+        if child.complete {
+            tx.execute("UPDATE archive_subagents SET complete=true,title=$3 WHERE command_id=$1 AND session_id=$2",
+                params![key,child.session_id,child.title])?;
+        }
+        tx.commit()?;
+        Ok(child.complete)
+    }
+
+    pub fn subagents(&self, id: CommandId, after: Option<String>) -> Result<factory_protocol::subagents::SubagentPage> {
+        use factory_protocol::subagents::{Subagent, SubagentPage};
+        if after.as_deref().is_some_and(|s|!valid_child_session_id(s)) { return Err(StoreError::Invalid("Invalid subagent cursor")); }
+        let db = self.0.read().map_err(|_|StoreError::Internal)?;
+        let key = id.to_string();
+        let count = db.query_row("SELECT count(*) FROM archive_subagents WHERE command_id=$1 AND complete", [&key], |r|r.get(0))?;
+        let mut stmt = db.prepare("SELECT session_id,parent_session_id,title FROM archive_subagents
+            WHERE command_id=$1 AND complete AND session_id>$2 ORDER BY session_id LIMIT 33")?;
+        let mut entries = stmt.query_map(params![key,after.as_deref().unwrap_or("")], |r|Ok(Subagent {
+            session_id:r.get(0)?,parent_session_id:r.get(1)?,title:r.get(2)?,complete:true,
+        }))?.collect::<pg::Result<Vec<_>>>()?;
+        let more = entries.len()>32;
+        entries.truncate(32);
+        let next_after = if more { entries.last().map(|s|s.session_id.clone()) } else { None };
+        Ok(SubagentPage {count,entries,next_after})
+    }
     pub fn report_archive(
         &self,
         runner: RunnerId,
@@ -58,7 +127,7 @@ impl Store {
             }
             let data = serde_json::to_string(message)?;
             let hash = format!("{:x}", Sha256::digest(data.as_bytes()));
-            let latest:Option<String>=tx.query_row("SELECT fingerprint FROM archive_messages WHERE command_id=$1 AND message_id=$2 ORDER BY sequence DESC NULLS LAST LIMIT 1",params![id.to_string(),message_id],|r|r.get(0)).optional()?;
+            let latest:Option<String>=tx.query_row("SELECT fingerprint FROM archive_messages WHERE command_id=$1 AND message_id=$2 AND child_session_id IS NULL ORDER BY sequence DESC NULLS LAST LIMIT 1",params![id.to_string(),message_id],|r|r.get(0)).optional()?;
             if latest.as_ref() != Some(&hash) {
                 super::structured_storage::insert_archive_message(
                     &tx,
@@ -104,7 +173,7 @@ impl Store {
             return Err(StoreError::Invalid("Invalid archive revision"));
         }
         // A page contains at most one message, keeping reads bounded.
-        let mut stmt=tx.prepare("SELECT sequence,sample_revision,captured_unix_ms FROM archive_messages WHERE command_id=$1 AND sequence>$2 AND sample_revision<=$3 ORDER BY sequence NULLS FIRST LIMIT 1")?;
+        let mut stmt=tx.prepare("SELECT sequence,sample_revision,captured_unix_ms FROM archive_messages WHERE command_id=$1 AND child_session_id IS NULL AND sequence>$2 AND sample_revision<=$3 ORDER BY sequence NULLS FIRST LIMIT 1")?;
         let headers = stmt.query_map(params![id.to_string(), after, ceiling], |r| {
             Ok((
                 r.get::<_, u64>(0)?,
@@ -131,4 +200,9 @@ impl Store {
         }
         Ok(page)
     }
+}
+
+pub(super) fn valid_child_session_id(value: &str) -> bool {
+    value.starts_with("ses_") && value.len() > 4 && value.len() <= 200
+        && value.bytes().all(|b|b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-'))
 }

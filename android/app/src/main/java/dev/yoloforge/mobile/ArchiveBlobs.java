@@ -15,7 +15,8 @@ final class ArchiveBlobs {
     }
     static File download(Api api,JSONObject descriptor,File cache)throws Exception {
         validate(descriptor);JSONObject file=descriptor.getJSONObject("blob");
-        String path="/v1/commands/"+descriptor.getString("command_id")+"/files/"+file.getString("sha256")+"/";
+        boolean child=descriptor.optBoolean("subagent_asset");
+        String path="/v1/commands/"+descriptor.getString("command_id")+(child?"/subagent-assets/":"/files/")+file.getString("sha256")+"/";
         File temporary=File.createTempFile("archive-blob-",".tmp",cache);boolean verified=false;
         try {
             MessageDigest digest=MessageDigest.getInstance("SHA-256");long offset=0,size=file.getLong("bytes");
@@ -23,7 +24,7 @@ final class ArchiveBlobs {
                 while(offset<size) {
                     JSONObject chunk=api.request("GET",path+offset,null),metadata=chunk.getJSONObject("file");
                     if(chunk.getLong("offset")!=offset)throw new Exception("Archivoffset geaendert");
-                    for(String key:new String[]{"sha256","bytes","uri","name","mime","message_id","source_revision","captured_unix_ms"})
+                    for(String key:child?new String[]{"sha256","bytes"}:new String[]{"sha256","bytes","uri","name","mime","message_id","source_revision","captured_unix_ms"})
                         if(!file.get(key).toString().equals(metadata.get(key).toString()))throw new Exception("Archividentitaet geaendert");
                     String data=chunk.getString("data");if(data.length()>1398104)throw new Exception("Archivblock zu gross");
                     byte[] bytes=Base64.decode(data,Base64.NO_WRAP);

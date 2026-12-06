@@ -20,6 +20,7 @@ pub struct Settings {
     pub language: crate::i18n::Language,
     pub task_keep_open: bool,
     pub task_as_draft: bool,
+    pub task_include_project_knowledge: bool,
     pub hide_overview_session_activity: bool,
     pub cached_projects: Vec<CachedProjects>,
     pub offline_tasks: Vec<OfflineTask>,
@@ -33,10 +34,16 @@ pub struct Settings {
     pub page: crate::model::Page,
     pub desktop_notifications: bool,
     pub task_drafts: Vec<TaskDraft>,
+    pub direct_intent_drafts: Vec<DirectIntentDraft>,
     pub pending: Vec<PendingWrite>,
     pub question_drafts: Vec<QuestionDraft>,
     pub form_drafts: Vec<FormDraft>,
     pub project_saves: Vec<crate::project_settings::StoredSave>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct DirectIntentDraft {
+    pub direct: CommandId,
+    pub draft: TaskDraft,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalCopy {
@@ -173,6 +180,8 @@ pub struct TaskDraft {
     pub images: Vec<PromptImage>,
     pub files: Vec<PromptFile>,
     pub requested_session: Option<CommandId>,
+    #[serde(default)]
+    pub include_project_knowledge: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implementer: Option<factory_protocol::models::ModelSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -200,6 +209,9 @@ impl TaskDraft {
         serde_json::to_writer(&mut hash, &(
             &self.prompt, &self.images, &self.files, self.requested_session, &self.local_mcps,
         )).expect("draft content is serializable");
+        if self.include_project_knowledge {
+            hash.update(b"include-project-knowledge");
+        }
         format!("{:x}", hash.finalize())
     }
 }
@@ -373,17 +385,22 @@ pub async fn download_file(
         .iter()
         .find(|f| f.sha256 == hash)
         .context(crate::tr!("Datei nicht mehr verfügbar"))?;
+    download_archive_bytes(client,command,meta,name,false).await
+}
+
+pub async fn download_archive_bytes(client: &FactoryClient, command: CommandId, meta: &ArchiveBlob, name: &str, child: bool) -> Result<String> {
+    let hash=&meta.sha256;
     ensure!(
         meta.bytes <= ARCHIVE_BLOB_LIMIT,
         crate::tr!("Datei überschreitet Exportgrenze")
     );
     let mut bytes = Vec::new();
     while (bytes.len() as u64) < meta.bytes {
-        let chunk = client
-            .archive_file_chunk(command, hash, bytes.len() as u64)
-            .await?;
+        let chunk = if child { client.subagent_asset_chunk(command, hash, bytes.len() as u64).await? }
+            else { client.archive_file_chunk(command, hash, bytes.len() as u64).await? };
         ensure!(
-            chunk.file == *meta && chunk.offset == bytes.len() as u64,
+            (if child {chunk.file.sha256==*hash && chunk.file.bytes==meta.bytes} else {chunk.file==*meta})
+                && chunk.offset == bytes.len() as u64,
             crate::tr!("Dateiidentität verändert")
         );
         let data = chunk.bytes().map_err(anyhow::Error::msg)?;
@@ -394,7 +411,7 @@ pub async fn download_file(
         bytes.extend(data);
     }
     ensure!(
-        format!("{:x}", Sha256::digest(&bytes)) == hash,
+        format!("{:x}", Sha256::digest(&bytes)) == *hash,
         crate::tr!("SHA256-Prüfung fehlgeschlagen")
     );
     let name = Path::new(name)

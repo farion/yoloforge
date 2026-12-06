@@ -417,6 +417,7 @@ mod tests {
         let save = |ticket: Option<&Ticket>, token, draft, local_mcps| {
             store.submit_task_with_model(SubmitTaskWithModel {
                 submission: SubmitTask {
+                    include_project_knowledge: false,
                     edit_token: token,
                     draft,
                     files: vec![],

@@ -240,7 +240,7 @@ pub fn submitted(
         "/v1/tasks/submit" => serde_json::from_value(value.clone())
             .ok()
             .map(|task| (task, None, None)),
-        "/v1/tasks/submit-with-model" => {
+        p if p == "/v1/tasks/submit-with-model" || p.starts_with("/v1/directs/") && p.contains("/finish/intent/") => {
             serde_json::from_value::<SubmitTaskWithModel>(value.clone())
                 .ok()
             .map(|body| (body.submission, body.implementer, body.local_mcps))
@@ -252,7 +252,7 @@ pub fn submitted(
 pub fn pending_task<'a>(path: &str, value: &'a Value) -> Option<&'a Value> {
     match path {
         "/v1/tasks/submit" => value.get("task"),
-        "/v1/tasks/submit-with-model" => value.get("submission")?.get("task"),
+        p if p == "/v1/tasks/submit-with-model" || p.starts_with("/v1/directs/") && p.contains("/finish/intent/") => value.get("submission")?.get("task"),
         _ => None,
     }
 }

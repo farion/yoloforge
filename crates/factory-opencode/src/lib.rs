@@ -470,6 +470,23 @@ impl OpenCodeClient {
             "Die Session hat verknüpfte Kind-Sessions. Diese zuerst unabhängig sichern und ihre Löschung ausdrücklich freigeben.");
         Ok(())
     }
+
+    pub async fn session_children(&self, id: &str, cursor: Option<&str>) -> Result<(Vec<serde_json::Value>, Option<String>)> {
+        safe_id(id)?;
+        let mut query = self.client.get(format!("{}/api/session",self.registration.url.trim_end_matches('/')))
+            .basic_auth("opencode", Some(&self.registration.password)).query(&[("parentID",id),("limit","16")]);
+        if let Some(cursor) = cursor { query = query.query(&[("cursor",cursor)]); }
+        let response = query.send().await?.error_for_status()?;
+        let value: serde_json::Value = response.json().await?;
+        let children = value["data"].as_array().context("Child session page missing")?.clone();
+        ensure!(children.len() <= 16 && children.iter().all(|c|c["parentID"]==id), "Unexpected child session page");
+        let next = match value["cursor"].get("next") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(next)) if next.len() <= 4096 && Some(next.as_str()) != cursor => Some(next.clone()),
+            _ => anyhow::bail!("Invalid child session cursor"),
+        };
+        Ok((children,next))
+    }
     /// Open the original terminal client on an existing, location-checked session.
     /// Credentials are inherited through the child environment, never command-line arguments.
     pub async fn terminal_command(

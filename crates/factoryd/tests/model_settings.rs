@@ -134,6 +134,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     let ticket = store
         .submit_task_with_model(SubmitTaskWithModel {
             submission: SubmitTask {
+                include_project_knowledge: false,
                 task: submit(project.id, "Write tests"),
                 edit_token: None,
                 draft: false,
@@ -209,6 +210,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     fixed.requested_session = Some(work.id);
     let result = store.submit_task_with_model(SubmitTaskWithModel {
         submission: SubmitTask {
+            include_project_knowledge: false,
             task: fixed,
             edit_token: None,
             draft: false,
@@ -268,10 +270,8 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
         request_id: RequestId::new(), prompt: "Continue directly with this session's settings".into(),
         images: vec![], files: vec![],
     };
-    let follow = store.prompt_session(work.id, prompt.clone()).unwrap();
-    let pins = store.task_models(follow.id).unwrap().unwrap();
-    assert_eq!(pins.implementer, Some(selection("c")), "Inherit session access, not the changed default");
-    assert!(pins.orchestrator.is_none(), "User-directed prompts bypass the orchestrator");
+    assert!(store.prompt_session(work.id, prompt.clone()).is_err(),
+        "A completed Intent cannot be used to create another Intent in the same session");
     let owner = store.snapshot().unwrap().streams.into_iter().find(|s| s.id == work.stream_id).unwrap();
     store.close_session(work.id, CloseSession {
         request_id: RequestId::new(), expected_stream_revision: owner.revision, reason: "Close test session".into(),
@@ -290,14 +290,8 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
         request_id: RequestId::new(), prompt: String::new(), images: vec![], files: vec![],
     }).is_err());
     assert!(store.session_closure(work.id).unwrap().is_some(), "Rejected prompts must not reopen the session");
-    assert_eq!(store.prompt_session(work.id, prompt.clone()).unwrap().id, follow.id);
-    assert!(store.session_closure(work.id).unwrap().is_some(), "Replaying an old request is not a new reactivation");
-    let reactivation = PromptSession { request_id: RequestId::new(), ..prompt };
-    let reopened = store.prompt_session(work.id, reactivation.clone()).unwrap();
-    assert_ne!(reopened.id, follow.id);
-    assert_eq!(reopened.requested_session, Some(work.session_root()));
-    assert!(store.session_closure(work.id).unwrap().is_none());
-    assert_eq!(store.prompt_session(work.id, reactivation).unwrap().id, reopened.id);
+    assert!(store.prompt_session(work.id, prompt).is_err());
+    assert!(store.session_closure(work.id).unwrap().is_some());
 }
 
 #[test]

@@ -232,7 +232,10 @@ impl Store {
                 let direct=snapshot.directs.first().ok_or(StoreError::NotFound)?;
                 if let Some(command)=direct.current_command_id {
                     let selected=super::command_storage::list_for_ids(&tx,&[command])?;
-                    selected_root=selected.first().map(|command|command.session_root());
+                    selected_root=direct.root_command_id.or_else(||selected.first().map(|command|command.session_root()));
+                    for current in selected {
+                        if !snapshot.commands.iter().any(|c|c.id==current.id) { snapshot.commands.push(current); }
+                    }
                 }
             }
             if let Some(root) = selected_root {
@@ -465,7 +468,7 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
     let (working,activity_working,activity_open)=db.query_row(
         "WITH live AS (
             SELECT COALESCE(a.continuation_root,c.id) AS root,
-                COALESCE(a.role,'') IN ('supervisor','memorizer','orchestrator-memory') AS activity,
+                COALESCE(a.role,'') IN ('supervisor','memorizer','orchestrator-memory','orchestrator','orchestrator-question') AS activity,
                 COALESCE(progress.phase='finalizing',false) AS finalizing,
                 c.state='accepted' AND COALESCE(progress.phase IN ('starting','running','finalizing'),false)
                     AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state<>'answered')
@@ -700,9 +703,8 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
         AND c.kind='run_agent'
         AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
         AND ($2='all'
-            OR ($2='activity' AND a.role IN ('supervisor','memorizer','orchestrator-memory'))
-            OR ($2='orchestrator' AND COALESCE(a.read_only,false)
-                AND COALESCE(a.role,'') NOT IN ('supervisor','reviewer','memorizer','orchestrator-memory','merger'))
+            OR ($2='activity' AND a.role IN ('supervisor','memorizer','orchestrator-memory','orchestrator','orchestrator-question'))
+            OR ($2='orchestrator' AND a.role IN ('orchestrator','orchestrator-question'))
             OR ($2='memorizer' AND a.role='orchestrator-memory')
             OR a.role=$2)
         AND NOT EXISTS(SELECT 1 FROM commands newer LEFT JOIN command_agents na ON na.command_id=newer.id
@@ -721,7 +723,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
             =$3::boolean
         UNION ALL
         SELECT 'direct',d.id,d.created_ms
-        FROM directs d WHERE d.project_id=$1 AND $2='all'
+        FROM directs d WHERE d.project_id=$1 AND $2 IN ('all','directs')
             AND NOT d.release_agent
             AND (d.state='archived')=$3::boolean
         ) page WHERE true");
@@ -736,10 +738,13 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
     // is applied in SQL before limiting the page.
     if !query.q.is_empty() {
         values.push(crate::database::ToValue::to_value(&query.q));
-        sql.push_str(&format!(" AND EXISTS(SELECT 1 FROM commands c JOIN excerpts e ON e.command_id=c.id
+        let q = values.len();
+        sql.push_str(&format!(" AND (EXISTS(SELECT 1 FROM directs d WHERE d.id=page.id
+            AND strpos(factory_archive_lower(d.reference),factory_archive_lower(${q}))>0)
+            OR EXISTS(SELECT 1 FROM commands c JOIN excerpts e ON e.command_id=c.id
             WHERE (c.id=page.id OR c.id=(SELECT d.current_command_id FROM directs d WHERE d.id=page.id))
             AND strpos(factory_archive_lower(COALESCE(e.session_title,'')),
-                factory_archive_lower(${}))>0)",values.len()));
+                factory_archive_lower(${q}))>0))"));
     }
     let limit=query.page_size.unwrap_or(PAGE_SIZE);
     let order=if query.reverse {"ASC"} else {"DESC"};
@@ -837,6 +842,7 @@ mod tests {
             }
         }
         store.submit_task(SubmitTask {
+            include_project_knowledge: false,
             edit_token:None,draft:true,files:vec![],task:SaveTask {
                 request_id:RequestId::new(),id:None,expected_revision:Revision(0),project_id:selected.id,
                 requested_session:None,prompt:"Unsent draft".into(),images:vec![],

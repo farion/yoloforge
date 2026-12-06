@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) fn render_note(note: &KnowledgeNote) -> String {
+    format!("\n[Knowledge {} revision {} | branch: {}]\n{}\nSource: {}\n{}\n",
+        note.id, note.revision.0, note.branch.as_deref().unwrap_or("project-wide"),
+        note.title, note.source, note.content)
+}
+
 pub(super) fn validate_plan(profile: &ExecutionProfile) -> Result<()> {
     if profile
         .context_planning
@@ -250,15 +256,7 @@ impl Store {
             omitted: total,
         };
         for note in rows {
-            let item = format!(
-                "\n[Knowledge {} revision {} | branch: {}]\n{}\nSource: {}\n{}\n",
-                note.id,
-                note.revision.0,
-                note.branch.as_deref().unwrap_or("project-wide"),
-                note.title,
-                note.source,
-                note.content
-            );
+            let item = render_note(&note);
             if context.text.len() + item.len() <= budget {
                 let tokens = tokenizer
                     .as_ref()

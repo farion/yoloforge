@@ -362,6 +362,49 @@ mod tests {
     }
 
     #[test]
+    fn runner_offline_case_opens_restart_confirmation_without_navigating() {
+        for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
+            let mut app=crate::tests::fixture();
+            let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.server_capabilities.extend([
+                inbox::CAPABILITY.to_owned(),inbox::OFFLINE_RESTART_CAPABILITY.to_owned(),
+            ]);
+            let ticket=snapshot.tickets[0].id;
+            app.online=true;
+            app.settings.project=None;
+            app.dialog=Some(Dialog::Inbox);
+            let page=app.page();
+            let mut row=entry(&app,20);
+            row.kind=Kind::RunnerOffline;
+            row.ticket_id=Some(ticket);
+            row.seen=true;
+            app.inbox.opening=Some((1,row.id));
+            receive(&mut app,Event::InboxOpened(1,row.id,Ok(row.clone())));
+            assert!(matches!(app.dialog,Some(Dialog::Inbox)));
+            assert_eq!(app.settings.project,None);
+            assert_eq!(app.page(),page);
+
+            let ctx=app.backend.context().clone();
+            let draw=|app:&mut App,events|ctx.run(egui::RawInput {
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                events,..Default::default()
+            },|ctx| {app.draw_dialog(ctx);});
+            for _ in 0..3 {let _=draw(&mut app,vec![]);}
+            let (button,content)=ctx.data(|d| (
+                d.get_temp::<egui::Rect>(egui::Id::new("test-inbox-restart")).unwrap(),
+                d.get_temp::<(egui::Rect,egui::Rect)>(egui::Id::new("factory-inbox-dialog")).unwrap().0,
+            ));
+            assert!(content.contains_rect(button));
+            let _=draw(&mut app,crate::tests::click_events(button.center()));
+            assert!(matches!(&app.dialog,Some(Dialog::RestartOfflineIntent {case,summary})
+                if *case==row.id && summary==&row.summary));
+            assert!(app.settings.pending.is_empty(),"Opening confirmation must not send a restart request");
+            assert_eq!(app.settings.project,None);
+            assert_eq!(app.page(),page);
+        }
+    }
+
+    #[test]
     fn inbox_link_selects_its_native_phase_instead_of_the_latest_intent_phase() {
         let mut app=crate::tests::fixture();
         let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -465,6 +508,10 @@ pub(crate) fn receive(app: &mut App,event: Event) {
 }
 
 fn navigate(app: &mut App,entry: Entry) {
+    if entry.kind == Kind::RunnerOffline {
+        app.inbox.detail=Some(entry);
+        return;
+    }
     if entry.release_id.is_none() && entry.kind != Kind::Sync && entry.ticket_id.is_none() && entry.root_id.is_none() {
         // A cleanup error may outlive its deleted Intent. Keep the actual case
         // readable instead of guessing an unrelated session or silently failing.
@@ -490,6 +537,7 @@ fn kind(kind:Kind) -> (&'static str,egui::Color32) {
         Kind::Blocker=>(crate::tr!("Blockiert"),RED),
         Kind::Sync=>(crate::tr!("Synchronisierung"),BLUE),
         Kind::Error=>(crate::tr!("Fehler"),RED),
+        Kind::RunnerOffline=>(crate::tr!("Runner offline"),AMBER),
     }
 }
 
@@ -531,13 +579,25 @@ fn show(app: &mut App,ui: &mut egui::Ui) -> bool {
     let mut state=std::mem::take(&mut app.inbox);
     if let Some(entry)=&state.detail {
         let mut destination = None;
-        let back = ui.horizontal(|ui| {
+        let mut restart = false;
+        let back = ui.horizontal_wrapped(|ui| {
             let back = ui.button(crate::tr!("Zurück")).clicked();
             let blocked = design::offline(app.online);
             if design::button(ui, egui::Button::new(crate::tr!("Intents")), blocked).clicked() {
                 destination = Some(Page::Tasks);
             }
             if ui.button("Log").clicked() { destination = Some(Page::Diagnostics); }
+            if entry.kind == Kind::RunnerOffline && entry.open {
+                let path = format!("/v1/inbox/{}/restart", entry.id);
+                let pending = app.settings.pending.iter().any(|r| r.server == app.server && r.path == path);
+                let incompatible = app.snapshot.as_deref().is_none_or(|snapshot|
+                    !server_supports(snapshot, inbox::OFFLINE_RESTART_CAPABILITY));
+                let response = design::button(ui, egui::Button::new(crate::tr!("Auf anderem Runner neu starten")),
+                    blocked.or(design::pending(pending)).or(design::incompatible(incompatible)));
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-inbox-restart"), response.rect));
+                restart = response.clicked();
+            }
             back
         }).inner;
         egui::ScrollArea::vertical().id_salt("inbox-detail").show(ui, |ui| {
@@ -548,9 +608,12 @@ fn show(app: &mut App,ui: &mut egui::Ui) -> bool {
             if app.online { app.set_project(Some(entry.project_id)); }
             app.set_page(page);
         }
-        if back || destination.is_some() { state.detail = None; }
+        if restart {
+            app.dialog = Some(Dialog::RestartOfflineIntent { case: entry.id, summary: entry.summary.clone() });
+        }
+        if back || destination.is_some() || restart { state.detail = None; }
         app.inbox=state;
-        return destination.is_some();
+        return destination.is_some() || restart;
     }
     let mut archive=state.archive;
     ui.horizontal_wrapped(|ui|{

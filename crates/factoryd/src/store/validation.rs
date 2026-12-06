@@ -412,6 +412,10 @@ Return exactly one JSON object without markdown:
 If implementation_explicitly_started is true, the user explicitly requested implementation after the discussion. Do not use approve_decision in that case; review the implementation or return targeted rework.
 Evidence:
 {evidence}"#);
+    let prompt = match super::intent_knowledge::context(tx, ticket.id)? {
+        Some(context) => format!("{prompt}\n{context}"),
+        None => prompt,
+    };
     let pins = super::models::ticket(tx, ticket.id)?;
     let mut cmd = Store::enqueue_with_model(tx, controller.id, &EnqueueCommand {
         request_id: RequestId::new(), expected_revision: controller.revision,
@@ -513,6 +517,13 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
     for (((_,_,followup),previous),mut ticket) in rows.into_iter().zip(commands).zip(super::relational::tickets_for_ids(tx,&ids)?) {
         if !super::delivery::ready(tx, ticket.id, "rework")? { continue; }
         let owner = super::work::stream(tx, previous.stream_id)?;
+        if owner.ticket_ids.as_slice() != [ticket.id] {
+            ticket.status = TicketState::Blocked;
+            let reason = "Diese historische Session gehört mehreren Intents. Den Verlauf prüfen und den Auftrag ausdrücklich in einer eigenen Session neu starten.";
+            super::routing::note(tx, &mut ticket, reason)?;
+            super::desktop::require_intent_attention(tx, &ticket, reason)?;
+            continue;
+        }
         let goal = if super::manual_sessions::review_context(tx, &previous, ticket.id)?.is_some() {
             embedded_prompt!("implementer/rework-current-goal.md")
         } else {
@@ -544,7 +555,7 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
             } else {
                 embedded_prompt!("implementer/review-rework.md", goal = goal, followup = followup)
             }),
-        }, (!interrupted).then_some(previous.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), None, false, Some(&ticket.key));
+        }, Some(previous.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), None, false, Some(&ticket.key));
         match result {
             Ok(mut command) => {
                 command.agent_spec.as_mut().ok_or(StoreError::Internal)?.user_prompt = Some(String::new());
