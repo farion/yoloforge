@@ -750,7 +750,8 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
     let history = s.task_history(ticket.id, None).unwrap();
     assert_eq!(s.task_payload(ticket.id).unwrap().execution_command,executing.execution_command);
     assert_eq!(s.task_payload(ticket.id).unwrap().intent_title.as_deref(),Some("Recovered"));
-    assert!(history.entries.iter().any(|entry|entry.command_id==Some(decision.id)));
+    assert!(history.entries.iter().all(|entry|entry.command_id!=Some(decision.id)),
+        "Independent title jobs do not become intent execution history");
 }
 
 #[test]
@@ -1042,7 +1043,7 @@ fn integrated_main_memory_is_once_only_provenanced_and_project_scoped() {
             s.scheduler_tick().unwrap();
             s.scheduler_tick().unwrap();
             let previous = s.knowledge_note(old.id).unwrap();
-            assert_eq!(previous.retired, racing);
+            assert!(previous.retired);
             assert_eq!(previous.superseded_by.is_none(),racing,
                 "Only a current offered project observation can be replaced");
         }
@@ -2858,13 +2859,15 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
         "Waiting for an active session is not an Inbox problem");
     let orphan = s.save_task(task("A formerly fixed follow-up", Some(c.id))).unwrap();
     let missing = CommandId::new();
+    let historical = s.create_stream(CreateStream {request_id:RequestId::new(),project_id:p.id,
+        runner_id:runner,goal:"Historical missing context".into(),ticket_ids:vec![]}).unwrap();
     {
         let db = factoryd::database::Connection::open_test(&path).unwrap();
         // The referenced command identity is retained by FK; its usable session
         // context may still be absent (for example after historical recovery).
         db.execute("INSERT INTO commands(id,stream_id,runner_id,ownership_epoch,kind,state,created_ms)
-            SELECT $1,stream_id,runner_id,ownership_epoch,'run_agent','failed',created_ms FROM commands WHERE id=$2",
-            factoryd::database::params![missing.to_string(),c.id.to_string()]).unwrap();
+            SELECT $1,$3,runner_id,ownership_epoch,'run_agent','failed',created_ms FROM commands WHERE id=$2",
+            factoryd::database::params![missing.to_string(),c.id.to_string(),historical.id.to_string()]).unwrap();
         db.execute("UPDATE tickets SET requested_session=$1 WHERE id=$2",
             factoryd::database::params![missing.to_string(), orphan.id.to_string()]).unwrap();
     }

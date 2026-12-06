@@ -1488,6 +1488,8 @@ mod migration_tests {
             migrate_tickets(&tx).unwrap();
             tx.commit().unwrap();
         }
+        original.state_changed_unix_ms=original.updated_unix_ms;
+        other.state_changed_unix_ms=other.updated_unix_ms;
         assert_eq!(load_ticket(&db, original.id).unwrap(), original);
         assert_eq!(load_ticket(&db, other.id).unwrap(), other);
         let blobs: u64 = db

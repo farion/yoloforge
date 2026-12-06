@@ -520,7 +520,7 @@ mod tests {
                 } else {
                     assert_eq!(actual.state, CommandState::Pending, "{role}, runner changed: {runner_changed}");
                     assert_eq!(ticket.execution_command, Some(command.id));
-                    assert_eq!(ticket.status, TicketState::InProgress);
+                    assert_eq!(ticket.status, TicketState::ImplementationStarting);
                     assert!(store.acknowledge(runner, command.id, ack()).is_ok(),
                         "An existing worktree must remain claimable after sync advances: {role}");
                     assert_eq!(snapshot.commands.len(), if role == "continuation" { 4 } else { 2 },

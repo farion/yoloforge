@@ -197,8 +197,9 @@ fn return_to_draft_fences_the_session_until_the_original_runner_confirms_cleanup
     s.scheduler_tick().unwrap();
     let worker = s.pending(failed.runner_id).unwrap().into_iter()
         .find(|c| c.stream_id == failed.stream_id && c.kind == CommandKind::RunAgent).unwrap();
-    let followup = s.prompt_session(worker.session_root(), PromptSession {
-        request_id: RequestId::new(), prompt: "Later work".into(), images: vec![], files: vec![],
+    let followup = s.save_task(SaveTask {
+        request_id: RequestId::new(), id:None,project_id:original.project_id,expected_revision:Revision(0),
+        requested_session:Some(worker.session_root()),prompt: "Later work".into(), images: vec![],
     }).unwrap();
     complete(&s, &worker, CommandOutput::Agent { agent: AgentProgress {
         session_id: worker.session_id(), message_id: agent_message_id(worker.id),
@@ -271,7 +272,8 @@ fn proposed_workspace_solution_waits_for_current_operator_approval() {
     assert!(s.accept_intent_solution(tid, AcceptIntentSolution {
         request_id: RequestId::new(), ..approval
     }).is_err());
-    assert_eq!(s.desktop_snapshot().unwrap().intent_problems[0].command_id, failed.id);
+    assert!(s.desktop_snapshot().unwrap().intent_problems.is_empty(),
+        "Accepting the solution closes its active problem");
     let pending = s.pending(failed.runner_id).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].workspace_spec, failed.workspace_spec);
@@ -309,7 +311,7 @@ fn recovery_commissions_one_scoped_repair_and_does_not_recursively_repair_it() {
         .routing_note
         .contains(&repair.key));
     // A repair must not spawn an unbounded chain of repair tasks.
-    // Resolve normal repair-task routing to a new worker.
+    // Fresh repair intents start their own workspace without routing.
     for c in snap
         .commands
         .iter()
@@ -386,7 +388,7 @@ fn changed_intent_discards_pending_recovery_decision() {
 }
 
 #[test]
-fn completed_repair_retries_original_without_requiring_manual_ticket_completion() {
+fn approved_repair_does_not_retry_original_before_confirmed_target_main_delivery() {
     let dir = tempfile::tempdir().unwrap();
     let (s, tid, failed, evaluation) = fixture(&dir.path().join("db"));
     decision(
@@ -398,18 +400,6 @@ fn completed_repair_retries_original_without_requiring_manual_ticket_completion(
     s.scheduler_tick().unwrap();
     let snap = s.snapshot().unwrap();
     let repair = snap.tickets.iter().find(|t| t.id != tid).unwrap().id;
-    let routing = snap
-        .commands
-        .iter()
-        .find(|c| c.state == CommandState::Pending && c.kind == CommandKind::RunAgent)
-        .unwrap();
-    decision(
-        &s,
-        routing,
-        r#"{"action":"new","reason":"Repair in separate session"}"#,
-    );
-    s.scheduler_tick().unwrap();
-    let snap = s.snapshot().unwrap();
     let prepare = snap
         .commands
         .iter()
@@ -431,17 +421,21 @@ fn completed_repair_retries_original_without_requiring_manual_ticket_completion(
         && c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
     decision(&s, reviewer, r#"{"action":"approve"}"#);
     s.scheduler_tick().unwrap();
+    let publication=s.pending(failed.runner_id).unwrap().into_iter()
+        .find(|c|direct_merge_source(c).is_some()).unwrap();
+    decision(&s,&publication,PUBLICATION_CONFIRMED_PREFIX);
+    s.scheduler_tick().unwrap();
     let snap = s.snapshot().unwrap();
     assert_eq!(
         snap.tickets.iter().find(|t| t.id == repair).unwrap().status,
-        TicketState::Done
+        TicketState::TargetMainBlocked
     );
     assert_eq!(
         snap.commands
             .iter()
             .filter(|c| c.stream_id == failed.stream_id && c.kind == CommandKind::PrepareWorkspace)
             .count(),
-        2
+        1
     );
 }
 
@@ -578,11 +572,11 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
         git_tag_kind='patch',git_push=true WHERE command_id=$1",[work.id.to_string()]).unwrap();
     let controller=s.create_stream(CreateStream {request_id:RequestId::new(),project_id:p.id,
         runner_id:runner,goal:"Recovery controller".into(),ticket_ids:vec![]}).unwrap();
-    db.execute("INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)",
-        factoryd::database::params![p.id.to_string(),controller.id.to_string()]).unwrap();
     let prep=s.enqueue(controller.id,EnqueueCommand {request_id:RequestId::new(),
         expected_revision:controller.revision,kind:CommandKind::PrepareWorkspace,prompt:None}).unwrap();
     prepared(&s,&prep);
+    db.execute("INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)",
+        factoryd::database::params![p.id.to_string(),controller.id.to_string()]).unwrap();
     let git = s.command_payload(work.id).unwrap();
     assert_eq!(git.kind, CommandKind::TargetGit);
     complete(
@@ -916,7 +910,7 @@ fn check_agent_recovery(needs_approval: bool) {
         s.accept_intent_solution(tid, AcceptIntentSolution {
             request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: worker.id,
         }).unwrap();
-        assert_eq!(s.desktop_snapshot().unwrap().intent_problems[0].command_id, worker.id);
+        assert!(s.desktop_snapshot().unwrap().intent_problems.is_empty());
     }
     let pending = s.pending(worker.runner_id).unwrap();
     assert_eq!(pending.len(), 1);
@@ -944,7 +938,7 @@ fn check_agent_recovery(needs_approval: bool) {
     s.retry_task(tid, RetryTask {
         request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: continued.id,
     }).unwrap();
-    assert_eq!(s.desktop_snapshot().unwrap().intent_problems[0].command_id, continued.id);
+    assert!(s.desktop_snapshot().unwrap().intent_problems.is_empty());
 }
 
 #[test]

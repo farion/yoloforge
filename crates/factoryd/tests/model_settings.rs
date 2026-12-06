@@ -221,7 +221,8 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     });
     let fresh=result.unwrap();
     assert!(fresh.requested_session.is_none() && fresh.draft);
-    assert_eq!(store.task_models(fresh.id).unwrap().unwrap().implementer,Some(selection("a")));
+    assert_eq!(store.task_models(fresh.id).unwrap().unwrap().implementer,None,
+        "A draft does not freeze execution models before it is released");
     complete(&store, &work, CommandOutput::Agent {
         agent: AgentProgress {
             session_id: work.session_id(),

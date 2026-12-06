@@ -464,7 +464,8 @@ mod tests {
     fn legacy_database() -> Connection {
         let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
         db.execute_batch("CREATE TABLE projects(id text PRIMARY KEY,logo_digest text);
-            CREATE TABLE tickets(id text PRIMARY KEY);
+            CREATE TABLE tickets(id text PRIMARY KEY,execution_command text,status text);
+            CREATE TABLE deleted_intents(ticket_id text PRIMARY KEY);
             CREATE TABLE ticket_attachments(blob_digest text);
             CREATE TABLE direct_pending_attachments(blob_digest text);
             CREATE TABLE session_prompt_queue_attachments(blob_digest text);

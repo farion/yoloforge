@@ -717,6 +717,8 @@ mod tests {
         }
         let spec = client.sync_projects(a.id, a_reg).await.unwrap().remove(0);
         project(&client, a.id, &a_root, a_reg, spec, &a_root.join("runner.db")).await.unwrap();
+        let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
+        project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap();
         tokio::time::timeout(Duration::from_secs(60), async {
             loop {
                 match client.sync_projects(a.id, a_reg).await {

@@ -733,7 +733,7 @@ mod automatic_runner_tests {
     }
 
     #[test]
-    fn automatic_work_moves_until_the_runner_has_obtained_start_authorization() {
+    fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
         for (accepted, started, contained, rebooted, server_first) in [
             (false, false, false, false, false), (true, false, false, false, false),
             (true, true, false, false, false), (true, true, true, false, false),
@@ -883,49 +883,29 @@ mod automatic_runner_tests {
             store.scheduler_tick().unwrap_or_else(|error| panic!(
                 "scheduler after source disconnect: accepted={accepted} started={started} contained={contained} rebooted={rebooted}: {error:?}"
             ));
+            assert!(store.pending(target).unwrap().is_empty(),
+                "Losing contact must not silently move an assigned intent");
+            assert!(store.termination(agent.id).unwrap().is_none());
+            store.0.get().unwrap().execute(
+                "UPDATE automatic_runner_contacts SET seen_ms=0 WHERE runner_id=$1",
+                [source.to_string()],
+            ).unwrap();
+            store.scheduler_tick().unwrap();
+            let case=store.inbox_page(factory_protocol::inbox::Query::default()).unwrap().entries
+                .into_iter().find(|entry|entry.ticket_id==Some(ticket.id)
+                    && entry.kind==factory_protocol::inbox::Kind::RunnerOffline).unwrap();
+            let restart=|| factory_protocol::inbox::RestartOffline {request_id:RequestId::new()};
             if started {
-                assert!(store.pending(target).unwrap().is_empty());
-                assert!(store.termination(agent.id).unwrap().is_none());
-                store.0.get().unwrap().execute(
-                    "UPDATE automatic_runner_contacts SET seen_ms=0 WHERE runner_id=$1",
-                    [source.to_string()],
-                ).unwrap();
-                store.scheduler_tick().unwrap();
-                assert!(store.pending(target).unwrap().is_empty());
-                if !contained {
-                    assert!(store.termination(agent.id).unwrap().is_none());
-                    if !rebooted {
-                        continue;
-                    }
-                    store.observe_native_runner_boot(source, Some(boot("b", "2"))).unwrap();
-                    store.scheduler_tick().unwrap();
-                    assert!(store.pending(target).unwrap().is_empty());
-                    store.observe_native_runner_boot(source, Some(boot("a", "1"))).unwrap();
-                    store.scheduler_tick().unwrap();
-                    assert!(store.pending(target).unwrap().is_empty());
-                    store.observe_native_runner_boot(source, Some(boot("a", "2"))).unwrap();
-                    store.observe_automatic_runner(source, true, true, true).unwrap();
-                    assert!(store.require_checkpoint_support(source, agent.id, 1, true, true).is_err());
-                    store.scheduler_tick().unwrap();
-                } else {
-                    let stop = store.termination(agent.id).unwrap().unwrap();
-                    assert!(stop.automatic_failover);
-                    assert_eq!(stop.state, TerminationState::Requested);
-                    let mut proof = ReportTermination {
-                        request_id: stop.request_id, ownership_epoch: 1, state: TerminationState::Stopped,
-                        proof: Some(RemovalProof {
-                            runtime: binding.runtime, daemon_id: "different-engine".into(), observed_unix_ms: 1,
-                        }),
-                    };
-                    assert!(store.report_termination(source, agent.id, proof.clone()).is_err());
-                    store.scheduler_tick().unwrap();
-                    assert!(store.pending(target).unwrap().is_empty());
-                    proof.proof.as_mut().unwrap().daemon_id = binding.daemon_id;
-                    store.report_termination(source, agent.id, proof).unwrap();
-                    store.observe_automatic_runner(source, true, true, true).unwrap();
-                    store.scheduler_tick().unwrap();
-                }
+                assert!(store.restart_offline_intent(case.id,restart()).is_err(),
+                    "Start authorization fences restarts until the old execution is safely stopped");
+                if !rebooted {continue;}
+                store.observe_native_runner_boot(source, Some(boot("b", "2"))).unwrap();
+                assert!(store.restart_offline_intent(case.id,restart()).is_err());
+                store.observe_native_runner_boot(source, Some(boot("a", "1"))).unwrap();
+                assert!(store.restart_offline_intent(case.id,restart()).is_err());
+                store.observe_native_runner_boot(source, Some(boot("a", "2"))).unwrap();
             }
+            store.restart_offline_intent(case.id,restart()).unwrap();
             let pending = store.pending(target).unwrap();
             let [replacement]: [RunnerCommand; 1] = pending.try_into().unwrap();
             assert_eq!(replacement.ownership_epoch, 2);

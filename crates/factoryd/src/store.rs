@@ -28,7 +28,9 @@ pub const SCHEMA_VERSION: u32 = 90;
 pub mod migration_fixture;
 pub mod migration_check;
 impl From<pg::Error> for StoreError {
-    fn from(_: pg::Error) -> Self {
+    fn from(_error: pg::Error) -> Self {
+        #[cfg(debug_assertions)]
+        eprintln!("Store database operation failed: {_error:?}");
         Self::Internal
     }
 }
