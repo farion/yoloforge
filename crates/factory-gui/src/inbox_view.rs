@@ -446,6 +446,43 @@ mod tests {
     }
 
     #[test]
+    fn inbox_sync_receipt_opens_project_sync_even_without_the_linked_intent() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
+        app.online = true;
+        app.open_session(project, root);
+        assert!(app.active_tab > 0);
+
+        let sync_project = factory_core::ProjectId::new();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let mut other_project = snapshot.projects[0].clone();
+        other_project.id = sync_project;
+        snapshot.projects.push(other_project);
+        snapshot.server_capabilities.push(inbox::CAPABILITY.into());
+
+        // An older page can still show a generic blocker. The open receipt
+        // supplies its authoritative destination, without a local Intent row.
+        let mut row = entry(&app, 20);
+        row.project_id = sync_project;
+        row.ticket_id = Some(factory_core::TicketId::new());
+        row.kind = Kind::Blocker;
+        app.inbox.query = Some(Query::default());
+        app.inbox.page.entries = vec![row.clone()];
+        app.inbox.opening = Some((1, row.id));
+        app.dialog = Some(Dialog::Inbox);
+        row.seen = true;
+        row.kind = Kind::Sync;
+        receive(&mut app, Event::InboxOpened(1, row.id, Ok(row)));
+
+        assert!(app.dialog.is_none());
+        assert_eq!(app.settings.project, Some(sync_project));
+        assert_eq!(app.page(), Page::Synchronization);
+        assert_eq!(app.active_tab, 0);
+        assert!(app.notices.is_empty());
+    }
+
+    #[test]
     fn inbox_link_selects_its_native_phase_instead_of_the_latest_intent_phase() {
         let mut app=crate::tests::fixture();
         let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
