@@ -73,7 +73,7 @@ impl Drop for Lease {
         if self.writer
             && self
                 .connection
-                .execute_batch("SELECT pg_advisory_unlock(74320001)")
+                .execute_batch("SELECT pg_advisory_unlock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))")
                 .is_err()
         {
             self.connection.broken.set(true);
@@ -156,7 +156,7 @@ impl Pool {
         // span multiple statements (including auxiliary-file updates). Readers
         // use their reserved pool and never acquire this writer-only lock.
         if let Err(error) = connection.execute_batch(
-            "SET lock_timeout='30s'; SELECT pg_advisory_lock(74320001); RESET lock_timeout",
+            "SET lock_timeout='30s'; SELECT pg_advisory_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001)); RESET lock_timeout",
         ) {
             connection.broken.set(true);
             return Err(error);
@@ -172,7 +172,7 @@ impl Pool {
     pub fn try_write(&self) -> Result<Option<Lease>> {
         let Some(connection) = self.general.try_get() else { return Ok(None); };
         let acquired: bool = match connection.query_row(
-            "SELECT pg_try_advisory_lock(74320001)", [], |r| r.get(0)) {
+            "SELECT pg_try_advisory_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))", [], |r| r.get(0)) {
             Ok(acquired) => acquired,
             Err(error) => {
                 connection.broken.set(true);
@@ -218,6 +218,28 @@ mod tests {
     }
 
     #[test]
+    fn writer_locks_are_shared_by_durable_schema_not_by_runtime_or_database() {
+        let first=pool();
+        let connection={
+            let reader=first.read().unwrap();
+            let durable:String=reader.query_row(
+                "SELECT (current_schemas(false))[array_length(current_schemas(false),1)]",
+                [],|r|r.get(0)).unwrap();
+            let connection=Connection::connect(reader.url.clone()).unwrap();
+            connection.execute_batch(&format!("SET search_path TO \"{}\"",durable.replace('"',"\"\""))).unwrap();
+            connection
+        };
+        let reopened=Pool::new(connection).unwrap();
+        let independent=pool();
+        let held=first.get().unwrap();
+        assert!(reopened.try_write().unwrap().is_none(),"Same durable data must serialize across instances");
+        let other=independent.try_write().unwrap().expect("Unrelated schemas must not block each other");
+        drop(other);
+        drop(held);
+        assert!(reopened.try_write().unwrap().is_some(),"Returning a lease must release its scoped lock");
+    }
+
+    #[test]
     fn background_writer_yields_instead_of_waiting_for_a_foreground_writer() {
         let pool = pool();
         let foreground = pool.get().unwrap();
@@ -229,10 +251,10 @@ mod tests {
         drop(maintenance);
         // A successful maintenance lease must release its session advisory lock.
         let reader = pool.read().unwrap();
-        let unlocked: bool = reader.query_row("SELECT pg_try_advisory_lock(74320001)",
+        let unlocked: bool = reader.query_row("SELECT pg_try_advisory_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))",
             [], |r| r.get(0)).unwrap();
         assert!(unlocked);
-        reader.execute_batch("SELECT pg_advisory_unlock(74320001)").unwrap();
+        reader.execute_batch("SELECT pg_advisory_unlock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))").unwrap();
     }
 
     #[test]

@@ -60,60 +60,33 @@ cargo test --locked -p factory-protocol --features client intent_state_contract_
 Diese Vertragsprüfungen ersetzen nicht die gezielten, ausdrücklich
 freizugebenden Datenbanktests für Migration und Zustandsübergänge.
 
-### Verbindliche Bestätigung aus Ziel-main
+### Maßgeblicher Factory-Stand
 
-Ab Schema 84 beendet ein erfolgreicher Factory-Merge den Intent **nicht**.
-Die Factory erzeugt einen dauerhaften Übernahmeauftrag für den bestehenden
-Ziel-Runner. Er prüft die konfigurierte Arbeitskopie, checkt den Basisbranch
-aus und übernimmt nur per Fast-forward. Er bestätigt erst nach erneuter
-Prüfung von Pfad, Branch, sauberem Index/Arbeitsbaum, aktuellem HEAD und
-Enthaltensein des geprüften Ergebnisses. Ein Cache-ACK zählt niemals.
+Ab Schema 91 schließt die gespeicherte Factory-Integration den Git-Anteil eines
+Intents ab. Persönliche Arbeitskopien und sämtliche Runner-Abgleiche sind davon
+unabhängig: lokale Änderungen, abweichende Branches oder fehlgeschlagene
+nachgelagerte Abgleiche können einen Factory-Merge weder blockieren noch
+zurückstufen. Änderungen einer persönlichen Kopie gelangen ausschließlich
+durch ausdrückliches **Einreichen** in die Factory.
 
-Ist der Zielbranch voraus oder divergiert, reicht der Runner genau dessen
-Commit an die vorhandene Projektintegration zurück. Der Factory-interne
-Merger löst diese Abweichung; danach versucht der Runner die Übernahme erneut.
-Feature-Commits werden nicht ungefragt zum Zielstand erklärt. Lokale Änderungen,
-laufende Git-Vorgänge oder ein in einem anderen Worktree belegter Basisbranch
-bleiben unangetastet und erscheinen mit einer konkreten Lösung in der Inbox.
+Die frühere Kopplung aus Schema 84 ist entfernt. Die Factory erzeugt keine
+Intent-Abschlussaufträge für persönliche Checkouts mehr; neue Runner führen
+diesen Ablauf auch gegenüber älteren Servern nicht mehr aus. Historische
+Quittungen und Diagnosen bleiben erhalten, sind aber keine Abschlussbedingung.
+Der lokale Tracking-Abgleich bleibt ein separater Vorgang.
 
-Die Migration übernimmt ausschließlich eine einzige bereits registrierte
-persönliche Spiegelkopie als eindeutiges Ziel. Bei mehreren oder fehlenden
-Zuordnungen wird kein Ziel geraten. Ein Admin kann es mit
-`GET /v1/projects/{id}/main-target` lesen und mit
-`PUT /v1/projects/{id}/main-target` festlegen:
+Die Migration schließt vorhandene wartende Intents ausschließlich dann ab,
+wenn ihre zugehörige Factory-Integration bereits einen gespeicherten
+Ergebnis-Commit enthält. Der Status `target_main_blocked` entfällt; alte
+Nachrichten werden lesekompatibel auf `target_main_pending` normalisiert.
+Der technische Kompatibilitätsname `target_main_confirmed` bezeichnet jetzt
+den Abschluss im Factory-Stand, nicht eine lokale Checkout-Quittung.
 
-```json
-{
-  "request_id": "<neue UUID>",
-  "expected_revision": 0,
-  "runner": "<bestehende Runner-ID>",
-  "path": "/absoluter/registrierter/checkout"
-}
-```
-
-`expected_revision` ist die bisherige Zielrevision, beim ersten Festlegen 0.
-Der Admin autorisiert damit ausdrücklich diesen Pfad auf dem gewählten,
-nicht entfernten Runner. Der Runner prüft vor jeder Änderung die kanonische
-Checkout-Identität und die gemeinsame Git-Historie; der Branch kommt aus der
-Projektkonfiguration. Ein Zielwechsel entwertet
-alte Übernahmebelege, löscht sie aber nicht. Frühere Abschlüsse mit der Notiz
-„Ergebnis im Factory-Stand bestätigt.“ werden in begrenzten Batches wieder
-aufgenommen und erst nach Zielbestätigung erneut abgeschlossen.
-
-Factory und Ziel-Runner müssen gemeinsam aktualisiert werden
-(`verified-target-main-v1`). Ein älterer Runner kann keine gültige
-Abschlussbestätigung liefern. Es wird kein zusätzlicher Runner, Worker oder
-Container eingerichtet. Datenbanktests werden nur nach ausdrücklicher
-Freigabe gestartet; Compile- und zustandslose Git-Tests ersetzen keinen
-vollständig geprüften Datenbank-Rollout.
-
-Ein laufender automatischer Ziel-main-Abgleich ist kein Aufmerksamkeitsfall.
-Eine gelbe Intent-Meldung entsteht erst bei einem konkreten Blocker, etwa
-fehlendem Ziel oder lokalen Änderungen. Nach bestätigtem Abschluss wechselt
-die Overview sofort nach „Erledigt“ und zeigt die Karte dort zwei Minuten;
-historische Merger-Ausgaben dürfen diese Einordnung nicht überstimmen.
-Auch die paginierte Overview liefert diese jüngsten Abschlüsse innerhalb ihrer
-normalen Seitengrenze. Dafür müssen Server und Desktop-GUI aktualisiert werden.
+Factory/API, Runner, Desktop-GUI und Android für diesen Ablauf gemeinsam
+aktualisieren. Es wird kein zusätzlicher Runner, Worker oder Container
+eingerichtet. Keine Testdatenbank und keine Datenbanksicherung beim Rollout
+anlegen. Die Overview zeigt den bestätigten Factory-Abschluss zwei Minuten
+unter „Erledigt“; danach bleibt der Intent im Archiv.
 
 ### Projekt-Merger in der Factory
 
@@ -189,6 +162,15 @@ abweicht, die Artefakte samt Prüfsummen separat sichern und erneut bauen lassen
 
 ## Lokaler Rollout durch den Betreiber
 
+Vor jedem neuen Release-Tag muss `python3 scripts/release-check.py` für den
+exakten finalen Commit erfolgreich sein. Das Gate exportiert diesen Commit
+isoliert, prüft die generierten Dateien, zustandslose Regressionen, native
+Release-Builds und Android-Build/Unit-Tests/Lint. Es startet keine Testdatenbank.
+Der Beleg ist an die Commit-ID gebunden; jede Änderung erfordert einen neuen
+Lauf. `deploy-local-main.sh` regeneriert nach dem Versionswechsel die
+API-Dokumentation, führt das Gate vor dem Tag aus und verlangt auch bei
+`--resume` den passenden erfolgreichen Beleg.
+
 Für einen direkten Rollout ohne GitHub gibt es `scripts/deploy-local-main.sh`.
 Es arbeitet nur auf einem ausgecheckten lokalen `main` ohne uncommittete
 Änderungen am Release-Quellstand. Die beiden Deployment-Scripte und diese
@@ -246,6 +228,43 @@ Die Einstellungen stehen in `group_vars/yoloforge.yml`, `tasks/resources.yml`
 und den Compose-/systemd-Templates der Betreiber-Rolle; ein Git-Push ist dafür
 nicht erforderlich. Änderungen an fremden Diensten sind nicht Teil dieses
 Budgets, und deren Wachstum kann weiterhin den Host belasten.
+
+`MemoryHigh` des Runners muss neben dem Steuerprozess und OpenCode auch den
+Arbeitsbedarf der gestarteten Werkzeuge berücksichtigen. Ein dauerhaft zu
+niedriger Wert kann stundenlange Speicher-Rückgewinnung und I/O-Wartezeiten
+verursachen, obwohl noch kein OOM ausgelöst wurde. Bei einem scheinbar stehenden
+Runner deshalb dessen `memory.events`, `memory.pressure` und `io.pressure` in
+der systemd-cgroup prüfen; nicht allein auf Prozessexistenz oder Heartbeats
+vertrauen. Das gemeinsame Host-Budget bleibt dabei verbindlich.
+
+Der verwaltete OpenCode-Prozess übernimmt jetzt ausdrücklich
+`CARGO_BUILD_JOBS` und `GRADLE_OPTS` aus dem Runner-Dienst. Andere
+Umgebungsvariablen oder Factory-Zugangsschlüssel werden dadurch nicht
+weitergereicht. Für Android-Builds in einem kleinen Runner-Budget kann der
+Betreiber beispielsweise
+`GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1"`
+im Runner-Dienst konfigurieren. Ein Projekt kann für seine Tests trotzdem mehr
+Speicher benötigen; dann den konkreten Build auf einem ausreichend ausgestatteten
+Runner ausführen, statt das gemeinsame Host-Limit zu entfernen.
+
+## Automatische Merger-Zustellung und sichtbare Integrationsblockaden
+
+Eine fehlende HTTP-Bestätigung hält einen Merger nicht mehr bis zu einem
+manuellen Retry an. Die Factory liest die konkrete Nachricht, die native Inbox
+und den aktiven Ausführungszustand. Nur wenn die Nachricht in beiden Projektionen
+fehlt, noch keine Annahme bestätigt wurde und die Session inaktiv ist, stellt sie
+dieselbe Nachrichten-ID automatisch erneut zu. Fehlgeschlagene Lesezugriffe,
+abweichende Inhalte, aktive Turns und bereits angenommene Nachrichten erlauben
+keinen Doppelstart. Für nachgereichte Nachrichten gilt derselbe Abgleich.
+
+Ein technischer Merger-Blocker aktualisiert den zugehörigen Intent und dessen
+Inbox-Fall innerhalb derselben Schreibtransaktion. Auch automatische
+Integrationswiederholungen bleiben damit sichtbar; bei Wiederherstellung wird
+der bestehende Fall geschlossen. Die bisherigen gemeinsamen Intent-Status und
+die Overview-Zuordnung bleiben unverändert. Desktop und Android verwenden dafür
+weiter dieselbe Inbox-API; für diese Anzeige sind keine neuen Client-Status
+erforderlich. Die automatische Zustellung erfordert das Factory-Update, die
+Weitergabe der Build-Limits das Runner-Update.
 
 Die API baut vollständige und Desktop-Snapshots nur einzeln auf, einschließlich
 JSON-Serialisierung außerhalb der asynchronen HTTP-Worker. Nach zwei Sekunden

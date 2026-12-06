@@ -202,6 +202,7 @@
   "Synchronisierung": ["Synchronisierung", "Synchronization"],
   "Alle Runner sind bereits synchron.": ["Alle Runner sind bereits synchron.", "All runners are already in sync."],
   "Sync fehlgeschlagen": ["Sync fehlgeschlagen", "Sync failed"],
+  "Sync wird automatisch wiederholt": ["Sync wird automatisch wiederholt", "Sync will retry automatically"],
   "Synchron": ["Synchron", "In sync"],
   "Offline · Sync nicht bestätigt": ["Offline · Sync nicht bestätigt", "Offline · sync not confirmed"],
   "Reparatur eingereiht": ["Reparatur eingereiht", "Repair queued"],

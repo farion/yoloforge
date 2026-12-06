@@ -112,7 +112,7 @@ fn external(command: CommandId) -> ExternalQuestion {
 }
 
 #[test]
-fn desktop_notifications_are_deduplicated_persistent_and_read_per_identity() {
+fn question_inbox_is_deduplicated_persistent_and_seen_globally() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("notifications.state");
     let store = Store::open_test(&path).unwrap();
@@ -123,29 +123,25 @@ fn desktop_notifications_are_deduplicated_persistent_and_read_per_identity() {
     };
     store.sync_questions(runner, cmd.id, body.clone()).unwrap();
     store.sync_questions(runner, cmd.id, body).unwrap();
-    let page = store.notifications("desktop-a", None).unwrap();
+    let page = store.inbox_page(Default::default()).unwrap();
     assert_eq!(page.entries.len(), 1);
-    assert_eq!(page.unread, 1);
-    assert_eq!(page.entries[0].command_id, Some(cmd.id));
-    assert!(page.entries[0].project_id.is_some());
-    let mark = MarkNotifications {
-        request_id: RequestId::new(),
-        ids: vec![page.entries[0].id],
-        read: true,
-    };
-    store.mark_notifications("desktop-a", mark.clone()).unwrap();
-    store.mark_notifications("desktop-a", mark).unwrap();
-    assert_eq!(store.notifications("desktop-a", None).unwrap().unread, 0);
-    assert_eq!(store.notifications("desktop-b", None).unwrap().unread, 1);
+    assert_eq!(store.inbox_badge().unwrap().count, 1);
+    assert_eq!(page.entries[0].root_id, Some(cmd.id));
+    assert!(!page.entries[0].seen);
+    store.open_inbox_entry(page.entries[0].id).unwrap();
+    store.open_inbox_entry(page.entries[0].id).unwrap();
+    assert_eq!(store.inbox_badge().unwrap().count, 1,"An open question remains actionable after reading");
     assert!(store
-        .notifications("desktop-a", Some(page.entries[0].id))
+        .inbox_page(factory_protocol::inbox::Query {before:Some(page.entries[0].id),..Default::default()})
         .unwrap()
         .entries
         .is_empty());
     drop(store);
     let store = Store::open_test(&path).unwrap();
-    assert!(store.notifications("desktop-a", None).unwrap().entries[0].read);
-    assert_eq!(store.notifications("desktop-b", None).unwrap().unread, 1);
+    let reopened=store.inbox_page(Default::default()).unwrap();
+    assert!(reopened.entries[0].seen);
+    assert!(reopened.entries[0].open);
+    assert_eq!(store.inbox_badge().unwrap().count,1);
 }
 
 #[test]

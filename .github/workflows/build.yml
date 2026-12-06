@@ -1,8 +1,8 @@
 name: Native packages
 
 on:
-  push:
-    branches: [main]
+  # Main pushes are covered by ci.yml's reusable-workflow call. A second push
+  # trigger would build and test the entire native matrix twice per commit.
   workflow_dispatch:
     inputs:
       ref:

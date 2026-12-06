@@ -9,7 +9,7 @@ fn legacy_database_at(path:&std::path::Path)->Connection {
     db.execute_batch("CREATE TABLE archive_messages(sequence bigserial PRIMARY KEY,
         command_id text NOT NULL,message_id text NOT NULL,fingerprint text NOT NULL,
         sample_revision bigint NOT NULL,captured_unix_ms bigint NOT NULL)").unwrap();
-    let ddl=include_str!("../../postgres/071_relational_structured_values.sql");
+    let ddl=include_str!("../../postgres/071_relational_structured_values.sql").replace("\r\n","\n");
     let ddl=ddl.split("ALTER TABLE archive_messages\n").nth(1).unwrap()
         .split("DROP INDEX IF EXISTS events_failed_command_activity").next().unwrap();
     db.execute_batch(&format!("ALTER TABLE archive_messages\n{ddl}")).unwrap();

@@ -169,9 +169,19 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     let workspace = store.pending(runner).unwrap().pop().unwrap();
     prepare(&store, &workspace);
     store.scheduler_tick().unwrap();
-    let route = store.pending(runner).unwrap().pop().unwrap();
-    assert_eq!(route.kind, CommandKind::RunAgent);
-    assert_eq!(route.agent_spec.as_ref().unwrap().role, "orchestrator");
+    let work = store.pending(runner).unwrap().pop().unwrap();
+    assert!(is_implementer(&work));
+    assert_eq!(work.agent_spec.as_ref().unwrap().profile.provider_id,"factory-c");
+    let connection=factoryd::database::Connection::open_test(&db).unwrap();
+    connection.execute("UPDATE tickets SET intent_title_requested_ms=0,created_ms=0 WHERE id=$1",
+        [ticket.id.to_string()]).unwrap();
+    store.scheduler_tick().unwrap();
+    for preparation in store.pending(runner).unwrap().iter().filter(|c|c.kind==CommandKind::PrepareWorkspace) {
+        prepare(&store,preparation);
+    }
+    store.scheduler_tick().unwrap();
+    let route = store.pending(runner).unwrap().into_iter()
+        .find(|c|c.agent_spec.as_ref().is_some_and(|s|s.role=="orchestrator")).unwrap();
     assert_eq!(
         route.agent_spec.as_ref().unwrap().profile.provider_id,
         "factory-b"
@@ -193,18 +203,8 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     );
     store.scheduler_tick().unwrap();
     assert_eq!(store.task_payload(ticket.id).unwrap().intent_title.as_deref(), Some("Write tests"));
-    let workspace_id = store.task_payload(ticket.id).unwrap().execution_command.unwrap();
-    let workspace = store.pending(runner).unwrap().into_iter()
-        .find(|command| command.id == workspace_id)
-        .expect("The ticket's workspace preparation must be pending");
-    prepare(&store, &workspace);
-    store.scheduler_tick().unwrap();
-    let work = store
-        .pending(runner)
-        .unwrap()
-        .into_iter()
-        .find(|c| c.agent_spec.as_ref().is_some_and(|a| !a.read_only))
-        .unwrap();
+    assert_eq!(store.task_payload(ticket.id).unwrap().execution_command,Some(work.id),
+        "Title extraction must not replace the implementation");
     assert_eq!(work.agent_spec.as_ref().unwrap().profile.provider_id, "factory-c");
     let mut fixed = submit(project.id, "Continue with incompatible access");
     fixed.requested_session = Some(work.id);
@@ -213,15 +213,16 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
             include_project_knowledge: false,
             task: fixed,
             edit_token: None,
-            draft: false,
+            draft: true,
             files: vec![],
         },
         implementer: Some(selection("a")),
         local_mcps: None,
     });
-    assert!(
-        matches!(result, Err(StoreError::Invalid(message)) if message.contains("neue Session"))
-    );
+    let fresh=result.unwrap();
+    assert!(fresh.requested_session.is_none() && fresh.draft);
+    assert_eq!(store.task_models(fresh.id).unwrap().unwrap().implementer,None,
+        "A draft does not freeze execution models before it is released");
     complete(&store, &work, CommandOutput::Agent {
         agent: AgentProgress {
             session_id: work.session_id(),
@@ -241,7 +242,12 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
         },
     }).unwrap();
     store.scheduler_tick().unwrap();
-    let reviewer = store.pending(runner).unwrap().pop().unwrap();
+    for preparation in store.pending(runner).unwrap().iter().filter(|c|c.kind==CommandKind::PrepareWorkspace) {
+        prepare(&store,preparation);
+    }
+    store.scheduler_tick().unwrap();
+    let reviewer = store.pending(runner).unwrap().into_iter()
+        .find(|c|c.agent_spec.as_ref().is_some_and(|s|s.role=="reviewer")).unwrap();
     let spec = reviewer.agent_spec.as_ref().unwrap();
     assert_eq!(spec.role, "reviewer");
     assert_eq!(spec.profile.provider_id, "factory-a", "Use the pinned project Reviewer model despite later Settings changes");
@@ -259,13 +265,11 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
         session_id: publication.session_id(), message_id: agent_message_id(publication.id),
         phase: AgentPhase::Succeeded, summary: PUBLICATION_CONFIRMED_PREFIX.into(),
     }});
-    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::Done);
+    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::TargetMainPending);
     store.scheduler_tick().unwrap();
     let pending = store.pending(runner).unwrap();
-    assert_eq!(pending.len(), 1);
-    let spec = pending[0].agent_spec.as_ref().unwrap();
-    assert_eq!(spec.role, "memorizer");
-    assert_eq!(spec.profile.provider_id, "factory-a");
+    assert!(pending.iter().all(|c|c.agent_spec.as_ref().is_none_or(|s|s.role!="memorizer")),
+        "A model's publication marker cannot authorize memory extraction without a target-main receipt");
     let prompt = PromptSession {
         request_id: RequestId::new(), prompt: "Continue directly with this session's settings".into(),
         images: vec![], files: vec![],

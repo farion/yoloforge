@@ -11688,7 +11688,6 @@ fn automatic_progress_resolves_stale_intent_attention_without_reading_the_note()
     snapshot.intent_problems=vec![IntentProblem {ticket_id:ticket,command_id:command,
         reason:"Earlier target checkout blocker".into(),solution:None,mcp:None}];
     for (state,expected) in [
-        (TicketState::TargetMainBlocked,1),
         (TicketState::TargetMainPending,0),
         (TicketState::IntegrationQueued,0),
         (TicketState::SnapshotRetry,0),

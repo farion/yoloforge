@@ -149,7 +149,11 @@ pub(crate) fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::Tem
     let format = if oid.len() == 64 { "--object-format=sha256" } else { "--object-format=sha1" };
     git(temp.path(), &["init", "--bare", format])?;
     let reference = "refs/factory/submission";
-    git(temp.path(), &["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--", source.to_str().context("Ungültiger Git-Pfad")?,
+    // canonicalize() yields a verbatim \\?\C:\... path on Windows. Passing
+    // that as a Git remote makes its drive colon look like SSH syntax.
+    let remote=url::Url::from_directory_path(&source)
+        .map_err(|_|anyhow::anyhow!("Ungültiger Git-Pfad"))?;
+    git(temp.path(), &["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--", remote.as_str(),
         &format!("{oid}:{reference}")])?;
     let output = temp.path().join("submission.bundle");
     let filename = output.to_str().context("Ungültiger Bundle-Pfad")?;

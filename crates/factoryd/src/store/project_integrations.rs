@@ -4,6 +4,7 @@ use wire::MergerIntegrationStep;
 use std::path::Path;
 
 const FIELDS: &str = "sequence,source,command_id,oid,status,base_oid,resolution_oid,result_oid";
+pub(super) const FACTORY_INTEGRATED_SQL: &str = "i.status='integrated' AND i.result_oid IS NOT NULL";
 
 fn decode(row: &pg::Row) -> pg::Result<wire::Integration> {
     Ok(wire::Integration {
@@ -25,47 +26,45 @@ pub(super) fn entry(db: &Connection, project: ProjectId, sequence: u64) -> Resul
 
 pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<wire::Integration>> {
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
-    let confirmed=super::main_delivery::CONFIRMED_SQL;
     Ok(db.query_row(&format!("SELECT {fields},EXISTS(SELECT 1 FROM commands c
-            WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state IN ('pending','accepted')),
-            ({PERSONAL_RETRYABLE}),i.processing_failed,({confirmed}),
-            mt.runner_id,mt.path,mt.branch=mp.base_branch,CASE WHEN md.state='blocked' THEN md.blocker END
+            WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state IN ('pending','accepted')
+              AND NOT EXISTS(SELECT 1 FROM factory_merger_executions e WHERE e.command_id=c.id AND e.blocker IS NOT NULL)),
+            ({PERSONAL_RETRYABLE}),i.processing_failed,
+            CASE WHEN i.status<>'integrated'
+                THEN COALESCE(me.blocker,CASE WHEN mc.state='failed' THEN 'agent_failed' END) END
         FROM project_integrations i
-        JOIN projects mp ON mp.id=i.project_id
-        LEFT JOIN project_main_targets mt ON mt.project_id=i.project_id
-        LEFT JOIN integration_main_deliveries md ON md.integration_sequence=i.sequence AND md.target_revision=mt.revision
+        LEFT JOIN factory_merger_executions me ON me.command_id=COALESCE(i.merger_command,i.merger_prepare)
+        LEFT JOIN commands mc ON mc.id=i.merger_command
         WHERE i.command_id=$1"),
         [source.to_string()], |row| {
             let mut item=decode(row)?;
             item.working=row.get(8)?;
             item.merger_retry_available=row.get(9)?;
-            if row.get::<_,bool>(10)? {item.blocker=Some("git_failed".into());}
-            target_status(row,&mut item,11,true)?;
+            if item.status!=Status::Integrated && row.get::<_,bool>(10)? {item.blocker=Some("git_failed".into());}
+            if let Some(code)=row.get::<_,Option<String>>(11)? {
+                item.delivery_reason=Some(super::factory_merger::blocker_reason(&code).into());
+                item.blocker=Some(code);
+            }
             Ok(item)
         }).optional()?)
 }
 
 pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>)
     -> Result<Option<wire::MergerIntegrationProgress>> {
-    let confirmed=super::main_delivery::CONFIRMED_SQL;
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
-    let item=db.query_row(&format!("SELECT {fields},({confirmed}),mt.runner_id,mt.path,
-        mt.branch=p.base_branch,CASE WHEN md.state='blocked' THEN md.blocker END,i.processing_until_ms>$2,i.processing_failed,
+    let item=db.query_row(&format!("SELECT {fields},i.processing_until_ms>$2,i.processing_failed,
         EXISTS(SELECT 1 FROM project_sync s WHERE s.project_id=i.project_id AND s.head IS NOT NULL)
             AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id),
-        COALESCE(md.lease_until_ms>$2,false),({PERSONAL_RETRYABLE}),p.base_branch
+        ({PERSONAL_RETRYABLE}),p.base_branch
         FROM (SELECT sequence FROM project_integrations WHERE project_id=$1 ORDER BY sequence DESC LIMIT 1) latest
-        JOIN project_integrations i ON i.sequence=latest.sequence JOIN projects p ON p.id=i.project_id
-        LEFT JOIN project_main_targets mt ON mt.project_id=i.project_id
-        LEFT JOIN integration_main_deliveries md ON md.integration_sequence=i.sequence AND md.target_revision=mt.revision"),
+        JOIN project_integrations i ON i.sequence=latest.sequence JOIN projects p ON p.id=i.project_id"),
         params![project.to_string(),crate::unix_ms()], |row| {
-            let mut item=decode(row)?;
-            target_status(row,&mut item,8,true)?;
-            let working=row.get::<_,bool>(13)? || row.get::<_,bool>(16)?;
-            let failed:bool=row.get(14)?;
-            let sync_ready:bool=row.get(15)?;
-            let retryable:bool=row.get(17)?;
-            let reason=if item.target_confirmed {None}
+            let item=decode(row)?;
+            let working=item.status!=Status::Integrated && row.get::<_,bool>(8)?;
+            let failed:bool=row.get(9)?;
+            let sync_ready:bool=row.get(10)?;
+            let retryable:bool=row.get(11)?;
+            let reason=if item.factory_integrated() {None}
                 else if paused {Some("paused")}
                 else if !sync_ready {Some("factory_state")}
                 else if item.status==Status::Integrated {item.blocker.as_deref()}
@@ -73,7 +72,7 @@ pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool,
                 else if item.status==Status::Conflict {blocker.or(retryable.then_some("agent_failed"))}
                 else {None};
             Ok(wire::MergerIntegrationProgress {integration:item.sequence,status:item.status,
-                branch:row.get(18)?,target_confirmed:item.target_confirmed,working,
+                branch:row.get(12)?,target_confirmed:item.target_confirmed,working,
                 blocker:reason.map(str::to_owned),delivery_reason:item.delivery_reason})
         }).optional()?;
     let mut item=item;
@@ -89,20 +88,6 @@ pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool,
         }
     }
     Ok(item)
-}
-
-fn target_status(row: &pg::Row,item: &mut wire::Integration,start: usize,details: bool) -> pg::Result<()> {
-    item.target_confirmed=row.get(start)?;
-    if item.status==Status::Integrated && !item.target_confirmed {
-        if !details {item.blocker=Some("target_main".into());return Ok(());}
-        let target=row.get::<_,Option<String>>(start+1)?.map(|runner|Ok::<_,pg::Error>((
-            runner,row.get::<_,String>(start+2)?,row.get::<_,bool>(start+3)?,row.get::<_,Option<String>>(start+4)?
-        ))).transpose()?;
-        let blocked=target.as_ref().is_none_or(|(_,_,branch,reason)|!branch || reason.is_some());
-        item.delivery_reason=Some(super::main_delivery::blocker(target));
-        if blocked {item.blocker=Some("target_main".into());}
-    }
-    Ok(())
 }
 
 fn base(db: &Connection, project: ProjectId) -> Result<String> {
@@ -131,29 +116,22 @@ fn validate_resolution(repo: &Path, base: &str, source: &str, resolution: &str) 
 impl Store {
     pub(crate) fn integrations(&self, project: ProjectId, query: wire::IntegrationQuery) -> Result<wire::IntegrationPage> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let confirmed=super::main_delivery::CONFIRMED_SQL;
-        let boundary=if query.pending_only {format!("AND (i.status<>'integrated' OR NOT ({confirmed})) ORDER BY i.sequence ASC LIMIT 1")}
-            else {"ORDER BY i.sequence DESC LIMIT 33".into()};
+        let boundary=if query.pending_only {"AND i.status<>'integrated' ORDER BY i.sequence ASC LIMIT 1"}
+            else {"ORDER BY i.sequence DESC LIMIT 33"};
         let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
         let mut stmt = db.prepare(&format!("SELECT {fields}, ({PERSONAL_RETRYABLE}),
             (i.processing_until_ms>$3 OR EXISTS(SELECT 1 FROM commands c
                 WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state='accepted'
                 AND (EXISTS(SELECT 1 FROM factory_merger_executions e WHERE e.command_id=c.id AND e.blocker IS NULL)
                     OR EXISTS(SELECT 1 FROM live_automatic_runners w WHERE w.runner_id=c.runner_id AND w.seen_ms>=$3-30000)))),
-            i.processing_failed,({confirmed}),CASE WHEN $4::boolean THEN mt.runner_id END,
-            CASE WHEN $4::boolean THEN mt.path END,CASE WHEN $4::boolean THEN mt.branch=mp.base_branch END,
-            CASE WHEN $4::boolean AND md.state='blocked' THEN md.blocker END
+            i.processing_failed
             FROM project_integrations i
-            JOIN projects mp ON mp.id=i.project_id
-            LEFT JOIN project_main_targets mt ON mt.project_id=i.project_id
-            LEFT JOIN integration_main_deliveries md ON md.integration_sequence=i.sequence AND md.target_revision=mt.revision
             WHERE i.project_id=$1 AND i.sequence<$2 {boundary}"))?;
-        let mut entries = stmt.query_map(params![project.to_string(),query.before.unwrap_or(i64::MAX as u64),super::super::unix_ms(),query.pending_only], |row| {
+        let mut entries = stmt.query_map(params![project.to_string(),query.before.unwrap_or(i64::MAX as u64),super::super::unix_ms()], |row| {
             let mut item = decode(row)?;
             item.merger_retry_available = row.get(8)?;
             item.working = row.get(9)?;
-            if row.get::<_,bool>(10)? {item.blocker=Some("git_failed".into());}
-            target_status(row,&mut item,11,query.pending_only)?;
+            if item.status!=Status::Integrated && row.get::<_,bool>(10)? {item.blocker=Some("git_failed".into());}
             Ok(item)
         })?
             .collect::<pg::Result<Vec<_>>>()?;

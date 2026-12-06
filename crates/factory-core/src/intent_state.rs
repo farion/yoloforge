@@ -30,6 +30,16 @@ mod tests {
         assert_eq!(TicketState::parse("a newly invented state"),None);
     }
     #[test]
+    fn retired_checkout_blocker_is_only_a_read_compatibility_alias() {
+        assert_eq!(TicketState::parse("target_main_blocked"),Some(TicketState::TargetMainPending));
+        let state:TicketState=serde_json::from_str("\"target_main_blocked\"").unwrap();
+        assert_eq!(state,TicketState::TargetMainPending);
+        assert_eq!(serde_json::to_string(&state).unwrap(),"\"target_main_pending\"");
+        assert!(!state.requires_attention());
+        assert!(!TicketState::ALL.iter().any(|state|state.code()=="target_main_blocked"));
+    }
+
+    #[test]
     fn only_a_discussion_decision_permits_both_exits() {
         for &state in TicketState::ALL {
             assert_eq!(state.permits("implement") && state.permits("close"),

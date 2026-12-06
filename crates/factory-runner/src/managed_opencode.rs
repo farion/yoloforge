@@ -176,6 +176,7 @@ pub(crate) async fn start(
             // Agent workspaces otherwise accumulate full debug information and
             // incremental state independently for every job.
             .envs(cargo_build_env(std::env::var_os("CARGO_TARGET_DIR")))
+            .envs(build_budget_env(|key| std::env::var_os(key)))
             .env("OPENCODE_PASSWORD", &password)
             .current_dir(&base)
             .stdin(Stdio::null())
@@ -664,6 +665,15 @@ const CARGO_BUILD_ENV: [(&str, &str); 4] = [
     ("CARGO_PROFILE_TEST_INCREMENTAL", "false"),
 ];
 
+fn build_budget_env(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>)
+    -> Vec<(std::ffi::OsString,std::ffi::OsString)> {
+    // env_clear deliberately isolates native OpenCode. Explicit operator build
+    // budgets must nevertheless reach its shell children, not disappear here.
+    // Never inherit the whole runner environment (Factory credentials, etc.).
+    ["CARGO_BUILD_JOBS","GRADLE_OPTS"].into_iter()
+        .filter_map(|key|get(key).map(|value|(key.into(),value))).collect()
+}
+
 fn cargo_build_env(target: Option<std::ffi::OsString>) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     let mut env: Vec<_> = CARGO_BUILD_ENV
         .iter()
@@ -709,6 +719,20 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn operator_build_budgets_reach_native_tools_without_credentials() {
+        let env=build_budget_env(|key|Some(match key {
+            "CARGO_BUILD_JOBS"=>"1",
+            "GRADLE_OPTS"=>"-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1",
+            _=>panic!("Unexpected ambient environment lookup: {key}"),
+        }.into()));
+        assert_eq!(env,vec![
+            ("CARGO_BUILD_JOBS".into(),"1".into()),
+            ("GRADLE_OPTS".into(),"-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1".into()),
+        ]);
+        assert!(build_budget_env(|_|None).is_empty());
+    }
+
     #[test]
     fn runner_builds_disable_debug_symbols_and_incremental_state() {
         let mut command = std::process::Command::new("unused");

@@ -1,5 +1,5 @@
-//! A Factory merge is staged until the configured checkout's base branch is
-//! updated and verified by its owning Runner. Cache acknowledgements never count.
+//! Compatibility endpoints for retired checkout-completion jobs.
+//! Factory integration is authoritative; personal checkouts cannot gate it.
 use super::*;
 use factory_protocol::project_sync as wire;
 
@@ -19,6 +19,7 @@ fn delivery_state(success:bool,waiting:bool)->&'static str {
     if success {"confirmed"} else if waiting {"pending"} else {"blocked"}
 }
 
+#[cfg(test)]
 pub(super) const CONFIRMED_SQL: &str = "EXISTS(SELECT 1 FROM integration_main_deliveries md
     JOIN project_main_targets mt ON mt.project_id=md.project_id AND mt.revision=md.target_revision
         AND mt.runner_id=md.runner_id AND mt.path=md.path AND mt.branch=md.branch
@@ -47,7 +48,23 @@ mod tests {
         assert_eq!(delivery_state(false,false),"blocked");
         assert_eq!(delivery_state(true,false),"confirmed");
         let source=include_str!("project_integrations.rs");
-        assert_eq!(source.matches("md.state='blocked' THEN md.blocker").count(),3);
+        assert!(!source.contains("integration_main_deliveries"));
+        assert!(!source.contains("project_main_targets"));
+    }
+
+    #[test]
+    fn stateless_personal_copies_never_create_runner_completion_work_or_implicit_submissions() {
+        let source=include_str!("main_delivery.rs");
+        let tick=source.rsplit("pub fn main_delivery_tick").next().unwrap()
+            .split("pub(crate) fn next_main_delivery").next().unwrap();
+        assert!(!tick.contains("INSERT"));
+        let claim=source.rsplit("pub(crate) fn next_main_delivery").next().unwrap()
+            .split("pub(crate) fn finish_main_delivery").next().unwrap();
+        assert!(claim.contains("Ok(None)"));
+        let offer=source.rsplit("pub(crate) fn offer_main_delivery").next().unwrap()
+            .split("#[cfg(test)]").next().unwrap();
+        assert!(!offer.contains("import_integration("));
+        assert!(!offer.contains("queue_integration("));
     }
     #[test]
     fn stateless_main_completion_requires_durable_destination_identity_not_cache_readiness() {
@@ -79,11 +96,12 @@ fn work(db: &Connection,runner: RunnerId,request: RequestId) -> Result<wire::Mai
         params![runner.to_string(),request.to_string()],decode).optional()?.ok_or(StoreError::WorkConflict)
 }
 
+#[cfg(test)]
 pub(super) fn blocker(row: Option<(String,String,bool,Option<String>)>) -> String {
     match row {
         None=>"Ziel-main ist nicht eindeutig festgelegt. Den Ziel-Runner und seine registrierte Arbeitskopie über die Projekt-main-target-Einstellung festlegen; der Factory-Merge bleibt erhalten.".into(),
         Some((_,_,false,_))=>"Der konfigurierte Zielbranch passt nicht mehr zum Projekt. Die main-target-Einstellung für den aktuellen Basisbranch erneut speichern.".into(),
-        Some((runner,path,_,Some(reason)))=>format!("Integration in Ziel-main ({path}, Runner {runner}) blockiert: {reason}"),
+        Some((runner,path,_,Some(reason)))=>format!("Zielbranch-Abgleich ({path}, Runner {runner}) wird automatisch fortgesetzt. Letzter Versuch: {reason}"),
         Some((runner,path,_,None))=>format!("Factory-Merge gespeichert; die Übernahme und Prüfung von Ziel-main ({path}) durch Runner {runner} folgt automatisch."),
     }
 }
@@ -134,12 +152,8 @@ impl Store {
                     revision.checked_add(1).ok_or(StoreError::Internal)?])?;
             db.execute("INSERT INTO project_sync(project_id,head,revision,bootstrap_ms) VALUES($1,NULL,0,0)
                 ON CONFLICT(project_id) DO NOTHING",[project.to_string()])?;
-            // A receipt for an earlier destination cannot complete this target.
-            // Invalidate only the affected canonical completion states, set-wise.
-            db.execute("UPDATE tickets SET status='target_main_pending',revision=revision+1,updated_ms=$2,state_changed_ms=$2,
-                routing_note='Ziel-main geändert. Die Übernahme in die neu konfigurierte Arbeitskopie wird automatisch geprüft; bei Problemen den Ziel-Runner und seine Registrierung prüfen.'
-                WHERE project_id=$1 AND status='target_main_confirmed'",
-                params![project.to_string(),crate::unix_ms()])?;
+            // Personal checkout settings do not change Factory integration or
+            // the completion state of any Intent.
             super::sync_targets::changed(db,project)?;
             Ok(())
         })?;
@@ -148,50 +162,15 @@ impl Store {
     }
 
     pub fn main_delivery_tick(&self) -> Result<()> {
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
-        let rows=db.prepare("SELECT i.sequence,i.project_id,i.result_oid,t.runner_id,t.path,t.branch,t.revision
-            FROM project_main_targets t JOIN active_projects p ON p.id=t.project_id AND NOT p.paused
-                AND p.base_branch=t.branch
-            JOIN project_integrations i ON i.project_id=t.project_id AND i.status='integrated'
-                AND i.main_target_revision<t.revision ORDER BY i.sequence LIMIT 4")?
-            .query_map([],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
-                r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,u64>(6)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        for (sequence,project,required,runner,path,branch,revision) in rows {
-            db.execute("INSERT INTO integration_main_deliveries(request_id,integration_sequence,project_id,
-                runner_id,target_revision,path,branch,required_oid,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'pending')
-                ON CONFLICT(integration_sequence,target_revision) DO NOTHING",
-                params![RequestId::new().to_string(),sequence,project,runner,revision,path,branch,required])?;
-            db.execute("UPDATE project_integrations SET main_target_revision=$1 WHERE sequence=$2",
-                params![revision,sequence])?;
-            super::intent_state::integration_transition(&db,project.parse().map_err(|_|StoreError::Internal)?,sequence)?;
-        }
-        // Legacy completion classification belongs exclusively to schema86.
-        // Only actual integration/target mutations may change that state now.
-        db.commit()?;
+        // Kept for older callers. Factory completion no longer creates Runner
+        // jobs that write into personal checkouts.
         Ok(())
     }
 
-    pub(crate) fn next_main_delivery(&self,runner: RunnerId) -> Result<Option<wire::MainDelivery>> {
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
-        let mut next=db.query_row(&format!("{WORK} AND d.state<>'confirmed' AND d.retry_after_ms<=$2
-            AND d.lease_until_ms<=$2
-            AND NOT EXISTS(SELECT 1 FROM runner_restart_holds h WHERE h.runner_id=d.runner_id AND h.expires_ms>$2)
-            ORDER BY d.retry_after_ms,d.sequence LIMIT 1"),params![runner.to_string(),crate::unix_ms()],decode).optional()?;
-        if let Some(next)=&mut next {
-            let token=RequestId::new();
-            db.execute("UPDATE integration_main_deliveries SET state='pending',blocker=NULL,retry_after_ms=$1,lease_until_ms=$2,
-                lease_token=$3 WHERE request_id=$4",
-                params![crate::unix_ms().saturating_add(10_000),crate::unix_ms().saturating_add(120_000),
-                    token.to_string(),next.request.to_string()])?;
-            next.lease=Some(token);
-            super::intent_state::integration_transition(&db,next.project,next.integration)?;
-            super::sync_targets::changed(&db,next.project)?;
-        }
-        db.commit()?;
-        Ok(next)
+    pub(crate) fn next_main_delivery(&self,_runner: RunnerId) -> Result<Option<wire::MainDelivery>> {
+        // Return no work even to an old Runner: local copies are synchronized
+        // through their own protocol, never as an Intent completion condition.
+        Ok(None)
     }
 
     pub(crate) fn finish_main_delivery(&self,runner: RunnerId,request: RequestId,input: wire::MainDeliveryReceipt) -> Result<()> {
@@ -249,22 +228,10 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn offer_main_delivery(&self,runner: RunnerId,request: RequestId,lease: RequestId,oid: &str,bundle: &std::path::Path)
+    pub(crate) fn offer_main_delivery(&self,_runner: RunnerId,_request: RequestId,_lease: RequestId,_oid: &str,_bundle: &std::path::Path)
         -> Result<wire::Integration> {
-        let initial=work(&*self.0.read().map_err(|_|StoreError::Internal)?,runner,request)?;
-        if initial.lease!=Some(lease) {return Err(StoreError::WorkConflict);}
-        self.import_integration(initial.project,oid,bundle)?;
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
-        let current=work(&db,runner,request)?;
-        if current.target.revision!=initial.target.revision || current.lease!=Some(lease) {
-            return Err(StoreError::WorkConflict);
-        }
-        let sequence=Self::queue_integration(&db,current.project,
-            &format!("target-main/{runner}/{}",current.target.revision),None,oid)?;
-        db.commit()?;
-        self.wake_scheduler();
-        super::project_integrations::entry(&*self.0.read().map_err(|_|StoreError::Internal)?,current.project,sequence)
+        // An old in-flight job must not implicitly submit personal commits.
+        Err(StoreError::Invalid("Lokale Änderungen nur über Einreichen zur Factory übertragen"))
     }
 }
 
@@ -307,7 +274,7 @@ mod database_tests {
 
     #[test]
     #[ignore = "Requires explicit permission to start a test database"]
-    fn postgres_main_receipt_rejects_cache_acks_wrong_targets_and_stale_revisions() {
+    fn postgres_factory_integration_never_creates_a_personal_checkout_job() {
         let directory=tempfile::tempdir().unwrap();
         let store=Store::open_test(&directory.path().join("main-delivery.db")).unwrap();
         let project=store.create_project(CreateProject {request_id:RequestId::new(),
@@ -331,74 +298,30 @@ mod database_tests {
                 params![project.id.to_string(),runner.to_string(),head,crate::unix_ms()]).unwrap();
             sequence
         };
-        let confirmed=|| {
-            let db=store.0.read().unwrap();
-            db.query_row(&format!("SELECT ({CONFIRMED_SQL}) FROM project_integrations i WHERE i.sequence=$1"),
-                [sequence],|r|r.get::<_,bool>(0)).unwrap()
-        };
-        let timeline=|| {
-            let db=store.0.read().unwrap();
-            let mut view=wire::MergerView::default();
-            super::super::git_journal::page(&db,project.id,None,true,&mut view).unwrap();
-            view.integration_events
-        };
-        assert!(!confirmed(),"A cache ACK is not target-main evidence");
         store.main_delivery_tick().unwrap();
-        let job=store.next_main_delivery(runner).unwrap().unwrap();
-        assert!(store.runner_is_busy(runner).unwrap(),"An active main delivery fences Runner restart/removal");
-        assert_eq!(job.target.path,path);
-        assert!(!confirmed(),"Claiming a job is not target-main evidence");
-        let receipt=wire::MainDeliveryReceipt {wait:None,lease:job.lease,target_revision:job.target.revision,path:path.clone(),
-            branch:"main".into(),required:head.clone(),factory_head:head.clone(),head:Some(head.clone()),
-            clean:true,checked_out:true,error:None};
-        let mut wrong=receipt.clone();
-        wrong.branch="feature".into();
-        assert!(store.finish_main_delivery(runner,job.request,wrong).is_err());
-        assert!(store.finish_main_delivery(RunnerId::new(),job.request,receipt.clone()).is_err());
-        assert!(!confirmed());
-        assert!(timeline().is_empty(),"No timeline success without the actual target receipt");
-        store.finish_main_delivery(runner,job.request,receipt.clone()).unwrap();
-        assert!(confirmed());
-        let events=timeline();
-        assert!(matches!(events.as_slice(),[event] if event.integration==sequence
-            && matches!(event.step,wire::MergerIntegrationStep::TargetConfirmed)
-            && event.branch.as_deref()==Some("main") && event.commit==head));
+        assert!(store.next_main_delivery(runner).unwrap().is_none());
+        assert!(store.next_main_delivery(RunnerId::new()).unwrap().is_none());
+        let integration=super::super::project_integrations::entry(&*store.0.read().unwrap(),project.id,sequence).unwrap();
+        assert!(integration.factory_integrated());
+        assert!(!integration.target_main_confirmed(),"Do not fabricate a personal checkout receipt");
         assert!(!store.runner_is_busy(runner).unwrap());
-        store.0.get().unwrap().execute("UPDATE project_sync SET head=$1 WHERE project_id=$2",
-            params!["c".repeat(40),project.id.to_string()]).unwrap();
-        store.finish_main_delivery(runner,job.request,receipt.clone()).unwrap();
-        assert!(confirmed(),"Lost confirmation stays idempotent after a later Factory advance");
-        assert_eq!(timeline().len(),1,"Replayed receipts must not duplicate timeline steps");
         store.set_main_target(project.id,wire::SetMainTarget {request_id:RequestId::new(),
             expected_revision:1,runner,path:directory.path().join("different").to_str().unwrap().into()}).unwrap();
-        assert!(!confirmed(),"Old destination proof must not cover a new target revision");
-        assert!(store.finish_main_delivery(runner,job.request,receipt).is_err());
         store.main_delivery_tick().unwrap();
-        let next=store.next_main_delivery(runner).unwrap().unwrap();
-        assert_ne!(next.request,job.request);
-        assert_eq!(next.target.revision,2);
-        store.0.get().unwrap().execute("UPDATE integration_main_deliveries SET lease_until_ms=0,retry_after_ms=0
-            WHERE request_id=$1",[next.request.to_string()]).unwrap();
-        let reclaimed=store.next_main_delivery(runner).unwrap().unwrap();
-        assert_eq!(reclaimed.request,next.request);
-        assert_ne!(reclaimed.lease,next.lease);
-        let stale=wire::MainDeliveryReceipt {wait:None,lease:next.lease,target_revision:next.target.revision,
-            path:next.target.path,branch:next.target.branch,required:next.required,
-            factory_head:next.factory_head.clone(),head:Some(next.factory_head),
-            clean:true,checked_out:true,error:None};
-        assert!(store.finish_main_delivery(runner,next.request,stale).is_err());
-        assert!(!confirmed(),"A superseded attempt cannot confirm a reclaimed job");
+        assert!(store.next_main_delivery(runner).unwrap().is_none());
+        assert!(super::super::project_integrations::entry(&*store.0.read().unwrap(),project.id,sequence)
+            .unwrap().factory_integrated(),"Personal checkout settings cannot invalidate a Factory merge");
     }
 
     #[test]
     #[ignore = "Requires explicit permission to start a test database"]
-    fn postgres_intent_stays_open_until_target_main_receipt_and_repairs_legacy_false_done() {
+    fn postgres_factory_integration_repairs_legacy_checkout_gated_completion() {
         check_intent_completion(true);
     }
 
     #[test]
     #[ignore = "Requires explicit permission to start a test database"]
-    fn postgres_automatic_main_delivery_does_not_raise_attention() {
+    fn postgres_factory_integration_completes_without_any_checkout_receipt() {
         check_intent_completion(false);
     }
 
@@ -450,19 +373,22 @@ mod database_tests {
             db.execute("INSERT INTO project_integrations(project_id,source,command_id,oid,status,result_oid)
                 VALUES($1,'intent',$2,$3,'integrated',$3)",params![project.id.to_string(),source_id.to_string(),head]).unwrap();
             super::super::tasks::set_publication_state(&db,&owner,approval_id,TicketState::Done,
-                "A successful Factory result alone must not finish this").unwrap();
-            assert_eq!(super::super::relational::load_visible_ticket(&db,ticket.id).unwrap().status,TicketState::TargetMainPending);
+                "The Factory integration is authoritative").unwrap();
+            assert_eq!(super::super::relational::load_visible_ticket(&db,ticket.id).unwrap().status,TicketState::TargetMainConfirmed);
             assert!(!db.query_row("SELECT EXISTS(SELECT 1 FROM events
                 WHERE aggregate_id=$1 AND kind='intent.attention_required')",
                 [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap(),
-                "Automatic target-main delivery is progress, not an actionable problem");
+                "A personal checkout must never raise an Intent problem");
             // Schema86's one-time migration retains the old false completion
             // under this explicit, still-open reconciliation state.
             if repair_legacy {
                 db.execute("UPDATE tickets SET status='legacy_factory_confirmed',routing_note='Ergebnis im Factory-Stand bestätigt.' WHERE id=$1",
                     [ticket.id.to_string()]).unwrap();
+                let sequence=db.query_row("SELECT sequence FROM project_integrations WHERE command_id=$1",
+                    [source_id.to_string()],|r|r.get::<_,u64>(0)).unwrap();
+                super::super::intent_state::integration_transition(&db,project.id,sequence).unwrap();
             }
-            assert!(!db.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+            assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
                 [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
             db.commit().unwrap();
         }
@@ -478,20 +404,14 @@ mod database_tests {
             let db=store.0.read().unwrap();
             super::super::relational::load_visible_ticket(&db,ticket.id).unwrap()
         };
-        assert_eq!(read().status,TicketState::TargetMainPending);
+        assert_eq!(read().status,TicketState::TargetMainConfirmed);
         let page=store.integrations(project.id,wire::IntegrationQuery {pending_only:true,..Default::default()}).unwrap();
-        assert_eq!(page.entries.len(),1);
-        assert!(!page.entries[0].target_main_confirmed());
+        assert!(page.entries.is_empty(),"A personal checkout cannot keep Factory integration pending");
         {
             let db=store.0.read().unwrap();
-            assert_eq!(super::super::project_sync::state(&db,project.id).unwrap().unwrap().integration.waiting,1);
+            assert_eq!(super::super::project_sync::state(&db,project.id).unwrap().unwrap().integration.waiting,0);
         }
-        let job=store.next_main_delivery(runner).unwrap().unwrap();
-        store.finish_main_delivery(runner,job.request,wire::MainDeliveryReceipt {
-            wait:None,
-            lease:job.lease,target_revision:job.target.revision,path:job.target.path,branch:job.target.branch,
-            required:job.required,factory_head:head.clone(),head:Some(head),clean:true,checked_out:true,error:None,
-        }).unwrap();
+        assert!(store.next_main_delivery(runner).unwrap().is_none());
         store.0.get().unwrap().execute("UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=$1",
             [ticket.id.to_string()]).unwrap();
         store.merger_tick().unwrap();

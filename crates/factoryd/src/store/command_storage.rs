@@ -185,8 +185,7 @@ fn children(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     workspaces::write(tx,value.id,value.workspace_spec.as_ref())?;
     agents::write(tx,value.id,value.agent_spec.as_ref())?;
     outputs::write(tx,value.id,value.result.as_ref())?;
-    progress(tx,value)?;
-    super::intent_state::observe(tx,value.id)
+    progress(tx,value)
 }
 
 fn progress(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
@@ -227,10 +226,18 @@ pub(super) fn save_result(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<
 pub(super) fn insert(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     tx.execute("INSERT INTO commands(id,stream_id,runner_id,ownership_epoch,kind,state,intent_key,created_ms)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)",values(value))?;
-    children(tx,value)
+    children(tx,value)?;
+    super::intent_state::observe(tx,value.id)
 }
 
 pub(super) fn save(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
+    save_record(tx,value)?;
+    super::intent_state::observe(tx,value.id)
+}
+
+// Migration writes original records before all canonical-state tables exist.
+// Only live business writes may derive new intent transitions.
+fn save_record(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     let changed=tx.execute("UPDATE commands SET stream_id=$2,runner_id=$3,ownership_epoch=$4,kind=$5,state=$6,
         intent_key=$7,created_ms=$8 WHERE id=$1",values(value))?;
     if changed!=1 {return Err(StoreError::NotFound);}
@@ -330,7 +337,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
             anyhow::ensure!(value.id.to_string()==id && value.stream_id.to_string()==stream
                 && value.runner_id.to_string()==runner && state_name(value.state)==state,
                 "Command migration blocked: identity/state mismatch at row {rowid}");
-            save(tx,&value).map_err(|error|anyhow::anyhow!("Command migration write failed at row {rowid}: {error:?}"))?;
+            save_record(tx,&value).map_err(|error|anyhow::anyhow!("Command migration write failed at row {rowid}: {error:?}"))?;
             anyhow::ensure!(load(tx,value.id).map_err(|e|anyhow::anyhow!("{e:?}"))?==value,
                 "Command migration blocked: relational round-trip differs at row {rowid}");
             after=rowid;
@@ -457,7 +464,8 @@ mod tests {
     fn legacy_database() -> Connection {
         let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
         db.execute_batch("CREATE TABLE projects(id text PRIMARY KEY,logo_digest text);
-            CREATE TABLE tickets(id text PRIMARY KEY);
+            CREATE TABLE tickets(id text PRIMARY KEY,execution_command text,status text);
+            CREATE TABLE deleted_intents(ticket_id text PRIMARY KEY);
             CREATE TABLE ticket_attachments(blob_digest text);
             CREATE TABLE direct_pending_attachments(blob_digest text);
             CREATE TABLE session_prompt_queue_attachments(blob_digest text);

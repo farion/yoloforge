@@ -32,11 +32,11 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
             [ticket.execution_command.map(|id|id.to_string())],|r|r.get(0)).optional()?;
         let integration=source.map(|id|id.parse().map_err(|_|StoreError::Internal))
             .transpose()?.map(|id|project_integrations::intent_entry(tx,id)).transpose()?.flatten();
-        ticket.status=if integration.as_ref().is_some_and(factory_protocol::project_sync::Integration::target_main_confirmed) {
+        ticket.status=if integration.as_ref().is_some_and(factory_protocol::project_sync::Integration::factory_integrated) {
             TicketState::TargetMainConfirmed
         } else {
-            ticket.routing_note="Abschluss nicht bestätigt: Gespeicherten Stand in Synchronisation prüfen und Ziel-main mit registriertem Ziel-Runner festlegen; vorhandene Ergebnisse bleiben erhalten.".into();
-            TicketState::TargetMainBlocked
+            ticket.routing_note="Der gespeicherte Arbeitsstand wird in den Factory-Stand integriert; vorhandene Ergebnisse bleiben erhalten.".into();
+            TicketState::TargetMainPending
         };
         return Ok(());
     }
@@ -102,9 +102,9 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
     let Some(source)=row.command else {return Ok(());};
     let row=project_integrations::intent_entry(tx,source)?.ok_or(StoreError::Internal)?;
     use factory_protocol::project_sync::IntegrationStatus;
-    let state=if row.target_main_confirmed() {TicketState::TargetMainConfirmed}
+    let state=if row.factory_integrated() {TicketState::TargetMainConfirmed}
         else if row.status==IntegrationStatus::Integrated {
-            if row.blocker.is_some() {TicketState::TargetMainBlocked} else {TicketState::TargetMainPending}
+            TicketState::TargetMainPending
         } else if row.blocker.is_some() {TicketState::IntegrationRetry} else {TicketState::IntegrationQueued};
     let ids=tx.prepare("SELECT t.id FROM tickets t JOIN commands c ON c.id=t.execution_command
         LEFT JOIN command_agents a ON a.command_id=c.id
@@ -114,17 +114,25 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         AND t.status IN ('integration_queued','integration_retry','integration_checkout_blocked',
           'integration_checkout_resume','target_main_pending','target_main_blocked',
           'target_main_confirmed','legacy_factory_confirmed')
-        AND t.status<>$3 AND NOT t.draft
+        AND NOT t.draft
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
-        .query_map(params![project.to_string(),source.to_string(),state.code()],|r|r.get::<_,String>(0))?
+        .query_map(params![project.to_string(),source.to_string()],|r|r.get::<_,String>(0))?
         .collect::<pg::Result<Vec<_>>>()?;
     for raw in ids {
         let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
-        ticket.status=state;
-        ticket.routing_note=row.delivery_reason.clone().unwrap_or_else(||
+        let note=row.delivery_reason.clone().unwrap_or_else(||
             if state==TicketState::TargetMainConfirmed {INTEGRATION_CONFIRMED_NOTE.into()}
-            else {"Gespeicherter Stand wird integriert. Bei einem Blocker Synchronisation öffnen und Ziel-Runner oder Merger-Konfiguration prüfen.".into()});
-        scheduler::save_ticket(tx,&mut ticket)?;
+            else {"Gespeicherter Stand wird in die Factory integriert. Bei einem technischen Fehler Factory-Log und Merger-Konfiguration prüfen.".into()});
+        if ticket.status!=state || ticket.routing_note!=note {
+            ticket.status=state;
+            ticket.routing_note=note;
+            scheduler::save_ticket(tx,&mut ticket)?;
+        }
+        // States requiring user action already own an intent Inbox case.
+        // Automatic integration retries need visibility too, not a duplicate
+        // case for the same target-main/user-action blocker.
+        super::inbox::integration(tx,&ticket,row.sequence,
+            row.blocker.as_deref().filter(|_|state==TicketState::IntegrationRetry),&ticket.routing_note)?;
         if row.blocker.is_some() {desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;}
     }
     Ok(())
@@ -189,7 +197,9 @@ mod tests {
         for state in [TicketState::InProgress,TicketState::IntegrationQueued,
             TicketState::IntegrationRetry,TicketState::TargetMainPending] {assert!(!state.requires_attention());}
         for state in [TicketState::StateUnresolved,TicketState::DiscussionNeedsDecision,
-            TicketState::DiscussionNeedsReply,TicketState::TargetMainBlocked] {assert!(state.requires_attention());}
+            TicketState::DiscussionNeedsReply] {assert!(state.requires_attention());}
+        assert!(!TicketState::TargetMainPending.requires_attention());
+        assert_eq!(TicketState::parse("target_main_blocked"),Some(TicketState::TargetMainPending));
     }
 
     #[test]
@@ -320,11 +330,37 @@ mod tests {
         original.status=TicketState::IntegrationQueued;
         scheduler::save_ticket(&tx,&mut original).unwrap();
         let sequence:u64=tx.query_row("INSERT INTO project_integrations(project_id,source,command_id,
-            oid,status,result_oid) VALUES($1,'intent',$2,$3,'integrated',$3) RETURNING sequence",
+            oid,status,merger_command) VALUES($1,'intent',$2,$3,'conflict',$2) RETURNING sequence",
             params![project.id.to_string(),command.id.to_string(),"a".repeat(40)],|r|r.get(0)).unwrap();
+        tx.execute("INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
+            VALUES($1,$2,'/retained/merger')",params![command.id.to_string(),project.id.to_string()]).unwrap();
+        let key=format!("integration/{sequence}/{}",ticket.id);
+        for blocker in ["opencode_unavailable","prompt_unconfirmed"] {
+            tx.execute("UPDATE factory_merger_executions SET blocker=$1 WHERE command_id=$2",
+                params![blocker,command.id.to_string()]).unwrap();
+            integration_transition(&tx,project.id,sequence).unwrap();
+            let blocked=relational::load_ticket(&tx,ticket.id).unwrap();
+            assert_eq!(blocked.status,TicketState::IntegrationRetry);
+            assert_eq!(blocked.routing_note,super::factory_merger::blocker_reason(blocker));
+            let (count,text):(u64,String)=tx.query_row("SELECT count(*),max(summary) FROM inbox_entries
+                WHERE case_key=$1 AND is_open",[&key],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+            assert_eq!(count,1,"A changed retry cause updates the same visible case");
+            assert!(text.contains(&blocked.routing_note));
+            let revision=blocked.revision;
+            integration_transition(&tx,project.id,sequence).unwrap();
+            assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().revision,revision);
+        }
+        tx.execute("UPDATE factory_merger_executions SET blocker=NULL WHERE command_id=$1",
+            [command.id.to_string()]).unwrap();
         integration_transition(&tx,project.id,sequence).unwrap();
-        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainBlocked);
-        assert!(desktop::intent_problems(&tx).unwrap().iter().any(|problem|problem.ticket_id==ticket.id));
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::IntegrationQueued);
+        assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM inbox_entries WHERE case_key=$1 AND is_open)",
+            [&key],|r|r.get::<_,bool>(0)).unwrap());
+        tx.execute("UPDATE project_integrations SET status='integrated',result_oid=oid WHERE sequence=$1",
+            [sequence]).unwrap();
+        integration_transition(&tx,project.id,sequence).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainConfirmed);
+        assert!(!desktop::intent_problems(&tx).unwrap().iter().any(|problem|problem.ticket_id==ticket.id));
         let warnings:u64=tx.query_row("SELECT count(*) FROM events WHERE aggregate_id=$1
             AND kind='intent.attention_required'",[ticket.id.to_string()],|r|r.get(0)).unwrap();
         tx.execute("INSERT INTO runner_identities(id,name) VALUES($1,'canonical-test-target')",
@@ -337,7 +373,7 @@ mod tests {
             VALUES($1,$2,$3,$4,1,'/test/main','main',$5,'pending')",
             params![receipt.to_string(),sequence,project.id.to_string(),owner.runner_id.to_string(),"a".repeat(40)]).unwrap();
         integration_transition(&tx,project.id,sequence).unwrap();
-        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainPending);
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainConfirmed);
         assert!(!desktop::intent_problems(&tx).unwrap().iter().any(|problem|problem.ticket_id==ticket.id));
         let mut pending=relational::load_ticket(&tx,ticket.id).unwrap();
         routing::note(&tx,&mut pending,"Explanation changed, delivery is still automatic.").unwrap();
@@ -461,15 +497,28 @@ mod tests {
                 db.execute("UPDATE factory_schema SET version=$1",[version]).unwrap();
                 events=db.query_row("SELECT count(*) FROM events",[],|r|r.get(0)).unwrap();
             }
-            drop(store);
-            let upgraded=Store::open_test(&path).unwrap();
+            // Exercise the 84/85 -> 86 canonical migration itself. The fixture
+            // also has post-86 tables; replaying the later cutovers would not
+            // model a historical database (Inbox deliberately dropped notifications).
+            {
+                let mut db=store.0.get().unwrap();
+                let tx=db.transaction().unwrap();
+                tx.execute_batch(include_str!("../../postgres/086_intent_state_time.sql")).unwrap();
+                if version==84 {
+                    tx.execute_batch(include_str!("../../postgres/085_merger_timeline.sql")).unwrap();
+                }
+                migrate(&tx).unwrap();
+                tx.execute("UPDATE factory_schema SET version=$1",[SCHEMA_VERSION]).unwrap();
+                tx.commit().unwrap();
+            }
+            let upgraded=store;
             let recovered=upgraded.task_payload(ticket.id).unwrap();
             assert_eq!(recovered.status,TicketState::StateUnresolved);
             assert_eq!(recovered.description,"Original details");
             assert_eq!(recovered.acceptance_criteria,"Original criteria");
             assert!(recovered.routing_note.starts_with("unknown historical explanation"));
             let db=upgraded.0.get().unwrap();
-            assert_eq!(db.query_row("SELECT version FROM factory_schema",[],|r|r.get::<_,u32>(0)).unwrap(),86);
+            assert_eq!(db.query_row("SELECT version FROM factory_schema",[],|r|r.get::<_,u32>(0)).unwrap(),SCHEMA_VERSION);
             assert_eq!(db.query_row("SELECT count(*) FROM events",[],|r|r.get::<_,u64>(0)).unwrap(),events);
         }
     }

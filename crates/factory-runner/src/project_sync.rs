@@ -430,10 +430,11 @@ fn update_personal_tracking(raw: &str, cache: &Path, branch: &str, head: &str) -
     let reference = format!("refs/remotes/factory/{branch}");
     if tip(&path, &reference).as_deref() == Some(head) { return Ok(()); }
     let probe = tempfile::tempdir()?;
-    init(probe.path(), head)?;
-    fetch(probe.path(), &path, "HEAD:refs/factory/personal-probe")?;
-    fetch(probe.path(), cache, head)?;
-    git(probe.path(), &["merge-base", head, "refs/factory/personal-probe"])
+    let probe_path=fs::canonicalize(probe.path())?;
+    init(&probe_path, head)?;
+    fetch(&probe_path, &path, "HEAD:refs/factory/personal-probe")?;
+    fetch(&probe_path, cache, head)?;
+    git(&probe_path, &["merge-base", head, "refs/factory/personal-probe"])
         .context("Arbeitskopie gehört nicht zum bestätigten Factory-Stand")?;
     fetch(&path, cache, &format!("+{head}:{reference}"))
 }
@@ -652,7 +653,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn two_runners_converge_and_dirty_checkout_blocks_ack_until_repaired() {
+    async fn two_runners_converge_on_confirmed_cache_without_mutating_local_checkouts() {
         use factory_protocol::*;
         use std::time::Duration;
         let tmp = tempfile::tempdir().unwrap();
@@ -717,6 +718,8 @@ mod tests {
         }
         let spec = client.sync_projects(a.id, a_reg).await.unwrap().remove(0);
         project(&client, a.id, &a_root, a_reg, spec, &a_root.join("runner.db")).await.unwrap();
+        let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
+        project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap();
         tokio::time::timeout(Duration::from_secs(60), async {
             loop {
                 match client.sync_projects(a.id, a_reg).await {
@@ -743,7 +746,15 @@ mod tests {
         assert!(evidence.confirmed && !evidence.repair_pending);
         assert_eq!(evidence.applied.as_deref(), Some(base.as_str()));
         let published = commit_file(&a_path, "reviewer", "approved in green\n");
-        confirm_commit(&client, a.id, &a_root, a_reg, p.id, &published, Some(&a_path), &a_root.join("runner.db")).await.unwrap();
+        assert!(confirm_commit(&client,a.id,&a_root,a_reg,p.id,&published,Some(&a_path),
+            &a_root.join("runner.db")).await.is_err(),
+            "Cache offers cannot bypass explicit project integration after bootstrap");
+        let (_bundle_dir,bundle_path)=bundle(&a_path,&published,Some(&base)).unwrap();
+        client.submit_integration(&format!("/v1/projects/{}/integrations",p.id),None,
+            &wire::PersonalSubmission {oid:published.clone(),runner:Some(a.id),desktop:None},
+            &bundle_path).await.unwrap();
+        store.integration_tick().unwrap();
+        confirm_commit(&client,a.id,&a_root,a_reg,p.id,&published,None,&a_root.join("runner.db")).await.unwrap();
         let behind = wire::RunnerStatus { behind: 1, ..current };
         assert_eq!(status(a.id).await, current);
         assert_eq!(status(b.id).await, behind);
@@ -759,53 +770,42 @@ mod tests {
         let notes = b_path.join("notes.txt");
         fs::write(&notes, "untracked draft\n").unwrap();
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
-        assert!(project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.is_err());
-        let blocked = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
-        assert!(blocked.blocked[&b.id.to_string()].contains("committen"));
-        assert_eq!(status(b.id).await, wire::RunnerStatus { blocked: 1, ..behind });
+        project(&client,b.id,&b_root,b_reg,spec,&b_root.join("runner.db")).await.unwrap();
+        assert_eq!(status(b.id).await,current,
+            "Dirty local sources do not block readiness of the authoritative private cache");
         assert_eq!(tip(&b_path, "HEAD").unwrap(), base);
         assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "draft\n");
-        // Simulate a runner that has the commit object but cannot create the
-        // commit ref required to prepare new workspaces.
         let cache = repo(&b_root, p.id);
         let pinned = format!("refs/factory/commits/{published}");
+        assert_eq!(tip(&cache,&pinned).as_deref(),Some(published.as_str()));
+        // A missing private-cache pin is retried without altering local files.
         git(&cache, &["update-ref", "-d", &pinned]).unwrap();
         let lock = cache.join(format!("{pinned}.lock"));
         fs::create_dir_all(lock.parent().unwrap()).unwrap();
         fs::write(&lock, "").unwrap();
-        let repair = wire::Repair { request_id: RequestId::new(), revision: blocked.revision, runners: vec![b.id], selected: None };
-        client.request_sync_repair(p.id, &repair).await.unwrap();
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
-        assert_eq!(spec.state.repairs.get(&b.id.to_string()), Some(&repair.request_id));
         assert!(project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap_err().to_string().contains("Git-Cache"));
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
-        assert_eq!(spec.state.repairs.get(&b.id.to_string()), Some(&repair.request_id));
-        assert_eq!(status(b.id).await, wire::RunnerStatus { blocked: 1, ..behind });
+        assert_eq!(status(b.id).await.blocked,1);
         assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "draft\n");
         fs::remove_file(lock).unwrap();
         project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap();
-        assert_eq!(tip(&b_path, "HEAD").unwrap(), published);
+        assert_eq!(tip(&b_path, "HEAD").unwrap(), base);
         assert_eq!(tip(&cache, &pinned).as_deref(), Some(published.as_str()));
         let recovered = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
         assert!(recovered.blocked.is_empty() && recovered.repairs.is_empty());
-        let saved = PathBuf::from(git(&b_path, &["rev-parse", "--absolute-git-dir"]).unwrap())
-            .join("yoloforge/sync-backups");
-        let backup = fs::read_dir(saved).unwrap().next().unwrap().unwrap().path();
-        assert_eq!(fs::read_to_string(backup.join("files/base")).unwrap(), "draft\n");
-        assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "base\n");
+        assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "draft\n");
         for _ in 0..2 {
             let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
             project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap();
             assert_eq!(status(b.id).await, current);
         }
         assert_eq!(fs::read_to_string(&notes).unwrap(), "untracked draft\n");
-        fs::remove_file(notes).unwrap();
-        client.request_sync_repair(p.id, &repair).await.unwrap();
-        assert!(client.sync_projects(b.id, b_reg).await.unwrap()[0].state.repairs.is_empty(),
-            "Replaying a confirmed UI request must not repeat its destructive job");
+        assert!(client.sync_ack(b.id,p.id,&wire::Input {registration:b_reg,source:String::new(),
+            oid:base.clone(),error:None}).await.is_err(),"Old cache receipts remain fenced");
         assert_eq!(status(b.id).await, current);
 
-        // Simulate independent committed work while Runner B is disconnected.
+        // Local commits are not silently offered, merged or reset by cache sync.
         let left = commit_file(&a_path, "left", "a\n");
         let right = commit_file(&b_path, "right", "b\n");
         for (runner, reg, workspace) in [(a.id, a_reg, &a_root), (b.id, b_reg, &b_root),
@@ -813,55 +813,26 @@ mod tests {
             let spec = client.sync_projects(runner, reg).await.unwrap().remove(0);
             project(&client, runner, workspace, reg, spec, &workspace.join("runner.db")).await.unwrap();
         }
-        let head = client.sync_projects(a.id, a_reg).await.unwrap()[0].state.head.clone().unwrap();
-        for (path, workspace) in [(&a_path, &a_root), (&b_path, &b_root)] {
-            assert_eq!(tip(path, "refs/heads/main").unwrap(), head);
-            assert_eq!(tip(&repo(workspace, p.id), APPLIED).unwrap(), head);
-            git(path, &["merge-base", "--is-ancestor", &published, &head]).unwrap();
-            git(path, &["merge-base", "--is-ancestor", &left, &head]).unwrap();
-            git(path, &["merge-base", "--is-ancestor", &right, &head]).unwrap();
-            assert_eq!(fs::read_to_string(path.join("reviewer")).unwrap(), "approved in green\n");
-        }
-        // A genuine file conflict is not silently discarded or called synced.
-        // Both actual commits are imported into the user checkout so the Inbox
-        // instructions provide a usable recovery, not an impossible merge.
-        let left = commit_file(&a_path, "reviewer", "A changes status\n");
-        let right = commit_file(&b_path, "reviewer", "B changes status\n");
-        let spec = client.sync_projects(a.id, a_reg).await.unwrap().remove(0);
-        project(&client, a.id, &a_root, a_reg, spec, &a_root.join("runner.db")).await.unwrap();
-        let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
-        let failure = project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap_err();
-        assert!(failure.to_string().contains("git merge --allow-unrelated-histories refs/yoloforge/sync-conflicts/"));
+        let state=client.sync_projects(a.id,a_reg).await.unwrap().remove(0).state;
+        assert_eq!(state.head.as_deref(),Some(published.as_str()));
+        assert!(state.conflict.is_empty() && state.blocked.is_empty());
+        assert_eq!(tip(&a_path,"HEAD").unwrap(),left);
         assert_eq!(tip(&b_path, "HEAD").unwrap(), right);
-        assert_eq!(tip(&b_path, &format!("refs/yoloforge/sync-conflicts/{left}")).unwrap(), left);
-        assert_eq!(fs::read_to_string(b_path.join("reviewer")).unwrap(), "B changes status\n");
-        let state = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
-        assert_eq!(state.conflict.len(), 2);
-        assert!(client.sync_ack(b.id, p.id, &wire::Input {
-            registration: b_reg, source: String::new(), oid: state.head.unwrap(), error: None,
-        }).await.is_err(), "A usable old base must not bypass a real sync conflict");
-        assert!(git(&b_path, &["merge", &format!("refs/yoloforge/sync-conflicts/{left}")]).is_err());
-        let resolution = commit_file(&b_path, "reviewer", "A and B resolved\n");
-        for (runner, reg, workspace) in [(b.id, b_reg, &b_root), (a.id, a_reg, &a_root)] {
-            let spec = client.sync_projects(runner, reg).await.unwrap().remove(0);
-            project(&client, runner, workspace, reg, spec, &workspace.join("runner.db")).await.unwrap();
+        assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(),"draft\n");
+        for workspace in [&a_root,&b_root] {
+            assert_eq!(tip(&repo(workspace,p.id),APPLIED).as_deref(),Some(published.as_str()));
         }
-        for path in [&a_path, &b_path] {
-            assert_eq!(tip(path, "HEAD").unwrap(), resolution);
-            assert_eq!(fs::read_to_string(path.join("reviewer")).unwrap(), "A and B resolved\n");
-        }
-        assert!(client.sync_projects(a.id, a_reg).await.unwrap()[0].state.conflict.is_empty());
-        assert!(client.sync_projects(a.id, a_reg).await.unwrap()[0].state.blocked.is_empty());
         let legacy = root.join("private-publication");
         git_bulk(&root, &["clone", "--", &git_path(&a_path).unwrap(), &git_path(&legacy).unwrap()]).unwrap();
         git(&legacy, &["config", "user.name", "Test"]).unwrap();
         git(&legacy, &["config", "user.email", "test@example.com"]).unwrap();
         let private = commit_file(&legacy, "legacy-result", "not in any configured source\n");
-        confirm_commit(&client, a.id, &a_root, a_reg, p.id, &private, Some(&legacy), &a_root.join("runner.db")).await.unwrap();
+        assert!(confirm_commit(&client,a.id,&a_root,a_reg,p.id,&private,Some(&legacy),
+            &a_root.join("runner.db")).await.is_err(),"Private publications require explicit integration too");
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
         project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap();
-        assert_eq!(tip(&a_path, "HEAD").unwrap(), private);
-        assert_eq!(tip(&b_path, "HEAD").unwrap(), private);
+        assert_eq!(tip(&a_path, "HEAD").unwrap(), left);
+        assert_eq!(tip(&b_path, "HEAD").unwrap(), right);
         heartbeats.abort();
         server.abort();
     }
@@ -966,10 +937,7 @@ mod tests {
             request_id: RequestId::new(), project_id: p.id, title: "New intent".into(),
             description: "Implement a change".into(), acceptance_criteria: "Use the confirmed basis".into(), priority: 1,
         }).unwrap();
-        store.update_ticket(ticket.id, UpdateTicket {
-            request_id: RequestId::new(), expected_revision: ticket.revision, status: Some(TicketState::Ready),
-            title: None, description: None, acceptance_criteria: None, priority: None,
-        }).unwrap();
+        assert_eq!(ticket.status,TicketState::Backlog);
         store.scheduler_tick().unwrap();
         assert!(store.snapshot().unwrap().commands.is_empty());
 

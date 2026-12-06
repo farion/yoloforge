@@ -15,7 +15,7 @@ import static dev.yoloforge.mobile.IntentFlow.field;
 final class ProjectSync {
     static final String CAPABILITY="project-sync-repair-v1";
     enum Status {
-        FAILED("Sync fehlgeschlagen"), RUNNING("Sync läuft"), CURRENT("Synchron"),
+        RETRYING("Sync wird automatisch wiederholt"), RUNNING("Sync läuft"), CURRENT("Synchron"),
         OFFLINE("Offline · Sync nicht bestätigt"), QUEUED("Reparatur eingereiht"), UNKNOWN("Abgleich ausstehend");
         final String label;
         Status(String label){this.label=label;}
@@ -42,8 +42,8 @@ final class ProjectSync {
             boolean syncing=connected&&evidence!=null&&evidence.optBoolean("syncing");
             boolean pending=repairs!=null&&repairs.has(id);
             boolean failed=conflict||blocked!=null&&blocked.has(id);
-            Status status=pending&&syncing?Status.RUNNING:failed?Status.FAILED:!connected?Status.OFFLINE:
-                syncing?Status.RUNNING:pending?Status.QUEUED:evidence!=null&&evidence.optBoolean("confirmed")
+            Status status=!connected?Status.OFFLINE:syncing?Status.RUNNING:failed?Status.RETRYING:
+                pending?Status.QUEUED:evidence!=null&&evidence.optBoolean("confirmed")
                     &&!head.isEmpty()&&head.equals(applied)?Status.CURRENT:Status.UNKNOWN;
             boolean supported=false;
             var capabilities=runner.optJSONArray("capabilities");
@@ -56,7 +56,7 @@ final class ProjectSync {
                 String id=key.split("/",2)[0];
                 try{UUID.fromString(id);}catch(IllegalArgumentException notRunner){return;}
                 known.putIfAbsent(id,new Row(id,"Runner "+id,
-                    conflict||blocked!=null&&blocked.has(id)?Status.FAILED:Status.OFFLINE,"",false,repairs!=null&&repairs.has(id),false));
+                    Status.OFFLINE,"",false,repairs!=null&&repairs.has(id),false));
             });
         }
         var sorted=new ArrayList<>(known.values());

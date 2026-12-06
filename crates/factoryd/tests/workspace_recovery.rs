@@ -197,8 +197,9 @@ fn return_to_draft_fences_the_session_until_the_original_runner_confirms_cleanup
     s.scheduler_tick().unwrap();
     let worker = s.pending(failed.runner_id).unwrap().into_iter()
         .find(|c| c.stream_id == failed.stream_id && c.kind == CommandKind::RunAgent).unwrap();
-    let followup = s.prompt_session(worker.session_root(), PromptSession {
-        request_id: RequestId::new(), prompt: "Later work".into(), images: vec![], files: vec![],
+    let followup = s.save_task(SaveTask {
+        request_id: RequestId::new(), id:None,project_id:original.project_id,expected_revision:Revision(0),
+        requested_session:Some(worker.session_root()),prompt: "Later work".into(), images: vec![],
     }).unwrap();
     complete(&s, &worker, CommandOutput::Agent { agent: AgentProgress {
         session_id: worker.session_id(), message_id: agent_message_id(worker.id),
@@ -233,7 +234,7 @@ fn return_to_draft_fences_the_session_until_the_original_runner_confirms_cleanup
     assert_eq!(s.confirm_draft_reset(worker.runner_id, reset.request_id).unwrap(), draft);
     assert!(s.pending_draft_reset(worker.runner_id).unwrap().is_none());
     assert!(draft.draft);
-    assert_eq!(draft.status, TicketState::Backlog);
+    assert_eq!(draft.status, TicketState::Draft);
     assert_eq!(draft.execution_command, None);
     assert_eq!(draft.requested_session, None);
     assert_eq!((&draft.prompt, &draft.images, &draft.files), (&before.prompt, &before.images, &before.files));
@@ -271,7 +272,8 @@ fn proposed_workspace_solution_waits_for_current_operator_approval() {
     assert!(s.accept_intent_solution(tid, AcceptIntentSolution {
         request_id: RequestId::new(), ..approval
     }).is_err());
-    assert_eq!(s.desktop_snapshot().unwrap().intent_problems[0].command_id, failed.id);
+    assert!(s.desktop_snapshot().unwrap().intent_problems.is_empty(),
+        "Accepting the solution closes its active problem");
     let pending = s.pending(failed.runner_id).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].workspace_spec, failed.workspace_spec);
@@ -309,7 +311,7 @@ fn recovery_commissions_one_scoped_repair_and_does_not_recursively_repair_it() {
         .routing_note
         .contains(&repair.key));
     // A repair must not spawn an unbounded chain of repair tasks.
-    // Resolve normal repair-task routing to a new worker.
+    // Fresh repair intents start their own workspace without routing.
     for c in snap
         .commands
         .iter()
@@ -386,7 +388,7 @@ fn changed_intent_discards_pending_recovery_decision() {
 }
 
 #[test]
-fn completed_repair_retries_original_without_requiring_manual_ticket_completion() {
+fn approved_repair_does_not_retry_original_before_confirmed_target_main_delivery() {
     let dir = tempfile::tempdir().unwrap();
     let (s, tid, failed, evaluation) = fixture(&dir.path().join("db"));
     decision(
@@ -398,18 +400,6 @@ fn completed_repair_retries_original_without_requiring_manual_ticket_completion(
     s.scheduler_tick().unwrap();
     let snap = s.snapshot().unwrap();
     let repair = snap.tickets.iter().find(|t| t.id != tid).unwrap().id;
-    let routing = snap
-        .commands
-        .iter()
-        .find(|c| c.state == CommandState::Pending && c.kind == CommandKind::RunAgent)
-        .unwrap();
-    decision(
-        &s,
-        routing,
-        r#"{"action":"new","reason":"Repair in separate session"}"#,
-    );
-    s.scheduler_tick().unwrap();
-    let snap = s.snapshot().unwrap();
     let prepare = snap
         .commands
         .iter()
@@ -432,16 +422,14 @@ fn completed_repair_retries_original_without_requiring_manual_ticket_completion(
     decision(&s, reviewer, r#"{"action":"approve"}"#);
     s.scheduler_tick().unwrap();
     let snap = s.snapshot().unwrap();
-    assert_eq!(
-        snap.tickets.iter().find(|t| t.id == repair).unwrap().status,
-        TicketState::Done
-    );
+    assert!(!snap.tickets.iter().find(|t| t.id == repair).unwrap().status.completed(),
+        "Reviewer approval alone cannot confirm target-main delivery");
     assert_eq!(
         snap.commands
             .iter()
             .filter(|c| c.stream_id == failed.stream_id && c.kind == CommandKind::PrepareWorkspace)
             .count(),
-        2
+        1
     );
 }
 
@@ -567,14 +555,23 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
     s.scheduler_tick().unwrap();
     prepared(&s, &s.pending(runner).unwrap()[0]);
     s.scheduler_tick().unwrap();
-    let evaluation = s.pending(runner).unwrap().pop().unwrap();
-    decision(
-        &s,
-        &evaluation,
-        r#"{"action":"target_git","reason":"Explicit release","worktree_prompt":null,"git":{"commit":true,"tag":{"kind":"patch"},"push":true}}"#,
-    );
-    s.scheduler_tick().unwrap();
-    let git = s.pending(runner).unwrap().pop().unwrap();
+    let work = s.pending(runner).unwrap().pop().unwrap();
+    // Retained pre-cutover TargetGit command. Fresh intents no longer ask a
+    // routing model to authorize Git operations; recovery must still preserve
+    // the already stored plan and owner of historical executions.
+    let db=factoryd::database::Connection::open_test(path).unwrap();
+    db.execute("DELETE FROM command_agents WHERE command_id=$1",[work.id.to_string()]).unwrap();
+    db.execute("UPDATE commands SET kind='target_git' WHERE id=$1",[work.id.to_string()]).unwrap();
+    db.execute("UPDATE command_workspaces SET git_present=true,git_resume=false,git_commit=true,
+        git_tag_kind='patch',git_push=true WHERE command_id=$1",[work.id.to_string()]).unwrap();
+    let controller=s.create_stream(CreateStream {request_id:RequestId::new(),project_id:p.id,
+        runner_id:runner,goal:"Recovery controller".into(),ticket_ids:vec![]}).unwrap();
+    let prep=s.enqueue(controller.id,EnqueueCommand {request_id:RequestId::new(),
+        expected_revision:controller.revision,kind:CommandKind::PrepareWorkspace,prompt:None}).unwrap();
+    prepared(&s,&prep);
+    db.execute("INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)",
+        factoryd::database::params![p.id.to_string(),controller.id.to_string()]).unwrap();
+    let git = s.command_payload(work.id).unwrap();
     assert_eq!(git.kind, CommandKind::TargetGit);
     complete(
         &s,
@@ -702,6 +699,7 @@ fn manual_retry_is_durable_deduplicated_and_not_limited_by_automatic_recovery() 
     let path = dir.path().join("db");
     let (s, mut ticket, mut failed) = failed_git(&path);
     for _ in 0..4 {
+        ticket=s.task_payload(ticket.id).unwrap();
         let body = RetryTask {
             request_id: RequestId::new(),
             expected_revision: ticket.revision,
@@ -907,7 +905,7 @@ fn check_agent_recovery(needs_approval: bool) {
         s.accept_intent_solution(tid, AcceptIntentSolution {
             request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: worker.id,
         }).unwrap();
-        assert_eq!(s.desktop_snapshot().unwrap().intent_problems[0].command_id, worker.id);
+        assert!(s.desktop_snapshot().unwrap().intent_problems.is_empty());
     }
     let pending = s.pending(worker.runner_id).unwrap();
     assert_eq!(pending.len(), 1);
@@ -927,15 +925,15 @@ fn check_agent_recovery(needs_approval: bool) {
     assert_eq!(ticket.status, TicketState::Blocked);
     assert!(ticket.routing_note.contains("kein weiterer Versuch"));
     let problems = s.desktop_snapshot().unwrap().intent_problems;
-    assert_eq!(problems.len(), 1 + usize::from(needs_approval));
+    assert_eq!(problems.len(), 1);
     assert_eq!((problems[0].ticket_id, problems[0].command_id), (tid, continued.id));
-    let notifications = s.notifications("test-operator", None).unwrap();
-    assert_eq!(notifications.entries.iter().filter(|n| n.kind == INTENT_ATTENTION_EVENT).count(), 1 + usize::from(needs_approval));
-    assert!(!notifications.entries.iter().any(|n| n.kind == "command.updated"));
+    let inbox=s.inbox_page(factory_protocol::inbox::Query::default()).unwrap();
+    assert_eq!(inbox.entries.iter().filter(|entry|entry.ticket_id==Some(tid)).count(),1,
+        "Only the current problem remains open in the global Inbox");
     s.retry_task(tid, RetryTask {
         request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: continued.id,
     }).unwrap();
-    assert_eq!(s.desktop_snapshot().unwrap().intent_problems[0].command_id, continued.id);
+    assert!(s.desktop_snapshot().unwrap().intent_problems.is_empty());
 }
 
 #[test]

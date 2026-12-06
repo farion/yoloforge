@@ -8,7 +8,26 @@ use factoryd::store::Store;
 fn confirm_test_main_receipt(s:&Store,path:&std::path::Path,ticket:TicketId,
     project:ProjectId,source:CommandId,runner:RunnerId) {
     let db=factoryd::database::Connection::open_test(path).unwrap();
-    let oid=format!("{}00000000",source.to_string().replace('-',""));
+    // Memorizer reads a verified Git diff, not a publication marker.
+    let repo=std::path::PathBuf::from(format!("{}.project-sync",path.display())).join(project.to_string());
+    std::fs::create_dir_all(&repo).unwrap();
+    let git=|args:&[&str]|{
+        let out=std::process::Command::new("git").current_dir(&repo)
+            .args(["-c","user.name=Test","-c","user.email=test@example.invalid"])
+            .args(args).output().unwrap();
+        assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    if !repo.join(".git").exists() {
+        git(&["init","-b","main"]);
+        git(&["commit","--allow-empty","-m","Initial main"]);
+    }
+    let base=git(&["rev-parse","HEAD"]);
+    let filename=format!("change-{source}");
+    std::fs::write(repo.join(&filename),format!("Implemented {source}\n")).unwrap();
+    git(&["add","--",&filename]);
+    git(&["commit","-m","Integrate test implementation"]);
+    let oid=git(&["rev-parse","HEAD"]);
     db.execute("INSERT INTO runner_identities(id,name) VALUES($1,'test-target')
         ON CONFLICT(id) DO NOTHING",[runner.to_string()]).unwrap();
     db.execute("INSERT INTO project_main_targets(project_id,runner_id,path,branch,revision)
@@ -18,10 +37,10 @@ fn confirm_test_main_receipt(s:&Store,path:&std::path::Path,ticket:TicketId,
     db.execute("UPDATE project_sync SET head=$1 WHERE project_id=$2",
         factoryd::database::params![oid,project.to_string()]).unwrap();
     let sequence:u64=db.query_row("INSERT INTO project_integrations(project_id,source,command_id,
-        oid,status,result_oid,main_target_revision) VALUES($1,'intent',$2,$3,'integrated',$3,1)
+        oid,status,result_oid,main_target_revision,base_oid) VALUES($1,'intent',$2,$3,'integrated',$3,1,$4)
         ON CONFLICT(command_id) WHERE command_id IS NOT NULL
-        DO UPDATE SET status='integrated',result_oid=excluded.result_oid
-        RETURNING sequence",factoryd::database::params![project.to_string(),source.to_string(),oid],
+        DO UPDATE SET status='integrated',result_oid=excluded.result_oid,base_oid=excluded.base_oid
+        RETURNING sequence",factoryd::database::params![project.to_string(),source.to_string(),oid,base],
         |r|r.get(0)).unwrap();
     db.execute("INSERT INTO integration_main_deliveries(request_id,integration_sequence,project_id,
         runner_id,target_revision,path,branch,required_oid,state,main_oid,factory_oid,observed_ms,lease_token)
@@ -387,13 +406,13 @@ fn explicit_merge_uses_only_the_confirmed_snapshot_and_does_not_require_a_review
     assert_ne!(retry.id, merger.id);
     agent_reply(&s, &retry, PUBLICATION_CONFIRMED_PREFIX);
     let finished = s.task_payload(ticket.id).unwrap();
-    assert_eq!(finished.status, TicketState::TargetMainBlocked,
+    assert_eq!(finished.status, TicketState::TargetMainPending,
         "An agent's publication marker is not a registered target-main receipt");
     assert!(s.run_intent_action(ticket.id, merge(finished.revision), Some(device)).is_err());
 }
 
 #[tokio::test]
-async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
+async fn long_http_prompt_reaches_its_own_worker_without_truncation_or_routing() {
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
@@ -421,29 +440,19 @@ async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
     store.scheduler_tick().unwrap();
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
-    let routing = store.pending(runner).unwrap().pop().unwrap();
-    let spec = routing.agent_spec.as_ref().unwrap();
-    assert_eq!(spec.role, "orchestrator");
-    assert!(spec.prompt.contains(&format!("\nTask: {}\n", serde_json::to_string(&prompt).unwrap())));
-    assert!(spec.prompt.contains("intent_title"));
-    assert!(ticket.intent_title_requested_unix_ms.is_some());
-    decide(&store, &routing, "```json\n{\"intent_title\":\"  Änderungen   mit\\n Details ohne Push später  \",\"action\":\"new\",\"reason\":\"New workspace\"}\n```");
-    store.scheduler_tick().unwrap();
-    let titled = store.task_payload(ticket.id).unwrap();
-    assert_eq!(titled.intent_title.as_deref(), Some("Änderungen mit Details ohne Push"));
-    assert_eq!(titled.prompt.as_deref(), Some(prompt.as_str()));
-    assert_eq!(titled.intent_title_requested_unix_ms, ticket.intent_title_requested_unix_ms);
-    prepare(&store, &store.pending(runner).unwrap()[0]);
-    store.scheduler_tick().unwrap();
     let worker = store.pending(runner).unwrap().pop().unwrap();
+    assert!(is_implementer(&worker));
+    assert_eq!(store.task_payload(ticket.id).unwrap().execution_command,Some(worker.id));
     let spec = worker.agent_spec.unwrap();
     assert!(!spec.read_only);
     assert!(spec.prompt.starts_with(&prompt));
 }
 
 #[test]
-fn intent_title_is_visible_before_the_orchestrator_finishes_routing() {
-    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
+fn intent_title_is_visible_while_its_independent_title_request_is_streaming() {
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("title");
+    let store = Store::open_test(&path).unwrap();
     let project = store.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Title streaming".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -458,7 +467,8 @@ fn intent_title_is_visible_before_the_orchestrator_finishes_routing() {
     store.scheduler_tick().unwrap();
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
-    let routing = store.pending(runner).unwrap().pop().unwrap();
+    let executing=store.task_payload(ticket.id).unwrap();
+    let routing = title_request(&store,&path,ticket.id,runner);
     store.acknowledge(runner, routing.id, AckCommand {
         request_id: RequestId::new(), ownership_epoch: routing.ownership_epoch,
     }).unwrap();
@@ -480,10 +490,10 @@ fn intent_title_is_visible_before_the_orchestrator_finishes_routing() {
     let titled = store.task_payload(ticket.id).unwrap();
     assert_eq!(titled.intent_title.as_deref(), Some("Suche beschleunigen"));
     assert_eq!(titled.prompt, ticket.prompt);
-    assert_eq!(titled.status, TicketState::Dispatching);
-    assert!(titled.execution_command.is_none());
+    assert_eq!(titled.status, executing.status);
+    assert_eq!(titled.execution_command,executing.execution_command);
     store.scheduler_tick().unwrap();
-    assert!(store.task_payload(ticket.id).unwrap().execution_command.is_none());
+    assert_eq!(store.task_payload(ticket.id).unwrap().execution_command,executing.execution_command);
 
     let response = r#"{"intent_title":"Anderer Titel","action":"new","reason":"New workspace"}"#;
     report(4, "assistant", response, true);
@@ -492,6 +502,21 @@ fn intent_title_is_visible_before_the_orchestrator_finishes_routing() {
     let routed = store.task_payload(ticket.id).unwrap();
     assert_eq!(routed.intent_title, titled.intent_title);
     assert!(routed.execution_command.is_some());
+}
+
+fn title_request(store:&Store,path:&std::path::Path,ticket:TicketId,runner:RunnerId)->RunnerCommand {
+    let db=factoryd::database::Connection::open_test(path).unwrap();
+    db.execute("UPDATE tickets SET intent_title_requested_ms=0,created_ms=0 WHERE id=$1",
+        [ticket.to_string()]).unwrap();
+    store.scheduler_tick().unwrap();
+    for preparation in store.pending(runner).unwrap().iter().filter(|c|
+        c.kind==CommandKind::PrepareWorkspace && store.snapshot().unwrap().streams.iter()
+            .any(|s|s.id==c.stream_id && s.ticket_ids.is_empty())) {
+        prepare(store,preparation);
+    }
+    store.scheduler_tick().unwrap();
+    store.pending(runner).unwrap().into_iter().find(|c|c.agent_spec.as_ref()
+        .is_some_and(|s|s.role=="orchestrator" && s.read_only && s.prompt.contains("title-only request"))).unwrap()
 }
 
 #[test]
@@ -519,14 +544,12 @@ fn missing_intent_title_is_retried_without_changing_execution() {
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     let id = ticket.id.to_string();
     db.execute("UPDATE tickets SET intent_title_requested_ms=NULL,created_ms=0 WHERE id=$1", [&id]).unwrap();
-    let route = || db.query_row("SELECT input,command_id,resolved,decision_action,attempts FROM task_routing WHERE ticket_id=$1",
-        [&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?,
-            r.get::<_,Option<String>>(3)?,r.get::<_,u64>(4)?))).unwrap();
+    let route = || db.query_row("SELECT count(*) FROM task_routing WHERE ticket_id=$1",
+        [&id],|r|r.get::<_,u64>(0)).unwrap();
     let route_before = route();
     let naming = || store.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
         .is_some_and(|a| a.role == "orchestrator" && a.read_only && a.prompt.contains("title-only request")));
-    store.scheduler_tick().unwrap();
-    let first = naming().unwrap();
+    let first = title_request(&store,&path,ticket.id,runner);
     decide(&store, &first, r#"{"intent_title":" "}"#);
     store.scheduler_tick().unwrap();
     assert!(naming().is_none(), "invalid replies should be retried with a delay");
@@ -548,7 +571,7 @@ fn missing_intent_title_is_retried_without_changing_execution() {
 }
 
 #[test]
-fn long_prompt_reaches_orchestrator_and_worker_without_truncation() {
+fn long_prompt_reaches_its_own_worker_without_truncation_or_routing() {
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
@@ -566,22 +589,16 @@ fn long_prompt_reaches_orchestrator_and_worker_without_truncation() {
     store.scheduler_tick().unwrap();
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
-    let routing = store.pending(runner).unwrap().pop().unwrap();
-    let spec = routing.agent_spec.as_ref().unwrap();
-    assert_eq!(spec.role, "orchestrator");
-    assert!(spec.prompt.contains(&format!("\nTask: {}\n", serde_json::to_string(&prompt).unwrap())));
-    decide(&store, &routing, r#"{"action":"new","reason":"New workspace"}"#);
-    store.scheduler_tick().unwrap();
-    prepare(&store, &store.pending(runner).unwrap()[0]);
-    store.scheduler_tick().unwrap();
     let worker = store.pending(runner).unwrap().pop().unwrap();
+    assert!(is_implementer(&worker));
+    assert_eq!(store.task_payload(ticket.id).unwrap().execution_command,Some(worker.id));
     let spec = worker.agent_spec.unwrap();
     assert!(!spec.read_only);
     assert!(spec.prompt.starts_with(&prompt));
 }
 
 #[test]
-fn skills_reach_only_the_implementer_and_are_pinned_before_routing() {
+fn skills_reach_the_implementer_and_are_pinned_before_dispatch() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_test(&dir.path().join("db")).unwrap();
     let project = store.create_project(CreateProject {
@@ -617,15 +634,6 @@ fn skills_reach_only_the_implementer_and_are_pinned_before_routing() {
     store.scheduler_tick().unwrap();
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
-    let routing = store.pending(runner).unwrap().pop().unwrap();
-    assert!(routing.agent_spec.as_ref().unwrap().read_only);
-    assert!(routing.agent_spec.as_ref().unwrap().repo_skills.is_none());
-    assert!(routing.agent_spec.as_ref().unwrap().factory_skills.is_empty());
-    decide(&store, &routing, r#"{"action":"new","reason":"New workspace"}"#);
-    store.scheduler_tick().unwrap();
-    let preparation = store.pending(runner).unwrap().pop().unwrap();
-    prepare(&store, &preparation);
-    store.scheduler_tick().unwrap();
     let implementer = store.pending(runner).unwrap().pop().unwrap();
     assert!(!implementer.agent_spec.as_ref().unwrap().read_only);
     assert_eq!(implementer.agent_spec.as_ref().unwrap().repo_skills.as_deref(), Some(&["review".into()][..]));
@@ -635,8 +643,8 @@ fn skills_reach_only_the_implementer_and_are_pinned_before_routing() {
     assert!(store.snapshot().unwrap().tickets.iter().any(|t| {
         t.id == ticket.id && t.execution_command == Some(implementer.id)
     }));
-    assert!(matches!(store.save_task(task(Some(implementer.id))),
-        Err(factoryd::store::StoreError::Invalid(message)) if message.contains("Skill-Freigabe")));
+    let fresh=store.save_task(task(Some(implementer.id))).unwrap();
+    assert!(fresh.requested_session.is_none(),"A new intent must not reuse a session with older skills");
     assert!(store.factory_skill_for_command(runner,implementer.id,package.reference.clone()).is_err());
     store.acknowledge(runner,implementer.id,AckCommand {request_id:RequestId::new(),
         ownership_epoch:implementer.ownership_epoch}).unwrap();
@@ -684,33 +692,37 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
     let runner = RunnerId::new();
     s.autostart_runner(runner).unwrap();
     s.scheduler_tick().unwrap();
-    let first = s.pending(runner).unwrap().pop().unwrap();
+    let executing=s.task_payload(ticket.id).unwrap();
+    let db=factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute("UPDATE tickets SET intent_title_requested_ms=0,created_ms=0 WHERE id=$1",
+        [ticket.id.to_string()]).unwrap();
+    s.scheduler_tick().unwrap();
+    let first = s.pending(runner).unwrap().into_iter().find(|c|
+        Some(c.id)!=executing.execution_command).unwrap();
     assert_eq!(first.kind, CommandKind::PrepareWorkspace);
     complete(&s, &first, CommandOutput::WorkspaceError {
         workspace_error: error.into(),
     });
     s.scheduler_tick().unwrap();
-    assert!(s.pending(runner).unwrap().is_empty());
-    assert!(s.notifications("test", None).unwrap().entries.is_empty(),
-        "Routine preparation failures belong in task history, not in notifications");
+    assert!(s.pending(runner).unwrap().iter().all(|c|c.stream_id!=first.stream_id));
+    assert!(s.inbox_page(Default::default()).unwrap().entries.is_empty(),
+        "Title preparation must not create an execution blocker");
     let history = s.task_history(ticket.id, None).unwrap();
     if access_denied {
         let blocked=s.task_payload(ticket.id).unwrap();
-        assert_eq!(blocked.status,TicketState::DispatchBlocked);
-        assert!(blocked.routing_note.contains("Pfad und Zugriffsrechte"));
+        assert_eq!(blocked.status,executing.status);
+        assert_eq!(blocked.execution_command,executing.execution_command);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         let db = factoryd::database::Connection::open_test(&path).unwrap();
         db.execute("UPDATE events SET created_unix_ms=$1 WHERE aggregate_id=$2 AND kind='command.updated'",
             factoryd::database::params![now - 5_000, first.id.to_string()]).unwrap();
         drop(db);
         s.scheduler_tick().unwrap();
-        assert!(s.pending(runner).unwrap().is_empty(), "Do not retry before the short cooldown");
+        assert!(s.pending(runner).unwrap().iter().all(|c|c.stream_id!=first.stream_id),
+            "Do not retry before the short cooldown");
     } else {
-        assert!(history.entries.iter().any(|entry| {
-            entry.level == TaskHistoryLevel::Error
-                && entry.message.starts_with("Orchestrator-Vorbereitung fehlgeschlagen")
-                && entry.created_unix_ms > 0
-        }));
+        assert!(matches!(s.command_payload(first.id).unwrap().result,
+            Some(CommandOutput::WorkspaceError {workspace_error}) if workspace_error==error));
     }
     assert!(history.entries.iter().any(|entry| entry.message == "Aufgabe eingereiht"));
     assert!(history.entries.windows(2).all(|pair| pair[0].sequence > pair[1].sequence));
@@ -723,7 +735,7 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
     let s = Store::open_test(&path).unwrap();
     s.scheduler_tick().unwrap();
     s.scheduler_tick().unwrap();
-    let pending = s.pending(runner).unwrap();
+    let pending = s.pending(runner).unwrap().into_iter().filter(|c|c.stream_id==first.stream_id).collect::<Vec<_>>();
     assert_eq!(pending.len(), 1);
     let retry = &pending[0];
     assert_eq!(retry.kind, CommandKind::PrepareWorkspace);
@@ -731,14 +743,15 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
     assert_ne!(retry.id, first.id);
     prepare(&s, retry);
     s.scheduler_tick().unwrap();
-    let decision = s.pending(runner).unwrap().pop().unwrap();
-    decide(&s, &decision, r#"{"action":"new","reason":"Recovered"}"#);
+    let decision = s.pending(runner).unwrap().into_iter().find(|c|c.stream_id==first.stream_id).unwrap();
+    decide(&s, &decision, r#"{"intent_title":"Recovered"}"#);
     s.scheduler_tick().unwrap();
     assert!(s.snapshot().unwrap().streams.iter().any(|w| w.ticket_ids == [ticket.id]));
     let history = s.task_history(ticket.id, None).unwrap();
-    assert!(history.entries.iter().any(|entry| entry.message == "Arbeitsbereich wird vorbereitet"));
-    assert!(history.entries.iter().any(|entry| entry.command_id == Some(decision.id)
-        && entry.message == "Orchestrator-Lauf abgeschlossen"));
+    assert_eq!(s.task_payload(ticket.id).unwrap().execution_command,executing.execution_command);
+    assert_eq!(s.task_payload(ticket.id).unwrap().intent_title.as_deref(),Some("Recovered"));
+    assert!(history.entries.iter().all(|entry|entry.command_id!=Some(decision.id)),
+        "Independent title jobs do not become intent execution history");
 }
 
 #[test]
@@ -800,7 +813,7 @@ fn automatic_setup_preserves_user_model_and_missing_model_blocks_agents() {
 }
 
 #[test]
-fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
+fn integrated_main_memory_is_once_only_provenanced_and_project_scoped() {
     for output in [
         r#"{"memory":"The task reported a calculator implementation; test success is an agent claim."}"#,
         r#"{"memory":"Racing calculator implementation observation."}"#,
@@ -876,6 +889,10 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
         )
         .unwrap();
         s.scheduler_tick().unwrap();
+        for preparation in s.pending(runner).unwrap().iter().filter(|c|c.kind==CommandKind::PrepareWorkspace) {
+            prepare(&s,preparation);
+        }
+        s.scheduler_tick().unwrap();
         let eval = s.pending(runner).unwrap()[0].clone();
         assert_eq!(
             eval.agent_spec.as_ref().unwrap().role,
@@ -917,13 +934,13 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
                 .unwrap()
                 .branch
                 .clone();
-            assert_eq!(note.branch.as_deref(), Some(branch.as_str()));
+            assert!(note.branch.is_none() && note.ticket_id.is_none());
             assert!(s
                 .knowledge_context_for_branch(p.id, None, Some(&branch), 4096)
                 .unwrap()
                 .text
                 .contains("calculator implementation"));
-            assert!(!s
+            assert!(s
                 .knowledge_context_for_branch(p.id, None, Some("main"), 4096)
                 .unwrap()
                 .text
@@ -931,7 +948,9 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
         } else {
             assert!(notes.is_empty());
         }
-        assert_eq!(s.snapshot().unwrap().commands.len(), 6);
+        let evaluated=s.snapshot().unwrap().commands.iter().filter(|c|
+            c.agent_spec.as_ref().is_some_and(|s|s.role=="memorizer")).count();
+        assert_eq!(evaluated,1,"Restart must not duplicate memory extraction");
         if output.contains("calculator implementation") {
             let old = notes[0].clone();
             let follow_ticket = s.save_task(SaveTask {
@@ -1001,7 +1020,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
                         .is_some_and(|a| a.role == "memorizer")
                 })
                 .unwrap();
-            assert!(!evaluation
+            assert!(evaluation
                 .agent_spec
                 .as_ref()
                 .unwrap()
@@ -1024,8 +1043,9 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
             s.scheduler_tick().unwrap();
             s.scheduler_tick().unwrap();
             let previous = s.knowledge_note(old.id).unwrap();
-            assert_eq!(previous.retired, racing);
-            assert!(previous.superseded_by.is_none(), "A new worktree cannot replace branch-local knowledge from the published one");
+            assert!(previous.retired);
+            assert_eq!(previous.superseded_by.is_none(),racing,
+                "Only a current offered project observation can be replaced");
         }
     }
 }
@@ -1135,7 +1155,7 @@ fn orchestrator_answers_supported_questions_or_escalates_to_the_user() {
             ownership_epoch: 1,
             questions: vec![external.clone()],
         }).unwrap()[0].clone();
-        let alerts = || s.notifications("test-operator", None).unwrap().entries.into_iter()
+        let alerts = || s.inbox_page(Default::default()).unwrap().entries.into_iter()
             .filter(|n| n.question_id == Some(question.id)).count();
         assert_eq!(alerts(), usize::from(form && expected.is_none() && reply.starts_with("interview")));
         if reply == "permission timeout" {
@@ -1381,7 +1401,7 @@ fn workspace_identity_failure_requeues_once_without_duplicating_the_intent() {
 }
 
 #[test]
-fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
+fn retained_discussion_stays_open_and_can_be_resumed_or_implemented() {
     run_discussion_handoff(false);
 }
 
@@ -1391,7 +1411,9 @@ fn discussion_chat_never_authorizes_implementation_without_explicit_action() {
 }
 
 fn run_discussion_handoff(from_chat: bool) {
-    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("discussion");
+    let store = Store::open_test(&path).unwrap();
     let project = store.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Discussion".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1403,13 +1425,11 @@ fn run_discussion_handoff(from_chat: bool) {
         request_id: RequestId::new(), id: None, expected_revision: Revision(0),
         project_id: project.id, requested_session: None, prompt: original.into(), images: vec![],
     }).unwrap();
+    // Retained discussion queued before the new-intent session cutover.
+    let db=factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute("UPDATE tickets SET status='discussion_queued',routing_note=$2 WHERE id=$1",
+        factoryd::database::params![ticket.id.to_string(),DISCUSSION_OPEN_NOTE]).unwrap();
     store.autostart_runner(runner).unwrap();
-    store.scheduler_tick().unwrap();
-    prepare(&store, &store.pending(runner).unwrap()[0]);
-    store.scheduler_tick().unwrap();
-    let routing = store.pending(runner).unwrap().pop().unwrap();
-    assert!(routing.agent_spec.as_ref().unwrap().prompt.contains(r#""action":"discussion""#));
-    decide(&store, &routing, r#"{"action":"discussion","reason":"Interactive interview"}"#);
     store.scheduler_tick().unwrap();
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
@@ -2019,10 +2039,10 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     assert_eq!(newer.agent_spec.as_ref().unwrap().prompt.lines().next(),
         merger.agent_spec.as_ref().unwrap().prompt.lines().next());
     agent_reply(&s, &newer, PUBLICATION_CONFIRMED_PREFIX);
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::TargetMainBlocked);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::TargetMainPending);
     assert!(s.snapshot().unwrap().intent_problems.iter().all(|problem|
         problem.ticket_id == intent.id && problem.command_id == newer.id),
-        "Only the current target-main blocker may remain; old snapshot alerts are resolved");
+         "Old snapshot alerts are resolved; personal checkouts do not create Intent blockers");
     assert_eq!(s.snapshot().unwrap().commands.iter().filter(|c|
         c.kind == CommandKind::RunAgent && c.stream_id == run.stream_id
         && c.agent_spec.as_ref().is_some_and(|a| a.role.is_empty())).count(), 1);
@@ -2086,8 +2106,8 @@ fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_ag
     s.report_recovered_publication(runner, run.id, proof.clone()).unwrap();
     s.report_recovered_publication(runner, run.id, proof).unwrap();
     let ticket = s.task_payload(intent.id).unwrap();
-    assert_eq!(ticket.status, TicketState::TargetMainBlocked,
-        "Publication recovery cannot invent the destination receipt");
+    assert_eq!(ticket.status, TicketState::TargetMainPending,
+        "Publication recovery cannot invent a Factory integration");
     assert_eq!(ticket.execution_command, Some(run.id));
     assert!(!s.claim_publication_recovery(runner, run.id, RequestId::new()).unwrap());
     assert!(s.pending(runner).unwrap().is_empty());
@@ -2133,7 +2153,7 @@ fn inactive_delete_accepts_unstarted_and_publication_blocked_intents_but_not_act
 }
 
 #[test]
-fn manual_retry_routes_stopped_intent_again_without_waiting_for_archive() {
+fn manual_retry_starts_a_fresh_session_without_waiting_for_archive_or_routing() {
     let s = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
@@ -2163,11 +2183,8 @@ fn manual_retry_routes_stopped_intent_again_without_waiting_for_archive() {
     assert_eq!(queued.prompt, intent.prompt);
     assert!(queued.execution_command.is_none() && queued.requested_session.is_none());
     s.scheduler_tick().unwrap();
-    let routing = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
-        .is_some_and(|a| a.role == "orchestrator")).unwrap();
-    assert!(routing.agent_spec.as_ref().unwrap().prompt.contains("Candidates: []"));
-    decide(&s, &routing, r#"{"action":"new","reason":"Start fresh"}"#);
-    s.scheduler_tick().unwrap();
+    assert!(s.pending(runner).unwrap().iter().all(|c|c.agent_spec.as_ref()
+        .is_none_or(|a|a.role!="orchestrator")));
     assert!(s.pending(runner).unwrap().iter().any(|c| c.kind == CommandKind::PrepareWorkspace
         && c.stream_id != first.stream_id));
 }
@@ -2317,7 +2334,7 @@ fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
     assert_eq!(agent.role, MERGER_ROLE);
     assert_eq!(agent.prompt, format!("{DIRECT_MERGE_PREFIX}{}", implementation.id));
     agent_reply(&s, &publication, PUBLICATION_CONFIRMED_PREFIX);
-    assert_eq!(current().status, TicketState::TargetMainBlocked);
+    assert_eq!(current().status, TicketState::TargetMainPending);
 }
 
 #[test]
@@ -2470,12 +2487,10 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     let rework = &pending[0];
     assert_eq!(rework.stream_id, first.stream_id);
     assert_eq!(rework.workspace_spec, first.workspace_spec);
+    assert_eq!(rework.session_id(), first.session_id());
+    assert_eq!(rework.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
     if interrupted {
-        assert_ne!(rework.session_id(), first.session_id());
-        assert!(rework.agent_spec.as_ref().unwrap().continuation.is_none());
-    } else {
-        assert_eq!(rework.session_id(), first.session_id());
-        assert_eq!(rework.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+        assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("Original intent:"));
     }
     assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("Implement steps two and three."));
     assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("call the question tool"));
@@ -2517,8 +2532,8 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     assert_eq!(publication.workspace_spec, rework.workspace_spec);
     assert_eq!(current(&s, intent.id).status, TicketState::IntegrationQueued);
     agent_reply(&s, &publication, PUBLICATION_CONFIRMED_PREFIX);
-    assert_eq!(current(&s, intent.id).status, TicketState::TargetMainBlocked,
-        "Publication needs a matching registered target-main receipt");
+    assert_eq!(current(&s, intent.id).status, TicketState::TargetMainPending,
+        "A Runner publication alone cannot invent the Factory integration record");
     let history = s.task_history(intent.id, None).unwrap();
     assert!(history.entries.iter().any(|e| e.message.contains("Nacharbeit")));
     assert!(history.entries.iter().any(|e| e.message == "Reviewer hat die Erfüllung anhand des Textes bestätigt"
@@ -2574,6 +2589,10 @@ fn route_new(s: &Store, task: TicketId) {
 
 fn approve_review(s: &Store, runner: RunnerId) {
     s.scheduler_tick().unwrap();
+    for preparation in s.pending(runner).unwrap().iter().filter(|c|c.kind==CommandKind::PrepareWorkspace) {
+        prepare(s,preparation);
+    }
+    s.scheduler_tick().unwrap();
     let review = s.pending(runner).unwrap().into_iter()
         .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
     agent_reply(s, &review, r#"{"action":"approve"}"#);
@@ -2589,7 +2608,7 @@ fn finish_publication(s: &Store, runner: RunnerId) {
 }
 
 #[test]
-fn orchestrated_git_runs_directly_or_separates_the_worker_prompt() {
+fn fresh_git_requests_preserve_the_whole_prompt_without_model_authorized_target_git() {
     for mixed in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("store");
@@ -2610,17 +2629,10 @@ fn orchestrated_git_runs_directly_or_separates_the_worker_prompt() {
         store.scheduler_tick().unwrap();
         prepare(&store, &store.pending(runner).unwrap()[0]);
         store.scheduler_tick().unwrap();
-        let evaluation = store.pending(runner).unwrap().pop().unwrap();
-        assert!(evaluation.agent_spec.as_ref().unwrap().prompt.contains(original));
-        decide(&store, &evaluation, &serde_json::json!({"action":"target_git","reason":"Explicit request",
-            "worktree_prompt": mixed.then_some("Implement X"),
-            "git":{"commit":true,"tag":{"kind":"patch"},"push":true}}).to_string());
-        store.scheduler_tick().unwrap();
-        let commands = store.pending(runner).unwrap();
-        assert_eq!(commands.len(), 1);
-        let first = &commands[0];
-        assert_eq!(first.kind, if mixed { CommandKind::PrepareWorkspace } else { CommandKind::TargetGit });
-        if mixed { prepare(&store, first); }
+        let first = store.pending(runner).unwrap().pop().unwrap();
+        assert!(is_implementer(&first));
+        assert!(first.agent_spec.as_ref().unwrap().prompt.starts_with(original));
+        assert!(first.workspace_spec.as_ref().unwrap().target_git.is_none());
         drop(store);
         let store = Store::open_test(&db).unwrap();
         store.scheduler_tick().unwrap();
@@ -2628,26 +2640,17 @@ fn orchestrated_git_runs_directly_or_separates_the_worker_prompt() {
         assert_eq!(pending.len(), 1);
         let command = &pending[0];
         assert_eq!(command.intent_key.as_deref(), Some(task.key.as_str()));
-        if mixed {
-            assert_eq!(command.kind, CommandKind::RunAgent);
-            let spec = command.agent_spec.as_ref().unwrap();
-            assert!(spec.prompt.starts_with("Implement X\n"));
-            assert!(!spec.prompt.contains(original));
-            assert_eq!(spec.user_prompt.as_deref(), Some(original));
-        } else {
-            assert_eq!(first.id, command.id);
-            assert!(command.agent_spec.is_none());
-        }
-        let plan = command.workspace_spec.as_ref().unwrap().target_git.as_ref().unwrap();
-        assert!(plan.commit && plan.push);
-        assert_eq!(plan.tag, Some(TargetTag::Patch));
-        assert!(store.require_target_git_support(runner, command.id, 1, false).is_err());
+        assert_eq!(first.id, command.id);
+        assert_eq!(command.kind,CommandKind::RunAgent);
+        assert!(command.agent_spec.as_ref().unwrap().prompt.starts_with(original));
+        assert!(command.workspace_spec.as_ref().unwrap().target_git.is_none());
+        store.require_target_git_support(runner, command.id, 1, false).unwrap();
         assert_eq!(store.snapshot().unwrap().tickets.iter().find(|t| t.id == task.id).unwrap().execution_command, Some(command.id));
     }
 }
 
 #[test]
-fn committed_intent_wakes_scheduler_and_remapping_moves_future_orchestration() {
+fn committed_intent_wakes_scheduler_and_remapping_moves_future_intents_not_assigned_sessions() {
     use futures_util::FutureExt;
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
@@ -2684,13 +2687,16 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_orchestration() {
         repository: None, base_branch: None, logo: None,
     }).unwrap();
     store.scheduler_tick().unwrap();
-    assert!(store.pending(old).unwrap().is_empty());
+    let existing=store.task_payload(task.id).unwrap();
+    assert!(store.pending(old).unwrap().iter().any(|c|Some(c.id)==existing.execution_command));
+    let next=store.save_task(submission("Use the new runner")).unwrap();
+    store.scheduler_tick().unwrap();
     let prep = store.pending(new).unwrap().into_iter()
         .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
     prepare(&store, &prep);
     store.scheduler_tick().unwrap();
     assert!(store.pending(new).unwrap().iter()
-        .any(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator")));
+        .any(|c| is_implementer(c) && Some(c.id)==store.task_payload(next.id).unwrap().execution_command));
 }
 
 #[test]
@@ -2820,10 +2826,8 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     configure_models(&s);
     s.autostart_runner(runner).unwrap();
     route_new(&s, first.id);
-    let automatic = s.supervisor_policy(p.id).unwrap().unwrap();
-    assert!(automatic.enabled);
-    assert_eq!(automatic.remaining_evaluations, 12);
-    assert_eq!(automatic.interval_seconds, 300);
+    assert!(s.supervisor_policy(p.id).unwrap().is_none(),
+        "A new intent no longer requires a routing controller");
     let prep = s
         .pending(runner)
         .unwrap()
@@ -2847,8 +2851,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     assert_eq!(follow.prompt, first.prompt);
     assert_eq!(follow.project_id, p.id);
     assert_eq!(s.prompt_session(c.id, direct.clone()).unwrap().id, follow.id);
-    let controller = s.snapshot().unwrap().commands.into_iter()
-        .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.read_only)).unwrap();
+    let controller=title_request(&s,&path,first.id,runner);
     assert!(s.prompt_session(controller.id, PromptSession { request_id: RequestId::new(), ..direct.clone() }).is_err());
     assert!(s.prompt_session(CommandId::new(), PromptSession { request_id: RequestId::new(), ..direct.clone() }).is_err());
     s.scheduler_tick().unwrap();
@@ -2856,13 +2859,15 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
         "Waiting for an active session is not an Inbox problem");
     let orphan = s.save_task(task("A formerly fixed follow-up", Some(c.id))).unwrap();
     let missing = CommandId::new();
+    let historical = s.create_stream(CreateStream {request_id:RequestId::new(),project_id:p.id,
+        runner_id:runner,goal:"Historical missing context".into(),ticket_ids:vec![]}).unwrap();
     {
         let db = factoryd::database::Connection::open_test(&path).unwrap();
         // The referenced command identity is retained by FK; its usable session
         // context may still be absent (for example after historical recovery).
         db.execute("INSERT INTO commands(id,stream_id,runner_id,ownership_epoch,kind,state,created_ms)
-            SELECT $1,stream_id,runner_id,ownership_epoch,'run_agent','failed',created_ms FROM commands WHERE id=$2",
-            factoryd::database::params![missing.to_string(),c.id.to_string()]).unwrap();
+            SELECT $1,$3,runner_id,ownership_epoch,'run_agent','failed',created_ms FROM commands WHERE id=$2",
+            factoryd::database::params![missing.to_string(),c.id.to_string(),historical.id.to_string()]).unwrap();
         db.execute("UPDATE tickets SET requested_session=$1 WHERE id=$2",
             factoryd::database::params![missing.to_string(), orphan.id.to_string()]).unwrap();
     }
@@ -2946,7 +2951,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
 }
 
 #[test]
-fn orchestrator_routes_legacy_wait_to_implementer_and_keeps_technical_blocks() {
+fn independent_title_replies_cannot_wait_discard_or_reassign_an_intent() {
     for answer in [
         r#"{"action":"wait","reason":"Need a related result"}"#,
         r#"{"action":"wait","reason":"Start source missing","question":"Start main or a session?"}"#,
@@ -2988,105 +2993,28 @@ fn orchestrator_routes_legacy_wait_to_implementer_and_keeps_technical_blocks() {
         s.scheduler_tick().unwrap();
         prepare(&s, &s.pending(runner).unwrap()[0]);
         s.scheduler_tick().unwrap();
-        let db = factoryd::database::Connection::open_test(&path).unwrap();
-        let routing_id:String=db.query_row("SELECT command_id FROM task_routing WHERE ticket_id=$1",
-            [t.id.to_string()],|r|r.get(0)).unwrap();
-        let c = s.command_payload(routing_id.parse().unwrap()).unwrap();
+        let executing=s.task_payload(t.id).unwrap();
+        let c=title_request(&s,&path,t.id,runner);
         decide(&s, &c, answer);
-        // Exercise the slow-run case deterministically: an independent title
-        // backfill is due even when the test itself completes within ten seconds.
-        db.execute("UPDATE tickets SET intent_title_requested_ms=0 WHERE id=$1",
-            [t.id.to_string()]).unwrap();
-        if answer.contains("\"wait\"") {
-            // Reproduce an already persisted clarification from the old routing
-            // policy, as well as a fresh legacy model reply without a form.
-            let legacy_question = answer.contains("\"question\"").then(QuestionId::new);
-            if let Some(id) = legacy_question {
-                let db = factoryd::database::Connection::open_test(&path).unwrap();
-                // Build the historical question through the real typed writer,
-                // then restore the already-finished legacy command state.
-                db.execute("UPDATE commands SET state='accepted' WHERE id=$1",[c.id.to_string()]).unwrap();
-                let question = s.sync_questions(runner,c.id,QuestionSnapshot {
-                    ownership_epoch: c.ownership_epoch,
-                    questions: vec![ExternalQuestion {
-                        external_id: format!("legacy_{}",id.to_string().replace('-',"")), kind: QuestionKind::Form,
-                        payload: serde_json::json!({"id":format!("legacy_{}",id.to_string().replace('-',"")),
-                            "sessionID":c.session_id(),"title":"Rückfrage zum Auftrag",
-                            "fields":[{"key":"response","title":"Start main or a session?","type":"string"}]}),
-                    }],
-                }).unwrap().pop().unwrap();
-                db.execute("UPDATE commands SET state='succeeded' WHERE id=$1",[c.id.to_string()]).unwrap();
-                let decision: serde_json::Value = serde_json::from_str(answer).unwrap();
-                db.execute("UPDATE task_routing SET question_id=$1,resolved=true,decision_action='wait',
-                    decision_reason=$2,decision_question=$3 WHERE ticket_id=$4",
-                    factoryd::database::params![question.id.to_string(), decision["reason"].as_str(),
-                        decision["question"].as_str(),t.id.to_string()]).unwrap();
-            }
-            drop(s);
-            let s = Store::open_test(&path).unwrap();
-            s.scheduler_tick().unwrap();
-            let snap = s.snapshot().unwrap();
-            assert_eq!(snap.questions.len(), usize::from(legacy_question.is_some()));
-            assert!(snap.questions.iter().all(|q| q.state == QuestionState::Unknown && q.answer.is_none()));
-            let owner = snap.streams.iter().find(|stream| stream.ticket_ids.contains(&t.id)).unwrap();
-            let prepare_command = s.pending(runner).unwrap().into_iter()
-                .find(|command| command.stream_id == owner.id).unwrap();
-            prepare(&s, &prepare_command);
-            s.scheduler_tick().unwrap();
-            let worker = s.pending(runner).unwrap().into_iter()
-                .find(|command| command.stream_id == owner.id && command.kind == CommandKind::RunAgent).unwrap();
-            let spec = worker.agent_spec.unwrap();
-            assert!(spec.role.is_empty());
-            assert!(spec.prompt.contains("Follow up"));
-            assert!(!spec.prompt.contains("Start main or a session?"));
-            continue;
-        }
         s.scheduler_tick().unwrap();
         let db = factoryd::database::Connection::open_test(&path).unwrap();
-        let title_id:String=db.query_row("SELECT command_id FROM task_title_runs WHERE ticket_id=$1",
-            [t.id.to_string()],|r|r.get(0)).unwrap();
-        let title_command=s.command_payload(title_id.parse().unwrap()).unwrap();
-        // A pending title job legitimately owns the shared orchestrator. Finish
-        // it through the runner API before expecting another routing attempt.
-        decide(&s,&title_command,r#"{"intent_title":"Follow up"}"#);
-        // Malformed replies must remain retryable past the former attempt limit.
-        let terminal = ["\"defer\"", "\"discard\""].iter().any(|action| answer.contains(*action));
-        if !terminal {
-            let count: u32 = db.query_row("SELECT attempts FROM task_routing WHERE ticket_id=$1",
-                [t.id.to_string()], |r| r.get(0)).unwrap();
-            assert_eq!(count, 1);
-        }
-        db.execute("UPDATE task_routing SET after_ms=0,attempts=$2 WHERE ticket_id=$1",
-            factoryd::database::params![t.id.to_string(), if terminal { 1 } else { 3 }]).unwrap();
+        let current=s.task_payload(t.id).unwrap();
+        assert_eq!((current.status,current.execution_command),(executing.status,executing.execution_command));
+        assert!(current.intent_title.is_none());
+        db.execute("UPDATE task_title_runs SET after_ms=0 WHERE ticket_id=$1",[t.id.to_string()]).unwrap();
         drop(s);
         let s = Store::open_test(&path).unwrap();
-        for _ in 0..5 {
-            s.scheduler_tick().unwrap();
-        }
-        let snap = s.snapshot().unwrap();
-        let title_id:Option<String>=db.query_row(
-            "SELECT (SELECT command_id FROM task_title_runs WHERE ticket_id=$1)",
-            [t.id.to_string()],|r|r.get(0)).unwrap();
-        let title_id:Option<CommandId>=title_id.map(|id|id.parse().unwrap());
-        assert!(title_id.is_some(),"fixture must exercise the independent title backfill");
-        assert_eq!(snap.commands.iter().filter(|c|Some(c.id)!=title_id).count(),
-            if terminal { 2 } else { 3 },"routing attempts must remain bounded independently of title backfill");
-        assert!(!snap
-            .streams
-            .iter()
-            .any(|stream| stream.ticket_ids.contains(&t.id)));
-        assert!(!snap.tickets[0].routing_note.is_empty());
-        if answer.contains("\"discard\"") {
-            assert_eq!(snap.tickets[0].status, TicketState::Cancelled);
-            assert!(snap.tickets[0].routing_note.contains("Repeated text without an intent"));
-            assert_eq!(snap.tickets[0].prompt.as_deref(), Some("Follow up"));
-            assert!(s.task_history(t.id,None).unwrap().entries.iter().any(|e| e.message.contains("Intent verworfen")));
-        } else {
-            assert_eq!(snap.tickets[0].status, if answer.contains("\"defer\"") {
-                TicketState::DispatchWaiting
-            } else {TicketState::Dispatching});
-        }
-        assert!(snap.questions.is_empty());
+        s.scheduler_tick().unwrap();
+        let retry=s.pending(runner).unwrap().into_iter().find(|run|run.agent_spec.as_ref()
+            .is_some_and(|spec|spec.role=="orchestrator" && spec.read_only)).unwrap();
+        assert_ne!(retry.id,c.id);
+        decide(&s,&retry,r#"{"intent_title":"Follow up"}"#);
+        s.scheduler_tick().unwrap();
+        let titled=s.task_payload(t.id).unwrap();
+        assert_eq!(titled.intent_title.as_deref(),Some("Follow up"));
+        assert_eq!(titled.execution_command,executing.execution_command);
+        assert_eq!(titled.prompt,t.prompt);
+        assert!(s.snapshot().unwrap().questions.is_empty());
     }
 }
 
@@ -3379,42 +3307,19 @@ fn prompt_images_autostart_pause_restart_and_capability_fencing() {
     s.scheduler_tick().unwrap();
     let commands = s.snapshot().unwrap().commands;
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    let routing_id:String=db.query_row("SELECT command_id FROM task_routing WHERE ticket_id=$1",
-        [t.id.to_string()],|r|r.get(0)).unwrap();
-    let routing_id:CommandId=routing_id.parse().unwrap();
+    let execution=s.task_payload(t.id).unwrap().execution_command.unwrap();
     let title_id:Option<String>=db.query_row(
         "SELECT (SELECT command_id FROM task_title_runs WHERE ticket_id=$1)",
         [t.id.to_string()],|r|r.get(0)).unwrap();
     let title_id:Option<CommandId>=title_id.map(|id|id.parse().unwrap());
     assert_eq!(commands.iter().filter(|c|Some(c.id)!=title_id).count(), 2);
-    let routing = commands.iter().find(|c| c.id == routing_id).unwrap();
+    let c = commands.iter().find(|c| c.id == execution).unwrap().clone();
     assert_eq!(
-        routing.agent_spec.as_ref().unwrap().images,
+        c.agent_spec.as_ref().unwrap().images,
         vec![image.clone()]
     );
-    decide(
-        &s,
-        routing,
-        r#"{"action":"new","reason":"Build first task"}"#,
-    );
-    db.execute("UPDATE tickets SET intent_title_requested_ms=0 WHERE id=$1",
-        [t.id.to_string()]).unwrap();
-    s.scheduler_tick().unwrap();
-    let prep = s
-        .pending(runner)
-        .unwrap()
-        .into_iter()
-        .find(|c| c.kind == CommandKind::PrepareWorkspace)
-        .unwrap();
-    prepare(&s, &prep);
-    s.scheduler_tick().unwrap();
-    let c = s
-        .pending(runner)
-        .unwrap()
-        .into_iter()
-        .find(|c| c.kind == CommandKind::RunAgent && c.stream_id==prep.stream_id
-            && c.agent_spec.as_ref().is_some_and(|spec|spec.role.is_empty()))
-        .unwrap();
+    let title=title_request(&s,&path,t.id,runner);
+    assert_ne!(title.id,c.id);
     assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM task_title_runs WHERE ticket_id=$1)",
         [t.id.to_string()],|r|r.get::<_,bool>(0)).unwrap(),
         "fixture must exercise the independent title backfill");

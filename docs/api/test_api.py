@@ -118,6 +118,9 @@ class ApiTests(unittest.TestCase):
         source = gen.ROOT / "crates/factory-protocol/src/desktop_reads.rs"
         self.assertEqual(gen.resolve("super::IntentArchiveCursor", source), "protocol.IntentArchiveCursor")
         self.assertEqual(gen.resolve("self::ViewQuery", source), "protocol.desktop_reads.ViewQuery")
+        source = gen.ROOT / "crates/factory-protocol/src/subagents.rs"
+        self.assertEqual(gen.resolve("crate::ArchiveWindow", source), "protocol.desktop.ArchiveWindow")
+        self.assertIsNone(gen.resolve("crate::nonexistent::ArchiveWindow", source))
 
     def test_retired_snapshots_and_gui_callback(self):
         for path in ("/v1/snapshot", "/v1/desktop/snapshot", "/v1/runners/{id}/snapshot"):

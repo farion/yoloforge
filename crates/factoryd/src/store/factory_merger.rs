@@ -7,6 +7,32 @@ pub fn actor() -> RunnerId {
     FACTORY_EXECUTOR_ID.parse().expect("Factory actor ID")
 }
 
+pub(super) fn blocker_reason(code: &str) -> &'static str {
+    match code {
+        "opencode_unavailable" => "Die Factory kann ihren OpenCode-Dienst nicht erreichen. Der Zugriff auf dieselbe Session wird automatisch erneut versucht; bei anhaltendem Ausfall den Factory-Dienst und dessen Ressourcenbudget prüfen.",
+        "prompt_unconfirmed" => "OpenCode hat die Merger-Nachricht noch nicht bestätigt. Verlauf, Inbox und aktive Ausführung werden automatisch abgeglichen; eine fehlende Nachricht wird nur bei inaktiver Session mit derselben Nachrichten-ID zugestellt.",
+        "execution_idle" => "Die Merger-Session ist ohne bestätigten Abschluss inaktiv. Im Merger-Tab den erhaltenen Arbeitsstand prüfen und mit einem Prompt fortsetzen.",
+        "workspace_failed" => "Der Merger-Arbeitsbereich konnte nicht vorbereitet werden. Die Vorbereitung wird automatisch erneut versucht; bei anhaltendem Fehler im Merger-Tab Pfad und Git-Basis prüfen.",
+        "archive_failed" => "Der native Merger-Verlauf konnte nicht gelesen werden. Die Archivierung wird automatisch erneut versucht; bei anhaltendem Fehler die OpenCode-Verbindung prüfen.",
+        "git_failed" => "Die Git-Prüfung des Merger-Arbeitsstands ist fehlgeschlagen. Im Merger-Tab den erhaltenen Arbeitsstand prüfen und den Git-Fehler beheben.",
+        "agent_failed" => "Die Merger-Ausführung ist fehlgeschlagen. Im Merger-Tab den Fehler und den erhaltenen Arbeitsstand prüfen und die Integration erneut anfordern.",
+        _ => "Der Merger meldet eine nicht unterstützte Blocker-Kennung. Factory aktualisieren und die Diagnose im Merger-Tab prüfen.",
+    }
+}
+
+fn integration_observed(db: &Transaction<'_>, project: &str, command: CommandId) -> Result<()> {
+    let rows=db.prepare("SELECT sequence FROM project_integrations
+        WHERE project_id=$1 AND status<>'integrated'
+          AND (merger_command=$2 OR merger_prepare=$2) ORDER BY sequence")?
+        .query_map(params![project,command.to_string()],|r|r.get::<_,u64>(0))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    let project=project.parse().map_err(|_|StoreError::Internal)?;
+    for sequence in rows {
+        super::intent_state::integration_transition(db,project,sequence)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -14,7 +40,8 @@ mod tests {
     #[test]
     fn takeover_requires_a_fresh_absolute_exact_commit_observation() {
         let mut receipt=factory_protocol::project_sync::AdoptEmptyMerger {
-            request_id:RequestId::new(),command:CommandId::new(),directory:"/retired/merger".into(),
+            request_id:RequestId::new(),command:CommandId::new(),
+            directory:if cfg!(windows) {r"C:\retired\merger"} else {"/retired/merger"}.into(),
             head:"a".repeat(40),session:"ses_factory_example".into(),observed_ms:1_000_000,
         };
         assert!(valid_takeover_observation(&receipt,1_600_000));
@@ -22,7 +49,7 @@ mod tests {
         assert!(!valid_takeover_observation(&receipt,999_999));
         receipt.directory="relative/path".into();
         assert!(!valid_takeover_observation(&receipt,1_000_000));
-        receipt.directory="/retired/merger".into();
+        receipt.directory=if cfg!(windows) {r"C:\retired\merger"} else {"/retired/merger"}.into();
         receipt.head="main".into();
         assert!(!valid_takeover_observation(&receipt,1_000_000));
     }
@@ -232,11 +259,19 @@ impl Store {
 
     pub fn factory_merger_receipt(&self, id: CommandId, admitted: bool,
         cursor: Option<&str>, blocker: Option<&str>) -> Result<()> {
-        let db=self.0.get().map_err(|_|StoreError::Internal)?;
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        let project=db.query_row("SELECT project_id FROM factory_merger_executions
+            WHERE command_id=$1 FOR UPDATE",[id.to_string()],
+            |r|r.get::<_,String>(0))?;
         db.execute("UPDATE factory_merger_executions SET prompt_admitted=prompt_admitted OR $1,
             archive_cursor=$2,blocker=$3,retry_after_ms=$4 WHERE command_id=$5",
             params![admitted,cursor,blocker,
                 if blocker.is_some() {crate::unix_ms().saturating_add(5_000)} else {0},id.to_string()])?;
+        // Also repairs pre-update commands with an already-recorded blocker,
+        // within the retry's write transaction, never in the UI read path.
+        integration_observed(&db,&project,id)?;
+        db.commit()?;
         Ok(())
     }
 
@@ -307,6 +342,8 @@ impl Store {
         super::work::save_stream(&db,&mut owner,if succeeded {StreamState::Completed} else {StreamState::Blocked})?;
         db.execute("UPDATE factory_merger_executions SET blocker=NULL,retry_after_ms=0 WHERE command_id=$1",
             [id.to_string()])?;
+        let project=owner.project_id.to_string();
+        integration_observed(&db,&project,id)?;
         db.commit()?;
         self.wake_scheduler();
         Ok(())

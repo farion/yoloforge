@@ -103,13 +103,20 @@ mod main_delivery_tests {
     }
 
     #[test]
-    fn integrated_without_target_confirmation_is_not_a_completed_intent() {
+    fn factory_integration_completes_an_intent_independently_of_every_checkout() {
         for status in [IntegrationStatus::Queued,IntegrationStatus::Conflict,IntegrationStatus::Proposed,IntegrationStatus::Integrated] {
             for target_confirmed in [false,true] {
                 let row=Integration {sequence:5,source:"intent".into(),command:None,oid:"a".repeat(40),
                     status,base:None,resolution:None,result:Some("b".repeat(40)),
                     merger_retry_available:false,working:false,blocker:None,delivery_reason:None,target_confirmed};
                 assert_eq!(row.target_main_confirmed(),status==IntegrationStatus::Integrated && target_confirmed);
+                assert_eq!(row.factory_integrated(),status==IntegrationStatus::Integrated);
+                let mut failed_copy=row.clone();
+                failed_copy.blocker=Some("personal checkout unavailable".into());
+                assert_eq!(failed_copy.factory_integrated(),status==IntegrationStatus::Integrated);
+                let mut no_result=row;
+                no_result.result=None;
+                assert!(!no_result.factory_integrated());
             }
         }
     }
@@ -347,6 +354,13 @@ pub struct Integration {
     pub blocker: Option<String>,
 }
 impl Integration {
+    /// Intent completion belongs to the Factory repository. Personal checkout
+    /// state is a separate, optional synchronization concern.
+    pub fn factory_integrated(&self) -> bool {
+        self.status==IntegrationStatus::Integrated
+            && self.result.as_deref().is_some_and(factory_core::valid_git_oid)
+    }
+
     pub fn target_main_confirmed(&self) -> bool {
         self.status==IntegrationStatus::Integrated && self.target_confirmed
     }

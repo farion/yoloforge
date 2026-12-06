@@ -733,7 +733,7 @@ mod automatic_runner_tests {
     }
 
     #[test]
-    fn automatic_work_moves_until_the_runner_has_obtained_start_authorization() {
+    fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
         for (accepted, started, contained, rebooted, server_first) in [
             (false, false, false, false, false), (true, false, false, false, false),
             (true, true, false, false, false), (true, true, true, false, false),
@@ -785,22 +785,8 @@ mod automatic_runner_tests {
                 base_commit: "a".repeat(40),
             }});
             store.scheduler_tick().unwrap();
-            let [routing]: [RunnerCommand; 1] = store.pending(source).unwrap().try_into().unwrap();
-            assert_eq!(routing.agent_spec.as_ref().unwrap().role, "orchestrator");
-            store.acknowledge(source, routing.id, ack(&routing)).unwrap();
-            complete(&routing, CommandOutput::Agent { agent: AgentProgress {
-                session_id: routing.session_id(), message_id: agent_message_id(routing.id),
-                phase: AgentPhase::Succeeded, summary: r#"{"action":"new","reason":"New workspace"}"#.into(),
-            }});
-            store.scheduler_tick().unwrap();
-            let [prepare]: [RunnerCommand; 1] = store.pending(source).unwrap().try_into().unwrap();
-            assert_eq!(prepare.kind, CommandKind::PrepareWorkspace);
-            store.acknowledge(source, prepare.id, ack(&prepare)).unwrap();
-            complete(&prepare, CommandOutput::Workspace { workspace: Workspace {
-                path: "/source/implementation".into(), branch: prepare.workspace_spec.as_ref().unwrap().branch.clone(),
-                base_commit: "a".repeat(40),
-            }});
-            store.scheduler_tick().unwrap();
+            assert!(store.task_payload(ticket.id).unwrap().execution_command.is_some(),
+                "The intent owns its workspace directly, without routing");
             let [checkpoint]: [RunnerCommand; 1] = store.pending(source).unwrap().try_into().unwrap();
             assert_eq!(checkpoint.kind, CommandKind::Checkpoint);
             assert!(store.checkpoint(checkpoint.id).unwrap().unwrap().committed_only);
@@ -814,56 +800,8 @@ mod automatic_runner_tests {
                 bundle_sha256: receipt.sha256, bundle_bytes: receipt.bytes,
             }});
             store.scheduler_tick().unwrap();
-            if server_first {
-                assert!(store.pending(source).unwrap().is_empty());
-                let [remote_prepare]: [RunnerCommand; 1] = store.pending(target).unwrap().try_into().unwrap();
-                let spec = remote_prepare.workspace_spec.as_ref().unwrap();
-                assert_eq!(spec.checkpoint.as_ref().unwrap().command_id, checkpoint.id);
-                assert_eq!(spec.setup.as_ref().unwrap().repository_source, CHECKPOINT_REPOSITORY);
-                store.acknowledge(target, remote_prepare.id, ack(&remote_prepare)).unwrap();
-                complete(&remote_prepare, CommandOutput::Workspace { workspace: Workspace {
-                    path: "/target/worktree".into(), branch: spec.branch.clone(), base_commit: "b".repeat(40),
-                }});
-                store.scheduler_tick().unwrap();
-                let [backup]: [RunnerCommand; 1] = store.pending(target).unwrap().try_into().unwrap();
-                assert_eq!(backup.kind, CommandKind::Checkpoint);
-                store.acknowledge(target, backup.id, ack(&backup)).unwrap();
-                complete(&backup, CommandOutput::CheckpointError { checkpoint_error: "Fixture".into() });
-                store.scheduler_tick().unwrap();
-                let [remote]: [RunnerCommand; 1] = store.pending(target).unwrap().try_into().unwrap();
-                assert_eq!(remote.kind, CommandKind::RunAgent);
-                store.acknowledge(target, remote.id, ack(&remote)).unwrap();
-                store.observe_automatic_runner(source, false, false, true).unwrap();
-                store.scheduler_tick().unwrap();
-                assert!(store.pending(source).unwrap().is_empty());
-                assert_eq!(store.pending(target).unwrap()[0].id, remote.id);
-                complete(&remote, CommandOutput::Agent { agent: AgentProgress {
-                    session_id: remote.session_id(), message_id: agent_message_id(remote.id),
-                    phase: AgentPhase::Succeeded, summary: "Finished with the desktop offline".into(),
-                }});
-                store.scheduler_tick().unwrap();
-                let reviewer_prep = store.pending(target).unwrap().into_iter()
-                    .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
-                store.acknowledge(target, reviewer_prep.id, ack(&reviewer_prep)).unwrap();
-                complete(&reviewer_prep, CommandOutput::Workspace { workspace: Workspace {
-                    path: "/target/reviewer".into(),
-                    branch: reviewer_prep.workspace_spec.as_ref().unwrap().branch.clone(),
-                    base_commit: "b".repeat(40),
-                }});
-                store.scheduler_tick().unwrap();
-                let review = store.pending(target).unwrap().into_iter()
-                    .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
-                assert!(store.pending(source).unwrap().is_empty());
-                store.acknowledge(target, review.id, ack(&review)).unwrap();
-                complete(&review, CommandOutput::Agent { agent: AgentProgress {
-                    session_id: review.session_id(), message_id: agent_message_id(review.id),
-                    phase: AgentPhase::Succeeded, summary: r#"{"action":"approve"}"#.into(),
-                }});
-                store.scheduler_tick().unwrap();
-                assert!(store.pending(target).unwrap().iter().any(|c| c.kind == CommandKind::Checkpoint
-                    && store.checkpoint(c.id).unwrap().unwrap().project_result.is_some()));
-                continue;
-            }
+            assert!(store.pending(target).unwrap().is_empty(),
+                "Even a preferred server runner cannot silently take over assigned work");
             let [agent]: [RunnerCommand; 1] = store.pending(source).unwrap().try_into().unwrap();
             assert_eq!(agent.kind, CommandKind::RunAgent);
             if accepted {
@@ -897,49 +835,29 @@ mod automatic_runner_tests {
             store.scheduler_tick().unwrap_or_else(|error| panic!(
                 "scheduler after source disconnect: accepted={accepted} started={started} contained={contained} rebooted={rebooted}: {error:?}"
             ));
-            if started {
-                assert!(store.pending(target).unwrap().is_empty());
-                assert!(store.termination(agent.id).unwrap().is_none());
-                store.0.get().unwrap().execute(
-                    "UPDATE automatic_runner_contacts SET seen_ms=0 WHERE runner_id=$1",
-                    [source.to_string()],
-                ).unwrap();
-                store.scheduler_tick().unwrap();
-                assert!(store.pending(target).unwrap().is_empty());
-                if !contained {
-                    assert!(store.termination(agent.id).unwrap().is_none());
-                    if !rebooted {
-                        continue;
-                    }
-                    store.observe_native_runner_boot(source, Some(boot("b", "2"))).unwrap();
-                    store.scheduler_tick().unwrap();
-                    assert!(store.pending(target).unwrap().is_empty());
-                    store.observe_native_runner_boot(source, Some(boot("a", "1"))).unwrap();
-                    store.scheduler_tick().unwrap();
-                    assert!(store.pending(target).unwrap().is_empty());
-                    store.observe_native_runner_boot(source, Some(boot("a", "2"))).unwrap();
-                    store.observe_automatic_runner(source, true, true, true).unwrap();
-                    assert!(store.require_checkpoint_support(source, agent.id, 1, true, true).is_err());
-                    store.scheduler_tick().unwrap();
-                } else {
-                    let stop = store.termination(agent.id).unwrap().unwrap();
-                    assert!(stop.automatic_failover);
-                    assert_eq!(stop.state, TerminationState::Requested);
-                    let mut proof = ReportTermination {
-                        request_id: stop.request_id, ownership_epoch: 1, state: TerminationState::Stopped,
-                        proof: Some(RemovalProof {
-                            runtime: binding.runtime, daemon_id: "different-engine".into(), observed_unix_ms: 1,
-                        }),
-                    };
-                    assert!(store.report_termination(source, agent.id, proof.clone()).is_err());
-                    store.scheduler_tick().unwrap();
-                    assert!(store.pending(target).unwrap().is_empty());
-                    proof.proof.as_mut().unwrap().daemon_id = binding.daemon_id;
-                    store.report_termination(source, agent.id, proof).unwrap();
-                    store.observe_automatic_runner(source, true, true, true).unwrap();
-                    store.scheduler_tick().unwrap();
-                }
+            assert!(store.pending(target).unwrap().is_empty(),
+                "Losing contact must not silently move an assigned intent");
+            assert!(store.termination(agent.id).unwrap().is_none());
+            store.0.get().unwrap().execute(
+                "UPDATE automatic_runner_contacts SET seen_ms=0 WHERE runner_id=$1",
+                [source.to_string()],
+            ).unwrap();
+            store.scheduler_tick().unwrap();
+            let case=store.inbox_page(factory_protocol::inbox::Query::default()).unwrap().entries
+                .into_iter().find(|entry|entry.ticket_id==Some(ticket.id)
+                    && entry.kind==factory_protocol::inbox::Kind::RunnerOffline).unwrap();
+            let restart=|| factory_protocol::inbox::RestartOffline {request_id:RequestId::new()};
+            if accepted {
+                assert!(store.restart_offline_intent(case.id,restart()).is_err(),
+                    "Accepted ownership fences restarts until the old execution is safely stopped");
+                if !rebooted {continue;}
+                store.observe_native_runner_boot(source, Some(boot("b", "2"))).unwrap();
+                assert!(store.restart_offline_intent(case.id,restart()).is_err());
+                store.observe_native_runner_boot(source, Some(boot("a", "1"))).unwrap();
+                assert!(store.restart_offline_intent(case.id,restart()).is_err());
+                store.observe_native_runner_boot(source, Some(boot("a", "2"))).unwrap();
             }
+            store.restart_offline_intent(case.id,restart()).unwrap();
             let pending = store.pending(target).unwrap();
             let [replacement]: [RunnerCommand; 1] = pending.try_into().unwrap();
             assert_eq!(replacement.ownership_epoch, 2);
@@ -987,13 +905,11 @@ mod automatic_runner_tests {
                     path: "/target/orchestrator".into(), branch: controller_spec.branch.clone(), base_commit: "b".repeat(40),
                 }});
                 store.scheduler_tick().unwrap();
-                let routing = store.pending(target).unwrap().into_iter()
+                let baseline = store.pending(target).unwrap().into_iter()
                     .find(|c| c.stream_id == controller.stream_id).unwrap();
-                store.acknowledge(target, routing.id, ack(&routing)).unwrap();
-                complete(&routing, CommandOutput::Agent { agent: AgentProgress {
-                    session_id: routing.session_id(), message_id: agent_message_id(routing.id),
-                    phase: AgentPhase::Succeeded, summary: r#"{"action":"new","reason":"Independent work"}"#.into(),
-                }});
+                assert_eq!(baseline.kind,CommandKind::Checkpoint);
+                store.acknowledge(target, baseline.id, ack(&baseline)).unwrap();
+                complete(&baseline, CommandOutput::CheckpointError {checkpoint_error:"Optional backup unavailable".into()});
                 store.scheduler_tick().unwrap();
                 let snapshot = store.snapshot().unwrap();
                 let work = snapshot.tickets.iter().find(|t| t.id == offline_ticket.id).unwrap().execution_command.unwrap();
@@ -1013,6 +929,14 @@ mod automatic_runner_tests {
                 assert!(blocked.execution_command.is_none());
                 assert_eq!(blocked.status,TicketState::WaitingSource);
                 assert!(blocked.routing_note.contains("Checkpoint"),"{}",blocked.routing_note);
+                for prep in store.pending(target).unwrap().iter().filter(|c|c.kind==CommandKind::PrepareWorkspace) {
+                    store.acknowledge(target,prep.id,ack(prep)).unwrap();
+                    complete(prep,CommandOutput::Workspace {workspace:Workspace {
+                        path:"/target/reviewer".into(),branch:prep.workspace_spec.as_ref().unwrap().branch.clone(),
+                        base_commit:"b".repeat(40),
+                    }});
+                }
+                store.scheduler_tick().unwrap();
                 let reviewer = store.pending(target).unwrap().into_iter()
                     .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
                 assert!(!store.pending(target).unwrap().iter().any(|c|

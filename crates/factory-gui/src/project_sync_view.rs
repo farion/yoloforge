@@ -1,5 +1,5 @@
 //! Project-scoped synchronization and explicit, recoverable Factory-wins repair.
-use crate::{app::{App, ToastKind, AMBER, BLUE, GREEN, MUTED, RED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
+use crate::{app::{App, ToastKind, AMBER, BLUE, GREEN, MUTED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
 use egui::{Color32, RichText};
 use factory_core::*;
 use factory_protocol::{project_sync as wire, Snapshot};
@@ -66,13 +66,13 @@ pub(crate) fn personal_status(app: &App) -> (crate::connection_info::SyncBar, &'
     let Some(copy)=copy else {return (SyncBar::Unknown,crate::tr!("Keine lokale Kopie registriert"));};
     let state=app.snapshot.as_ref().and_then(|snapshot|snapshot.project_sync.get(&copy.project));
     if state.is_some_and(|state|!state.conflict.is_empty()) {
-        return (SyncBar::Failed,crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Inbox klären."));
+        return (SyncBar::Action,crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Inbox klären."));
     }
     let Some(report)=app.local_copy_status.get(&copy.project).filter(|report|report.path==copy.path) else {
         return (SyncBar::Unknown,crate::tr!("Abgleich ausstehend"));
     };
     match report.phase {
-        wire::TargetPhase::Unavailable=>(SyncBar::Failed,crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")),
+        wire::TargetPhase::Unavailable=>(SyncBar::Action,crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")),
         wire::TargetPhase::Syncing=>(SyncBar::Syncing,crate::tr!("Sync läuft")),
         wire::TargetPhase::LocalChanges=>(SyncBar::Action,crate::tr!("Lokale Änderungen einreichen")),
         wire::TargetPhase::Current if report.commit.is_some()
@@ -102,19 +102,19 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         request_details(app, project);
     }
     let active=app.sync_details.page.as_ref().and_then(|page|page.entries.iter()
-        .find(|row|row.status!=wire::IntegrationStatus::Integrated || !row.target_confirmed)).cloned();
-    let color=if state.integration.blocked || !state.conflict.is_empty() || active.as_ref().is_some_and(|r|r.blocker.is_some() || r.merger_retry_available) {RED}
-        else if state.integration.working || active.as_ref().is_some_and(|r|r.working) {BLUE}
-        else if state.integration.waiting>0 || active.is_some() {crate::app::AMBER}
+        .find(|row|!row.factory_integrated())).cloned();
+    let waiting=state.integration.waiting>0 || state.integration.blocked
+        || !state.conflict.is_empty() || active.is_some();
+    let color=if state.integration.working || active.as_ref().is_some_and(|r|r.working) {BLUE}
+        else if waiting {AMBER}
         else if state.head.is_some() {GREEN} else {MUTED};
     let status=active.as_ref().map_or_else(|| {
         if state.integration.working {crate::tr!("Projekt-Merger synchronisiert.")}
-        else if state.integration.waiting>0 {crate::tr!("Wartet auf Integration")}
+        else if waiting {crate::tr!("Wartet auf Integration")}
         else if state.head.is_some() {crate::tr!("Im Factory-Stand bestätigt")} else {crate::tr!("Warte auf Sync")}
     },|row| {
-        if row.status==wire::IntegrationStatus::Integrated && !row.target_confirmed {crate::tr!("Zielbranch wird abgeglichen")}
-        else if row.blocker.is_some() || row.merger_retry_available {crate::tr!("Blockiert")}
-        else if row.working {crate::tr!("Projekt-Merger synchronisiert.")}
+        if row.working {crate::tr!("Projekt-Merger synchronisiert.")}
+        else if row.blocker.is_some() || row.merger_retry_available {crate::tr!("Wartet auf Integration")}
         else if row.status==wire::IntegrationStatus::Conflict {crate::tr!("Git-Konflikt · Commit bleibt gespeichert")}
         else {crate::tr!("Wartet auf Integration")}
     });
@@ -123,16 +123,10 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         if !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."));
         }
-        if !server_supports(snapshot,wire::MAIN_DELIVERY_CAPABILITY) {
-            ui.label(crate::tr!("Factory und Runner für bestätigtes Ziel-main gemeinsam aktualisieren."));
-        }
         let detail=app.sync_details.page.as_ref().and_then(|p|p.factory_git_path.as_deref()).unwrap_or_default();
         ui.label(crate::tr!("Factory-Stand: {commit}",commit=short_commit(state.head.as_deref())))
             .on_hover_text(format!("{}\n{detail}",state.head.as_deref().unwrap_or_default()));
         if let Some(row)=&active {
-            if row.status==wire::IntegrationStatus::Integrated && !row.target_confirmed {
-                if let Some(reason)=&row.delivery_reason {ui.label(reason);}
-            }
             if row.merger_retry_available {
                 ui.label(crate::tr!("Der Merger hat keine Lösung gespeichert. Runner und Merger-Modell prüfen, dann erneut versuchen."));
                 if design::button(ui, egui::Button::new(crate::tr!("Merge erneut starten")),
@@ -192,7 +186,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<30_000;
             let color=if !connected {MUTED} else {match target.phase {
                 wire::TargetPhase::Syncing=>BLUE,wire::TargetPhase::LocalChanges=>crate::app::AMBER,
-                wire::TargetPhase::Unavailable=>RED,_ if current=>GREEN,_=>MUTED,
+                wire::TargetPhase::Unavailable=>AMBER,_ if current=>GREEN,_=>MUTED,
             }};
             design::sync_status_tile(ui,&target.name,target_label(target.phase,current,connected),color,|ui| {
             ui.add(egui::Label::new(&target.path).wrap());
@@ -242,12 +236,12 @@ fn filesystem_label(scope: wire::FilesystemScope) -> &'static str {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status { Failed, LocalChanges, Syncing, Current, Offline, Queued, Unknown }
+enum Status { Retrying, LocalChanges, Syncing, Current, Offline, Queued, Unknown }
 
 impl Status {
     fn label(self) -> &'static str {
         match self {
-            Self::Failed => crate::tr!("Sync fehlgeschlagen"),
+            Self::Retrying => crate::tr!("Sync wird automatisch wiederholt"),
             Self::LocalChanges => crate::tr!("Lokale Änderungen einreichen"),
             Self::Syncing => crate::tr!("Synchronisieren"),
             Self::Current => crate::tr!("Synchron"),
@@ -257,12 +251,12 @@ impl Status {
         }
     }
     fn color(self) -> Color32 {
-        match self { Self::Failed => RED, Self::LocalChanges => AMBER, Self::Current => GREEN, Self::Syncing => BLUE, _ => MUTED }
+        match self { Self::Retrying | Self::LocalChanges | Self::Queued => AMBER, Self::Current => GREEN, Self::Syncing => BLUE, _ => MUTED }
     }
     fn icon(self) -> &'static str {
         use egui_phosphor::regular as icons;
         match self {
-            Self::Failed | Self::LocalChanges => icons::WARNING, Self::Current => icons::CHECK,
+            Self::Retrying | Self::LocalChanges => icons::WARNING, Self::Current => icons::CHECK,
             Self::Syncing => icons::GEAR, Self::Offline => icons::CLOUD_SLASH,
             _ => icons::CLOCK,
         }
@@ -290,14 +284,12 @@ fn rows(app: &App, snapshot: &Snapshot, project: ProjectId) -> Vec<Row> {
         let pending = state.is_some_and(|s| s.repairs.contains_key(&runner.id.to_string()));
         let connected = app.online && runner.connection == ConnectionState::Online;
         let syncing = connected && evidence.is_some_and(|s| s.syncing);
-        let status = if pending && syncing {
-            Status::Syncing
-        } else if error.is_some() || state.is_some_and(|s| !s.conflict.is_empty()) {
-            Status::Failed
-        } else if !connected {
+        let status = if !connected {
             Status::Offline
         } else if syncing {
             Status::Syncing
+        } else if error.is_some() || state.is_some_and(|s| !s.conflict.is_empty()) {
+            Status::Retrying
         } else if pending {
             Status::Queued
         } else if evidence.is_some_and(|s| s.confirmed && s.applied.is_some()
@@ -318,9 +310,7 @@ fn rows(app: &App, snapshot: &Snapshot, project: ProjectId) -> Vec<Row> {
             let Ok(id) = raw.parse::<RunnerId>() else { continue; };
             if app.runner_removed(id) { continue; }
             result.entry(id).or_insert_with(|| Row {
-                id, name: format!("Runner {id}"), status: if state.blocked.contains_key(raw) || !state.conflict.is_empty() {
-                    Status::Failed
-                } else { Status::Offline },
+                id, name: format!("Runner {id}"), status: Status::Offline,
                 applied: None, error: state.blocked.get(raw).cloned(),
                 supported: true, pending: state.repairs.contains_key(raw), connected: false,
             });
@@ -370,15 +360,16 @@ fn summary(app: &App) -> Status {
     let Some((snapshot, project)) = app.snapshot.as_deref().zip(app.settings.project) else { return Status::Unknown; };
     let rows = rows(app, snapshot, project);
     if app.online && progress(app, project, &rows).is_some() { return Status::Syncing; }
-    if snapshot.project_sync.get(&project).is_some_and(|s| !s.conflict.is_empty() || !s.blocked.is_empty())
-        || rows.iter().any(|r| r.status == Status::Failed) { return Status::Failed; }
     if !app.online { return Status::Offline; }
     let state = snapshot.project_sync.get(&project);
     let local_phase = app.local_copy_status.get(&project).map(|copy| copy.phase);
-    if state.is_some_and(|s| s.integration.blocked || s.local_targets.blocked)
-        || local_phase == Some(wire::TargetPhase::Unavailable) { return Status::Failed; }
     if state.is_some_and(|s| s.integration.working || s.local_targets.working)
-        || local_phase == Some(wire::TargetPhase::Syncing) { return Status::Syncing; }
+        || local_phase == Some(wire::TargetPhase::Syncing)
+        || rows.iter().any(|r|r.status==Status::Syncing) { return Status::Syncing; }
+    if state.is_some_and(|s| !s.conflict.is_empty() || !s.blocked.is_empty()
+        || s.integration.blocked || s.local_targets.blocked)
+        || rows.iter().any(|r| r.status == Status::Retrying)
+        || local_phase == Some(wire::TargetPhase::Unavailable) { return Status::Retrying; }
     if state.is_some_and(|s| s.local_targets.local_changes)
         || local_phase == Some(wire::TargetPhase::LocalChanges) { return Status::LocalChanges; }
     if state.is_some_and(|s| s.integration.waiting > 0 || s.local_targets.waiting > 0) { return Status::Queued; }
@@ -396,7 +387,7 @@ pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::
             || rows(app,s,p).iter().any(|r|r.status==Status::Syncing)
             || app.local_copy_status.get(&p).is_some_and(|t|t.phase==wire::TargetPhase::Syncing));
     if status == Status::Syncing || working {
-        let label=if status==Status::Failed {crate::tr!("Synchronisieren · Eingriff nötig")} else {Status::Syncing.label()};
+        let label=Status::Syncing.label();
         design::navigation_row_with_activity(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
             selected, true, label)
     } else {
@@ -496,7 +487,7 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
             .then_some(crate::tr!("Alle Runner sind bereits synchron.")))
         .or((targets.is_empty() && state.conflict.is_empty()).then_some(crate::tr!("Keine weiteren Syncprobleme behebbar.")));
     if state.head.is_none() || !state.conflict.is_empty() || pending_write(app,project).is_some()
-        || rows.iter().any(|r|r.status==Status::Failed || r.pending) {
+        || rows.iter().any(|r|r.status==Status::Retrying || r.pending) {
         let all = design::button(ui, egui::Button::new(crate::tr!("Alle Syncprobleme beheben")), all_blocker);
         #[cfg(test)]
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-sync-repair-all"), (all.rect, all.enabled())));
@@ -505,7 +496,7 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
     ui.add_space(12.0);
     if state.head.is_none() || !state.conflict.is_empty() {
         if !state.conflict.is_empty() {
-            ui.colored_label(RED, crate::tr!("Widersprüchliche Projektstände"));
+            ui.colored_label(AMBER, crate::tr!("Widersprüchliche Projektstände"));
             ui.label(crate::tr!("Zuerst einen Projektstand auswählen. Andere Commits bleiben gespeichert."));
         } else {
             ui.label(crate::tr!("Kein Factory-Stand bestätigt. Ursprünglichen Runner verbinden und den alten Git-Pfad wieder bereitstellen oder eine bereits gespeicherte Quelle auswählen."));
@@ -568,7 +559,7 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                     let path=format!("{}{sep}.project-sync{sep}{project}",storage.workspace_root.trim_end_matches(['\\','/']));
                     ui.colored_label(MUTED, crate::tr!("Runner-Speicher ({}): {}", scope, path));
                 }
-                if row.status == Status::Failed || row.pending {
+                if row.status == Status::Retrying || row.pending {
                     let blocked = common_blocker
                         .or((!state.conflict.is_empty()).then_some(crate::tr!("Zuerst einen Projektstand auswählen.")))
                         .or((!row.supported).then_some(crate::tr!("Runner für sichere Sync-Reparaturen aktualisieren.")))
@@ -595,6 +586,7 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::RED;
     use std::sync::Arc;
 
     #[test]
@@ -621,8 +613,8 @@ mod tests {
             let action=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-open-project-merger"))).unwrap();
             let (tile,color)=ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(egui::Id::new(("test-sync-tile","Factory")))).unwrap();
             assert!(action.bottom()<tile.top());
-            assert_eq!(color,if target_confirmed {GREEN} else {crate::app::AMBER});
-            assert_eq!(occurrences(&output,crate::tr!("Zielbranch wird abgeglichen"))>0,!target_confirmed);
+            assert_eq!(color,GREEN,"Personal checkout state must not change Factory status");
+            assert_eq!(occurrences(&output,crate::tr!("Zielbranch wird abgeglichen")),0);
             let width=ctx.data(|d|d.get_temp::<f32>(egui::Id::new(("test-sync-tile-width","Factory")))).unwrap();
             assert!((tile.width()-width).abs()<1.0,"Tile must occupy the content width: {tile:?}, {width}");
             assert_eq!(occurrences(&output,&"d".repeat(8)),0,"Local-copy commit history must not be rendered");
@@ -643,7 +635,7 @@ mod tests {
         let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
         state.integration=Default::default();
         state.local_targets=wire::LocalTargetActivity {waiting:1,blocked:true,..Default::default()};
-        assert_eq!(summary(&app),Status::Failed);
+        assert_eq!(summary(&app),Status::Retrying);
         assert!(app.sync_details.page.is_none(),"Navigation does not fetch integration history");
     }
 
@@ -741,7 +733,7 @@ mod tests {
         app.local_copy_status.insert(project,report.clone());
         assert_eq!(personal_status(&app).0, SyncBar::Current);
         for (phase,expected) in [(wire::TargetPhase::LocalChanges,SyncBar::Action),
-            (wire::TargetPhase::Syncing,SyncBar::Syncing),(wire::TargetPhase::Unavailable,SyncBar::Failed)] {
+            (wire::TargetPhase::Syncing,SyncBar::Syncing),(wire::TargetPhase::Unavailable,SyncBar::Action)] {
             app.local_copy_status.get_mut(&project).unwrap().phase=phase;
             assert_eq!(personal_status(&app).0,expected);
         }
@@ -752,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn project_sync_status_requires_receipts_and_prioritizes_errors_over_activity() {
+    fn project_sync_status_requires_receipts_and_prioritizes_live_recovery_over_old_errors() {
         let mut app = fixture();
         let project = app.settings.project.unwrap();
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
@@ -765,7 +757,9 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync_status.get_mut(&project).unwrap().syncing = true;
         assert_eq!(summary(&app), Status::Syncing);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(), "conflict".into());
-        assert_eq!(summary(&app), Status::Failed);
+        assert_eq!(summary(&app), Status::Syncing);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync_status.get_mut(&project).unwrap().syncing=false;
+        assert_eq!(summary(&app), Status::Retrying);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().blocked.clear();
         app.online = false;
         assert_eq!(summary(&app), Status::Offline);
@@ -973,14 +967,14 @@ mod tests {
         });
         assert!(contains(&draw(&app, 0.0), warning, AMBER));
         app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Unavailable;
-        assert!(contains(&draw(&app, 0.0), warning, RED));
+        assert!(contains(&draw(&app, 0.0), warning, AMBER));
         app.local_copy_status.remove(&project);
 
         let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
         *targets = wire::LocalTargetActivity {waiting: 1, local_changes: true, ..Default::default()};
         assert!(contains(&draw(&app, 0.0), warning, AMBER));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
-        assert!(contains(&draw(&app, 0.0), warning, RED));
+        assert!(contains(&draw(&app, 0.0), warning, AMBER));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
 
         let evidence = Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync_status.get_mut(&project).unwrap();
@@ -991,6 +985,31 @@ mod tests {
         assert_ne!(format!("{:?}", first.shapes), format!("{:?}", second.shapes), "The gear must rotate during activity");
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(), "conflict".into());
-        assert!(contains(&draw(&app, 0.6), egui_phosphor::regular::WARNING, RED));
+        assert_eq!(summary(&app),Status::Syncing,"Live automatic work takes priority over an old retry diagnostic");
+        assert!(!contains(&draw(&app, 0.6), egui_phosphor::regular::WARNING, RED));
+    }
+
+    #[test]
+    fn waiting_factory_integration_and_automatic_runner_retries_are_never_red() {
+        let mut app=fixture();
+        let project=app.settings.project.unwrap();
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.extend([
+            wire::INTEGRATION_CAPABILITY.into(),wire::FACTORY_MERGER_CAPABILITY.into(),wire::MAIN_DELIVERY_CAPABILITY.into()]);
+        snapshot.project_sync.get_mut(&project).unwrap().integration=
+            wire::IntegrationActivity {waiting:1,working:false,blocked:true};
+        let output=frame(&mut app,egui::vec2(1100.0,760.0),vec![]);
+        let (_,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(
+            egui::Id::new(("test-sync-tile","Factory")))).unwrap();
+        assert_eq!(color,AMBER);
+        assert!(shows(&output,crate::tr!("Wartet auf Integration")));
+        assert_eq!(Status::Retrying.color(),AMBER);
+        assert_eq!(Status::Queued.color(),AMBER);
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let runner=snapshot.runners[0].id;
+        snapshot.project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(),"Earlier Git attempt".into());
+        assert_eq!(rows(&app,app.snapshot.as_ref().unwrap(),project)[0].status,Status::Retrying);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection=ConnectionState::Unreachable;
+        assert_eq!(rows(&app,app.snapshot.as_ref().unwrap(),project)[0].status,Status::Offline);
     }
 }

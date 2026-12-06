@@ -188,6 +188,7 @@ mod tests {
         oldest.status = TicketState::Done;
         oldest.created_unix_ms = 1;
         oldest.updated_unix_ms = 1;
+        oldest.state_changed_unix_ms = 1;
         oldest.intent_title = Some("Historical generated title".into());
         oldest.description = format!("{} ÜBERGABE-ALT%_", "long body ".repeat(900));
         oldest.prompt = Some(format!("{} Prompt-Only Needle", "original ".repeat(900)));
@@ -292,9 +293,9 @@ mod tests {
             ("done", "implementer", "succeeded", PUBLICATION_CONFIRMED_PREFIX, None, true),
             ("done", "implementer", "succeeded", PUBLICATION_PREPARED_PREFIX, None, true),
             ("in_progress", "implementer", "succeeded", PUBLICATION_PREPARED_PREFIX, None, false),
-            ("done", "implementer", "succeeded", PUBLICATION_BLOCKED_PREFIX, None, false),
-            ("done", "implementer", "succeeded", "success without publication", None, false),
-            ("done", "implementer", "succeeded", PUBLICATION_CONFIRMED_PREFIX, Some("pending"), false),
+            ("target_main_blocked", "implementer", "succeeded", PUBLICATION_BLOCKED_PREFIX, None, false),
+            ("target_main_pending", "implementer", "succeeded", "success without publication", None, false),
+            ("implementation_needs_reply", "implementer", "succeeded", PUBLICATION_CONFIRMED_PREFIX, Some("pending"), false),
             ("done", "implementer", "succeeded", PUBLICATION_CONFIRMED_PREFIX, Some("answered"), true),
             ("validating", "implementer", "succeeded", PUBLICATION_CONFIRMED_PREFIX, None, false),
             ("done", "merger", "failed", "manually resolved", None, true),

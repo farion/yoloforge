@@ -122,12 +122,14 @@ pub(super) fn save_streamed_title(
         .filter_map(|part| part["text"].as_str())
         .find_map(streamed_title)
     else { return Ok(()); };
-    // Match the current routing attempt, not merely a historical command that
-    // once saw this intent. Ordinary routing also locks the intent against edits.
+    // Both legacy routing and independent title requests can stream a title.
+    // Only the current attempt may write it; neither changes the execution.
     let ticket=super::relational::select_tickets(tx,
-        "SELECT t.id FROM intent_input_commands i JOIN task_routing r ON r.ticket_id=i.ticket_id
+        "SELECT t.id FROM intent_input_commands i
          JOIN tickets t ON t.id=i.ticket_id JOIN active_projects p ON p.id=t.project_id
-         WHERE i.command_id=$1 AND r.command_id=$1
+          WHERE i.command_id=$1 AND (
+              EXISTS(SELECT 1 FROM task_routing r WHERE r.ticket_id=t.id AND r.command_id=$1)
+              OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id AND r.command_id=$1))
             AND t.intent_title IS NULL
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
         [command.id.to_string()])?.pop();

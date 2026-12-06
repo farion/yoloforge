@@ -201,6 +201,17 @@ pub(super) fn sync(tx: &Transaction<'_>, project: ProjectId, old: &factory_proto
     open_case(tx,&key,Kind::Sync,project,None,None,None,text)
 }
 
+/// Execution blockers are durable integration facts, including automatic
+/// retries that intentionally do not require a user's answer. Resolve the same
+/// case on recovery, rather than waiting for an unrelated UI read or transition.
+pub(super) fn integration(tx: &Transaction<'_>, t: &Ticket, sequence: u64,
+    blocker: Option<&str>, reason: &str) -> Result<()> {
+    let key=format!("integration/{sequence}/{}",t.id);
+    if blocker.is_none() {return resolve(tx,&key);}
+    open_case(tx,&key,Kind::Sync,t.project_id,Some(t.id),None,
+        root_for(tx,t.execution_command)?,&format!("{} {}\n{reason}",t.key,t.title))
+}
+
 pub(super) fn purge(tx: &Transaction<'_>, ticket: TicketId, reason: Option<&str>) -> Result<()> {
     let key = format!("purge/{ticket}");
     let Some(reason)=reason else { return resolve(tx,&key); };

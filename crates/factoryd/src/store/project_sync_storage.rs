@@ -62,22 +62,18 @@ fn query_base(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<BT
 fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Result<()> {
         let keys=states.keys().map(ToString::to_string).collect::<Vec<_>>();
         let now=super::super::unix_ms();
-        let confirmed=super::main_delivery::CONFIRMED_SQL;
-        let mut statement=db.prepare(&format!("SELECT i.project_id,COUNT(*),
+        let mut statement=db.prepare("SELECT i.project_id,COUNT(*),
             bool_or(i.processing_until_ms>$2 OR
                 (c.state='accepted' AND ce.command_id IS NOT NULL AND ce.blocker IS NULL)
                 OR (p.state='accepted' AND pe.command_id IS NOT NULL AND pe.blocker IS NULL)),
             bool_or(i.processing_failed OR ce.blocker IS NOT NULL OR pe.blocker IS NOT NULL
-                OR (i.status='integrated' AND (mt.project_id IS NULL OR md.state IS NOT DISTINCT FROM 'blocked'))
                 OR (i.status='conflict' AND (c.state IS NOT DISTINCT FROM 'failed' OR p.state IS NOT DISTINCT FROM 'failed'))
                 OR (i.status<>'integrated' AND c.id IS NOT NULL AND ce.command_id IS NULL))
             FROM project_integrations i LEFT JOIN commands c ON c.id=i.merger_command
             LEFT JOIN commands p ON p.id=i.merger_prepare
             LEFT JOIN factory_merger_executions ce ON ce.command_id=c.id
             LEFT JOIN factory_merger_executions pe ON pe.command_id=p.id
-            LEFT JOIN project_main_targets mt ON mt.project_id=i.project_id
-            LEFT JOIN integration_main_deliveries md ON md.integration_sequence=i.sequence AND md.target_revision=mt.revision
-            WHERE i.project_id=ANY($1::text[]) AND (i.status<>'integrated' OR NOT ({confirmed})) GROUP BY i.project_id"))?;
+            WHERE i.project_id=ANY($1::text[]) AND i.status<>'integrated' GROUP BY i.project_id")?;
         for row in statement.query_map(params![keys.clone(),now],|r|Ok((r.get::<_,String>(0)?,
             wire::IntegrationActivity {waiting:r.get(1)?,working:r.get::<_,Option<bool>>(2)?.unwrap_or(false),blocked:r.get(3)?})))? {
             let (id,activity)=row?;selected(states,&id)?.integration=activity;
@@ -247,9 +243,9 @@ mod tests {
         tx.commit().unwrap();
         {
             let tx=db.read_transaction().unwrap();
-            assert_eq!(query(&tx,"",[]).unwrap(),[(project,state.clone()),(other,empty.clone())].into());
-            assert_eq!(query(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,state.clone())].into());
-            assert!(query(&tx,"WHERE p.project_id=$1",[ProjectId::new().to_string()]).unwrap().is_empty());
+            assert_eq!(query_base(&tx,"",[]).unwrap(),[(project,state.clone()),(other,empty.clone())].into());
+            assert_eq!(query_base(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,state.clone())].into());
+            assert!(query_base(&tx,"WHERE p.project_id=$1",[ProjectId::new().to_string()]).unwrap().is_empty());
         }
         let rowid:u64=db.query_row("SELECT rowid FROM project_sync WHERE project_id=$1",
             [project.to_string()],|r|r.get(0)).unwrap();
@@ -260,16 +256,16 @@ mod tests {
         {
             let tx=db.transaction().unwrap();
             save(&tx,project,&empty).unwrap();
-            assert_eq!(query(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,empty.clone())].into());
+            assert_eq!(query_base(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,empty.clone())].into());
             // Drop restores both the header and all source/runner relationships.
         }
         {
             let tx=db.read_transaction().unwrap();
-            assert_eq!(query(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,state)].into());
+            assert_eq!(query_base(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,state)].into());
         }
         let tx=db.transaction().unwrap();
         save(&tx,project,&empty).unwrap();
-        assert_eq!(query(&tx,"",[]).unwrap(),[(project,empty.clone()),(other,empty)].into());
+        assert_eq!(query_base(&tx,"",[]).unwrap(),[(project,empty.clone()),(other,empty)].into());
         tx.commit().unwrap();
     }
 
