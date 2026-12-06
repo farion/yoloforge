@@ -140,6 +140,14 @@ final class OpenCodeTranscript {
                     String body=string(part,"text");
                     if(!body.trim().isEmpty()&&!body.equals(text)){flushTools();markdown(body);answered=true;}
                 }
+                case "reasoning" -> {
+                    flushTools();
+                    if("".equals(part.opt("text"))&&!string(part.optJSONObject("native"),"reasoningEncryptedContent").isEmpty()){
+                        TextView status=mono(context.getString(R.string.open_code_thinking),MUTED);
+                        status.setTextIsSelectable(false);
+                        addBlock(status);
+                    }else addBlock(mono(part.toString(),MUTED));
+                }
                 default -> {flushTools();addBlock(mono(part.toString(),MUTED));}
             }
         }

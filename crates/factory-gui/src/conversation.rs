@@ -944,7 +944,7 @@ fn error_message(error: &Value) -> &str {
 pub enum Part<'a> {
     Text(&'a str),
     Reasoning(&'a str),
-    EncryptedReasoning(&'a Value),
+    EncryptedReasoning,
     Tool(&'a Value),
     Other(&'a Value),
 }
@@ -978,7 +978,7 @@ pub fn parts(message: &Value) -> Vec<Part<'_>> {
                             .is_some_and(|encrypted| !encrypted.is_empty()) =>
                         {
                             // This V2 part is not empty even when it has no readable text.
-                            out.push(Part::EncryptedReasoning(part));
+                            out.push(Part::EncryptedReasoning);
                         }
                         Some("") => {}
                         Some(text) => out.push(Part::Reasoning(text)),
@@ -1854,10 +1854,9 @@ fn message_content(
                         egui::CollapsingHeader::new(RichText::new(crate::tr!("Überlegungen")).color(MUTED))
                             .show(ui, |ui| markdown(ui, app, text));
                     }
-                    Part::EncryptedReasoning(part) => {
-                        let label = crate::tr!("Überlegungen · verschlüsselt");
-                        egui::CollapsingHeader::new(RichText::new(label).monospace().color(MUTED))
-                            .show(ui, |ui| json_read(ui, part));
+                    Part::EncryptedReasoning => {
+                        let label = RichText::new(crate::tr!("Überlege …")).monospace().color(MUTED);
+                        ui.add(egui::Label::new(label).selectable(false));
                     }
                     Part::Tool(tool) => tool_row(ui, tool),
                     Part::Other(other) => {
@@ -2296,7 +2295,7 @@ mod tests {
     }
 
     #[test]
-    fn encrypted_reasoning_is_a_compact_disclosure_not_a_tool_or_message_dump() {
+    fn encrypted_reasoning_is_a_static_label_not_a_disclosure() {
         use super::*;
         let native = json!({
             "id":"reasoning-only-message", "type":"assistant", "agent":"build",
@@ -2308,15 +2307,17 @@ mod tests {
             ],
             "snapshot":{"start":"message-snapshot"}
         });
-        assert_eq!(parts(&native), vec![Part::EncryptedReasoning(&native["content"][0])]);
+        assert_eq!(parts(&native), vec![Part::EncryptedReasoning]);
         let mut mixed = native.clone();
         let content = mixed["content"].as_array_mut().unwrap();
         content.insert(0, json!({"type":"text","text":"Before reasoning"}));
         content.push(json!({"type":"text","text":"After reasoning"}));
         assert_eq!(parts(&mixed), vec![
-            Part::Text("Before reasoning"), Part::EncryptedReasoning(&mixed["content"][1]),
+            Part::Text("Before reasoning"), Part::EncryptedReasoning,
             Part::Text("After reasoning"),
         ]);
+        mixed["content"][1]["text"] = json!("Readable reasoning");
+        assert_eq!(parts(&mixed)[1], Part::Reasoning("Readable reasoning"));
 
         for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
             let mut app = crate::tests::fixture();
@@ -2343,22 +2344,17 @@ mod tests {
                 }
                 text.join("\n")
             };
-            let closed = render(vec![]);
-            let label = crate::tr!("Überlegungen · verschlüsselt");
-            let closed_text = painted(&closed);
-            assert!(closed_text.contains(label));
-            for raw in ["synthetic-ciphertext", "native-reasoning-item", "message-snapshot"] {
-                assert!(!closed_text.contains(raw), "Unexpected raw data: {closed_text}");
-            }
-            let header = closed.shapes.iter().find(|shape| {
+            let initial = render(vec![]);
+            let label = crate::tr!("Überlege …");
+            let line = initial.shapes.iter().find(|shape| {
                 let mut text = Vec::new();
                 crate::tests::shape_text(&shape.shape, &mut text);
                 text.iter().any(|text| text == label)
             }).unwrap();
-            let _ = render(crate::tests::click_events(header.shape.visual_bounding_rect().center()));
-            let open_text = painted(&render(vec![]));
-            assert!(open_text.contains("synthetic-ciphertext") && open_text.contains("native-reasoning-item"));
-            assert!(!open_text.contains("message-snapshot"));
+            let clicked = render(crate::tests::click_events(line.shape.visual_bounding_rect().center()));
+            for output in [initial, clicked, render(vec![])] {
+                assert_eq!(painted(&output), label);
+            }
             assert_eq!(entry.message, native);
         }
     }
