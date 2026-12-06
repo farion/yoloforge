@@ -822,7 +822,7 @@ impl App {
             }
             status.color = AMBER;
             QUESTION
-        } else if label == Some(crate::tr!("Diskussion: Umsetzung einreihen")) {
+        } else if label == Some(crate::tr!("Diskussion: Entscheidung benötigt")) {
             ARROW_RIGHT
         } else if status.color == RED || status.color == AMBER {
             WARNING
@@ -1754,6 +1754,8 @@ impl App {
                                 badge(ui, status, AMBER);
                                 if status == crate::tr!("Diskussion: Antwort benötigt") {
                                     ui.label(crate::tr!("Antworte in der Session, um die Diskussion fortzusetzen. Eine Umsetzung braucht deine ausdrückliche Freigabe."));
+                                } else if status == crate::tr!("Diskussion: Entscheidung benötigt") {
+                                    ui.label(crate::tr!("Wähle in der Session „Umsetzen“ oder „Abschließen“, oder setze die Diskussion mit „Senden“ fort."));
                                 }
                             } else {
                                 ui.colored_label(MUTED, crate::tr!("Diskussion"));
@@ -3179,7 +3181,10 @@ impl App {
         // Visibility is not authorization: keep drafts accessible even when
         // takeover is currently disallowed. Only the send action is blocked.
         let send_blocked = send_blocked.or_else(|| (!show_composer).then_some(
-            crate::tr!("Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.")));
+            crate::tr!("Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.")))
+            .or_else(||self.discussion_ticket(root).and_then(|ticket|design::pending(
+                self.settings.pending.iter().any(|r|r.server==self.server
+                    && r.path==format!("/v1/tasks/{ticket}/discussion")))));
         if finishing_factory_turn && radio_answer.is_none() {
             ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
         }
@@ -3206,6 +3211,17 @@ impl App {
             conversation::execution_outcome(shown, &archived, published)
         });
         let mut footer = crate::dialogs::SessionPromptFooter::default();
+        let discussion_decision=self.discussion_ticket(root).filter(|_|
+            self.discussion_ready(root) && self.snapshot.as_ref().is_some_and(|s|
+                s.commands.iter().rev().find(|c|c.session_root()==root)
+                    .is_some_and(|c|selected.is_none_or(|id|id==c.id)
+                        && crate::model::discussion_turn_needs_decision(c))));
+        if let Some(ticket)=discussion_decision {
+            let has_draft=self.session_prompts.get(&root).is_some_and(|p|
+                !p.draft.prompt.trim().is_empty() || !p.draft.images.is_empty() || !p.draft.files.is_empty());
+            footer.discussion=Some((root,self.discussion_blocker(root,ticket).or(
+                has_draft.then_some(crate::tr!("Sende deinen Entwurf zuerst oder leere das Eingabefeld.")))));
+        }
         let starting_execution = waiting_intent.and_then(|(s, ticket)| {
             let id = ticket.execution_command?;
             s.commands.iter().find(|c| c.id == id)
@@ -3245,6 +3261,15 @@ impl App {
                     direct_prompt
                 });
         let new_prompt = _panel.inner;
+        if let Some(action)=footer.discussion_action.take() {
+            if let Some(ticket)=discussion_decision.filter(|ticket|
+                self.discussion_blocker(root,*ticket).is_none() && self.session_prompts.get(&root).is_none_or(|p|
+                    p.draft.prompt.trim().is_empty() && p.draft.images.is_empty() && p.draft.files.is_empty())) {
+                let label=if matches!(action,DiscussionAction::Implement) {crate::tr!("Umsetzen")}
+                    else {crate::tr!("Abschließen")};
+                self.set_discussion_exit(root,ticket,label,action);
+            }
+        }
         if (previous_height - _panel.response.rect.height()).abs() > 0.5 {
             if passive_frame { ui.ctx().request_discard("keep the OpenCode composer anchored to the bottom"); }
             if !ui.ctx().will_discard() { ui.ctx().request_repaint(); }
@@ -3906,7 +3931,7 @@ fn intent_pill_color(status: &str) -> egui::Color32 {
 pub(crate) fn status_color(status: &str) -> egui::Color32 {
     if [crate::tr!("Fehlgeschlagen"), crate::tr!("Git Merge fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
-        crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Diskussion: Umsetzung einreihen"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
+        crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Diskussion: Entscheidung benötigt"), crate::tr!("Diskussion: Umsetzung einreihen"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
         crate::tr!("Wartet auf OpenCode"), crate::tr!("OpenCode-Modell prüfen"), crate::tr!("Wartet auf Ausführungsumgebung"),
         crate::tr!("Runner offline"), crate::tr!("Orchestrator · Runner offline"),
         crate::tr!("Unterbrochen"), crate::tr!("Pause angefordert – wartet auf Runner"),

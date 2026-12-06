@@ -297,6 +297,17 @@ pub fn command_status(c: &RunnerCommand) -> &'static str {
     }
 }
 
+pub(crate) fn discussion_turn_needs_decision(command: &RunnerCommand) -> bool {
+    let summary=match &command.result {
+        Some(CommandOutput::Agent {agent})=>Some(agent.summary.as_str()),
+        _=>command.agent_progress.as_ref().map(|p|p.summary.as_str()),
+    };
+    // Keep plain-text follow-up questions conservative as well as native
+    // question forms. This is an offer of explicit actions, never approval.
+    command.kind==CommandKind::RunAgent && command.state==CommandState::Succeeded
+        && summary.is_some_and(|text| !text.trim().is_empty() && !text.contains(['?', '？']))
+}
+
 fn discussion_status(s: &Snapshot, t: &Ticket) -> &'static str {
     // A resumed discussion can be queued without an assigned run. Don't use
     // an older command from the stream to decide whose turn it is.
@@ -318,9 +329,13 @@ fn discussion_status(s: &Snapshot, t: &Ticket) -> &'static str {
             return question_status(QuestionState::AnswerQueued);
         }
         match c.state {
-            // A completed proposal is not an implementation approval. Natural
-            // language questions and choices need a reply too, without a Form.
-            CommandState::Succeeded if c.kind == CommandKind::RunAgent => return crate::tr!("Diskussion: Antwort benötigt"),
+            // A completed turn without an open question needs an explicit
+            // decision, not an automatic implementation approval.
+            CommandState::Succeeded if c.kind == CommandKind::RunAgent => return if discussion_turn_needs_decision(c) {
+                crate::tr!("Diskussion: Entscheidung benötigt")
+            } else {
+                crate::tr!("Diskussion: Antwort benötigt")
+            },
             CommandState::Pending | CommandState::Accepted | CommandState::Succeeded
                 if c.kind == CommandKind::PrepareWorkspace => return crate::tr!("Wird vorbereitet"),
             _ => {
@@ -794,7 +809,7 @@ pub fn inbox_discussions(s: &Snapshot, project: ProjectId) -> Vec<DiscussionInbo
         let open = matches!(command.state, CommandState::Accepted | CommandState::Succeeded)
             && ticket.is_some_and(|t| !t.draft && t.status == TicketState::InProgress
                 && t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE && t.execution_command == Some(command.id)
-                && [crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Diskussion: Umsetzung einreihen")]
+                && [crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Diskussion: Entscheidung benötigt")]
                     .contains(&discussion_status(s, t)));
         (open || discussed_roots.contains(&root)).then_some(DiscussionInboxEntry { command, ticket, open })
     }).collect()
