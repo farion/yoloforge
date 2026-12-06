@@ -247,6 +247,43 @@ und den Compose-/systemd-Templates der Betreiber-Rolle; ein Git-Push ist dafür
 nicht erforderlich. Änderungen an fremden Diensten sind nicht Teil dieses
 Budgets, und deren Wachstum kann weiterhin den Host belasten.
 
+`MemoryHigh` des Runners muss neben dem Steuerprozess und OpenCode auch den
+Arbeitsbedarf der gestarteten Werkzeuge berücksichtigen. Ein dauerhaft zu
+niedriger Wert kann stundenlange Speicher-Rückgewinnung und I/O-Wartezeiten
+verursachen, obwohl noch kein OOM ausgelöst wurde. Bei einem scheinbar stehenden
+Runner deshalb dessen `memory.events`, `memory.pressure` und `io.pressure` in
+der systemd-cgroup prüfen; nicht allein auf Prozessexistenz oder Heartbeats
+vertrauen. Das gemeinsame Host-Budget bleibt dabei verbindlich.
+
+Der verwaltete OpenCode-Prozess übernimmt jetzt ausdrücklich
+`CARGO_BUILD_JOBS` und `GRADLE_OPTS` aus dem Runner-Dienst. Andere
+Umgebungsvariablen oder Factory-Zugangsschlüssel werden dadurch nicht
+weitergereicht. Für Android-Builds in einem kleinen Runner-Budget kann der
+Betreiber beispielsweise
+`GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1"`
+im Runner-Dienst konfigurieren. Ein Projekt kann für seine Tests trotzdem mehr
+Speicher benötigen; dann den konkreten Build auf einem ausreichend ausgestatteten
+Runner ausführen, statt das gemeinsame Host-Limit zu entfernen.
+
+## Automatische Merger-Zustellung und sichtbare Integrationsblockaden
+
+Eine fehlende HTTP-Bestätigung hält einen Merger nicht mehr bis zu einem
+manuellen Retry an. Die Factory liest die konkrete Nachricht, die native Inbox
+und den aktiven Ausführungszustand. Nur wenn die Nachricht in beiden Projektionen
+fehlt, noch keine Annahme bestätigt wurde und die Session inaktiv ist, stellt sie
+dieselbe Nachrichten-ID automatisch erneut zu. Fehlgeschlagene Lesezugriffe,
+abweichende Inhalte, aktive Turns und bereits angenommene Nachrichten erlauben
+keinen Doppelstart. Für nachgereichte Nachrichten gilt derselbe Abgleich.
+
+Ein technischer Merger-Blocker aktualisiert den zugehörigen Intent und dessen
+Inbox-Fall innerhalb derselben Schreibtransaktion. Auch automatische
+Integrationswiederholungen bleiben damit sichtbar; bei Wiederherstellung wird
+der bestehende Fall geschlossen. Die bisherigen gemeinsamen Intent-Status und
+die Overview-Zuordnung bleiben unverändert. Desktop und Android verwenden dafür
+weiter dieselbe Inbox-API; für diese Anzeige sind keine neuen Client-Status
+erforderlich. Die automatische Zustellung erfordert das Factory-Update, die
+Weitergabe der Build-Limits das Runner-Update.
+
 Die API baut vollständige und Desktop-Snapshots nur einzeln auf, einschließlich
 JSON-Serialisierung außerhalb der asynchronen HTTP-Worker. Nach zwei Sekunden
 Wartezeit wird zusätzliche Last mit HTTP 503 und `Retry-After: 2` abgewiesen.

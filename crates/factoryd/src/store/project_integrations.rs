@@ -27,19 +27,28 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
     let confirmed=super::main_delivery::CONFIRMED_SQL;
     Ok(db.query_row(&format!("SELECT {fields},EXISTS(SELECT 1 FROM commands c
-            WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state IN ('pending','accepted')),
+            WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state IN ('pending','accepted')
+              AND NOT EXISTS(SELECT 1 FROM factory_merger_executions e WHERE e.command_id=c.id AND e.blocker IS NOT NULL)),
             ({PERSONAL_RETRYABLE}),i.processing_failed,({confirmed}),
-            mt.runner_id,mt.path,mt.branch=mp.base_branch,CASE WHEN md.state='blocked' THEN md.blocker END
+            mt.runner_id,mt.path,mt.branch=mp.base_branch,CASE WHEN md.state='blocked' THEN md.blocker END,
+            CASE WHEN i.status<>'integrated'
+                THEN COALESCE(me.blocker,CASE WHEN mc.state='failed' THEN 'agent_failed' END) END
         FROM project_integrations i
         JOIN projects mp ON mp.id=i.project_id
         LEFT JOIN project_main_targets mt ON mt.project_id=i.project_id
         LEFT JOIN integration_main_deliveries md ON md.integration_sequence=i.sequence AND md.target_revision=mt.revision
+        LEFT JOIN factory_merger_executions me ON me.command_id=COALESCE(i.merger_command,i.merger_prepare)
+        LEFT JOIN commands mc ON mc.id=i.merger_command
         WHERE i.command_id=$1"),
         [source.to_string()], |row| {
             let mut item=decode(row)?;
             item.working=row.get(8)?;
             item.merger_retry_available=row.get(9)?;
             if row.get::<_,bool>(10)? {item.blocker=Some("git_failed".into());}
+            if let Some(code)=row.get::<_,Option<String>>(16)? {
+                item.delivery_reason=Some(super::factory_merger::blocker_reason(&code).into());
+                item.blocker=Some(code);
+            }
             target_status(row,&mut item,11,true)?;
             Ok(item)
         }).optional()?)

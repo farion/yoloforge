@@ -9,16 +9,37 @@ use std::{path::Path,sync::{Arc,atomic::{AtomicBool,Ordering}},time::Duration};
 
 fn store_error(error: impl std::fmt::Debug) -> anyhow::Error {anyhow::anyhow!("{error:?}")}
 
-fn may_send_initial(attempted: bool, admitted: bool, active: bool) -> bool {
-    !attempted && !admitted && !active
+fn may_send_initial(admitted: bool, active: bool) -> bool {
+    // Called only after BOTH native projections were read successfully and
+    // contain no matching message. Reuse the durable message ID, never a new
+    // turn ID. An HTTP attempt alone does not prove native admission.
+    !admitted && !active
 }
 
-fn may_send_queued(attempted: bool, retry: bool, active: bool) -> bool {
-    !attempted || (retry && !active)
+fn may_send_queued(attempted: bool, active: bool) -> bool {
+    !attempted || !active
 }
 
 fn turn_ended(prompt: Option<f64>, idle: Option<f64>) -> bool {
     prompt.zip(idle).is_some_and(|(prompt,idle)|idle>=prompt)
+}
+
+/// Final native reconciliation immediately before retrying a durable message
+/// ID. Reads must all succeed; absence or activity is never inferred from an
+/// HTTP failure. OpenCode also deduplicates admission by this same ID.
+async fn deliver_missing(client: &OpenCodeClient, session: &str, message: &str,
+    prompt: &str, queue: bool) -> Result<bool> {
+    let projected=client.message(session,message).await?;
+    let inbox=client.session_items(session,"inbox").await?;
+    let pending=inbox.as_array().context("Invalid Merger inbox")?.iter().find(|item|item["id"]==message);
+    if let Some(text)=projected.as_ref().map(|m|&m["text"]).or_else(||pending.map(|m|&m["payload"]["text"])) {
+        ensure!(text.as_str()==Some(prompt),"Merger prompt identity differs; no replay");
+        return Ok(true);
+    }
+    if client.active(session).await? {return Ok(false);}
+    if queue {client.queue_prompt_with_files(session,message,prompt,&[],&[]).await?;}
+    else {client.prompt(session,message,prompt).await?;}
+    Ok(true)
 }
 
 fn git(store: &Store, project: ProjectId, path: &Path, args: &[&str]) -> Result<String> {
@@ -134,8 +155,8 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     if let Some(text)=projected.as_ref().map(|m|&m["text"]).or_else(||queued.map(|m|&m["payload"]["text"])) {
         ensure!(text.as_str()==Some(agent.prompt.as_str()),"Merger prompt identity differs; no replay");
     } else {
-        // Never start a second turn merely because a previous HTTP receipt was
-        // lost. Expose that uncertainty as a blocker, not as ongoing work.
+        // A lost receipt is reconciled against history, inbox AND active state.
+        // Never replay an admitted message or interrupt an active turn.
         let active=client.active(&session).await?;
         if execution.prompt_admitted && !active {
             store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
@@ -144,11 +165,11 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             }},None).map_err(store_error)?;
             return Ok(());
         }
-        if !may_send_initial(execution.prompt_attempted,execution.prompt_admitted,active) {
+        if !may_send_initial(execution.prompt_admitted,active) {
             store.factory_merger_receipt(command.id,execution.prompt_admitted,
                 execution.archive_cursor.as_deref(),Some("prompt_unconfirmed")).map_err(store_error)?;
             store.factory_merger_progress(command.id,AgentPhase::Unknown,
-                "Merger-Prompt nicht bestätigt. Zustellstatus im Merger prüfen; laufende Turns werden nicht erneut gesendet.").map_err(store_error)?;
+                "OpenCode bearbeitet noch einen Turn; die Zustellung wird automatisch erneut geprüft, ohne einen zweiten Turn zu starten.").map_err(store_error)?;
             return Ok(());
         }
         tokio::task::block_in_place(|| -> Result<()> {
@@ -163,25 +184,33 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             Ok(())
         })?;
         store.factory_merger_prompt_attempt(command.id).map_err(store_error)?;
-        client.prompt(&session,&message,&agent.prompt).await?;
+        if !deliver_missing(client,&session,&message,&agent.prompt,false).await? {
+            store.factory_merger_receipt(command.id,false,execution.archive_cursor.as_deref(),
+                Some("prompt_unconfirmed")).map_err(store_error)?;
+            return Ok(());
+        }
         store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
         return Ok(());
     }
     if !execution.archive_complete {
-        if let Some((request,prompt,attempted,retry))=store.factory_merger_pending_prompt(project).map_err(store_error)? {
+        if let Some((request,prompt,attempted,_retry))=store.factory_merger_pending_prompt(project).map_err(store_error)? {
             let id=queued_prompt_message_id(request);
             let delivered=client.message(&session,&id).await?;
             let pending=inbox.as_array().context("Invalid inbox")?.iter().find(|m|m["id"]==id);
             if delivered.is_none() && pending.is_none() {
-                if !may_send_queued(attempted,retry,client.active(&session).await?) {
+                if !may_send_queued(attempted,client.active(&session).await?) {
                     store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),
                         Some("prompt_unconfirmed")).map_err(store_error)?;
                     store.factory_merger_progress(command.id,AgentPhase::Unknown,
-                        "Nachgereichter Prompt nicht bestätigt. Zustellung im Merger-Tab prüfen; keine automatische Wiederholung.").map_err(store_error)?;
+                        "OpenCode bearbeitet noch einen Turn; der nachgereichte Prompt wird nach dessen Ende automatisch erneut abgeglichen.").map_err(store_error)?;
                     return Ok(());
                 }
                 store.factory_merger_queued_attempt(request).map_err(store_error)?;
-                client.queue_prompt_with_files(&session,&id,&prompt,&[],&[]).await?;
+                if attempted {
+                    if !deliver_missing(client,&session,&id,&prompt,true).await? {return Ok(());}
+                } else {
+                    client.queue_prompt_with_files(&session,&id,&prompt,&[],&[]).await?;
+                }
             } else {
                 let text=delivered.as_ref().map(|m|&m["text"]).or_else(||pending.map(|m|&m["payload"]["text"]));
                 ensure!(text.and_then(|v|v.as_str())==Some(prompt.as_str()),"Queued Merger prompt differs");
@@ -309,6 +338,73 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn native_delivery_recovers_lost_receipts_without_duplicate_turns_or_failed_read_replays() {
+        use axum::{extract::State,http::{Method,StatusCode,Uri},response::IntoResponse,Json,Router};
+        use serde_json::json;
+        use std::sync::atomic::AtomicUsize;
+        #[derive(Clone,Default)]
+        struct Native {
+            mode: Arc<AtomicUsize>,
+            posts: Arc<AtomicUsize>,
+            admitted: Arc<AtomicBool>,
+        }
+        async fn native(State(state): State<Native>, method: Method, uri: Uri,
+            body: axum::body::Bytes) -> axum::response::Response {
+            let mode=state.mode.load(Ordering::SeqCst);
+            let path=uri.path();
+            if method==Method::POST {
+                let body:serde_json::Value=serde_json::from_slice(&body).unwrap();
+                assert_eq!(path,"/api/session/ses_test/prompt");
+                assert_eq!(body["id"],"msg_test");
+                assert_eq!(body["text"],"merge the reviewed commit");
+                if mode==0 {assert_eq!(body["delivery"],"queue");}
+                state.posts.fetch_add(1,Ordering::SeqCst);
+                state.admitted.store(true,Ordering::SeqCst);
+                if mode==5 {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
+                return Json(json!({"data":{"id":"msg_test","payload":{"text":"merge the reviewed commit"}}})).into_response();
+            }
+            if mode==4 {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
+            if path.ends_with("/message/msg_test") {
+                if state.admitted.load(Ordering::SeqCst) || mode==1 || mode==6 {
+                    return Json(json!({"data":{"text":if mode==6 {"different prompt"} else {"merge the reviewed commit"}}})).into_response();
+                }
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            if path.ends_with("/inbox") {
+                if mode==7 {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
+                return Json(json!({"data":if mode==2 {vec![json!({"id":"msg_test","payload":{"text":"merge the reviewed commit"}})]} else {vec![]}})).into_response();
+            }
+            assert_eq!(path,"/api/session/active");
+            if mode==8 {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
+            Json(json!({"data":if mode==3 {json!({"ses_test":{"type":"running"}})} else {json!({})}})).into_response()
+        }
+        let state=Native::default();
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
+        let app=Router::new().fallback(native).with_state(state.clone());
+        let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+        for queue in [false,true] {
+            state.admitted.store(false,Ordering::SeqCst);
+            for mode in [1,2,3,4,6,7,8] {
+                state.mode.store(mode,Ordering::SeqCst);
+                let result=deliver_missing(&client,"ses_test","msg_test","merge the reviewed commit",queue).await;
+                match mode {1|2=>assert!(result.unwrap()),3=>assert!(!result.unwrap()),_=>assert!(result.is_err())}
+                assert_eq!(state.posts.load(Ordering::SeqCst),0);
+            }
+        }
+        state.mode.store(5,Ordering::SeqCst);
+        assert!(deliver_missing(&client,"ses_test","msg_test","merge the reviewed commit",false).await.is_err());
+        assert_eq!(state.posts.load(Ordering::SeqCst),1);
+        state.mode.store(0,Ordering::SeqCst);
+        assert!(deliver_missing(&client,"ses_test","msg_test","merge the reviewed commit",false).await.unwrap());
+        assert_eq!(state.posts.load(Ordering::SeqCst),1,"Lost admission receipt is reconciled, not replayed");
+        state.admitted.store(false,Ordering::SeqCst);
+        assert!(deliver_missing(&client,"ses_test","msg_test","merge the reviewed commit",true).await.unwrap());
+        assert_eq!(state.posts.load(Ordering::SeqCst),2,"Truly absent, idle input is delivered automatically");
+        server.abort();
+    }
+
     fn test_git(path: &Path,args: &[&str]) -> Result<String> {
         let output=std::process::Command::new("git").current_dir(path)
             .args(["-c","user.name=YoloForge","-c","user.email=factory@yoloforge.invalid",
@@ -352,23 +448,20 @@ mod tests {
     }
 
     #[test]
-    fn uncertain_admission_and_active_turns_never_replay_initial_prompts() {
-        for attempted in [false,true] {
-            for admitted in [false,true] {
-                for active in [false,true] {
-                    assert_eq!(may_send_initial(attempted,admitted,active),!(attempted||admitted||active));
-                }
+    fn missing_unadmitted_prompts_retry_automatically_but_active_or_admitted_turns_do_not() {
+        for admitted in [false,true] {
+            for active in [false,true] {
+                assert_eq!(may_send_initial(admitted,active),!(admitted||active));
             }
         }
     }
 
     #[test]
-    fn uncertain_queued_prompts_require_explicit_retry_and_an_idle_native_session() {
-        assert!(may_send_queued(false,false,true),"A new assistance prompt may be queued during work");
-        assert!(!may_send_queued(true,false,false),"Missing receipts never cause an automatic replay");
-        assert!(!may_send_queued(true,false,true));
-        assert!(!may_send_queued(true,true,true),"An operator retry must not replay during an active turn");
-        assert!(may_send_queued(true,true,false));
+    fn missing_queued_receipts_retry_automatically_only_after_native_session_is_idle() {
+        assert!(may_send_queued(false,true),"A new assistance prompt may be queued during work");
+        assert!(may_send_queued(false,false));
+        assert!(may_send_queued(true,false),"After native reconciliation, retry the same absent message ID automatically");
+        assert!(!may_send_queued(true,true),"Neither automatic nor operator retry may replay during an active turn");
     }
 
     #[test]
