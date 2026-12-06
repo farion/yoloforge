@@ -169,17 +169,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     let workspace = store.pending(runner).unwrap().pop().unwrap();
     prepare(&store, &workspace);
     store.scheduler_tick().unwrap();
-    let work = store.pending(runner).unwrap().pop().unwrap();
-    assert!(is_implementer(&work));
-    assert_eq!(work.agent_spec.as_ref().unwrap().profile.provider_id,"factory-c");
-    let connection=factoryd::database::Connection::open_test(&db).unwrap();
-    connection.execute("UPDATE tickets SET intent_title_requested_ms=0,created_ms=0 WHERE id=$1",
-        [ticket.id.to_string()]).unwrap();
-    store.scheduler_tick().unwrap();
-    for preparation in store.pending(runner).unwrap().iter().filter(|c|c.kind==CommandKind::PrepareWorkspace) {
-        prepare(&store,preparation);
-    }
-    store.scheduler_tick().unwrap();
+    assert!(store.task_payload(ticket.id).unwrap().execution_command.is_none());
     let route = store.pending(runner).unwrap().into_iter()
         .find(|c|c.agent_spec.as_ref().is_some_and(|s|s.role=="orchestrator")).unwrap();
     assert_eq!(
@@ -194,17 +184,18 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
                 session_id: route.session_id(),
                 message_id: agent_message_id(route.id),
                 phase: AgentPhase::Succeeded,
-                // A missing title schedules a separate title-only RunAgent
-                // after ten seconds. Under load it competes with the workspace
-                // command below; model pinning does not depend on that backfill.
-                summary: r#"{"action":"new","reason":"Test","intent_title":"Write tests"}"#.into(),
+                summary: r#"{"intent_title":"Write tests"}"#.into(),
             },
         },
     );
     store.scheduler_tick().unwrap();
     assert_eq!(store.task_payload(ticket.id).unwrap().intent_title.as_deref(), Some("Write tests"));
-    assert_eq!(store.task_payload(ticket.id).unwrap().execution_command,Some(work.id),
-        "Title extraction must not replace the implementation");
+    let workspace = store.pending(runner).unwrap().pop().unwrap();
+    prepare(&store, &workspace);
+    store.scheduler_tick().unwrap();
+    let work = store.pending(runner).unwrap().pop().unwrap();
+    assert!(is_implementer(&work));
+    assert_eq!(store.task_payload(ticket.id).unwrap().execution_command, Some(work.id));
     assert_eq!(work.agent_spec.as_ref().unwrap().profile.provider_id, "factory-c");
     let mut fixed = submit(project.id, "Continue with incompatible access");
     fixed.requested_session = Some(work.id);

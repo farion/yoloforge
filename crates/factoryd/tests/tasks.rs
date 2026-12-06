@@ -332,6 +332,9 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
     s.autostart_runner(runner).unwrap();
     s.run_intent_action(ticket.id, RunIntentAction { request_id: RequestId::new(),
         expected_revision: reopened.revision, action: IntentAction::Implement }, None).unwrap();
+    let naming = title_request(&s, runner);
+    assert_waiting_for_title(&s, ticket.id);
+    decide(&s, &naming, r#"{"intent_title":"Implement prioritized task"}"#);
     s.scheduler_tick().unwrap();
     let pending = s.pending(runner).unwrap();
     let assign = s.task_payload(ticket.id).unwrap();
@@ -461,7 +464,7 @@ async fn long_http_prompt_reaches_its_own_worker_without_truncation_or_routing()
     }).await;
     assert_eq!(ticket.prompt.as_deref(), Some(prompt.as_str()));
     store.autostart_runner(runner).unwrap();
-    store.scheduler_tick().unwrap();
+    route_new(&store, ticket.id);
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
     let worker = store.pending(runner).unwrap().pop().unwrap();
@@ -473,7 +476,7 @@ async fn long_http_prompt_reaches_its_own_worker_without_truncation_or_routing()
 }
 
 #[test]
-fn intent_title_is_visible_while_its_independent_title_request_is_streaming() {
+fn intent_stays_in_orchestrator_until_streamed_title_is_valid() {
     let dir=tempfile::tempdir().unwrap();
     let path=dir.path().join("title");
     let store = Store::open_test(&path).unwrap();
@@ -488,11 +491,7 @@ fn intent_title_is_visible_while_its_independent_title_request_is_streaming() {
         project_id: project.id, requested_session: None, prompt: "Bitte die Suche schneller machen".into(), images: vec![],
     }).unwrap();
     store.autostart_runner(runner).unwrap();
-    store.scheduler_tick().unwrap();
-    prepare(&store, &store.pending(runner).unwrap()[0]);
-    store.scheduler_tick().unwrap();
-    let executing=store.task_payload(ticket.id).unwrap();
-    let routing = title_request(&store,&path,ticket.id,runner);
+    let routing = title_request(&store, runner);
     store.acknowledge(runner, routing.id, AckCommand {
         request_id: RequestId::new(), ownership_epoch: routing.ownership_epoch,
     }).unwrap();
@@ -508,16 +507,18 @@ fn intent_title_is_visible_while_its_independent_title_request_is_streaming() {
     };
     report(1, "user", r#"{"intent_title":"Nicht übernehmen","#, false);
     report(2, "assistant", r#"{"intent_title":"Suche bes"#, false);
-    assert!(store.task_payload(ticket.id).unwrap().intent_title.is_none());
+    store.scheduler_tick().unwrap();
+    assert_waiting_for_title(&store, ticket.id);
 
     report(3, "assistant", "```json\n{\"intent_title\":\"  Suche  beschleunigen  \",", false);
     let titled = store.task_payload(ticket.id).unwrap();
     assert_eq!(titled.intent_title.as_deref(), Some("Suche beschleunigen"));
     assert_eq!(titled.prompt, ticket.prompt);
-    assert_eq!(titled.status, executing.status);
-    assert_eq!(titled.execution_command,executing.execution_command);
     store.scheduler_tick().unwrap();
-    assert_eq!(store.task_payload(ticket.id).unwrap().execution_command,executing.execution_command);
+    let assigned = store.task_payload(ticket.id).unwrap();
+    assert_eq!(assigned.status, TicketState::ImplementationPreparing);
+    assert_eq!(assigned.status.overview(), IntentOverviewColumn::Implementer);
+    assert!(assigned.execution_command.is_some());
 
     let response = r#"{"intent_title":"Anderer Titel","action":"new","reason":"New workspace"}"#;
     report(4, "assistant", response, true);
@@ -525,13 +526,18 @@ fn intent_title_is_visible_while_its_independent_title_request_is_streaming() {
     store.scheduler_tick().unwrap();
     let routed = store.task_payload(ticket.id).unwrap();
     assert_eq!(routed.intent_title, titled.intent_title);
-    assert!(routed.execution_command.is_some());
+    assert_eq!(routed.execution_command, assigned.execution_command);
 }
 
-fn title_request(store:&Store,path:&std::path::Path,ticket:TicketId,runner:RunnerId)->RunnerCommand {
-    let db=factoryd::database::Connection::open_test(path).unwrap();
-    db.execute("UPDATE tickets SET intent_title_requested_ms=0,created_ms=0 WHERE id=$1",
-        [ticket.to_string()]).unwrap();
+fn assert_waiting_for_title(store: &Store, id: TicketId) {
+    let ticket = store.task_payload(id).unwrap();
+    assert!(ticket.intent_title.is_none());
+    assert_eq!(ticket.status.overview(), IntentOverviewColumn::Orchestrator);
+    assert!(ticket.execution_command.is_none());
+    assert!(!store.snapshot().unwrap().streams.iter().any(|s| s.ticket_ids.contains(&id)));
+}
+
+fn title_request(store: &Store, runner: RunnerId) -> RunnerCommand {
     store.scheduler_tick().unwrap();
     for preparation in store.pending(runner).unwrap().iter().filter(|c|
         c.kind==CommandKind::PrepareWorkspace && store.snapshot().unwrap().streams.iter()
@@ -544,7 +550,7 @@ fn title_request(store:&Store,path:&std::path::Path,ticket:TicketId,runner:Runne
 }
 
 #[test]
-fn missing_intent_title_is_retried_without_changing_execution() {
+fn missing_intent_title_is_retried_before_implementation() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let store = Store::open_test(&path).unwrap();
@@ -559,23 +565,18 @@ fn missing_intent_title_is_retried_without_changing_execution() {
     }).unwrap();
     let runner = RunnerId::new();
     store.autostart_runner(runner).unwrap();
-    route_new(&store, ticket.id);
-    let executing = store.task_payload(ticket.id).unwrap();
-    assert_eq!(executing.status, TicketState::ImplementationPreparing);
-    assert!(executing.intent_title.is_none());
-
-    // Simulate an existing intent from before the title timestamp was added.
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     let id = ticket.id.to_string();
-    db.execute("UPDATE tickets SET intent_title_requested_ms=NULL,created_ms=0 WHERE id=$1", [&id]).unwrap();
     let route = || db.query_row("SELECT count(*) FROM task_routing WHERE ticket_id=$1",
         [&id],|r|r.get::<_,u64>(0)).unwrap();
     let route_before = route();
     let naming = || store.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
         .is_some_and(|a| a.role == "orchestrator" && a.read_only && a.prompt.contains("title-only request")));
-    let first = title_request(&store,&path,ticket.id,runner);
+    let first = title_request(&store, runner);
+    assert_waiting_for_title(&store, ticket.id);
     decide(&store, &first, r#"{"intent_title":" "}"#);
     store.scheduler_tick().unwrap();
+    assert_waiting_for_title(&store, ticket.id);
     assert!(naming().is_none(), "invalid replies should be retried with a delay");
     db.execute("UPDATE task_title_runs SET after_ms=0 WHERE ticket_id=$1", [&id]).unwrap();
     store.scheduler_tick().unwrap();
@@ -587,8 +588,8 @@ fn missing_intent_title_is_retried_without_changing_execution() {
     let titled = store.task_payload(ticket.id).unwrap();
     assert_eq!(titled.intent_title.as_deref(), Some("Suche für alle Projekte beschleunigen"));
     assert_eq!(titled.prompt, ticket.prompt);
-    assert_eq!(titled.status, executing.status);
-    assert_eq!(titled.execution_command, executing.execution_command);
+    assert_eq!(titled.status, TicketState::ImplementationPreparing);
+    assert!(titled.execution_command.is_some());
     let route_after = route();
     assert_eq!(route_before, route_after);
     assert!(naming().is_none());
@@ -610,7 +611,7 @@ fn long_prompt_reaches_its_own_worker_without_truncation_or_routing() {
     }).unwrap();
     assert_eq!(ticket.prompt.as_deref(), Some(prompt.as_str()));
     store.autostart_runner(runner).unwrap();
-    store.scheduler_tick().unwrap();
+    route_new(&store, ticket.id);
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
     let worker = store.pending(runner).unwrap().pop().unwrap();
@@ -655,7 +656,7 @@ fn skills_reach_the_implementer_and_are_pinned_before_dispatch() {
     change(1, "docs");
     let runner = RunnerId::new();
     store.autostart_runner(runner).unwrap();
-    store.scheduler_tick().unwrap();
+    route_new(&store, ticket.id);
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
     let implementer = store.pending(runner).unwrap().pop().unwrap();
@@ -716,13 +717,8 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
     let runner = RunnerId::new();
     s.autostart_runner(runner).unwrap();
     s.scheduler_tick().unwrap();
-    let executing=s.task_payload(ticket.id).unwrap();
-    let db=factoryd::database::Connection::open_test(&path).unwrap();
-    db.execute("UPDATE tickets SET intent_title_requested_ms=0,created_ms=0 WHERE id=$1",
-        [ticket.id.to_string()]).unwrap();
-    s.scheduler_tick().unwrap();
-    let first = s.pending(runner).unwrap().into_iter().find(|c|
-        Some(c.id)!=executing.execution_command).unwrap();
+    assert_waiting_for_title(&s, ticket.id);
+    let first = s.pending(runner).unwrap().pop().unwrap();
     assert_eq!(first.kind, CommandKind::PrepareWorkspace);
     complete(&s, &first, CommandOutput::WorkspaceError {
         workspace_error: error.into(),
@@ -733,9 +729,7 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
         "Title preparation must not create an execution blocker");
     let history = s.task_history(ticket.id, None).unwrap();
     if access_denied {
-        let blocked=s.task_payload(ticket.id).unwrap();
-        assert_eq!(blocked.status,executing.status);
-        assert_eq!(blocked.execution_command,executing.execution_command);
+        assert_waiting_for_title(&s, ticket.id);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         let db = factoryd::database::Connection::open_test(&path).unwrap();
         db.execute("UPDATE events SET created_unix_ms=$1 WHERE aggregate_id=$2 AND kind='command.updated'",
@@ -772,7 +766,7 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
     s.scheduler_tick().unwrap();
     assert!(s.snapshot().unwrap().streams.iter().any(|w| w.ticket_ids == [ticket.id]));
     let history = s.task_history(ticket.id, None).unwrap();
-    assert_eq!(s.task_payload(ticket.id).unwrap().execution_command,executing.execution_command);
+    assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::ImplementationPreparing);
     assert_eq!(s.task_payload(ticket.id).unwrap().intent_title.as_deref(),Some("Recovered"));
     assert!(history.entries.iter().all(|entry|entry.command_id!=Some(decision.id)),
         "Independent title jobs do not become intent execution history");
@@ -1454,7 +1448,7 @@ fn run_discussion_handoff(from_chat: bool) {
     db.execute("UPDATE tickets SET status='discussion_queued',routing_note=$2 WHERE id=$1",
         factoryd::database::params![ticket.id.to_string(),DISCUSSION_OPEN_NOTE]).unwrap();
     store.autostart_runner(runner).unwrap();
-    store.scheduler_tick().unwrap();
+    route_new(&store, ticket.id);
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
     let first = store.pending(runner).unwrap().pop().unwrap();
@@ -2595,17 +2589,16 @@ fn route_new(s: &Store, task: TicketId) {
         {
             return;
         }
-        let c = snap
-            .commands
-            .iter()
-            .find(|c| c.state == CommandState::Pending)
-            .unwrap();
+        let pending = || snap.commands.iter().filter(|c| c.state == CommandState::Pending);
+        let c = pending().find(|c| snap.streams.iter()
+            .any(|s| s.id == c.stream_id && s.goal == "Orchestrator"))
+            .or_else(|| pending().next()).unwrap();
         if c.kind == CommandKind::PrepareWorkspace {
             prepare(s, c);
         } else if c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer") {
             agent_reply(s, c, r#"{"action":"approve"}"#);
         } else {
-            decide(s, c, r#"{"action":"new","reason":"Independent task"}"#);
+            decide(s, c, r#"{"intent_title":"Independent task"}"#);
         }
     }
     panic!("routing did not assign task");
@@ -2650,7 +2643,7 @@ fn fresh_git_requests_preserve_the_whole_prompt_without_model_authorized_target_
             project_id: project.id, requested_session: None, prompt: original.into(), images: vec![],
         }).unwrap();
         store.autostart_runner(runner).unwrap();
-        store.scheduler_tick().unwrap();
+        route_new(&store, task.id);
         prepare(&store, &store.pending(runner).unwrap()[0]);
         store.scheduler_tick().unwrap();
         let first = store.pending(runner).unwrap().pop().unwrap();
@@ -2700,7 +2693,7 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_intents_not_assig
     assert!(wakeup.notified().now_or_never().is_some());
     assert!(store.snapshot().unwrap().tickets.iter().any(|ticket| ticket.id == task.id));
     store.autostart_runner(old).unwrap();
-    store.scheduler_tick().unwrap();
+    route_new(&store, task.id);
     let prep = store.pending(old).unwrap().into_iter()
         .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
     prepare(&store, &prep);
@@ -2714,7 +2707,7 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_intents_not_assig
     let existing=store.task_payload(task.id).unwrap();
     assert!(store.pending(old).unwrap().iter().any(|c|Some(c.id)==existing.execution_command));
     let next=store.save_task(submission("Use the new runner")).unwrap();
-    store.scheduler_tick().unwrap();
+    route_new(&store, next.id);
     let prep = store.pending(new).unwrap().into_iter()
         .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
     prepare(&store, &prep);
@@ -2875,7 +2868,8 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     assert_eq!(follow.prompt, first.prompt);
     assert_eq!(follow.project_id, p.id);
     assert_eq!(s.prompt_session(c.id, direct.clone()).unwrap().id, follow.id);
-    let controller=title_request(&s,&path,first.id,runner);
+    let controller = s.snapshot().unwrap().commands.into_iter().find(|c|
+        c.agent_spec.as_ref().is_some_and(|spec| spec.role == "orchestrator")).unwrap();
     assert!(s.prompt_session(controller.id, PromptSession { request_id: RequestId::new(), ..direct.clone() }).is_err());
     assert!(s.prompt_session(CommandId::new(), PromptSession { request_id: RequestId::new(), ..direct.clone() }).is_err());
     s.scheduler_tick().unwrap();
@@ -2895,7 +2889,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
         db.execute("UPDATE tickets SET requested_session=$1 WHERE id=$2",
             factoryd::database::params![missing.to_string(), orphan.id.to_string()]).unwrap();
     }
-    for _ in 0..2 { s.scheduler_tick().unwrap(); }
+    route_new(&s, orphan.id);
     let problems = s.desktop_snapshot().unwrap().intent_problems;
     assert!(problems.iter().all(|p| p.ticket_id != orphan.id),
         "A missing context reference is not a blocker for a new intent");
@@ -2940,7 +2934,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     assert_eq!(continuing.agent_spec.as_ref().unwrap().files, direct.files);
     assert_eq!(s.task_payload(first.id).unwrap().execution_command, Some(continuing.id));
     let automatic = s.save_task(task("Add division", None)).unwrap();
-    s.scheduler_tick().unwrap();
+    route_new(&s, automatic.id);
     let automatic_command = s.task_payload(automatic.id).unwrap().execution_command;
     let preparation = s.pending(runner).unwrap().into_iter().find(|c| Some(c.id) == automatic_command).unwrap();
     assert_eq!(preparation.kind, CommandKind::PrepareWorkspace);
@@ -3014,17 +3008,11 @@ fn independent_title_replies_cannot_wait_discard_or_reassign_an_intent() {
             .unwrap();
         configure_models(&s);
         s.autostart_runner(runner).unwrap();
-        s.scheduler_tick().unwrap();
-        prepare(&s, &s.pending(runner).unwrap()[0]);
-        s.scheduler_tick().unwrap();
-        let executing=s.task_payload(t.id).unwrap();
-        let c=title_request(&s,&path,t.id,runner);
+        let c = title_request(&s, runner);
         decide(&s, &c, answer);
         s.scheduler_tick().unwrap();
         let db = factoryd::database::Connection::open_test(&path).unwrap();
-        let current=s.task_payload(t.id).unwrap();
-        assert_eq!((current.status,current.execution_command),(executing.status,executing.execution_command));
-        assert!(current.intent_title.is_none());
+        assert_waiting_for_title(&s, t.id);
         db.execute("UPDATE task_title_runs SET after_ms=0 WHERE ticket_id=$1",[t.id.to_string()]).unwrap();
         drop(s);
         let s = Store::open_test(&path).unwrap();
@@ -3036,7 +3024,7 @@ fn independent_title_replies_cannot_wait_discard_or_reassign_an_intent() {
         s.scheduler_tick().unwrap();
         let titled=s.task_payload(t.id).unwrap();
         assert_eq!(titled.intent_title.as_deref(),Some("Follow up"));
-        assert_eq!(titled.execution_command,executing.execution_command);
+        assert_eq!(titled.status, TicketState::ImplementationPreparing);
         assert_eq!(titled.prompt,t.prompt);
         assert!(s.snapshot().unwrap().questions.is_empty());
     }
@@ -3327,26 +3315,22 @@ fn prompt_images_autostart_pause_restart_and_capability_fencing() {
     .unwrap();
     drop(s);
     let s = Store::open_test(&path).unwrap();
+    let title = title_request(&s, runner);
+    assert_eq!(title.agent_spec.as_ref().unwrap().images, vec![image.clone()]);
+    decide(&s, &title, r#"{"intent_title":"Implement with tests"}"#);
     s.scheduler_tick().unwrap();
+    let preparation = s.pending(runner).unwrap().pop().unwrap();
+    prepare(&s, &preparation);
     s.scheduler_tick().unwrap();
     let commands = s.snapshot().unwrap().commands;
-    let db = factoryd::database::Connection::open_test(&path).unwrap();
     let execution=s.task_payload(t.id).unwrap().execution_command.unwrap();
-    let title_id:Option<String>=db.query_row(
-        "SELECT (SELECT command_id FROM task_title_runs WHERE ticket_id=$1)",
-        [t.id.to_string()],|r|r.get(0)).unwrap();
-    let title_id:Option<CommandId>=title_id.map(|id|id.parse().unwrap());
-    assert_eq!(commands.iter().filter(|c|Some(c.id)!=title_id).count(), 2);
+    assert_eq!(commands.iter().filter(|c|c.stream_id != title.stream_id).count(), 2);
     let c = commands.iter().find(|c| c.id == execution).unwrap().clone();
     assert_eq!(
         c.agent_spec.as_ref().unwrap().images,
         vec![image.clone()]
     );
-    let title=title_request(&s,&path,t.id,runner);
     assert_ne!(title.id,c.id);
-    assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM task_title_runs WHERE ticket_id=$1)",
-        [t.id.to_string()],|r|r.get::<_,bool>(0)).unwrap(),
-        "fixture must exercise the independent title backfill");
     let spec = c.agent_spec.as_ref().unwrap();
     assert!(spec.prompt.starts_with(&b.prompt));
     assert_eq!(spec.images, vec![image]);

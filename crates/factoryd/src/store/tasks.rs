@@ -764,8 +764,12 @@ impl Store {
                 if held.is_some() && held!=submission.edit_token.map(|id|id.to_string()) {return Err(StoreError::Invalid("Bearbeitung gehört zu einem anderen Entwurf"));}
                 t
             }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{state_changed_unix_ms:now,key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,session_prompt_request:None,routing_note:String::new(),intent_title:None,intent_title_requested_unix_ms:None,id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};
-            if t.prompt.as_deref() != Some(b.prompt.as_str()) || t.files != submission.files || t.images != b.images {
-                t.intent_title = None;
+             if t.prompt.as_deref() != Some(b.prompt.as_str()) || t.files != submission.files || t.images != b.images {
+                 // A still-streaming title for the previous input must not release the edited intent.
+                 if b.id.is_some() {
+                     tx.execute("DELETE FROM task_title_runs WHERE ticket_id=$1", [t.id.to_string()])?;
+                 }
+                 t.intent_title = None;
                 t.intent_title_requested_unix_ms = None;
             }
             if !submission.draft && t.intent_title_requested_unix_ms.is_none() {

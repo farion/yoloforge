@@ -141,7 +141,7 @@ impl Store {
                 )?;
             }
         }
-        super::routing::save_streamed_title(&tx, &command, &batch.messages)?;
+        let titled = super::routing::save_streamed_title(&tx, &command, &batch.messages)?;
         let status = ArchiveStatus {
             session_id: batch.session_id,
             revision: batch.revision,
@@ -150,7 +150,7 @@ impl Store {
         };
         super::archive_state_storage::save_status(&tx, id, &fingerprint, &status)?;
         tx.commit()?;
-        if status.final_scan_complete { self.wake_scheduler(); }
+        if titled || status.final_scan_complete { self.wake_scheduler(); }
         Ok(status)
     }
     pub fn archive(&self, id: CommandId, after: u64, through: Option<u64>) -> Result<ArchivePage> {

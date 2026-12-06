@@ -755,6 +755,8 @@ mod automatic_runner_tests {
                 request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None, prompt: "Continue work".into(), images: vec![],
             }).unwrap();
+            store.0.get().unwrap().execute("UPDATE tickets SET intent_title='Continue work' WHERE id=$1",
+                [ticket.id.to_string()]).unwrap();
             store.observe_automatic_runner(source, true, true, true).unwrap();
             store.observe_automatic_runner_location(target, true, false, true, server_first).unwrap();
             if server_first {
@@ -910,6 +912,15 @@ mod automatic_runner_tests {
                 assert_eq!(baseline.kind,CommandKind::Checkpoint);
                 store.acknowledge(target, baseline.id, ack(&baseline)).unwrap();
                 complete(&baseline, CommandOutput::CheckpointError {checkpoint_error:"Optional backup unavailable".into()});
+                store.scheduler_tick().unwrap();
+                let title = store.pending(target).unwrap().into_iter().find(|c|
+                    c.stream_id == controller.stream_id && c.agent_spec.as_ref()
+                        .is_some_and(|spec| spec.role == "orchestrator")).unwrap();
+                store.acknowledge(target, title.id, ack(&title)).unwrap();
+                complete(&title, CommandOutput::Agent { agent: AgentProgress {
+                    session_id: title.session_id(), message_id: agent_message_id(title.id),
+                    phase: AgentPhase::Succeeded, summary: r#"{"intent_title":"Offline work"}"#.into(),
+                }});
                 store.scheduler_tick().unwrap();
                 let snapshot = store.snapshot().unwrap();
                 let work = snapshot.tickets.iter().find(|t| t.id == offline_ticket.id).unwrap().execution_command.unwrap();
@@ -1811,8 +1822,16 @@ impl Store {
                 routing_policy.runner_ids = vec![runner];
                 let before_routing=t.clone();
                 tx.execute_batch("SAVEPOINT routing_evaluation")?;
-                let route = if priority.contains(&t.id) && !super::intent_knowledge::enabled(&tx, t.id)? { Ok(super::routing::Route::New) }
-                    else { super::routing::route(&tx, &routing_policy, &mut t) };
+                 let route = (|| {
+                     if !super::routing::prepare_title(&tx, &routing_policy, &mut t, seed.as_ref())? {
+                         return Ok(super::routing::Route::Pending);
+                     }
+                     if priority.contains(&t.id) && !super::intent_knowledge::enabled(&tx, t.id)? {
+                         Ok(super::routing::Route::New)
+                     } else {
+                         super::routing::route(&tx, &routing_policy, &mut t)
+                     }
+                 })();
                 let routed = match route {
                     Ok(route) => route,
                     Err(StoreError::Invalid(reason))

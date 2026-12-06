@@ -46,7 +46,9 @@ fn opening_a_queued_editor_does_not_block_the_scheduler_or_change_the_revision()
     assert_eq!(store.snapshot().unwrap().tickets[0], original);
     store.autostart_runner(RunnerId::new()).unwrap();
     store.scheduler_tick().unwrap();
-    assert!(!store.snapshot().unwrap().editable_tasks.contains_key(&original.id));
+    let queued = store.snapshot().unwrap();
+    assert!(queued.editable_tasks.contains_key(&original.id));
+    assert!(queued.commands.iter().any(|c| c.kind == CommandKind::PrepareWorkspace));
     let mut save = submission(p.id, false);
     save.task.id = Some(original.id);
     save.task.expected_revision = original.revision;
@@ -142,9 +144,14 @@ fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release
 #[test]
 fn tasks_cannot_be_edited_after_automatic_work_session_assignment() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open_test(&dir.path().join("routing.state")).unwrap();
+    let path = dir.path().join("routing.state");
+    let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let original = store.submit_task(submission(p.id, false)).unwrap();
+    // This fixture starts after the separate title request has produced a name.
+    factoryd::database::Connection::open_test(&path).unwrap().execute(
+        "UPDATE tickets SET intent_title='Datei prüfen' WHERE id=$1",
+        [original.id.to_string()]).unwrap();
     store.autostart_runner(RunnerId::new()).unwrap();
     store.scheduler_tick().unwrap();
     let snapshot = store.snapshot().unwrap();
