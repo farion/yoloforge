@@ -1614,8 +1614,10 @@ mod tests {
             target.restarting = result.is_err().then(RequestId::new);
             app.backend.emit_for_test(crate::backend::Event::LocalRunners(crate::local_runners::Report {
                 runners: Some(vec![target.clone(), other.clone()]),
-                result,
-                user_error: None,
+                outcome: match result {
+                    Ok(message) => crate::local_runners::Outcome::Finished(message),
+                    Err(diagnostic) => crate::local_runners::Outcome::Failed { diagnostic, message: None },
+                },
             }));
             app.receive();
             let (card, labels, spinner) = draw(&mut app);

@@ -441,7 +441,7 @@ pub struct App {
     pub local_runners_busy: bool,
     pub(crate) restarting_runner: Option<RunnerId>,
     pub action_errors: Vec<(u64, String)>,
-    restore_local_runners: bool,
+    pub(crate) restore_local_runners_at: Option<Instant>,
     pub factory_flow: crate::overview::FlowState,
     pub markdown_cache: egui_commonmark::CommonMarkCache,
     pub task_payloads: BTreeMap<TicketId, std::sync::Arc<Ticket>>,
@@ -621,7 +621,7 @@ impl App {
             local_runners_busy: false,
             restarting_runner: None,
             action_errors: vec![],
-            restore_local_runners: true,
+            restore_local_runners_at: None,
             markdown_cache: egui_commonmark::CommonMarkCache::default(),
             task_payloads: BTreeMap::new(),
             intent_archive: Default::default(),
@@ -797,7 +797,7 @@ impl App {
         });
         self.server = server;
         self.server_peer = None;
-        self.restore_local_runners = true;
+        self.restore_local_runners_at = Some(Instant::now());
         self.snapshot = None;
         self.factory_flow.cancel_activity_requests();
         self.confirmed_session_prompts.clear();
@@ -901,6 +901,18 @@ impl App {
             self.backend.context().request_repaint();
         }
         self.backend.local_runners(self.server.clone(), action);
+    }
+    pub(crate) fn take_due_local_runner_restore(&mut self, now: Instant) -> bool {
+        if !self.online || !self.backend.is_connected() || self.local_runners_busy {
+            return false;
+        }
+        let Some(at) = self.restore_local_runners_at else { return false; };
+        if at > now {
+            self.backend.context().request_repaint_after(at - now);
+            return false;
+        }
+        self.restore_local_runners_at = None;
+        true
     }
     pub fn disconnect(&mut self) {
         egui::Popup::close_all(self.backend.context());
@@ -2521,10 +2533,6 @@ impl App {
                     }
                     self.sync_offline_tasks(reconnected);
                     self.reconcile_deliveries(Instant::now(), reconnected);
-                    if self.restore_local_runners && !self.local_runners_busy && !cfg!(test) {
-                        self.restore_local_runners = false;
-                        self.manage_local_runners(crate::local_runners::Action::Restore);
-                    }
                     if reconnected {
                         self.record_connection_log(crate::diagnostics::Severity::Info, "Factory connection restored".into());
                         self.notice_success(crate::tr!("Wieder mit der Factory verbunden."));
@@ -3924,19 +3932,25 @@ impl App {
                     Err(e) => self.notice_error(e),
                 },
                 Event::LocalRunners(report) => {
-                    let crate::local_runners::Report { runners, result, user_error } = report;
+                    use crate::local_runners::{Outcome, Report};
+                    let Report { runners, outcome } = report;
                     self.local_runners_busy = false;
                     self.restarting_runner = None;
                     if let Some(runners) = runners { self.local_runners = runners; }
-                    match result {
-                        Ok(Some(message)) => self.notice(message),
-                        Ok(None) => {},
-                        Err(error) => {
-                            self.action_errors.push((crate::overview::now_ms(), error));
+                    match outcome {
+                        Outcome::Finished(Some(message)) | Outcome::Waiting(message) => self.notice(message),
+                        Outcome::Finished(None) => {},
+                        Outcome::RetryRestore { server } => {
+                            if self.server == server && self.backend.is_connected() {
+                                self.restore_local_runners_at = Some(Instant::now() + Duration::from_secs(5));
+                            }
+                        }
+                        Outcome::Failed { diagnostic, message } => {
+                            self.action_errors.push((crate::overview::now_ms(), diagnostic));
                             if self.action_errors.len() > 50 {
                                 self.action_errors.remove(0);
                             }
-                            self.notice_error(user_error.unwrap_or_else(|| crate::tr!(
+                            self.notice_error(message.unwrap_or_else(|| crate::tr!(
                                 "Lokale Runner-Aktion fehlgeschlagen. Details stehen im Log."
                             ).into()));
                         }
@@ -3984,6 +3998,9 @@ impl App {
                     }
                 }
             }
+        }
+        if !cfg!(test) && self.take_due_local_runner_restore(Instant::now()) {
+            self.manage_local_runners(crate::local_runners::Action::Restore);
         }
         crate::project_settings::advance_background(self);
     }

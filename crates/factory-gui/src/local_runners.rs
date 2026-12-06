@@ -1,13 +1,14 @@
 //! Durable, owner-verified desktop runner processes. Closing the GUI never stops them.
 use anyhow::{bail, ensure, Context, Result};
 use factory_core::*;
-use factory_protocol::{client::FactoryClient, *};
+use factory_protocol::{client::{ClientError, FactoryClient}, *};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -54,8 +55,14 @@ pub enum Action {
 }
 pub struct Report {
     pub runners: Option<Vec<LocalRunner>>,
-    pub result: Result<Option<String>, String>,
-    pub user_error: Option<String>,
+    pub outcome: Outcome,
+}
+
+pub enum Outcome {
+    Finished(Option<String>),
+    Waiting(String),
+    RetryRestore { server: String },
+    Failed { diagnostic: String, message: Option<String> },
 }
 
 #[derive(Debug)]
@@ -68,6 +75,34 @@ impl std::fmt::Display for ConfirmationPending {
 }
 
 impl std::error::Error for ConfirmationPending {}
+
+#[derive(Debug)]
+struct CatalogBusy;
+
+impl std::fmt::Display for CatalogBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::tr!("Lokale Runner werden bereits von einer anderen GUI verwaltet"))
+    }
+}
+
+impl std::error::Error for CatalogBusy {}
+
+#[derive(Debug)]
+struct RestoreDeferred;
+
+impl std::fmt::Display for RestoreDeferred {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Local runner restore will retry after the Factory becomes available")
+    }
+}
+
+impl std::error::Error for RestoreDeferred {}
+
+pub(crate) fn builtin_start_error(error: anyhow::Error) -> Option<String> {
+    // The catalog will be reconciled after connecting to the healthy local Factory.
+    (!error.is::<ConfirmationPending>() && !error.is::<CatalogBusy>() && !factory_temporarily_unavailable(&error))
+        .then(|| format!("{error:#}"))
+}
 
 fn config_dir() -> Result<PathBuf> {
     let dirs = directories::ProjectDirs::from("de", "yoloforge", "YoloForge")
@@ -111,9 +146,11 @@ fn lock(dir: &Path) -> Result<fs::File> {
         options.mode(0o600);
     }
     let file = options.open(dir.join("local-runners.lock"))?;
-    file.try_lock().context(crate::tr!(
-        "Lokale Runner werden bereits von einer anderen GUI verwaltet"
-    ))?;
+    match file.try_lock() {
+        Ok(()) => {},
+        Err(fs::TryLockError::WouldBlock) => return Err(CatalogBusy.into()),
+        Err(fs::TryLockError::Error(error)) => return Err(error.into()),
+    }
     Ok(file)
 }
 
@@ -360,8 +397,11 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
                 .split(|b| *b == 0)
                 .any(|arg| arg == b"--managed-opencode");
             if !managed && runner.server != crate::persistence::LOCAL_FACTORY_URL {
-                ensure!(!client.runner_work_status(runner.id).await?.busy,
-                crate::tr!("Runner hat laufende oder ungeklärte Aufträge; automatische OpenCode-Einrichtung wartet bis zum nächsten Verbinden."));
+                if client.runner_work_status(runner.id).await?.busy {
+                    return Err(ConfirmationPending(crate::tr!(
+                        "Runner bearbeitet noch Aufträge. Die automatische OpenCode-Einrichtung wartet bis zum nächsten Verbinden."
+                    ).into()).into());
+                }
                 stop(runner).await?;
             }
         }
@@ -374,30 +414,47 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
         start(runner)?;
         None
     };
-    // A restarted runner may have to wait for its previous registration lease.
-    for attempt in 0..300 {
-        let root = runner.root()?;
-        if attempt < 20 && find_process(runner, &root)?.is_none() {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            continue;
-        }
-        ensure!(
-            find_process(runner, &root)?.is_some(),
-            "{}",
-            startup_diagnostic(&root, &runner.name)
-        );
-        let ready=if let Some(instance)=expected {
-            restart_confirmed(&client.runner_restart_status(runner.id).await?,instance)
-        } else {
-            client.runner_work_status(runner.id).await?.ready
-        };
-        if ready {
-            return Ok(());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    confirm_start(client, runner, expected).await
+}
+
+fn factory_temporarily_unavailable(error: &anyhow::Error) -> bool {
+    match error.downcast_ref::<ClientError>() {
+        Some(ClientError::Transport | ClientError::DesktopSnapshotTimeout) => true,
+        Some(ClientError::Http { status, .. }) => status.is_server_error() || status.as_u16() == 429,
+        _ => false,
     }
+}
+
+async fn confirm_start(client: &FactoryClient, runner: &LocalRunner, expected: Option<InstanceId>) -> Result<()> {
+    let root = runner.root()?;
+    let started = tokio::time::Instant::now();
+    // The previous registration lease can take up to 60 seconds to expire.
+    let deadline = started + Duration::from_secs(75);
+    loop {
+        if find_process(runner, &root)?.is_none() {
+            if started.elapsed() < Duration::from_secs(2) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+            bail!("{}", startup_diagnostic(&root, &runner.name));
+        }
+        let readiness = tokio::time::timeout_at(deadline, async {
+            Ok::<_, anyhow::Error>(if let Some(instance) = expected {
+                restart_confirmed(&client.runner_restart_status(runner.id).await?, instance)
+            } else {
+                client.runner_work_status(runner.id).await?.ready
+            })
+        }).await;
+        match readiness {
+            Ok(Ok(true)) => return Ok(()),
+            Ok(Err(error)) if !factory_temporarily_unavailable(&error) => return Err(error),
+            _ if tokio::time::Instant::now() >= deadline => break,
+            _ => tokio::time::sleep(Duration::from_millis(250)).await,
+        }
+    }
+    ensure!(find_process(runner, &root)?.is_some(), "{}", startup_diagnostic(&root, &runner.name));
     Err(ConfirmationPending(crate::tr!(
-        "Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode.",
+        "Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode."
     ).into()).into())
 }
 
@@ -576,27 +633,11 @@ async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: b
     if root.join("runner.lock").exists() { wait_for_journal_release(&root).await?; }
     let instance = InstanceId::new();
     start_instance(runner, Some(instance))?;
-    for attempt in 0..300 {
-        if attempt >= 20 {
-            ensure!(find_process(runner, &root)?.is_some(), "{}", startup_diagnostic(&root, &runner.name));
-        }
-        let status = client.runner_restart_status(runner.id).await?;
-        // The prior registration can remain online until its lease expires.
-        // Only this exact newly spawned instance confirms a successful restart.
-        if restart_confirmed(&status, instance) {
-            if let Some(request) = runner.restarting {
-                client.release_runner_restart(runner.id, request).await?;
-            }
-            return Ok(());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    confirm_start(client, runner, Some(instance)).await?;
+    if let Some(request) = runner.restarting {
+        client.release_runner_restart(runner.id, request).await?;
     }
-    if recovery_start {
-        return Err(ConfirmationPending(crate::tr!("Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode.").into()).into());
-    }
-    Err(ConfirmationPending(crate::tr!(
-        "Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode."
-    ).into()).into())
+    Ok(())
 }
 
 fn restart_confirmed(status: &RunnerRestartStatus, expected: InstanceId) -> bool {
@@ -729,7 +770,8 @@ async fn remove(
 }
 
 pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Report {
-    let starts_runner = matches!(&action, Action::Add | Action::Restore | Action::Restart { .. });
+    let restoring = matches!(&action, Action::Restore);
+    let starts_runner = restoring || matches!(&action, Action::Add | Action::Restart { .. });
     let result = async {
         if let Action::RemoveRemote(id) = action {
             client.remove_runner(id).await?;
@@ -788,7 +830,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
             }
             Action::Restore => {
                 let mut errors = vec![];
-                let mut awaiting_confirmation = 0;
+                let mut retry = false;
                 for index in 0..runners.len() {
                     if !runners[index].visible(server) {
                         continue;
@@ -808,35 +850,59 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                     }
                     .await;
                     if let Err(error) = restored {
-                        awaiting_confirmation += usize::from(error.is::<ConfirmationPending>());
-                        errors.push(format!("{}: {error:#}", runners[index].name));
+                        if error.is::<ConfirmationPending>() {
+                            // A running process keeps trying on its own. Don't start it again.
+                        } else if factory_temporarily_unavailable(&error)
+                            && !runners[index].removing && runners[index].restarting.is_none()
+                        {
+                            retry = true;
+                        } else {
+                            // Preserve the concrete cause for classification if only one runner failed.
+                            errors.push(error.context(runners[index].name.clone()));
+                        }
                     }
                 }
-                if !errors.is_empty() && awaiting_confirmation == errors.len() {
-                    return Err(ConfirmationPending(errors.join("\n")).into());
+                if errors.len() == 1 {
+                    return Err(errors.pop().unwrap());
                 }
-                ensure!(errors.is_empty(), "{}", errors.join("\n"));
+                ensure!(errors.is_empty(), "{}", errors.iter().map(|error| format!("{error:#}")).collect::<Vec<_>>().join("\n"));
+                if retry {
+                    return Err(RestoreDeferred.into());
+                }
                 None
             }
         };
         Ok::<_, anyhow::Error>(message)
     }
     .await;
-    let user_error = result.as_ref().err().and_then(|error| runner_action_message(starts_runner, error));
     Report {
         runners: load().ok(),
-        result: result.map_err(|e| format!("{e:#}")),
-        user_error,
+        outcome: action_outcome(result, server, restoring, starts_runner),
+    }
+}
+
+fn action_outcome(result: Result<Option<String>>, server: &str, restoring: bool, starts_runner: bool) -> Outcome {
+    match result {
+        Ok(message) => Outcome::Finished(message),
+        Err(error) if restoring && (error.is::<CatalogBusy>() || error.is::<RestoreDeferred>()) => {
+            Outcome::RetryRestore { server: server.into() }
+        }
+        Err(error) if error.is::<ConfirmationPending>() => {
+            Outcome::Waiting(error.downcast_ref::<ConfirmationPending>().unwrap().0.clone())
+        }
+        Err(error) => Outcome::Failed {
+            message: runner_action_message(starts_runner, &error),
+            diagnostic: format!("{error:#}"),
+        },
     }
 }
 
 fn runner_action_message(starts_runner: bool, error: &anyhow::Error) -> Option<String> {
-    use factory_protocol::client::ClientError;
     if matches!(error.downcast_ref::<ClientError>(), Some(ClientError::Http { code: Some(ErrorCode::WorkConflict), .. })) {
         return Some(crate::tr!("Runner hat laufende oder ungeklärte Aufträge. Diese zuerst abschließen.").into());
     }
-    if error.is::<ConfirmationPending>() {
-        return Some(crate::tr!("Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode.").into());
+    if let Some(error) = error.downcast_ref::<CatalogBusy>() {
+        return Some(error.to_string());
     }
     (starts_runner && incompatible_registration(error)).then(|| {
         crate::tr!("Runner kann nicht gestartet werden: Serverversion inkompatibel.").into()
@@ -1143,9 +1209,32 @@ mod tests {
     fn simultaneous_guis_cannot_manage_the_same_processes_twice() {
         let root = tempfile::tempdir().unwrap();
         let first = lock(root.path()).unwrap();
-        assert!(lock(root.path()).is_err());
+        let error = lock(root.path()).unwrap_err();
+        assert!(matches!(action_outcome(Err(error), "https://factory.example", true, true),
+            Outcome::RetryRestore { server } if server == "https://factory.example"));
         drop(first);
         assert!(lock(root.path()).is_ok());
+        assert!(!lock(&root.path().join("missing")).unwrap_err().is::<CatalogBusy>());
+    }
+
+    #[test]
+    fn runner_confirmation_distinguishes_factory_retries_from_real_failures() {
+        fn response(code: u16) -> anyhow::Error {
+            ClientError::Http { status: code.try_into().unwrap(), code: None, current_revision: None }.into()
+        }
+
+        for error in [ClientError::Transport.into(), response(429), response(503)] {
+            assert!(factory_temporarily_unavailable(&error));
+            assert!(builtin_start_error(error).is_none());
+        }
+        for error in [response(401), response(403), ClientError::InvalidResponse.into()] {
+            assert!(!factory_temporarily_unavailable(&error));
+            assert!(builtin_start_error(error).is_some());
+        }
+        let pending = || ConfirmationPending("Waiting for OpenCode".into()).into();
+        assert!(builtin_start_error(pending()).is_none());
+        assert!(matches!(action_outcome(Err(pending()), "https://factory.example", false, true),
+            Outcome::Waiting(message) if message == "Waiting for OpenCode"));
     }
 
     #[test]

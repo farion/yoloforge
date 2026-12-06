@@ -345,7 +345,9 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
 fn inbox_offers_reset_after_merger_only_with_a_compatible_runner() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.tickets[0].status=TicketState::IntegrationCheckoutBlocked;
+    s.tickets[0].status = TicketState::MergerExhausted;
+    s.streams[0].status = StreamState::Blocked;
+    s.questions.clear();
     let mut merger = s.commands[0].clone();
     merger.id = CommandId::new();
     merger.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
@@ -366,18 +368,26 @@ fn inbox_offers_reset_after_merger_only_with_a_compatible_runner() {
     s.runners[0].capabilities.push(DRAFT_RESET_CAPABILITY.into());
     app.navigate(Target::IntentProblem(project, ticket));
     let ctx = app.backend.context().clone();
-    let has_reset = |app: &mut App| {
+    let inbox_labels = |app: &mut App| {
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
             ..Default::default()
         }, |ctx| app.draw_shell(ctx));
         let mut labels = Vec::new();
         for shape in &output.shapes { shape_text(&shape.shape, &mut labels); }
-        labels.iter().any(|label| label == crate::tr!("Zurück zum Entwurf"))
+        labels
     };
-    assert!(!has_reset(&mut app));
+    let reset_label = crate::tr!("Zurück zum Entwurf");
+    let labels = inbox_labels(&mut app);
+    assert!(labels.iter().any(|label| label == "Übernahme blockiert"), "The blocker must be visible even when the runner cannot reset it");
+    assert!(!labels.iter().any(|label| label == reset_label));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].capabilities.push(MERGER_DRAFT_RESET_CAPABILITY.into());
-    assert!(has_reset(&mut app));
+    assert!(inbox_labels(&mut app).iter().any(|label| label == reset_label));
+
+    // Automatic Merger recovery is not an active Inbox case, regardless of runner capabilities.
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::IntegrationCheckoutBlocked;
+    let labels = inbox_labels(&mut app);
+    assert!(!labels.iter().any(|label| label == reset_label || label == "Übernahme blockiert"));
 }
 
 #[test]
@@ -2714,7 +2724,8 @@ fn runner_failures_remain_in_diagnostics_after_successful_factory_polls() {
     let user_error = "Runner kann nicht gestartet werden: Serverversion inkompatibel.";
     app.local_runners_busy = true;
     app.backend.emit_for_test(crate::backend::Event::LocalRunners(crate::local_runners::Report {
-        runners: None, result: Err(error.into()), user_error: Some(user_error.into()),
+        runners: None,
+        outcome: crate::local_runners::Outcome::Failed { diagnostic: error.into(), message: Some(user_error.into()) },
     }));
     app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(snapshot)));
     app.receive();
@@ -2723,6 +2734,7 @@ fn runner_failures_remain_in_diagnostics_after_successful_factory_polls() {
     assert_eq!(app.action_errors.len(), 1);
     assert_eq!(app.action_errors[0].1, error);
     assert_eq!(app.notices.last().unwrap().0, user_error);
+    assert_eq!(app.notices.last().unwrap().2, crate::app::ToastKind::Error);
     assert!(!app.notices.last().unwrap().0.contains("Konfiguration ungültig"));
     app.settings.page = Page::Diagnostics;
     app.query.clear();
@@ -2738,6 +2750,48 @@ fn runner_failures_remain_in_diagnostics_after_successful_factory_polls() {
     for shape in output.unwrap().shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|text| text.contains("Konfiguration ungültig")), "{text:?}");
     assert!(text.iter().any(|text| text.contains("/private/factory-runner.log")));
+}
+
+#[test]
+fn runner_start_waits_without_error_and_automatic_restore_retries_for_the_same_factory() {
+    use crate::{app::ToastKind, backend::Event, local_runners::{Outcome, Report}};
+
+    let mut app = fixture();
+    app.backend.use_manual_snapshots_for_test();
+    app.online = false;
+    app.connect("http://127.0.0.1:9".into(), "test-runner-start-".repeat(3)).unwrap();
+    app.restore_local_runners_at = None;
+    app.local_runners_busy = true;
+    let started = std::time::Instant::now();
+    app.backend.emit_for_test(Event::LocalRunners(Report {
+        runners: None, outcome: Outcome::RetryRestore { server: app.server.clone() },
+    }));
+    app.receive();
+    let retry = app.restore_local_runners_at.unwrap();
+    assert!(retry >= started + std::time::Duration::from_secs(5));
+    assert!(!app.local_runners_busy);
+    assert!(app.notices.is_empty());
+    assert!(app.action_errors.is_empty());
+    assert!(!app.take_due_local_runner_restore(retry), "Offline restores must wait for a connection");
+    app.online = true;
+    assert!(!app.take_due_local_runner_restore(started), "A restore must use the retry delay");
+    assert!(app.take_due_local_runner_restore(retry));
+    assert!(!app.take_due_local_runner_restore(retry), "A scheduled restore must run only once");
+
+    app.backend.emit_for_test(Event::LocalRunners(Report {
+        runners: None, outcome: Outcome::RetryRestore { server: "https://previous.invalid".into() },
+    }));
+    app.receive();
+    assert!(app.restore_local_runners_at.is_none());
+    assert!(app.notices.is_empty());
+
+    app.backend.emit_for_test(Event::LocalRunners(Report {
+        runners: None, outcome: Outcome::Waiting("Der Runner wartet auf OpenCode.".into()),
+    }));
+    app.receive();
+    assert_eq!(app.notices.len(), 1);
+    assert_eq!(app.notices[0].2, ToastKind::Info);
+    assert!(app.action_errors.is_empty());
 }
 
 #[test]
@@ -3868,14 +3922,23 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
 fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.tickets[0].status=TicketState::IntegrationCheckoutBlocked;
+    s.tickets[0].status = TicketState::Blocked;
+    s.streams[0].status = StreamState::Blocked;
+    s.questions.clear();
+    let command = &mut s.commands[0];
+    command.state = CommandState::Failed;
+    let progress = command.agent_progress.as_mut().unwrap();
+    progress.phase = AgentPhase::Failed;
+    progress.summary = "Implementation failed".into();
+    command.result = Some(CommandOutput::Agent { agent: progress.clone() });
     let project = s.projects[0].id;
     let ticket = s.tickets[0].id;
     let command = &s.commands[0];
     s.intent_problems.push(IntentProblem {
-        ticket_id: ticket, command_id: command.id, reason: "Unpublished changes".into(), solution: None, mcp: None,
+        ticket_id: ticket, command_id: command.id, reason: "Implementation failed".into(), solution: None, mcp: None,
     });
     assert_eq!(inbox_problems(s, project).count(), 1);
+    assert_eq!(inbox_problems_for_tab(s, project, true).count(), 0);
     s.draft_resets.push(DraftReset {
         request_id: RequestId::new(), ticket_id: ticket, command_id: command.id, root_id: command.session_root(),
         stream_id: command.stream_id, ownership_epoch: command.ownership_epoch, merger_commands: vec![],
@@ -3884,8 +3947,9 @@ fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation(
     assert_eq!(inbox_problems_for_tab(s, project, true).count(), 1);
     s.draft_resets.clear();
     s.tickets[0].draft = true;
-    s.tickets[0].status=TicketState::Draft;
+    s.tickets[0].status = TicketState::Draft;
     s.tickets[0].execution_command = None;
+    assert_eq!(inbox_problems(s, project).count(), 0);
     assert_eq!(inbox_problems_for_tab(s, project, true).count(), 1);
 }
 

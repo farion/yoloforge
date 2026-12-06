@@ -646,7 +646,7 @@ pub async fn start_local() -> Result<LocalConnection> {
     // The control API is healthy. Keep it reachable even when its worker cannot
     // authenticate/start, otherwise the user cannot open Settings to repair access.
     let runner_error = crate::local_runners::ensure_builtin(&client, &server, &root).await
-        .err().map(|error| format!("{error:#}"));
+        .err().and_then(crate::local_runners::builtin_start_error);
     startup.0 = false;
     Ok(LocalConnection {
         server,

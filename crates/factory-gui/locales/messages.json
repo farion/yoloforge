@@ -3536,9 +3536,9 @@
     "Gespeicherter Runner-Zugang fehlt",
     "Saved Runner credentials missing"
   ],
-  "Runner hat laufende oder ungeklärte Aufträge; automatische OpenCode-Einrichtung wartet bis zum nächsten Verbinden.": [
-    "Runner hat laufende oder ungeklärte Aufträge; automatische OpenCode-Einrichtung wartet bis zum nächsten Verbinden.",
-    "Runner has running or unresolved jobs; automatic OpenCode setup waits until the next connection."
+  "Runner bearbeitet noch Aufträge. Die automatische OpenCode-Einrichtung wartet bis zum nächsten Verbinden.": [
+    "Runner bearbeitet noch Aufträge. Die automatische OpenCode-Einrichtung wartet bis zum nächsten Verbinden.",
+    "The Runner still has active jobs. Automatic OpenCode setup will wait until the next connection."
   ],
   "Runner läuft, aber die Factory hat die Anmeldung noch nicht bestätigt. Runner bleibt gespeichert.": [
     "Runner läuft, aber die Factory hat die Anmeldung noch nicht bestätigt. Runner bleibt gespeichert.",
