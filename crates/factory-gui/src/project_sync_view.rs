@@ -1,5 +1,5 @@
 //! Project-scoped synchronization and explicit, recoverable Factory-wins repair.
-use crate::{app::{App, ToastKind, AMBER, BLUE, GREEN, MUTED, RED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
+use crate::{app::{App, ToastKind, AMBER, BLUE, GREEN, MUTED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
 use egui::{Color32, RichText};
 use factory_core::*;
 use factory_protocol::{project_sync as wire, Snapshot};
@@ -586,6 +586,7 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::RED;
     use std::sync::Arc;
 
     #[test]
@@ -743,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn project_sync_status_requires_receipts_and_prioritizes_errors_over_activity() {
+    fn project_sync_status_requires_receipts_and_prioritizes_live_recovery_over_old_errors() {
         let mut app = fixture();
         let project = app.settings.project.unwrap();
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
@@ -756,6 +757,8 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync_status.get_mut(&project).unwrap().syncing = true;
         assert_eq!(summary(&app), Status::Syncing);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(), "conflict".into());
+        assert_eq!(summary(&app), Status::Syncing);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync_status.get_mut(&project).unwrap().syncing=false;
         assert_eq!(summary(&app), Status::Retrying);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().blocked.clear();
         app.online = false;
