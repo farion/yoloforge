@@ -161,7 +161,9 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                         ticket.routing_note=reason.clone();
                         super::scheduler::save_ticket(tx,&mut ticket)?;
                     }
-                    super::desktop::require_intent_attention(tx,&ticket,&reason)?;
+                    if row.blocker.is_some() {
+                        super::desktop::require_intent_attention(tx,&ticket,&reason)?;
+                    }
                 }
                 continue;
             }

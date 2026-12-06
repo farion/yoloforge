@@ -309,21 +309,25 @@ pub(crate) fn agent_running(s: &Snapshot, command: &RunnerCommand) -> bool {
         .contains(&session_status(s, command))
 }
 
+fn completed_card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
+    Card {
+        ticket,
+        command: task_command(s, ticket),
+        stage: Stage::Result,
+        waiting: false,
+        failure: None,
+        active: false,
+        working: false,
+        agent_running: false,
+        success: true,
+    }
+}
+
 fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
     let command = task_command(s, ticket);
     let success = task_bucket(s, ticket) == TaskBucket::Archive;
     if success {
-        return Card {
-            ticket,
-            command,
-            stage: Stage::Result,
-            waiting: false,
-            failure: None,
-            active: false,
-            working: false,
-            agent_running: false,
-            success: true,
-        };
+        return completed_card(s, ticket);
     }
     // A stream can still contain an older execution while this Intent is queued
     // for a new run. Only use the stream fallback for legacy, already started work.
@@ -743,7 +747,14 @@ fn flow_cards<'a, 'state>(
         {
             return None;
         }
-        let card = card(s, ticket);
+        // The server's archive classification starts the expiry timer. Use
+        // that same evidence for the lane, even if an older command summary
+        // or a changed routing-note spelling still looks unpublished.
+        let card = if state.deadlines.contains_key(&ticket.id) {
+            completed_card(s, ticket)
+        } else {
+            card(s, ticket)
+        };
         (card.stage != Stage::Result || card.success).then_some(card)
     })
 }
@@ -1613,6 +1624,41 @@ mod tests {
         let tile = card(&snapshot, snapshot.tickets.iter().find(|task| task.id == ticket).unwrap());
         assert!(tile.command.is_none());
         assert_eq!(card_actor(&snapshot, &tile), "Test-Runner");
+    }
+
+    #[test]
+    fn server_confirmed_completion_moves_to_completed_immediately_for_exactly_two_minutes() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.questions.clear();
+        s.tickets[0].execution_command=Some(s.commands[0].id);
+        s.commands[0].agent_spec.as_mut().unwrap().role=MERGER_ROLE.into();
+        s.commands[0].state=CommandState::Succeeded;
+        s.commands[0].result=Some(CommandOutput::Agent {agent:AgentProgress {
+            session_id:s.commands[0].session_id(),message_id:agent_message_id(s.commands[0].id),
+            phase:AgentPhase::Succeeded,summary:INTEGRATION_WAITING_NOTE.into(),
+        }});
+        let id=s.tickets[0].id;
+        let wall=1_000_000;
+        let mut flow=FlowState::default();
+        s.tickets[0].status=TicketState::Validating;
+        flow.observe_paged("server",&s,true,wall-1,&BTreeSet::new());
+        assert_eq!(lanes(&s,&flow,None)[Stage::Validation as usize].cards.len(),1);
+        s.tickets[0].status=TicketState::Done;
+        // Server evidence must not depend on translating or recognizing prose.
+        s.tickets[0].routing_note="Verified by the configured destination".into();
+        s.tickets[0].updated_unix_ms=wall;
+        let archived=BTreeSet::from([id]);
+        for elapsed in [0,1,60_000,119_999] {
+            flow.observe_paged("server",&s,true,wall+elapsed,&archived);
+            let columns=lanes(&s,&flow,None);
+            assert!(columns[Stage::Validation as usize].cards.is_empty());
+            assert_eq!(columns[Stage::Result as usize].cards.len(),1);
+            assert!(columns[Stage::Result as usize].cards[0].success);
+        }
+        flow.observe_paged("server",&s,true,wall+120_000,&archived);
+        assert!(lanes(&s,&flow,None).iter().all(|lane|lane.cards.is_empty()));
+        flow.observe_paged("server",&s,true,wall+180_000,&archived);
+        assert!(lanes(&s,&flow,None).iter().all(|lane|lane.cards.is_empty()));
     }
 
     #[test]
