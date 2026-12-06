@@ -13,6 +13,16 @@
 
 ## Verbindlicher Intent-Zustand und Client-Parität
 
+- **Verbotene Formulierung — immer:** Niemals „ungeklärt“ in selbst formulierten
+  Texten verwenden: weder in Antworten, Erklärungen, Statusbezeichnungen noch
+  Zustandsmeldungen. Ohne Ausnahme und auch nicht in Kombinationen
+  wie „Ausgang ungeklärt“, „Zustellung ungeklärt“ oder „Beendigung ungeklärt“.
+  Ebenso keine anderssprachige pauschale Ersatzfloskel. Stattdessen den konkret
+  belegten Zustand benennen: Was ist passiert, welcher Dienst oder Nachweis fehlt,
+  was läuft tatsächlich weiter oder welche konkrete Aktion ist erforderlich?
+  Unterschiedliche Ursachen nicht hinter einer vagen Sammelbezeichnung verstecken.
+  Keine Erfolge, Fehler oder erneuten Ausführungen erfinden, um einen Status
+  loszuwerden. Native Originaltexte im Verlauf nicht umschreiben oder verändern.
 - **Eine fachliche Wahrheit.** Intents haben einen eindeutigen, typisierten
   fachlichen Zustand. Statusanzeige, erlaubte Aktionen, Filter, Archivierung
   und Overview-Zuordnung werden daraus abgeleitet. Ablaufnotizen und andere
