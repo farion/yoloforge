@@ -33981,6 +33981,12 @@
       "protocol.project_sync.MainDeliveryReceipt": {
         "type": "object",
         "properties": {
+          "wait": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/protocol.project_sync.MainDeliveryWait"},
+              {"type": "null"}
+            ]
+          },
           "lease": {
             "anyOf": [
               {
@@ -34043,6 +34049,11 @@
           "clean",
           "checked_out"
         ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MainDeliveryWait": {
+        "type": "string",
+        "enum": ["checkout_busy", "factory_reconciliation"],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },
       "protocol.project_sync.MainTarget": {

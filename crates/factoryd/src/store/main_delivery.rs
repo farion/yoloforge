@@ -15,6 +15,10 @@ const WORK: &str = "SELECT d.request_id,d.project_id,d.integration_sequence,d.ru
     WHERE d.runner_id=$1 AND NOT p.paused AND s.head IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=d.project_id)";
 
+fn delivery_state(success:bool,waiting:bool)->&'static str {
+    if success {"confirmed"} else if waiting {"pending"} else {"blocked"}
+}
+
 pub(super) const CONFIRMED_SQL: &str = "EXISTS(SELECT 1 FROM integration_main_deliveries md
     JOIN project_main_targets mt ON mt.project_id=md.project_id AND mt.revision=md.target_revision
         AND mt.runner_id=md.runner_id AND mt.path=md.path AND mt.branch=md.branch
@@ -37,6 +41,14 @@ fn decode(row: &pg::Row) -> pg::Result<wire::MainDelivery> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_typed_waits_remain_pending_and_real_errors_remain_blocked() {
+        assert_eq!(delivery_state(false,true),"pending");
+        assert_eq!(delivery_state(false,false),"blocked");
+        assert_eq!(delivery_state(true,false),"confirmed");
+        let source=include_str!("project_integrations.rs");
+        assert_eq!(source.matches("md.state='blocked' THEN md.blocker").count(),3);
+    }
     #[test]
     fn stateless_main_completion_requires_durable_destination_identity_not_cache_readiness() {
         for field in ["mt.revision=md.target_revision","mt.runner_id=md.runner_id",
@@ -170,11 +182,13 @@ impl Store {
             ORDER BY d.retry_after_ms,d.sequence LIMIT 1"),params![runner.to_string(),crate::unix_ms()],decode).optional()?;
         if let Some(next)=&mut next {
             let token=RequestId::new();
-            db.execute("UPDATE integration_main_deliveries SET retry_after_ms=$1,lease_until_ms=$2,
+            db.execute("UPDATE integration_main_deliveries SET state='pending',blocker=NULL,retry_after_ms=$1,lease_until_ms=$2,
                 lease_token=$3 WHERE request_id=$4",
                 params![crate::unix_ms().saturating_add(10_000),crate::unix_ms().saturating_add(120_000),
                     token.to_string(),next.request.to_string()])?;
             next.lease=Some(token);
+            super::intent_state::integration_transition(&db,next.project,next.integration)?;
+            super::sync_targets::changed(&db,next.project)?;
         }
         db.commit()?;
         Ok(next)
@@ -188,8 +202,11 @@ impl Store {
             || input.path!=job.target.path || input.branch!=job.target.branch || input.required!=job.required
             || input.target_revision!=job.target.revision
             || input.head.as_deref().is_some_and(|oid|!valid_git_oid(oid))
-            || input.error.as_ref().is_some_and(|e|e.len()>2048 || e.trim().is_empty()) {
+             || input.error.as_ref().is_some_and(|e|e.len()>2048 || e.trim().is_empty()) {
             return Err(StoreError::WorkConflict);
+        }
+        if input.wait.is_some() && (input.clean || input.checked_out || input.error.is_none()) {
+            return Err(StoreError::Invalid("Eine automatische Wartephase ist keine Abschlussbestätigung"));
         }
         let (state,blocker,head,factory):(String,Option<String>,Option<String>,Option<String>)=db.query_row(
             "SELECT state,blocker,main_oid,factory_oid FROM integration_main_deliveries WHERE request_id=$1",
@@ -212,17 +229,19 @@ impl Store {
         if !success && input.error.is_none() {
             return Err(StoreError::Invalid("Bestätigung erfordert sauberen, ausgecheckten Zielbranch mit dem aktuellen Factory-Commit"));
         }
-        let next=if success {"confirmed"} else {"blocked"};
+        let next=delivery_state(success,input.wait.is_some());
         db.execute("UPDATE integration_main_deliveries SET state=$1,blocker=$2,main_oid=$3,factory_oid=$4,
             observed_ms=$5,retry_after_ms=$6,lease_until_ms=0 WHERE request_id=$7",
             params![next,input.error,input.head,input.factory_head,crate::unix_ms(),
                 crate::unix_ms().saturating_add(10_000),request.to_string()])?;
         super::intent_state::integration_transition(&db,job.project,job.integration)?;
         if state!=next || blocker!=input.error {
+            if input.wait.is_none() {
             super::git_journal::milestone(&db,job.project,job.integration,
                 if success {wire::MergerIntegrationStep::TargetConfirmed} else {wire::MergerIntegrationStep::TargetBlocked},
                 if success {input.head.as_deref().ok_or(StoreError::Internal)?} else {&job.required},
                 Some((&job.target.branch,&job.target.path)),input.error.as_deref())?;
+            }
             super::sync_targets::changed(&db,job.project)?;
         }
         db.commit()?;
@@ -329,7 +348,7 @@ mod database_tests {
         assert!(store.runner_is_busy(runner).unwrap(),"An active main delivery fences Runner restart/removal");
         assert_eq!(job.target.path,path);
         assert!(!confirmed(),"Claiming a job is not target-main evidence");
-        let receipt=wire::MainDeliveryReceipt {lease:job.lease,target_revision:job.target.revision,path:path.clone(),
+        let receipt=wire::MainDeliveryReceipt {wait:None,lease:job.lease,target_revision:job.target.revision,path:path.clone(),
             branch:"main".into(),required:head.clone(),factory_head:head.clone(),head:Some(head.clone()),
             clean:true,checked_out:true,error:None};
         let mut wrong=receipt.clone();
@@ -363,7 +382,7 @@ mod database_tests {
         let reclaimed=store.next_main_delivery(runner).unwrap().unwrap();
         assert_eq!(reclaimed.request,next.request);
         assert_ne!(reclaimed.lease,next.lease);
-        let stale=wire::MainDeliveryReceipt {lease:next.lease,target_revision:next.target.revision,
+        let stale=wire::MainDeliveryReceipt {wait:None,lease:next.lease,target_revision:next.target.revision,
             path:next.target.path,branch:next.target.branch,required:next.required,
             factory_head:next.factory_head.clone(),head:Some(next.factory_head),
             clean:true,checked_out:true,error:None};
@@ -469,6 +488,7 @@ mod database_tests {
         }
         let job=store.next_main_delivery(runner).unwrap().unwrap();
         store.finish_main_delivery(runner,job.request,wire::MainDeliveryReceipt {
+            wait:None,
             lease:job.lease,target_revision:job.target.revision,path:job.target.path,branch:job.target.branch,
             required:job.required,factory_head:head.clone(),head:Some(head),clean:true,checked_out:true,error:None,
         }).unwrap();

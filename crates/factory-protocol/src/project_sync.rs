@@ -39,8 +39,14 @@ pub struct MainDelivery {
     pub factory_head: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum MainDeliveryWait { CheckoutBusy, FactoryReconciliation }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MainDeliveryReceipt {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub wait: Option<MainDeliveryWait>,
     #[serde(default)]
     pub lease: Option<RequestId>,
     pub target_revision: u64,
@@ -61,7 +67,7 @@ impl MainDelivery {
             && receipt.path==self.target.path && receipt.branch==self.target.branch
             && receipt.required==self.required && receipt.factory_head==self.factory_head
             && receipt.head.as_deref()==Some(self.factory_head.as_str())
-            && receipt.clean && receipt.checked_out && receipt.error.is_none()
+            && receipt.clean && receipt.checked_out && receipt.error.is_none() && receipt.wait.is_none()
     }
 }
 
@@ -75,7 +81,7 @@ mod main_delivery_tests {
             required:"a".repeat(40),factory_head:"b".repeat(40)};
         let receipt=MainDeliveryReceipt {lease:job.lease,target_revision:3,path:"/target".into(),branch:"main".into(),
             required:job.required.clone(),factory_head:job.factory_head.clone(),head:Some(job.factory_head.clone()),
-            clean:true,checked_out:true,error:None};
+            clean:true,checked_out:true,error:None,wait:None};
         assert!(job.accepts(job.target.runner,&receipt));
         assert!(!job.accepts(RunnerId::new(),&receipt));
         for field in 0..10 {
@@ -88,6 +94,11 @@ mod main_delivery_tests {
                 _=>other.lease=Some(RequestId::new()),
             }
             assert!(!job.accepts(job.target.runner,&other),"field {field}");
+        }
+        for wait in [MainDeliveryWait::CheckoutBusy,MainDeliveryWait::FactoryReconciliation] {
+            let mut other=receipt.clone();
+            other.wait=Some(wait);
+            assert!(!job.accepts(job.target.runner,&other),"A waiting job can never confirm completion");
         }
     }
 
