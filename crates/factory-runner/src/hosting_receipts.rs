@@ -14,7 +14,7 @@ pub(super) fn open(path: &Path, server: &str, runner: RunnerId) -> Result<Connec
     db.busy_timeout(Duration::from_secs(3))?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
     let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    ensure!(version == 20, "Hosting publication requires journal 20; start the matching Runner to migrate before publishing");
+    ensure!(version == 21, "Hosting publication requires journal 21; start the matching Runner to migrate before publishing");
     let saved: (String,String) = db.query_row("SELECT server,runner FROM identity WHERE id=1", [],
         |r| Ok((r.get(0)?,r.get(1)?)))?;
     ensure!(saved == (server.trim_end_matches('/').to_owned(), runner.to_string()),

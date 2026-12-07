@@ -21,10 +21,8 @@ pub(super) fn request(tx: &Transaction<'_>, command: &RunnerCommand, external: &
     }
     let root = command.session_root();
     let (latest, owner, mut ticket) = super::manual_sessions::context(tx, root)?;
-    if latest.id != command.id || super::manual_sessions::has_deferred(tx, root)?
-        || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
-    {
-        return Err(StoreError::Invalid("Neuere Eingaben zuerst bearbeiten beziehungsweise die Session fortsetzen; danach erneut übergeben."));
+    if latest.id != command.id {
+        return Err(StoreError::Invalid("Übergabe stammt nicht aus dem aktuellen Session-Turn."));
     }
     let already = tx.query_row("SELECT EXISTS(SELECT 1 FROM manual_sessions
         WHERE root_id=$1 AND held=1 AND review_source=$2)",
@@ -70,12 +68,14 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
             Err(StoreError::NotFound | StoreError::WorkConflict) => { supersede(tx, root)?; continue; }
             Err(error) => return Err(error),
         };
-        if command.id.to_string() != source || !agent_can_handoff(&command)
-            || super::manual_sessions::has_deferred(tx, root)?
-        {
+        if command.id.to_string() != source || !agent_can_handoff(&command) {
             supersede(tx, root)?;
             continue;
         }
+        // A between-prompt must run next, not prevent the current tool from
+        // finishing. Acknowledge the control call and wait; the new turn will
+        // request its own handoff after processing the user's actual input.
+        if super::manual_sessions::has_deferred(tx, root)? { continue; }
         if matches!(command.state, CommandState::Pending | CommandState::Accepted) { continue; }
         let snapshot = matches!(&command.result, Some(CommandOutput::Agent { agent })
             if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX));

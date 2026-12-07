@@ -467,6 +467,12 @@ async fn commands(
                     // No synthetic progress, command result, prompt replay or
                     // process restart: the managed native turn keeps running.
                     eprintln!("OpenCode observation deferred for {}: {error:#}", record.command.id);
+                    if let Some(progress)=record.command.agent_progress.clone() {
+                        client.observe_agent_report(args.id,registration,record.command.id,&ObserveAgentReport {
+                            ownership_epoch:record.command.ownership_epoch,progress,
+                            recovery:Some(AgentRecoveryAction::ReconnectOpenCode),
+                        }).await?;
+                    }
                     return Ok(true);
                 }
                 Err(error) => return Err(error),
@@ -669,12 +675,15 @@ async fn commands(
                 report(client, journal, registration, record, args).await?;
             } else {
                 client
-                    .observe_agent(
+                    .observe_agent_report(
                         args.id,
                         registration,
                         record.command.id,
-                        &ObserveAgent {
+                        &ObserveAgentReport {
                             ownership_epoch: record.command.ownership_epoch,
+                            recovery:record.agent.as_ref().and_then(|a|a.recovery)
+                                .or_else(||(record.agent.is_none() && progress.phase==AgentPhase::Unknown)
+                                    .then_some(AgentRecoveryAction::WaitForRuntime)),
                             progress,
                         },
                     )

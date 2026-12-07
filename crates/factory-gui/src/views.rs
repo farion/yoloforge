@@ -3267,7 +3267,7 @@ impl App {
         let discussion = manual.then(|| self.discussion_ticket(root)).flatten();
         let reopen = self.closed_discussion_ticket(root);
         let reopening = self.tabs.iter().any(|tab| tab.root == root && tab.discussion_after.is_some());
-        let native_queue = manual && self.native_prompt_queue(root);
+        let native_queue = self.native_prompt_queue(root);
         let finishing_factory_turn = !chat && manual && !native_queue && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
             c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
                 && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
@@ -3659,14 +3659,7 @@ impl App {
             for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
-                let action = prompt.steering.filter(|_| color == conversation::PENDING_PROMPT_MARKER)
-                    .and_then(|(command, request)| self.prompt_steering_action(root, command, request));
-                let (response, clicked) = ui.push_id(("submitted-prompt", id), |ui| {
-                    prompt.show_with_steering(ui, color, action)
-                }).inner;
-                if clicked {
-                    if let Some((command, request)) = prompt.steering { self.steer_prompt(root, command, request); }
-                }
+                let response = ui.push_id(("submitted-prompt", id), |ui| prompt.show(ui, color)).inner;
                 if Some(id) == new_prompt { response.scroll_to_me(Some(egui::Align::BOTTOM)); }
             }
             for (prompt, color) in restored {

@@ -293,6 +293,27 @@ mod tests {
         assert_eq!(NativeArchiveMessage::from_wire(&value).unwrap().into_wire(),value);
     }
     #[test]
+    fn shell_max_preserves_typed_input_in_both_native_layouts() {
+        for collection in ["content","parts"] {
+            for name in ["shell","bash"] {
+                for nested in [false,true] {
+                    for max in [json!(2000),json!(u64::MAX),json!(-0.0),Value::Null] {
+                        let input=json!({"command":"printf test","max":max});
+                        let part=if nested {
+                            json!({"type":"tool","name":name,"state":{"status":"completed","input":input}})
+                        } else {json!({"type":"tool","name":name,"input":input})};
+                        let value=json!({"id":"msg_shell_max",(collection):[part]});
+                        assert_eq!(NativeArchiveMessage::from_wire(&value).unwrap().into_wire(),value);
+                    }
+                }
+            }
+        }
+        for (name,max) in [("shell",json!("2000")),("read",json!(2000))] {
+            let value=json!({"content":[{"type":"tool","name":name,"state":{"input":{"max":max}}}]});
+            assert!(NativeArchiveMessage::from_wire(&value).is_err());
+        }
+    }
+    #[test]
     fn unknown_adapters_fail_without_discarding_originals() {
         for value in [
             json!({"id":"msg","native":{"providerRecord":{"a":1}}}),

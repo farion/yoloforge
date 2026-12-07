@@ -177,6 +177,12 @@ impl Store {
         id: CommandId,
         body: ObserveAgent,
     ) -> Result<RunnerCommand> {
+        self.observe_agent_report(runner,id,ObserveAgentReport {
+            ownership_epoch:body.ownership_epoch,progress:body.progress,recovery:None,
+        })
+    }
+
+    pub fn observe_agent_report(&self, runner:RunnerId,id:CommandId,body:ObserveAgentReport) -> Result<RunnerCommand> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut value = command(&tx, id, runner, body.ownership_epoch)?;
@@ -190,6 +196,17 @@ impl Store {
         {
             return Err(StoreError::WorkConflict);
         }
+        let recovery=body.recovery.map(|a|serde_json::to_value(a).expect("unit action enum")
+            .as_str().expect("action string").to_owned());
+        let old:Option<String>=tx.query_row("SELECT action FROM command_recovery_actions WHERE command_id=$1",
+            [id.to_string()],|r|r.get(0)).optional()?;
+        if let Some(action)=&recovery {
+            tx.execute("INSERT INTO command_recovery_actions(command_id,action) VALUES($1,$2)
+                ON CONFLICT(command_id) DO UPDATE SET action=excluded.action",
+                params![id.to_string(),action])?;
+        } else {
+            tx.execute("DELETE FROM command_recovery_actions WHERE command_id=$1",[id.to_string()])?;
+        }
         if body.progress.phase == AgentPhase::Starting && body.progress.summary == AGENT_START_GRANT
         {
             if super::tasks::deletion_stop_requested(&tx, id)? {
@@ -199,7 +216,7 @@ impl Store {
                 super::checkpoints::pin_native_start(&tx, &value)?;
             }
         }
-        if value.agent_progress.as_ref() != Some(&body.progress) {
+        if value.agent_progress.as_ref() != Some(&body.progress) || old!=recovery {
             let status = match body.progress.phase {
                 AgentPhase::WaitingInput => StreamState::WaitingInput,
                 AgentPhase::Unknown => StreamState::Blocked,

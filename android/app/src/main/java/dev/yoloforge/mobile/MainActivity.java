@@ -112,7 +112,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final String MANUAL_PROMPT="/manual-prompt";
     private static final String DISCUSSION_PROMPT="/discussion-prompt";
     private static final String QUEUED_PROMPT="/queued-prompt";
-    private static final String INTERRUPT_PROMPT_CAPABILITY="session-prompt-interrupt-v2";
     private boolean online, connecting, internetRoute;
     private final ReleaseFailureNotices releaseNotices=new ReleaseFailureNotices();
     private LinearLayout connectionMenuRow;
@@ -2736,7 +2735,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         boolean waiting="pending".equals(IntentFlow.field(deferred,"state"));
         boolean discussionOpen=manual&&flow.supports("intent-discussion-v1")&&IntentFlow.discussionIntent(ticket);
         boolean canTakeOver=!manual&&flow.canTakeOver(ticket,latest);
-        boolean queued=manual&&deferred==null&&flow.nativePromptQueue(latest);
+        boolean queued=deferred==null&&flow.nativePromptQueue(latest);
         String offline=intentStateIncompatible?new IntentFlow.IncompatibleServer().getMessage():online?null:"Keine Verbindung zur Factory.";
         String questionBlocked=flow.promptQuestionBlocker(latest);
         String blocked=offline!=null?offline
@@ -3359,30 +3358,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             renderQuestions(new OpenCodeTranscript(messages),questionsAt.get(-1));
             for(JSONObject body:provisional){
                 showSentPrompt(messages,body);
-                String request=body.optString("request_id");
-                SentSessionPrompt sent=sentSessionPrompts.get("msg_factory_queue_"+request.replace("-",""));
-                JSONObject runner=flow.find("runners",IntentFlow.field(run,"runner_id"));
-                if(sent==null||!sent.command().equals(IntentFlow.field(run,"id"))||!follow
-                    ||!flow.nativePromptQueue(run)||!flow.supports(INTERRUPT_PROMPT_CAPABILITY)
-                    ||runner==null||!IntentFlow.contains(runner.optJSONArray("capabilities"),INTERRUPT_PROMPT_CAPABILITY)
-                    ||direct!=null&&!"open".equals(direct.optString("state")))continue;
-                button(messages,"Sofort",()->{
-                    try{write("/v1/commands/"+IntentFlow.root(run)+"/steer-prompt",newRequest()
-                        .put("command_id",sent.command()).put("prompt_request_id",request));}
-                    catch(Exception failure){toast("Prompt konnte nicht vorgezogen werden.");}
-                });
             }
             if(messages.getChildCount()==0&&showEmpty)emptyList(messages,"Noch keine OpenCode-Nachrichten verfügbar.");
         }
         private void renderQuestions(OpenCodeTranscript renderer,List<OpenCodeQuestion> rows){
             if(rows==null)return;
             for(OpenCodeQuestion q:rows){
+                if(IntentFlow.factoryHandoff(q.row())){
+                    renderer.factoryControl(q.id(),IntentFlow.factoryHandoffStatus(q.row()),q.row());
+                    continue;
+                }
                 JSONObject saved=q.row().optJSONObject("answer"),pending=submittedAnswers.get(q.version());
                 String state=q.row().optString("state");
                 String status=pending!=null?"Antwort wird übermittelt …":switch(state){
                     case "answered" -> "Beantwortet";
                     case "answer_queued" -> "Antwort gespeichert – wartet auf OpenCode";
-                    case "unknown" -> "OpenCode hat den Empfang der gespeicherten Antwort nicht bestätigt.";
+                    case "unknown" -> "Wartet auf OpenCode-Rückmeldung zur Antwort";
                     case "rejected" -> "Antwort nicht angenommen – beantworte die Frage erneut.";
                     default -> "";
                 };
@@ -4203,7 +4194,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             && (projectId==null||projectId.equals(ticket.optString("project_id"))) && archive!=problemOpen(p);
     }
     static boolean questionOpen(JSONObject q){
-        if(q==null)return false;
+        if(q==null||IntentFlow.factoryHandoff(q))return false;
         String state=q.optString("state");
         return "rejected".equals(state) || "pending".equals(state) && !"automation pending".equals(q.optString("orchestration_note"));
     }

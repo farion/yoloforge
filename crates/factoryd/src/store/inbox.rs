@@ -123,7 +123,9 @@ fn question_kind(state: QuestionState, saved: bool, automation: bool) -> Option<
 pub(super) fn question(tx: &Transaction<'_>, q: &Question, prior: Option<Kind>) -> Result<()> {
     let key = format!("question/{}", q.id);
     let delivery = format!("answer-delivery/{}", q.id);
-    let kind = question_kind(q.state, q.answer_request.is_some(), q.orchestration_note == QUESTION_AUTOMATION_PENDING);
+    let kind = if q.is_factory_handoff() { None } else {
+        question_kind(q.state, q.answer_request.is_some(), q.orchestration_note == QUESTION_AUTOMATION_PENDING)
+    };
     if kind != Some(Kind::Question) { resolve(tx,&key)?; }
     if kind != Some(Kind::AnswerDelivery) { resolve(tx,&delivery)?; }
     let Some(kind) = kind else { return Ok(()); };

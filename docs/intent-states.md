@@ -9,6 +9,9 @@ Desktop-GUI und Android, durch Vertrags- und Ablaufprüfungen abgesichert.
 Schema 91 trennt Factory-Integration von lokalen Kopien und Runner-Abgleichen.
 Schema 92 unterscheidet wartende, startende, laufende und wiederhergestellte Reviews.
 
+Schema 94 überträgt den konkreten Runner-Wiederanlaufschritt als typisierte Aktion;
+Diagnosetexte bestimmen keinen Intent-Status.
+
 `Erledigt` zeigt bestätigte Abschlüsse für höchstens 120.000 ms ab
 `state_changed_unix_ms` (bei zukünftiger Serverzeit ab erster Beobachtung).
 Titel- und Erläuterungsänderungen verlängern die Anzeige nicht.
@@ -24,7 +27,7 @@ ist dafür keine Voraussetzung und kann diesen Abschluss nicht zurückstufen.
 `target_main_pending` gelesen. Lokale Änderungen werden ausschließlich
 nach ausdrücklichem Einreichen zur Factory übertragen.
 
-Erforderliches koordiniertes Update: Factory/API (Schema 92),
+Erforderliches koordiniertes Update: Factory/API (Schema 94),
 Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich
 abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 
@@ -58,13 +61,22 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `discussion_running` | Diskussion läuft | Discussion running | Implementer |
 | `discussion_needs_reply` | Diskussion: Antwort benötigt | Discussion: reply needed | Implementer |
 | `discussion_needs_decision` | Diskussion: Entscheidung benötigt | Discussion: decision needed | Implementer |
-| `discussion_uncertain` | Diskussion: Ausführungsnachweis fehlt | Discussion: execution proof missing | Implementer |
+| `discussion_waiting_runner` | Wartet auf Runner-Rückmeldung | Waiting for Runner update | Implementer |
 | `discussion_closed` | Diskussion abgeschlossen | Discussion closed | Erledigt (2 Minuten) |
 | `implementation_queued` | Umsetzung eingereiht | Implementation queued | Orchestrator |
 | `implementation_preparing` | Wird vorbereitet | Preparing | Implementer |
 | `implementation_starting` | Wird gestartet | Starting | Implementer |
 | `implementation_needs_reply` | Antwort benötigt | Reply needed | Implementer |
-| `implementation_uncertain` | Ausführungsnachweis fehlt | Execution proof missing | Implementer |
+| `implementation_waiting_runner` | Wartet auf Runner-Rückmeldung | Waiting for Runner update | Implementer |
+| `execution_reconnecting` | Runner verbindet sich mit OpenCode | Runner reconnecting to OpenCode | Implementer |
+| `execution_restoring_session` | OpenCode-Session wird neu angelegt | Recreating OpenCode session | Implementer |
+| `execution_delivering_prompt` | Runner übermittelt Prompt an OpenCode | Runner delivering prompt to OpenCode | Implementer |
+| `execution_delivering_followup` | Runner übermittelt Zwischenprompt | Runner delivering follow-up | Implementer |
+| `execution_model_missing` | Modellzugang ist nicht vollständig konfiguriert | Model access configuration is incomplete | Implementer |
+| `execution_model_mismatch` | Gespeicherte Modellzuordnung weicht vom Auftrag ab | Saved model assignment differs from command | Implementer |
+| `execution_waiting_session` | OpenCode-Session fehlt | OpenCode session missing | Implementer |
+| `execution_waiting_prompt_receipt` | Wartet auf Prompt-Annahme durch OpenCode | Waiting for OpenCode prompt admission | Implementer |
+| `execution_waiting_runtime` | Wartet auf OpenCode-Laufzeitumgebung | Waiting for OpenCode runtime | Implementer |
 | `manual_held` | Session wird manuell geführt | Session under manual control | Implementer |
 | `handoff_pending` | Übergabe an Factory läuft | Handing over to Factory | Implementer |
 | `handoff_blocked` | Übergabe blockiert | Handoff blocked | Implementer |

@@ -135,6 +135,34 @@ fn recovery_only_turn_returns_to_review_but_an_interview_stays_manual() {
 }
 
 #[test]
+fn between_prompt_does_not_deadlock_the_handoff_or_create_a_human_question() {
+    let (_dir,s,ticket,command)=handoff_fixture();
+    handoff_start(&s,&command);
+    let continuation=s.prompt_manual_session(command.id,PromptSession {
+        request_id:RequestId::new(),prompt:"Please also update the tabs".into(),images:vec![],files:vec![],
+    }).unwrap();
+    assert!(s.snapshot().unwrap().deferred_manual_turns.iter().any(|c|c.id==continuation.id));
+    let q=s.sync_questions(command.runner_id,command.id,handoff_question(&command,"handoff_between")).unwrap().pop().unwrap();
+    assert_eq!(q.answer.as_ref().unwrap()["decision"],"once","A between-prompt must not cause a rejection loop");
+    assert_ne!(s.task_payload(ticket.id).unwrap().status,TicketState::ImplementationNeedsReply);
+    handoff_ack(&s,&command,&q);
+    agent_reply(&s,&command,&format!("{PUBLICATION_PREPARED_PREFIX}\nInitial work"));
+    final_archive(&s,&command);
+    s.scheduler_tick().unwrap();
+    assert_eq!(s.task_payload(ticket.id).unwrap().execution_command,Some(continuation.id));
+    assert!(s.pending(command.runner_id).unwrap().iter().all(|c|
+        c.agent_spec.as_ref().is_none_or(|a|a.role!="reviewer")));
+    handoff_start(&s,&continuation);
+    let q=s.sync_questions(command.runner_id,continuation.id,handoff_question(&continuation,"handoff_after_between"))
+        .unwrap().pop().unwrap();
+    handoff_ack(&s,&continuation,&q);
+    agent_reply(&s,&continuation,&format!("{PUBLICATION_PREPARED_PREFIX}\nTabs updated"));
+    final_archive(&s,&continuation);
+    s.scheduler_tick().unwrap();
+    assert_eq!(s.task_payload(ticket.id).unwrap().status,TicketState::ValidationQueued);
+}
+
+#[test]
 fn agent_handoff_is_durable_scoped_idempotent_and_waits_for_the_archived_snapshot() {
     for manual in [false, true] {
         let (dir, s, ticket, first) = handoff_fixture();

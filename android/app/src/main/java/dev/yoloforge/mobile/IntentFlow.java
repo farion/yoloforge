@@ -169,7 +169,7 @@ final class IntentFlow {
         JSONObject runner=find("runners",field(command,"runner_id")), spec=spec(command);
         return agent(command)&&"accepted".equals(field(command,"state"))
             &&List.of("running","waiting_input").contains(phase(command))
-            &&spec!=null&&(spec.optBoolean("manual_turn")||spec.optBoolean("discussion")||manual(root(command))
+            &&spec!=null&&(spec.optBoolean("factory_handoff")||spec.optBoolean("manual_turn")||spec.optBoolean("discussion")||manual(root(command))
                 ||List.of("direct","release-agent").contains(role(command)))
             &&supports(capability)&&runner!=null&&contains(runner.optJSONArray("capabilities"),capability)
             &&(discussion(command)?discussionQuestionBlocker(command)==null:!promptBlocked(root(command)));
@@ -188,6 +188,7 @@ final class IntentFlow {
         // The Factory checks questions on the assigned turn, not the whole transcript.
         // An unknown delivery only blocks another prompt while that turn is still accepted.
         List<JSONObject> questions=questions(run);
+        questions.removeIf(IntentFlow::factoryHandoff);
         if(questions.stream().anyMatch(MainActivity::questionOpen))return "Beantworte zuerst die offene Frage in dieser Session.";
         if(questions.stream().anyMatch(IntentFlow::answerQueued))return "Warte, bis OpenCode die gespeicherte Antwort verarbeitet hat.";
         if(questions.stream().anyMatch(q->"pending".equals(field(q,"state"))))return "Warte, bis die Factory die offene Frage verarbeitet hat.";
@@ -386,7 +387,24 @@ final class IntentFlow {
         if(command!=null)for(JSONObject q:list("questions"))if(field(command,"id").equals(field(q,"command_id")))result.add(q);
         return result;
     }
-    static boolean answerQueued(JSONObject q){return "answer_queued".equals(field(q,"state"));}
+    static boolean factoryHandoff(JSONObject q){
+        if(q==null)return false;
+        JSONObject external=q.optJSONObject("external");
+        JSONObject payload=external==null?null:external.optJSONObject("payload");
+        return external!=null&&"permission".equals(external.optString("kind"))
+            &&payload!=null&&"factory_handoff".equals(payload.optString("action"));
+    }
+    static String factoryHandoffStatus(JSONObject q){
+        JSONObject answer=q.optJSONObject("answer");
+        if(answer!=null&&"reject".equals(answer.optString("decision")))return "Factory hat Übergabe zurückgestellt";
+        return switch(field(q,"state")){
+            case "answer_queued" -> "Factory bestätigt die Übergabe an OpenCode";
+            case "answered" -> "Übergabe an Factory angefordert";
+            case "rejected" -> "Factory-Übergabe wird erneut zugestellt";
+            default -> "Factory-Übergabe wird verarbeitet";
+        };
+    }
+    static boolean answerQueued(JSONObject q){return !factoryHandoff(q)&&"answer_queued".equals(field(q,"state"));}
     boolean needsAnswer(JSONObject command){return !"finalizing".equals(phase(command))&&questions(command).stream().anyMatch(MainActivity::questionOpen);}
     private static boolean publicationBlocked(JSONObject command){
         String summary=field(result(command),"summary");
@@ -436,20 +454,25 @@ final class IntentFlow {
         for(JSONObject stopped:list("runtime_terminations"))if(field(c,"id").equals(field(stopped,"command_id")))return switch(field(stopped,"state")){
             case "stopped" -> "Runtime beendet";
             case "requested" -> "Beendigung angefordert";
-            default -> "Beendigung ungeklärt";
+            default -> "Wartet auf Runner-Stopp";
         };
         for(JSONObject control:list("controls"))if(field(c,"stream_id").equals(field(control,"stream_id"))){
             String pause=switch(field(control,"state")){
                 case "held_before_execution","frozen" -> "Pausiert";
-                case "session_interrupted" -> "OpenCode unterbrochen – Prozessstopp nicht nachgewiesen";
+                case "session_interrupted" -> "OpenCode-Turn pausiert";
                 case "requested" -> "Pause angefordert – wartet auf Runner";
-                case "interrupt_unverified" -> "Stopp nicht nachgewiesen – Runner-Verbindung prüfen";
+                case "interrupt_unverified" -> "Wartet auf Runner-Stopp";
                 case "resume_requested" -> "Fortsetzung angefordert";
                 default -> "";
             };
             if(!pause.isEmpty())return pause;
         }
         if(needsAnswer(c))return "Braucht Antwort";
+        for(JSONObject ticket:list("tickets"))if(field(c,"id").equals(field(ticket,"execution_command"))){
+            IntentState action=state(ticket);
+            if(action.code.startsWith("execution_")||action==IntentState.DiscussionWaitingRunner
+                ||action==IntentState.ImplementationWaitingRunner)return status(ticket);
+        }
         if(runnerOffline(c))return "Runner offline";
         if(publicationBlocked(c))return "Übernahme blockiert";
         return switch(field(c,"state")){
@@ -460,9 +483,10 @@ final class IntentFlow {
                 case "starting" -> "Wird gestartet";
                 case "finalizing" -> "Wird abgeschlossen";
                 case "waiting_input" -> questions(c).stream().anyMatch(IntentFlow::answerQueued)?"Antwort gespeichert – wartet auf OpenCode":
-                    questions(c).stream().anyMatch(q->"unknown".equals(field(q,"state")))?"Zustellung ungeklärt":
+                    questions(c).stream().anyMatch(q->!factoryHandoff(q)&&"unknown".equals(field(q,"state")))?"OpenCode prüft die Antwortzustellung":
                     discussion&&questions(c).stream().noneMatch(q->"answered".equals(field(q,"state")))?"In Bearbeitung":"Wird fortgesetzt";
                 case "failed","interrupted" -> "Fehlgeschlagen";
+                case "unknown" -> "Wartet auf Runner-Rückmeldung";
                 default -> "In Bearbeitung";
             };
             default -> "Offen";

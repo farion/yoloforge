@@ -183,7 +183,7 @@ fn recovery_ready_for_review(command: &RunnerCommand) -> bool {
             if agent.summary.lines().next()==Some(PUBLICATION_PREPARED_PREFIX))
 }
 
-fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Workstream, ticket: &mut Ticket) -> Result<()> {
+pub(super) fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Workstream, ticket: &mut Ticket) -> Result<()> {
     if !ticket.status.permits("manual") {
         return Err(StoreError::WorkConflict);
     }
@@ -456,10 +456,12 @@ impl Store {
             && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
             && (previous.state == CommandState::Succeeded
                 || super::work::unsent_discussion_reply(&previous));
-        let question_open = tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
-                    AND (state IN ('pending','answer_queued','rejected')
-                        OR ($2 AND state='unknown')))",
-            params![previous.id.to_string(), previous.state == CommandState::Accepted], |row| row.get::<_, bool>(0))?;
+        let question_open = tx.query_row("SELECT EXISTS(SELECT 1 FROM questions q WHERE command_id=$1
+                     AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
+                         AND n.permission_action=convert_to($3,'UTF8'))
+                     AND (state IN ('pending','answer_queued','rejected')
+                         OR ($2 AND state='unknown')))",
+            params![previous.id.to_string(), previous.state == CommandState::Accepted,FACTORY_HANDOFF_ACTION], |row| row.get::<_, bool>(0))?;
         let deferred = !discussion_reply && !idle(tx, &previous)?;
         if question_open || has_deferred(tx, root)? || discussion && deferred {
             return Err(StoreError::WorkConflict);

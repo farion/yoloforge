@@ -2053,9 +2053,9 @@ mod tests {
 
         s.questions.clear();
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
-        s.tickets[0].status = TicketState::ImplementationUncertain;
+        s.tickets[0].status = TicketState::ImplementationWaitingRunner;
         let tile = card(&s, &s.tickets[0]);
-        assert_eq!(tile.status(&s), TicketState::ImplementationUncertain.label_de());
+        assert_eq!(tile.status(&s), TicketState::ImplementationWaitingRunner.label_de());
         assert_eq!(tile.color(&s), AMBER);
 
         complete(&mut s);
@@ -3232,7 +3232,7 @@ mod tests {
         assert!(hop.top() < base.top() && hop.size() == base.size());
         tile.waiting = false;
         let mut warning_ticket = snapshot.tickets[0].clone();
-        warning_ticket.status = TicketState::ImplementationUncertain;
+        warning_ticket.status = TicketState::ImplementationWaitingRunner;
         tile.ticket = &warning_ticket;
         tile.failure = Some("Fehlgeschlagen");
         assert_eq!(tile.motion(), CardMotion::Attention);

@@ -181,6 +181,13 @@ final class OpenCodeTranscript {
         return text.toString().trim();
     }
 
+    void factoryControl(String id,String status,JSONObject nativeRow){
+        flushTools();
+        messageKey="factory-control/"+id;blockOrdinal=0;
+        addBlock(collapsible(status,false,blockKey(),null,details->
+            code(details,nativeRow.toString(),MUTED,false)));
+    }
+
     void question(String id,String text,String answer,String status){
         flushTools();
         // A question can move from the fallback position to its archived tool

@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Execution {
+    /// Ephemeral operation telemetry. Durable execution identity remains in
+    /// the journal; the Factory stores the most recent reported operation.
+    #[serde(skip)]
+    pub(crate) recovery: Option<factory_protocol::AgentRecoveryAction>,
     #[serde(default)]
     pub(crate) model: Option<(String, String)>,
     #[serde(default)]
@@ -150,7 +154,7 @@ async fn deliver_followup(client: &OpenCodeClient, session: &str, next: &QueuedS
     let pending = inbox.as_array().unwrap().iter().find(|item| item["id"] == id);
     let message = if pending.is_none() { client.message(session, &id).await? } else { None };
     let payload = if let Some(item) = pending {
-        ensure!(item["type"] == "user" && item["delivery"] == "queue", "OpenCode inbox delivery differs");
+        ensure!(item["type"] == "user" && matches!(item["delivery"].as_str(),Some("queue"|"steer")), "OpenCode inbox delivery differs");
         Some(&item["payload"])
     } else if let Some(message) = &message {
         ensure!(message["type"] == "user", "OpenCode message type differs");
@@ -164,8 +168,13 @@ async fn deliver_followup(client: &OpenCodeClient, session: &str, next: &QueuedS
             && (input.files.is_empty() || payload["metadata"]["factory_files"] == files_digest(&input.files)),
             "Queued OpenCode prompt differs");
     } else {
-        client.prompt_with_materialized_files(session, &id, prompt, &input.images, &input.files, true).await?;
+        // Native steer is delivered before the next model call, without
+        // interrupting the current model/tool step. queue would wait for the
+        // entire turn to finish and is too late for a between-prompt.
+        client.prompt_with_materialized_files(session, &id, prompt, &input.images, &input.files, false).await?;
     }
+    // Also upgrade already-admitted legacy queue items without resubmitting.
+    steer_followup(client,session,input.request_id).await?;
     Ok(())
 }
 
@@ -178,10 +187,8 @@ async fn steer_followup(client: &OpenCodeClient, session: &str, request: Request
             return Ok(()); // A previous PATCH succeeded but its receipt was lost.
         }
         ensure!(item["delivery"] == "queue", "OpenCode inbox delivery differs");
-        // Stop the current turn without resuming pending inputs. Promoting
-        // first would wake the session and could interrupt the new prompt
-        // instead. PATCH wakes only the promoted item; leave other items queued.
-        client.interrupt(session).await?;
+        // Native steering wakes execution and is consumed at the next model
+        // boundary. Never hard-interrupt the model or an in-flight tool here.
         if client.steer_inbox_prompt(session, &id).await? {
             return Ok(());
         }
@@ -333,6 +340,7 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             }
         };
         record.agent = Some(Execution {
+            recovery:None,
             model: None,
             runtime,
             workspace,
@@ -413,7 +421,7 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             Ok(progress(
             &command,
             AgentPhase::Unknown,
-            "OpenCode outcome uncertain; reconciling without resubmission",
+            format!("OpenCode: {error:#}"),
             ))
         }
     }
@@ -606,6 +614,7 @@ async fn advance(
         }
     }
     if spec.profile.provider_id.trim().is_empty() || spec.profile.model_id.trim().is_empty() {
+        record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::ModelMissing);
         return Ok(progress(&command, AgentPhase::Unknown, "Explicit project provider and model required; default model fallback is forbidden. No session or prompt sent."));
     }
     let configured = (
@@ -618,6 +627,7 @@ async fn advance(
         .and_then(|a| a.model.as_ref())
         .is_some_and(|model| model != &configured)
     {
+        record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::ModelMismatch);
         return Ok(progress(
             &command,
             AgentPhase::Unknown,
@@ -646,8 +656,11 @@ async fn advance(
     let session_id = command.session_id();
     let (provider, model) = execution.model.as_ref().context("Selected model missing")?;
     let message_id = agent_message_id(command.id);
+    record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::ReconnectOpenCode);
     let session = client.session(&session_id).await?;
+    record.agent.as_mut().unwrap().recovery=None;
     let Some(session) = session else {
+        record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::WaitForSession);
         if spec.role == factory_protocol::releases::AGENT_ROLE && spec.continuation.is_some()
             && !execution.prompt_attempted {
             return Ok(progress(&command, AgentPhase::Failed, factory_protocol::releases::AGENT_SESSION_MISSING));
@@ -660,17 +673,18 @@ async fn advance(
             record.question_snapshot = Some(Vec::new());
         }
         ensure!(
-            !execution.session_attempted || restartable_reviewer(spec),
-            "Session creation outcome unknown or session removed"
+            !execution.session_attempted || !execution.prompt_attempted || restartable_reviewer(spec),
+            "OpenCode-Session fehlt; erneutes Senden eines Worker-Prompts ist gesperrt"
         );
-        // A successful GET returned 404 (not a failed observation). A review
-        // cannot change the checkout, so rebuild its deterministic session and
-        // admit the review again. Attempt flags remain monotonic, including
+        // A successful GET returned 404 (not a failed observation). An unsent
+        // prompt has executed no work; a tool-denied review cannot change the
+        // checkout. Rebuild only those deterministic sessions. Attempt flags remain monotonic, including
         // during recovery; never erase a delivery boundary from the journal.
         if execution.session_attempted {
             ensure!(!client.active(&session_id).await?, "Reviewer session is still active");
         }
         record.agent.as_mut().unwrap().session_attempted = true;
+        record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::RestoreSession);
         tokio::task::block_in_place(|| journal.save(record))?;
         client
             .create_session(
@@ -683,6 +697,7 @@ async fn advance(
                 spec.role == factory_protocol::directs::ROLE,
             )
             .await?;
+        record.agent.as_mut().unwrap().recovery=None;
         return Ok(progress(
             &command,
             AgentPhase::Starting,
@@ -911,6 +926,7 @@ async fn advance(
         };
         record.agent.as_mut().unwrap().input_prompt = Some(prompt.clone());
         record.agent.as_mut().unwrap().prompt_attempted = true;
+        record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
         tokio::task::block_in_place(|| journal.save(record))?;
         client
             .prompt_with_materialized_files(
@@ -922,6 +938,7 @@ async fn advance(
                 false,
             )
             .await?;
+        record.agent.as_mut().unwrap().recovery=None;
         return Ok(progress(
             &command,
             if restartable_reviewer(spec) {AgentPhase::Starting} else {AgentPhase::Running},
@@ -1025,7 +1042,9 @@ async fn advance(
                     .map(|(_, text)| text.clone()).unwrap_or(prepared);
                 record.agent.as_mut().unwrap().queued_input_prompt = Some((next.input.request_id, prompt.clone()));
                 tokio::task::block_in_place(|| journal.save(record))?;
+                record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverFollowup);
                 deliver_followup(client, &session_id, &next, &prompt).await?;
+                record.agent.as_mut().unwrap().recovery=None;
                 record.agent.as_mut().unwrap().queued_prompt = Some((next.sequence, next.input.request_id));
                 record_idle_observation(journal, record, false)?;
                 tokio::task::block_in_place(|| journal.save(record))?;
@@ -1056,23 +1075,29 @@ async fn advance(
         return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet in der OpenCode-Warteschlange"));
     }
     if !admitted && restartable_reviewer(spec) {
+        record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::WaitForPromptReceipt);
         ensure!(session["permissions"] == serde_json::json!([{"action":"*","resource":"*","effect":"deny"}]),
             "Reviewer recovery requires native tool-denied permissions");
         if record_idle_observation(journal, record, true)? {
             record_idle_observation(journal, record, false)?;
             // Repeat only the immutable, tool-denied review with its SAME
             // message ID. A lost reply is reconciled on the next step.
+            record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
             client.prompt_with_materialized_files(&session_id,&message_id,
                 execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
                 &spec.images,&spec.files,false).await?;
+            record.agent.as_mut().unwrap().recovery=None;
             return Ok(progress(&command, AgentPhase::Starting, "Reviewer-Prompt erneut bereitgestellt"));
         }
         return Ok(progress(&command, AgentPhase::Unknown,
             "Reviewer-Prompt fehlt in der inaktiven Session; automatische Wiederherstellung"));
     }
+    if !admitted {
+        record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::WaitForPromptReceipt);
+    }
     ensure!(
         admitted,
-        "Prompt not projected; admission or execution uncertain"
+        "OpenCode hat den Prompt weder als Nachricht noch in seiner Inbox gespeichert"
     );
     let prompt_created = if let Some((_, request)) = execution.queued_prompt {
         let id = queued_prompt_message_id(request);
@@ -1341,7 +1366,7 @@ mod tests {
     };
 
     #[tokio::test]
-    async fn queued_prompt_uses_native_delivery_and_reconciles_a_lost_receipt() {
+    async fn followup_steers_at_next_model_boundary_without_interrupting_or_duplicate_admission() {
         use axum::{extract::Path, http::StatusCode, routing::{get, patch, post}};
         let dir = tempfile::tempdir().unwrap();
         let input = factory_protocol::PromptSession {
@@ -1351,6 +1376,7 @@ mod tests {
         };
         let id = queued_prompt_message_id(input.request_id);
         let projected = Arc::new(std::sync::Mutex::new(None::<serde_json::Value>));
+        let legacy = projected.clone();
         let inbox = projected.clone();
         let update_inbox = projected.clone();
         let interrupts = Arc::new(AtomicUsize::new(0));
@@ -1375,21 +1401,21 @@ mod tests {
                 let item = guard.as_mut().unwrap();
                 assert_eq!(item["id"], id);
                 assert_eq!(item["delivery"], "queue", "Do not repeat a confirmed promotion");
-                assert_eq!(observed_stops.load(Ordering::SeqCst), 1, "Stop the old turn before promoting the new prompt");
+                assert_eq!(observed_stops.load(Ordering::SeqCst), 0, "Steering must not abort the current model or tool step");
                 assert_eq!(body, json!({"delivery":"steer"}));
                 item["delivery"] = body["delivery"].clone();
                 StatusCode::SERVICE_UNAVAILABLE // Native state changed, but the reply was lost.
             }))
             .route("/api/session/ses_test/prompt", post(move |Json(body): Json<serde_json::Value>| async move {
                 assert_eq!(body["id"], expected);
-                assert_eq!(body["delivery"], "queue");
+                assert_eq!(body["delivery"], "steer");
                 assert_eq!(body["files"].as_array().unwrap().len(), 1);
                 assert_eq!(body["files"][0]["name"], "notes.txt");
                 assert!(body["text"].as_str().unwrap().contains("00.mkv"));
                 assert!(body["metadata"]["factory_files"].is_string());
                 let mut inbox = projected.lock().unwrap();
                 assert!(inbox.is_none(), "An admitted prompt must not be submitted again");
-                *inbox = Some(json!({"type":"user","id":expected,"delivery":"queue","payload":body}));
+                *inbox = Some(json!({"type":"user","id":expected,"delivery":"steer","payload":body}));
                 StatusCode::SERVICE_UNAVAILABLE
             }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1403,12 +1429,15 @@ mod tests {
         let prompt = crate::input_files::prepare(dir.path(), command, &next.input.prompt, &next.input.files).unwrap();
         assert!(deliver_followup(&client, "ses_test", &next, &prompt).await.is_err());
         deliver_followup(&client, "ses_test", &next, &prompt).await.unwrap();
+        // Backwards compatibility: an old pending queue entry is promoted,
+        // without repeating its POST and without interrupting native execution.
+        legacy.lock().unwrap().as_mut().unwrap()["delivery"]=json!("queue");
         assert!(steer_followup(&client, "ses_test", next.input.request_id).await.is_err());
         steer_followup(&client, "ses_test", next.input.request_id).await.unwrap();
         let inbox = client.session_items("ses_test", "inbox").await.unwrap();
         assert_eq!(inbox[0]["delivery"], "queue", "The other prompt retains its normal delivery");
         assert_eq!(inbox[1]["delivery"], "steer");
-        assert_eq!(interrupts.load(Ordering::SeqCst), 1, "Retry must not interrupt the promoted prompt");
+        assert_eq!(interrupts.load(Ordering::SeqCst), 0, "Neither Enter nor legacy promotion may interrupt");
         server.abort();
     }
 
@@ -1612,6 +1641,7 @@ mod tests {
         let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
         let mut record = journal.receive(command.clone()).unwrap();
         record.agent = Some(Execution {
+            recovery:None,
             runtime: None,
             model: None,
             previous_assistant: None,
@@ -1709,6 +1739,19 @@ mod tests {
             spec.discussion=false;
             spec.continuation=Some(SessionContinuation {root_command_id:CommandId::new(),previous_command_id:CommandId::new()});
             assert!(!restartable_reviewer(&spec));
+            let unsent_journal=Journal::open(&dir.path().join("unsent.db"),"http://localhost:7432",runner).unwrap();
+            let mut unsent_command=record.command.clone();
+            unsent_command.agent_spec.as_mut().unwrap().role.clear();
+            unsent_command.agent_spec.as_mut().unwrap().read_only=false;
+            let mut unsent=unsent_journal.receive(unsent_command).unwrap();
+            unsent.agent=record.agent.clone();
+            unsent.agent.as_mut().unwrap().prompt_attempted=false;
+            unsent_journal.save(&unsent).unwrap();
+            mode.store(0,Ordering::SeqCst);
+            assert_eq!(step(&unsent_journal,&mut unsent,&args,None).await.unwrap().phase,AgentPhase::Unknown);
+            assert_eq!(posts.load(Ordering::SeqCst),3,"An empty worker session can be recreated before any prompt was attempted");
+            assert!(!unsent.agent.as_ref().unwrap().prompt_attempted,"Session recovery must not submit the worker prompt");
+            assert_eq!(unsent.agent.as_ref().unwrap().recovery,Some(factory_protocol::AgentRecoveryAction::RestoreSession));
             server.abort();
             return;
         }

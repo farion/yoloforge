@@ -43,13 +43,13 @@ WITH classified AS (
          CASE WHEN c.state='failed' THEN 'blocked' ELSE 'discussion_preparing' END
       WHEN c.state='pending' THEN 'discussion_preparing'
       WHEN c.state='accepted' AND COALESCE(progress.phase,result.agent_phase) IN ('unknown','interrupted')
-        THEN 'discussion_uncertain'
+        THEN 'discussion_waiting_runner'
       WHEN c.state='accepted' THEN 'discussion_running'
        WHEN c.state='succeeded' THEN 'discussion_needs_decision'
        WHEN c.state='failed' AND (result.unsent_continuation OR result.workspace_identity_failed)
          AND EXISTS(SELECT 1 FROM commands previous WHERE previous.id=a.continuation_previous
            AND previous.state='succeeded') THEN 'discussion_needs_decision'
-      WHEN c.state='failed' THEN 'discussion_uncertain'
+      WHEN c.state='failed' THEN 'discussion_waiting_runner'
       ELSE 'discussion_preparing' END
   WHEN t.routing_note LIKE 'Übergabe angefordert:%' AND m.review_source IS NOT NULL THEN 'handoff_pending'
   WHEN t.routing_note LIKE 'Übergabe blockiert:%' OR t.routing_note LIKE 'Übergabe nicht bestätigt:%' THEN 'handoff_blocked'
@@ -57,7 +57,7 @@ WITH classified AS (
      CASE WHEN EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id
        AND q.state IN ('pending','answer_queued','rejected')) THEN 'implementation_needs_reply'
        WHEN c.state='accepted' AND COALESCE(progress.phase,result.agent_phase) IN ('unknown','interrupted')
-         THEN 'implementation_uncertain'
+         THEN 'implementation_waiting_runner'
        WHEN c.state='failed' THEN 'blocked'
        ELSE 'manual_held' END
    WHEN c.state='succeeded' AND result.publication_blocked AND a.defer_publication
@@ -85,7 +85,7 @@ WITH classified AS (
     CASE WHEN EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id
       AND q.state IN ('pending','answer_queued','rejected')) THEN 'implementation_needs_reply'
       WHEN c.state='accepted' AND COALESCE(progress.phase,result.agent_phase) IN ('unknown','interrupted')
-        THEN 'implementation_uncertain'
+        THEN 'implementation_waiting_runner'
       WHEN c.state='failed' THEN 'blocked'
       WHEN c.kind='prepare_workspace' THEN 'implementation_preparing'
       WHEN c.state='pending' THEN 'implementation_starting'

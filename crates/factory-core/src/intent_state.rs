@@ -10,7 +10,12 @@ impl TicketState {
     pub fn permits(self,action:&str)->bool {self.actions().split(',').any(|allowed|allowed==action)}
     pub const fn is_discussion(self)->bool {
         matches!(self,Self::DiscussionQueued|Self::DiscussionPreparing|Self::DiscussionRunning
-            |Self::DiscussionNeedsReply|Self::DiscussionNeedsDecision|Self::DiscussionUncertain)
+            |Self::DiscussionNeedsReply|Self::DiscussionNeedsDecision|Self::DiscussionWaitingRunner)
+    }
+    pub const fn is_execution_recovery(self)->bool {
+        matches!(self,Self::ExecutionReconnecting|Self::ExecutionRestoringSession|Self::ExecutionDeliveringPrompt
+            |Self::ExecutionDeliveringFollowup|Self::ExecutionModelMissing|Self::ExecutionModelMismatch|Self::ExecutionWaitingSession
+            |Self::ExecutionWaitingPromptReceipt|Self::ExecutionWaitingRuntime)
     }
     pub const fn completed(self)->bool {matches!(self.lifecycle(),Self::Done)}
 }
@@ -29,6 +34,21 @@ mod tests {
         }
         assert_eq!(TicketState::parse("a newly invented state"),None);
     }
+    #[test]
+    fn retired_generic_execution_states_are_read_aliases_not_emitted_statuses() {
+        assert!(TicketState::HandoffPending.permits("prompt"));
+        assert!(TicketState::HandoffPending.permits("manual"));
+        assert_eq!(TicketState::parse("discussion_uncertain"),Some(TicketState::DiscussionWaitingRunner));
+        assert_eq!(TicketState::parse("implementation_uncertain"),Some(TicketState::ImplementationWaitingRunner));
+        for &state in TicketState::ALL {
+            assert!(!state.code().ends_with("_uncertain"));
+            assert!(!state.label_de().contains("Nachweis"));
+            assert!(!state.label_en().contains("proof missing"));
+        }
+        assert!(!TicketState::DiscussionWaitingRunner.requires_attention());
+        assert!(!TicketState::ImplementationWaitingRunner.requires_attention());
+    }
+
     #[test]
     fn retired_checkout_blocker_is_only_a_read_compatibility_alias() {
         assert_eq!(TicketState::parse("target_main_blocked"),Some(TicketState::TargetMainPending));

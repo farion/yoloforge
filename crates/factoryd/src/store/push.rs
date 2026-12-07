@@ -24,7 +24,7 @@ impl Store {
         if now < next {
             return Ok(None);
         }
-        let latest:u64=tx.query_row("SELECT COALESCE(MAX(e.sequence),0) FROM events e JOIN questions q ON q.id=e.aggregate_id WHERE e.kind IN ('question.created','question.updated') AND e.sequence>$1 AND q.state IN ('pending','rejected') AND q.orchestration_note<>$2 AND NOT EXISTS(SELECT 1 FROM commands c JOIN directs d ON d.stream_id=c.stream_id WHERE c.id=q.command_id)",params![cursor,QUESTION_AUTOMATION_PENDING],|r|r.get(0))?;
+        let latest:u64=tx.query_row("SELECT COALESCE(MAX(e.sequence),0) FROM events e JOIN questions q ON q.id=e.aggregate_id WHERE e.kind IN ('question.created','question.updated') AND e.sequence>$1 AND q.state IN ('pending','rejected') AND q.orchestration_note<>$2 AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id AND n.permission_action=convert_to($3,'UTF8')) AND NOT EXISTS(SELECT 1 FROM commands c JOIN directs d ON d.stream_id=c.stream_id WHERE c.id=q.command_id)",params![cursor,QUESTION_AUTOMATION_PENDING,FACTORY_HANDOFF_ACTION],|r|r.get(0))?;
         if latest == 0 {
             // An answered question no longer needs a notification, even after an uncertain POST.
             tx.execute("UPDATE push_delivery SET cursor=GREATEST(cursor,pending),pending=0,attempts=0,next_attempt=0 WHERE id=1",[])?;

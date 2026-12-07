@@ -114,21 +114,21 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
     let mut problems = query.query_map([INTENT_ATTENTION_EVENT], super::structured_storage::problem_from_event_row)?
         .collect::<pg::Result<Vec<_>>>()?;
 
-    // Older uncertain executions may have no attention event. Their typed
-    // state, never a diagnostic prefix, keeps the reconciliation visible.
-    let mut quarantined = tx.prepare(
-        "SELECT t.id, c.id FROM tickets t
+    // Only concrete configuration/session faults require human intervention.
+    // Automatic Runner retries must never manufacture an Inbox task.
+    let mut technical = tx.prepare(
+        "SELECT t.id, c.id,t.status FROM tickets t
          JOIN active_projects p ON p.id=t.project_id
          JOIN commands c ON c.id=t.execution_command
-          WHERE t.status IN ('discussion_uncertain','implementation_uncertain')
+           WHERE t.status IN ('execution_model_missing','execution_model_mismatch','execution_waiting_session')
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
             AND c.state='accepted' AND c.kind='run_agent'
          ORDER BY c.rowid NULLS FIRST",
     )?;
-    for row in quarantined.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    for row in technical.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,row.get::<_,String>(2)?))
     })? {
-        let (ticket, command) = row?;
+        let (ticket, command,status) = row?;
         let ticket_id = ticket.parse().map_err(|_| StoreError::Internal)?;
         let command_id = command.parse().map_err(|_| StoreError::Internal)?;
         if problems.iter().any(|p| p.ticket_id == ticket_id && p.command_id == command_id) {
@@ -136,7 +136,13 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
         }
         problems.push(IntentProblem {
             ticket_id, command_id, solution: None, mcp: None,
-            reason: "Ein bestätigter nativer Ausführungszustand fehlt. Original-Runner verbinden und dessen ursprüngliches Ausführungsjournal prüfen bzw. wiederherstellen; anschließend den nativen Endzustand abgleichen. Der Prompt wird nicht erneut gesendet.".into(),
+            reason: if status=="execution_model_missing" {
+                "Provider oder Modell fehlen im Auftrag. Modellzugang in den Projekteinstellungen vervollständigen.".into()
+            } else if status=="execution_model_mismatch" {
+                "Die Modellzuordnung im Runner-Journal weicht vom Auftrag ab. Der Runner startet keinen zweiten Agent mit einem anderen Modell.".into()
+            } else {
+                "Die gespeicherte OpenCode-Session existiert nicht mehr. Session wiederherstellen oder die Implementierung ausdrücklich neu starten; der Runner sendet den Worker-Prompt nicht doppelt.".into()
+            },
         });
     }
     Ok(problems)
@@ -188,7 +194,7 @@ pub(super) fn record_notification(
             "SELECT EXISTS(SELECT 1 FROM commands c JOIN directs d ON d.stream_id=c.stream_id WHERE c.id=$1)",
             [q.command_id.to_string()], |row| row.get(0),
         )?;
-        if direct { return Ok(()); }
+        if direct || q.is_factory_handoff() { return Ok(()); }
         if !matches!(q.state, QuestionState::Pending | QuestionState::Rejected)
             || (q.state == QuestionState::Pending && q.orchestration_note == QUESTION_AUTOMATION_PENDING)
         {

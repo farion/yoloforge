@@ -74,10 +74,11 @@ pub(crate) async fn backfill_record(
             record.archive.backfill_error.clear();
         }
         Err(error) => {
-            record.archive.backfill_failures = record.archive.backfill_failures.saturating_add(1);
-            record.archive.retry_after_ms =
-                now.saturating_add(60_000u64 << record.archive.backfill_failures.min(5));
-            record.archive.backfill_error = error.to_string().chars().take(240).collect();
+            // A rejected page can still be in the in-memory outbox even though
+            // its journal transaction rolled back. Retry from the last durable
+            // cursor, not by saving that same rejected page a second time.
+            record = tokio::task::block_in_place(||
+                deferred_backfill(journal, record.command.id, now, &error))?;
             eprintln!(
                 "Archive backfill deferred for {}: {}",
                 record.command.id, record.archive.backfill_error
@@ -86,6 +87,15 @@ pub(crate) async fn backfill_record(
     }
     tokio::task::block_in_place(|| journal.save(&record))?;
     Ok(())
+}
+
+fn deferred_backfill(journal: &Journal, id: CommandId, now: u64, error: &anyhow::Error) -> Result<Record> {
+    let mut record = journal.record(id)?.context("Archive backfill command missing")?;
+    record.archive.backfill_failures = record.archive.backfill_failures.saturating_add(1);
+    record.archive.retry_after_ms =
+        now.saturating_add(60_000u64 << record.archive.backfill_failures.min(5));
+    record.archive.backfill_error = error.to_string().chars().take(240).collect();
+    Ok(record)
 }
 /// Only one-shot, read-only controller runs are disposable. Worker sessions
 /// remain available for follow-ups. Require both durable receipts before cleanup.
@@ -787,6 +797,40 @@ mod tests {
         journal.save(&purged).unwrap();
         assert!(journal.archive_backfill(u64::MAX).unwrap().is_none(), "Purged records must not starve repairable turns");
         server.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rejected_backfill_page_retries_from_durable_cursor_without_stopping_runner() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal");
+        let runner = RunnerId::new();
+        let id = CommandId::new();
+        let journal = Journal::open(&path,"http://127.0.0.1:7432",runner).unwrap();
+        let command: RunnerCommand = serde_json::from_value(serde_json::json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
+        })).unwrap();
+        let mut record = journal.receive(command).unwrap();
+        record.archive.pending = Some(ArchiveBatch {
+            session_id:record.command.session_id(),revision:1,captured_unix_ms:1,
+            final_scan_complete:false,
+            messages:vec![serde_json::json!({"id":"msg_bad","content":[{
+                "type":"tool","name":"shell","state":{"input":{"future_field":1}}
+            }]})],
+        });
+        let error = journal.save(&record).unwrap_err();
+        let retry = deferred_backfill(&journal,id,100,&error).unwrap();
+        assert!(retry.archive.pending.is_none());
+        assert!(!retry.archive.finished);
+        assert_eq!(retry.archive.backfill_failures,1);
+        assert_eq!(retry.archive.retry_after_ms,120_100);
+        journal.save(&retry).unwrap();
+        drop(journal);
+        let journal = Journal::open(&path,"http://127.0.0.1:7432",runner).unwrap();
+        let saved = journal.record(id).unwrap().unwrap();
+        assert!(saved.archive.pending.is_none());
+        assert_eq!(saved.archive.backfill_error,retry.archive.backfill_error);
+        assert_eq!(saved.archive.retry_after_ms,120_100);
     }
 
     #[tokio::test(flavor = "multi_thread")]

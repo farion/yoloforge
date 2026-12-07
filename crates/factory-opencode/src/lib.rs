@@ -713,9 +713,7 @@ impl OpenCodeClient {
         factory_core::validate_images(images).map_err(anyhow::Error::msg)?;
         factory_core::validate_files(files).map_err(anyhow::Error::msg)?;
         let mut body = serde_json::json!({"id":id,"text":text});
-        if queue {
-            body["delivery"] = serde_json::json!("queue");
-        }
+        body["delivery"] = serde_json::json!(if queue { "queue" } else { "steer" });
         if !images.is_empty() || !files.is_empty() {
             body["files"] = serde_json::json!(images
                 .iter()
