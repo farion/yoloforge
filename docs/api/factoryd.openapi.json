@@ -35266,6 +35266,9 @@
               }
             ]
           },
+          "overview_waiting_acceptance": {
+            "type": "boolean"
+          },
           "project_id": {
             "$ref": "#/components/schemas/core.ProjectId"
           },

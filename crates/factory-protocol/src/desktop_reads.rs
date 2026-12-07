@@ -297,6 +297,9 @@ pub struct OverviewCounts {
 pub struct NavigationCounts {
     #[serde(default)]
     pub overview_attention: Option<OverviewAttention>,
+    /// The legacy `questions` indicator is for acceptance rather than a question.
+    #[serde(default)]
+    pub overview_waiting_acceptance: bool,
     pub project_id: ProjectId,
     pub intents: usize,
     pub drafts: usize,
@@ -448,6 +451,7 @@ mod tests {
             overview_counts: Some(OverviewCounts { acceptance: 1_000_000, ..Default::default() }),
             navigation: Some(NavigationCounts {
                 overview_attention: Some(OverviewAttention::Blocked),
+                overview_waiting_acceptance: false,
                 project_id:ProjectId::new(),intents:1_000_000,drafts:100_000,
                 questions:100_000,problems:100_000,discussions:100_000,
                 working_sessions:10_000,activity_working:10_000,activity_open:10_000,

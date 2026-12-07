@@ -30,6 +30,7 @@ pub(crate) enum FactoryAttention {
     Completed,
     Waiting,
     Working,
+    WaitingAcceptance,
     Questions,
     Blocked,
 }
@@ -306,6 +307,7 @@ impl Card<'_> {
     fn attention(&self) -> FactoryAttention {
         match self.ticket.status.pill_status() {
             "error" => FactoryAttention::Blocked,
+            "user" if self.ticket.status.permits("accept") => FactoryAttention::WaitingAcceptance,
             "user" => FactoryAttention::Questions,
             "working" => FactoryAttention::Working,
             "ready" => FactoryAttention::Completed,
@@ -2388,13 +2390,18 @@ mod tests {
         }
 
         let text = sidebar_icons(&mut app);
-        assert!(text.iter().any(|s| s == icons::QUESTION), "{text:?}");
-        assert!(!text.iter().any(|s| s == icons::CHECK_CIRCLE));
+        assert!(text.iter().any(|s| s == design::ACCEPTANCE_ICON), "{text:?}");
+        assert!(!text.iter().any(|s| s == icons::QUESTION));
 
         Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::WaitingAcceptance;
         let text = sidebar_icons(&mut app);
-        assert!(text.iter().any(|s| s == icons::QUESTION), "{text:?}");
+        assert!(text.iter().any(|s| s == design::ACCEPTANCE_ICON), "{text:?}");
         assert!(!text.iter().any(|s| s == icons::CLOCK));
+
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::ImplementationNeedsReply;
+        let text = sidebar_icons(&mut app);
+        assert!(text.iter().any(|s| s == icons::QUESTION), "{text:?}");
+        assert!(!text.iter().any(|s| s == design::ACCEPTANCE_ICON));
 
         // After the last card is accepted, neither badge remains.
         for ticket in &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets {

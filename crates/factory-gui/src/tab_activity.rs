@@ -76,7 +76,7 @@ pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
             && crate::model::intent_analyzing_state(intent) && intent.pill_status() == "working" {
             crate::tr!("Analysiere Intent")
         } else { crate::model::intent_status_label(intent) };
-        return Some(SessionTabStatus { label: Some(label), glyph: crate::design::status_icon(color), color,
+        return Some(SessionTabStatus { label: Some(label), glyph: crate::design::labeled_status_icon(label, color), color,
             working: app.online && intent.pill_status() == "working" && (session == Working || pending) });
     }
     let (label, glyph, color) = match session {
