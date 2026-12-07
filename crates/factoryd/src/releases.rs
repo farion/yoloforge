@@ -227,6 +227,7 @@ pub(super) async fn listen(
         },
     );
     drop(listeners);
+    dispatch_engineer_release(&app,runner).await;
     // A release is handed only to a runner already waiting for it. Close
     // the receiver under the same lock as dispatch to exclude timeout races.
     tokio::select! {
@@ -235,6 +236,28 @@ pub(super) async fn listen(
             let _guard = app.releases.lock().await;
             receiver.close();
             Json(receiver.try_recv().ok()).into_response()
+        }
+    }
+}
+
+async fn dispatch_engineer_release(app: &App,runner: RunnerId) {
+    let mut listeners=app.releases.lock().await;
+    let registry=app.registry.read().await;
+    let projects=listeners.get(&runner).map(|slot|slot.observations.iter()
+        .map(|o|o.checkout.project).collect::<Vec<_>>()).unwrap_or_default();
+    for project in projects {
+        let choices=available(&registry,&listeners,project);
+        let Some(definition)=choices.iter().find_map(|r|match &r.configuration {
+            Configuration::Ready(definition)=>Some(definition.clone()),_=>None,
+        }) else {continue;};
+        let candidates=choices.into_iter().filter_map(|r|Some((listeners.get(&r.id)?.registration,r))).collect();
+        let store=app.store.clone();
+        let result=tokio::task::spawn_blocking(move || {
+            let Some(request)=store.engineer_release_request(project,&definition)? else {return Ok(None);};
+            store.start_release(project,&request,candidates).map(Some)
+        }).await;
+        if let Ok(Ok(Some((release,Some((_,job))))))=result {
+            if let Some(slot)=listeners.remove(&release.runner) {let _=slot.sender.send(job);}
         }
     }
 }
