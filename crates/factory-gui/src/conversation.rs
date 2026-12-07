@@ -1320,21 +1320,12 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
                     // CommonMark uses a TextEdit here, which has its own text
                     // viewport. Code in the transcript should wrap like tool
                     // output and never scroll independently of the transcript.
-                    let background = ui.visuals().extreme_bg_color;
                     let gap = line_height(ui) * 0.5;
                     if range.start > start && !safe[start..range.start].trim().is_empty() {
                         ui.add_space(gap);
                     }
                     let code = code.strip_suffix('\n').unwrap_or(&code);
-                    let block = egui::Frame::new()
-                        .fill(background)
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            let language = language.as_deref().or_else(|| inferred_code_language(code));
-                            read_code(ui, code, language);
-                        });
-                    copy_block(ui, &block.response, || code.to_owned());
+                    code_block(ui, code, language.as_deref().or_else(|| inferred_code_language(code)));
                     if !safe[range.end..].trim().is_empty() {
                         ui.add_space(gap);
                     }
@@ -1348,6 +1339,21 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
         }
         viewer(ui, app, &safe[start..]);
     }
+}
+
+fn code_block(ui: &mut egui::Ui, code: &str, language: Option<&str>) {
+    let block = egui::Frame::new()
+        .fill(ui.visuals().extreme_bg_color)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            read_code(ui, code, language);
+        });
+    copy_block(ui, &block.response, || code.to_owned());
+}
+
+fn is_json_document(text: &str) -> bool {
+    text.trim_start().starts_with(['{', '[']) && serde_json::from_str::<Value>(text).is_ok()
 }
 
 fn inferred_code_language(code: &str) -> Option<&'static str> {
@@ -1799,6 +1805,8 @@ fn message_content(
     let agent_spec=owner.or_else(||snapshot.as_ref().and_then(|s|s.commands.iter().find(|c|c.id==command)))
         .and_then(|c|c.agent_spec.as_ref());
     let review_reply = can_show_decision && agent_spec.is_some_and(|spec| spec.role == "reviewer");
+    let orchestrator_reply = can_show_decision && agent_spec.is_some_and(|spec|
+        !spec.manual_turn && matches!(spec.role.as_str(), "orchestrator" | "orchestrator-question" | "orchestrator-memory"));
     let width = ui.available_width();
     if role == PUBLICATION_ARCHIVE_TYPE {
         return publication_notice(ui, app, command, value);
@@ -1854,7 +1862,12 @@ fn message_content(
                                 if let Some((first,decision))=&decision {
                                     if index==*first {show_reviewer_decision(ui,decision);}
                                 }
-                                markdown(ui, app, text);
+                                if orchestrator_reply && is_json_document(text) {
+                                    // Render the original bytes, including key order and escapes.
+                                    code_block(ui, text, Some("json"));
+                                } else {
+                                    markdown(ui, app, text);
+                                }
                             });
                         }
                     }
@@ -2978,6 +2991,34 @@ mod tests {
             vec![Part::Text("Noch einmal"), Part::Text("Noch einmal")]
         );
     }
+    #[test]
+    fn orchestrator_json_is_highlighted_without_changing_the_capture() {
+        let mut app = crate::tests::fixture();
+        let command = {
+            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.commands[0].agent_spec.as_mut().unwrap().role = "orchestrator".into();
+            snapshot.commands[0].id
+        };
+        let code = r#"{"intent_title":"OpenCode-Zusammenfassungen korrekt darstellen","extra":[true,-2,null,"**literal**"]}"#;
+        let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"type":"assistant","finish":"stop","content":[{"type":"text","text":code}]}),
+        };
+        let ctx = app.backend.context().clone();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                message_content(ui, &mut app, command, &entry, false, None, true, false);
+            });
+        });
+        let job = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == code => Some(&text.galley.job),
+            _ => None,
+        }).expect("Original JSON must remain visible, including Markdown characters");
+        let first = job.sections[0].format.color;
+        assert!(job.sections.iter().any(|section| section.format.color != first));
+        assert!(!is_json_document("{\"intent_title\":"));
+        assert!(!is_json_document("{} zusätzliche Erläuterung"));
+    }
+
     #[test]
     fn unlabelled_rust_snippet_renders_multiple_syntax_colors() {
         let mut app = crate::tests::fixture();

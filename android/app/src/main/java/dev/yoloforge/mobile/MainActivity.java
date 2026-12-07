@@ -2758,7 +2758,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         OverflowMenu.bind(actions,menu->{
             menu.action("Aktualisieren",()->live.request(true));
             SessionEditor editor=live.editor;
-            if(editor!=null&&editor.container.getVisibility()==View.VISIBLE)
+            if(editor!=null&&editor.input.isEnabled()&&editor.container.getVisibility()==View.VISIBLE)
                 addAttachmentActions(menu,14,editor.images,editor.files,()->{editor.update.run();editor.persist.run();});
             if(live.replyEditor!=null)menu.action("Antwortoptionen anzeigen",()->{
                 live.closeReplyEditor();live.showQuestionDialog();
@@ -3119,7 +3119,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 String root=IntentFlow.root(run), blocked=controls.blocked();
                 String path=reopeningRevision>0&&editor!=null?editor.path:controls.path();
                 String draftPath=path!=null&&path.endsWith(DISCUSSION_PROMPT)?path:"/v1/commands/"+root+MANUAL_PROMPT;
-                updateEditor(draftPath,path,reopeningRevision>0?"Warte, bis die Diskussion gestartet ist.":blocked);
+                boolean readOnly=path==null&&IntentFlow.orchestratorRole(IntentFlow.role(run));
+                updateEditor(draftPath,path,readOnly?"Diese Orchestrator-Session nimmt keine Prompts an."
+                    :reopeningRevision>0?"Warte, bis die Diskussion gestartet ist.":blocked,readOnly);
                 if(controls.discussion()!=null&&IntentFlow.permits(controls.discussion(),"implement")){
                     extraAction("Umsetzung einreihen",controls.discussionBlocked(),()->discussion(controls.discussion(),"implement"));
                     if(decisionCloseAction==null){
@@ -3192,7 +3194,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             updateQuestionActions(reply==null?available:List.of());
             if(questionDialog!=null)questionDialog.availability(questionBlocked());
             if(replyEditor!=null){
-                actionAvailability(replyEditor.send,questionBlocked(),replyEditor.send.getContentDescription());
+                replyEditor.availability(questionBlocked());
             }
             renderMessages();
         }
@@ -3282,14 +3284,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             else if(extraAction!=null)extraAction.setVisibility(View.GONE);
         }
         private void updateEditor(String draftPath,String path,String blocked){
-            if(path!=null&&editor!=null&&!editor.draftPath.equals(draftPath)){
+            updateEditor(draftPath,path,blocked,false);
+        }
+        private void updateEditor(String draftPath,String path,String blocked,boolean readOnly){
+            showNormalEditor=path!=null||readOnly;
+            if(showNormalEditor&&editor!=null&&!editor.draftPath.equals(draftPath)){
                 editor.persist.run();inlineDrafts.remove(editor.persist);surface.removeView(editor.container);editor=null;
             }
-            if(path!=null&&editor==null)editor=sessionComposer(draftPath,path,null,blocked);
-            showNormalEditor=path!=null;
+            if(showNormalEditor&&editor==null)editor=sessionComposer(draftPath,path,null,blocked);
             if(editor==null)return;
             editor.container.setVisibility(showNormalEditor&&replyEditor==null?View.VISIBLE:View.GONE);
-            if(path!=null){editor.path=path;actionAvailability(editor.send,blocked==null?sessionWriteBlocker():blocked,editor.send.getContentDescription());}
+            if(showNormalEditor){editor.path=path;editor.availability(blocked==null?sessionWriteBlocker():blocked);}
         }
         private void extraAction(String title,String blocked,Runnable action){
             if(extraAction==null){extraAction=FactoryStyle.button(MainActivity.this,title,false);addControl(extra,extraAction,false);}
@@ -3497,6 +3502,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         SessionEditor(LinearLayout container,EditText input,ImageButton send,String key,String draftPath,String path,List<JSONObject> images,List<JSONObject> files,Runnable update,Runnable persist){
             this.container=container;this.input=input;this.send=send;this.key=key;this.draftPath=draftPath;this.path=path;this.images=images;this.files=files;this.update=update;this.persist=persist;
         }
+        void availability(String blocked){
+            actionAvailability(input,blocked,null);
+            input.setAlpha(blocked==null?1f:0.6f);
+            if(blocked!=null)input.clearFocus();
+            actionAvailability(send,blocked,send.getContentDescription());
+        }
         void delivered(String draftKey,JSONObject sent){
             if(!key.equals(draftKey))return;
             if(sent.optString("prompt").contentEquals(input.getText())&&new JSONArray(images).toString().equals(String.valueOf(sent.optJSONArray("images")))
@@ -3528,13 +3539,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             inlineDrafts.add(persist);
             Runnable update=()->updateAttachmentLabel(count,attachments,files);
             update.run();
-            if(answer==null)sessionAttachment=uri->{try{appendAttachment(uri,attachments,files);update.run();persist.run();input.requestFocus();}catch(Exception e){toast("Datei konnte nicht angehängt werden.");}};
+            if(answer==null)sessionAttachment=uri->{
+                if(!input.isEnabled()||editor.getVisibility()!=View.VISIBLE)return;
+                try{appendAttachment(uri,attachments,files);update.run();persist.run();input.requestFocus();}catch(Exception e){toast("Datei konnte nicht angehängt werden.");}
+            };
             ImageButton send=iconButton(row,R.drawable.ic_arrow_right,"Prompt senden",null);
             ((LinearLayout.LayoutParams)send.getLayoutParams()).setMarginStart(dp(6));
             send.setBackground(interactive(this,PRIMARY,4));
-            actionAvailability(send,blocked==null?sessionWriteBlocker():blocked,send.getContentDescription());
             SessionEditor state=new SessionEditor(editor,input,send,key,draftPath,path,attachments,files,update,persist);
+            state.availability(blocked==null?sessionWriteBlocker():blocked);
             send.setOnClickListener(v->{
+                if(!send.isEnabled()||state.path==null)return;
                 String value=input.getText().toString();
                 if(value.trim().isEmpty()&&attachments.isEmpty()&&files.isEmpty()){input.setError(answer==null?"Text oder Anhang erforderlich":"Antwort eingeben");return;}
                 if(answer!=null){persist.run();answer.accept(value);return;}
@@ -4450,7 +4465,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     openTicket=result.optString("id");
                     live.reopeningRevision=result.optLong("revision");live.reopeningPrompt=sent;
                     live.editor.delivered(key,sent);
-                    actionAvailability(live.editor.send,"Warte, bis die Diskussion gestartet ist.",live.editor.send.getContentDescription());
+                     live.editor.availability("Warte, bis die Diskussion gestartet ist.");
                     live.renderMessages();live.request(true);return;
                 }
                 if(path.startsWith("/v1/directs/")&&result.isNull("root_command_id"))preparingDirectPrompts.put(result.optString("id"),sent);

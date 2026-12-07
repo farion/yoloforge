@@ -524,6 +524,26 @@ public final class ContractTest {
         }catch(Throwable error){failure[0]=error;}});
         if(failure[0]!=null)throw new AssertionError(failure[0]);
     }
+    @Test public void orchestratorJsonUsesSyntaxColorsAndPreservesOriginalText()throws Exception{
+        String json="{\"intent_title\":\"A **literal** title\",\"extra\":[true,-2,null]}";
+        var spec=new JSONObject().put("role","orchestrator");
+        var answer=new JSONObject().put("type","assistant").put("finish","stop")
+            .put("content",new org.json.JSONArray().put(new JSONObject().put("type","text").put("text",json)));
+        var prose=new JSONObject().put("type","assistant").put("text","{} **Weitere Details**");
+        Throwable[] failure={null};
+        getInstrumentation().runOnMainSync(()->{try{
+            var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
+            var renderer=new OpenCodeTranscript(rows,spec);
+            renderer.append(answer);renderer.append(prose);renderer.finish();
+            var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
+            var code=labels.stream().filter(v->json.contentEquals(v.getText())).findFirst().orElseThrow();
+            assertNotNull(((android.view.View)code.getParent()).getBackground());
+            var spans=((android.text.Spanned)code.getText()).getSpans(0,code.length(),android.text.style.ForegroundColorSpan.class);
+            assertTrue(java.util.Arrays.stream(spans).mapToInt(span->span.getForegroundColor()).distinct().count()>1);
+            assertTrue(labels.stream().anyMatch(v->"{} Weitere Details".contentEquals(v.getText())));
+        }catch(Throwable error){failure[0]=error;}});
+        if(failure[0]!=null)throw new AssertionError(failure[0]);
+    }
     private static void layoutTranscript(android.view.View rows,int width){
         rows.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),0);
         rows.layout(0,0,width,rows.getMeasuredHeight());

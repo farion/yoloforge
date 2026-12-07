@@ -1306,7 +1306,7 @@ impl TaskDialog {
         let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some()))
             .or(direct.as_ref().map_or(session_blocked, |(blocked, _)| *blocked));
         let (submit_from_prompt, submit) = session_prompt_bar(ui, root, footer, blocked,
-            |ui| self.show_body(ui, app));
+            |ui| ui.add_enabled_ui(blocked.is_none(), |ui| self.show_body(ui, app)).inner);
         let mut submitted = None;
         if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
             if !self.has_prompt_content() {

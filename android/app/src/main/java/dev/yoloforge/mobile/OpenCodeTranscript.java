@@ -6,10 +6,14 @@ import android.text.Html;
 import android.text.SpannableString;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
+import android.util.JsonReader;
+import android.util.JsonToken;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -25,6 +29,8 @@ final class OpenCodeTranscript {
         "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|//[^\\n]*|\\b(?:fn|let|mut|pub|struct|impl|class|new|return|const|function|if|else|import|def|true|false|null|self|this)\\b|\\b\\d+(?:\\.\\d+)?\\b");
     private static final Pattern SCRIPT_TOKEN=Pattern.compile(
         "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|#[^\\n]*|\\b(?:and|as|assert|case|class|def|do|done|elif|else|except|export|fi|for|from|if|import|in|lambda|local|not|None|False|True|return|then|try|while|with|yield)\\b|\\b\\d+(?:\\.\\d+)?\\b");
+    private static final Pattern JSON_TOKEN=Pattern.compile(
+        "\"(?:\\\\.|[^\"\\\\])*\"|true|false|null|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?");
     private static final Pattern FENCE=Pattern.compile("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)$");
     private static final Pattern HUNK=Pattern.compile("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@.*$");
     private final LinearLayout rows;
@@ -128,10 +134,14 @@ final class OpenCodeTranscript {
             return;
         }
         if(message.optBoolean("truncated")&&!text.endsWith("…"))text+="…";
+        String finish=string(message,"finish");
+        boolean orchestratorReply="assistant".equals(role)&&message.isNull("error")
+            &&(finish.isEmpty()||"stop".equals(finish))&&spec!=null&&!spec.optBoolean("manual_turn")
+            &&IntentFlow.orchestratorRole(string(spec,"role"));
         boolean answered=!text.trim().isEmpty();
-        if(answered){flushTools();markdown(text);}
+        if(answered)replyText(text,orchestratorReply);
         String content=string(message,"content");
-        if(!content.trim().isEmpty()&&!content.equals(text)){flushTools();markdown(content);answered=true;}
+        if(!content.trim().isEmpty()&&!content.equals(text)){replyText(content,orchestratorReply);answered=true;}
         if(parts!=null)for(int i=0;i<parts.length();i++){
             JSONObject part=parts.optJSONObject(i);
             if(part==null){flushTools();addLogBlock(mono(String.valueOf(parts.opt(i)),MUTED));continue;}
@@ -144,7 +154,7 @@ final class OpenCodeTranscript {
                 }
                 case "text" -> {
                     String body=string(part,"text");
-                    if(!body.trim().isEmpty()&&!body.equals(text)){flushTools();markdown(body);answered=true;}
+                    if(!body.trim().isEmpty()&&!body.equals(text)){replyText(body,orchestratorReply);answered=true;}
                 }
                 case "reasoning" -> {
                     flushTools();
@@ -272,6 +282,22 @@ final class OpenCodeTranscript {
         addBlock(block);
     }
 
+    private void replyText(String body,boolean orchestratorReply){
+        flushTools();
+        if(!orchestratorReply||!isJsonDocument(body)){markdown(body);return;}
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
+        fencedCode(block,body,"json");addLogBlock(block);
+    }
+
+    private static boolean isJsonDocument(String body){
+        try(JsonReader reader=new JsonReader(new StringReader(body))){
+            JsonToken first=reader.peek();
+            if(first!=JsonToken.BEGIN_OBJECT&&first!=JsonToken.BEGIN_ARRAY)return false;
+            reader.skipValue();
+            return reader.peek()==JsonToken.END_DOCUMENT;
+        }catch(IOException|IllegalStateException invalid){return false;}
+    }
+
     private void markdown(String body){
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
         markdown(block,body);addLogBlock(block);
@@ -385,10 +411,16 @@ final class OpenCodeTranscript {
         boolean script=java.util.Arrays.asList("py","python","sh","bash","shell","zsh").contains(lang)
             ||lang.isEmpty()&&code.matches("(?s).*\\b(?:def |elif |import |from )[^\\n]+.*");
         if(java.util.Arrays.asList("text","txt","plain","plaintext").contains(lang))return styled;
-        var matches=(script?SCRIPT_TOKEN:CODE_TOKEN).matcher(code).region(offset,code.length());
+        boolean json="json".equals(lang);
+        var matches=(json?JSON_TOKEN:script?SCRIPT_TOKEN:CODE_TOKEN).matcher(code).region(offset,code.length());
         while(matches.find()){
             char first=code.charAt(matches.start());
-            int color=first=='/'||first=='#'?MUTED:first=='"'||first=='\''?GREEN:Character.isDigit(first)?AMBER:BLUE;
+            int color=first=='/'||first=='#'?MUTED:first=='"'||first=='\''?GREEN:Character.isDigit(first)||first=='-'?AMBER:BLUE;
+            if(json&&first=='"'){
+                int next=matches.end();
+                while(next<code.length()&&Character.isWhitespace(code.charAt(next)))next++;
+                if(next<code.length()&&code.charAt(next)==':')color=BLUE;
+            }
             styled.setSpan(new ForegroundColorSpan(color),matches.start(),matches.end(),0);
         }
         return styled;

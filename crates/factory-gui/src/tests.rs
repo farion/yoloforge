@@ -1410,6 +1410,9 @@ fn factory_session_prompt_stays_visible_when_takeover_is_unavailable() {
             s.questions.clear();
             s.commands[0].state = CommandState::Succeeded;
             s.commands[0].agent_spec.as_mut().unwrap().read_only = read_only;
+            if read_only {
+                s.commands[0].agent_spec.as_mut().unwrap().role = "orchestrator".into();
+            }
             s.commands[0].agent_spec.as_mut().unwrap().defer_publication = false;
             s.commands[0].workspace_spec = None;
             let root = s.commands[0].id;
@@ -1437,6 +1440,9 @@ fn factory_session_prompt_stays_visible_when_takeover_is_unavailable() {
             assert!(panel.contains_rect(submit));
             assert!(!ctx.data(|d| d.get_temp::<bool>(
                 egui::Id::new(("test-session-prompt-enabled", root)))).unwrap());
+            let editor = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-task-prompt"))).unwrap();
+            let _ = draw(&mut app, click_events(editor.center()));
+            let _ = draw(&mut app, vec![egui::Event::Text("Diese Eingabe darf nichts ändern.".into())]);
             let _ = draw(&mut app, click_events(submit.center()));
             assert!(app.settings.pending.is_empty(), "Visibility must not bypass send authorization");
             assert_eq!(app.session_prompts[&root].draft.prompt, "Mein Entwurf bleibt erreichbar.");
@@ -1514,8 +1520,8 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
         let mut app = fixture();
         app.online = true;
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        s.server_capabilities.extend([MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into()]);
-        s.runners[0].capabilities.push(SESSION_PROMPT_QUEUE_CAPABILITY.into());
+        // Exercise the deferred manual-prompt fallback, not the native queue.
+        s.server_capabilities.extend([MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into()]);
         s.questions.clear();
         let first = &mut s.commands[0];
         first.state = CommandState::Accepted;

@@ -60,6 +60,9 @@ final class IntentFlow {
     static JSONObject child(JSONObject object,String key){return object==null?null:object.optJSONObject(key);}
     static JSONObject spec(JSONObject command){return child(command,"agent_spec");}
     static String role(JSONObject command){return field(spec(command),"role");}
+    static boolean orchestratorRole(String role){
+        return switch(role){case "orchestrator","orchestrator-question","orchestrator-memory" -> true;default -> false;};
+    }
     static String root(JSONObject command){
         String root=field(child(spec(command),"continuation"),"root_command_id");
         return root.isEmpty()?field(command,"id"):root;

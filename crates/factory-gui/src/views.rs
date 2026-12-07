@@ -3404,8 +3404,7 @@ impl App {
                 .chain(ticket.files.iter().map(|f| f.name.as_str()))));
         let SessionPromptState { show_composer, send_blocked, finishing_factory_turn } =
             self.session_prompt_state(project, root, prompt_blocked);
-        // Visibility is not authorization: keep drafts accessible even when
-        // takeover is currently disallowed. Only the send action is blocked.
+        // Keep the draft visible but read-only when the session cannot accept prompts.
         let send_blocked = send_blocked.or(implementation_wait.then_some(transition_note))
             .or_else(|| (!show_composer).then_some(
             crate::tr!("Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.")))

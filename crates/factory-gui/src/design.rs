@@ -1004,6 +1004,9 @@ fn task_prompt_buffer(
     let background = ui.painter().add(egui::epaint::Shape::Noop);
     let mut editor = None;
     let editor_id = ui.make_persistent_id("task-prompt-editor");
+    if !ui.is_enabled() {
+        ui.memory_mut(|memory| memory.surrender_focus(editor_id));
+    }
     let width = ui.available_width();
     let panel = egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(12, 0))
@@ -1014,6 +1017,7 @@ fn task_prompt_buffer(
             editor = Some(
                 multiline(text)
                     .id(editor_id)
+                    .interactive(ui.is_enabled())
                     .return_key(egui::KeyboardShortcut::new(newline_modifiers, egui::Key::Enter))
                     .font(egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE))
                     .frame(false)
