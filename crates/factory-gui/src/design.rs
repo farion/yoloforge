@@ -1932,7 +1932,7 @@ pub fn content_header<const N: usize>(
         (text, color, compact_status_galley(ui, text, color, available * 0.45))
     });
     let status_width = status.as_ref().map_or(0.0, |(_, _, galley)| {
-        galley.size().x + COMPACT_STATUS_PADDING.sum().x + COMPACT_STATUS_ICON_WIDTH + 10.0
+        compact_status_size(galley).x + 10.0
     });
     let title_width = (available - status_width).max(1.0);
     let galley = if single_line {
