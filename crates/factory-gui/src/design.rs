@@ -1,5 +1,5 @@
 //! Shared interaction geometry, following the user rules in ../AGENTS.md.
-use egui::{self, Color32, RichText};
+use egui::{self, Color32, RichText, emath::GuiRounding as _};
 
 mod action_state;
 pub use action_state::{
@@ -58,20 +58,49 @@ pub fn status_icon(color: Color32) -> &'static str {
     else { icons::MINUS }
 }
 
-pub fn paint_status_icon(ui: &egui::Ui, center: egui::Pos2, size: f32, color: Color32, angle: Option<f32>) {
-    if color == crate::app::BLUE {
-        paint_gear(ui, center, size, color, angle.unwrap_or(0.0));
-    } else {
-        let icon = ui.painter().layout_no_wrap(status_icon(color).into(), egui::FontId::proportional(size), color);
-        ui.painter().galley(center - icon.mesh_bounds.center().to_vec2(), icon, color);
-    }
-}
+const STATUS_ICON_SIZE: f32 = 12.0;
+const STATUS_ICON_GAP: f32 = 4.0;
+const STATUS_ICON_WIDTH: f32 = STATUS_ICON_SIZE + STATUS_ICON_GAP;
 
-fn paint_status_label(painter: &egui::Painter, left_center: egui::Pos2, galley: std::sync::Arc<egui::Galley>, color: Color32) {
-    // Match the icon's center using the visible text, not the font's line box.
-    let ink = galley.mesh_bounds;
-    if ink.is_positive() {
-        painter.galley(left_center - egui::vec2(0.0, ink.center().y), galley, color);
+fn paint_status_contents(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    label_inset: f32,
+    label: std::sync::Arc<egui::Galley>,
+    label_color: Color32,
+    icon: Option<(f32, Color32, f32)>,
+) {
+    let ppp = painter.ctx().pixels_per_point();
+    let (round_rect, round_text) = painter.ctx().tessellation_options(|opts| {
+        (opts.round_rects_to_pixels, opts.round_text_to_pixels)
+    });
+    let snap = |p: egui::Pos2| if round_text { p.round_to_pixels(ppp) } else { p };
+    let painted_rect = if round_rect { rect.round_to_pixels(ppp) } else { rect };
+    let mut center_y = painted_rect.center().y;
+    if label.mesh_bounds.is_positive() {
+        let ink_y = label.mesh_bounds.center().y;
+        let origin = snap(egui::pos2(rect.left() + label_inset, center_y - ink_y));
+        center_y = origin.y + ink_y;
+        painter.galley(origin, label, label_color);
+    }
+    if let Some((inset, color, angle)) = icon {
+        let angle = if color == crate::app::BLUE { angle } else { 0.0 };
+        let mut glyph = painter.layout_no_wrap(
+            status_icon(color).into(), egui::FontId::proportional(STATUS_ICON_SIZE), color,
+        );
+        let rotate = egui::emath::Rot2::from_angle(angle);
+        let origin = egui::pos2(rect.left() + inset, center_y)
+            - rotate * glyph.mesh_bounds.center().to_vec2();
+        let snapped = snap(origin);
+        // Keep the label sharp, but don't independently snap the icon away from its
+        // center line. Apply the subpixel remainder inside the galley, before rotation.
+        let shift = rotate.inverse() * (origin - snapped);
+        if shift != egui::Vec2::ZERO {
+            let glyph = std::sync::Arc::make_mut(&mut glyph);
+            glyph.mesh_bounds = glyph.mesh_bounds.translate(shift);
+            for row in &mut glyph.rows { row.pos += shift; }
+        }
+        painter.add(egui::epaint::TextShape::new(snapped, glyph, color).with_angle(angle));
     }
 }
 
@@ -181,11 +210,9 @@ impl IntentCardPill {
     pub(crate) fn paint(self, ui: &egui::Ui, pos: egui::Pos2) {
         let rect = egui::Rect::from_min_size(pos, egui::vec2(self.width, FLOW_PILL_HEIGHT));
         ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, self.color.gamma_multiply(0.45));
-        if self.icon {
-            paint_status_icon(ui, rect.left_center() + egui::vec2(12.0, 0.0), 12.0, self.color, self.gear_angle);
-        }
-        let x = rect.left() + if self.icon { 21.0 } else { 6.0 };
-        paint_status_label(&ui.painter().with_clip_rect(rect), egui::pos2(x, rect.center().y), self.galley, FLOW_STATUS_TEXT);
+        paint_status_contents(&ui.painter().with_clip_rect(rect), rect,
+            if self.icon { 21.0 } else { 6.0 }, self.galley, FLOW_STATUS_TEXT,
+            self.icon.then_some((12.0, self.color, self.gear_angle.unwrap_or(0.0))));
     }
 }
 
@@ -281,11 +308,34 @@ pub fn question_heading(ui: &mut egui::Ui, text: &str) {
     )));
 }
 
+const BADGE_PADDING: egui::Margin = egui::Margin::symmetric(9, 4);
+
 pub fn badge_frame(fill: Color32) -> egui::Frame {
     egui::Frame::new()
         .fill(fill)
         .corner_radius(6)
-        .inner_margin(egui::Margin::symmetric(9, 4))
+        .inner_margin(BADGE_PADDING)
+}
+
+pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, animate: bool) {
+    let left = f32::from(BADGE_PADDING.left);
+    let label_inset = left + STATUS_ICON_WIDTH;
+    let insets = label_inset + f32::from(BADGE_PADDING.right);
+    let available = ui.available_width();
+    let label = ui.painter().layout_job(elided_text_job(
+        text, egui::TextStyle::Body.resolve(ui.style()), color, (available - insets).max(1.0), 1,
+    ));
+    let size = egui::vec2((label.size().x + insets).min(available),
+        label.size().y.max(STATUS_ICON_SIZE) + BADGE_PADDING.sum().y);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), label.text()));
+    if label.elided { response.on_hover_text(label.text()); }
+    if ui.is_rect_visible(rect) {
+        ui.painter().rect_filled(rect, 6, color.gamma_multiply(0.15));
+        let angle = gear_angle(ui, animate && color == crate::app::BLUE);
+        paint_status_contents(&ui.painter().with_clip_rect(rect), rect, label_inset, label, color,
+            Some((left + STATUS_ICON_SIZE / 2.0, color, angle)));
+    }
 }
 
 pub fn token_label(tokens: Option<u64>) -> String {
@@ -409,9 +459,6 @@ pub fn ticket_title(
 
 const COMPACT_STATUS_PADDING: egui::Margin = egui::Margin::symmetric(6, 3);
 const COMPACT_STATUS_FONT_SIZE: f32 = 11.0;
-const COMPACT_STATUS_ICON_SIZE: f32 = 12.0;
-const COMPACT_STATUS_ICON_GAP: f32 = 4.0;
-const COMPACT_STATUS_ICON_WIDTH: f32 = COMPACT_STATUS_ICON_SIZE + COMPACT_STATUS_ICON_GAP;
 
 fn compact_status_galley(
     ui: &egui::Ui,
@@ -423,7 +470,7 @@ fn compact_status_galley(
         text.to_owned(),
         egui::FontId::proportional(COMPACT_STATUS_FONT_SIZE),
         color,
-        (max_width - COMPACT_STATUS_PADDING.sum().x - COMPACT_STATUS_ICON_WIDTH).max(1.0),
+        (max_width - COMPACT_STATUS_PADDING.sum().x - STATUS_ICON_WIDTH).max(1.0),
         1,
     ))
 }
@@ -449,19 +496,17 @@ fn show_compact_status_pill(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), text));
     if ui.is_rect_visible(rect) {
         ui.painter().rect_filled(rect, 6, color.gamma_multiply(0.15));
-        let left = rect.left() + f32::from(COMPACT_STATUS_PADDING.left);
-        let center = egui::pos2(left + COMPACT_STATUS_ICON_SIZE / 2.0, rect.center().y);
-        let angle = (color == crate::app::BLUE).then(|| gear_angle(ui, true));
-        paint_status_icon(ui, center, COMPACT_STATUS_ICON_SIZE, color, angle);
-
-        paint_status_label(ui.painter(), egui::pos2(left + COMPACT_STATUS_ICON_WIDTH, rect.center().y), galley, color);
+        let left = f32::from(COMPACT_STATUS_PADDING.left);
+        let angle = gear_angle(ui, color == crate::app::BLUE);
+        paint_status_contents(ui.painter(), rect, left + STATUS_ICON_WIDTH, galley, color,
+            Some((left + STATUS_ICON_SIZE / 2.0, color, angle)));
     }
     response.on_hover_text(text)
 }
 
 fn compact_status_size(galley: &egui::Galley) -> egui::Vec2 {
-    egui::vec2(galley.size().x + COMPACT_STATUS_ICON_WIDTH,
-        galley.size().y.max(COMPACT_STATUS_ICON_SIZE)) + COMPACT_STATUS_PADDING.sum()
+    egui::vec2(galley.size().x + STATUS_ICON_WIDTH,
+        galley.size().y.max(STATUS_ICON_SIZE)) + COMPACT_STATUS_PADDING.sum()
 }
 
 /// Shared search-left / tabs-right toolbar, with an optional leading action.
@@ -1679,8 +1724,7 @@ pub fn session_choice(
             (size.y / 2.0).round() as u8,
             color.gamma_multiply(0.18),
         );
-        paint_status_label(ui.painter(), pill_rect.left_center() + egui::vec2(24.0, 0.0), galley, color);
-        paint_status_icon(ui,pill_rect.left_center()+egui::vec2(14.0,0.0),12.0,color,None);
+        paint_status_contents(ui.painter(), pill_rect, 24.0, galley, color, Some((14.0, color, 0.0)));
         pill_rect
     });
     #[cfg(test)]
@@ -2386,8 +2430,62 @@ mod tests {
                     _ => None,
                 }).expect("painted status glyphs");
                 assert!(pill.contains_rect(ink), "{glyphs} must be inside the pill");
-                assert!((ink.center().y - pill.center().y).abs() < 0.1,
+                assert!((ink.center().y - pill.round_to_pixels(output.pixels_per_point).center().y).abs()
+                    <= 0.51 / output.pixels_per_point,
                     "{glyphs} must be visually centered: {ink:?} in {pill:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn status_pill_icon_stays_on_the_label_axis_after_pixel_rounding() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let ctx = egui::Context::default();
+            crate::app::configure_style(&ctx);
+            for (frame, (label, color)) in [
+                ("YOLO-269: Abgeschlossen", crate::app::GREEN),
+                ("In Bearbeitung", crate::app::BLUE),
+                ("Review", crate::app::BLUE),
+                ("Wartet auf Rückfrage", crate::app::AMBER),
+            ].into_iter().enumerate() {
+                for variant in ["standard", "compact", "card", "picker"] {
+                    let mut input = egui::RawInput { time: Some(frame as f64 * 0.31), ..Default::default() };
+                    input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(scale);
+                    let output = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            ui.add_space(0.35);
+                            match variant {
+                                "standard" => crate::app::status_badge(ui, label, color),
+                                "compact" => { compact_status_pill(ui, label, color, 220.0); }
+                                "card" => IntentCardPill::status(ui, "", label, color,
+                                    Some(gear_angle(ui, color == crate::app::BLUE)), 220.0).show(ui),
+                                "picker" => { session_choice(ui, "Session", Some((label, color)), false); }
+                                _ => unreachable!(),
+                            }
+                        });
+                    });
+                    let ppp = output.pixels_per_point;
+                    assert_eq!(ppp, scale);
+                    let mesh_bounds = |find: &dyn Fn(&egui::Shape) -> bool| {
+                        let shape = output.shapes.iter().find(|clipped| find(&clipped.shape))
+                            .unwrap_or_else(|| panic!("missing shape for {variant}: {label}"));
+                        let primitives = ctx.tessellate(vec![shape.clone()], ppp);
+                        let egui::epaint::Primitive::Mesh(mesh) = &primitives[0].primitive else {
+                            panic!("expected a mesh for {variant}: {label}");
+                        };
+                        mesh.calc_bounds()
+                    };
+                    let fill = color.gamma_multiply(match variant { "card" => 0.45, "picker" => 0.18, _ => 0.15 });
+                    let pill = mesh_bounds(&|s| matches!(s, egui::Shape::Rect(r) if r.fill == fill));
+                    let displayed = if variant == "card" { flow_status_text(label) } else { label };
+                    let text = mesh_bounds(&|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == displayed));
+                    let icon = mesh_bounds(&|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == status_icon(color)));
+                    assert!(pill.contains_rect(text) && pill.contains_rect(icon) && icon.right() < text.left());
+                    assert!((text.center().y - pill.center().y).abs() * ppp <= 0.51,
+                        "{variant} ({label}, {scale}×): label {text:?} off center in {pill:?}");
+                    assert!((icon.center().y - text.center().y).abs() * ppp < 0.01,
+                        "{variant} ({label}, {scale}×): icon {icon:?} off the label axis {text:?}");
+                }
             }
         }
     }

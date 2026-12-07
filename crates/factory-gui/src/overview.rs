@@ -1341,6 +1341,7 @@ mod tests {
     #[test]
     fn card_pill_combines_reference_and_status_with_optional_icon_and_ellipsis() {
         use crate::i18n::{Language, set_language};
+        use egui::emath::GuiRounding as _;
 
         let app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
@@ -1377,7 +1378,8 @@ mod tests {
                 assert_eq!(text.galley.rows.len(), 1);
                 let text_ink = text.visual_bounding_rect();
                 assert!(pill.width() <= width && pill.contains_rect(text_ink));
-                assert!((text_ink.center().y - pill.center().y).abs() < 0.1,
+                let center_y = pill.round_to_pixels(output.pixels_per_point).center().y;
+                assert!((text_ink.center().y - center_y).abs() * output.pixels_per_point <= 0.51,
                     "{expected} must be visually centered: {text_ink:?} in {pill:?}");
                 if elided { assert_eq!(text.galley.rows[0].glyphs.last().unwrap().chr, '…'); }
                 if color != MUTED {
