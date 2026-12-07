@@ -126,6 +126,12 @@ pub(crate) fn intent_card_shapes(rect: egui::Rect, border: Color32, fill: Color3
 pub(crate) fn intent_list_card(ui: &mut egui::Ui, border: Color32, clickable: bool,
     content: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
+    list_card(ui, border, clickable, false, content)
+}
+
+fn list_card(ui: &mut egui::Ui, border: Color32, clickable: bool, working: bool,
+    content: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     let slots = [(); 3].map(|_| ui.painter().add(egui::Shape::Noop));
     // The parent receives clicks on the background; child controls take priority.
     let response = ui.scope_builder(egui::UiBuilder::new().sense(
@@ -136,7 +142,9 @@ pub(crate) fn intent_list_card(ui: &mut egui::Ui, border: Color32, clickable: bo
             content(ui);
         });
     }).response;
-    let fill = if clickable && (response.contains_pointer() || response.has_focus()) {
+    let fill = if working {
+        FLOW_TASK_FILL.lerp_to_gamma(crate::app::BLUE, 0.19)
+    } else if clickable && (response.contains_pointer() || response.has_focus()) {
         HOVER_FILL
     } else {
         FLOW_TASK_FILL.gamma_multiply(0.8)
@@ -2900,25 +2908,61 @@ mod tests {
         assert!(hint.color.r() + 80 < input.color.r());
     }
 }
-/// Full-width status surface sharing Overview's visual language.
-pub(crate) fn sync_status_tile<R>(
-    ui: &mut egui::Ui, title: &str, status: &str, color: egui::Color32,
-    body: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::InnerResponse<R> {
-    let width=ui.available_width();
-    let response=egui::Frame::new().fill(FLOW_TASK_FILL.lerp_to_gamma(color,0.07))
-        .stroke(egui::Stroke::new(1.0_f32,color.gamma_multiply(0.65)))
-        .corner_radius(10).inner_margin(egui::Margin::same(16)).show(ui,|ui| {
-            ui.set_width((width-34.0).max(0.0));
-            ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate()).on_hover_text(title);
-            ui.add(egui::Label::new(egui::RichText::new(status).color(color)).wrap());
-            ui.add_space(8.0);
-            body(ui)
+pub(crate) struct SyncTile<'a> {
+    pub title: &'a str,
+    pub subtitle: Option<&'a str>,
+    pub status: &'a str,
+    pub icon: &'a str,
+    pub color: Color32,
+    pub working: bool,
+    pub clickable: bool,
+    pub commit: Option<&'a str>,
+    pub distance: Option<&'a str>,
+}
+
+pub(crate) fn sync_status_tile(ui: &mut egui::Ui, tile: SyncTile<'_>, body: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+    #[cfg(test)]
+    let width = ui.available_width();
+    let response = list_card(ui, tile.color, tile.clickable, tile.working, |ui| {
+        ui.columns(2, |cols| {
+            let left = &mut cols[0];
+            left.horizontal_top(|ui| {
+                let (rect, icon) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+                if tile.working {
+                    paint_gear(ui, rect.center(), 18.0, tile.color, gear_angle(ui, ui.is_rect_visible(rect)));
+                } else {
+                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, tile.icon,
+                        egui::FontId::proportional(18.0), tile.color);
+                }
+                icon.on_hover_text(tile.status);
+                ui.vertical(|ui| {
+                    ui.add(egui::Label::new(RichText::new(tile.title).strong()).truncate().selectable(false))
+                        .on_hover_text(tile.title);
+                    if let Some(subtitle) = tile.subtitle {
+                        ui.add(egui::Label::new(RichText::new(subtitle).color(crate::app::MUTED)).truncate().selectable(false))
+                            .on_hover_text(subtitle);
+                    }
+                });
+            });
+            cols[1].with_layout(egui::Layout::top_down(egui::Align::Max), |right| {
+                if let Some(commit) = tile.commit {
+                    let short: String = commit.chars().take(8).collect();
+                    let short = if short.len() < commit.len() { format!("{short}…") } else { short };
+                    right.add(egui::Label::new(RichText::new(short).monospace()).truncate().selectable(false)).on_hover_text(commit);
+                } else {
+                    right.add(egui::Label::new(crate::tr!("Kein Commit gemeldet")).truncate().selectable(false));
+                }
+                if let Some(distance) = tile.distance {
+                    right.add(egui::Label::new(RichText::new(distance).color(crate::app::MUTED)).wrap().selectable(false));
+                }
+            });
         });
+        body(ui);
+    });
     #[cfg(test)]
     ui.ctx().data_mut(|data| {
-        data.insert_temp(egui::Id::new(("test-sync-tile",title)),(response.response.rect,color));
-        data.insert_temp(egui::Id::new(("test-sync-tile-width",title)),width);
+        data.insert_temp(egui::Id::new(("test-sync-tile",tile.title)),(response.rect,tile.color));
+        data.insert_temp(egui::Id::new(("test-sync-tile-width",tile.title)),width);
     });
     ui.add_space(12.0);
     response

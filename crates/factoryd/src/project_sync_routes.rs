@@ -36,7 +36,25 @@ pub(super) async fn retry_merger_workspace(State(app): State<App>, Path(project)
 
 pub(super) async fn local_targets(State(app): State<App>, Path(project): Path<ProjectId>,
     Query(input): Query<wire::TargetQuery>) -> Response {
-    db_call(RequestId::new(),move ||app.store.local_targets(project,input)).await
+    db_call(RequestId::new(), move || {
+        let mut page = app.store.local_targets(project, input)?;
+        if let Ok(state) = app.store.local_sync_state(project) {
+            if let Some(head) = state.head.as_deref().filter(|_| !state.conflicted) {
+                page.comparison = Some(app.store.sync_comparison(project, head,
+                    page.entries.iter().filter_map(|row| row.commit.as_deref())));
+            }
+        }
+        let registry = app.registry.blocking_read();
+        for row in &mut page.entries {
+            let id = row.desktop.to_string();
+            row.operating_system = registry.clients.values()
+                .filter(|client| client.id.rsplit_once(':').is_some_and(|(_, desktop)| desktop == id))
+                .filter(|client| unix_ms().saturating_sub(client.observed_unix_ms) < 300_000)
+                .max_by_key(|client| client.observed_unix_ms)
+                .and_then(|client| client.operating_system.clone());
+        }
+        Ok(page)
+    }).await
 }
 
 pub(super) async fn report_local_target(State(app): State<App>, Path(project): Path<ProjectId>,
@@ -55,12 +73,23 @@ pub(super) async fn local_sync_state(State(app): State<App>, Path(project): Path
     db_call(RequestId::new(),move ||app.store.local_sync_state(project)).await
 }
 
-pub(super) async fn status(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
+#[derive(serde::Deserialize)]
+pub(super) struct StatusQuery {
+    #[serde(default)]
+    compare: bool,
+}
+
+pub(super) async fn status(State(app): State<App>, Path(project): Path<ProjectId>,
+    Query(query): Query<StatusQuery>) -> Response {
     db_call(RequestId::new(), move || {
         let (state, overview, requires_input) = app.store.project_sync_status(project)?;
-        let runners = app.registry.blocking_read().entries.iter()
+        let runners: Vec<_> = app.registry.blocking_read().entries.iter()
             .map(|(id, entry)| entry.view(*id, Some(&overview))).collect();
-        Ok(wire::StatusView { boot_id: app.boot_id, state, runners, requires_input })
+        let comparison = state.as_ref().filter(|state| query.compare && state.conflict.is_empty())
+            .and_then(|state| state.head.as_deref())
+            .map(|head| app.store.sync_comparison(project, head, runners.iter()
+                .filter_map(|runner| runner.project_sync_status.get(&project)?.applied.as_deref())));
+        Ok(wire::StatusView { boot_id: app.boot_id, state, runners, requires_input, comparison })
     }).await
 }
 

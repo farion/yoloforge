@@ -397,6 +397,8 @@ def document(gateway=False):
             "desktop::runner_restart_status": "RunnerRestartStatus",
             "desktop::hold_runner_restart": "RunnerRestartStatus",
             "desktop::release_runner_restart": "()",
+            "project_sync_routes::local_targets": "factory_protocol::project_sync::TargetPage",
+            "project_sync_routes::status": "factory_protocol::project_sync::StatusView",
             "indexed_desktop_view": "factory_protocol::desktop_reads::ViewResponse",
             "indexed_desktop_view_json": "factory_protocol::desktop_reads::ViewResponse",
         }

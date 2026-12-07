@@ -8075,14 +8075,24 @@
               ],
               "default": "1"
             }
+          },
+          {
+            "name": "compare",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Handler-specific JSON value; consult linked implementation.",
+            "description": "Success",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.project_sync.StatusView"
+                }
               }
             }
           },
@@ -37369,6 +37379,43 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },
+      "protocol.project_sync.CommitComparison": {
+        "type": "object",
+        "properties": {
+          "head": {
+            "type": "string"
+          },
+          "distances": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.project_sync.CommitDistance"
+            }
+          }
+        },
+        "required": [
+          "head",
+          "distances"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.CommitDistance": {
+        "type": "object",
+        "properties": {
+          "ahead": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "behind": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "ahead",
+          "behind"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
       "protocol.project_sync.FilesystemScope": {
         "type": "string",
         "enum": [
@@ -37587,6 +37634,16 @@
           "seen_ms": {
             "type": "integer",
             "minimum": 0
+          },
+          "operating_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -38425,6 +38482,48 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },
+      "protocol.project_sync.StatusView": {
+        "type": "object",
+        "properties": {
+          "boot_id": {
+            "$ref": "#/components/schemas/core.BootId"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.project_sync.State"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.RunnerView"
+            }
+          },
+          "requires_input": {
+            "type": "boolean"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.project_sync.CommitComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "boot_id",
+          "runners"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
       "protocol.project_sync.TargetPage": {
         "type": "object",
         "properties": {
@@ -38438,6 +38537,16 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.project_sync.CommitComparison"
               },
               {
                 "type": "null"

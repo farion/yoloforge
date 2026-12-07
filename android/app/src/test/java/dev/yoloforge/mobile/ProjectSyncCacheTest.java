@@ -48,4 +48,18 @@ public class ProjectSyncCacheTest {
         assertTrue(cache.complete(current,updated));
         assertSame(updated,cache.status("project"));
     }
+
+    @Test public void changingCopiesPageDropsThePreviousPageAndRejectsLateReplies() throws Exception {
+        ProjectSyncCache cache=new ProjectSyncCache();
+        cache.select("project","boot");
+        assertTrue(cache.complete(cache.begin(),status("boot","first").put("copies",new JSONObject().put("next","cursor"))));
+        ProjectSyncCache.Read previous=cache.begin();
+        cache.showTargetsAfter("cursor");
+        assertEquals("cursor",cache.targetCursor());
+        assertFalse(cache.status("project").has("copies"));
+        assertFalse(cache.complete(previous,status("boot","stale")));
+        assertTrue(cache.complete(cache.begin(),status("boot","first").put("copies",new JSONObject())));
+        cache.select("other","boot");
+        assertEquals("",cache.targetCursor());
+    }
 }

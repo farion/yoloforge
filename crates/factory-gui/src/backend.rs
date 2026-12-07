@@ -628,11 +628,11 @@ impl Backend {
         });
     }
 
-    pub(crate) fn project_sync_status(&self, project: ProjectId, request: u64) {
+    pub(crate) fn project_sync_status(&self, project: ProjectId, request: u64, compare: bool) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
         self.runtime.spawn(async move {
-            let path = format!("/v1/projects/{project}/sync-status");
+            let path = format!("/v1/projects/{project}/sync-status?compare={compare}");
             let view = perform_request(&client, "GET", &path, &Value::Null).await.ok()
                 .and_then(|value| serde_json::from_value(value).ok());
             sender.send(Event::ProjectSyncStatus(project, request, view));

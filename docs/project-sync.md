@@ -11,6 +11,15 @@ aktuelle Checkout-Bestätigungen der Online-Runner und keine offenen Abgleiche
 bei den aktiven Desktop-Kopien voraus. Ein beobachteter Commit allein genügt
 nicht. Laufende Abgleiche erscheinen als Zahnrad; wartende Abgleiche und
 automatische Wiederholungen werden nicht als Fehler angezeigt.
+
+Die Kacheln stehen in der Reihenfolge **Factory → lokale Kopien → Runner**.
+Rechts steht der gemeldete Commit. Die Factory ist der Referenzstand; für
+Kopien zählt die Factory die Commits beider Seiten in ihrer Git-Historie.
+Vorausliegende oder abgezweigte Stände werden nicht als bloßer Rückstand
+angezeigt. Fehlt der Factory ein Commit-Objekt, bleibt der Commit sichtbar,
+aber ohne geschätzten Abstand. Die Runner-Kachel zeigt die IP statt eines
+Pfads und öffnet beim Anklicken die normalen Runner-Details.
+
 Offline-Runner mit offenen Reparaturen und Desktop-Kopien ohne Statusmeldung
 in den letzten 30 Sekunden bleiben in den Details sichtbar. Sie verhindern
 nicht den grünen Haken für die aktiven Teilnehmer. Sobald sie wieder melden,

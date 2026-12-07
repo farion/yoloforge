@@ -133,6 +133,8 @@ final class Infrastructure {
                 compatibility(serverProtocol,protocol,self?online:fresh),internet?"Über Internet verbunden":""),observed,false);
     }
 
+    static Node runner(JSONObject runner,boolean online,long now){return runner(runner,null,online,now);}
+
     private static Node runner(JSONObject runner,Activity activity,boolean online,long now){
         long observed=runner.optLong("last_seen_unix_ms");
         long age=age(now,observed);

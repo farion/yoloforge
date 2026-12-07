@@ -88,10 +88,10 @@ impl Store {
                     "waiting"=>wire::TargetPhase::Waiting,"syncing"=>wire::TargetPhase::Syncing,
                     "current"=>wire::TargetPhase::Current,"local_changes"=>wire::TargetPhase::LocalChanges,
                     "unavailable"=>wire::TargetPhase::Unavailable,_=>return Err(pg::Error::Conversion),
-                },seen_ms:row.get(5)?,
+                },seen_ms:row.get(5)?,operating_system:None,
             }))?.collect::<pg::Result<Vec<_>>>()?;
         let next=if entries.len()>wire::TARGET_PAGE_SIZE {entries.pop();entries.last().map(|t|t.desktop.to_string())} else {None};
-        Ok(wire::TargetPage {entries,next})
+        Ok(wire::TargetPage {entries,next,comparison:None})
     }
 }
 

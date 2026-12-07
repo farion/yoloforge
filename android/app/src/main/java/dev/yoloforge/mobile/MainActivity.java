@@ -1224,10 +1224,30 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!online||!separateSyncStatus())return;
         ProjectSyncCache.Read read=syncStatus.begin();
         if(read==null)return;
+        boolean compare=section==Section.SYNC;
+        boolean loadCopies=compare&&new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY);
+        String cursor=syncStatus.targetCursor();
+        JSONObject previousCopies=IntentFlow.child(syncStatus.status(read.scope().project()),"copies");
         background(()->{
             JSONObject response=null;
-            try{response=api().request("GET","/v1/projects/"+read.scope().project()+"/sync-status",null);}
+            String path="/v1/projects/"+read.scope().project();
+            try{response=api().request("GET",path+"/sync-status?compare="+compare,null);}
             catch(Exception failure){android.util.Log.d("YoloForge","Project sync status unavailable",failure);}
+            if(loadCopies&&response!=null){
+                try{
+                    JSONObject copies=api().request("GET",path+"/local-targets"+(cursor.isEmpty()?"":"?after="+cursor),null);
+                    long now=System.currentTimeMillis();
+                    for(JSONObject copy:records(copies.optJSONArray("entries"))){
+                        copy.put("fresh",Math.max(0,now-copy.optLong("seen_ms"))<=30_000);
+                        copy.remove("seen_ms");
+                    }
+                    response.put("copies",copies);
+                }catch(Exception failure){
+                    android.util.Log.d("YoloForge","Project local copies unavailable",failure);
+                    try{response.putOpt("copies",previousCopies).put("copies_read_failed",true);}
+                    catch(org.json.JSONException ignored){}
+                }
+            }
             JSONObject fresh=response;
             ui(()->{
                 if(!syncStatus.complete(read,fresh))return;
@@ -1270,7 +1290,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             &&IntentFlow.child(sync.state,"local_targets").optLong("waiting")>0){
             text("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.");
         }
-        text("Factory-Stand: "+(sync.head.isEmpty()?"Nicht bestätigt":sync.head));
         if(sync.conflict)text("Widersprüchliche Projektstände. Eine Reparatur übernimmt den Factory-Stand.");
         if(sync.repairInProgress())text("Sync-Reparatur läuft oder wartet auf einen Runner.");
         String common=syncBlocker(sync);
@@ -1280,21 +1299,105 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ?"Nicht alle betroffenen Runner unterstützen sichere Sync-Reparaturen. Bitte aktualisiere die betroffenen Runner."
             :targets.isEmpty()&&!sync.conflict?"Keine weiteren Syncprobleme behebbar.":null,null);
         all.setOnClickListener(v->confirmSyncRepair(project,sync,targets,true));
+        syncCard("Factory","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
+        if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
+            if(sync.copiesReadFailed)text("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
+            else if(sync.copies==null)text(online?"Lokale Kopien werden geladen.":"Keine Verbindung zur Factory.");
+            else if(records(sync.copies.optJSONArray("entries")).isEmpty())text("Keine lokale Kopie registriert.");
+            if(sync.copies!=null){
+                for(JSONObject copy:records(sync.copies.optJSONArray("entries"))){
+                    String os=IntentFlow.field(copy,"operating_system"), commit=IntentFlow.field(copy,"commit");
+                    String phase=IntentFlow.field(copy,"phase");
+                    ProjectSync.Status status=!online||!copy.optBoolean("fresh")?ProjectSync.Status.OFFLINE:switch(phase){
+                        case "syncing" -> ProjectSync.Status.RUNNING;
+                        case "unavailable" -> ProjectSync.Status.UNAVAILABLE;
+                        case "local_changes" -> ProjectSync.Status.LOCAL_CHANGES;
+                        default -> !commit.isEmpty()&&commit.equals(sync.head)?ProjectSync.Status.CURRENT:ProjectSync.Status.QUEUED;
+                    };
+                    LinearLayout card=syncCard(copy.optString("name","Client")+" ("+(os.isEmpty()?"OS nicht gemeldet":os)+")",
+                        IntentFlow.field(copy,"path"),status,commit,sync.distance(commit,IntentFlow.child(sync.copies,"comparison")),null);
+                    if(status==ProjectSync.Status.LOCAL_CHANGES)
+                        card.addView(label(this,"Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.",13,MUTED));
+                }
+                String next=IntentFlow.field(sync.copies,"next");
+                if(!syncStatus.targetCursor().isEmpty())button("Erste lokale Kopien",()->showSyncCopiesAfter(""));
+                if(!next.isEmpty())button("Weitere lokale Kopien",()->showSyncCopiesAfter(next));
+            }
+        }
         if(sync.rows.isEmpty())text("Noch kein Runner für dieses Projekt bekannt.");
         for(ProjectSync.Row row:sync.rows){
-            sectionLabel(page,row.name());
-            int color=row.status().color();
-            page.addView(statusPill(this,row.status().label,color),new LinearLayout.LayoutParams(-2,-2));
-            text("Bestätigter Stand: "+(row.applied().isEmpty()?"Nicht bestätigt":row.applied()));
-            if(row.pending()&&!row.connected())text("Reparatur gespeichert. Sie startet nach Wiederverbindung des Runners.");
-            if(row.status()==ProjectSync.Status.RETRYING)text("Der Sync wird automatisch wiederholt. Details stehen im Log.");
+            String ip=IntentFlow.field(row.runner(),"ip");
+            LinearLayout card=syncCard(row.name(),ip.isEmpty()?"IP nicht gemeldet":ip,row.status(),row.applied(),
+                sync.distance(row.applied(),sync.comparison),()->{
+                    JSONObject runner=row.runner();
+                    if(runner==null){runner=new JSONObject();try{runner.put("name",row.name()).put("connection","unreachable");}
+                        catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}}
+                    openInfrastructureNode(Infrastructure.runner(runner,online,System.currentTimeMillis()),this::projectSync);
+                });
+            if(row.pending()&&!row.connected())card.addView(label(this,"Reparatur gespeichert. Sie startet nach Wiederverbindung des Runners.",13,MUTED));
+            String error=IntentFlow.field(IntentFlow.child(sync.state,"blocked"),row.id());
+            if(!error.isEmpty())card.addView(label(this,error,13,MUTED));
+            else if(row.status()==ProjectSync.Status.RETRYING)
+                card.addView(label(this,"Der Sync wird automatisch wiederholt. Details stehen im Log.",13,MUTED));
             if(row.status()!=ProjectSync.Status.CURRENT){
-                Button repair=FactoryStyle.button(this,"Factory-Stand übernehmen",false);addControl(page,repair,false);
+                Button repair=FactoryStyle.button(this,"Factory-Stand übernehmen",false);addControl(card,repair,false);
                 actionAvailability(repair,common!=null?common:!row.supported()?"Dieser Runner unterstützt keine bestätigte Sync-Reparatur. Bitte aktualisiere diesen Runner."
                     :row.pending()?"Für diesen Runner ist bereits eine Reparatur eingereiht.":null,null);
                 repair.setOnClickListener(v->confirmSyncRepair(project,sync,List.of(row),false));
             }
         }
+    }
+
+    private void showSyncCopiesAfter(String cursor){
+        syncStatus.showTargetsAfter(cursor);
+        refreshProjectSync();
+        renderProjectSync();
+    }
+
+    private LinearLayout syncCard(String title,String subtitle,ProjectSync.Status status,String commit,String distance,Runnable open){
+        LinearLayout card=column();
+        boolean syncing=status==ProjectSync.Status.RUNNING;
+        card.setBackground(syncCardBackground(this,status.color(),syncing));
+        card.setPadding(dp(12),dp(10),dp(12),dp(10));
+        LinearLayout.LayoutParams bounds=new LinearLayout.LayoutParams(-1,-2);bounds.bottomMargin=dp(8);
+        page.addView(card,bounds);
+        LinearLayout header=new LinearLayout(this);
+        card.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        ImageView glyph=icon(status.icon(),status.color());
+        glyph.setContentDescription(status.label);
+        glyph.setTooltipText(status.label);
+        LinearLayout.LayoutParams iconSize=new LinearLayout.LayoutParams(dp(18),dp(18));iconSize.setMarginEnd(dp(6));
+        header.addView(glyph,iconSize);
+        if(syncing){
+            var rotation=android.animation.ObjectAnimator.ofFloat(glyph,"rotation",0f,360f);
+            rotation.setDuration(2400);rotation.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            rotation.setInterpolator(new android.view.animation.LinearInterpolator());
+            glyph.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+                public void onViewAttachedToWindow(View view){rotation.start();}
+                public void onViewDetachedFromWindow(View view){rotation.cancel();}
+            });
+            if(glyph.isAttachedToWindow())rotation.start();
+        }
+        LinearLayout identity=column(), stand=column();
+        header.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(0,-2,1);right.setMarginStart(dp(10));
+        header.addView(stand,right);
+        TextView name=label(this,title,14,TEXT);name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setTooltipText(title);
+        identity.addView(name);
+        if(!subtitle.isEmpty()){
+            TextView detail=label(this,subtitle,12,MUTED);
+            detail.setMaxLines(2);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);detail.setTooltipText(subtitle);
+            identity.addView(detail);
+        }
+        TextView oid=label(this,commit.isEmpty()?"Kein Commit gemeldet":commit.length()>8?commit.substring(0,8)+"…":commit,13,TEXT);
+        if(!commit.isEmpty()){oid.setTypeface(android.graphics.Typeface.MONOSPACE);oid.setTooltipText(commit);oid.setContentDescription(commit);}
+        TextView distanceLabel=label(this,distance,12,MUTED);
+        oid.setGravity(Gravity.END);distanceLabel.setGravity(Gravity.END);
+        stand.addView(oid,new LinearLayout.LayoutParams(-1,-2));
+        stand.addView(distanceLabel,new LinearLayout.LayoutParams(-1,-2));
+        if(open!=null){card.setFocusable(true);card.setOnClickListener(v->open.run());}
+        return card;
     }
     private void confirmSyncRepair(String project,ProjectSync sync,List<ProjectSync.Row> targets,boolean all){
         List<String> ids=targets.stream().map(ProjectSync.Row::id).collect(java.util.stream.Collectors.toList());
@@ -2669,9 +2772,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void openInfrastructureNode(Infrastructure.Node node){
+        openInfrastructureNode(node,this::infrastructure);
+    }
+    private void openInfrastructureNode(Infrastructure.Node node,Runnable back){
         if(node.kind()==Infrastructure.Kind.SERVER){showLog();return;}
         if(node.kind()==Infrastructure.Kind.THIS_DEVICE){appSettings();return;}
-        screen(node.kind()==Infrastructure.Kind.RUNNER?"Runner":"Client",this::infrastructure);
+        screen(node.kind()==Infrastructure.Kind.RUNNER?"Runner":"Client",back);
         sectionLabel(page,node.title());text(node.status());
         for(String fact:node.facts())if(!fact.isBlank())text(fact);
         if(node.observed()>0)text("Letzter Kontakt: "+date(node.observed()));
