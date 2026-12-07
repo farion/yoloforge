@@ -13,6 +13,8 @@ public final class IntentFlowTest {
         JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket))
             .put("_inbox_order",new JSONArray().put(new JSONObject().put("id","unresolved/intent")));
         assertEquals(1,new IntentFlow(snapshot).inboxStateBlockers().size());
+        ticket.put("status","recovery_needs_reply");
+        assertEquals(1,new IntentFlow(snapshot).inboxStateBlockers().size());
         // Waiting for a Runner update needs no user action, even with a stale Inbox entry.
         for(String status:new String[]{"implementation_waiting_runner","implementation_uncertain"}){
             ticket.put("status",status);

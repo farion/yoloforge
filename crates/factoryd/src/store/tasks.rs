@@ -776,17 +776,29 @@ impl Store {
                  }
                  t.requested_runner = selection.runner_id;
              }
-             if t.prompt.as_deref() != Some(b.prompt.as_str()) || t.files != submission.files || t.images != b.images {
+             let title_input = if b.id.is_some() { super::routing::title_input_event(tx, t.id)? } else { None };
+             let saved_input = if !submission.draft {
+                 title_input.map(|seq| super::routing::saved_title_input(tx, seq)).transpose()?
+             } else { None };
+             let source = saved_input.as_ref().unwrap_or(&t);
+             let replace_title = !submission.draft && !same_title_input(
+                 (source.prompt.as_deref(), &source.images, &source.files),
+                 (Some(&b.prompt), &b.images, &submission.files),
+             );
+             if replace_title {
                  // A still-streaming title for the previous input must not release the edited intent.
                  if b.id.is_some() {
                      tx.execute("DELETE FROM task_title_runs WHERE ticket_id=$1", [t.id.to_string()])?;
                  }
                  t.intent_title = None;
-                t.intent_title_requested_unix_ms = None;
-            }
-            if !submission.draft && t.intent_title_requested_unix_ms.is_none() {
-                t.intent_title_requested_unix_ms = Some(now);
-            }
+                 t.intent_title_requested_unix_ms = None;
+             }
+             let request_title = t.intent_title.is_none() && (replace_title || (title_input.is_none()
+                 && (submission.draft || t.intent_title_requested_unix_ms.is_none())))
+                 && (!submission.draft || !b.prompt.trim().is_empty());
+             if request_title {
+                 t.intent_title_requested_unix_ms = Some(now);
+             }
             t.draft = submission.draft;
             t.status = if t.draft {TicketState::Draft} else {TicketState::Backlog};
             t.session_prompt_request = None;
@@ -815,14 +827,40 @@ impl Store {
              }
             tx.execute("DELETE FROM task_edits WHERE ticket_id=$1",[t.id.to_string()])?;
             if !t.draft && legacy { super::scheduler::activate_prompts(tx,t.project_id)?; }
-            event(tx,"task.saved",t.id.to_string(),&t)?;
+             let saved_event = append_event(tx, "task.saved", &t.id.to_string(), &t)?;
+             if request_title {
+                 tx.execute("UPDATE tickets SET title_input_event=$2 WHERE id=$1",
+                     params![t.id.to_string(), saved_event])?;
+             }
             if let Some((id,source,with_changes)) = direct { super::directs::converted(tx,id,&t,source.filter(|_|with_changes),b.request_id)?; }
             Ok(t)
         });
-        if result.is_ok() && !submission.draft {
+        if result.is_ok() {
             self.wake_scheduler();
         }
         result
+    }
+}
+
+type TitleInput<'a> = (Option<&'a str>, &'a [PromptImage], &'a [PromptFile]);
+
+fn same_title_input(left: TitleInput<'_>, right: TitleInput<'_>) -> bool {
+    left.0.map(str::trim) == right.0.map(str::trim) && left.1 == right.1 && left.2 == right.2
+}
+
+#[cfg(test)]
+mod title_input_tests {
+    use super::*;
+
+    #[test]
+    fn title_input_ignores_outer_whitespace_but_detects_attachment_and_text_changes() {
+        let files = [PromptFile::from_bytes("notes.txt".into(), b"original").unwrap()];
+        let changed = [PromptFile::from_bytes("notes.txt".into(), b"replacement").unwrap()];
+        let original = (Some("Fix search\nMore details"), &[][..], &files[..]);
+        assert!(same_title_input(original, (Some("\n Fix search\nMore details \t"), &[], &files)));
+        assert!(!same_title_input(original, (Some("Fix sync"), &[], &files)));
+        assert!(!same_title_input(original, (original.0, &[], &changed)));
+        assert!(!same_title_input(original, (original.0, &[], &[])));
     }
 }
 

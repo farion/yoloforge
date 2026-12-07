@@ -580,6 +580,57 @@ fn title_request(store: &Store, runner: RunnerId) -> RunnerCommand {
 }
 
 #[test]
+fn draft_title_uses_first_saved_input_and_only_changes_on_changed_submission() {
+    for changed_attachment in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_test(&dir.path().join("draft-title")).unwrap();
+        let project = store.create_project(CreateProject {
+            logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+            name: "Draft title".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+        }).unwrap();
+        configure_models(&store);
+        let original_file = PromptFile::from_bytes("original.txt".into(), b"original").unwrap();
+        let save = |previous: Option<&Ticket>, prompt: &str, file: PromptFile, draft| store.submit_task(SubmitTask {
+            task: SaveTask {
+                request_id: RequestId::new(), id: previous.map(|t|t.id),
+                expected_revision: previous.map_or(Revision(0),|t|t.revision), project_id: project.id,
+                requested_session: None, prompt: prompt.into(), images: vec![],
+            },
+            files: vec![file], draft, edit_token: None, include_project_knowledge: false, runner_selection: None,
+        }).unwrap();
+        let first = save(None, "Fix the first issue", original_file.clone(), true);
+        let edited = save(Some(&first), "This was edited without a Runner", original_file.clone(), true);
+        let runner = RunnerId::new();
+        store.autostart_runner(runner).unwrap();
+        let naming = title_request(&store, runner);
+        let input = &naming.agent_spec.as_ref().unwrap().prompt;
+        assert!(input.contains("Fix the first issue") && !input.contains("edited without a Runner"));
+        decide(&store, &naming, r#"{"intent_title":"Fix first issue"}"#);
+        store.scheduler_tick().unwrap();
+        let titled = store.task_payload(first.id).unwrap();
+        assert_eq!(titled.status, TicketState::Draft);
+        assert_eq!(titled.revision, edited.revision);
+        assert_eq!(titled.intent_title.as_deref(), Some("Fix first issue"));
+        let edited_again = save(Some(&titled), "Another intermediate edit", original_file.clone(), true);
+        store.scheduler_tick().unwrap();
+        assert_eq!(edited_again.intent_title, titled.intent_title);
+        assert!(store.pending(runner).unwrap().is_empty());
+
+        let submitted_file = if changed_attachment {
+            PromptFile::from_bytes("new.txt".into(), b"replacement").unwrap()
+        } else { original_file };
+        let submitted = save(Some(&edited_again), "  Fix the first issue\n", submitted_file, false);
+        if changed_attachment {
+            assert!(submitted.intent_title.is_none());
+            let naming = title_request(&store, runner);
+            assert!(naming.agent_spec.unwrap().prompt.contains("new.txt"));
+        } else {
+            assert_eq!(submitted.intent_title, titled.intent_title);
+        }
+    }
+}
+
+#[test]
 fn missing_intent_title_is_retried_before_implementation() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");

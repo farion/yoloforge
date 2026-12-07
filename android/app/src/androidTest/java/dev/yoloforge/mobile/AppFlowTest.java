@@ -526,12 +526,14 @@ public final class AppFlowTest {
             JSONObject sample=new JSONObject(snapshot(false));
             var tickets=sample.getJSONArray("tickets");
             tickets.getJSONObject(0).put("key","DEMO-1");
-            tickets.put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"status\":\"draft\",\"draft\":true,\"prompt\":\"Unnummerierter Entwurf\"}"));
+            tickets.put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"status\":\"draft\",\"draft\":true,\"prompt\":\"Unnummerierter Entwurf\",\"intent_title\":\"Automatischer Draft-Titel\"}"));
             factory.reply(SNAPSHOT,200,sample.toString());
             selectDemo();click("Intents");
             assertIntentPills("Testintent","DEMO-1","Eingereiht");
             click("Entwurf (1)");
-            assertIntentPills("Intent wird bearbeitet...",null,"Entwurf");
+            assertIntentPills("Automatischer Draft-Titel",null,"Entwurf");
+            waitView("Bearbeiten",false);
+            waitView("Einreihen",false);
         });
     }
 
@@ -849,13 +851,13 @@ public final class AppFlowTest {
         instrument.runOnMainSync(()->{
             Rect badgeBounds=intentLabelBounds(card,status);
             Rect bodyBounds=intentLabelBounds(card,title);
-            assertEquals("Status pill must align with the card's right content edge",card.getWidth()-card.getPaddingRight(),badgeBounds.right);
-            assertEquals("Status pill and title should share a row",badgeBounds.centerY(),bodyBounds.centerY(),1);
+            assertEquals("Status pill starts at the same left inset as in Overview",card.getPaddingLeft(),badgeBounds.left);
+            assertTrue("Status sits below the title as in Overview",bodyBounds.bottom<=badgeBounds.top);
             if(reference!=null){
                 Rect numberBounds=intentLabelBounds(card,reference);
                 assertEquals("Intent number must align with the card's left content edge",card.getPaddingLeft(),numberBounds.left);
-                assertEquals("Both pills must be on the same row",numberBounds.centerY(),badgeBounds.centerY());
-                assertTrue("Intent number and title should precede the status",numberBounds.right<bodyBounds.left&&bodyBounds.right<=badgeBounds.left);
+                assertEquals("Reference and title share the header",numberBounds.centerY(),bodyBounds.centerY(),1);
+                assertTrue("Intent number should precede the title",numberBounds.right<bodyBounds.left);
             }
         });
     }

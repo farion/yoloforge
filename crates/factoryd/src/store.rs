@@ -23,7 +23,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 95;
+pub const SCHEMA_VERSION: u32 = 96;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -328,6 +328,11 @@ impl Store {
             tx.execute_batch("ALTER TABLE tickets ADD FOREIGN KEY (requested_runner) REFERENCES runner_identities(id);
                 UPDATE factory_schema SET version=95")?;
             version=95;
+        }
+        if version == 95 {
+            tx.execute_batch(include_str!("../postgres/096_intent_title_input.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=96")?;
+            version=96;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

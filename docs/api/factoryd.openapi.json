@@ -29054,6 +29054,16 @@
               }
             ]
           },
+          "requested_runner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RunnerId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "session_prompt_request": {
             "anyOf": [
               {
@@ -31720,6 +31730,22 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
+      "protocol.IntentRunnerSelection": {
+        "type": "object",
+        "properties": {
+          "runner_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RunnerId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
       "protocol.IntentSolution": {
         "type": "string",
         "enum": [
@@ -33325,6 +33351,16 @@
       "protocol.SubmitTask": {
         "type": "object",
         "properties": {
+          "runner_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.IntentRunnerSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "include_project_knowledge": {
             "type": "boolean"
           },
@@ -34010,6 +34046,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requested_runner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RunnerId"
               },
               {
                 "type": "null"

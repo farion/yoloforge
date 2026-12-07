@@ -439,6 +439,11 @@ pub(crate) fn intent_status_label(s: &Snapshot, ticket: &Ticket) -> Cow<'static,
     task_display_status(s, ticket).into()
 }
 
+pub(crate) fn intent_card_appearance(s: &Snapshot, ticket: &Ticket) -> (Color32, Color32, bool) {
+    let c = card(s, ticket);
+    (c.color(s), card_border_color(s, &c, false, 0), c.agent_running)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CardMotion {
     Still,
@@ -1022,12 +1027,12 @@ fn edge(ui: &egui::Ui, from: Pos2, to: Pos2, color: Color32, active: bool, clock
     }
 }
 
-const CARD_INSET:f32=12.0;
+const CARD_INSET:f32=design::FLOW_CARD_INSET as f32;
 
 fn card_title(ui:&egui::Ui,title:String,width:f32)->std::sync::Arc<egui::Galley> {
     ui.painter().layout_job(design::elided_text_job(
         title,
-        FontId::proportional(12.0),
+        FontId::proportional(design::FLOW_CARD_TITLE_SIZE),
         ui.visuals().text_color(),
         (width - 24.0).max(1.0),
         3,
@@ -1122,30 +1127,9 @@ fn draw_card(
     let content_width=card_width-2.0*CARD_INSET;
     let status_pill_color = c.color(s);
     let status = c.status_label(s);
-    ui.painter().rect_filled(
-        rect,
-        10,
-        if response.hovered() || response.has_focus() {
-            design::HOVER_FILL
-        } else {
-            design::FLOW_TASK_FILL
-        },
-    );
     let border_color = card_border_color(s, c, animate, clock);
-    ui.painter().rect_stroke(
-        rect,
-        10,
-        Stroke::new(1.0_f32, border_color),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().rect_filled(
-        Rect::from_min_size(
-            rect.min + egui::vec2(0.0, 12.0),
-            egui::vec2(3.0, rect.height() - 24.0),
-        ),
-        2,
-        border_color,
-    );
+    ui.painter().extend(design::intent_card_shapes(rect, border_color,
+        response.hovered() || response.has_focus()));
     let reference = if c.ticket.key.is_empty() {
         c.ticket.id.to_string()
     } else {
@@ -1178,7 +1162,7 @@ fn draw_card(
         ui,
         at(12.0, body_height - 23.0),
         &metadata,
-        10.5,
+        design::FLOW_CARD_META_SIZE,
         MUTED,
         content_width,
     );
@@ -1296,12 +1280,8 @@ fn draw_card_pills(
     const INSET: f32 = 12.0;
     const PADDING: f32 = 6.0;
     const HEIGHT: f32 = 18.0;
-    const FONT_SIZE: f32 = 10.5;
-    let status = if status == crate::tr!("In Bearbeitung") {
-        crate::tr!("Bearbeitung")
-    } else {
-        status
-    };
+    const FONT_SIZE: f32 = design::FLOW_CARD_META_SIZE;
+    let status = design::flow_status_text(status);
     let available = card_width - 2.0 * INSET;
     let icon_space = if gear_angle.is_some() { 15.0 } else { 0.0 };
     let layout = |value: &str, color, space: f32| {
