@@ -665,6 +665,9 @@ impl App {
                     .inner_margin(if session_index.is_some() && self.online { 0 } else { 24 }),
             )
             .show(ctx, |ui| {
+                if self.active_tab == 0 {
+                    crate::view_background::paint(ui, self.page());
+                }
                 if self.active_tab == 0 && self.page() == Page::Synchronization && self.settings.project.is_some() {
                     crate::project_sync_view::show(ui, self);
                     return;

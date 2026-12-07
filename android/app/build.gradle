@@ -17,6 +17,7 @@ android {
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     buildFeatures { buildConfig true }
+    sourceSets { main { assets.srcDir(rootProject.file('../assets')) } }
     signingConfigs {
         if (signingPath) {
             release {
