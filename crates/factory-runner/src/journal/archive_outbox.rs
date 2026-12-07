@@ -1450,6 +1450,40 @@ mod tests {
     }
 
     #[test]
+    fn search_provider_upgrade_preserves_existing_archives_and_complete_results() {
+        let mut db=Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
+        let old_ddl=DDL.lines().filter(|line|!line.contains("state_metadata_provider_")).collect::<Vec<_>>().join("\n");
+        db.execute_batch(&old_ddl).unwrap();
+        let id=CommandId::new();insert_command(&db,id);
+        let tx=db.transaction().unwrap();save(&tx,&record(id)).unwrap();tx.commit().unwrap();
+        db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id)
+            VALUES(?1,0,1,'existing')",[id.to_string()]).unwrap();
+        let tx=db.transaction().unwrap();
+        migrate_search_provider(&tx).unwrap();migrate_search_provider(&tx).unwrap();
+        assert_eq!(tx.query_row("SELECT message_id FROM archive_native",[],|r|r.get::<_,String>(0)).unwrap(),"existing");
+        tx.commit().unwrap();
+        let id=CommandId::new();insert_command(&db,id);
+        let mut original=record(id);let mut messages=Vec::new();
+        for collection in ["content","parts"] {
+            for metadata in [json!({"truncated":false}),json!({"provider":null}),json!({"provider":""}),
+                json!({"provider":"parallel","truncated":false}),json!({"provider":"exa\u{0}界"})] {
+                messages.push(json!({"id":format!("msg_search_{}",messages.len()),"type":"assistant",
+                    (collection):[{"type":"tool","id":"search","name":"websearch",
+                        "state":{"status":"completed","input":{"query":"Claude auth"},
+                            "content":[{"type":"text","text":"Full search result\nhttps://example.invalid/docs\n\u{0}界"}],
+                            "metadata":metadata}}]}));
+            }
+        }
+        original.archive.pending=Some(ArchiveBatch {session_id:"ses".into(),revision:1,captured_unix_ms:1,
+            final_scan_complete:true,messages});
+        let tx=db.transaction().unwrap();save(&tx,&original).unwrap();tx.commit().unwrap();
+        assert_eq!(serde_json::to_vec(&load(&db,id).unwrap().pending).unwrap(),
+            serde_json::to_vec(&original.archive.pending).unwrap());
+        assert!(db.execute("UPDATE archive_native_content SET state_metadata_provider_state=2,state_metadata_provider_utf8=NULL",[]).is_err());
+    }
+
+    #[test]
     fn tool_namespace_upgrade_preserves_existing_archives_and_exact_values() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
