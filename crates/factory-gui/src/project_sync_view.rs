@@ -168,6 +168,32 @@ fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (cra
     }
 }
 
+fn check_status(check:&wire::IntegrationCheck) -> &'static str {
+    match check.state.as_str() {
+        "running"=>crate::tr!("Projektprüfung läuft"),
+        "queued"|"interrupted"=>crate::tr!("Projektprüfung wartet auf Runner"),
+        "failed"|"script_error"=>crate::tr!("Projektprüfung fehlgeschlagen"),
+        "succeeded"=>crate::tr!("Projektprüfung erfolgreich"),
+        _=>crate::tr!("Projektprüfung wartet auf Status"),
+    }
+}
+
+fn check_message(check:&wire::IntegrationCheck) -> String {
+    let action=match (check.repair_role.as_deref(),check.repair_state.as_deref()) {
+        (Some("engineer"),Some("accepted"))=>crate::tr!("Project Engineer untersucht den Fehler"),
+        (Some("engineer"),Some("pending"))=>crate::tr!("Project Engineer ist eingereiht"),
+        (Some("merger"),Some("accepted"))=>crate::tr!("Merger repariert den Fehler"),
+        (Some("merger"),Some("pending"))=>crate::tr!("Merger-Reparatur ist eingereiht"),
+        (_,Some("failed"))=>crate::tr!("Reparatur fehlgeschlagen; automatischer Neustart ausstehend"),
+        (_,Some("succeeded"))=>crate::tr!("Reparatur beendet; erneute Projektprüfung ausstehend"),
+        _ if matches!(check.state.as_str(),"failed"|"script_error")=>
+            crate::tr!("Automatische Fehlerbehebung wartet auf Start"),
+        _=>crate::tr!("Vollständiges Protokoll im Merger"),
+    };
+    let result=check.exit_code.map(|code|format!(" · Exit {code}")).unwrap_or_default();
+    format!("#{} · {}{} · {}",check.integration,check_status(check),result,action)
+}
+
 fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State) {
     let supports_integration = server_supports(snapshot, wire::INTEGRATION_CAPABILITY);
     let changed = app.sync_details.project != Some(project) || app.sync_details.generation != app.backend.generation;
@@ -194,10 +220,13 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         || !state.conflict.is_empty() || active.is_some();
     let working = app.online && (state.integration.working || active.as_ref().is_some_and(|r| r.working));
     let color=if !app.online {MUTED}
+        else if state.integration.check.as_ref().is_some_and(|check|matches!(check.state.as_str(),"failed"|"script_error")) {AMBER}
         else if working {BLUE}
         else if waiting {crate::app::PURPLE}
         else if state.head.is_some() {GREEN} else {MUTED};
-    let status=if !app.online {Status::Offline.label()} else {active.as_ref().map_or_else(|| {
+    let status=if !app.online {Status::Offline.label()} else if let Some(check)=&state.integration.check {
+        check_status(check)
+    } else {active.as_ref().map_or_else(|| {
         if state.integration.working {crate::tr!("Projekt-Merger synchronisiert.")}
         else if waiting {crate::tr!("Wartet auf Integration")}
         else if state.head.is_some() {crate::tr!("Im Factory-Stand bestätigt")} else {crate::tr!("Warte auf Sync")}
