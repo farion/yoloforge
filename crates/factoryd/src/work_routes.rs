@@ -243,12 +243,17 @@ pub(super) async fn observe_agent(
             "Invalid observation JSON",
         );
     };
-    let _guard = match runner_access(&app, runner, &headers).await {
+    let guard = match runner_access(&app, runner, &headers).await {
         Ok(g) => g,
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    let location = guard.entries[&runner].input.location;
     db_call(RequestId::new(), move || {
+        if location == RunnerLocation::Server && body.progress.phase == AgentPhase::Starting
+            && !runner_can_use_model(location, &store.command_payload(id)?) {
+            return Err(StoreError::Invalid("Claude Agent benötigt einen lokalen Runner."));
+        }
         store.observe_agent_report(runner, id, body)
     })
     .await
@@ -383,11 +388,13 @@ pub(super) async fn pending_commands(
         let reviewed_merger_supported = guard.entries[&id].input.capabilities.iter().any(|c| c == REVIEWED_MERGER_CAPABILITY);
         let intent_recovery = guard.entries[&id].input.capabilities.iter().any(|c| c == INTENT_RECOVERY_CAPABILITY);
         let reviewed_publication = guard.entries[&id].input.capabilities.iter().any(|c| c == REVIEWED_PUBLICATION_CAPABILITY);
+        let location = guard.entries[&id].input.location;
         let result = tokio::task::spawn_blocking(move || {
             if !identity.active(&store) {
                 return Err(StoreError::NotFound);
             }
             store.pending_with_direct_support(id, directs).map(|mut commands| {
+                commands.retain(|c| runner_can_use_model(location, c));
                 commands.retain(|c| c.agent_spec.as_ref().is_none_or(|s| s.role != APPROVED_PUBLICATION_ROLE)
                     && !matches!(c.kind, CommandKind::ReviewCheckpoint | CommandKind::IntegrateReview));
                 commands.retain(|c| merger || c.agent_spec.as_ref().is_none_or(|s| s.role != MERGER_ROLE));
@@ -513,10 +520,14 @@ pub(super) async fn ack_command(
     let reviewed_merger_supported = guard.entries[&runner].input.capabilities.iter().any(|c| c == REVIEWED_MERGER_CAPABILITY);
     let intent_recovery = guard.entries[&runner].input.capabilities.iter().any(|c| c == INTENT_RECOVERY_CAPABILITY);
     let reviewed_publication = guard.entries[&runner].input.capabilities.iter().any(|c| c == REVIEWED_PUBLICATION_CAPABILITY);
+    let location = guard.entries[&runner].input.location;
     db_call(body.request_id, move || {
         store.require_direct_support(runner, id, body.ownership_epoch, directs)?;
         store.require_merger_support(runner, id, body.ownership_epoch, merger, merger_recovery)?;
         let payload = store.command_payload(id)?;
+        if !runner_can_use_model(location, &payload) {
+            return Err(StoreError::Invalid("Claude Agent benötigt einen lokalen Runner."));
+        }
         if !reviewed_merger_supported && (reviewed_merger(&payload) || direct_merge_source(&payload).is_some()) {
             return Err(StoreError::WorkConflict);
         }
@@ -542,6 +553,30 @@ pub(super) async fn ack_command(
     })
     .await
 }
+fn runner_can_use_model(location: RunnerLocation, command: &RunnerCommand) -> bool {
+    location == RunnerLocation::Local || command.agent_spec.as_ref().is_none_or(|spec|
+        spec.profile.provider_id != factory_protocol::models::CLAUDE_AGENT_ACCESS)
+}
+
+#[test]
+fn claude_agent_commands_are_not_delivered_to_server_runners() {
+    let mut command = RunnerCommand {
+        id: CommandId::new(), intent_key: None, stream_id: StreamId::new(), runner_id: RunnerId::new(),
+        ownership_epoch: 1, kind: CommandKind::RunAgent, state: CommandState::Pending,
+        result: None, workspace_spec: None, agent_progress: None, created_unix_ms: 1,
+        agent_spec: Some(serde_json::from_value(serde_json::json!({
+            "role":"reviewer", "prompt":"review", "profile": {
+                "toolchain":"", "start_command":"", "test_command":"",
+                "provider_id":factory_protocol::models::CLAUDE_AGENT_ACCESS, "model_id":"sonnet"
+            }
+        })).unwrap()),
+    };
+    assert!(runner_can_use_model(RunnerLocation::Local, &command));
+    assert!(!runner_can_use_model(RunnerLocation::Server, &command));
+    command.agent_spec.as_mut().unwrap().profile.provider_id = "factory-anthropic-example".into();
+    assert!(runner_can_use_model(RunnerLocation::Server, &command));
+}
+
 pub(super) async fn command_result(
     State(app): State<App>,
     Path((runner, id)): Path<(RunnerId, CommandId)>,

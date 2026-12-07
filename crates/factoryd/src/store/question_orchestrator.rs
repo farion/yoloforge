@@ -297,7 +297,13 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         if super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released) {
             continue;
         }
-        let Some(controller) = controller(tx, p)? else {
+        let pins = super::models::for_command(tx, &target)?;
+        let pinned = pins.as_ref().and_then(|m| m.orchestrator.as_ref());
+        let selected = match pinned {
+            Some(model) => Some(model.clone()),
+            None => super::models::role_selection(tx, p.project_id, "orchestrator")?,
+        };
+        let Some(controller) = controller_for_model(tx, p, selected.as_ref(), Some(owner.runner_id))? else {
             return Ok(());
         };
         let knowledge = Store::select_knowledge(
@@ -318,7 +324,6 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         } else {
             embedded_prompt!("orchestrator/evaluate-permission.md", evidence = evidence)
         };
-        let pins = super::models::for_command(tx, &target)?;
         let mut c = Store::enqueue_with_model(
             tx,
             controller.id,
@@ -330,7 +335,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             },
             None,
             "orchestrator-question",
-            pins.as_ref().and_then(|m| m.orchestrator.as_ref()),
+            pinned,
         )?;
         c.agent_spec.as_mut().ok_or(StoreError::Internal)?.role = "orchestrator-question".into();
         super::work::save_command(tx, &c, "pending")?;
@@ -369,6 +374,25 @@ fn clip(s: &str, max: usize) -> String {
 }
 
 pub(super) fn controller(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<Option<Workstream>> {
+    controller_on(tx, p, None)
+}
+
+pub(super) fn controller_for_model(
+    tx: &Transaction<'_>, p: &SchedulerPolicy, model: Option<&factory_protocol::models::ModelSelection>,
+    preferred: Option<RunnerId>,
+) -> Result<Option<Workstream>> {
+    if model.is_none_or(|m| m.access_id != factory_protocol::models::CLAUDE_AGENT_ACCESS) {
+        return controller(tx, p);
+    }
+    for runner in preferred.into_iter().chain(p.runner_ids.iter().copied()) {
+        if super::models::local_runner(tx, runner)? {
+            return controller_on(tx, p, Some(runner));
+        }
+    }
+    Ok(None)
+}
+
+fn controller_on(tx: &Transaction<'_>, p: &SchedulerPolicy, local_runner: Option<RunnerId>) -> Result<Option<Workstream>> {
     let id: Option<String> = tx
         .query_row(
             "SELECT stream_id FROM orchestrators WHERE project_id=$1",
@@ -376,28 +400,30 @@ pub(super) fn controller(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<Op
             |r| r.get(0),
         )
         .optional()?;
-    let owner = if let Some(id) = id {
-        super::work::stream(tx, id.parse().map_err(|_| StoreError::Internal)?)?
+    let existing = id.map(|id| super::work::stream(tx, id.parse().map_err(|_| StoreError::Internal)?)).transpose()?;
+    let owner = if let Some(owner) = existing.filter(|owner| local_runner.is_none_or(|runner| owner.runner_id == runner)) {
+        owner
     } else {
         let owner = Store::create_stream_in(
             tx,
             &CreateStream {
                 request_id: RequestId::new(),
                 project_id: p.project_id,
-                runner_id: *p.runner_ids.first().ok_or(StoreError::WorkConflict)?,
+                runner_id: local_runner.or_else(|| p.runner_ids.first().copied()).ok_or(StoreError::WorkConflict)?,
                 goal: "Orchestrator".into(),
                 ticket_ids: vec![],
             },
         )?;
         tx.execute(
-            "INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)",
+            "INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)
+             ON CONFLICT(project_id) DO UPDATE SET stream_id=excluded.stream_id",
             params![p.project_id.to_string(), owner.id.to_string()],
         )?;
         owner
     };
     let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
     super::supervisor::ensure_automatic(tx, p.project_id, owner.id)?;
-    if busy {
+    if busy || (local_runner.is_some() && super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)) {
         return Ok(None);
     }
     let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;

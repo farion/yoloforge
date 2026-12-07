@@ -3990,6 +3990,97 @@
         }
       }
     },
+    "/v1/model-settings/claude-agent": {
+      "post": {
+        "operationId": "post_v1_model_settings_claude_agent",
+        "tags": [
+          "model_gateway::claude_agent"
+        ],
+        "summary": "Add",
+        "description": "Implemented by `model_gateway::claude_agent::add` in `crates/factoryd/src/model_gateway/claude_agent.rs`.",
+        "x-rust-handler": "model_gateway::claude_agent::add",
+        "x-rust-source": "crates/factoryd/src/model_gateway/claude_agent.rs",
+        "parameters": [
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/http.model_gateway.claude_agent.Add"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/model-settings/accesses/{access}/{provider}/oauth": {
       "post": {
         "operationId": "post_v1_model_settings_accesses_access_provider_oauth",
@@ -30773,6 +30864,26 @@
         ],
         "additionalProperties": false,
         "x-rust-source": "crates/factoryd/src/model_gateway.rs"
+      },
+      "http.model_gateway.claude_agent.Add": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "models"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factoryd/src/model_gateway/claude_agent.rs"
       },
       "http.model_gateway.key_provider.Connect": {
         "type": "object",

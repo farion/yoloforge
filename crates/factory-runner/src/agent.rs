@@ -261,6 +261,10 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
     // Keep the last confirmed question snapshot across polls and restarts.
     // An empty native projection is not evidence that the user answered.
     let command = record.command.clone();
+    if !args.allows_local_models() && command.agent_spec.as_ref().is_some_and(|spec|
+        spec.profile.provider_id == factory_protocol::models::CLAUDE_AGENT_ACCESS) {
+        return Ok(progress(&command, AgentPhase::Failed, "Claude Agent requires a local Runner without container containment"));
+    }
     let Some(path) = args.opencode_registration.as_ref() else {
         if record.agent.is_some() {
             return Err(factory_opencode::ObservationReadFailed("OpenCode-Registrierung fehlt; Beobachtung wird erneut versucht, der letzte bestätigte Ausführungszustand bleibt erhalten".into()).into());

@@ -141,7 +141,13 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Inp
         || tx.query_row("SELECT EXISTS(SELECT 1 FROM memory_evaluations WHERE source_command_id=$1)",
             [input.source.to_string()], |r| r.get::<_, bool>(0))? { return Ok(()); }
     let source = load(tx, input.source)?;
-    let Some(controller) = super::question_orchestrator::controller(tx, p)? else {
+    let pins = super::models::for_command(tx, &source)?;
+    let pinned = pins.as_ref().and_then(|m| m.memorizer.as_ref());
+    let selected = match pinned {
+        Some(model) => Some(model.clone()),
+        None => super::models::role_selection(tx, p.project_id, "memorizer")?,
+    };
+    let Some(controller) = super::question_orchestrator::controller_for_model(tx, p, selected.as_ref(), Some(source.runner_id))? else {
         return Ok(());
     };
     let summary = match &source.result {
@@ -161,7 +167,6 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Inp
         .collect::<Vec<_>>();
     let evidence = serde_json::json!({"command":source.id,"base_commit":input.base,"integrated_main_commit":input.integrated,"verified_change_stat":input.details,"reported_result":clip(summary,4000),"previous_model_observations":offered});
     let prompt = embedded_prompt!("memorizer/extract-observations.md", evidence = evidence);
-    let pins = super::models::for_command(tx, &source)?;
     let c = Store::enqueue_with_model(
         tx,
         controller.id,
@@ -173,7 +178,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Inp
         },
         None,
         "memorizer",
-        pins.as_ref().and_then(|m| m.memorizer.as_ref()),
+        pinned,
     )?;
     save(
         tx,

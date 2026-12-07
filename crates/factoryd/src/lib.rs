@@ -190,6 +190,10 @@ pub fn router_with_shutdown(
             post(model_gateway::opencode_free::connect),
         )
         .route(
+            "/v1/model-settings/claude-agent",
+            post(model_gateway::claude_agent::add),
+        )
+        .route(
             "/v1/model-settings/accesses/{access}/{provider}/oauth",
             post(model_gateway::begin).get(model_gateway::active_attempt),
         )

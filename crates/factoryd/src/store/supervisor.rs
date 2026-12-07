@@ -46,6 +46,7 @@ impl Store {
             if body.enabled {
                 if let Some(model) = super::models::role_selection(tx, id, "supervisor")? {
                     super::models::require_available(tx, &model)?;
+                    super::models::require_runner(tx, stream.runner_id, &model.access_id)?;
                 } else if project.setup.is_none() || !project.profile.provider_id.is_empty() || !project.profile.model_id.is_empty() {
                     line(&project.profile.provider_id,120)?;
                     line(&project.profile.model_id,200)?;
@@ -190,9 +191,22 @@ impl Store {
                     result => result?,
                 }
             }
+            let provider = match &supervisor {
+                Some(model) => model.access_id.clone(),
+                None => super::relational::load_project(&tx, p.project_id)?.profile.provider_id,
+            };
+            let owner = if provider == factory_protocol::models::CLAUDE_AGENT_ACCESS
+                && !super::models::local_runner(&tx, owner.runner_id)? {
+                let Some(policy) = super::scheduler::policy(&tx, p.project_id)? else { continue; };
+                let Some(local) = super::question_orchestrator::controller_for_model(
+                    &tx, &policy, supervisor.as_ref(), Some(target_stream.runner_id),
+                )? else { continue; };
+                if !super::models::local_runner(&tx, local.runner_id)? { continue; }
+                local
+            } else { owner };
             let mut command = Self::enqueue_with_model(
                 &tx,
-                p.stream_id,
+                owner.id,
                 &EnqueueCommand {
                     request_id: RequestId::new(),
                     expected_revision: owner.revision,

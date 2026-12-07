@@ -79,6 +79,7 @@ impl Store {
                     access_id: project.profile.provider_id.clone(),
                     model_id: project.profile.model_id.clone(),
                 });
+                super::models::require_runner(tx, selection.runner_id, &model.access_id)?;
                 line(&model.access_id, 120)?;
                 line(&model.model_id, 200)?;
                 let optional = match &selection.optional_mcps {

@@ -171,7 +171,7 @@ impl Models {
                     .status
                     .get(&access.id)
                     .and_then(|s| s.value.as_ref())
-                    .is_some_and(|status| status.state == "ready")
+                    .is_some_and(|status| matches!(status.state.as_str(), "ready" | "local_only"))
             })
             .cloned()
             .collect()
@@ -334,6 +334,7 @@ fn name_blocked(name: &str, duplicate: bool) -> Option<&'static str> {
 }
 
 fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut RoleModels, blocked: Option<&str>) {
+    let server_catalog: Vec<_> = catalog.iter().filter(|a| a.id != CLAUDE_AGENT_ACCESS).cloned().collect();
     for (name, selection) in [
         ("Orchestrator", &mut models.orchestrator),
         ("Implementer", &mut models.implementer),
@@ -343,7 +344,7 @@ fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut R
         ("Merger", &mut models.merger),
     ] {
         design::settings_field(ui, name, |ui| {
-            choice(ui, (scope, name), catalog, selection, "Default", blocked);
+            choice(ui, (scope, name), if name == "Merger" { &server_catalog } else { catalog }, selection, "Default", blocked);
         });
     }
 }
@@ -378,12 +379,13 @@ enum Provider {
     ChatGpt,
     Copilot,
     OpenCodeFree,
+    ClaudeAgent,
     Key(KeyModelProvider),
 }
 
 impl Provider {
     fn available() -> impl Iterator<Item = Self> {
-        [Self::ChatGpt, Self::Copilot, Self::OpenCodeFree].into_iter().chain(KeyModelProvider::ALL.into_iter().map(Self::Key))
+        [Self::ChatGpt, Self::Copilot, Self::OpenCodeFree, Self::ClaudeAgent].into_iter().chain(KeyModelProvider::ALL.into_iter().map(Self::Key))
     }
 
     fn label(self) -> &'static str {
@@ -391,6 +393,7 @@ impl Provider {
             Self::ChatGpt => "OpenAI (ChatGPT)",
             Self::Copilot => "GitHub Copilot",
             Self::OpenCodeFree => crate::tr!("OpenCode (kostenlos)"),
+            Self::ClaudeAgent => "Claude Agent (OpenCode)",
             Self::Key(provider) => provider.label(),
         }
     }
@@ -409,6 +412,7 @@ impl Provider {
                 (id, path)
             }
             Self::OpenCodeFree => (OPENCODE_FREE_ACCESS.into(), "/v1/model-settings/opencode-free".into()),
+            Self::ClaudeAgent => (CLAUDE_AGENT_ACCESS.into(), "/v1/model-settings/claude-agent".into()),
         }
     }
 }
@@ -422,6 +426,7 @@ struct FactoryPane {
     name: String,
     api_key: String,
     endpoint: String,
+    native_models: String,
     key_request: Option<u64>,
     remove_access: Option<(String, String)>,
     remove_request: Option<(String, u64)>,
@@ -472,6 +477,7 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
         match result {
             Ok(value) if value["connected"] == true => {
                 pane.api_key.clear();
+                pane.native_models.clear();
                 let name = std::mem::take(&mut pane.name);
                 pane.naming = false;
                 let mut factory = std::mem::take(&mut app.models.factory);
@@ -484,7 +490,9 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                         model: format!("{} · {}", name.trim(), model.model_id),
                     });
                 } else {
-                    app.notice_success(crate::tr!("Modellzugang verbunden."));
+                    app.notice_success(if pane.provider == Provider::ClaudeAgent {
+                        crate::tr!("Lokale Modelle hinzugefügt.")
+                    } else { crate::tr!("Modellzugang verbunden.") });
                 }
             }
             Ok(_) => app.notice_error(crate::tr!("Der Modellzugang wurde nicht bestätigt.")),
@@ -493,7 +501,7 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
     }
     if pane.remove_access.is_some() {
         pane.show_remove_dialog(ctx, app);
-    } else if pane.naming && matches!(pane.provider, Provider::Key(_) | Provider::OpenCodeFree) {
+    } else if pane.naming && matches!(pane.provider, Provider::Key(_) | Provider::OpenCodeFree | Provider::ClaudeAgent) {
         pane.show_key_dialog(ctx, app);
     } else if pane.naming {
         let mut close = false;
@@ -631,7 +639,7 @@ impl FactoryPane {
     fn show_key_dialog(&mut self, ctx: &egui::Context, app: &mut App) {
         let provider = match self.provider {
             Provider::Key(provider) => Some(provider),
-            Provider::OpenCodeFree => None,
+            Provider::OpenCodeFree | Provider::ClaudeAgent => None,
             _ => return,
         };
         let mut close = false;
@@ -689,6 +697,13 @@ impl FactoryPane {
                                  ui.colored_label(MUTED, crate::tr!("Die Nutzung wird über das Guthaben in der OpenCode Console abgerechnet."));
                              }
                          });
+                     } else if self.provider == Provider::ClaudeAgent {
+                         design::settings_field(ui, crate::tr!("OpenCode-Modell-IDs"), |ui| {
+                             ui.add(design::singleline(&mut self.native_models)
+                                 .hint_text(design::input_hint("sonnet, opus"))
+                                 .desired_width(f32::INFINITY));
+                             ui.colored_label(MUTED, crate::tr!("IDs aus /models in OpenCode, durch Kommas getrennt. Nur für lokale Runner."));
+                         });
                      } else {
                          ui.colored_label(MUTED, crate::tr!("Keine Anmeldung und kein API-Schlüssel nötig. Manche Modelle speichern Eingaben zur Modellverbesserung."));
                      }
@@ -711,7 +726,9 @@ impl FactoryPane {
                 let name = self.name.trim();
                 let key = self.api_key.trim();
                 let endpoint = self.endpoint.trim();
+                let models: Vec<_> = self.native_models.split(',').map(str::trim).filter(|id| !id.is_empty()).collect();
                 let blocked = design::offline(app.online).or(design::saving(pending)).or(name_blocked(name, body.inner))
+                    .or((self.provider == Provider::ClaudeAgent && models.is_empty()).then_some(crate::tr!("Gib mindestens eine OpenCode-Modell-ID ein.")))
                     .or((provider.is_some_and(|p| !p.key_optional()) && key.is_empty()).then_some(crate::tr!("Gib den API-Schlüssel ein.")))
                     .or((!endpoint.is_empty() && !endpoint.starts_with("https://") && !endpoint.starts_with("http://"))
                         .then_some(crate::tr!("Der Endpunkt muss mit http:// oder https:// beginnen.")))
@@ -738,6 +755,8 @@ impl FactoryPane {
                     let payload = if let Some(provider) = provider {
                         let url = (provider.endpoint_env().is_some() && !endpoint.is_empty()).then_some(endpoint);
                         json!({"name":name,"key":key,"url":url})
+                    } else if self.provider == Provider::ClaudeAgent {
+                        json!({"name":name,"models":models})
                     } else {
                         json!({"name":name})
                     };
@@ -843,8 +862,9 @@ impl FactoryPane {
             let blocked = blocked.or(design::pending(self.login.is_some() || self.key_request.is_some()));
             ui.add_enabled_ui(blocked.is_none(), |ui| {
                 design::disabled_tooltip(self.provider_picker(ui), blocked);
-                let already_added = self.provider == Provider::OpenCodeFree
-                    && saved.accesses.iter().any(|access| access.id == OPENCODE_FREE_ACCESS);
+                let already_added = saved.accesses.iter().any(|access|
+                    (self.provider == Provider::OpenCodeFree && access.id == OPENCODE_FREE_ACCESS)
+                    || (self.provider == Provider::ClaudeAgent && access.id == CLAUDE_AGENT_ACCESS));
                 if design::button(ui, egui::Button::new(crate::tr!("Hinzufügen")), blocked
                     .or(already_added.then_some(crate::tr!("Dieser Anbieter ist bereits hinzugefügt.")))).clicked() {
                     self.naming = true;
@@ -875,10 +895,11 @@ impl FactoryPane {
                         self.remove_access = Some((access.id.clone(), access.name.clone()));
                     }
                     match status.value.as_ref().map(|status| status.state.as_str()) {
+                        Some("local_only") => { ui.colored_label(MUTED, crate::tr!("Nur lokale Runner")); }
                         Some("ready") => {
                             ui.colored_label(crate::app::GREEN, crate::tr!("Verbunden"));
                         }
-                        Some(_) if access.id == OPENCODE_FREE_ACCESS || KeyModelProvider::from_access_id(&access.id).is_some() => {
+                        Some(_) if matches!(access.id.as_str(), OPENCODE_FREE_ACCESS | CLAUDE_AGENT_ACCESS) || KeyModelProvider::from_access_id(&access.id).is_some() => {
                             ui.colored_label(RED, crate::tr!("Zugang nicht verfügbar"));
                         }
                         Some(state) => {
@@ -936,9 +957,10 @@ impl FactoryPane {
         let ready: Vec<_> = saved
             .accesses
             .iter()
-            .filter(|a| state(a) == Some("ready"))
+            .filter(|a| matches!(state(a), Some("ready" | "local_only")))
             .cloned()
             .collect();
+        let server_ready: Vec<_> = ready.iter().filter(|a| a.id != CLAUDE_AGENT_ACCESS).cloned().collect();
         egui::ScrollArea::vertical()
             .id_salt("factory-default-models-fields")
             .max_height((bottom - ui.cursor().top()).max(0.0))
@@ -956,7 +978,7 @@ impl FactoryPane {
                     choice(
                         ui,
                         "factory-default",
-                        &ready,
+                        &server_ready,
                         &mut draft.default_model,
                         crate::tr!("Nicht eingerichtet"),
                         blocked,
@@ -1724,6 +1746,21 @@ mod tests {
         let (access, path) = Provider::Copilot.new_access();
         assert!(is_copilot_access(&access));
         assert_eq!(path, format!("/v1/model-settings/accesses/{access}/github-copilot/oauth/start"));
+    }
+
+    #[test]
+    fn claude_agent_catalog_status_enables_native_model_selection() {
+        let mut state = Models::default();
+        let (id, path) = Provider::ClaudeAgent.new_access();
+        state.factory.value = Some(FactoryModelSettings {
+            revision: factory_core::Revision(0), roles: RoleModels::default(), default_model: None,
+            accesses: vec![ModelAccess { id: id.clone(), name: "Claude Agent".into(),
+                models: vec!["opus".into()], transports: Default::default() }],
+        });
+        assert_eq!(path, "/v1/model-settings/claude-agent");
+        assert!(state.ready_catalog().is_empty());
+        state.pane.status.entry(id).or_default().value = Some(Status { state: "local_only".into() });
+        assert_eq!(state.ready_catalog()[0].models, ["opus"]);
     }
 
     #[test]

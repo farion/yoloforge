@@ -1,4 +1,9 @@
 {
+  "OpenCode-Modell-IDs": ["OpenCode-Modell-IDs", "OpenCode model IDs"],
+  "IDs aus /models in OpenCode, durch Kommas getrennt. Nur für lokale Runner.": ["IDs aus /models in OpenCode, durch Kommas getrennt. Nur für lokale Runner.", "IDs from /models in OpenCode, separated by commas. Local runners only."],
+  "Gib mindestens eine OpenCode-Modell-ID ein.": ["Gib mindestens eine OpenCode-Modell-ID ein.", "Enter at least one OpenCode model ID."],
+  "Lokale Modelle hinzugefügt.": ["Lokale Modelle hinzugefügt.", "Local models added."],
+  "Nur lokale Runner": ["Nur lokale Runner", "Local runners only"],
   "Lokale Änderungen werden abgeglichen": ["Lokale Änderungen werden abgeglichen", "Local changes are being synchronized"],
   "Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.": ["Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.", "The associated GUI automatically submits local changes to the Factory."],
   "Lokaler Stand: {commit}": ["Lokaler Stand: {commit}", "Local version: {commit}"],

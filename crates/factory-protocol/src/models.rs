@@ -41,6 +41,8 @@ pub const COPILOT_INTEGRATION: &str = "github-copilot";
 pub const COPILOT_ACCESS_PREFIX: &str = "factory-github-copilot-";
 /// The signed-out tier must use OpenCode's native provider on the runner.
 pub const OPENCODE_FREE_ACCESS: &str = "opencode";
+/// Native OpenCode provider; requests never go through the Factory gateway.
+pub const CLAUDE_AGENT_ACCESS: &str = "claude-agent";
 
 pub fn is_copilot_access(id: &str) -> bool {
     id.strip_prefix(COPILOT_ACCESS_PREFIX).is_some_and(|suffix| {
