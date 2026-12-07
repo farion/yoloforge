@@ -1351,6 +1351,7 @@ mod tests {
             for (reference, status, expected, color, elided) in [
                 ("YOLO-1234", crate::tr!("In Bearbeitung"), format!("YOLO-1234: {working}"), BLUE, false),
                 (long_reference.as_str(), crate::tr!("In Bearbeitung"), format!("{long_reference}: {working}"), BLUE, true),
+                ("YOLO-269", crate::tr!("Abgeschlossen"), format!("YOLO-269: {}", crate::tr!("Abgeschlossen")), GREEN, false),
                 ("", draft, draft.to_owned(), MUTED, false),
             ] {
                 let width = design::FLOW_MIN_CARD_WIDTH - 2.0 * CARD_INSET;
@@ -1374,12 +1375,17 @@ mod tests {
                 let text = find_text(&expected).unwrap();
                 assert_eq!(text.galley.elided, elided);
                 assert_eq!(text.galley.rows.len(), 1);
-                assert!(pill.width() <= width && pill.contains_rect(text.galley.rect.translate(text.pos.to_vec2())));
+                let text_ink = text.visual_bounding_rect();
+                assert!(pill.width() <= width && pill.contains_rect(text_ink));
+                assert!((text_ink.center().y - pill.center().y).abs() < 0.1,
+                    "{expected} must be visually centered: {text_ink:?} in {pill:?}");
                 if elided { assert_eq!(text.galley.rows[0].glyphs.last().unwrap().chr, '…'); }
-                if color == BLUE {
-                    let gear = find_text(egui_phosphor::regular::GEAR_SIX).unwrap();
-                    assert!(pill.contains(gear.visual_bounding_rect().center()));
-                    assert!(gear.visual_bounding_rect().right() <= text.pos.x);
+                if color != MUTED {
+                    let icon_ink = find_text(design::status_icon(color)).unwrap().visual_bounding_rect();
+                    assert!(pill.contains_rect(icon_ink));
+                    assert!(icon_ink.right() <= text_ink.left());
+                    assert!((icon_ink.center().y - text_ink.center().y).abs() < 0.1,
+                        "icon and label must share a visual center: {icon_ink:?} and {text_ink:?}");
                 } else {
                     assert!(find_text(design::status_icon(color)).is_none());
                 }

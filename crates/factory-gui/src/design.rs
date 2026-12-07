@@ -66,6 +66,15 @@ pub fn paint_status_icon(ui: &egui::Ui, center: egui::Pos2, size: f32, color: Co
         ui.painter().galley(center - icon.mesh_bounds.center().to_vec2(), icon, color);
     }
 }
+
+fn paint_status_label(painter: &egui::Painter, left_center: egui::Pos2, galley: std::sync::Arc<egui::Galley>, color: Color32) {
+    // Match the icon's center using the visible text, not the font's line box.
+    let ink = galley.mesh_bounds;
+    if ink.is_positive() {
+        painter.galley(left_center - egui::vec2(0.0, ink.center().y), galley, color);
+    }
+}
+
 pub const FLOW_CARD_TITLE_SIZE: f32 = 12.0;
 pub const FLOW_CARD_META_SIZE: f32 = 10.5;
 pub const FLOW_CARD_INSET: i8 = 12;
@@ -176,8 +185,7 @@ impl IntentCardPill {
             paint_status_icon(ui, rect.left_center() + egui::vec2(12.0, 0.0), 12.0, self.color, self.gear_angle);
         }
         let x = rect.left() + if self.icon { 21.0 } else { 6.0 };
-        let y = rect.center().y - self.galley.size().y * 0.5;
-        ui.painter().with_clip_rect(rect).galley(egui::pos2(x, y), self.galley, FLOW_STATUS_TEXT);
+        paint_status_label(&ui.painter().with_clip_rect(rect), egui::pos2(x, rect.center().y), self.galley, FLOW_STATUS_TEXT);
     }
 }
 
@@ -446,12 +454,7 @@ fn show_compact_status_pill(
         let angle = (color == crate::app::BLUE).then(|| gear_angle(ui, true));
         paint_status_icon(ui, center, COMPACT_STATUS_ICON_SIZE, color, angle);
 
-        // Center the visible glyphs, not the font's line box (which includes extra space).
-        let ink = galley.mesh_bounds;
-        if ink.is_positive() {
-            let origin = egui::pos2(left + COMPACT_STATUS_ICON_WIDTH, rect.center().y - ink.center().y);
-            ui.painter().galley(origin, galley, color);
-        }
+        paint_status_label(ui.painter(), egui::pos2(left + COMPACT_STATUS_ICON_WIDTH, rect.center().y), galley, color);
     }
     response.on_hover_text(text)
 }
@@ -1676,8 +1679,7 @@ pub fn session_choice(
             (size.y / 2.0).round() as u8,
             color.gamma_multiply(0.18),
         );
-        ui.painter()
-            .galley(pill_rect.min + egui::vec2(24.0, 4.0), galley, color);
+        paint_status_label(ui.painter(), pill_rect.left_center() + egui::vec2(24.0, 0.0), galley, color);
         paint_status_icon(ui,pill_rect.left_center()+egui::vec2(14.0,0.0),12.0,color,None);
         pill_rect
     });
