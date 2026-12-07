@@ -62,8 +62,8 @@ pub fn paint_status_icon(ui: &egui::Ui, center: egui::Pos2, size: f32, color: Co
     if color == crate::app::BLUE {
         paint_gear(ui, center, size, color, angle.unwrap_or(0.0));
     } else {
-        ui.painter().text(center, egui::Align2::CENTER_CENTER, status_icon(color),
-            egui::FontId::proportional(size), color);
+        let icon = ui.painter().layout_no_wrap(status_icon(color).into(), egui::FontId::proportional(size), color);
+        ui.painter().galley(center - icon.mesh_bounds.center().to_vec2(), icon, color);
     }
 }
 pub const FLOW_CARD_TITLE_SIZE: f32 = 12.0;
@@ -437,25 +437,28 @@ fn show_compact_status_pill(
     color: Color32,
     galley: std::sync::Arc<egui::Galley>,
 ) -> egui::Response {
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.15))
-        .corner_radius(6)
-        .inner_margin(COMPACT_STATUS_PADDING)
-        .show(ui, |ui| {
-            ui.spacing_mut().interact_size.y = 0.0;
-            let row = ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = COMPACT_STATUS_ICON_GAP;
-                let (_, rect) = ui.allocate_space(egui::Vec2::splat(COMPACT_STATUS_ICON_SIZE));
-                ui.add(egui::Label::new(galley));
-                rect.center().x
-            });
-            // The label may make the row taller than the icon slot.
-            let center = egui::pos2(row.inner, row.response.rect.center().y);
-            let angle = (color == crate::app::BLUE).then(|| gear_angle(ui, true));
-            paint_status_icon(ui, center, COMPACT_STATUS_ICON_SIZE, color, angle);
-        })
-        .response
-        .on_hover_text(text)
+    let (rect, response) = ui.allocate_exact_size(compact_status_size(&galley), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), text));
+    if ui.is_rect_visible(rect) {
+        ui.painter().rect_filled(rect, 6, color.gamma_multiply(0.15));
+        let left = rect.left() + f32::from(COMPACT_STATUS_PADDING.left);
+        let center = egui::pos2(left + COMPACT_STATUS_ICON_SIZE / 2.0, rect.center().y);
+        let angle = (color == crate::app::BLUE).then(|| gear_angle(ui, true));
+        paint_status_icon(ui, center, COMPACT_STATUS_ICON_SIZE, color, angle);
+
+        // Center the visible glyphs, not the font's line box (which includes extra space).
+        let ink = galley.mesh_bounds;
+        if ink.is_positive() {
+            let origin = egui::pos2(left + COMPACT_STATUS_ICON_WIDTH, rect.center().y - ink.center().y);
+            ui.painter().galley(origin, galley, color);
+        }
+    }
+    response.on_hover_text(text)
+}
+
+fn compact_status_size(galley: &egui::Galley) -> egui::Vec2 {
+    egui::vec2(galley.size().x + COMPACT_STATUS_ICON_WIDTH,
+        galley.size().y.max(COMPACT_STATUS_ICON_SIZE)) + COMPACT_STATUS_PADDING.sum()
 }
 
 /// Shared search-left / tabs-right toolbar, with an optional leading action.
@@ -1927,8 +1930,7 @@ pub fn content_header<const N: usize>(
         .on_hover_text(title)
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), title));
     if let Some((text, color, galley)) = status {
-        let pill_size = egui::vec2(galley.size().x + COMPACT_STATUS_ICON_WIDTH,
-            galley.size().y.max(COMPACT_STATUS_ICON_SIZE)) + COMPACT_STATUS_PADDING.sum();
+        let pill_size = compact_status_size(&galley);
         let origin = egui::pos2(row.right() - controls_width - pill_action_width - pill_size.x,
             title_rect.center().y - pill_size.y / 2.0);
         // The tab header is a horizontal control row. Don't inherit its height for the pill.
@@ -2349,22 +2351,42 @@ mod tests {
 
     use super::*;
     #[test]
-    fn compact_status_pill_centers_rotating_gear_vertically() {
+    fn compact_status_pill_centers_visible_text_and_icons_in_header_and_sidebar() {
         let ctx = egui::Context::default();
         crate::app::configure_style(&ctx);
-        for time in [0.0, 0.3, 0.6] {
-            let mut pill = egui::Rect::NOTHING;
-            let output = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+        for (frame, (label, color, in_header)) in [
+            ("Abgeschlossen", crate::app::GREEN, true),
+            ("Completed", crate::app::GREEN, false),
+            ("Implementieren", crate::app::BLUE, true),
+            ("Implementieren", crate::app::BLUE, false),
+        ].into_iter().enumerate() {
+            let output = ctx.run(egui::RawInput { time: Some(frame as f64 * 0.3), ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    pill = compact_status_pill(ui, "Implementieren", crate::app::BLUE, 150.0).rect;
+                    if in_header {
+                        content_header(ui, "Session", [], Some((label, color)), None, true, false);
+                    } else {
+                        ui.horizontal_top(|ui| {
+                            ui.small("Intent");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                compact_status_pill(ui, label, color, 150.0);
+                            });
+                        });
+                    }
                 });
             });
-            let gear = output.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX => Some(t),
+            let pill = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.fill == color.gamma_multiply(0.15) => Some(r.rect),
                 _ => None,
-            }).expect("working status gear");
-            assert!((gear.visual_bounding_rect().center().y - pill.center().y).abs() < 0.1,
-                "gear must be centered in the pill at angle {}", gear.angle);
+            }).expect("status pill background");
+            for glyphs in [label, status_icon(color)] {
+                let ink = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == glyphs => Some(t.visual_bounding_rect()),
+                    _ => None,
+                }).expect("painted status glyphs");
+                assert!(pill.contains_rect(ink), "{glyphs} must be inside the pill");
+                assert!((ink.center().y - pill.center().y).abs() < 0.1,
+                    "{glyphs} must be visually centered: {ink:?} in {pill:?}");
+            }
         }
     }
 

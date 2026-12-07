@@ -272,6 +272,8 @@ final class FactoryStyle {
     private static TextView statusPill(Context context,String text,int color,boolean withIcon) {
         TextView view=new StatusPill(context);
         view.setTextSize(12);
+        view.setIncludeFontPadding(false);
+        view.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         view.setPaddingRelative(dp(context,9),dp(context,4),dp(context,9),dp(context,4));
         view.setMaxLines(1);
         view.setEllipsize(android.text.TextUtils.TruncateAt.END);
