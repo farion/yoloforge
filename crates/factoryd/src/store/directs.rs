@@ -23,15 +23,12 @@ impl Store {
         })
     }
 
-    pub(crate) fn release_agent(&self, project_id: ProjectId, candidates: Vec<release_protocol::AvailableRunner>) -> Result<Direct> {
+    pub(crate) fn release_agent(&self, project_id: ProjectId, _candidates: Vec<release_protocol::AvailableRunner>) -> Result<Direct> {
         self.mutate(RequestId::new(), "release.agent", &project_id, |tx| {
-            let p = project(tx, project_id)?;
+            project(tx, project_id)?;
             let id: Option<String> = tx.query_row("SELECT direct_id FROM release_agents WHERE project_id=$1",
                 [project_id.to_string()], |r| r.get(0)).optional()?;
             if let Some(id) = id { return load(tx, id.parse().map_err(|_| StoreError::Internal)?); }
-            if !candidates.into_iter().any(|r| super::releases::checkout(&p, r.id).as_ref() == Some(&r.checkout)) {
-                return Err(StoreError::Invalid("Connect an OpenCode runner with an existing target-branch checkout"));
-            }
             let direct = insert(tx, project_id, true)?;
             tx.execute("INSERT INTO release_agents(project_id,direct_id) VALUES($1,$2)",
                 params![project_id.to_string(), direct.id.to_string()])?;

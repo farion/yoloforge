@@ -354,6 +354,42 @@ fn preferred<'a>(
     )).map(|(_, def)| def)
 }
 
+pub(crate) fn open_engineer(app:&mut App,project:ProjectId) {
+    app.releases.next=None;
+    if let Some(direct)=app.snapshot.as_ref().and_then(|s|s.directs.iter()
+        .find(|d|d.project_id==project && d.release_agent)).cloned() {
+        app.open_direct(&direct);
+    } else {
+        request(app,Operation::Agent(project),"POST",
+            format!("/v1/projects/{project}/project-engineer"),Value::Null);
+    }
+}
+
+pub(crate) fn engineer_status(ui:&mut egui::Ui,app:&App,project:ProjectId) {
+    let Some(overview)=app.releases.overviews.get(&project) else {
+        ui.colored_label(MUTED,crate::tr!("Skriptstatus wird geladen."));
+        return;
+    };
+    let repairing=overview.validations.first().is_some_and(|run|matches!(run.state.as_str(),"failed"|"script_error"));
+    let release_ready=overview.runners.iter().any(|r|matches!(r.configuration,Configuration::Ready(_)));
+    let validation_ready=overview.runners.iter().any(|r|r.checks.validation.is_some());
+    for (path,ready) in [(".factory/release.sh",release_ready),(".factory/validate.sh",validation_ready)] {
+        let label=if path.ends_with("validate.sh") && repairing {crate::tr!("Wird repariert")}
+            else if ready {crate::tr!("Bereit")}
+            else if overview.runners.is_empty() {crate::tr!("Wartet auf geeigneten Projekt-Runner")}
+            else {crate::tr!("Wird eingerichtet")};
+        ui.label(format!("{path} · {label}"));
+    }
+    if let Some(run)=overview.validations.first() {
+        ui.label(crate::project_merger_view::validation_action(&run.next_action));
+        if let Some(runner)=run.runner {
+            let name=app.snapshot.as_ref().and_then(|s|s.runners.iter().find(|r|r.id==runner))
+                .map(|r|r.name.as_str()).unwrap_or("Runner");
+            ui.label(format!("Runner: {name}"));
+        }
+    }
+}
+
 pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     let Some(project) = app.settings.project else {
         return;
@@ -375,32 +411,12 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         Some(_) => None,
     });
     ui.horizontal_wrapped(|ui| {
-        if design::button(ui, egui::Button::new(crate::tr!("Release-Agent")), unavailable
+        if design::button(ui, egui::Button::new(crate::tr!("Projekt-Engineer")), unavailable
             .or(design::pending(app.releases.pending.values().any(|o| *o == Operation::Agent(project)))))
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
-            app.releases.next = None;
-            if let Some(direct) = app
-                .snapshot
-                .as_ref()
-                .and_then(|s| {
-                    s.directs
-                        .iter()
-                        .find(|d| d.project_id == project && d.release_agent)
-                })
-                .cloned()
-            {
-                app.open_direct(&direct);
-            } else {
-                request(
-                    app,
-                    Operation::Agent(project),
-                    "POST",
-                    format!("/v1/projects/{project}/release-agent"),
-                    Value::Null,
-                );
-            }
+            open_engineer(app,project);
         }
         let button = design::button(
             ui,
