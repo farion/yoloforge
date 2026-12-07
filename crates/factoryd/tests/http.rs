@@ -276,6 +276,7 @@ async fn client_observations_are_authenticated_distinct_and_ephemeral() {
         assert!(read()
             .header("x-factory-client-id", id)
             .header("x-factory-client-kind", kind)
+            .header("x-factory-client-os", "Windows")
             .send()
             .await
             .unwrap()
@@ -290,7 +291,7 @@ async fn client_observations_are_authenticated_distinct_and_ephemeral() {
         .await
         .unwrap();
     assert_eq!(observed.len(), 2);
-    assert!(observed.iter().any(|c| c.name == "Desktop"));
+    assert!(observed.iter().any(|c| c.name == "Desktop" && c.operating_system.as_deref() == Some("Windows")));
     assert!(observed.iter().any(|c| c.name == "CLI"));
     assert!(observed.iter().all(|c| c.observed_unix_ms > 0));
     // Repeated calls from the same instance update rather than duplicate it.

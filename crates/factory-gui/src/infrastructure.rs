@@ -1383,6 +1383,22 @@ mod tests {
     }
 
     #[test]
+    fn desktop_clients_show_their_own_operating_system() {
+        let mut app = live_fixture();
+        for os in ["Linux", "Windows", "macOS"] {
+            app.clients[0].operating_system = Some(os.into());
+            let graph = infrastructure(&app, now_ms());
+            assert_eq!(graph.columns[0].1[0].title, format!("Desktop ({os})"));
+            assert_eq!(graph.columns[0].1[0].icon, egui_phosphor::regular::DESKTOP);
+        }
+        app.clients[0].operating_system = None;
+        assert_eq!(infrastructure(&app, now_ms()).columns[0].1[0].title, "Desktop");
+        app.clients.clear();
+        assert!(infrastructure(&app, now_ms()).columns[0].1[0].title
+            .ends_with(&format!("({})", factory_protocol::client_operating_system())));
+    }
+
+    #[test]
     fn runner_and_desktop_show_ips_without_desktop_id_and_leave_name_clearance() {
         let mut app = live_fixture();
         app.settings.page = crate::model::Page::Infrastructure;

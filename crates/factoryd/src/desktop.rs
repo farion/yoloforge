@@ -167,6 +167,14 @@ pub(super) async fn delete_task(
     db_call(body.request_id, move || app.store.delete_task(id, body)).await
 }
 
+fn reported_operating_system(headers: &HeaderMap) -> Option<String> {
+    headers.get("x-factory-client-os").and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && v.len() <= 80
+            && v.bytes().all(|b| b.is_ascii_alphanumeric() || b" ._+-".contains(&b)))
+        .map(str::to_string)
+}
+
 pub(super) async fn observe_client(app: &App, principal: &Principal, headers: &HeaderMap, ip: Option<std::net::IpAddr>) {
     if principal.role == DeviceRole::Runner {
         return;
@@ -217,10 +225,7 @@ pub(super) async fn observe_client(app: &App, principal: &Principal, headers: &H
         key.clone(),
         ClientPresence {
             ping_ms: reported_ping(headers),
-            operating_system: headers.get("x-factory-client-os").and_then(|v| v.to_str().ok())
-                .filter(|v| !v.trim().is_empty() && v.len() <= 80
-                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || b" ._+-".contains(&b)))
-                .map(str::to_string),
+            operating_system: reported_operating_system(headers),
             version: headers.get("x-factory-client-version").and_then(|v| v.to_str().ok())
                 .filter(|v| !v.is_empty() && v.len() <= 80
                     && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))).map(str::to_string),
@@ -273,6 +278,20 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
 #[cfg(test)]
 mod client_tests {
     use super::*;
+
+    #[test]
+    fn client_operating_system_is_optional_and_validated() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(reported_operating_system(&headers), None);
+        for os in ["Linux", "Windows", "macOS", "FreeBSD"] {
+            headers.insert("x-factory-client-os", os.parse().unwrap());
+            assert_eq!(reported_operating_system(&headers).as_deref(), Some(os));
+        }
+        for os in ["", "   ", "<script>", &"a".repeat(81)] {
+            headers.insert("x-factory-client-os", os.parse().unwrap());
+            assert_eq!(reported_operating_system(&headers), None);
+        }
+    }
 
     #[tokio::test]
     async fn client_registry_is_bounded_expires_and_excludes_runner_credentials() {
