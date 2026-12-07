@@ -37702,12 +37702,79 @@
           },
           "blocked": {
             "type": "boolean"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.project_sync.IntegrationCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "waiting",
           "working",
           "blocked"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.IntegrationCheck": {
+        "type": "object",
+        "properties": {
+          "integration": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repair_command": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repair_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repair_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "integration",
+          "state"
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },
