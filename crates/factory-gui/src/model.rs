@@ -790,6 +790,7 @@ pub(crate) fn intent_run_role(c: &RunnerCommand) -> &'static str {
         Some(APPROVED_PUBLICATION_ROLE) => "Git Merge",
         Some("supervisor") => "Supervisor",
         Some("memorizer" | "orchestrator-memory") => "Memorizer",
+        Some(factory_protocol::releases::AGENT_ROLE) => crate::tr!("Projekt-Engineer"),
         _ if c.kind == CommandKind::RunAgent => "Implementer",
         _ if c.kind == CommandKind::TargetGit => "Git",
         _ => crate::tr!("Arbeitsbereich"),

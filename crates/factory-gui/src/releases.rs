@@ -229,7 +229,7 @@ pub(crate) fn response(
         Operation::Agent(project) => (
             project,
             crate::tr!(
-                "Release-Agent nicht verfügbar. Verbinde einen OpenCode-Runner mit einem vorhandenen Zielbranch-Checkout."
+                "Projekt-Engineer nicht verfügbar. Factory-Verbindung und Projekt-Runner prüfen."
             ),
             decode::<factory_protocol::directs::Direct>(result).is_some_and(|direct| {
                 if direct.project_id != project || !direct.release_agent {
