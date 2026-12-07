@@ -5116,6 +5116,9 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     let _ = draw(&mut app, wide, time, click_events(copy.right_bottom() + egui::vec2(-2.0, -2.0)));
     assert_eq!(app.page(), Page::Synchronization);
 
+    // Test the base status colors independently of the online work pulse.
+    // The runner icon animation has its own test; the sync bar pulse was checked above.
+    ctx.style_mut(|style| style.animation_time = 0.0);
     let ready = OpenCodeStatus::Ready { version: "test".into() };
     for (connection, service, command, color) in [
         (ConnectionState::Online, ready.clone(), CommandState::Accepted, BLUE),
@@ -6001,7 +6004,7 @@ fn task_list_shows_only_one_tooltip_for_elided_title_and_prompt() {
 }
 
 #[test]
-fn task_list_shows_full_width_prompt_and_a_shared_metadata_and_actions_row() {
+fn task_list_shows_full_width_prompt_and_metadata_without_footer_actions() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         check_task_list_layout(size);
     }
@@ -6042,7 +6045,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     let footer = format!("0 Anhänge · {date}");
     assert!(text.contains(&footer), "{text:?}");
     assert!(text.iter().any(|s| s == "— Tks"));
-    assert_eq!(text.iter().filter(|s| s.as_str() == "Anzeigen").count(), 1);
+    assert!(!text.iter().any(|s| s == "Anzeigen"));
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     for removed in [
         "Details",
@@ -6059,9 +6062,6 @@ fn check_task_list_layout(size: egui::Vec2) {
     let s = app.snapshot.as_ref().unwrap();
     let id = s.tickets[0].id;
     assert!(text.iter().any(|s| s == TicketState::ImplementationNeedsReply.label_de()));
-    let action = ctx
-        .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
-        .unwrap();
     let title = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", id))))
         .unwrap();
@@ -6084,12 +6084,8 @@ fn check_task_list_layout(size: egui::Vec2) {
         < painted_text("Aufgabe Grüße").galley.job.sections[0].format.font_id.size);
     assert!(title.bottom() < preview.pos.y && preview.visual_bounding_rect().bottom() < metadata.top());
     assert!(preview.pos.x < reference.left());
-    assert!((preview.pos.x + preview.galley.job.wrap.max_width - action.right()).abs() < 1.0);
+    assert!((preview.pos.x + preview.galley.job.wrap.max_width - pills.right()).abs() < 1.0);
     assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
-    assert!((pills.right() - action.right()).abs() < 1.0);
-    assert!(action.left() > metadata.right() && action.y_range().contains(metadata.center().y));
-    assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-        if r.rect == action && r.fill == crate::design::INTENT_ACTION_FILL)));
     let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
     let (_, border, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
@@ -6118,29 +6114,20 @@ fn check_task_list_layout(size: egui::Vec2) {
         shape_text(&shape.shape, &mut text);
     }
     assert!(text.iter().any(|s| s == crate::tr!("Entwurf")));
-    assert!(text.iter().any(|s| s == "Bearbeiten"));
+    assert!(!text.iter().any(|s| s == "Bearbeiten" || s == "Einreihen"));
     assert!(!text.iter().any(|s| s.ends_with(" Tks")));
     assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].prompt.as_deref(), Some(draft_prompt));
-    let (action, _) = ctx
-        .data_mut(|d| {
-            d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new(("test-task-row-action", id)))
-        })
-        .unwrap();
     let mut compact_preview_visible = false;
-    let mut metadata_on_action_row = false;
     for shape in &output.shapes {
         if let egui::epaint::Shape::Text(shape) = &shape.shape {
             if shape.galley.text() == "Erste Zeile\n  Zweite Zeile\nDritte Zeile" {
                 assert_eq!(shape.galley.rows.len(), 3);
                 assert!(!shape.galley.elided);
                 compact_preview_visible = true;
-            } else if shape.galley.text() == footer {
-                let metadata = shape.visual_bounding_rect();
-                metadata_on_action_row = action.left() > metadata.right() && action.y_range().contains(metadata.center().y);
             }
         }
     }
-    assert!(compact_preview_visible && metadata_on_action_row);
+    assert!(compact_preview_visible && text.contains(&footer));
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     assert!(
         app.settings.pending.is_empty(),
@@ -6149,7 +6136,7 @@ fn check_task_list_layout(size: egui::Vec2) {
 }
 
 #[test]
-fn failed_intent_trash_is_left_of_view_and_opens_confirmation_without_sending() {
+fn failed_intent_can_be_deleted_from_its_detail_menu_with_confirmation() {
     check_intent_trash(CommandState::Failed);
 }
 
@@ -6198,19 +6185,29 @@ fn check_intent_trash(state: CommandState) {
     }, |ctx| app.draw_shell(ctx));
     for _ in 0..3 { let _ = draw(&mut app, vec![]); }
     let rect = |which| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new((which, id)))).unwrap();
-    let trash = rect("test-task-row-delete");
-    assert!(trash.right() < rect("test-task-row-view").left());
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-detail-delete", id)))).is_none());
+    let _ = draw(&mut app, click_events(rect("test-task-card").left_center() + egui::vec2(6.0, 0.0)));
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+    let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+    let _ = draw(&mut app, click_events(more.center()));
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+    let trash = rect("test-task-detail-delete");
     if state == CommandState::Failed {
         assert_server_compatibility_tooltip(&ctx, trash.center(), |events| draw(&mut app, events));
         let _ = draw(&mut app, click_events(trash.center()));
         assert!(app.dialog.is_none());
         assert!(app.settings.pending.is_empty());
-        assert!(app.tabs.is_empty(), "Disabled delete must not open the underlying Intent card");
+        assert_eq!(app.tabs.len(), 1);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(DELETE_FAILED_TASK_CAPABILITY.into());
+        let delete_id = egui::Id::new(("test-task-detail-delete", id));
+        ctx.data_mut(|d| d.remove::<egui::Rect>(delete_id));
+        let _ = draw(&mut app, vec![]);
+        if ctx.data(|d| d.get_temp::<egui::Rect>(delete_id)).is_none() {
+            let _ = draw(&mut app, click_events(more.center()));
+        }
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
-        assert_eq!(trash, rect("test-task-row-delete"));
     }
-    let _ = draw(&mut app, click_events(trash.center()));
+    let _ = draw(&mut app, click_events(rect("test-task-detail-delete").center()));
     assert!(matches!(app.dialog, Some(Dialog::Form(_))));
     assert!(app.settings.pending.is_empty());
     let draw_dialog = |app: &mut App| ctx.run(egui::RawInput {
@@ -6228,26 +6225,28 @@ fn check_intent_trash(state: CommandState) {
 
 #[test]
 fn every_task_bucket_opens_the_unified_intent_view() {
-    for (bucket, draft, success, click_card) in [
-        (TaskBucket::Current, false, false, false),
-        (TaskBucket::Current, false, false, true),
-        (TaskBucket::Draft, true, false, false),
-        (TaskBucket::Archive, false, true, false),
+    for (bucket, state) in [
+        (TaskBucket::Current, TicketState::ImplementationNeedsReply),
+        (TaskBucket::Current, TicketState::DiscussionQueued),
+        (TaskBucket::Draft, TicketState::Draft),
+        (TaskBucket::Archive, TicketState::Done),
+        (TaskBucket::Archive, TicketState::Cancelled),
     ] {
         let mut app = fixture();
         app.online = true;
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let id = s.tickets[0].id;
+        let draft = state == TicketState::Draft;
+        let no_run = matches!(state, TicketState::Draft | TicketState::DiscussionQueued | TicketState::Cancelled);
         s.tickets[0].draft = draft;
-        if draft {
-            s.tickets[0].status = TicketState::Draft;
+        s.tickets[0].status = state;
+        if no_run {
             s.tickets[0].execution_command = None;
             s.commands.clear();
             s.streams.clear();
             s.questions.clear();
         }
-        if success {
-            s.tickets[0].status = TicketState::Done;
+        if state == TicketState::Done {
             s.questions.clear();
             s.commands[0].state = CommandState::Succeeded;
             s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
@@ -6270,20 +6269,8 @@ fn every_task_bucket_opens_the_unified_intent_view() {
         for _ in 0..4 {
             let _ = draw(&mut app, vec![]);
         }
-        let view = ctx
-            .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
-            ;
-        if draft {
-            assert!(view.is_none());
-            assert!(ctx.data(|d| d.get_temp::<(egui::Rect, &'static str)>(
-                egui::Id::new(("test-task-row-action", id)),
-            )).is_some());
-            continue;
-        }
-        let pos = if click_card {
-            let rect: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
-            rect.left_center() + egui::vec2(6.0, 0.0)
-        } else { view.unwrap().center() };
+        let rect: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
+        let pos = rect.left_center() + egui::vec2(6.0, 0.0);
         let _ = draw(
             &mut app,
             vec![
@@ -6303,9 +6290,14 @@ fn every_task_bucket_opens_the_unified_intent_view() {
             ],
         );
         assert!(app.dialog.is_none());
+        assert!(app.settings.pending.is_empty());
+        if draft {
+            assert_eq!(app.detail, Some(id));
+            continue;
+        }
         let tab = &app.tabs[app.active_tab - 1];
         assert_eq!(tab.intent, Some(id));
-        assert_eq!(tab.awaiting_session, draft);
+        assert_eq!(tab.awaiting_session, no_run);
         let more = egui::Id::new("test-session-more");
         for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
             ctx.data_mut(|d| d.remove::<egui::Rect>(more));
@@ -8428,7 +8420,13 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
             text.iter().any(|line| line == crate::tr!("Keine Entwürfe"))
         };
         for _ in 0..3 { assert!(!draft_list_is_empty(&mut app)); }
-        let queue: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-queue", draft.id)))).unwrap();
+        let open_draft = |app: &mut App| {
+            let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", draft.id)))).unwrap();
+            let _ = draw(app, click_events(card.left_center() + egui::vec2(6.0, 0.0)));
+            let _ = draw(app, vec![]);
+        };
+        open_draft(&mut app);
+        let queue: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-detail-queue", draft.id)))).unwrap();
         let _ = draw(&mut app, click_events(queue.center()));
         let Some(Dialog::TaskEditing { request, enqueue: true, .. }) = app.dialog else {
             panic!("Queue action must reserve the draft first");
@@ -8468,7 +8466,8 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
             assert_eq!(app.notices.last().unwrap().0, crate::tr!(
                 "Serverentwurf und lokale Änderungen lassen sich nicht sicher zusammenführen. Wähle „Lokale Änderungen separat sichern“ und danach erneut „Einreihen“."
             ));
-            let separate: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-separate", draft.id)))).unwrap();
+            open_draft(&mut app);
+            let separate: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-detail-separate", draft.id)))).unwrap();
             let _ = draw(&mut app, click_events(separate.center()));
             assert!(app.dialog.is_none());
             let copy = app.settings.offline_tasks[0].edit.as_ref().unwrap();
@@ -8476,7 +8475,7 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
             assert_eq!(copy.files, [file.clone()]);
             assert!(copy.ticket.is_none());
             let _ = draw(&mut app, vec![]);
-            let queue: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-queue", draft.id)))).unwrap();
+            let queue: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-detail-queue", draft.id)))).unwrap();
             let _ = draw(&mut app, click_events(queue.center()));
             let Some(Dialog::TaskEditing { request, enqueue: true, .. }) = app.dialog else {
                 panic!("Retry must reserve the server draft without opening the editor");
@@ -8770,12 +8769,12 @@ fn pages_keep_the_breadcrumb_without_repeating_the_page_heading() {
 
 #[test]
 fn drafts_offer_editing_without_optional_editable_task_metadata() {
-    for target in ["edit button", "test-task-row-title", "test-task-row-prompt", "test-task-card"] {
-        assert_draft_click_opens_editor(target);
+    for target in ["test-task-row-title", "test-task-row-prompt", "test-task-card"] {
+        assert_draft_details_offer_editing(target);
     }
 }
 
-fn assert_draft_click_opens_editor(target: &str) {
+fn assert_draft_details_offer_editing(target: &str) {
     let mut app = fixture();
     app.online = true;
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -8807,19 +8806,14 @@ fn assert_draft_click_opens_editor(target: &str) {
     for _ in 0..4 {
         let _ = draw(&mut app, vec![]);
     }
-    let (rect, label) = ctx
-        .data_mut(|d| {
-            d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new(("test-task-row-action", id)))
-        })
-        .unwrap();
-    assert_eq!(label, "Bearbeiten");
-    let pos = if target == "edit button" {
-        rect.center()
-    } else {
-        let rect: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new((target, id)))).unwrap();
-        if target == "test-task-card" { rect.left_center() + egui::vec2(6.0, 0.0) } else { rect.center() }
-    };
+    let rect: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new((target, id)))).unwrap();
+    let pos = if target == "test-task-card" { rect.left_center() + egui::vec2(6.0, 0.0) } else { rect.center() };
     let _ = draw(&mut app, click_events(pos));
+    assert_eq!(app.detail, Some(id));
+    assert!(app.settings.pending.is_empty());
+    let _ = draw(&mut app, vec![]);
+    let edit: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-detail-edit", id)))).unwrap();
+    let _ = draw(&mut app, click_events(edit.center()));
     assert!(matches!(app.dialog,Some(Dialog::TaskEditing {id:edited,..}) if edited==id), "{target}");
     assert!(app.tabs.is_empty());
     assert_eq!(app.settings.pending.len(), 1);
@@ -11358,8 +11352,8 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
         text
     };
     for _ in 0..3 { let _ = render(&mut app, vec![]); }
-    let button_id = egui::Id::new(("test-task-row-view", ticket));
-    let pos = ctx.data(|d| d.get_temp::<egui::Rect>(button_id)).unwrap().center();
+    let card = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-card", ticket)))).unwrap();
+    let pos = card.left_center() + egui::vec2(6.0, 0.0);
     let _ = render(&mut app, click_events(pos));
     assert!(app.dialog.is_none());
     assert_eq!(app.tabs[app.active_tab - 1].root, root);

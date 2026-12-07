@@ -37,6 +37,12 @@ pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
     }
 }
 
+fn intent_list_metadata(ui: &mut egui::Ui, attachments: usize, created_unix_ms: u64) {
+    let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
+    let text = format!("{attachments} {unit} · {}", timestamp(created_unix_ms));
+    ui.add(egui::Label::new(RichText::new(text).size(design::FLOW_CARD_META_SIZE).color(MUTED)).truncate().selectable(false));
+}
+
 fn session_menu_item(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> egui::Response {
     let button = egui::Button::selectable(false, label).min_size(egui::vec2(ui.available_width(), 24.0));
     let response = design::button(ui, button, blocked).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1279,7 +1285,7 @@ impl App {
             hash_of(
                 tasks
                     .iter()
-                    .map(|t| (t.id, &t.key, t.revision.0, task_display_status(&s, t), task_tokens(&s, t), retryable_task(&s, t)))
+                    .map(|t| (t.id, &t.key, t.revision.0, task_display_status(&s, t), task_tokens(&s, t)))
                     .collect::<Vec<_>>(),
             ),
         );
@@ -1294,191 +1300,51 @@ impl App {
                     let t = tasks[index];
                     let start=ui.next_widget_position().y;
                     ui.push_id(t.id, |ui| {
-                         let (color, border, working) = crate::overview::intent_card_appearance(&s, t);
-                         let gear_angle = working.then(|| if intent_analyzing(t) {
-                             analysis_gear_angle(ui, self.online && self.factory_flow.motion)
-                         } else { 0.0 });
-                           let draft = t.status == TicketState::Draft;
-                           let editable = t.status.permits("edit")
-                               && (draft || s.editable_tasks.contains_key(&t.id));
-                           let clickable = if draft { editable && self.online } else { current_intent_run(&s, t).is_some() };
-                          let mut disabled_delete = None;
-                          let card = design::intent_list_card(ui, border, clickable, |ui| {
-                             let prompt = task_intent_source(t);
-                             let status = task_display_status(&s, t);
-                              let tokens = (t.status != TicketState::Draft)
-                                  .then(|| design::token_label(task_tokens(&s, t)));
-                             ui.horizontal_top(|ui| {
-                                 if !t.key.is_empty() { design::intent_card_pill(ui, &t.key, None, None); }
-                                 let status = design::flow_status_text(status);
-                                  let pills_width = design::badge_width(ui, status)
-                                      + tokens.as_deref().map_or(0.0, |label| design::badge_width(ui, label))
-                                     + if gear_angle.is_some() { 15.0 } else { 0.0 };
-                                  let action_width = if t.status.permits("accept") {
-                                       design::FLOW_PILL_ACTION_SIZE.x + ui.spacing().item_spacing.x
-                                  } else { 0.0 };
-                                  let width = (ui.available_width() - pills_width - action_width).max(1.0);
-                                 let summary = task_intent_text(t);
-                                  let _title = design::intent_list_title(ui, &summary, width);
+                        let (color, border, working) = crate::overview::intent_card_appearance(&s, t);
+                        let gear_angle = working.then(|| if intent_analyzing(t) {
+                            analysis_gear_angle(ui, self.online && self.factory_flow.motion)
+                        } else { 0.0 });
+                        let draft = t.status == TicketState::Draft;
+                        let card = design::intent_list_card(ui, border, true, |ui| {
+                            let status = task_display_status(&s, t);
+                            let tokens = (!draft).then(|| design::token_label(task_tokens(&s, t)));
+                            ui.horizontal_top(|ui| {
+                                if !t.key.is_empty() { design::intent_card_pill(ui, &t.key, None, None); }
+                                let status = design::flow_status_text(status);
+                                let pills_width = design::badge_width(ui, status)
+                                    + tokens.as_deref().map_or(0.0, |label| design::badge_width(ui, label))
+                                    + if gear_angle.is_some() { 15.0 } else { 0.0 };
+                                let action_width = if t.status.permits("accept") {
+                                    design::FLOW_PILL_ACTION_SIZE.x + ui.spacing().item_spacing.x
+                                } else { 0.0 };
+                                let width = (ui.available_width() - pills_width - action_width).max(1.0);
+                                let _title = design::intent_list_title(ui, &task_intent_text(t), width);
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
-                                 let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                     self.intent_accept_button(ui, &s, t);
-                                     design::intent_card_pill(ui, status, Some(color), gear_angle);
-                                      if let Some(label) = &tokens {
-                                          design::intent_card_pill(ui, label, Some(MUTED), None);
-                                      }
+                                let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                    self.intent_accept_button(ui, &s, t);
+                                    design::intent_card_pill(ui, status, Some(color), gear_angle);
+                                    if let Some(label) = &tokens {
+                                        design::intent_card_pill(ui, label, Some(MUTED), None);
+                                    }
                                 });
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
                             });
-                             let _preview = design::intent_list_preview(ui, prompt, 3);
-                             #[cfg(test)]
-                             if let Some(preview) = _preview {
-                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-prompt", t.id)), preview.rect));
-                             }
-                                  let retryable = retryable_task(&s, t);
-                                  let cancellable = t.status.permits("cancel")
-                                      && server_supports(&s, CANCEL_INTENT_CAPABILITY);
-                                  let full_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_TASK_CAPABILITY);
-                                  let inactive_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_INACTIVE_TASK_CAPABILITY);
-                                  let deletable = if full_delete {
-                                      true
-                                  } else if inactive_delete {
-                                      task_command(&s, t).is_none_or(|c| matches!(c.state, CommandState::Succeeded | CommandState::Failed))
-                                  } else {
-                                      t.execution_command.is_some() && task_command(&s, t).is_some_and(|c|
-                                          c.state == CommandState::Failed && matches!(c.kind, CommandKind::PrepareWorkspace | CommandKind::RunAgent | CommandKind::TargetGit))
-                                          && matches!(t.status.lifecycle(), TicketState::InProgress | TicketState::Blocked) && t.status != TicketState::Draft
-                                          && s.server_capabilities.iter().any(|cap| cap == DELETE_FAILED_TASK_CAPABILITY)
-                                  };
-                                  let show_delete = deletable || retryable && task_command(&s, t).is_some_and(|c| c.state == CommandState::Failed);
-                                 let attachment_count=self.desktop_attachments.get(&t.id).copied()
-                                     .unwrap_or(t.images.len()+t.files.len());
-                                 let mut actions = |ui: &mut egui::Ui| {
-                                         if retryable {
-                                              let path = format!("/v1/tasks/{}/retry", t.id);
-                                              let delete_path = format!("/v1/tasks/{}", t.id);
-                                              let pending = self.settings.pending.iter().any(|r| r.server == self.server
-                                                  && (r.path == path || (r.method == "DELETE" && r.path == delete_path)));
-                                             if design::button(ui, egui::Button::new(crate::tr!("Erneut einreihen")),
-                                                 design::offline(self.online).or(design::pending(pending))).clicked() {
-                                                 self.requeue_task(t);
-                                             }
-                                         }
-                                          if editable {
-                                            let action = design::button(
-                                                ui,
-                                                egui::Button::new(crate::tr!("Bearbeiten")),
-                                                design::offline(self.online),
-                                            );
-                                            #[cfg(test)]
-                                            ui.ctx().data_mut(|d| {
-                                                d.insert_temp(
-                                                    egui::Id::new(("test-task-row-action", t.id)),
-                                                    (action.rect, crate::tr!("Bearbeiten")),
-                                                )
-                                            });
-                                            if action.clicked() {
-                                                self.edit_task(t.id);
-                                            }
-                                         }
-                                            if draft {
-                                              if self.settings.task_drafts.iter().any(|d| d.server == self.server
-                                                  && d.ticket == Some(t.id) && d.queue_resolution == Some(crate::persistence::DraftQueueResolution::Conflict))
-                                              {
-                                                  let separate = design::button(ui, egui::Button::new(crate::tr!("Lokale Änderungen separat sichern")), None);
-                                                  #[cfg(test)]
-                                                  ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-separate", t.id)), separate.rect));
-                                                  if separate.clicked() { self.separate_conflicting_draft(t.id); }
-                                              }
-                                              let queue = design::button(ui, egui::Button::new(crate::tr!("Einreihen")), design::offline(self.online));
-                                             #[cfg(test)]
-                                             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-queue", t.id)), queue.rect));
-                                             if queue.clicked() {
-                                                 self.enqueue_draft(t.id);
-                                                 ui.ctx().request_repaint();
-                                             }
-                                        } else {
-                                         let view = ui.button(crate::tr!("Anzeigen")).on_hover_cursor(egui::CursorIcon::PointingHand);
-                                        #[cfg(test)]
-                                        ui.ctx().data_mut(|d| {
-                                            d.insert_temp(
-                                                egui::Id::new(("test-task-row-view", t.id)),
-                                                view.rect,
-                                            )
-                                        });
-                                          if view.clicked() {
-                                               self.view_intent(t.id);
-                                          }
-                                        }
-                                          if cancellable && design::icon_button(ui, egui_phosphor::regular::X_CIRCLE,
-                                              crate::tr!("Intent abbrechen"), design::offline(self.online)
-                                                  .or(design::pending(s.draft_resets.iter().any(|r| r.ticket_id == t.id)
-                                                      || self.settings.pending.iter().any(|r| r.server == self.server
-                                                      && r.path == format!("/v1/tickets/{}", t.id))))).clicked()
-                                          {
-                                              self.confirm_intent_state(t, TicketState::Cancelled);
-                                          }
-                                         if show_delete {
-                                             let retry_path = format!("/v1/tasks/{}/retry", t.id);
-                                             let path = format!("/v1/tasks/{}", t.id);
-                                             let delete_path = if full_delete { format!("{path}/intent") }
-                                                 else if inactive_delete { format!("{path}/inactive") } else { path.clone() };
-                                             let busy = self.settings.pending.iter().any(|r| r.server == self.server && (r.path == retry_path || (r.method == "DELETE" && r.path == delete_path)));
-                                              let delete = design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Intent löschen"),
-                                                  design::offline(self.online).or(design::incompatible(!deletable)).or(design::pending(busy)))
-                                                      .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                              #[cfg(test)]
-                                              ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-delete", t.id)), delete.rect));
-                                              disabled_delete = (!delete.enabled()).then_some(delete.interact_rect);
-                                             if delete.clicked() {
-                                                 let request_id = RequestId::new();
-                                                 let body = if full_delete {
-                                                     json!(DeleteTask { request_id })
-                                                 } else if inactive_delete {
-                                                     json!(DeleteInactiveTask { request_id, expected_revision: t.revision, execution_command: t.execution_command })
-                                                 } else {
-                                                     json!(DeleteFailedTask { request_id, expected_revision: t.revision, failed_command: t.execution_command.expect("Legacy delete requires execution") })
-                                                 };
-                                                 self.dialog = Some(Dialog::form(
-                                                     crate::tr!("Intent löschen"),
-                                                     &if full_delete {
-                                                         crate::tr!("Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.", task_intent_text(t))
-                                                     } else {
-                                                         crate::tr!("Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.", task_intent_text(t))
-                                                     },
-                                                     "DELETE", delete_path, body,
-                                                 ));
-                                             }
-                                         }
-                                };
-                                let footer_size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-                                ui.allocate_ui_with_layout(footer_size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    // Place the real buttons first so the metadata uses exactly the space left over.
-                                    actions(ui);
-                                    let size = egui::vec2(ui.available_width(), footer_size.y);
-                                    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                         let attachments = attachment_count;
-                                        let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
-                                        let metadata = format!("{attachments} {unit} · {}", timestamp(t.created_unix_ms));
-                                        let galley = ui.painter().layout_job(design::elided_text_job(
-                                             metadata, egui::FontId::proportional(design::FLOW_CARD_META_SIZE),
-                                            MUTED, size.x.max(1.0), 1,
-                                        ));
-                                         ui.add(egui::Label::new(galley).selectable(false));
-                                     });
-                                 });
-                         });
-                         #[cfg(test)]
-                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-card", t.id)), card.rect));
-                          // egui passes clicks on a disabled button through to the card.
-                          // Clicking the trash icon must never open the Intent instead.
-                          let clicked_disabled_delete = card.interact_pointer_pos().is_some_and(|pos|
-                              disabled_delete.is_some_and(|rect| rect.contains(pos)));
-                           if clickable && card.clicked() && !clicked_disabled_delete {
-                               if draft { self.edit_task(t.id); } else { self.view_intent(t.id); }
-                           }
+                            let _preview = design::intent_list_preview(ui, task_intent_source(t), 3);
+                            #[cfg(test)]
+                            if let Some(preview) = _preview {
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-prompt", t.id)), preview.rect));
+                            }
+                            let attachments = self.desktop_attachments.get(&t.id).copied()
+                                .unwrap_or(t.images.len() + t.files.len());
+                            intent_list_metadata(ui, attachments, t.created_unix_ms);
+                        });
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-card", t.id)), card.rect));
+                        if card.clicked() {
+                            if draft { self.detail = Some(t.id); } else { self.view_intent(t.id); }
+                        }
                     });
                     scroll.record(&t.id.to_string(),start,ui.next_widget_position().y-start);
                     1
@@ -1623,7 +1489,7 @@ impl App {
         });
         let status = if crate::i18n::is_german() { row.status.label_de() } else { row.status.label_en() };
         let tokens = row.execution_command.and_then(|id| snapshot.token_totals.by_execution.get(&id).copied());
-        let clickable = row.execution_command.is_some();
+        let clickable = self.online && self.opening_archived_intent.is_none();
         let color = intent_pill_color(row.status);
         let card = design::intent_list_card(&mut inner, color.gamma_multiply(0.8), clickable, |ui| {
             ui.set_min_height(84.0);
@@ -1639,32 +1505,7 @@ impl App {
                 });
             });
              let _ = design::intent_list_preview(ui, &row.preview, 1);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let pending = self.opening_archived_intent.is_some_and(|open| open.1 == row.id);
-                let blocked = design::pending(pending).or(design::offline(self.online));
-                if design::button(ui, egui::Button::new(crate::tr!("Anzeigen")), blocked).clicked() {
-                    if snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {
-                        self.view_intent(row.id);
-                    } else {self.open_intent_archive_row(project, row.id);}
-                }
-                if server_supports(snapshot, DELETE_TASK_CAPABILITY) {
-                    let path = format!("/v1/tasks/{}/intent", row.id);
-                    let busy = self.settings.pending.iter().any(|r| r.server == self.server && r.method == "DELETE" && r.path == path);
-                    if design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Intent löschen"),
-                        design::offline(self.online).or(design::pending(busy))).clicked()
-                    {
-                        self.dialog = Some(Dialog::form(crate::tr!("Intent löschen"),
-                            &crate::tr!("Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.", title),
-                            "DELETE", path, json!(DeleteTask { request_id: RequestId::new() })));
-                    }
-                }
-                let attachments = row.attachment_count;
-                let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
-                let text = format!("{attachments} {unit} · {}", timestamp(row.created_unix_ms));
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(text).size(design::FLOW_CARD_META_SIZE).color(MUTED)).truncate().selectable(false));
-                });
-            });
+             intent_list_metadata(ui, row.attachment_count, row.created_unix_ms);
         });
         if clickable && card.clicked() {
             if snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {
@@ -1709,11 +1550,7 @@ impl App {
             if t.status.permits("accept") {
                 ui.menu_button(crate::tr!("Weitere Intent-Aktionen"), |ui| self.intent_accept_menu(ui, &s, t));
             }
-            if t.status.permits("edit") && (t.status == TicketState::Draft || s.editable_tasks.contains_key(&t.id))
-                && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
-            if t.status != TicketState::Draft && t.status.permits("enqueue") && s.editable_tasks.contains_key(&t.id)
-                && design::button(ui, egui::Button::new(crate::tr!("Aus der Queue nehmen")), design::offline(self.online)).clicked()
-            { self.take_out_of_queue(t.id); }
+            self.intent_management_actions(ui, &s, t, false);
             if ui.button(crate::tr!("Technisches Ticket bearbeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Ticket bearbeiten"), crate::tr!("Status und Metadaten des Tickets ändern. Eine Änderung beendet keine laufenden Prozesse."), "PATCH", format!("/v1/tickets/{}", t.id), json!(UpdateTicket { request_id: RequestId::new(), expected_revision: t.revision, title: Some(t.title.clone()), description: Some(t.description.clone()), acceptance_criteria: Some(t.acceptance_criteria.clone()), priority: Some(t.priority), status: Some(t.status) }))); }
             if ui.button(crate::tr!("Abhängigkeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Abhängigkeiten"), crate::tr!("Alle vorausgesetzten Aufgaben müssen abgeschlossen sein. IDs gelten innerhalb desselben Projekts."), "POST", format!("/v1/tickets/{}/dependencies", t.id), json!(SetDependencies { request_id: RequestId::new(), expected_revision: t.revision, depends_on: t.depends_on.clone() }))); }
             if design::button(ui, egui::Button::new(crate::tr!("Exportieren …")),
@@ -3236,6 +3073,92 @@ impl App {
         }
     }
 
+    fn intent_management_actions(&mut self, ui: &mut egui::Ui, s: &Snapshot, t: &Ticket, in_menu: bool) {
+        let item = |ui: &mut egui::Ui, label, blocked| {
+            if in_menu { session_menu_item(ui, label, blocked) }
+            else { design::button(ui, egui::Button::new(label), blocked) }
+        };
+        let draft = t.status == TicketState::Draft;
+        let offline = design::offline(self.online);
+        if t.status.permits("edit") && (draft || s.editable_tasks.contains_key(&t.id)) {
+            let edit = item(ui, crate::tr!("Bearbeiten …"), offline);
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-task-detail-edit", t.id)), edit.rect));
+            if edit.clicked() { self.edit_task(t.id); }
+        }
+        if draft {
+            if self.settings.task_drafts.iter().any(|d| d.server == self.server && d.ticket == Some(t.id)
+                && d.queue_resolution == Some(crate::persistence::DraftQueueResolution::Conflict))
+            {
+                let separate = item(ui, crate::tr!("Lokale Änderungen separat sichern"), None);
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-task-detail-separate", t.id)), separate.rect));
+                if separate.clicked() { self.separate_conflicting_draft(t.id); }
+            }
+            let queue = item(ui, crate::tr!("Einreihen"), offline);
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-task-detail-queue", t.id)), queue.rect));
+            if queue.clicked() {
+                self.detail = None;
+                self.enqueue_draft(t.id);
+            }
+        } else if t.status.permits("enqueue") && s.editable_tasks.contains_key(&t.id)
+            && item(ui, crate::tr!("Aus der Queue nehmen"), offline).clicked()
+        {
+            self.take_out_of_queue(t.id);
+        }
+
+        let command = task_command(s, t);
+        let full_delete = server_supports(s, DELETE_TASK_CAPABILITY);
+        let inactive_delete = server_supports(s, DELETE_INACTIVE_TASK_CAPABILITY);
+        let deletable = if full_delete { true }
+            else if inactive_delete {
+                t.execution_command.is_none() || command.is_some_and(|c| matches!(c.state, CommandState::Succeeded | CommandState::Failed))
+            } else {
+                t.execution_command.is_some() && command.is_some_and(|c|
+                    c.state == CommandState::Failed && matches!(c.kind, CommandKind::PrepareWorkspace | CommandKind::RunAgent | CommandKind::TargetGit))
+                    && matches!(t.status.lifecycle(), TicketState::InProgress | TicketState::Blocked) && !draft
+                    && server_supports(s, DELETE_FAILED_TASK_CAPABILITY)
+            };
+        let path = format!("/v1/tasks/{}", t.id);
+        let retry_path = format!("{path}/retry");
+        let delete_path = if full_delete { format!("{path}/intent") }
+            else if inactive_delete { format!("{path}/inactive") } else { path };
+        let busy = offline.or(design::pending(self.settings.pending.iter().any(|r| r.server == self.server
+            && (r.path == retry_path || (r.method == "DELETE" && r.path == delete_path)))));
+        let retryable = retryable_task(s, t);
+        if retryable && item(ui, crate::tr!("Erneut einreihen"), busy).clicked() {
+            self.requeue_task(t);
+        }
+        if t.status.permits("cancel") && server_supports(s, CANCEL_INTENT_CAPABILITY) {
+            let state_path = format!("/v1/tickets/{}", t.id);
+            let pending = s.draft_resets.iter().any(|r| r.ticket_id == t.id)
+                || self.settings.pending.iter().any(|r| r.server == self.server && r.path == state_path);
+            if item(ui, crate::tr!("Intent abbrechen"), offline.or(design::pending(pending))).clicked() {
+                self.confirm_intent_state(t, TicketState::Cancelled);
+            }
+        }
+        if deletable || retryable && command.is_some_and(|c| c.state == CommandState::Failed) {
+            let delete = item(ui, crate::tr!("Intent löschen"), busy.or(design::incompatible(!deletable)));
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-task-detail-delete", t.id)), delete.rect));
+            if delete.clicked() {
+                let request_id = RequestId::new();
+                let body = if full_delete { json!(DeleteTask { request_id }) }
+                    else if inactive_delete { json!(DeleteInactiveTask {
+                        request_id, expected_revision: t.revision, execution_command: t.execution_command,
+                    }) } else { json!(DeleteFailedTask {
+                        request_id, expected_revision: t.revision, failed_command: t.execution_command.expect("Legacy delete requires execution"),
+                    }) };
+                self.dialog = Some(Dialog::form(crate::tr!("Intent löschen"), &if full_delete {
+                    crate::tr!("Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.", task_intent_text(t))
+                } else {
+                    crate::tr!("Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.", task_intent_text(t))
+                }, "DELETE", delete_path, body));
+            }
+        }
+    }
+
     fn session_more_menu(&mut self, ui: &mut egui::Ui, index: usize, intent: Option<(&Snapshot, &Ticket)>) -> bool {
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
@@ -3275,6 +3198,7 @@ impl App {
             let base = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending));
             ui.separator();
             self.intent_accept_menu(ui, s, ticket);
+            self.intent_management_actions(ui, s, ticket, true);
             for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {
                 // Use the dedicated discussion handoff to preserve discussion history.
                 if action == IntentAction::Implement && ticket.status.is_discussion()

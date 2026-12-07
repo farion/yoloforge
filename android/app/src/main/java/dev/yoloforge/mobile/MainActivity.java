@@ -1559,7 +1559,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(online){
             if(flow.editable(ticket)){
                 iconButton(header,R.drawable.ic_pencil_simple,draft?"Entwurf bearbeiten":"Bearbeiten",()->beginDraftEdit(ticket));
-                if(!draft)actions.put("Aus der Queue nehmen",()->beginDraftEdit(ticket,false));
+                if(draft)actions.put("Einreihen",()->beginDraftEdit(ticket,false,true));
+                else actions.put("Aus der Queue nehmen",()->beginDraftEdit(ticket,false));
             }
             if(IntentFlow.retryable(ticket,command))actions.put("Erneut ausführen",()->retryIntent(ticket,command));
             if(flow.supports("delete-intent-v2"))actions.put("Intent löschen",()->compactConfirmation("Intent löschen",
@@ -2038,7 +2039,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),FLOW_META_SIZE,MUTED);truncate(meta);
         meta.setPadding(0,dp(4),0,0);
         card.addView(meta);
-        if(!overview)intentListExtras(card,flow,ticket,command);
+        if(!overview)intentListMetadata(card,ticket);
         if(preview&&run!=null){
             LinearLayout previewPanel=new LinearLayout(this);previewPanel.setOrientation(LinearLayout.VERTICAL);
             previewPanel.setVisibility(View.GONE);
@@ -2062,7 +2063,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(!overview){openIntentCard(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);
         });
-        if(!overview&&IntentFlow.state(ticket)==IntentState.Draft){
+        if(!overview){
             // The title's tooltip makes it handle touch events itself.
             body.setOnClickListener(v->card.performClick());
             body.setFocusable(false);
@@ -2073,7 +2074,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void openIntentCard(JSONObject ticket){
         if(IntentFlow.state(ticket)==IntentState.Draft){
-            if(online)beginDraftEdit(ticket);else intentDetails(ticket);
+            intentDetails(ticket);
             return;
         }
         String id=ticket.optString("id");
@@ -2085,7 +2086,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             !selectedContext(id,null,()->{JSONObject loaded=find("tickets",id);if(loaded!=null)openIntentCard(loaded);}))return;
         intentDetails(ticket);
     }
-    private void intentListExtras(LinearLayout card,IntentFlow flow,JSONObject ticket,JSONObject command){
+    private void intentListMetadata(LinearLayout card,JSONObject ticket){
         String prompt=IntentFlow.listPreview(intentPrompt(ticket));
         if(!prompt.isEmpty()){
             TextView preview=label(this,prompt,FLOW_META_SIZE,TEXT);
@@ -2102,27 +2103,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         String date=ticket.optLong("created_unix_ms")==0?"":" · "+date(ticket.optLong("created_unix_ms"));
         card.addView(label(this,attachments+(attachments==1?" Anhang":" Anhänge")+date+tokenLabel,FLOW_META_SIZE,MUTED));
-        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        card.addView(actions);
-        if(draft){
-            intentListButton(actions,"Bearbeiten",online,()->beginDraftEdit(ticket));
-            intentListButton(actions,"Einreihen",online,()->beginDraftEdit(ticket,false,true));
-        }else intentListButton(actions,"Anzeigen",true,()->openIntentCard(ticket));
-        Map<String,Runnable> more=new java.util.LinkedHashMap<>();
-        if(!draft&&flow.editable(ticket))more.put("Bearbeiten",()->beginDraftEdit(ticket));
-        if(IntentFlow.retryable(ticket,command))more.put("Erneut einreihen",()->retryIntent(ticket,command));
-        if(flow.supports("cancel-intent-v1")&&IntentFlow.permits(ticket,"cancel"))more.put("Intent abbrechen",()->showIntentStateConfirmation(ticket,false));
-        if(flow.supports("delete-intent-v2"))more.put("Intent löschen",()->compactConfirmation("Intent löschen",
-            "Der Intent wird entfernt. OpenCode-Verlauf und Dateien bleiben erhalten.","Löschen",()->intentAction("DELETE","/v1/tasks/"+ticket.optString("id")+"/intent",null)));
-        if(!more.isEmpty()){
-            ImageButton menu=iconButton(actions,R.drawable.ic_dots_three,"Weitere Intent-Aktionen",null);
-            menu.setBackground(interactive(this,INTENT_ACTION_FILL,4));
-            OverflowMenu.bind(menu,items->more.forEach((name,action)->items.action(name,0,online?null:"Keine Verbindung zur Factory.",action)));
-        }
-    }
-    private void intentListButton(LinearLayout actions,String text,boolean enabled,Runnable action){
-        Button button=FactoryStyle.intentListButton(this,text);
-        button.setEnabled(enabled);button.setOnClickListener(v->action.run());actions.addView(button);
     }
     private record OverviewTarget(View panel,List<TextView> rows){
         void show(List<OpenCodeTranscript.PreviewLine> lines){
@@ -2929,7 +2909,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             SessionEditor editor=live.editor;
             if(editor!=null&&editor.answerAction==null&&editor.input.isEnabled()&&editor.container.getVisibility()==View.VISIBLE)
                 addAttachmentActions(menu,14,editor.images,editor.files,()->{editor.update.run();editor.persist.run();});
-            if((overviewSession||live.entry!=null)&&live.ticket!=null)
+            if(live.ticket!=null)
                 menu.action("Intent-Details",()->{
                     if(live.entry!=null)selectProject(live.ticket.optString("project_id"));
                     intentDetails(live.ticket);
