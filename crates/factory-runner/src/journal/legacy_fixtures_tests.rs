@@ -120,7 +120,7 @@ fn v1_negative_zero_survives_typed_migration_and_disk_reopen() {
         let payload = &record.question_snapshot.as_ref().unwrap()[0].payload;
         assert_eq!(payload["fields"][0]["default"].as_f64().unwrap().to_bits(),(-0.0f64).to_bits());
         assert!(serde_json::to_string(payload).unwrap().contains("\"default\":-0.0"));
-        assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),21);
+        assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),22);
         assert_eq!(journal.db.query_row("SELECT count(*) FROM sqlite_master WHERE name='command_nodes'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     }
 }

@@ -23,7 +23,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 97;
+pub const SCHEMA_VERSION: u32 = 98;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -340,6 +340,20 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/097_intent_acceptance.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=97")?;
             version=97;
+        }
+        if version == 97 {
+            // Fresh schemas and the compatible schema-94 hotfix already have
+            // these exact typed columns and constraints.
+            let present: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM information_schema.columns
+                 WHERE table_schema=current_schema()
+                   AND table_name='archive_native_content_state_metadata_tool_calls'
+                   AND column_name='input_namespace_state')", [], |row| row.get(0))?;
+            if !present {
+                tx.execute_batch(include_str!("../postgres/098_archive_tool_namespace.sql"))?;
+            }
+            tx.execute_batch("UPDATE factory_schema SET version=98")?;
+            version=98;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

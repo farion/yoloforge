@@ -221,6 +221,10 @@ mod tests {
         let mut malformed = value.clone();
         malformed["content"][1]["state"]["metadata"]["answers"][0][0] = serde_json::json!({"unexpected":true});
         assert!(super::NativeArchiveMessage::from_wire(&malformed).is_err());
+        let mut malformed_namespace = value.clone();
+        malformed_namespace["content"][2]["state"]["metadata"]["toolCalls"][0]["input"]["namespace"] =
+            serde_json::json!({"unexpected":true});
+        assert!(super::NativeArchiveMessage::from_wire(&malformed_namespace).is_err());
         let mut unknown = value;
         unknown["content"][2]["state"]["metadata"]["toolCalls"][0]["input"]["unknown"] = serde_json::json!(true);
         assert!(super::NativeArchiveMessage::from_wire(&unknown).is_err());
