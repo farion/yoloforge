@@ -783,17 +783,20 @@ impl App {
     }
 
     fn header_actions(&mut self, ui: &mut egui::Ui, budget: f32) {
-        use crate::connection_info::{header_factory, header_personal, header_runners, HeaderItem};
+        use crate::connection_info::{header_factory, header_personal, header_project, header_runners, HeaderItem};
+        let project = header_project(self);
+        let project_id = project.map(|project| project.id);
         let gap = ui.spacing().item_spacing.x;
         let show_inbox=crate::inbox_view::supported(self);
         let button_count=if show_inbox {3.0} else {2.0};
-        let buttons = button_count * design::ICON_BUTTON_SIZE + (button_count+1.0) * gap;
-        let available = (budget - buttons).max(2.0 * HeaderItem::MIN_WIDTH);
+        let local_width = if project.is_some() { HeaderItem::MIN_WIDTH } else { 0.0 };
+        let buttons = button_count * (design::ICON_BUTTON_SIZE + gap) + if project.is_some() { gap } else { 0.0 };
+        let available = (budget - buttons).max(HeaderItem::MIN_WIDTH + local_width);
         let (status, color) = self.header_connection_status();
-        let factory = header_factory(ui, self, &status, color, (available - HeaderItem::MIN_WIDTH).min(320.0));
-        let personal = header_personal(ui, self, (available - factory.width()).min(155.0));
-        let mut width = buttons + factory.width() + personal.width();
-        let runners = header_runners(ui, self);
+        let factory = header_factory(ui, self, project_id, &status, color, (available - local_width).min(320.0));
+        let personal = project.map(|project| header_personal(ui, self, project, (available - factory.width()).min(155.0)));
+        let mut width = buttons + factory.width() + personal.as_ref().map_or(0.0, HeaderItem::width);
+        let runners = header_runners(ui, self, project_id);
         let runner_width = runners.iter().map(|(_, item)| item.width() + gap).sum::<f32>();
         let show_runners = width + runner_width <= budget;
         if show_runners { width += runner_width; }
@@ -816,7 +819,7 @@ impl App {
             let inbox=crate::inbox_view::header(self,&mut actions);
             if inbox.clicked() {self.dialog = Some(Dialog::Inbox);}
         }
-        let local = actions.push_id("local-copy", |ui| personal.show(ui)).inner;
+        let local = personal.map(|personal| actions.push_id("local-copy", |ui| personal.show(ui)).inner);
         let mut runner_clicked = None;
         if show_runners {
             for (id, runner) in runners.iter().rev() {
@@ -832,7 +835,7 @@ impl App {
             d.insert_temp(egui::Id::new("test-header-about"), about.rect);
             d.insert_temp(egui::Id::new("test-header-settings"), settings.rect);
             d.insert_temp(egui::Id::new("test-header-connect"), connection.rect);
-            d.insert_temp(egui::Id::new("test-header-local-copy"), local.rect);
+            d.insert_temp(egui::Id::new("test-header-local-copy"), local.as_ref().map(|local| local.rect));
         });
         if about.clicked() {
             self.dialog = Some(Dialog::About);
@@ -846,12 +849,8 @@ impl App {
             if let Some(name) = runners.and_then(|runners| runners.iter().find(|r| r.id == id)).map(|r| r.name.clone()) {
                 crate::dialogs::RunnerEditor::open(self, id, name, metadata.to_owned());
             }
-        } else if local.clicked() {
-            if self.online && self.project().is_some() {
-                self.set_page(Page::Synchronization);
-            } else {
-                self.dialog = Some(Dialog::ConnectionInfo);
-            }
+        } else if let Some(project) = project_id.filter(|_| local.is_some_and(|local| local.clicked())) {
+            self.dialog = Some(Dialog::local_copy(project));
         }
     }
 

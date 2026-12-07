@@ -5097,6 +5097,47 @@ fn header_actions_are_flat_until_hover_and_status_opens_connection_overview() {
 }
 
 #[test]
+fn header_local_copy_opens_for_the_visible_project_and_stays_open_offline() {
+    let mut app = fixture();
+    let ctx = app.backend.context().clone();
+    let first = app.settings.project.unwrap();
+    let mut second = app.project().unwrap().clone();
+    second.id = ProjectId::new();
+    second.name = "Zweites Projekt".into();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects.push(second.clone());
+    let snapshot = app.snapshot.as_ref().unwrap().clone();
+    app.view_intent_question(&snapshot, &snapshot.tickets[0], &snapshot.commands[0]);
+    let tab = app.active_tab;
+    assert!(tab > 0);
+    app.settings.project = Some(second.id);
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 680.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let copy = || ctx.data(|d| d.get_temp::<Option<egui::Rect>>(egui::Id::new("test-header-local-copy"))).flatten();
+
+    draw(&mut app, vec![]);
+    draw(&mut app, click_events(copy().unwrap().center()));
+    assert!(matches!(app.dialog.take(), Some(Dialog::LocalCopy { project, .. }) if project == first));
+    assert_eq!(app.active_tab, tab);
+
+    app.online = false;
+    draw(&mut app, vec![]);
+    draw(&mut app, click_events(copy().unwrap().center()));
+    draw(&mut app, vec![]);
+    assert!(matches!(app.dialog.as_ref(), Some(Dialog::LocalCopy { project, .. }) if *project == second.id));
+
+    app.dialog = None;
+    app.online = true;
+    app.settings.project = None;
+    let output = draw(&mut app, vec![]);
+    assert!(copy().is_none());
+    let factory = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-connect"))).unwrap();
+    assert!(!output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if factory.contains_rect(r.rect) && r.rect.size() == egui::vec2(16.0, 4.0))));
+}
+
+#[test]
 fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     use egui_phosphor::regular::{ARROWS_CLOCKWISE, CLOCK, CLOUD, DESKTOP, FACTORY, GEAR_SIX, HARD_DRIVE, WARNING};
     use crate::app::{AMBER, BLUE, GREEN, MUTED, RED};
@@ -5116,10 +5157,11 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     snapshot.server_version = "0.2.13".into();
     let local_id = snapshot.runners[0].id;
     let full_name = "Büro: sehr langer Runner-Name ohne Auslassungszeichen";
+    let project = app.settings.project.unwrap();
     snapshot.runners[0].name = full_name.into();
     snapshot.runners[0].version = "0.2.11".into();
-    snapshot.runners[0].project_sync = Some(project_sync::RunnerStatus {
-        projects: 1, behind: 1, blocked: 0, syncing: true,
+    snapshot.runners[0].project_sync_status.insert(project, project_sync::ProjectStatus {
+        syncing: true, ..Default::default()
     });
     let cloud_id = RunnerId::new();
     snapshot.runners.push(RunnerView {
@@ -5139,11 +5181,12 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     let settings = rect(egui::Id::new("test-header-settings"));
     let link = rect(egui::Id::new("test-header-connect"));
     let top = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(wide, settings.bottom()));
-    let copy = rect(egui::Id::new("test-header-local-copy"));
+    let copy = ctx.data(|d| d.get_temp::<Option<egui::Rect>>(egui::Id::new("test-header-local-copy"))).flatten().unwrap();
     let factory = text(&output, link, |s| s == "Factory");
     assert!(text(&output, link, |s| s == "v0.2.13").pos.y > factory.pos.y);
     text(&output, link, |s| s == FACTORY);
     text(&output, copy, |s| s == HARD_DRIVE);
+    text(&output, copy, |s| s == "Projekt 界");
     assert!(link.right() < local.left());
     assert!(local.right() < cloud.left() && cloud.right() < copy.left() && copy.right() < settings.left());
     assert_eq!(output.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t)
@@ -5169,7 +5212,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     }
     let mut time = 0.1;
     assert_hover_tooltip(&ctx, local.center(), &format!(
-        "{full_name}\nv0.2.11 · Online\nSync: 1 Projekt hinterher · Sync läuft\nAktivität: 1 wartet auf Antwort"
+        "{full_name}\nv0.2.11 · Online\nSync: Sync läuft\nAktivität: 1 wartet auf Antwort"
     ), |events| { time += 0.1; draw(&mut app, wide, time, events) });
     let bar = |output: &egui::FullOutput, slot: egui::Rect| output.shapes.iter().find_map(|s| match &s.shape {
         egui::Shape::Rect(r) if slot.contains_rect(r.rect) && r.rect.size() == egui::vec2(16.0, 4.0) => Some(r.fill),
@@ -5184,8 +5227,10 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     let _ = draw(&mut app, wide, time, click_events(local.left_bottom() + egui::vec2(2.0, -2.0)));
     assert!(matches!(app.dialog.take(), Some(Dialog::RunnerDetails(_))));
     time += 0.1;
+    let previous_page = app.page();
     let _ = draw(&mut app, wide, time, click_events(copy.right_bottom() + egui::vec2(-2.0, -2.0)));
-    assert_eq!(app.page(), Page::Synchronization);
+    assert!(matches!(app.dialog.take(), Some(Dialog::LocalCopy { project: id, confirm_remove: false }) if id == project));
+    assert_eq!(app.page(), previous_page);
 
     // Test the base status colors independently of the online work pulse.
     // The runner icon animation has its own test; the sync bar pulse was checked above.
@@ -5201,7 +5246,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         (ConnectionState::Unreachable, OpenCodeStatus::Unavailable, CommandState::Accepted, MUTED),
     ] {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.runners[0].project_sync = None;
+        snapshot.runners[0].project_sync_status.clear();
         snapshot.runners[0].connection = connection;
         snapshot.runners[0].opencode = service;
         snapshot.questions.clear();
@@ -5213,10 +5258,12 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         assert_eq!(rect(egui::Id::new(("test-header-runner", local_id))), local);
     }
 
-    for (blocked, expected) in [(0, GREEN), (1, crate::app::PURPLE)] {
+    for (blocked, expected) in [(false, GREEN), (true, crate::app::PURPLE)] {
         let runner = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0];
         runner.connection = ConnectionState::Online;
-        runner.project_sync = Some(project_sync::RunnerStatus { projects: 1, blocked, ..Default::default() });
+        runner.project_sync_status.insert(project, project_sync::ProjectStatus {
+            confirmed: !blocked, repair_pending: blocked, ..Default::default()
+        });
         time += 0.2;
         assert_eq!(bar(&draw(&mut app, wide, time, vec![]), local), expected);
     }

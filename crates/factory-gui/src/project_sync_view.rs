@@ -130,19 +130,12 @@ fn request_details(app: &mut App, project: ProjectId) {
     }
 }
 
-pub(crate) fn personal_status(app: &App) -> (crate::connection_info::SyncBar, &'static str) {
+pub(crate) fn personal_status(app: &App, project: ProjectId) -> (crate::connection_info::SyncBar, &'static str) {
     use crate::connection_info::SyncBar;
-    if !app.online { return (SyncBar::Unknown, crate::tr!("Offline · Sync nicht bestätigt")); }
+    if !app.online { return (SyncBar::Unknown, crate::tr!("Offline · wartet auf Verbindung")); }
     app.settings.local_copies.iter()
-        .filter(|copy| copy.server.trim_end_matches('/') == app.server.trim_end_matches('/'))
-        .map(|copy| personal_copy_status(app, copy))
-        .max_by_key(|(status, _)| match status {
-            SyncBar::Failed | SyncBar::Action => 3,
-            SyncBar::Syncing => 2,
-            SyncBar::Unknown | SyncBar::Technical => 1,
-            SyncBar::Current => 0,
-        })
-        .unwrap_or((SyncBar::Unknown, crate::tr!("Keine lokale Kopie registriert")))
+        .find(|copy| copy.project == project && copy.server == app.server)
+        .map_or((SyncBar::Unknown, crate::tr!("Keine lokale Kopie registriert")), |copy| personal_copy_status(app, copy))
 }
 
 fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (crate::connection_info::SyncBar, &'static str) {
@@ -889,7 +882,7 @@ mod tests {
         app.settings.local_copies.push(crate::persistence::LocalCopy {
             server:app.server.clone(),project,path:"/checkout".into(),
         });
-        assert_eq!(personal_status(&app).0, SyncBar::Technical);
+        assert_eq!(personal_status(&app, project).0, SyncBar::Technical);
         let head=app.snapshot.as_ref().unwrap().project_sync[&project].head.clone();
         app.header_presence = Some(crate::connection_info::HeaderPresence {
             runners: vec![],
@@ -899,16 +892,17 @@ mod tests {
             name:"Local".into(),path:"/checkout".into(),commit:head,phase:wire::TargetPhase::Current,
         };
         app.local_copy_status.insert(project,report.clone());
-        assert_eq!(personal_status(&app).0, SyncBar::Current);
+        assert_eq!(personal_status(&app, project).0, SyncBar::Current);
+        assert_eq!(personal_status(&app, ProjectId::new()).0, SyncBar::Unknown);
         for (phase,expected) in [(wire::TargetPhase::LocalChanges,SyncBar::Action),
             (wire::TargetPhase::Syncing,SyncBar::Syncing),(wire::TargetPhase::Unavailable,SyncBar::Failed)] {
             app.local_copy_status.get_mut(&project).unwrap().phase=phase;
-            assert_eq!(personal_status(&app).0,expected);
+            assert_eq!(personal_status(&app, project).0,expected);
         }
         app.local_copy_status.insert(project,wire::TargetReport {path:"/stale".into(),..report.clone()});
-        assert_eq!(personal_status(&app).0, SyncBar::Technical);
+        assert_eq!(personal_status(&app, project).0, SyncBar::Technical);
         app.local_copy_status.insert(project,wire::TargetReport {commit:Some("f".repeat(40)),..report});
-        assert_eq!(personal_status(&app).0, SyncBar::Technical);
+        assert_eq!(personal_status(&app, project).0, SyncBar::Technical);
     }
 
     #[test]

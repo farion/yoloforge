@@ -66,6 +66,7 @@ impl App {
                     | Dialog::Inbox
                     | Dialog::Connection { .. }
                     | Dialog::LocalFactory { .. }
+                    | Dialog::LocalCopy { .. }
                     | Dialog::RemoveOfflineTask(_)
             )
         ) || matches!(&self.dialog, Some(Dialog::Task(task)) if !task.read_only && task.draft.ticket.is_none());
