@@ -2076,8 +2076,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String tokenLabel="";
         if(!draft){
             JSONObject usage=IntentFlow.child(IntentFlow.child(snapshot,"token_totals"),"by_execution");
-            long tokens=usage==null?-1:usage.optLong(IntentFlow.field(ticket,"execution_command"),-1);
-            tokenLabel=" · "+(tokens<0?"—":String.format(Locale.GERMANY,"%,d",tokens))+" Tks";
+            long tokens=usage==null?0:usage.optLong(IntentFlow.field(ticket,"execution_command"),0);
+            if(tokens>0)tokenLabel=" · "+String.format(Locale.GERMANY,"%,d",tokens)+" Tks";
         }
         String date=ticket.optLong("created_unix_ms")==0?"":" · "+date(ticket.optLong("created_unix_ms"));
         card.addView(label(this,attachments+(attachments==1?" Anhang":" Anhänge")+date+tokenLabel,FLOW_META_SIZE,MUTED));
