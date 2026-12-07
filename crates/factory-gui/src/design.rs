@@ -55,9 +55,9 @@ pub(crate) const FLOW_PILL_HEIGHT: f32 = 18.0;
 pub(crate) const FLOW_PILL_RADIUS: u8 = 6;
 pub(crate) const FLOW_PILL_ACTION_SIZE: egui::Vec2 = egui::vec2(26.0, FLOW_PILL_HEIGHT);
 
-pub(crate) fn intent_card_shapes(rect: egui::Rect, border: Color32, hovered: bool) -> [egui::Shape; 3] {
+pub(crate) fn intent_card_shapes(rect: egui::Rect, border: Color32, fill: Color32) -> [egui::Shape; 3] {
     [
-        egui::Shape::rect_filled(rect, 10, if hovered { HOVER_FILL } else { FLOW_TASK_FILL }),
+        egui::Shape::rect_filled(rect, 10, fill),
         egui::Shape::rect_stroke(rect, 10, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside),
         egui::Shape::rect_filled(egui::Rect::from_min_size(
             rect.min + egui::vec2(0.0, 12.0), egui::vec2(3.0, (rect.height() - 24.0).max(0.0)),
@@ -81,8 +81,12 @@ pub(crate) fn intent_list_card(ui: &mut egui::Ui, border: Color32, clickable: bo
             content(ui);
         });
     }).response;
-    for (slot, shape) in slots.into_iter().zip(intent_card_shapes(response.rect, border,
-        clickable && (response.contains_pointer() || response.has_focus()))) {
+    let fill = if clickable && (response.contains_pointer() || response.has_focus()) {
+        HOVER_FILL
+    } else {
+        Color32::TRANSPARENT
+    };
+    for (slot, shape) in slots.into_iter().zip(intent_card_shapes(response.rect, border, fill)) {
         ui.painter().set(slot, shape);
     }
     if clickable { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }

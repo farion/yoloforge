@@ -1120,8 +1120,8 @@ fn draw_card(
     let status_pill_color = c.color(s);
     let status = c.status_label(s);
     let border_color = card_border_color(s, c, animate, clock);
-    ui.painter().extend(design::intent_card_shapes(rect, border_color,
-        response.hovered() || response.has_focus()));
+    let fill = if response.hovered() || response.has_focus() { design::HOVER_FILL } else { design::FLOW_TASK_FILL };
+    ui.painter().extend(design::intent_card_shapes(rect, border_color, fill));
     let reference = if c.ticket.key.is_empty() {
         c.ticket.id.to_string()
     } else {

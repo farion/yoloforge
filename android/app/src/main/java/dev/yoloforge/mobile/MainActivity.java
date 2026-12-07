@@ -2007,7 +2007,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(profile==null)profile=IntentFlow.child(flow.find("projects",ticket.optString("project_id")),"profile");
         String model=intentModel(profile,"provider_id");
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(overviewCard(this,statusColor));
+        card.setBackground(intentCardBackground(this,statusColor,overview));
         card.setPadding(dp(12),dp(12),dp(12),dp(12));
         String reference=ticketReference(ticket);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);header.setBaselineAligned(false);

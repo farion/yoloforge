@@ -4131,8 +4131,7 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
     let ctx = app.backend.context().clone();
     let muted = crate::app::MUTED;
     for (page, labels, foreground, background) in [
-        // Intent cards use high-contrast text over a neutral fill, not a
-        // colored status pill or muted text on the card's blue surface.
+        // Token pills on Intent cards use high-contrast text over a neutral fill.
         (Page::Tasks, &["1.234 Tks"][..], crate::design::FLOW_STATUS_TEXT, muted.gamma_multiply(0.45)),
         (Page::ProjectActivity, &["42 Tks", "0 Tks", "81 Tks"][..], muted, muted.gamma_multiply(0.15)),
     ] {
@@ -6092,6 +6091,8 @@ fn check_task_list_layout(size: egui::Vec2) {
         if r.rect == action && r.fill == crate::design::INTENT_ACTION_FILL)));
     let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
     let (_, border, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);
+    assert!(!output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect == card && r.fill != egui::Color32::TRANSPARENT)), "Inactive Intent cards have no fill");
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
         if r.rect == card && r.corner_radius == egui::CornerRadius::same(10) && r.stroke == egui::Stroke::new(1.0_f32, border))));
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)

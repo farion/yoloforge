@@ -147,9 +147,9 @@ final class FactoryStyle {
         return shape;
     }
 
-    static Drawable overviewCard(Context context,int border) {
+    static Drawable intentCardBackground(Context context,int border,boolean overview) {
         LayerDrawable layers=new LayerDrawable(new Drawable[]{
-            outlined(context,FLOW_CARD,10,border),fill(context,border,2)});
+            outlined(context,overview?FLOW_CARD:android.graphics.Color.TRANSPARENT,10,border),fill(context,border,2)});
         layers.setLayerWidth(1,dp(context,3));
         layers.setLayerGravity(1,Gravity.LEFT|Gravity.FILL_VERTICAL);
         layers.setLayerInset(1,0,dp(context,12),0,dp(context,12));

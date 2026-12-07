@@ -852,6 +852,11 @@ public final class AppFlowTest {
     private void assertIntentPills(String title,String reference,String status) throws Exception {
         ViewGroup card=(ViewGroup)windowControl(title,false);
         instrument.runOnMainSync(()->{
+            var ripple=(android.graphics.drawable.RippleDrawable)card.getBackground();
+            var layers=(android.graphics.drawable.LayerDrawable)ripple.getDrawable(0);
+            var surface=(android.graphics.drawable.GradientDrawable)layers.getDrawable(0);
+            assertEquals("Intent cards have a transparent fill",android.graphics.Color.TRANSPARENT,surface.getColor().getDefaultColor());
+            assertEquals("The status stripe remains visible",FactoryStyle.dp(activity,3),layers.getLayerWidth(1));
             Rect badgeBounds=intentLabelBounds(card,status);
             Rect bodyBounds=intentLabelBounds(card,title);
             assertEquals("Status pill starts at the same left inset as in Overview",card.getPaddingLeft(),badgeBounds.left);
