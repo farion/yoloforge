@@ -1563,6 +1563,14 @@ mod tests {
     async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Response {
         if request.method() != axum::http::Method::GET {
             fake.posts.fetch_add(1, Ordering::SeqCst);
+            if fake.mode.load(Ordering::SeqCst) == 22 {
+                let body=axum::body::to_bytes(request.into_body(), 16_384).await.unwrap();
+                let body: serde_json::Value=serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["id"], agent_message_id(fake.command.id));
+                assert_eq!(body["text"], fake.command.agent_spec.as_ref().unwrap().prompt);
+                fake.mode.store(23, Ordering::SeqCst);
+                return Json(json!({"data":{"id":body["id"],"payload":{"text":body["text"]}}})).into_response();
+            }
             return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         let path = request.uri().path();
@@ -1603,12 +1611,12 @@ mod tests {
         } else if path.ends_with("/inbox") && mode == 16 {
             json!({"data":[{"id":agent_message_id(fake.command.id),"payload":{"text":spec.prompt}}]})
         } else if path.ends_with(&format!("/message/{}", agent_message_id(fake.command.id))) {
-            if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21) {
+            if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21 | 22) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
             json!({"data":{"type":"user","text":if mode==3 {"different"} else {&spec.prompt}}})
         } else if path.ends_with("/message") {
-            if request.uri().query() == Some("limit=1") && matches!(mode, 18 | 19 | 20 | 21) {
+            if request.uri().query() == Some("limit=1") && matches!(mode, 18 | 19 | 20 | 21 | 22) {
                 return Json(json!({"data":[]})).into_response();
             }
             if request.uri().query() == Some("order=desc&limit=32") {
@@ -1650,10 +1658,6 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn initial_worker_recovers_only_with_empty_native_history_and_durable_log() {
-        reconcile_initial_worker().await;
-    }
-
-    async fn reconcile_initial_worker() {
         reconcile_case(false, None, true).await;
     }
 
@@ -1833,6 +1837,14 @@ mod tests {
                 }
                 assert!(!pristine_worker(&spec, &execution, &session), "{forbidden}");
             }
+            mode.store(22, Ordering::SeqCst);
+            record.agent.as_mut().unwrap().idle_without_result_since_ms=Some(1);
+            assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, AgentPhase::Starting);
+            assert_eq!(posts.load(Ordering::SeqCst), 2);
+            assert!(record.agent.as_ref().unwrap().recovery.is_none());
+            assert!(record.agent.as_ref().unwrap().prompt_attempted);
+            step(&journal, &mut record, &args, None).await.unwrap();
+            assert_eq!(posts.load(Ordering::SeqCst), 2, "Confirmed prompt must not be sent again");
             server.abort();
             return;
         }
