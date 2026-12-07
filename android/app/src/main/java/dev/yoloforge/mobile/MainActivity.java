@@ -3293,7 +3293,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             for(JSONObject header:flow.list("questions")){
                 String id=header.optString("id");JSONObject row=rows.get(id);
                 if(row!=null&&row.optLong("revision")>header.optLong("revision"))continue;
-                if(!ConversationQuestions.metadata(header))rows.put(id,header);
+                if(!ConversationQuestions.metadata(header)){
+                    // Live updates need not repeat the original receipt time.
+                    if(row!=null&&!row.isNull("observed_unix_ms")&&header.isNull("observed_unix_ms")){
+                        try{ header=new JSONObject(header.toString()).put("observed_unix_ms",row.getLong("observed_unix_ms")); }
+                        catch(JSONException e){throw new IllegalStateException(e);}
+                    }
+                    rows.put(id,header);
+                }
                 else if(row!=null&&row.optLong("revision")<header.optLong("revision"))rows.remove(id);
             }
             return new ArrayList<>(rows.values());
@@ -3552,8 +3559,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 &&(direct==null||"open".equals(direct.optString("state"))));
             if(lastMessages.equals(renderedMessages)&&key.equals(provisionalKey)&&questionState.equals(renderedQuestions)&&showEmpty==renderedEmpty)return;
             renderedMessages=lastMessages;provisionalKey=key;renderedQuestions=questionState;renderedEmpty=showEmpty;messages.removeAllViews();
-            Map<Integer,List<OpenCodeQuestion>> questionsAt=new HashMap<>();
-            for(OpenCodeQuestion q:toolQuestions)questionsAt.computeIfAbsent(q.anchor(lastMessages),i->new ArrayList<>()).add(q);
+            Map<Integer,List<OpenCodeQuestion>> questionsBefore=new HashMap<>(), questionsAfter=new HashMap<>();
+            List<OpenCodeQuestion> orderedQuestions=new ArrayList<>(toolQuestions);
+            orderedQuestions.sort(Comparator.comparingLong(q->q.row().optLong("observed_unix_ms",Long.MAX_VALUE)));
+            for(OpenCodeQuestion q:orderedQuestions){
+                var placement=q.placement(lastMessages);
+                (placement.before()?questionsBefore:questionsAfter).computeIfAbsent(placement.index(),i->new ArrayList<>()).add(q);
+            }
             OpenCodeTranscript renderer=null;String source=null;
             for(int i=0;i<lastMessages.size();i++){
                 var row=lastMessages.get(i);
@@ -3562,13 +3574,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)),expandedTranscriptBlocks,
                         MainActivity.this::previewArchiveImage);
                 }
-                List<OpenCodeQuestion> anchored=questionsAt.getOrDefault(i,List.of());
-                renderQuestions(renderer,anchored.stream().filter(OpenCodeQuestion::beforeSource).collect(java.util.stream.Collectors.toList()));
+                List<OpenCodeQuestion> anchored=questionsAfter.getOrDefault(i,List.of());
+                renderQuestions(renderer,questionsBefore.get(i));
                 renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),anchored);
-                renderQuestions(renderer,anchored.stream().filter(q->!q.beforeSource()).collect(java.util.stream.Collectors.toList()));
+                renderQuestions(renderer,anchored);
             }
-            if(renderer!=null)renderer.finish(provisional.isEmpty()&&!questionsAt.containsKey(-1));
-            renderQuestions(new OpenCodeTranscript(messages),questionsAt.get(-1));
+            if(renderer!=null)renderer.finish(provisional.isEmpty()&&!questionsAfter.containsKey(-1));
+            renderQuestions(new OpenCodeTranscript(messages),questionsAfter.get(-1));
             for(JSONObject body:provisional){
                 showSentPrompt(messages,body);
             }

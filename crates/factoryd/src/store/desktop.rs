@@ -462,11 +462,12 @@ impl Store {
         let keys=ids.iter().map(ToString::to_string).collect::<std::collections::BTreeSet<_>>();
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let tx=db.read_transaction()?;
-        let questions=super::structured_storage::query_questions(&tx,&format!(
+        let mut questions=super::structured_storage::query_questions(&tx,&format!(
             "SELECT {} FROM questions q WHERE q.id=ANY($1::text[]) ORDER BY q.rowid DESC,q.id DESC",
             super::structured_storage::QUESTION_HEADER_COLS),
             [keys.iter().cloned().collect::<Vec<_>>()])?;
         if questions.len()!=keys.len() {return Err(StoreError::NotFound);}
+        super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
         tx.commit()?;
         Ok(questions)
     }

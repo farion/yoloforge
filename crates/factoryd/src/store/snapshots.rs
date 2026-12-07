@@ -332,6 +332,7 @@ mod tests {
             if let Some(qstate) = question {
                 let qid = QuestionId::new();
                 super::structured_storage::save_question(&tx, &Question {
+                    observed_unix_ms: None,
                     id: qid,
                     command_id: command,
                     session_id: agent_session_id(command),

@@ -423,6 +423,7 @@ mod tests {
         let session = agent_session_id(command_id);
         let answer_request = RequestId::new();
         let question = Question {
+            observed_unix_ms: None,
             orchestration_note: String::new(),
             id: QuestionId::new(),
             command_id,

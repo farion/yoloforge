@@ -499,6 +499,7 @@ mod tests {
     use serde_json::json;
     fn question(kind: QuestionKind, payload: serde_json::Value) -> Question {
         Question {
+            observed_unix_ms: None,
             orchestration_note: String::new(),
             id: QuestionId::new(),
             command_id: CommandId::new(),

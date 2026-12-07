@@ -27,11 +27,59 @@ public class OpenCodeQuestionTest {
                 new ConversationHistory.Message("run",new JSONObject().put("id","intro"),1,1),
                 new ConversationHistory.Message("run",search,2,2),
                 new ConversationHistory.Message("run",new JSONObject().put("id","final"),3,3));
-            assertEquals(1,question.anchor(rows));
+            assertEquals(new OpenCodeQuestion.Placement(1,true),question.placement(rows));
             assertEquals("Allow search",question.answerText(row.getJSONObject("answer")));
-            assertEquals("Never anchor to another execution",-1,question.anchor(java.util.List.of(
-                new ConversationHistory.Message("other",search,1,1))));
+            assertEquals("Never anchor to another execution",-1,question.placement(java.util.List.of(
+                new ConversationHistory.Message("other",search,1,1))).index());
         }
+    }
+
+    @Test public void historicalQuestionPrecedesImplementationAcrossContinuationArchives() throws Exception {
+        JSONObject form=new JSONObject("""
+            {"id":"q","command_id":"initial","state":"answered","observed_unix_ms":99,
+             "external":{"kind":"form","external_id":"frm_ask","payload":{"title":"Questions","fields":[
+              {"key":"q0","type":"string","title":"Einsatzbereich","description":"Wo soll Claude verfügbar sein?"}]}}}
+            """);
+        var intro=new ConversationHistory.Message("continued",new JSONObject("""
+            {"id":"intro","time":{"created":10}}
+            """),1,1);
+        var ask=new ConversationHistory.Message("continued",new JSONObject("""
+            {"id":"ask","content":[{"type":"tool","id":"call_question","name":"functions.question",
+              "state":{"input":{"questions":[{"header":"Einsatzbereich","question":"Wo soll Claude verfügbar sein?"}]}}}]}
+            """),2,2);
+        var implementation=new ConversationHistory.Message("continued",new JSONObject("""
+            {"id":"implementation","time":{"created":30}}
+            """),3,3);
+        assertEquals(new OpenCodeQuestion.Placement(1,false),OpenCodeQuestion.from(form)
+            .placement(java.util.List.of(intro,ask,implementation)));
+        form.put("observed_unix_ms",20);
+        assertEquals(new OpenCodeQuestion.Placement(1,true),OpenCodeQuestion.from(form)
+            .placement(java.util.List.of(intro,implementation)));
+    }
+
+    @Test public void archivePositionsOutrankMessageClocksAndRevisionOrder() throws Exception {
+        var ask=new ConversationHistory.Message("run",new JSONObject("""
+            {"id":"ask","time":{"created":30}}
+            """),9,1);
+        var reply=new ConversationHistory.Message("run",new JSONObject("""
+            {"id":"reply","time":{"created":10}}
+            """),2,2);
+        var oldAsk=new ConversationHistory.Message("run",new JSONObject().put("id","ask"),1,1);
+        var ordered=ConversationHistory.orderedWindow(java.util.List.of(java.util.List.of(oldAsk,reply),java.util.List.of(ask)));
+        assertEquals(java.util.List.of(ask,reply),ordered);
+        assertEquals(java.util.List.of(ask,reply),ConversationHistory.ordered(java.util.List.of(ordered)));
+    }
+
+    @Test public void factoryHandoffAnchorsToItsNativeCallAcrossArchiveOwners() throws Exception {
+        var handoff=OpenCodeQuestion.from(new JSONObject("""
+            {"id":"handoff","command_id":"initial","state":"answered",
+             "external":{"kind":"permission","external_id":"per_handoff","payload":{
+              "action":"factory_handoff","source":{"type":"tool","id":"call_handoff","messageID":"msg_handoff"}}}}
+            """));
+        assertNotNull(handoff);
+        var call=new ConversationHistory.Message("continued",new JSONObject().put("id","msg_handoff"),2,2);
+        var finalReply=new ConversationHistory.Message("continued",new JSONObject().put("id","final"),3,3);
+        assertEquals(new OpenCodeQuestion.Placement(0,false),handoff.placement(java.util.List.of(call,finalReply)));
     }
 
     private OpenCodeQuestion question() throws Exception {

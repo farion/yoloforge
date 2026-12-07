@@ -5,7 +5,7 @@ import org.json.JSONObject;
 
 /** A recent conversation window, with independent forward and backward cursors. */
 final class ConversationHistory {
-    record Message(String source, JSONObject value, long sequence, long created) {}
+    record Message(String source, JSONObject value, long sequence, long position) {}
     record Page(List<Message> messages, boolean hasOlder, boolean confirmedEmpty) {}
     private record Window(long sequence, long before, boolean complete, List<Message> messages) {}
     private record Older(String id, long before) {}
@@ -109,7 +109,7 @@ final class ConversationHistory {
                 long next=reply.optLong("next_before");
                 if(next<0||next>=before)throw new IllegalStateException("Conversation cursor did not advance");
                 cache.put(id,new Window(previous.sequence(),next,previous.complete(),
-                    ordered(List.of(messages(id,reply),previous.messages()))));
+                    orderedWindow(List.of(messages(id,reply),previous.messages()))));
             }
             return page(false);
         }
@@ -137,7 +137,7 @@ final class ConversationHistory {
                     int i=ids.get(sample.value().optString("id"));
                     Message row=rows.get(i);
                     if(extendsPlainAssistantText(row.value(),sample.value()))
-                        rows.set(i,new Message(row.source(),sample.value(),row.sequence(),row.created()));
+                         rows.set(i,new Message(row.source(),sample.value(),row.sequence(),row.position()));
                 }
                 rows.addAll(liveTail.subList(start,liveTail.size()));
             }
@@ -180,16 +180,14 @@ final class ConversationHistory {
         while(true){
             checkCancelled();
             JSONObject page=client.request("GET",endpoint(id)+"&after="+cursor,null);
-            JSONObject positions=page.optJSONObject("positions");
-            for(Message row:messages(id,page)){
-                long position=positions==null?row.sequence():positions.optLong(Long.toString(row.sequence()),row.sequence());
-                if(position>=previous.before()||loaded.contains(row.value().optString("id")))changes.add(row);
+                for(Message row:messages(id,page)){
+                    if(row.position()>=previous.before()||loaded.contains(row.value().optString("id")))changes.add(row);
             }
             long next=page.getLong("next_after");
             if(next<cursor||page.optBoolean("more_newer")&&next==cursor)throw new IllegalStateException("Conversation cursor did not advance");
             if(!page.optBoolean("more_newer"))
                 return new Window(next,previous.before(),complete(page)&&next>=page.optLong("latest_sequence"),
-                    changes.isEmpty()?previous.messages():ordered(List.of(previous.messages(),changes)));
+                    changes.isEmpty()?previous.messages():orderedWindow(List.of(previous.messages(),changes)));
             cursor=next;
         }
     }
@@ -205,23 +203,24 @@ final class ConversationHistory {
         List<Message> all=new ArrayList<>();
         JSONObject excerpt=client.optionalObject(path(id)+"/excerpt");
         for(JSONObject value:IntentFlow.records(excerpt==null?null:excerpt.optJSONArray("messages")))
-            all.add(message(id,value,all.size(),0));
+            all.add(message(id,value,all.size(),all.size()));
         return new Window(-1,0,false,all);
     }
 
     private static List<Message> messages(String id,JSONObject page){
         List<Message> all=new ArrayList<>();
+        JSONObject positions=page.optJSONObject("positions");
         for(JSONObject entry:IntentFlow.records(page.optJSONArray("entries"))){
             JSONObject value=entry.optJSONObject("message");
-            if(value!=null)all.add(message(id,value,entry.optLong("sequence"),entry.optLong("captured_unix_ms")));
+            long sequence=entry.optLong("sequence");
+            if(value!=null)all.add(message(id,value,sequence,positions==null?sequence:positions.optLong(Long.toString(sequence),sequence)));
         }
         return all;
     }
 
-    private static Message message(String id,JSONObject value,long sequence,long captured){
+    private static Message message(String id,JSONObject value,long sequence,long position){
         value.remove(ArchiveContent.KEY);
-        JSONObject time=value.optJSONObject("time");
-        return new Message(id,value,sequence,time==null?captured:time.optLong("created",captured));
+        return new Message(id,value,sequence,position);
     }
 
     private static void checkCancelled()throws InterruptedException{
@@ -240,10 +239,17 @@ final class ConversationHistory {
                 Message first=rows.get(position);
                 // New commands can archive the same native messages. Keep the
                 // original command's prompt metadata and the conversation position.
-                rows.set(position,new Message(first.source(),row.value(),row.sequence(),first.created()));
+                rows.set(position,new Message(first.source(),row.value(),row.sequence(),
+                    first.source().equals(row.source())?Math.min(first.position(),row.position()):first.position()));
             }
         }
-        rows.sort(Comparator.comparingLong(Message::created)); // stable for equal timestamps
+        return rows;
+    }
+
+    static List<Message> orderedWindow(List<List<Message>> batches){
+        List<Message> rows=ordered(batches);
+        // Delta pages arrive in revision order; the archive supplies the original slot.
+        rows.sort(Comparator.comparingLong(Message::position));
         return rows;
     }
 }

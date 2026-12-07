@@ -11126,6 +11126,52 @@ fn opencode_keeps_answered_forms_before_the_response_even_when_tool_and_form_ids
 }
 
 #[test]
+fn opencode_places_historical_questions_before_implementation_in_continuation_archives() {
+    use crate::conversation::{ordered_messages, transcript_rows, TranscriptRow};
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let root = snapshot.commands[0].session_root();
+    snapshot.questions.truncate(1);
+    let question = &mut snapshot.questions[0];
+    question.command_id = snapshot.commands[0].id;
+    question.session_id = agent_session_id(root);
+    question.state = QuestionState::Answered;
+    question.external.kind = QuestionKind::Form;
+    question.external.external_id = "frm_question".into();
+    question.external.payload = json!({"title":"Questions","fields":[
+        {"title":"Einsatzbereich","description":"Wo soll Claude verfügbar sein?"},
+        {"title":"Auswahl","description":"Soll die Auswahl explizit sein?"}
+    ]});
+    let followup = CommandId::new();
+    let row = |sequence, message| (followup, Arc::new(ArchivedMessage {
+        sequence, sample_revision: 1, captured_unix_ms: sequence, message,
+    }));
+    let implementation = row(3, json!({"id":"implementation","type":"assistant","time":{"created":30},"text":"Implementiert."}));
+    let intro = row(1, json!({"id":"intro","type":"user","time":{"created":10},"text":"Plane die Integration."}));
+    let ask = row(2, json!({"id":"ask","type":"assistant","content":[
+        {"type":"tool","id":"call_question","name":"functions.question","state":{"input":{"questions":[
+            {"header":"Einsatzbereich","question":"Wo soll Claude verfügbar sein?"},
+            {"header":"Auswahl","question":"Soll die Auswahl explizit sein?"}
+        ]}}}
+    ]}));
+    // Neither the continuation's archive owner nor a late receipt should
+    // outrank the native question call. Without its page, use the receipt.
+    for (observed, middle) in [(Some(99), Some(ask)), (Some(20), None)] {
+        snapshot.questions[0].observed_unix_ms = observed;
+        let entries = ordered_messages([Some(implementation.clone()), Some(intro.clone()), middle]
+            .into_iter().flatten(), false, None);
+        let rows = transcript_rows(entries, Some(snapshot), root, None);
+        let keys = rows.iter().map(|row| match row {
+            TranscriptRow::Message(_, message) => message.message["id"].as_str().unwrap(),
+            TranscriptRow::Question(_) => "question",
+            _ => panic!("unexpected row"),
+        }).collect::<Vec<_>>();
+        assert_eq!(keys, if observed == Some(99) { vec!["intro", "ask", "question", "implementation"] }
+                         else { vec!["intro", "question", "implementation"] });
+    }
+}
+
+#[test]
 fn websearch_provider_consent_precedes_search_results_and_final_reply_after_archive_recovery() {
     use crate::conversation::{TranscriptRow,DisplayRow};
     use std::collections::BTreeMap;

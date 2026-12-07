@@ -353,9 +353,12 @@ impl SessionTab {
     fn remember_question(&mut self,question: &Question) {
         if question_metadata_only(question) || self.question_details.get(&question.id)
             .is_some_and(|old|old.update_seq.0>question.update_seq.0) {return;}
-        self.question_details.insert(question.id,question.clone());
+        let mut question=question.clone();
+        question.observed_unix_ms=question.observed_unix_ms.or_else(||self.question_details.get(&question.id)?.observed_unix_ms);
+        let id=question.id;
+        self.question_details.insert(id,question);
         if self.question_details.len()>64 {
-            let oldest=self.question_details.values().filter(|q|q.id!=question.id&&!question_blocks_prompt(q))
+            let oldest=self.question_details.values().filter(|q|q.id!=id&&!question_blocks_prompt(q))
                 .min_by_key(|q|(q.update_seq.0,q.id)).map(|q|q.id);
             if let Some(id)=oldest {self.question_details.remove(&id);}
         }

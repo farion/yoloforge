@@ -336,6 +336,10 @@ pub struct ExternalQuestion {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Question {
+    /// Factory receipt time, supplied on conversation reads as a fallback for
+    /// native forms that have no link to a message or tool call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_unix_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub orchestration_note: String,
     pub id: QuestionId,
