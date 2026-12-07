@@ -47,7 +47,7 @@ lokale Intent- und Antwortentwürfe bleiben erhalten.
   Promptfeld „Zum aktuellsten Eintrag“. Das Promptfeld wächst bis zu fünf Zeilen
   und scrollt danach.
   Der Sendepfeil sitzt rechts am Feld, die Anhangsauswahl im Kopfmenü.
-- **Releases:** Release-Verlauf, Logs, Release-Agent und Start mit den vom
+- **Releases:** Release-Verlauf, Logs, Projekt-Engineer und Start mit den vom
   Runner gemeldeten Attributen stehen über die [Projekt-Release-API](project-releases.md)
   zur Verfügung. Ein Start muss bestätigt werden. Der Code läuft auf dem Runner,
   nicht auf dem Android-Gerät.

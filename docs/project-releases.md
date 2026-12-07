@@ -1,6 +1,55 @@
-# Project releases
+# Project Engineer, validation and releases
 
-Open **Releases → Release Agent** to create or update the release configuration in the project's target branch. The agent uses the existing checkout and an OpenCode conversation without creating an Intent. It commits configuration changes directly; it should not test them by publishing a real release. Factory does not start a release from a commit or an agent message.
+Open **Project menu → Project Engineer** (next to the Merger), or use the
+Project Engineer link on Releases. This replaces the Release Agent while
+retaining its conversation, configuration and history. Desktop and Android
+use the same project session and server-owned execution records.
+
+The Engineer discovers the actual project's languages, build system, tests and
+CI. It automatically creates missing `.factory/release.sh` and
+`.factory/validate.sh` entry points and repairs technical script/tooling failures.
+It can install tools into the runner-owned `FACTORY_PROJECT_CACHE`, shared by
+Engineer work, validation and releases. System-wide installations need user
+permission. Setup does not start PostgreSQL, Docker or other test services.
+Committed Engineer changes enter the integration candidate without a separate
+review, but never bypass the integration validation.
+
+## Integration validation
+
+The Merger first creates a candidate; the shared project base is unchanged.
+A project Runner with `project-checks-v1` receives the pinned commit and executes
+`bash .factory/validate.sh` in a separate checkout. Neither the personal checkout
+nor its index is modified. An explicitly assigned project Runner and the
+Engineer's selected Runner are respected; unavailable runners cause automatic
+waiting and resumption rather than an unvalidated base update.
+
+The script receives `FACTORY_VALIDATION_COMMIT`, `FACTORY_VALIDATION_ID`,
+`FACTORY_VALIDATION_RUNNER_ID` and `FACTORY_PROJECT_CACHE`. Exit 0 authorizes only
+that exact candidate, provided the validator left the commit and tracked source
+unchanged. Exit 2 identifies tooling/setup failure; other nonzero exits require
+diagnosis. Output is streamed with retry-safe byte offsets. Registrations and
+leases fence delayed results; interrupted attempts remain in history and are
+retried automatically. A run is bounded to 75 minutes; losing its lease stops its
+process group instead of continuing silently.
+
+Failures automatically reach the Engineer. It repairs tooling and scripts, never
+weakens tests to obtain a green result. Product defects go back to the Merger.
+Conflicting script repairs also reach the Merger, with both commits retained and
+mandatory ancestry checks. Every resulting candidate must pass validation before
+the base is advanced. A cache-only tooling repair can request a new attempt of
+the same commit without deleting the failed attempt.
+
+Merger timelines show validation as purple deterministic blocks: command, exact
+commit, Runner, elapsed time, exit code, output and the next automatic action.
+The Project Engineer conversation is linked from the run. Purple identifies
+execution type, not success; result text identifies success, failure and waiting.
+
+The `release-agent` role, `release_agent` wire flag and legacy HTTP route remain
+compatibility identifiers for the same retained session, not a second agent.
+Database migration 100 adds typed execution and request relations; it does not
+recreate or delete existing sessions.
+
+## Releases
 
 Commit a Bash script at `.factory/release.sh` and, optionally, a manifest at `.factory/release.json`. The runner uses the committed script, not a modified working copy. It runs Bash with the existing checkout as the working directory, using the runner account's existing tools and Git credentials. Release scripts are trusted project code. The runner does not clean, stash, fetch or create a checkout on behalf of a release; the script decides how to handle local changes. A bare repository or a checkout on another branch is not eligible.
 
@@ -22,4 +71,18 @@ Use uppercase keys starting with a letter and containing only letters, digits an
 
 **New release** pins the committed script and manifest versions. With `runner_selection: true`, choose an available runner with those versions; otherwise Factory selects one. Confirmation starts the run immediately or rejects it—there is no queue. Other project work and releases cannot start while a release is active. The run records its script version, starting commit and whether local changes were present, and the chosen values.
 
+An explicit release request in Engineer chat uses the same deterministic
+execution. The Engineer collects necessary manifest inputs and submits a typed
+`FACTORY_RELEASE_REQUEST:{...}` control line in its completed turn. The turn ID
+is the release request ID, so a replay cannot create another release. Chat
+requests are durable while integration validation or project work is finishing.
+Release execution uses the observed, confirmed project commit and checks it
+again before launching the script. It is not started merely by committing a
+script or mentioning a release in ordinary chat.
+
 Cancellation does not undo completed steps. If the runner connection is lost, Factory marks the run failed and unlocks the project. The previous script may still be running: check its effects before starting again. Every retry is a separate run.
+
+Failed releases automatically reach the Engineer for diagnosis. It must reconcile
+existing tags, uploads and deployment effects before requesting a retry; automatic
+repair is not permission to repeat publication blindly. The original run and log
+remain visible in Releases, with a link to the Engineer.
