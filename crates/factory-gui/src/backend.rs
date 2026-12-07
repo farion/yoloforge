@@ -60,6 +60,8 @@ pub enum Event {
     OpenArchivedIntent(u64, Result<Ticket, String>),
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
     IntegrationPage(ProjectId, u64, Result<project_sync::IntegrationPage, Failure>),
+    ProjectSyncStatus(ProjectId, u64, Option<project_sync::StatusView>),
+    TabActivity(u64, std::collections::BTreeMap<CommandId, bool>),
     IntegrationWrite(ProjectId, Result<project_sync::Integration, Failure>),
     LocalTarget(ProjectId, project_sync::TargetReport),
     LocalSyncFailure(ProjectId,String),
@@ -607,6 +609,35 @@ impl Backend {
             ));
         });
     }
+    pub(crate) fn tab_activity(&self, roots: Vec<CommandId>, request: u64) {
+        use factory_protocol::desktop_reads::{PAGE_SIZE, TabActivityQuery};
+        let Some(client) = self.client.clone() else { return; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            let mut activity = std::collections::BTreeMap::new();
+            for batch in roots.chunks(PAGE_SIZE) {
+                let body = serde_json::json!(TabActivityQuery { roots: batch.to_vec() });
+                if let Ok(value) = perform_request(&client, "POST", "/v1/desktop/tab-activity", &body).await {
+                    if let Ok(rows) = serde_json::from_value::<std::collections::BTreeMap<CommandId, bool>>(value) {
+                        activity.extend(rows);
+                    }
+                }
+            }
+            sender.send(Event::TabActivity(request, activity));
+        });
+    }
+
+    pub(crate) fn project_sync_status(&self, project: ProjectId, request: u64) {
+        let Some(client) = self.client.clone() else { return; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            let path = format!("/v1/projects/{project}/sync-status");
+            let view = perform_request(&client, "GET", &path, &Value::Null).await.ok()
+                .and_then(|value| serde_json::from_value(value).ok());
+            sender.send(Event::ProjectSyncStatus(project, request, view));
+        });
+    }
+
     pub(crate) fn integrations(&self, project: ProjectId, revision: u64) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();

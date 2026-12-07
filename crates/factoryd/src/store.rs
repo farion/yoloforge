@@ -48,7 +48,6 @@ pub struct DurableSnapshot {
     pub intent_archive: Option<std::collections::BTreeMap<ProjectId, IntentArchiveSummary>>,
     pub intent_archive_context: Vec<Ticket>,
     pub project_sync: std::collections::BTreeMap<ProjectId, factory_protocol::project_sync::State>,
-    pub(crate) project_sync_overview: project_sync::Overview,
     pub release_failures: Vec<factory_protocol::releases::FailureNotice>,
     pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
     pub manual_sessions: Vec<CommandId>,
@@ -849,13 +848,11 @@ impl Store {
         let deferred_manual_turns = manual_sessions::deferred_turns(&tx)?;
         let release_failures = releases::failure_notices(&tx)?;
         let project_sync = project_sync::states(&tx)?;
-        let project_sync_overview = project_sync::Overview::load(&tx, project_sync.clone(), crate::unix_ms())?;
         tx.commit()?;
         Ok(DurableSnapshot {
             intent_archive,
             intent_archive_context,
             project_sync,
-            project_sync_overview,
             release_failures,
             intent_routing_commands,
             manual_sessions,

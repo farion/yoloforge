@@ -160,16 +160,17 @@ pub(crate) fn header_factory(ui: &egui::Ui, app: &App, status: &str, color: Colo
     let detail = app.snapshot.as_ref().filter(|_| app.online).map_or_else(|| status.to_owned(),
         |snapshot| version_text(Some(&snapshot.server_version), None));
     let sync = if let Some(snapshot) = app.snapshot.as_ref().filter(|_| app.online) {
-        if snapshot.project_sync.values().any(|state| !state.conflict.is_empty() || state.integration.blocked) {
+        let state = app.settings.project.and_then(|id| crate::project_sync_view::state(app, id));
+        if state.is_some_and(|state| !state.conflict.is_empty() || state.integration.blocked) {
             SyncBar::Failed
-        } else if snapshot.project_sync.values().any(|state|state.integration.working) {
+        } else if state.is_some_and(|state| state.integration.working) {
             SyncBar::Syncing
-        } else if snapshot.project_sync.values().any(|state|state.integration.waiting>0) {
+        } else if state.is_some_and(|state| state.integration.waiting>0) {
             SyncBar::Action
         } else if snapshot.runners.iter().any(|runner| !app.runner_removed(runner.id)
             && runner.connection == ConnectionState::Online && runner.project_sync.is_some_and(|sync| sync.syncing)) {
             SyncBar::Syncing
-        } else if !snapshot.project_sync.is_empty() && snapshot.project_sync.values().all(|state| state.head.is_some()) {
+        } else if state.is_some_and(|state| state.head.is_some()) {
             SyncBar::Current
         } else { SyncBar::Unknown }
     } else { SyncBar::Unknown };

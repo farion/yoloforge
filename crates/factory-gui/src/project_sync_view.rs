@@ -2,8 +2,80 @@
 use crate::{app::{App, ToastKind, AMBER, BLUE, GREEN, MUTED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
 use egui::{Color32, RichText};
 use factory_core::*;
-use factory_protocol::{project_sync as wire, Snapshot};
+use factory_protocol::{project_sync as wire, RunnerView, Snapshot};
 use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(crate) struct StatusRead {
+    scope: Option<(u64, BootId, ProjectId)>,
+    request: u64,
+    loading: bool,
+    polled: Option<std::time::Instant>,
+    view: Option<wire::StatusView>,
+}
+
+fn scope(app: &App) -> Option<(u64, BootId, ProjectId)> {
+    let snapshot = app.snapshot.as_deref()?;
+    server_supports(snapshot, wire::STATUS_CAPABILITY)
+        .then_some((app.backend.generation, snapshot.boot_id, app.settings.project?))
+}
+
+pub(crate) fn poll_status(app: &mut App, ctx: &egui::Context) {
+    let scope = scope(app);
+    let read = &mut app.sync_status;
+    if read.scope != scope {
+        *read = StatusRead { scope, request: read.request, ..Default::default() };
+    }
+    let Some((_, _, project)) = scope.filter(|_| app.online && app.backend.is_connected()) else { return; };
+    let interval = std::time::Duration::from_secs(3);
+    if !read.loading {
+        let remaining = read.polled.map_or(std::time::Duration::ZERO, |t| interval.saturating_sub(t.elapsed()));
+        if remaining.is_zero() {
+            read.request = read.request.wrapping_add(1);
+            read.loading = true;
+            app.backend.project_sync_status(project, read.request);
+        } else {
+            ctx.request_repaint_after(remaining);
+        }
+    }
+}
+
+pub(crate) fn receive_status(app: &mut App, project: ProjectId, request: u64, view: Option<wire::StatusView>) {
+    let active = scope(app);
+    let read = &mut app.sync_status;
+    if read.request != request || read.scope != active || !active.is_some_and(|(_, _, id)| id == project) { return; }
+    read.loading = false;
+    read.polled = Some(std::time::Instant::now());
+    read.view = view.filter(|view| active.is_some_and(|(_, boot, _)| view.boot_id == boot)).map(|mut view| {
+        if let Some(newer) = read.view.as_ref().and_then(|old| old.state.as_ref()).filter(|old|
+            view.state.as_ref().is_some_and(|state| old.revision > state.revision)) {
+            view.state = Some(newer.clone());
+        }
+        view
+    });
+}
+
+fn current_view(app: &App, project: ProjectId) -> Option<&wire::StatusView> {
+    app.sync_status.view.as_ref().filter(|_| app.sync_status.scope == scope(app)
+        && app.sync_status.scope.is_some_and(|(_, _, id)| id == project))
+}
+
+pub(crate) fn state(app: &App, project: ProjectId) -> Option<&wire::State> {
+    let snapshot = app.snapshot.as_deref()?;
+    if server_supports(snapshot, wire::STATUS_CAPABILITY) {
+        current_view(app, project)?.state.as_ref()
+    } else {
+        snapshot.project_sync.get(&project)
+    }
+}
+
+fn runner_rows(app: &App, project: ProjectId) -> &[RunnerView] {
+    app.snapshot.as_deref().map_or(&[], |snapshot| {
+        if server_supports(snapshot, wire::STATUS_CAPABILITY) {
+            current_view(app, project).map_or(&[], |view| view.runners.as_slice())
+        } else { &snapshot.runners }
+    })
+}
 
 /// Existing mappings are retained on the server for older clients. Adopt only
 /// this GUI's known local runner mapping, never a remote machine's path.
@@ -64,7 +136,7 @@ pub(crate) fn personal_status(app: &App) -> (crate::connection_info::SyncBar, &'
     let copy=app.settings.project.and_then(|project|app.settings.local_copies.iter()
         .find(|copy|copy.project==project && copy.server==app.server));
     let Some(copy)=copy else {return (SyncBar::Unknown,crate::tr!("Keine lokale Kopie registriert"));};
-    let state=app.snapshot.as_ref().and_then(|snapshot|snapshot.project_sync.get(&copy.project));
+    let state=state(app, copy.project);
     if state.is_some_and(|state|!state.conflict.is_empty()) {
         return (SyncBar::Action,crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Inbox klären."));
     }
@@ -274,10 +346,10 @@ struct Row {
     connected: bool,
 }
 
-fn rows(app: &App, snapshot: &Snapshot, project: ProjectId) -> Vec<Row> {
-    let state = snapshot.project_sync.get(&project);
+fn rows(app: &App, project: ProjectId) -> Vec<Row> {
+    let state = state(app, project);
     let mut result = BTreeMap::new();
-    for runner in snapshot.runners.iter().filter(|r| !app.runner_removed(r.id)) {
+    for runner in runner_rows(app, project).iter().filter(|r| !app.runner_removed(r.id)) {
         if runner.capabilities.iter().any(|c|c==wire::MERGER_WORKER_CAPABILITY) {continue;}
         let evidence = runner.project_sync_status.get(&project);
         let error = state.and_then(|s| s.blocked.get(&runner.id.to_string())).cloned();
@@ -357,16 +429,16 @@ fn progress(app: &App, project: ProjectId, rows: &[Row]) -> Option<Progress> {
 }
 
 fn summary(app: &App) -> Status {
-    let Some((snapshot, project)) = app.snapshot.as_deref().zip(app.settings.project) else { return Status::Unknown; };
-    let rows = rows(app, snapshot, project);
+    let Some(project) = app.settings.project else { return Status::Unknown; };
+    let rows = rows(app, project);
     if app.online && progress(app, project, &rows).is_some() { return Status::Syncing; }
     if !app.online { return Status::Offline; }
-    let state = snapshot.project_sync.get(&project);
+    let state = state(app, project);
     let local_phase = app.local_copy_status.get(&project).map(|copy| copy.phase);
     if state.is_some_and(|s| s.integration.working || s.local_targets.working)
         || local_phase == Some(wire::TargetPhase::Syncing)
         || rows.iter().any(|r|r.status==Status::Syncing) { return Status::Syncing; }
-    if state.is_some_and(|s| !s.conflict.is_empty() || !s.blocked.is_empty()
+    if state.is_some_and(|s| !s.conflict.is_empty()
         || s.integration.blocked || s.local_targets.blocked)
         || rows.iter().any(|r| r.status == Status::Retrying)
         || local_phase == Some(wire::TargetPhase::Unavailable) { return Status::Retrying; }
@@ -374,19 +446,17 @@ fn summary(app: &App) -> Status {
         || local_phase == Some(wire::TargetPhase::LocalChanges) { return Status::LocalChanges; }
     if state.is_some_and(|s| s.integration.waiting > 0 || s.local_targets.waiting > 0) { return Status::Queued; }
     if local_phase == Some(wire::TargetPhase::Waiting) { return Status::Unknown; }
-    if rows.iter().any(|r| r.status == Status::Syncing) { return Status::Syncing; }
-    if !rows.is_empty() && rows.iter().all(|r| r.status == Status::Current) { return Status::Current; }
-    if rows.iter().any(|r| r.pending) { return Status::Queued; }
+    // Historical offline rows (including queued repairs) belong in the detail
+    // view, not in the health of the checkouts that can currently sync.
+    if state.is_some_and(|s| s.head.is_some()) && rows.iter().filter(|r| r.connected).all(|r| r.status == Status::Current) {
+        return Status::Current;
+    }
     Status::Unknown
 }
 
 pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::Response {
     let status = summary(app);
-    let working=app.online && app.snapshot.as_deref().zip(app.settings.project).is_some_and(|(s,p)|
-        s.project_sync.get(&p).is_some_and(|state|state.integration.working || state.local_targets.working)
-            || rows(app,s,p).iter().any(|r|r.status==Status::Syncing)
-            || app.local_copy_status.get(&p).is_some_and(|t|t.phase==wire::TargetPhase::Syncing));
-    if status == Status::Syncing || working {
+    if status == Status::Syncing {
         let label=Status::Syncing.label();
         design::navigation_row_with_activity(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
             selected, true, label)
@@ -416,8 +486,16 @@ pub(crate) fn write_response(app: &mut App, id: u64, project: Option<ProjectId>,
     let Some(project) = project.filter(|project| pending_write(app, *project).is_some_and(|write| write.id == id)) else { return; };
     match result {
         Ok(value) => {
+            // Pull fresh receipts through the independent read after a write.
+            app.sync_status.polled = None;
             // The admission receipt can arrive before the polling snapshot.
-            if let (Ok(state), Some(snapshot)) = (serde_json::from_value::<wire::State>(value.clone()), &mut app.snapshot) {
+            if let Ok(state) = serde_json::from_value::<wire::State>(value.clone()) {
+                if current_view(app, project).is_some() {
+                    let view = app.sync_status.view.as_mut().unwrap();
+                    if view.state.as_ref().is_none_or(|old| old.revision < state.revision) { view.state = Some(state); }
+                    return;
+                }
+                let Some(snapshot) = &mut app.snapshot else { return; };
                 if snapshot.project_sync.get(&project).is_none_or(|old| old.revision < state.revision) {
                     std::sync::Arc::make_mut(snapshot).project_sync.insert(project, state);
                 }
@@ -460,17 +538,17 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         }
     });
     ui.add_space(12.0);
-    let Some(state) = snapshot.project_sync.get(&project) else {
+    let Some(state) = state(app, project).cloned() else {
         ui.label(crate::tr!("Noch keine Sync-Daten vorhanden."));
         return;
     };
-    let rows = rows(app, &snapshot, project);
+    let rows = rows(app, project);
     let progress = progress(app, project, &rows);
     if let Some(progress) = progress {
         show_progress(ui, progress);
     }
     design::action_scope(ui, progress.map(Progress::reason), |ui| {
-        show_details(ui, app, &snapshot, project, state, rows);
+        show_details(ui, app, &snapshot, project, &state, rows);
     });
 }
 
@@ -891,7 +969,7 @@ mod tests {
         state.repairs.remove(&runner.to_string());
         state.blocked.clear();
         let output = frame(&mut app, size, vec![]);
-        assert_eq!(summary(&app), Status::Queued);
+        assert_eq!(summary(&app), Status::Current);
         assert!(shows(&output, crate::tr!("Reparatur gespeichert. Der Runner führt sie nach der Wiederverbindung aus.")));
 
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -947,6 +1025,43 @@ mod tests {
             |events| frame(&mut app, size, events));
         frame(&mut app, size, crate::tests::click_events(button.center()));
         assert!(app.settings.pending.is_empty());
+    }
+
+    #[test]
+    fn sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history() {
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        let offline = RunnerId::new();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
+        let mut state = snapshot.project_sync.remove(&project).unwrap();
+        state.blocked.insert(offline.to_string(), "Earlier Git attempt".into());
+        state.repairs.insert(offline.to_string(), RequestId::new());
+        let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone() };
+        for runner in &mut snapshot.runners { runner.project_sync_status.clear(); }
+        app.sync_status.scope = scope(&app);
+        receive_status(&mut app, project, 0, Some(view.clone()));
+        assert!(rows(&app, project).iter().any(|r|
+            r.id == offline && r.pending && r.status == Status::Offline));
+
+        for (page, filter) in [(Page::Tasks, 0), (Page::Tasks, 2), (Page::Synchronization, 0)] {
+            app.set_page(page);
+            app.task_filter = filter;
+            let output = frame(&mut app, egui::vec2(1440.0, 1000.0), vec![]);
+            let menu = app.backend.context().data(|d| d.get_temp::<egui::Rect>(
+                egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.job.text == egui_phosphor::regular::CHECK && t.fallback_color == GREEN
+                    && menu.contains(t.pos))), "{page:?}, filter {filter}");
+        }
+
+        view.runners[0].project_sync_status.get_mut(&project).unwrap().confirmed = false;
+        receive_status(&mut app, project, 0, Some(view.clone()));
+        assert_eq!(summary(&app), Status::Unknown, "Online runners need a current receipt");
+        view.runners.clear();
+        view.state.as_mut().unwrap().head = None;
+        receive_status(&mut app, project, 0, Some(view));
+        assert_eq!(summary(&app), Status::Unknown, "A missing Factory head is not green");
     }
 
     #[test]
@@ -1014,8 +1129,8 @@ mod tests {
         let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
         let runner=snapshot.runners[0].id;
         snapshot.project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(),"Earlier Git attempt".into());
-        assert_eq!(rows(&app,app.snapshot.as_ref().unwrap(),project)[0].status,Status::Retrying);
+        assert_eq!(rows(&app,project)[0].status,Status::Retrying);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection=ConnectionState::Unreachable;
-        assert_eq!(rows(&app,app.snapshot.as_ref().unwrap(),project)[0].status,Status::Offline);
+        assert_eq!(rows(&app,project)[0].status,Status::Offline);
     }
 }

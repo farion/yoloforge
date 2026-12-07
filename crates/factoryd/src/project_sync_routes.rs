@@ -55,6 +55,15 @@ pub(super) async fn local_sync_state(State(app): State<App>, Path(project): Path
     db_call(RequestId::new(),move ||app.store.local_sync_state(project)).await
 }
 
+pub(super) async fn status(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
+    db_call(RequestId::new(), move || {
+        let (state, overview) = app.store.project_sync_status(project)?;
+        let runners = app.registry.blocking_read().entries.iter()
+            .map(|(id, entry)| entry.view(*id, Some(&overview))).collect();
+        Ok(wire::StatusView { boot_id: app.boot_id, state, runners })
+    }).await
+}
+
 pub(super) async fn local_bundle(State(app): State<App>, Path(project): Path<ProjectId>,
     Query(input): Query<wire::Download>) -> Response {
     match tokio::task::spawn_blocking(move ||app.store.sync_download(project,&input.oid,input.from.as_deref())).await {

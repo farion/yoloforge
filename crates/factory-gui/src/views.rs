@@ -261,6 +261,8 @@ impl App {
         handled
     }
     pub fn draw_shell(&mut self, ctx: &egui::Context) {
+        crate::project_sync_view::poll_status(self, ctx);
+        crate::tab_activity::poll(self, ctx);
         if !self.online {
             self.enter_offline_mode();
             if !self.available_projects().iter().any(|p| Some(p.id) == self.settings.project) {
@@ -915,7 +917,7 @@ impl App {
                         if delta != 0.0 { ui.scroll_with_delta(egui::vec2(delta, 0.0)); }
                         ui.horizontal(|ui| {
                              for (index, tab) in self.tabs.iter().enumerate() {
-                                 let status = self.header_tab_status(index);
+                                 let status = self.top_tab_status(index);
                                  ui.push_id(tab.root, |ui| {
                                      let title = tab.display_title(self.snapshot.as_deref());
                                      let (response, closed) = design::session_tab(
@@ -960,6 +962,25 @@ impl App {
             ));
             });
         });
+    }
+
+    pub(crate) fn top_tab_status(&self, index: usize) -> design::SessionTabStatus {
+        use egui_phosphor::regular::TERMINAL_WINDOW;
+        let mut status = self.header_tab_status(index);
+        let tab = &self.tabs[index];
+        if let Some(working) = crate::tab_activity::working(self, tab.root) {
+            if working || self.online && self.session_prompt_pending(index) {
+                if !status.working {
+                    status = design::SessionTabStatus {
+                        label: Some(crate::tr!("In Bearbeitung")), glyph: TERMINAL_WINDOW, color: GREEN, working: true,
+                    };
+                }
+            } else if status.working {
+                // The selected view can lag behind the independent observation.
+                status = design::SessionTabStatus { label: None, glyph: TERMINAL_WINDOW, color: MUTED, working: false };
+            }
+        }
+        status
     }
 
     fn header_tab_status(&self, index: usize) -> design::SessionTabStatus {
@@ -1751,8 +1772,8 @@ impl App {
         let discussions = inbox_discussions(&s, project);
         // A confirmed cache base does not prove that the local checkouts have
         // caught up. Never hide failed sync behind an older usable base.
-        let sync_conflict = s.project_sync.get(&project)
-            .filter(|state| state.head.is_none() || !state.conflict.is_empty() || !state.blocked.is_empty());
+        let sync_conflict = crate::project_sync_view::state(self, project)
+            .filter(|state| state.head.is_none() || !state.conflict.is_empty() || !state.blocked.is_empty()).cloned();
         let tabs = [
             (crate::tr!("Offen"), if filter == InboxFilter::Problems { 0 } else { current.len() + discussions.iter().filter(|d| d.open).count() }
                 + if filter == InboxFilter::Questions { 0 } else { inbox_problems(&s, project).count() + usize::from(sync_conflict.is_some()) }),
@@ -2908,7 +2929,7 @@ impl App {
             Some((s, ticket))
         });
         let status = if tab.merger {
-            snapshot.as_ref().and_then(|s|s.project_sync.get(&tab.project)).map(|state| {
+            crate::project_sync_view::state(self, tab.project).map(|state| {
                 let activity=&state.integration;
                 let (label,color)=if activity.working && activity.blocked {
                     (crate::tr!("Synchronisieren · Eingriff nötig"),AMBER)

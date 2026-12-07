@@ -1,5 +1,11 @@
 use super::*;
 
+const LIVE_AGENT_SQL: &str = "c.kind='run_agent' AND c.state='accepted'
+    AND (progress.phase IS NULL OR progress.phase IN ('starting','running','finalizing'))
+    AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id AND control.state<>'released')
+    AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected'))
+    AND NOT EXISTS(SELECT 1 FROM runtime_terminations t WHERE t.command_id=c.id)";
+
 const EVENT_HISTORY_SQL: &str = "SELECT sequence,kind,aggregate_id,created_unix_ms,
     entity_state,command_kind,agent_phase,runner_id FROM events WHERE sequence<$1
     ORDER BY sequence DESC NULLS LAST LIMIT 101";
@@ -557,18 +563,38 @@ impl Store {
         } else {None};
         Ok(ResourceListPage {entries,next})
     }
+    pub(crate) fn tab_activity(&self, roots: &[CommandId], online: &[String]) -> Result<std::collections::BTreeMap<CommandId, bool>> {
+        if roots.len() > factory_protocol::desktop_reads::PAGE_SIZE {
+            return Err(StoreError::Invalid("Too many tab activity roots"));
+        }
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut statement = db.prepare(&format!("SELECT requested.root, EXISTS (
+            SELECT 1 FROM (
+                SELECT c.id FROM commands c WHERE c.id=requested.root
+                UNION ALL SELECT a.command_id FROM command_agents a WHERE a.continuation_root=requested.root
+            ) candidates JOIN commands c ON c.id=candidates.id
+            JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
+            LEFT JOIN command_progress progress ON progress.command_id=c.id
+            WHERE c.runner_id=ANY($2::text[]) AND {LIVE_AGENT_SQL}
+        ) FROM unnest($1::text[]) AS requested(root)
+        WHERE NOT EXISTS(SELECT 1 FROM session_closures closed WHERE closed.root_command_id=requested.root)"))?;
+        let keys = roots.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let mut activity = roots.iter().copied().map(|root| (root, false)).collect::<std::collections::BTreeMap<_,_>>();
+        for result in statement.query_map(params![keys, online.to_vec()], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))? {
+            let (root, working) = result?;
+            activity.insert(root.parse().map_err(|_| StoreError::Internal)?, working);
+        }
+        Ok(activity)
+    }
+
     pub fn running_agent_count(&self, online: Vec<String>) -> Result<u64> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
-        Ok(db.query_row("SELECT count(*) FROM commands c
+        Ok(db.query_row(&format!("SELECT count(*) FROM commands c
             LEFT JOIN command_agents a ON a.command_id=c.id
             LEFT JOIN command_progress progress ON progress.command_id=c.id
-            WHERE c.kind='run_agent' AND c.state='accepted' AND c.runner_id=ANY($1::text[])
-            AND (progress.phase IS NULL OR progress.phase IN ('starting','running','finalizing'))
-            AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id AND control.state<>'released')
-            AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected'))
-            AND NOT EXISTS(SELECT 1 FROM runtime_terminations t WHERE t.command_id=c.id)
+            WHERE c.runner_id=ANY($1::text[]) AND {LIVE_AGENT_SQL}
             AND NOT EXISTS(SELECT 1 FROM session_closures closed
-                WHERE closed.root_command_id=COALESCE(a.continuation_root,c.id))",
+                WHERE closed.root_command_id=COALESCE(a.continuation_root,c.id))"),
             [online],|row|row.get(0))?)
     }
     pub fn notification_states(

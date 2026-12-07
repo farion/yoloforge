@@ -305,13 +305,9 @@ impl Store {
             let ticket_ids=snapshot.tickets.iter().map(|t|t.id).collect::<Vec<_>>();
             snapshot.intent_session_activity=excerpts::intent_activity(&tx,Some(&ticket_ids))?;
             if let Some(project)=query.navigation_project.or(project) {
-                if let Some(state)=project_sync::state(&tx,project)? {
-                    snapshot.project_sync.insert(project,state);
-                }
                 snapshot.scheduler_policies=super::scheduler_policy::load(&tx,project)?.into_iter().collect();
                 snapshot.token_budgets=super::token_budgets::query(&tx,"WHERE project_id=$1",[project.to_string()])?;
             }
-            snapshot.project_sync_overview=project_sync::Overview::load(&tx,snapshot.project_sync.clone(),crate::unix_ms())?;
             snapshot.release_failures=releases::failure_notices(&tx)?;
             tx.commit()?;
         }
@@ -466,15 +462,13 @@ impl Store {
 }
 
 fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Option<ProjectId>) -> Result<NavigationCounts> {
-    let (intents,drafts,sync_attention)=db.query_row(&format!(
-        "SELECT count(*) FILTER(WHERE bucket='active'),count(*) FILTER(WHERE bucket='draft'),
-            EXISTS(SELECT 1 FROM project_sync_conflicts WHERE project_id=$1)
-            OR EXISTS(SELECT 1 FROM project_sync_runner_state WHERE project_id=$1 AND blocked_reason IS NOT NULL)
+    let (intents,drafts)=db.query_row(&format!(
+        "SELECT count(*) FILTER(WHERE bucket='active'),count(*) FILTER(WHERE bucket='draft')
          FROM (SELECT {BUCKET_SQL} AS bucket FROM tickets t
          JOIN active_projects p ON p.id=t.project_id WHERE t.project_id=$1
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)) list"),
-        [project.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-    let mut result=NavigationCounts {project_id:project,intents,drafts,sync_attention,..Default::default()};
+        [project.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    let mut result=NavigationCounts {project_id:project,intents,drafts,..Default::default()};
     // Same membership as the unfiltered open inbox, without paging or loading
     // its forms, prompts, event bodies, or command records.
     let mut statement=db.prepare(&format!("{} SELECT kind,count(*) FROM candidates GROUP BY kind",inbox_candidates_sql()))?;

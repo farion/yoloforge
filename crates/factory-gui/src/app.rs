@@ -435,6 +435,8 @@ pub struct App {
     pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
     pub(crate) sync_details: crate::project_sync_view::Details,
+    pub(crate) sync_status: crate::project_sync_view::StatusRead,
+    pub(crate) tab_activity: crate::tab_activity::Read,
     pub(crate) local_copy_status: BTreeMap<ProjectId, factory_protocol::project_sync::TargetReport>,
     pub(crate) local_copy_picker: Option<(String, ProjectId)>,
     local_copy_generation: u64,
@@ -610,6 +612,8 @@ impl App {
             factory_flow: crate::overview::FlowState::default(),
             local_runners: vec![],
             sync_details: Default::default(),
+            sync_status: Default::default(),
+            tab_activity: Default::default(),
             local_copy_status: Default::default(),
             local_copy_picker: None,
             local_copy_generation:0,
@@ -3663,6 +3667,12 @@ impl App {
                     }
                     Err(e) => self.notice_error(e),
                 },
+                Event::ProjectSyncStatus(project, request, view) => {
+                    crate::project_sync_view::receive_status(self, project, request, view);
+                }
+                Event::TabActivity(request, activity) => {
+                    crate::tab_activity::receive(self, request, activity);
+                }
                 Event::IntegrationPage(project, revision, result) => {
                     if self.sync_details.matches(project, revision) {
                         self.sync_details.loading = false;

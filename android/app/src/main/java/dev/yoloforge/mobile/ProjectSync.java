@@ -14,9 +14,11 @@ import static dev.yoloforge.mobile.IntentFlow.field;
 /** Projects the Factory's verification receipts, not an inferred Git checkout state. */
 final class ProjectSync {
     static final String CAPABILITY="project-sync-repair-v1";
+    static final String STATUS_CAPABILITY="project-sync-status-v1";
     enum Status {
         RETRYING("Sync wird automatisch wiederholt"), RUNNING("Sync läuft"), CURRENT("Synchron"),
-        OFFLINE("Offline · Sync nicht bestätigt"), QUEUED("Reparatur eingereiht"), UNKNOWN("Abgleich ausstehend");
+        OFFLINE("Offline · Sync nicht bestätigt"), QUEUED("Warte auf Sync"), UNKNOWN("Abgleich ausstehend"),
+        LOCAL_CHANGES("Lokale Änderungen einreichen");
         final String label;
         Status(String label){this.label=label;}
     }
@@ -25,17 +27,32 @@ final class ProjectSync {
     final String head;
     final boolean conflict;
     final List<Row> rows;
+    final Status summary;
 
     ProjectSync(JSONObject snapshot,String project,boolean online){
-        IntentFlow flow=new IntentFlow(snapshot);
-        state=child(child(snapshot,"project_sync"),project);
+        this(child(child(snapshot,"project_sync"),project),new IntentFlow(snapshot).list("runners"),project,online);
+    }
+
+    static ProjectSync fromStatus(JSONObject response,String project,boolean online){
+        return new ProjectSync(child(response,"state"),new IntentFlow(response).list("runners"),project,online);
+    }
+
+    private ProjectSync(JSONObject reported,List<JSONObject> runners,String project,boolean online){
+        state=reported;
         head=field(state,"head");
         conflict=state!=null&&state.optJSONArray("conflict")!=null&&state.optJSONArray("conflict").length()>0;
         JSONObject blocked=child(state,"blocked"),repairs=child(state,"repairs"),observed=child(state,"observed");
         var known=new LinkedHashMap<String,Row>();
-        for(JSONObject runner:flow.list("runners")){
+        for(JSONObject runner:runners){
             String id=field(runner,"id");
             if(id.isEmpty())continue;
+            boolean supported=false,merger=false;
+            var capabilities=runner.optJSONArray("capabilities");
+            if(capabilities!=null)for(int i=0;i<capabilities.length();i++){
+                supported|=CAPABILITY.equals(capabilities.optString(i));
+                merger|="factory-merger-worker-v1".equals(capabilities.optString(i));
+            }
+            if(merger)continue;
             JSONObject evidence=child(child(runner,"project_sync_status"),project);
             String applied=field(evidence,"applied");
             boolean connected=online&&"online".equals(field(runner,"connection"));
@@ -45,9 +62,6 @@ final class ProjectSync {
             Status status=!connected?Status.OFFLINE:syncing?Status.RUNNING:failed?Status.RETRYING:
                 pending?Status.QUEUED:evidence!=null&&evidence.optBoolean("confirmed")
                     &&!head.isEmpty()&&head.equals(applied)?Status.CURRENT:Status.UNKNOWN;
-            boolean supported=false;
-            var capabilities=runner.optJSONArray("capabilities");
-            if(capabilities!=null)for(int i=0;i<capabilities.length();i++)supported|=CAPABILITY.equals(capabilities.optString(i));
             known.put(id,new Row(id,runner.optString("name","Runner"),status,applied,supported,pending,connected));
         }
         for(JSONObject map:new JSONObject[]{observed,blocked,repairs}){
@@ -62,7 +76,22 @@ final class ProjectSync {
         var sorted=new ArrayList<>(known.values());
         sorted.sort(Comparator.comparing(Row::name).thenComparing(Row::id));
         rows=List.copyOf(sorted);
+        summary=summarize(online);
     }
+
+    private Status summarize(boolean online){
+        if(!online)return Status.OFFLINE;
+        JSONObject integration=child(state,"integration"),copies=child(state,"local_targets");
+        if(repairInProgress()||flag(integration,"working")||flag(copies,"working")
+            ||rows.stream().anyMatch(row->row.status==Status.RUNNING))return Status.RUNNING;
+        if(conflict||flag(integration,"blocked")||flag(copies,"blocked")
+            ||rows.stream().anyMatch(row->row.status==Status.RETRYING))return Status.RETRYING;
+        if(flag(copies,"local_changes"))return Status.LOCAL_CHANGES;
+        if((integration!=null&&integration.optLong("waiting")>0)||(copies!=null&&copies.optLong("waiting")>0))return Status.QUEUED;
+        return !head.isEmpty()&&rows.stream().filter(Row::connected).allMatch(row->row.status==Status.CURRENT)
+            ?Status.CURRENT:Status.UNKNOWN;
+    }
+    private static boolean flag(JSONObject value,String name){return value!=null&&value.optBoolean(name);}
 
     boolean repairInProgress(){return rows.stream().anyMatch(row->row.pending&&(row.status==Status.RUNNING||row.status==Status.QUEUED));}
     List<Row> targets(){return rows.stream().filter(row->row.status!=Status.CURRENT&&!row.pending&&row.supported)

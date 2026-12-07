@@ -146,6 +146,7 @@ pub fn router_with_shutdown(
         .route("/v1/desktop/activity-count", get(activity_count))
         .route("/v1/desktop/projects/{id}/detail", get(indexed_project_detail))
         .route("/v1/desktop/sessions/{id}/context", get(indexed_session_context))
+        .route("/v1/desktop/tab-activity", post(tab_activity))
         .route("/v1/android-push/settings", get(android_push::settings).put(android_push::save))
         .route("/v1/android-push/config", get(android_push::config))
         .route("/v1/android-push/devices/{id}", axum::routing::put(android_push::register).delete(android_push::unregister))
@@ -229,6 +230,7 @@ pub fn router_with_shutdown(
         .route("/v1/projects/{id}/integrations/{sequence}/retry", post(project_sync_routes::retry_personal_merger))
         .route("/v1/runners/{runner}/sync/{project}/integrate", axum::routing::put(project_sync_routes::intent_submission))
         .route("/v1/projects/{id}/sync-repair", post(project_sync_routes::repair))
+        .route("/v1/projects/{id}/sync-status", get(project_sync_routes::status))
         .route("/v1/runners/{runner}/sync/{project}/repair", post(project_sync_routes::repair_receipt))
         .route(
             "/v1/projects/{id}/models",
@@ -1122,6 +1124,12 @@ async fn indexed_session_context(
 ) -> Response {
     db_call(RequestId::new(),move ||app.store.session_context(root,query.before)).await
 }
+async fn tab_activity(State(app): State<App>, Json(query): Json<factory_protocol::desktop_reads::TabActivityQuery>) -> Response {
+    let online = app.registry.read().await.entries.iter()
+        .filter(|(_, entry)| ConnectionState::from_age(entry.seen.elapsed()) == ConnectionState::Online)
+        .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
+    db_call(RequestId::new(), move || app.store.tab_activity(&query.roots, &online)).await
+}
 async fn indexed_desktop_view(
     State(app): State<App>, Query(query): Query<factory_protocol::desktop_reads::ViewQuery>,
 ) -> Response {
@@ -1143,8 +1151,10 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         let mut snapshot = snapshot_value(&app,read.snapshot,true);
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::SCROLL_CAPABILITY.into());
+        snapshot.server_capabilities.push(factory_protocol::desktop_reads::TAB_ACTIVITY_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::INTEGRATION_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
+        snapshot.server_capabilities.push(factory_protocol::project_sync::STATUS_CAPABILITY.into());
         let response = factory_protocol::desktop_reads::ViewResponse { navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
             inbox_order:read.inbox_order,
             previous:read.previous,
@@ -1181,7 +1191,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     let (revision, runners) = {
         let registry = app.registry.blocking_read();
         (registry.revision, registry.entries.iter()
-            .map(|(id, e)| e.view(*id, Some(&durable.project_sync_overview))).collect())
+            .map(|(id, e)| e.view(*id, None)).collect())
     };
     let mut snapshot=Snapshot {
         server_resources: factory_platform::resources::latest(),

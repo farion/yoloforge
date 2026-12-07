@@ -1,4 +1,5 @@
 use super::*;
+use crate::database::ToValue;
 
 pub(super) fn confirmed_checkout_base(db: &Connection, project: ProjectId) -> Result<String> {
     db.query_row("SELECT s.head FROM project_sync s JOIN active_projects p ON p.id=s.project_id
@@ -550,9 +551,16 @@ pub(crate) struct Overview {
 
 impl Overview {
     pub(super) fn load(db: &Connection, states: BTreeMap<ProjectId, wire::State>, now: u64) -> Result<Self> {
-        let mut stmt = db.prepare("SELECT r.project_id,r.runner_id,r.oid,r.seen_ms FROM project_sync_ready r
-            JOIN active_projects p ON p.id=r.project_id WHERE r.seen_ms>=$1")?;
-        let rows = stmt.query_map([now.saturating_sub(30_000).max(1)], |r| Ok((
+        Self::load_receipts(db, states, now, None)
+    }
+
+    fn load_receipts(db: &Connection, states: BTreeMap<ProjectId, wire::State>, now: u64, project: Option<ProjectId>) -> Result<Self> {
+        let filter = if project.is_some() { " AND r.project_id=$2" } else { "" };
+        let mut args = vec![now.saturating_sub(30_000).max(1).to_value()];
+        if let Some(project) = project { args.push(project.to_string().to_value()); }
+        let mut stmt = db.prepare(&format!("SELECT r.project_id,r.runner_id,r.oid,r.seen_ms FROM project_sync_ready r
+            JOIN active_projects p ON p.id=r.project_id WHERE r.seen_ms>=$1{filter}"))?;
+        let rows = stmt.query_map(args, |r| Ok((
             r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, u64>(3)?,
         )))?;
         let confirmed = rows.map(|row| {
@@ -897,6 +905,14 @@ impl Store {
     pub(crate) fn project_sync_overview(&self) -> Result<Overview> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         Overview::load(&db, states(&db)?, super::super::unix_ms())
+    }
+    pub(crate) fn project_sync_status(&self, project: ProjectId) -> Result<(Option<wire::State>, Overview)> {
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let state = state(&tx, project)?;
+        let overview = Overview::load_receipts(&tx, state.clone().map(|state| (project, state)).into_iter().collect(), crate::unix_ms(), Some(project))?;
+        tx.commit()?;
+        Ok((state, overview))
     }
     pub(super) fn sync_repo(&self, id: ProjectId, oid: &str) -> Result<PathBuf> {
         let repo = self.3.join(id.to_string());

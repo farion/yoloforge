@@ -6,6 +6,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectSyncTest {
+    @Test public void menuChecksTheConfirmedHeadAndActiveCheckouts() throws Exception {
+        String head="a".repeat(40), offline=java.util.UUID.randomUUID().toString();
+        JSONObject evidence=new JSONObject().put("confirmed",true).put("applied",head);
+        JSONObject runner=new JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("connection","online")
+            .put("project_sync_status",new JSONObject().put("p",evidence));
+        JSONObject copies=new JSONObject();
+        JSONObject state=new JSONObject().put("head",head).put("local_targets",copies)
+            .put("blocked",new JSONObject().put(offline,"Earlier Git attempt"))
+            .put("repairs",new JSONObject().put(offline,"Queued repair"));
+        JSONObject status=new JSONObject().put("runners",new JSONArray().put(runner)).put("state",state);
+        ProjectSync sync=ProjectSync.fromStatus(status,"p",true);
+        assertEquals(ProjectSync.Status.CURRENT,sync.summary);
+        assertTrue(sync.rows.stream().anyMatch(row->row.pending()&&row.status()==ProjectSync.Status.OFFLINE));
+        assertEquals(ProjectSync.Status.OFFLINE,ProjectSync.fromStatus(status,"p",false).summary);
+        copies.put("waiting",1);
+        assertEquals(ProjectSync.Status.QUEUED,ProjectSync.fromStatus(status,"p",true).summary);
+        copies.remove("waiting");
+        evidence.put("applied","b".repeat(40));
+        assertEquals(ProjectSync.Status.UNKNOWN,ProjectSync.fromStatus(status,"p",true).summary);
+        state.remove("head");
+        runner.put("connection","unreachable");
+        assertEquals(ProjectSync.Status.UNKNOWN,ProjectSync.fromStatus(status,"p",true).summary);
+    }
+
     @Test public void retriesAreNotTerminalFailuresAndLiveWorkTakesPriority() throws Exception {
         String id="1832c095-eb6c-4699-a3a3-88de0741f48a";
         JSONObject evidence=new JSONObject().put("syncing",false);

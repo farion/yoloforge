@@ -133,6 +133,15 @@ mod main_delivery_tests {
     }
 }
 pub const MERGER_WORKER_CAPABILITY: &str = "factory-merger-worker-v1";
+pub const STATUS_CAPABILITY: &str = "project-sync-status-v1";
+
+/// A project-scoped read, independent of the current list or session view.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StatusView {
+    pub boot_id: factory_core::BootId,
+    pub state: Option<State>,
+    pub runners: Vec<crate::RunnerView>,
+}
 pub const TARGET_PAGE_SIZE: usize = 16;
 /// A desktop checkout without a recent report is only shown as offline history.
 pub const LOCAL_TARGET_FRESHNESS_MS: u64 = 30_000;

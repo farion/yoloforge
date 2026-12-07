@@ -36,6 +36,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int eventWatch;
     private final Runnable eventRefresh=this::refreshFromEvents;
     private View releasesMenuRow;
+    private LinearLayout syncMenuRow;
+    private ImageView syncIndicator;
+    private ProjectSync.Status syncIndicatorStatus;
+    private final ProjectSyncCache syncStatus=new ProjectSyncCache();
     private Dialog archiveImageDialog;
     private String phaseTicket;
     private int selectedIntentPhase;
@@ -205,7 +209,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         super.onCreate(saved); vault = new Vault(this);readIntent(getIntent());
         getOnBackPressedDispatcher().addCallback(this,detailNavigation);
         getOnBackPressedDispatcher().addCallback(this,drawerBack);
-        if(saved!=null){restoreBase=saved.getString("factory");projectId=saved.getString("project");restoreCompose=saved.getBoolean("compose");archiveCommand=saved.getString("archive");archiveAfter=saved.getLong("archiveAfter");if(saved.containsKey("archiveRevision"))archiveRevision=saved.getLong("archiveRevision");inboxTab=saved.getInt("inboxTab");inboxFilter=saved.getInt("inboxFilter");inboxQuery=saved.getString("inboxQuery","");showQuestions|=saved.getBoolean("inbox");}
+        if(saved!=null){restoreBase=saved.getString("factory");selectProject(saved.getString("project"));restoreCompose=saved.getBoolean("compose");archiveCommand=saved.getString("archive");archiveAfter=saved.getLong("archiveAfter");if(saved.containsKey("archiveRevision"))archiveRevision=saved.getLong("archiveRevision");inboxTab=saved.getInt("inboxTab");inboxFilter=saved.getInt("inboxFilter");inboxQuery=saved.getString("inboxQuery","");showQuestions|=saved.getBoolean("inbox");}
         if(saved!=null&&(saved.getString("answer")!=null||saved.getString("inboxProblem")!=null))
             inboxEntry=new InboxEntry(saved.getString("answer"),saved.getString("inboxProblem"));
         if(saved!=null){String previous=saved.getString("section",Section.OVERVIEW.name());section="DIAGNOSE".equals(previous)?Section.LOG:Section.valueOf(previous);sessionArchive=saved.getBoolean("sessionArchive");activityRole=saved.getInt("activityRole");overviewOnlyProject=saved.getBoolean("overviewOnlyProject");}
@@ -316,6 +320,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     infrastructureObservations.update(endpoint,notificationSnapshot,observedClients);
                 boolean changed=result!=online;
                 internetRoute=viaInternet;setOnline(result);
+                if(result)refreshProjectSync();
                 if(changed){
                     String notice=result?"Wieder mit Factory verbunden.":"Factory nicht erreichbar.";
                     recordGuiLog(componentLog,notice);toast(notice);
@@ -349,6 +354,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void setOnline(boolean connected){
         online=connected;connecting=false;renderConnectionState();
+        renderSyncIndicator();
     }
     private boolean viaInternet(){return online&&internetRoute;}
     private String connectionStatus(){return online?"Verbunden":connecting?"Verbinde...":"Nicht verbunden";}
@@ -536,7 +542,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",section==Section.RELEASES,0,AMBER,this::releases);
             actionAvailability(releasesMenuRow,online?null:"Keine Verbindung zur Factory.","Releases");
         }
-        if(project!=null)navigationRow(rows,R.drawable.ic_arrow_clockwise,"Synchronisierung",section==Section.SYNC,0,this::projectSync);
+        if(project!=null){
+            syncMenuRow=navigationRow(rows,R.drawable.ic_arrow_clockwise,"Synchronisierung",section==Section.SYNC,0,AMBER,this::projectSync);
+            syncIndicator=new ImageView(this);
+            syncIndicatorStatus=null;
+            syncMenuRow.addView(syncIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
+            renderSyncIndicator();
+            refreshProjectSync();
+        }
         View space=new View(this);rows.addView(space,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"FACTORY");
         navigationRow(rows,R.drawable.ic_squares_four,"Overview",section==Section.OVERVIEW,0,this::overview);
@@ -549,6 +562,36 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         sectionLabel(rows,"APP");
         navigationRow(rows,R.drawable.ic_gear,"App-Einstellungen",false,0,this::appSettings);
         addConnectionMenuRow(rows);
+    }
+    private void renderSyncIndicator(){
+        if(syncIndicator==null)return;
+        ProjectSync.Status status=projectSyncStatus(projectId).summary;
+        if(status==syncIndicatorStatus)return;
+        syncIndicatorStatus=status;
+        syncIndicator.clearAnimation();
+            int image=switch(status){
+                case CURRENT -> R.drawable.ic_check_circle;
+                case RUNNING -> R.drawable.ic_gear_six;
+                case RETRYING, LOCAL_CHANGES -> R.drawable.ic_warning_circle;
+                default -> R.drawable.ic_clock;
+            };
+            int color=switch(status){
+                case CURRENT, RUNNING -> GREEN;
+                case RETRYING, LOCAL_CHANGES, QUEUED -> AMBER;
+                default -> MUTED;
+            };
+            syncIndicator.setImageResource(image);
+            syncIndicator.setColorFilter(color);
+            syncIndicator.setTooltipText(status.label);
+            syncMenuRow.setContentDescription("Synchronisierung · "+status.label);
+            if(status==ProjectSync.Status.RUNNING){
+                var spin=new android.view.animation.RotateAnimation(0,360,
+                    android.view.animation.Animation.RELATIVE_TO_SELF,.5f,android.view.animation.Animation.RELATIVE_TO_SELF,.5f);
+                spin.setDuration(2000);
+                spin.setRepeatCount(android.view.animation.Animation.INFINITE);
+                spin.setInterpolator(new android.view.animation.LinearInterpolator());
+                syncIndicator.startAnimation(spin);
+            }
     }
     private void addConnectionMenuRow(LinearLayout rows){
         connectionMenuRow=navigationRow(rows,R.drawable.ic_plugs_connected,connectionStatus(),false,0,AMBER,this::connectionDetails);
@@ -594,16 +637,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         chooser.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
                 JSONObject project=options.get(position);
-                if(chooser.isAttachedToWindow()&&!flyoutClosing&&project!=null)selectProject(project);
+                 if(chooser.isAttachedToWindow()&&!flyoutClosing&&project!=null)chooseProject(project);
             }
             @Override public void onNothingSelected(AdapterView<?> parent){}
         });
         return chooser;
     }
-    private void selectProject(JSONObject project){
+    private void chooseProject(JSONObject project){
         String id=project.optString("id");
         if(id.equals(projectId))return;
-        projectId=id;
+        selectProject(id);
         try{vault.put("project-choice:"+api().base,new JSONObject().put("id",id));}
         catch(Exception ignored){toast("Projektauswahl konnte nicht gespeichert werden.");}
         if(Arrays.asList(Section.INTENTS,Section.INBOX,Section.SESSIONS,Section.ACTIVITY,Section.RELEASES).contains(section)
@@ -624,7 +667,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ui(()->{if(generation!=started)return;
                 for(JSONObject row:records(result.optJSONArray("entries"))){
                     navigationRow(page,R.drawable.ic_list_checks,row.optString("label"),false,0,()->{
-                        projectId=row.optString("id");
+                        selectProject(row.optString("id"));
                         try{vault.put("project-choice:"+api().base,new JSONObject().put("id",projectId));}
                         catch(Exception failure){toast("Projektauswahl konnte nicht gespeichert werden.");}
                         project();
@@ -810,7 +853,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(flyout==null)return;
         flyout.animate().cancel();
         flyout.getChildAt(0).animate().cancel();
-        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     private void sectionLabel(LinearLayout rows,String title){
         TextView label=label(this,title,12,MUTED);label.setPaddingRelative(0,dp(9),0,dp(6));rows.addView(label);
@@ -926,7 +969,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     JSONObject previous=vault.get("credentials");
                     boolean newFactory=previous==null||!candidate.base.equals(previous.optString("base"));
                     InboxPush.login(this,new JSONObject().put("base",candidate.base).put("token",secret));
-                    ui(()->{if(generation==started){if(newFactory){projectId=null;section=Section.OVERVIEW;}refresh(fresh);}});
+                    ui(()->{if(generation==started){if(newFactory){selectProject(null);section=Section.OVERVIEW;}refresh(fresh);}});
                 } catch(Api.HttpFailure e) {
                     android.util.Log.w("YoloForge","Factory sign-in failed: HTTP "+e.status);
                     ui(()->loginFailed(started,signIn,e.status==401 || e.status==403
@@ -1002,21 +1045,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             IntentFlow previousFlow=new IntentFlow(previousSnapshot);
             JSONObject previousRun=openRun==null?null:previousFlow.find("commands",openRun);
             boolean following=previousRun!=null&&openRun.equals(IntentFlow.field(previousFlow.latestRun(IntentFlow.root(previousRun)),"id"));
-            intentStateIncompatible=false;overviewText.clear();snapshot=fresh;internetRoute=viaInternet;setOnline(true);
+            intentStateIncompatible=false;overviewText.clear();setSnapshot(fresh);internetRoute=viaInternet;setOnline(true);
             updateSnapshotEvents(fresh,previousSnapshot);
             componentLog.observeRunners(fresh);
             showReleaseFailures(endpoint,fresh);
-            if(projectId!=null && find("projects",projectId)==null)projectId=null;
+            if(projectId!=null && find("projects",projectId)==null)selectProject(null);
             if(projectId==null)try{
                 JSONObject choice=vault.get("project-choice:"+api().base);
-                if(choice!=null&&find("projects",choice.optString("id"))!=null)projectId=choice.optString("id");
+                if(choice!=null&&find("projects",choice.optString("id"))!=null)selectProject(choice.optString("id"));
             }catch(Exception ignored){}
             InboxPush.refresh(this,false,null);
             reconcileDelivery(endpoint, verified!=null);
             if(showQuestions){showQuestions=false;questions();return;}
-            try{if(restoreBase!=null && !restoreBase.equals(api().base)){projectId=null;restoreCompose=false;restoreEdit=null;archiveCommand=null;inboxEntry=null;openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}}catch(Exception e){return;}restoreBase=null;
-            if(deepQuestion!=null){JSONObject q=find("questions",deepQuestion);deepQuestion=null;if(q!=null && questionOpen(q)){String target=questionProject(q);projectId=target.isEmpty()?null:target;inboxTab=0;answer(q);}else questions();return;}
-            if(deepProblem!=null){JSONObject p=activeProblem(deepProblem);deepProblem=null;if(p!=null){JSONObject t=find("tickets",p.optString("ticket_id"));projectId=t==null?null:t.optString("project_id");inboxTab=0;problem(p);}else questions();return;}
+            try{if(restoreBase!=null && !restoreBase.equals(api().base)){selectProject(null);restoreCompose=false;restoreEdit=null;archiveCommand=null;inboxEntry=null;openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}}catch(Exception e){return;}restoreBase=null;
+            if(deepQuestion!=null){JSONObject q=find("questions",deepQuestion);deepQuestion=null;if(q!=null && questionOpen(q)){String target=questionProject(q);selectProject(target.isEmpty()?null:target);inboxTab=0;answer(q);}else questions();return;}
+            if(deepProblem!=null){JSONObject p=activeProblem(deepProblem);deepProblem=null;if(p!=null){JSONObject t=find("tickets",p.optString("ticket_id"));selectProject(t==null?null:t.optString("project_id"));inboxTab=0;problem(p);}else questions();return;}
             if(connectionView!=null){loading(false);loadConnectionAccess();return;}
             if(inboxEntry!=null){
                 if(inboxEntry.question()!=null){
@@ -1097,7 +1140,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 try{
                     JSONObject fresh=api().view(request);
                     ui(()->{if(generation!=started||!request.toString().equals(viewQuery.toString()))return;
-                        intentStateIncompatible=false;JSONObject previous=snapshot;snapshot=fresh;updateSnapshotEvents(fresh,previous);render.run();});
+                        intentStateIncompatible=false;JSONObject previous=snapshot;setSnapshot(fresh);updateSnapshotEvents(fresh,previous);render.run();});
                 }catch(Exception failure){ui(()->{if(generation!=started)return;loading(false);
                     reportReadFailure(failure,"Ansicht konnte nicht geladen werden. Server und App müssen aktuell sein.");
                     button("Erneut versuchen",render);});}
@@ -1133,7 +1176,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             background(()->{
                 try{
                     JSONObject fresh=loadSnapshot(api(),query);
-                    ui(()->{if(generation!=started)return;intentStateIncompatible=false;JSONObject previous=snapshot;snapshot=fresh;
+                    ui(()->{if(generation!=started)return;intentStateIncompatible=false;JSONObject previous=snapshot;setSnapshot(fresh);
                         updateSnapshotEvents(fresh,previous);render.run();});
                 }catch(Exception failure){ui(()->{if(generation!=started)return;
                     reportReadFailure(failure,"Details konnten nicht geladen werden.");button("Erneut versuchen",render);});}
@@ -1156,6 +1199,35 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     private static String syncPath(String project){return "/v1/projects/"+project+"/sync-repair";}
+    private boolean separateSyncStatus(){return new IntentFlow(snapshot).supports(ProjectSync.STATUS_CAPABILITY);}
+    private void selectProject(String project){
+        projectId=project;
+        syncStatus.select(projectId,IntentFlow.field(snapshot,"boot_id"));
+    }
+    private void setSnapshot(JSONObject fresh){
+        snapshot=fresh;
+        syncStatus.select(projectId,IntentFlow.field(snapshot,"boot_id"));
+    }
+    private ProjectSync projectSyncStatus(String project){
+        if(!separateSyncStatus())return new ProjectSync(snapshot,project,online);
+        return ProjectSync.fromStatus(syncStatus.status(project),project,online);
+    }
+    private void refreshProjectSync(){
+        if(!online||!separateSyncStatus())return;
+        ProjectSyncCache.Read read=syncStatus.begin();
+        if(read==null)return;
+        background(()->{
+            JSONObject response=null;
+            try{response=api().request("GET","/v1/projects/"+read.scope().project()+"/sync-status",null);}
+            catch(Exception failure){android.util.Log.d("YoloForge","Project sync status unavailable",failure);}
+            JSONObject fresh=response;
+            ui(()->{
+                if(!syncStatus.complete(read,fresh))return;
+                renderSyncIndicator();
+                if(flyout==null&&"Synchronisierung".equals(screenTitle))renderProjectSync();
+            });
+        });
+    }
     private String syncBlocker(ProjectSync sync){
         if(!online)return "Keine Verbindung zur Factory.";
         if(!new IntentFlow(snapshot).supports(ProjectSync.CAPABILITY))return "Factory für sichere Sync-Reparaturen aktualisieren.";
@@ -1166,7 +1238,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void projectSync(){
         section=Section.SYNC;
-        if(!scopedView("metadata","","",false,"active",this::projectSync))return;
+        if(!separateSyncStatus()&&!scopedView("metadata","","",false,"active",this::projectSync))return;
+        refreshProjectSync();
+        renderProjectSync();
+    }
+    private void renderProjectSync(){
         JSONObject selectedProject=find("projects",projectId);
         if(selectedProject!=null&&selectedProject.optBoolean("_metadata")){
             loadProjectDetail(selectedProject,detail->{
@@ -1180,7 +1256,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         section=Section.SYNC;screen("Synchronisierung");
         String project=projectId;
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
-        ProjectSync sync=new ProjectSync(snapshot,project,online);
+        ProjectSync sync=projectSyncStatus(project);
         text("Factory-Stand: "+(sync.head.isEmpty()?"Nicht bestätigt":sync.head));
         if(sync.conflict)text("Widersprüchliche Projektstände. Eine Reparatur übernimmt den Factory-Stand.");
         if(sync.repairInProgress())text("Sync-Reparatur läuft oder wartet auf einen Runner.");
@@ -1213,7 +1289,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         compactConfirmation(all?"Alle Syncprobleme beheben":"Factory-Stand übernehmen",
             (names.isEmpty()?"Projektkonflikt beheben.":"Betroffene Runner: "+names+".")+
             " Lokale Abweichungen können überschrieben werden. Die Runner sichern sie vorher zur Wiederherstellung.","Reparatur einreihen",()->{
-                ProjectSync latest=new ProjectSync(snapshot,project,online);
+                 ProjectSync latest=projectSyncStatus(project);
                 String blocker=syncBlocker(latest);
                 if(blocker!=null){toast(blocker);return;}
                 if(!project.equals(projectId)||sync.revision()!=latest.revision()||!latest.targets().stream().map(ProjectSync.Row::id)
@@ -1252,7 +1328,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             android.util.Log.w("YoloForge","Could not disconnect Factory",failure);
             toast("Factory konnte nicht getrennt werden. Bitte versuche es erneut.");return;
         }
-        snapshot=null;projectId=null;section=Section.OVERVIEW;
+        setSnapshot(null);selectProject(null);section=Section.OVERVIEW;
         restoreBase=null;restoreCompose=false;restoreEdit=null;
         deepQuestion=null;deepProblem=null;showQuestions=false;
         internetRoute=false;online=false;connecting=false;
@@ -2071,7 +2147,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         JSONObject question=find("questions",item.optString("question_id"));
         JSONObject ticket=find("tickets",item.optString("ticket_id"));
-        if(question!=null){String target=questionProject(question);if(!target.isEmpty())projectId=target;answer(question);return;}
+        if(question!=null){String target=questionProject(question);if(!target.isEmpty())selectProject(target);answer(question);return;}
         if(ticket!=null){intentDetails(ticket);return;}
         JSONObject command=find("commands",item.optString("command_id"));
         if(command!=null&&"run_agent".equals(command.optString("kind"))){session(command);return;}
@@ -2233,7 +2309,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 screen("Direct laden",this::showSection,null);int started=generation;
                 background(()->{try{
                     JSONObject fresh=api().view(query);
-                    ui(()->{if(generation!=started)return;JSONObject previous=snapshot;snapshot=fresh;
+                    ui(()->{if(generation!=started)return;JSONObject previous=snapshot;setSnapshot(fresh);
                         updateSnapshotEvents(fresh,previous);directSession(find("directs",id));});
                 }catch(Exception failure){ui(()->{if(generation==started){
                     toast("Direct konnte nicht geladen werden.");button("Erneut versuchen",()->directSession(direct));}});}});
@@ -2690,7 +2766,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
             if((overviewSession||live.entry!=null)&&live.ticket!=null)
                 menu.action("Intent-Details",()->{
-                    if(live.entry!=null)projectId=live.ticket.optString("project_id");
+                    if(live.entry!=null)selectProject(live.ticket.optString("project_id"));
                     intentDetails(live.ticket);
                 });
             if(live.directId==null&&live.run!=null)
@@ -2851,7 +2927,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         if(snapshotLoaded){
                             intentStateIncompatible=false;
                             snapshotReadAt=android.os.SystemClock.elapsedRealtime();
-                            JSONObject previous=snapshot;snapshot=fresh;updateSnapshotEvents(fresh,previous);showReleaseFailures(client.base,fresh);
+                             JSONObject previous=snapshot;setSnapshot(fresh);updateSnapshotEvents(fresh,previous);showReleaseFailures(client.base,fresh);
                             if(!online){setOnline(true);toast("Wieder mit Factory verbunden.");}
                         }
                         if(direct!=null&&direct.isNull("selection")&&observedDirect!=null&&!observedDirect.isNull("selection")){
@@ -3355,7 +3431,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         if(index==0&&!preview.optBoolean("can_convert_with_changes")){toast("Kein übertragbarer Git-Stand verfügbar.");return;}
                         String explanation=index==1?"Der lokale Direct-Arbeitsstand wird erst nach erfolgreichem Speichern oder Einreihen entfernt.\n\n"+message:message;
                         compactConfirmation(labels[index],explanation,"Intent bearbeiten",()->{
-                            projectId=direct.optString("project_id");
+                             selectProject(direct.optString("project_id"));
                             String source=preview.isNull("source")?"none":preview.optString("source");
                             compose(null,null,direct,source+(index==0?"/with-changes":"/without-changes"),
                                 proposal==null?"Folge-Intent aus "+direct.optString("reference","Direct"):
@@ -3851,7 +3927,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void openInboxDestination(FactoryInbox.Entry row){
         if(row.release()!=null||row.kind()==FactoryInbox.Kind.SYNC){
-            projectId=row.project();
+            selectProject(row.project());
             if(row.release()!=null){section=Section.RELEASES;releaseDetail(row.release());}
             else projectSync();
             return;
@@ -3876,7 +3952,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(run==null&&root!=null){toast("Die verknüpfte OpenCode-Session ist nicht mehr verfügbar.");openGlobalInbox();return;}
                     if(run==null&&ticket!=null)run=flow.currentRun(ticket);
                     if(run==null&&ticket==null)return;
-                    projectId=row.project();JSONObject previous=snapshot;snapshot=fresh;updateSnapshotEvents(fresh,previous);
+                    selectProject(row.project());JSONObject previous=snapshot;setSnapshot(fresh);updateSnapshotEvents(fresh,previous);
                     viewQuery=query;viewKey="";
                     session(run,ticket,this::openGlobalInbox,new InboxEntry(row.question(),null));
                 });
@@ -4447,7 +4523,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 projectDrafts.remove(client.base+path);
             }
             if(create && result!=null){
-                projectId=result.optString("id");
+                selectProject(result.optString("id"));
                 try{vault.put("project-choice:"+client.base,new JSONObject().put("id",projectId));}
                 catch(Exception e){toast("Projektauswahl konnte nicht gespeichert werden.");}
             }

@@ -2676,7 +2676,7 @@ impl FormDialog {
         if path.is_empty() { return Ok(body); }
         let state = self.path.strip_prefix("/v1/projects/").and_then(|tail| tail.strip_suffix("/mirror"))
             .and_then(|id| id.parse::<ProjectId>().ok())
-            .and_then(|id| app.snapshot.as_ref()?.project_sync.get(&id));
+            .and_then(|id| crate::project_sync_view::state(app, id));
         let verified = state.filter(|s| s.conflict.is_empty()).and_then(|s| s.head.as_deref())
             .and_then(|head| crate::personal_checkout::checked_copy(path, head).ok())
             .and_then(|path| path.into_os_string().into_string().ok())

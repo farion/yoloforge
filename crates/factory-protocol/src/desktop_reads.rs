@@ -6,6 +6,13 @@ pub const PAGE_SIZE: usize = 25;
 pub const RESPONSE_LIMIT: usize = 200_000;
 pub const CAPABILITY: &str = "indexed-desktop-reads-v1";
 pub const SCROLL_CAPABILITY: &str = "bidirectional-desktop-scroll-v1";
+pub const TAB_ACTIVITY_CAPABILITY: &str = "desktop-tab-activity-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TabActivityQuery {
+    pub roots: Vec<CommandId>,
+}
 
 /// Bounded CLI metadata. Original inputs and execution results use detail routes.
 #[derive(Clone, Debug, Serialize, Deserialize)]

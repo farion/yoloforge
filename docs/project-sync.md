@@ -2,15 +2,19 @@
 
 ## Projektansicht „Synchronisierung“
 
-Der letzte Menüpunkt jedes Projekts zeigt den Syncstatus seiner Runner gegen
-den bestätigten Factory-Stand. Grün setzt eine aktuelle Checkout-Bestätigung
-voraus; ein beobachteter Commit allein genügt nicht. Rot kennzeichnet Fehler
-oder widersprüchliche Stände und hat Vorrang vor Aktivität. Das Zahnrad dreht
-sich nur bei tatsächlich gemeldeter Sync-Aktivität. Offline-/unbekannte Runner
-werden nicht als synchron dargestellt; Cache-Daten bleiben lesbar.
-Lokale Desktop-Kopien ohne Statusmeldung in den letzten 30 Sekunden bleiben
-als offline sichtbar, lösen aber keine gelbe Uhr im Projektmenü aus. Sobald
-ein Desktop wieder meldet, zählt sein neuer Status zum Projektstatus.
+Der letzte Menüpunkt jedes Projekts zeigt den Syncstatus unabhängig von der
+geöffneten Ansicht. Desktop und Android lesen ihn über
+`GET /v1/projects/{id}/sync-status`, nicht über Intent- oder Session-Ansichten.
+Die Desktop-Tableiste liest die Ausführungsaktivität ihrer offenen Sessions
+separat über `POST /v1/desktop/tab-activity`. Der grüne Haken setzt einen bestätigten Factory-Stand,
+aktuelle Checkout-Bestätigungen der Online-Runner und keine offenen Abgleiche
+bei den aktiven Desktop-Kopien voraus. Ein beobachteter Commit allein genügt
+nicht. Laufende Abgleiche erscheinen als Zahnrad; wartende Abgleiche und
+automatische Wiederholungen werden nicht als Fehler angezeigt.
+Offline-Runner mit offenen Reparaturen und Desktop-Kopien ohne Statusmeldung
+in den letzten 30 Sekunden bleiben in den Details sichtbar. Sie verhindern
+nicht den grünen Haken für die aktiven Teilnehmer. Sobald sie wieder melden,
+zählt ihr aktueller Status wieder zum Projektstatus.
 
 „Factory-Stand übernehmen“ und „Alle Syncprobleme beheben“ erteilen ausdrücklich
 den Auftrag, den Factory-Stand durchzusetzen. Der Server behält andere Commit-Tips

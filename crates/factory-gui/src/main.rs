@@ -13,6 +13,7 @@ mod inbox_view;
 mod scroll_window;
 mod list_scroll;
 mod project_sync_view;
+mod tab_activity;
 mod personal_checkout;
 mod project_merger_view;
 mod i18n;

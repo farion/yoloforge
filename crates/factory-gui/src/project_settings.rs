@@ -757,7 +757,7 @@ impl ProjectSettings {
     }
     fn show_mode(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32, embedded: bool) -> bool {
         let mut close = false;
-        let synced = self.project.is_some_and(|id| app.snapshot.as_ref().is_some_and(|s| s.project_sync.contains_key(&id)));
+        let synced = self.project.is_some_and(|id| crate::project_sync_view::state(app, id).is_some());
         if synced && self.selected == ProjectSection::Runner {
             self.selected = ProjectSection::General;
         }
