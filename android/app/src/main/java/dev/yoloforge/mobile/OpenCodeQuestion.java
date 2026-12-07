@@ -11,6 +11,7 @@ import static dev.yoloforge.mobile.IntentFlow.*;
 record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fields) {
     static OpenCodeQuestion from(JSONObject row){
         JSONObject external=child(row,"external"), payload=child(external,"payload");
+        if(IntentFlow.factoryHandoff(row))return new OpenCodeQuestion(row,payload,List.of());
         if(!"form".equals(field(external,"kind"))||payload==null)return null;
         List<JSONObject> fields=records(payload.optJSONArray("fields"));
         boolean identified="question".equals(field(child(payload,"metadata"),"kind"))
@@ -61,7 +62,6 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
     }
 
     private static List<JSONObject> prompts(JSONObject part){
-        if(!"question".equals(part.optString("name",part.optString("tool"))))return List.of();
         JSONObject input=child(child(part,"state"),"input");
         if(input==null)input=child(part,"input");
         return records(input==null?null:input.optJSONArray("questions"));
@@ -80,47 +80,68 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
         return identifiesPart(part)||matchesPrompts(part);
     }
     private boolean identifiesPart(JSONObject part){
+        JSONObject source=child(payload,"source"),state=child(part,"state"),input=child(state,"input");
+        if(input==null)input=child(part,"input");
         String call=field(child(child(payload,"metadata"),"tool"),"id"), formId=field(child(row,"external"),"external_id");
-        return !call.isEmpty()&&(call.equals(field(part,"id"))||call.equals(field(part,"callID")))
-            ||!formId.isEmpty()&&(formId.equals(field(part,"id"))||formId.equals(field(child(child(part,"state"),"metadata"),"formID")));
+        String sourceCall="tool".equals(field(source,"type"))?field(source,"id"):"";
+        String id=field(part,"id"),callId=field(part,"callID");
+        return !call.isEmpty()&&(call.equals(id)||call.equals(callId))
+            ||!sourceCall.isEmpty()&&(sourceCall.equals(id)||sourceCall.equals(callId))
+            ||!formId.isEmpty()&&(formId.equals(id)||formId.equals(callId)||formId.equals(field(input,"id"))
+                ||formId.equals(field(child(state,"metadata"),"formID")));
     }
     private boolean matchesPrompts(JSONObject part){
         List<JSONObject> prompts=prompts(part);
-        if(prompts.size()!=fields.size())return false;
+        if(prompts.isEmpty()||prompts.size()!=fields.size())return false;
         for(int i=0;i<prompts.size();i++){
             String body=field(fields.get(i),"description");
-            if(!body.isEmpty()? !body.equals(field(prompts.get(i),"question")):
-                !field(fields.get(i),"title").equals(field(prompts.get(i),"header")))return false;
+            if(body.isBlank()||!body.equals(field(prompts.get(i),"question")))return false;
         }
         return true;
     }
 
-    int anchor(List<ConversationHistory.Message> rows){
+    record Placement(int index, boolean before) {}
+
+    Placement placement(List<ConversationHistory.Message> rows){
         JSONObject tool=child(child(payload,"metadata"),"tool"), source=child(payload,"source");
         String messageId=field(tool,"messageID");
         String sourceId="tool".equals(field(source,"type"))?field(source,"messageID"):"";
-        for(int i=0;i<rows.size();i++){
-            String id=rows.get(i).value().optString("id");
-            if(!id.isEmpty()&&(id.equals(messageId)||id.equals(sourceId)))return i;
-        }
-        int fallback=-1,lastQuestion=-1,matched=-1;boolean ambiguous=false;
+        int sourceMessage=-1,fallback=-1,matched=-1,header=-1,provider=-1;
+        int matches=0,headers=0,providers=0;
         for(int i=0;i<rows.size();i++){
             var row=rows.get(i);JSONObject message=row.value();
-            if(!command().equals(row.source()))continue;
-            fallback=i;
+            String id=message.optString("id");
+            if(!id.isEmpty()&&(id.equals(messageId)||id.equals(sourceId)))sourceMessage=i;
+            boolean sameCommand=command().equals(row.source());
+            if(sameCommand)fallback=i;
             JSONArray parts=message.optJSONArray("content");if(parts==null)parts=message.optJSONArray("parts");
             for(JSONObject part:records(parts)){
-                if(beforeSource()&&"websearch".equals(part.optString("name",part.optString("tool")))){
-                    ambiguous|=matched>=0&&matched!=i;matched=i;
+                if(identifiesPart(part))return new Placement(i,beforeSource());
+                String name=part.optString("name",part.optString("tool"));
+                if(beforeSource()){
+                    if(sameCommand&&"websearch".equals(name)){provider=i;providers++;}
+                }else if(matchesPrompts(part)){
+                    matched=i;matches++;
+                }else if("question".equals(name)&&prompts(part).stream().anyMatch(prompt->{
+                    String title=field(prompt,"header");
+                    return !title.isBlank()&&(title.equals(field(payload,"title"))||fields.stream().anyMatch(f->title.equals(field(f,"title"))));
+                })){
+                    header=i;headers++;
                 }
-                if(!"question".equals(part.optString("name",part.optString("tool"))))continue;
-                if(identifiesPart(part))return i;
-                lastQuestion=i;
-                if(matchesPrompts(part)){ambiguous|=matched>=0&&matched!=i;matched=i;}
             }
         }
-        if(beforeSource())return matched>=0&&!ambiguous?matched:-1;
-        return matched>=0&&!ambiguous?matched:lastQuestion>=0?lastQuestion:fallback;
+        if(sourceMessage>=0)return new Placement(sourceMessage,beforeSource());
+        if(beforeSource()&&providers==1)return new Placement(provider,true);
+        if(matches==1)return new Placement(matched,false);
+        if(matches==0&&headers==1)return new Placement(header,false);
+        if(!row.isNull("observed_unix_ms")){
+            long observed=row.optLong("observed_unix_ms");
+            for(int i=0;i<rows.size();i++){
+                JSONObject time=child(rows.get(i).value(),"time");
+                if(time!=null&&time.optLong("created")>observed)return new Placement(i,true);
+            }
+        }
+        return new Placement(beforeSource()?-1:fallback,false);
     }
 
     static final class Reply {

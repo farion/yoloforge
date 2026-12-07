@@ -480,7 +480,9 @@ pub(crate) fn transcript_rows_with_history(
             if retained.get(&question.id).is_some_and(|old|old.update_seq.0>question.update_seq.0
                 || old.update_seq==question.update_seq && !crate::model::question_metadata_only(old)
                     && crate::model::question_metadata_only(question)) {continue;}
-            retained.insert(question.id,question.clone());
+            let mut question=question.clone();
+            question.observed_unix_ms=question.observed_unix_ms.or_else(||retained.get(&question.id)?.observed_unix_ms);
+            retained.insert(question.id,question);
         }
     }
     let mut questions = snapshot.map(|s| retained.values().filter(|q|
@@ -488,44 +490,47 @@ pub(crate) fn transcript_rows_with_history(
             && selected.is_none_or(|id| q.command_id == id)
             && s.commands.iter().any(|c| c.id == q.command_id && c.session_root() == root)
     ).cloned().collect::<Vec<_>>()).unwrap_or_default();
+    questions.sort_by_key(|q| q.observed_unix_ms.unwrap_or(u64::MAX));
     let last_entries: std::collections::BTreeMap<_, _> = entries.iter().enumerate()
         .filter(|(_, (_, entry))| entry.message["type"] != PUBLICATION_ARCHIVE_TYPE)
         .map(|(index, (command, _))| (*command, index)).collect();
-    let anchors: std::collections::BTreeMap<_, _> = questions.iter().filter_map(|q| {
-        let mut exact = None;
+    let anchors: BTreeMap<_, _> = questions.iter().filter_map(|q| {
+        let payload = &q.external.payload;
+        let source = &payload["source"];
+        let tool = &payload["metadata"]["tool"];
+        let message_ids = [source.get("messageID").filter(|_| source["type"] == "tool"), tool.get("messageID")];
+        let call_ids = [source.get("id").filter(|_| source["type"] == "tool"), tool.get("id")];
+        let mut by_message = None;
+        let mut by_prompt = None;
         let mut by_header = None;
-        let mut ambiguous = false;
         // Continuation archives contain earlier session messages too. Deduplication
-        // may assign those messages to the later command; native IDs still identify
-        // the question's original position across the whole session.
-        for (index, (command, entry)) in entries.iter().enumerate() {
+        // may assign those messages to the later command. Search the whole session.
+        for (index, (_, entry)) in entries.iter().enumerate() {
             let message = &entry.message;
-            let source = &q.external.payload["source"];
-            let tool = &q.external.payload["metadata"]["tool"];
-            if (matches!(source["type"].as_str(), Some("tool"))
-                && source["messageID"].as_str().is_some_and(|id| message["id"] == id))
-                || tool["messageID"].as_str().is_some_and(|id| message["id"] == id)
-            {
-                exact = Some(index);
-                break;
+            let source_message = matches_native_id(&message["id"], &message_ids);
+            if source_message {
+                by_message = Some(index);
             }
             for part in parts(message) {
                 let Part::Tool(tool) = part else { continue };
                 let id = q.external.external_id.as_str();
-                if tool["id"] == id || tool["callID"] == id || tool_input(tool)["id"] == id
-                    || tool["state"]["metadata"]["formID"] == id
+                if matches_native_id(&tool["id"], &call_ids) || matches_native_id(&tool["callID"], &call_ids)
+                    || !id.is_empty() && (tool["id"] == id || tool["callID"] == id || tool_input(tool)["id"] == id
+                        || tool["state"]["metadata"]["formID"] == id)
                 {
-                    exact = Some(index);
-                    break;
+                    return Some((q.id, (index, Some(native_question_output(tool)))));
                 }
-                if *command == q.command_id && q.external.kind == QuestionKind::Form && tool_name(tool) == "question"
-                    && matching_question_header(&q.external.payload, tool_input(tool))
-                {
-                    ambiguous |= by_header.is_some_and(|previous| previous != index);
-                    by_header = Some(index);
+                if q.external.kind == QuestionKind::Form && !search_provider_form(q) {
+                    let prompts = tool_input(tool);
+                    let candidate = (index, Some(native_question_output(tool)));
+                    if matching_question_prompts(payload, prompts) {
+                        if source_message { return Some((q.id, candidate)); }
+                        unique_anchor(&mut by_prompt, candidate);
+                    } else if tool_name(tool) == "question" && matching_question_header(payload, prompts) {
+                        unique_anchor(&mut by_header, candidate);
+                    }
                 }
             }
-            if exact.is_some() { break; }
         }
         // The native provider-selection form has no message/call ID. Its
         // explicit kind identifies the search it gates, not a trailing reply.
@@ -537,25 +542,38 @@ pub(crate) fn transcript_rows_with_history(
             let first=candidates.next().map(|(index,_)|index);
             if candidates.next().is_none() {first} else {None}
         } else {None};
-        exact.or(if ambiguous { None } else { by_header }).or(provider_anchor).map(|index| (q.id, index))
+        let matched = by_prompt.flatten().or_else(|| if by_prompt.is_none() { by_header.flatten() } else { None });
+        by_message.map(|index| matched.filter(|(i, _)| *i == index).unwrap_or((index, None)))
+            .or(matched).or(provider_anchor.map(|index| (index, None))).map(|anchor| (q.id, anchor))
     }).collect();
     questions.retain(|question| !(question.state==QuestionState::Answered
-        && anchors.get(&question.id).is_some_and(|index|parts(&entries[*index].1.message).iter().any(|part|
-            matches!(part,Part::Tool(tool) if matches!(tool_name(tool),"question"|"form"|"permission")
-                && matches!(tool_status(tool),"completed"|"success")&&!tool_output(tool).is_empty())))));
+        && anchors.get(&question.id).is_some_and(|(_, answered)| *answered == Some(true))));
+    // Forms are fetched separately from native messages. If no source is in
+    // the loaded archive, place the receipt before the first later message;
+    // never use these clocks to change the order of native messages.
+    let before_receipt: BTreeMap<_, _> = questions.iter().filter(|q| !anchors.contains_key(&q.id))
+        .filter_map(|q| {
+            let observed = q.observed_unix_ms?;
+            let index = entries.iter().position(|(_, entry)| {
+                entry.message["time"]["created"].as_u64().is_some_and(|created| created > observed)
+            })?;
+            Some((q.id, index))
+        }).collect();
     // The complete native question/result is already rendered at its source
     // position. Factory details only fill a gap, never duplicate that exchange.
     let mut rows = Vec::new();
     for (index, (command, entry)) in entries.iter().enumerate() {
         let (before,remaining): (Vec<_>,Vec<_>)=questions.into_iter().partition(|q|
-            search_provider_form(q) && anchors.get(&q.id)==Some(&index));
+            before_receipt.get(&q.id) == Some(&index)
+                || search_provider_form(q) && anchors.get(&q.id).is_some_and(|(anchor, _)| *anchor == index));
         rows.extend(before.into_iter().map(TranscriptRow::Question));
         questions=remaining;
         rows.push(TranscriptRow::Message(*command, entry.clone()));
         let last = last_entries.get(command) == Some(&index);
         let mut remaining = Vec::new();
         for q in questions {
-            if anchors.get(&q.id).map_or(q.command_id == *command && last, |anchor| *anchor == index) {
+            if !before_receipt.contains_key(&q.id)
+                && anchors.get(&q.id).map_or(q.command_id == *command && last, |(anchor, _)| *anchor == index) {
                 rows.push(TranscriptRow::Question(q));
             } else {
                 remaining.push(q);
@@ -565,6 +583,29 @@ pub(crate) fn transcript_rows_with_history(
     }
     rows.extend(questions.into_iter().map(TranscriptRow::Question));
     rows
+}
+
+fn matches_native_id(value: &Value, ids: &[Option<&Value>]) -> bool {
+    value.as_str().is_some_and(|id| !id.is_empty() && ids.iter().flatten().any(|candidate| candidate.as_str() == Some(id)))
+}
+
+fn unique_anchor<T: Copy>(slot: &mut Option<Option<T>>, candidate: T) {
+    *slot = Some(if slot.is_none() { Some(candidate) } else { None });
+}
+
+fn native_question_output(tool: &Value) -> bool {
+    matches!(tool_name(tool), "question" | "form" | "permission")
+        && matches!(tool_status(tool), "completed" | "success") && !tool_output(tool).is_empty()
+}
+
+fn matching_question_prompts(form: &Value, input: &Value) -> bool {
+    let fields = form["fields"].as_array().or_else(|| form["questions"].as_array());
+    let Some((fields, prompts)) = fields.zip(input["questions"].as_array()) else { return false };
+    !fields.is_empty() && fields.len() == prompts.len() && fields.iter().zip(prompts).all(|(field, prompt)| {
+        field["description"].as_str().or_else(|| field["question"].as_str())
+            .filter(|text| !text.trim().is_empty())
+            .is_some_and(|text| prompt["question"].as_str() == Some(text))
+    })
 }
 
 fn search_provider_form(q: &Question) -> bool {

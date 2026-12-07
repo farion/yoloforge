@@ -424,6 +424,7 @@ pub(super) fn query_questions(db: &Connection, sql: &str, values: impl pg::Param
     let mut items = stmt.query_map(values, |r| {
         let rev: String = r.get("revision")?;
         Ok(Question {
+            observed_unix_ms: None,
             id: r.get::<_, String>("id")?.parse().map_err(|_| pg::Error::Conversion)?,
             command_id: r.get::<_, String>("command_id")?.parse().map_err(|_| pg::Error::Conversion)?,
             session_id: r.get("session_id")?,
@@ -506,6 +507,7 @@ pub(super) fn list_questions_metadata(db: &Connection, sql: &str, values: impl p
         let header: String = r.get::<_, Option<String>>("first_header")?.unwrap_or_default();
         let question: String = r.get::<_, Option<String>>("first_question")?.unwrap_or_default();
         Ok(Question {
+            observed_unix_ms: None,
             id: r.get::<_, String>("id")?.parse().map_err(|_| pg::Error::Conversion)?,
             command_id: r.get::<_, String>("command_id")?.parse().map_err(|_| pg::Error::Conversion)?,
             session_id: r.get("session_id")?,
@@ -528,6 +530,19 @@ pub(super) fn list_questions_metadata(db: &Connection, sql: &str, values: impl p
             },
         })
     })?.collect::<pg::Result<Vec<_>>>()?)
+}
+
+pub(super) fn attach_question_receipt_times(db: &Connection, questions: &mut [Question]) -> Result<()> {
+    if questions.is_empty() { return Ok(()); }
+    let ids = questions.iter().map(|question| question.id.to_string()).collect::<Vec<_>>();
+    let mut statement = db.prepare("SELECT DISTINCT ON (aggregate_id) aggregate_id, created_unix_ms FROM events
+        WHERE kind='question.created' AND aggregate_id=ANY($1::text[]) ORDER BY aggregate_id, sequence")?;
+    let times = statement.query_map([ids], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)))?
+        .collect::<pg::Result<BTreeMap<_, _>>>()?;
+    for question in questions {
+        question.observed_unix_ms = times.get(&question.id.to_string()).copied();
+    }
+    Ok(())
 }
 
 // ============================================================================

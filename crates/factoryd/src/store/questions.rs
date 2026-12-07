@@ -6,6 +6,7 @@ pub(super) fn request_clarification(
     let source = ticket.execution_command.ok_or(StoreError::Internal)?;
     let id = QuestionId::new();
     let value = Question {
+        observed_unix_ms: None,
         id, command_id: controller.id, session_id: controller.session_id(), update_seq: Revision(1),
         external: ExternalQuestion {
             external_id: format!("intent-clarification-{id}"),
@@ -206,6 +207,7 @@ impl Store {
                     }
                 }};
                 let mut value = Question {
+                    observed_unix_ms: None,
                     orchestration_note: if try_automatic && (external.kind == QuestionKind::Permission
                         || super::question_orchestrator::can_check_form(&command, &external.payload)) {
                         QUESTION_AUTOMATION_PENDING.into()

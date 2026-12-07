@@ -375,12 +375,13 @@ impl Store {
         let ids=commands.iter().map(|c|c.id.to_string()).collect::<Vec<_>>();
         let streams=super::relational::streams_for_ids(&tx,
             &commands.iter().map(|c|c.stream_id).collect::<Vec<_>>())?;
-        let questions=super::structured_storage::query_questions(
+        let mut questions=super::structured_storage::query_questions(
             &tx,
             &format!("SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid DESC LIMIT 25",
                 super::structured_storage::QUESTION_HEADER_COLS),
             [ids],
         )?;
+        super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
         tx.commit()?;
         Ok(SessionContext {commands,streams,questions,next_before})
     }
@@ -423,12 +424,13 @@ impl Store {
         let ids = commands.iter().map(|c| c.id.to_string()).collect::<Vec<_>>();
         let streams=super::relational::streams_for_ids(&tx,
             &commands.iter().map(|c|c.stream_id).collect::<Vec<_>>())?;
-        let questions = super::structured_storage::query_questions(
+        let mut questions = super::structured_storage::query_questions(
             &tx,
             &format!("SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid DESC LIMIT 50",
                 super::structured_storage::QUESTION_HEADER_COLS),
             [ids],
         )?;
+        super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
         tx.commit()?;
         Ok(IntentContext { intent:ticket,streams,commands,questions,next_before })
     }

@@ -1514,6 +1514,7 @@ fn decode_reply(
     };
     let fields = ReceiptFields {
         question: Question {
+            observed_unix_ms: None,
             orchestration_note: stored.orchestration_note,
             id: stored.question_id.parse()?,
             command_id: stored.question_command_id.parse()?,
