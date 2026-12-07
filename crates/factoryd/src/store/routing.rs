@@ -343,6 +343,11 @@ pub(super) fn route(
         [t.id.to_string()], |row| row.get(0))?;
     if restart { return Ok(Route::New); }
     let explicit = super::manual_sessions::pending_discussion_action(tx, t.id)?;
+    if explicit.as_deref() == Some("implementation.restart") {
+        if !super::intent_knowledge::prepare(tx, p, t)? { return Ok(Route::Pending); }
+        t.status = TicketState::ImplementationQueued;
+        return Ok(Route::New);
+    }
     if explicit.as_deref() == Some("discussion.restart") {
         t.status=TicketState::DiscussionQueued;
         note(tx, t, DISCUSSION_OPEN_NOTE)?;

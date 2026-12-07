@@ -246,14 +246,16 @@ fn session_prompt_target(request: &PendingWrite) -> Option<(CommandId, bool)> {
     Some((id.parse().ok()?, direct))
 }
 
-fn discussion_prompt_ticket(request: &PendingWrite) -> Option<TicketId> {
-    request.path.strip_prefix("/v1/tasks/")?.strip_suffix("/discussion-prompt")?.parse().ok()
+fn completed_prompt_target(request: &PendingWrite) -> Option<(TicketId, bool)> {
+    let (id, action) = request.path.strip_prefix("/v1/tasks/")?.split_once('/')?;
+    let implementation = match action { "implementation-prompt" => true, "discussion-prompt" => false, _ => return None };
+    Some((id.parse().ok()?, implementation))
 }
 
 fn prompt_targets_tab(request: &PendingWrite, tab: &SessionTab) -> bool {
     session_prompt_target(request).is_some_and(|(target, direct)| {
         if direct { tab.direct_id == Some(target) } else { tab.root == target }
-    }) || discussion_prompt_ticket(request).is_some_and(|id| tab.intent == Some(id))
+    }) || completed_prompt_target(request).is_some_and(|(id, _)| tab.intent == Some(id))
 }
 pub const AMBER: Color32 = Color32::from_rgb(244, 190, 84);
 
@@ -1878,10 +1880,11 @@ impl App {
         let tab = &self.tabs[index];
         let discussion = tab.discussion_after.is_some();
         let Some((revision, intent)) = tab.implementation_after.or(tab.discussion_after).zip(tab.intent) else { return index; };
-        if discussion && self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
+        if self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
             t.id == intent && t.revision.0 >= revision.0 && t.status == TicketState::Cancelled))
         {
             self.tabs[index].discussion_after = None;
+            self.tabs[index].implementation_after = None;
             return index;
         }
         let Some((root, execution, title, terminal)) = self.snapshot.as_ref().and_then(|s| {
@@ -1924,7 +1927,7 @@ impl App {
         } else {
             index
         };
-        if discussion && root != placeholder {
+        if root != placeholder {
             let queued: Vec<_> = self.queued_session_prompts.range((placeholder, 0)..=(placeholder, u64::MAX))
                 .filter_map(|(&key, (ticket, _, _))| (*ticket == Some(intent)).then_some(key)).collect();
             for key in queued {
@@ -2493,7 +2496,7 @@ impl App {
                         let queued: std::collections::HashMap<_, _> = old.tickets.iter()
                             .filter(|t| t.status != TicketState::Draft).map(|t| (t.id, t)).collect();
                         let reopening: BTreeSet<_> = self.tabs.iter()
-                            .filter_map(|tab| tab.discussion_after.and(tab.intent)).collect();
+                            .filter_map(|tab| tab.discussion_after.or(tab.implementation_after).and(tab.intent)).collect();
                         for ticket in s.tickets.iter_mut().filter(|t| t.status == TicketState::Draft || reopening.contains(&t.id)) {
                             if let Some(newer) = queued.get(&ticket.id)
                                 .filter(|newer| newer.revision.0 > ticket.revision.0)
@@ -3009,12 +3012,13 @@ impl App {
                             result = Err(Failure { message: crate::tr!("Offline-Übertragung nicht eindeutig als Server-Entwurf bestätigt.").into(), uncertain: true });
                         }
                     }
-                    if let Some((request, intent)) = self.settings.pending.iter().find(|r| r.id == id)
-                        .and_then(|r| discussion_prompt_ticket(r).map(|intent| (r.clone(), intent)))
+                    if let Some((request, intent, implementation)) = self.settings.pending.iter().find(|r| r.id == id)
+                        .and_then(|r| completed_prompt_target(r).map(|(intent, implementation)| (r.clone(), intent, implementation)))
                     {
                         if let Ok(value) = &result {
                             if let Some(mut ticket) = serde_json::from_value::<Ticket>(value.clone()).ok()
-                                 .filter(|t| t.id == intent && t.status.is_discussion() && !t.status.completed())
+                                 .filter(|t| t.id == intent && if implementation { t.status == TicketState::ImplementationQueued }
+                                     else { t.status.is_discussion() && !t.status.completed() })
                             {
                                 let saved_root = self.settings.session_prompts.iter().find(|saved|
                                     saved.draft.server == request.server && serde_json::json!(saved.id) == request.body["request_id"])
@@ -3024,7 +3028,8 @@ impl App {
                                 if request.server == self.server {
                                     if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.root) == saved_root) {
                                         tab.intent = Some(intent);
-                                        tab.discussion_after = Some(ticket.revision);
+                                        if implementation { tab.implementation_after = Some(ticket.revision); }
+                                        else { tab.discussion_after = Some(ticket.revision); }
                                         if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
                                             self.queued_session_prompts.insert((tab.root, id), (Some(intent), ticket.execution_command, prompt));
                                         }
@@ -3038,16 +3043,18 @@ impl App {
                                             *current = ticket;
                                         }
                                     }
-                                    task_notice = Some(crate::tr!("Diskussionsprompt eingereiht.").into());
+                                    task_notice = Some(if implementation { crate::tr!("Folgeprompt zur Umsetzung eingereiht.") }
+                                        else { crate::tr!("Diskussionsprompt eingereiht.") }.into());
                                 }
                             } else {
-                                result = Err(Failure { message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(), uncertain: true });
+                                 result = Err(Failure { message: "Die Factory-Antwort passt nicht zum gesendeten Prompt.".into(), uncertain: true });
                             }
                         }
                         if let Err(error) = &result {
                             if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
                                 self.project_notice(ToastKind::Error, toast_project,
                                     if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
+                                    else if implementation { crate::tr!("Folgeprompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.") }
                                     else { crate::tr!("Diskussionsprompt konnte nicht gesendet werden. Der Entwurf bleibt erhalten.") });
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                                 if self.action_errors.len() > 50 { self.action_errors.remove(0); }

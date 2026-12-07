@@ -18,7 +18,7 @@ impl Store {
                 UNION SELECT agent_id FROM scheduler_runs WHERE ticket_id=$1 AND agent_id IS NOT NULL
                   UNION SELECT execution_command FROM tickets WHERE id=$1
                   UNION SELECT command_id FROM events WHERE aggregate_id=$1 AND kind='ticket.updated'
-                  UNION SELECT previous_command_id FROM events WHERE aggregate_id=$1 AND kind IN ('task.retried','task.session_recovered','task.merger_recovered','task.workspace_requeued','intent.action')
+                  UNION SELECT previous_command_id FROM events WHERE aggregate_id=$1 AND kind IN ('task.retried','task.session_recovered','task.merger_recovered','task.workspace_requeued','intent.action','implementation.restart')
                   UNION SELECT previous_root_id FROM events WHERE aggregate_id=$1 AND kind IN ('discussion.restart','discussion.implement')
                   UNION SELECT previous_command_id FROM events WHERE aggregate_id=$1 AND kind IN ('discussion.restart','discussion.implement')
                   UNION SELECT source_id FROM validations WHERE ticket_id=$1
@@ -48,7 +48,7 @@ impl Store {
                     'task.routing','task.retried','task.session_recovered','task.merger_recovered','scheduler.blocked','command.created','command.updated',
                       'question.created','question.updated','validation.snapshot_recovered','validation.rework_queued','validation.approved',
                       'validation.failed','validation.uncertain','validation.limit','validation.retry_queued',
-                        'publication.recovered','publication.retry_queued','publication.recovery_failed','intent.action','publication.manually_approved',
+                         'publication.recovered','publication.retry_queued','publication.recovery_failed','intent.action','implementation.restart','publication.manually_approved',
                       'supervisor.evaluation','memory.evaluation','intent.draft_reset_requested','intent.returned_to_draft')
              ORDER BY sequence DESC NULLS LAST LIMIT 101",
         )?;
@@ -124,6 +124,7 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         "task.saved" if row.bool_flag == Some(true) => line("Entwurf gespeichert", Info),
         "task.saved" => line("Aufgabe eingereiht", Info),
         "task.retried" => line("Intent erneut eingereiht", Info),
+        "implementation.restart" => line("Folgeprompt zur Umsetzung eingereiht.", Info),
         "intent.action" => line(match row.action.as_deref()? {
             "requeue" => "Intent erneut eingereiht",
             "implement" => "Implementierung ohne Orchestrator eingereiht",

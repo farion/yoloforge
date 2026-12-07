@@ -3326,7 +3326,7 @@ impl App {
         let chat = self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY)
             && (manual || can_take_over_session(s, project, root)));
         let discussion = manual.then(|| self.discussion_ticket(root)).flatten();
-        let reopen = self.closed_discussion_ticket(root);
+        let reopen = self.completed_prompt_ticket(root);
         let reopening = self.tabs.iter().any(|tab| tab.root == root && tab.discussion_after.is_some());
         let native_queue = self.native_prompt_queue(root);
         let finishing_factory_turn = !chat && manual && !native_queue && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
@@ -3339,20 +3339,29 @@ impl App {
             Some(crate::tr!("Warte, bis die Diskussion gestartet ist."))
         } else if prompt_blocked {
             Some(crate::tr!("Beantworte zuerst die offene Frage in dieser Session."))
-        } else if let Some(ticket) = reopen {
-            design::incompatible(!self.snapshot.as_ref().is_some_and(|s| server_supports(s, DISCUSSION_PROMPT_CAPABILITY)))
+        } else if let Some((ticket, implementation)) = reopen {
+            let (action, capability) = if implementation { ("implementation-prompt", IMPLEMENTATION_PROMPT_CAPABILITY) }
+                else { ("discussion-prompt", DISCUSSION_PROMPT_CAPABILITY) };
+            design::incompatible(!self.snapshot.as_ref().is_some_and(|s| server_supports(s, capability)))
                 .or(design::pending(self.settings.pending.iter().any(|r| r.server == self.server
-                    && r.path == format!("/v1/tasks/{ticket}/discussion-prompt"))))
+                    && r.path == format!("/v1/tasks/{ticket}/{action}"))))
         } else if native_queue || chat && discussion.is_none() {
             self.session_chat_blocker(root)
         } else {
             (!self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))
         };
-        let state_blocked = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t|
-            t.execution_command.is_some_and(|id| s.commands.iter().any(|c| c.id == id && c.session_root() == root))))
-            .filter(|t| !t.status.permits("prompt") && !t.status.permits("manual")
-                && !t.status.permits("answer") && !t.status.permits("reopen"))
-            .map(|_| crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt."));
+        let state_blocked = self.snapshot.as_ref().and_then(|s| {
+            let intent = self.tabs.iter().find(|tab| tab.root == root).and_then(|tab| tab.intent);
+            s.tickets.iter().find(|t| intent == Some(t.id) ||
+                t.execution_command.is_some_and(|id| s.commands.iter().any(|c| c.id == id && c.session_root() == root)))
+        }).and_then(|t| {
+            if t.status.blocks_implementation_prompt() {
+                Some(crate::tr!("Während Review oder Integration kann der Implementer keine Prompts annehmen."))
+            } else if reopen.is_none() && !t.status.permits("prompt") && !t.status.permits("manual")
+                && !t.status.permits("answer") {
+                Some(crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt."))
+            } else { None }
+        });
         SessionPromptState { show_composer, send_blocked: send_blocked.or(state_blocked), finishing_factory_turn }
     }
 
@@ -3445,7 +3454,10 @@ impl App {
         let target_started=implementation_wait&&waiting_intent.is_some_and(|(s,ticket)|
             ticket.execution_command.and_then(|id|s.commands.iter().find(|c|c.id==id))
                 .is_some_and(|c|c.kind==CommandKind::RunAgent&&c.state==CommandState::Accepted));
-        let transition_note=if target_started {
+        let transition_note=if self.queued_session_prompts.range((root, 0)..=(root, u64::MAX))
+            .any(|(_, (intent, _, _))| intent.is_some()) && implementation_wait {
+            crate::tr!("Folgeprompt eingereiht. Warte auf die Implementer-Session …")
+        } else if target_started {
             crate::tr!("Der Implementierungsverlauf wird geladen. Die Diskussion bleibt sichtbar.")
         } else {crate::tr!("Die Umsetzung wird vorbereitet. Der Diskussionsverlauf bleibt sichtbar.")};
         let starting = self.online && waiting_intent.is_some_and(|(s, ticket)| {
@@ -3913,13 +3925,22 @@ impl App {
             .map(|ticket| ticket.id)
     }
 
-    pub(crate) fn closed_discussion_ticket(&self, root: CommandId) -> Option<TicketId> {
+    pub(crate) fn completed_prompt_ticket(&self, root: CommandId) -> Option<(TicketId, bool)> {
         let s = self.snapshot.as_ref()?;
-        let intent = self.tabs.iter().find(|tab| tab.root == root).and_then(|tab| tab.intent);
-        s.tickets.iter().find(|ticket| ticket.status.completed()
-            && (intent == Some(ticket.id) || (intent.is_none()
-                && task_session_command(s, ticket).is_some_and(|c| c.session_root() == root))))
-            .map(|ticket| ticket.id)
+        let tab = self.tabs.iter().find(|tab| tab.root == root);
+        let intent = tab.and_then(|tab| tab.intent);
+        s.tickets.iter().filter(|t| intent.is_none_or(|id| t.id == id)).find_map(|ticket| {
+            if ticket.status == TicketState::DiscussionClosed && (intent == Some(ticket.id)
+                || task_session_command(s, ticket).is_some_and(|c| c.session_root() == root)) {
+                return Some((ticket.id, false));
+            }
+            let shown = viewed_execution(s, root, tab.and_then(|tab| tab.selected_execution))?;
+            (ticket.status.permits("implementation_prompt") && is_implementer(shown)
+                && shown.agent_spec.as_ref().is_some_and(|spec| !spec.discussion && !spec.read_only)
+                && (intent == Some(ticket.id) || intent_runs(s, ticket).iter().any(|c| c.id == shown.id)
+                    || task_session_command(s, ticket).is_some_and(|c| c.session_root() == root)))
+                .then_some((ticket.id, true))
+        })
     }
 
     pub(crate) fn queued_session_entries(&self, index: usize) -> Vec<(conversation::SubmittedPrompt, egui::Color32)> {

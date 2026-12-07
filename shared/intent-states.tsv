@@ -19,7 +19,7 @@ validation_recovering	ValidationRecovering	Validating	Validation	Reviewer wird w
 validation_needs_reply	ValidationNeedsReply	Validating	Validation	Reviewer benötigt Antwort	Reviewer needs a reply	answer,manual,cancel
 validation_finalizing	ValidationFinalizing	Validating	Validation	Review wird gespeichert	Saving review	manual,cancel
 rework_queued	ReworkQueued	ReworkQueued	Implementer	Nacharbeit hat Vorrang	Rework takes priority	manual,cancel
-done	Done	Done	Completed	Abgeschlossen	Completed	reopen
+done	Done	Done	Completed	Abgeschlossen	Completed	reopen,implementation_prompt
 cancelled	Cancelled	Cancelled	Hidden	Abgebrochen	Cancelled	reopen
 draft	Draft	Backlog	Hidden	Entwurf	Draft	edit,enqueue
 dispatch_preparing	DispatchPreparing	Backlog	Orchestrator	Orchestrator wird vorbereitet	Preparing Orchestrator	cancel
@@ -63,9 +63,9 @@ integration_retry	IntegrationRetry	InProgress	Validation	Integration wird erneut
 integration_checkout_blocked	IntegrationCheckoutBlocked	InProgress	Validation	Merger wird fortgesetzt	Resuming Merger	cancel
 integration_checkout_resume	IntegrationCheckoutResume	InProgress	Validation	Git-Übernahme wird fortgesetzt	Resuming Git delivery	cancel
 target_main_pending	TargetMainPending	InProgress	Validation	Factory-Integration läuft	Factory integration in progress	cancel
-target_main_confirmed	TargetMainConfirmed	Done	Completed	Warten auf Abnahme	Waiting for acceptance	accept
-waiting_acceptance	WaitingAcceptance	Done	Completed	Warten auf Abnahme	Waiting for acceptance	accept
-accepted	Accepted	Done	Completed	Abgeschlossen	Completed	reopen
+target_main_confirmed	TargetMainConfirmed	Done	Completed	Warten auf Abnahme	Waiting for acceptance	accept,implementation_prompt
+waiting_acceptance	WaitingAcceptance	Done	Completed	Warten auf Abnahme	Waiting for acceptance	accept,implementation_prompt
+accepted	Accepted	Done	Completed	Abgeschlossen	Completed	reopen,implementation_prompt
 legacy_factory_confirmed	LegacyFactoryConfirmed	InProgress	Validation	Factory-Stand wird geprüft	Checking Factory state	reconcile,cancel
 merger_exhausted	MergerExhausted	Blocked	Validation	Merger benötigt Entscheidung	Merger needs a decision	validate,approve,cancel
 recovery_queued	RecoveryQueued	Backlog	Orchestrator	Recovery eingereiht	Recovery queued	cancel

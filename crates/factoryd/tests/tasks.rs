@@ -1870,6 +1870,8 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         assert_eq!(spec.role, "reviewer");
         assert!(spec.prompt.contains("Revised goal: only decide the format"));
         assert!(spec.prompt.contains(&report.lines().last().unwrap()));
+        assert!(s.prompt_manual_session(first.id, prompt()).is_err());
+        assert!(s.restart_implementation_with_prompt(intent.id, prompt()).is_err());
         let decision = if decision_only {
             r#"{"action":"approve_decision","no_change_reason":"The requested format decision is complete; do not publish the earlier snapshot."}"#
         } else {
@@ -1882,6 +1884,26 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             s.merger_tick().unwrap();
             assert!(s.pending(runner).unwrap().iter().all(|command|
                 command.agent_spec.as_ref().is_none_or(|spec| spec.role != MERGER_ROLE)));
+            let file = PromptFile::from_bytes("format.txt".into(), b"Use TSV").unwrap();
+            let followup = PromptSession { request_id: RequestId::new(), prompt: "Implement TSV now".into(),
+                files: vec![file.clone()], images: vec![] };
+            let queued = s.restart_implementation_with_prompt(intent.id, followup.clone()).unwrap();
+            assert_eq!(queued.status, TicketState::ImplementationQueued);
+            assert_eq!(queued.id, intent.id);
+            assert_eq!(queued.execution_command, None);
+            assert_eq!(s.restart_implementation_with_prompt(intent.id, followup.clone()).unwrap().revision, queued.revision);
+            s.scheduler_tick().unwrap();
+            let prepared = s.pending(runner).unwrap().into_iter().find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+            assert_ne!(prepared.stream_id, first.stream_id);
+            prepare(&s, &prepared);
+            s.scheduler_tick().unwrap();
+            let next = s.pending(runner).unwrap().into_iter().find(is_implementer).unwrap();
+            let spec = next.agent_spec.unwrap();
+            assert!(!spec.discussion && !spec.read_only);
+            assert!(spec.prompt.contains(followup.prompt.as_str()));
+            assert_eq!(spec.user_prompt.as_deref(), Some(followup.prompt.as_str()));
+            assert_eq!(spec.files, vec![file]);
+            assert_eq!(s.snapshot().unwrap().tickets.len(), 1);
             continue;
         }
         if changed {

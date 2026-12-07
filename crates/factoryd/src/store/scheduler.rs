@@ -1689,6 +1689,10 @@ impl Store {
                 let pins = super::models::ticket(&tx, tid)?;
                 let repo_skills = super::skills::for_ticket(&tx, tid, t.project_id)?;
                 let local_mcps = super::mcp::for_ticket(&tx, tid, t.project_id)?;
+                let followup = if discussion { None } else { super::intent_actions::implementation_followup(&tx, tid)? };
+                let prompt = if let Some(followup) = &followup {
+                    format!("Continue this Intent from the current project state. The original request below is context; follow the latest user request where it differs.\n\nOriginal request:\n{prompt}\n\nLatest user request (including any attached files):\n{}", followup.prompt)
+                } else { prompt };
                 match Self::enqueue_with_pins(
                     &tx,
                     sid,
@@ -1720,9 +1724,17 @@ impl Store {
                                  spec.files = followup.files;
                              }
                              super::manual_sessions::start_discussion(&tx, &mut c, tid)?;
-                        } else {
-                            super::validation::defer_publication(&tx, &mut c)?;
-                            if has_routed_context { super::work::save_command(&tx, &c, "pending")?; }
+                         } else {
+                             let has_followup = followup.is_some();
+                             if let Some(followup) = followup {
+                                 spec.user_prompt = Some(followup.prompt);
+                                 spec.images = followup.images;
+                                 spec.files = followup.files;
+                             }
+                             super::validation::defer_publication(&tx, &mut c)?;
+                             if has_routed_context || has_followup {
+                                 super::work::save_command(&tx, &c, "pending")?;
+                             }
                         }
                         let mut ticket = t.clone();
                         if discussion {

@@ -392,7 +392,7 @@ impl Store {
     pub fn set_session_manual(&self, root: CommandId, body: SetSessionManual) -> Result<bool> {
         let result = self.mutate(body.request_id, &format!("session.manual/{root}"), &body, |tx| {
             let (latest, owner, mut ticket) = context(tx, root)?;
-            if body.manual && !ticket.status.permits("manual")
+            if body.manual && (!ticket.status.permits("manual") || ticket.status.blocks_implementation_prompt())
                 || !body.manual && !ticket.status.permits("handoff") {
                 return Err(StoreError::WorkConflict);
             }
@@ -448,7 +448,8 @@ impl Store {
 
     pub(super) fn prompt_manual_session_in(tx: &Transaction<'_>, root: CommandId, body: &PromptSession, _allow_handoff: bool) -> Result<(ManualPromptReceipt, Ticket)> {
         let (previous, mut owner, mut ticket) = context_for_prompt(tx, root, true)?;
-        if !ticket.status.permits("prompt") && !ticket.status.permits("manual") {
+        if ticket.status.blocks_implementation_prompt()
+            || !ticket.status.permits("prompt") && !ticket.status.permits("manual") {
             return Err(StoreError::WorkConflict);
         }
         let discussion = ticket.status.is_discussion();
@@ -532,7 +533,7 @@ impl Store {
     }
 }
 
-fn validate_prompt(body: &PromptSession) -> Result<()> {
+pub(super) fn validate_prompt(body: &PromptSession) -> Result<()> {
     if body.prompt.trim().is_empty() && body.images.is_empty() && body.files.is_empty() {
         return Err(StoreError::Invalid("Prompt braucht Text oder Anhänge"));
     }
@@ -614,7 +615,7 @@ pub(super) fn queued_discussion_context(
 ) -> Result<Option<String>> {
     let seq: Option<u64> = tx.query_row("SELECT e.sequence FROM events e WHERE e.aggregate_id=$1 AND e.kind=$2
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id AND n.sequence>e.sequence
-          AND n.kind='intent.action' AND n.action IN ('requeue','implement'))
+           AND (n.kind='implementation.restart' OR (n.kind='intent.action' AND n.action IN ('requeue','implement'))))
         ORDER BY e.sequence DESC NULLS LAST LIMIT 1",
         params![id.to_string(), kind], |r| r.get(0)).optional()?;
     let Some(seq) = seq else { return Ok(None); };
@@ -645,7 +646,7 @@ pub(super) fn pending_discussion_action(tx: &Connection, id: TicketId) -> Result
     Ok(tx
         .query_row(
             "SELECT kind FROM events WHERE aggregate_id=$1
-        AND kind IN ('discussion.restart','discussion.implement','scheduler.started','intent.action')
+        AND kind IN ('discussion.restart','discussion.implement','implementation.restart','scheduler.started','intent.action')
         ORDER BY sequence DESC NULLS LAST LIMIT 1",
             [id.to_string()],
             |r| r.get::<_, String>(0),

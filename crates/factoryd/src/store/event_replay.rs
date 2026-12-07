@@ -485,7 +485,8 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
         "orchestrator.workspace_recovery" => &["WorkspaceRecoveryEvidence"],
         "direct.created"|"direct.state"|"direct.prompted" => &["Direct"],
         "release.started"|"release.finished" => &["Release"],
-        "discussion.restart"|"discussion.implement" => &["DiscussionEvidence"],
+        // All three events use the same normalized session follow-up storage.
+        "discussion.restart"|"discussion.implement"|"implementation.restart" => &["DiscussionEvidence"],
         "discussion.state" => &["Unit"],
         "orchestrator.title_result"|"orchestrator.decision" => &["RoutingDecisionEvidence"],
         "scheduler.blocked" => &["SchedulerBlockedEvidence"],

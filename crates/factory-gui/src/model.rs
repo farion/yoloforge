@@ -1048,7 +1048,7 @@ pub fn can_take_over_session(s: &Snapshot, project: ProjectId, root: CommandId) 
                 .max_by_key(|c| (c.created_unix_ms, c.id)).is_some_and(|latest|
                 latest.session_root() == root && is_implementer(latest) && implementer_needs_review_snapshot(latest)
                 && s.tickets.iter().any(|t| t.execution_command == Some(latest.id)
-                    && t.status.permits("manual") && !t.status.is_discussion())))
+                     && t.status.permits("manual") && !t.status.is_discussion() && !t.status.blocks_implementation_prompt())))
 }
 
 /// Publication can remove the old worktree, even when the Merger ran only Git.

@@ -97,6 +97,24 @@ public final class IntentFlowTest {
         assertTrue(IntentFlow.permits(ticket,"reopen"));
     }
 
+    @Test public void completedImplementationAndActiveReviewHaveDifferentPromptRoutes() throws Exception {
+        JSONObject ticket=new JSONObject().put("status","waiting_acceptance");
+        JSONObject spec=new JSONObject().put("role","implementer");
+        JSONObject run=new JSONObject().put("kind","run_agent").put("agent_spec",spec);
+        assertTrue(IntentFlow.canRestartImplementation(ticket,run));
+        spec.put("discussion",true);
+        assertFalse(IntentFlow.canRestartImplementation(ticket,run));
+        spec.put("discussion",false).put("role","reviewer");
+        assertFalse(IntentFlow.canRestartImplementation(ticket,run));
+        spec.put("role","implementer");
+        ticket.put("status","validation_needs_reply");
+        assertTrue(IntentFlow.blocksImplementationPrompt(ticket));
+        assertFalse(IntentFlow.canRestartImplementation(ticket,run));
+        ticket.put("status","in_progress");
+        assertFalse(IntentFlow.blocksImplementationPrompt(ticket));
+        assertFalse(IntentFlow.canRestartImplementation(ticket,run));
+    }
+
     @Test public void ordinaryActionSafeguardsRetainQueuePauseAndWorkSnapshotFences() throws Exception {
         JSONObject ticket=new JSONObject().put("id","intent").put("project_id","p").put("status","blocked");
         JSONObject project=new JSONObject().put("id","p").put("paused",false);

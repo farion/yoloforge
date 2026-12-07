@@ -18,6 +18,10 @@ impl TicketState {
             |Self::ExecutionWaitingPromptReceipt|Self::ExecutionWaitingRuntime)
     }
     pub const fn completed(self)->bool {matches!(self.lifecycle(),Self::Done)}
+    pub const fn blocks_implementation_prompt(self) -> bool {
+        matches!(self.overview(), IntentOverviewColumn::Validation)
+            && !matches!(self.lifecycle(), Self::Blocked)
+    }
 }
 
 #[cfg(test)]
