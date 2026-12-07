@@ -537,6 +537,12 @@ fn lanes<'a>(s: &'a Snapshot, _state: &FlowState, project: Option<ProjectId>) ->
         result[card.stage as usize].cards.push(card);
     }
     for lane in &mut result {
+        if lane.stage == Stage::Result {
+            // Match the server's Overview page order so a previously unseen
+            // result from beyond the page boundary can only join at the end.
+            lane.cards.sort_by_key(|c| std::cmp::Reverse((c.ticket.created_unix_ms, c.ticket.id)));
+            continue;
+        }
         lane.cards.sort_by_key(|c| {
             (
                 !(c.working || c.waiting),
@@ -2421,6 +2427,33 @@ mod tests {
         click(&mut app, size, filter);
         assert!(app.factory_flow.project_only);
         assert!(has_icon(&frame(&mut app, size, vec![]), icons::QUESTION, AMBER));
+    }
+
+    #[test]
+    fn overview_acceptance_keeps_order_when_the_server_page_refills() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        let mut result = s.tickets[0].clone();
+        result.status = TicketState::WaitingAcceptance;
+        result.created_unix_ms = 20;
+        let mut same_time = result.clone();
+        same_time.id = TicketId::new();
+        let (first, second) = if result.id > same_time.id { (result, same_time) } else { (same_time, result) };
+        let mut third = second.clone();
+        third.id = TicketId::new();
+        third.created_unix_ms = 10;
+        third.priority = u8::MAX;
+        let state = FlowState::default();
+        let order = |s: &Snapshot| lanes(s, &state, None)[Stage::Result as usize].cards.iter()
+            .map(|card| card.ticket.id).collect::<Vec<_>>();
+
+        s.tickets = vec![second.clone(), first.clone()];
+        assert_eq!(order(&s), [first.id, second.id]);
+
+        // The accepted result leaves; a higher-priority, older result arrives
+        // from the next page, but must not jump in front of the second card.
+        s.tickets[1].status = TicketState::Accepted;
+        s.tickets.insert(0, third.clone());
+        assert_eq!(order(&s), [second.id, third.id]);
     }
 
     #[test]
