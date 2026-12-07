@@ -35,6 +35,7 @@ mod project_sync;
 mod questions;
 mod recovery;
 mod releases;
+mod project_checks;
 mod setup;
 mod termination;
 mod target_git;
@@ -1064,6 +1065,7 @@ async fn run(mut args: Args) -> Result<()> {
             input.capabilities.push(factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY.into());
             if args.containment.is_none() {
                 input.capabilities.push(factory_protocol::releases::CAPABILITY.into());
+                input.capabilities.push(factory_protocol::project_checks::CAPABILITY.into());
             }
             if args.managed_opencode.is_some() {
                 input.capabilities.push(DRAFT_RESET_CAPABILITY.into());
