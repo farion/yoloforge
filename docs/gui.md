@@ -478,7 +478,7 @@ offline Targets verzögern den Abschluss nicht. Laufende Integrationen und
 Target-Abgleiche sind auch am Menüpunkt Synchronisation sichtbar.
 Ein abweichender lokaler Stand bleibt auch bei lokalen Änderungen als
 **Lokale Kopie nicht synchron** sichtbar: als Text unter dem Sync-Menüpunkt
-und als Hinweis in der Desktop-Intentsansicht. Die Sync-Ansicht zeigt den
+und in der Sync-Ansicht, nicht in der Intent-Liste. Die Sync-Ansicht zeigt den
 lokalen und den Factory-Commit getrennt. „Wartet auf Abnahme“ bestätigt nicht,
 dass eine lokale Kopie den Factory-Stand bereits übernommen hat.
 
