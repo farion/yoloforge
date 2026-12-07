@@ -2399,10 +2399,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         boolean validationReady=runners.stream().anyMatch(r->!IntentFlow.child(r,"checks").isNull("validation")
             &&!IntentFlow.field(IntentFlow.child(r,"checks"),"validation").isEmpty());
         List<JSONObject> validations=records(data.optJSONArray("validations"));
-        boolean repairing=!validations.isEmpty()&&Arrays.asList("failed","script_error").contains(validations.get(0).optString("state"));
+        boolean repairing=!validations.isEmpty()&&"script_error".equals(validations.get(0).optString("state"))
+            &&"repair_scripts".equals(validations.get(0).optString("next_action"));
+        boolean checking=!validations.isEmpty()&&(Arrays.asList("queued","running").contains(validations.get(0).optString("state"))
+            ||"diagnosing".equals(validations.get(0).optString("next_action")));
         String waiting=runners.isEmpty()?"Wartet auf geeigneten Projekt-Runner":"Wird eingerichtet";
         target.addView(label(this,".factory/release.sh · "+(releaseReady?"Bereit":waiting),13,MUTED));
-        target.addView(label(this,".factory/validate.sh · "+(repairing?"Wird repariert":validationReady?"Bereit":waiting),13,MUTED));
+        target.addView(label(this,".factory/validate.sh · "+(repairing?"Wird repariert":checking?"Wird geprüft":validationReady?"Bereit":waiting),13,MUTED));
         if(!validations.isEmpty())target.addView(label(this,ProjectAutomation.action(validations.get(0).optString("next_action")),13,TEXT));
     }
     private void projectMerger(String project){

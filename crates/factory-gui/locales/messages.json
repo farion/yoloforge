@@ -1,4 +1,5 @@
 {
+  "Wird geprüft": ["Wird geprüft", "Being checked"],
   "Durch neueren Validierungslauf ersetzt": ["Durch neueren Validierungslauf ersetzt", "Superseded by a newer validation run"],
   "Noch nicht gestartet": ["Noch nicht gestartet", "Not started yet"],
   "Merger integriert die Skriptreparatur": ["Merger integriert die Skriptreparatur", "Merger is integrating the script repair"],

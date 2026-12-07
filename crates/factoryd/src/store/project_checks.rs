@@ -51,7 +51,8 @@ pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>
                 "succeeded"=>"validated",
                 "failed"|"script_error" if repair.is_some() && script_repair.is_some()=>"repair_integration",
                 "failed"|"script_error" if repair.is_some()=>"repair_product",
-                "failed"|"script_error" if engineer.is_some()=>"repair_scripts",
+                "script_error" if engineer.is_some()=>"repair_scripts",
+                "failed"=>"diagnosing",
                 "interrupted"=>"runner_reconnect",
                 _=>"diagnosing",
             }.to_owned();

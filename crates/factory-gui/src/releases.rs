@@ -370,11 +370,14 @@ pub(crate) fn engineer_status(ui:&mut egui::Ui,app:&App,project:ProjectId) {
         ui.colored_label(MUTED,crate::tr!("Skriptstatus wird geladen."));
         return;
     };
-    let repairing=overview.validations.first().is_some_and(|run|matches!(run.state.as_str(),"failed"|"script_error"));
+    let repairing=overview.validations.first().is_some_and(|run|run.state=="script_error" && run.next_action=="repair_scripts");
+    let checking=overview.validations.first().is_some_and(|run|
+        matches!(run.state.as_str(),"queued"|"running") || run.next_action=="diagnosing");
     let release_ready=overview.runners.iter().any(|r|matches!(r.configuration,Configuration::Ready(_)));
     let validation_ready=overview.runners.iter().any(|r|r.checks.validation.is_some());
     for (path,ready) in [(".factory/release.sh",release_ready),(".factory/validate.sh",validation_ready)] {
         let label=if path.ends_with("validate.sh") && repairing {crate::tr!("Wird repariert")}
+            else if path.ends_with("validate.sh") && checking {crate::tr!("Wird geprüft")}
             else if ready {crate::tr!("Bereit")}
             else if overview.runners.is_empty() {crate::tr!("Wartet auf geeigneten Projekt-Runner")}
             else {crate::tr!("Wird eingerichtet")};
