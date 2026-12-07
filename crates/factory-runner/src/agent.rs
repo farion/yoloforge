@@ -317,6 +317,17 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             crate::project_sync::fetch_personal_candidate(client, command.runner_id, registration, &command,
                 std::path::Path::new(&workspace.path)).await?;
         }
+        if command.agent_spec.as_ref().is_some_and(|spec|spec.role==factory_protocol::releases::AGENT_ROLE) {
+            if let (Some((factory,registration)),Some(spec))=(factory,command.workspace_spec.as_ref()) {
+                if let Some(run)=factory.project_check_runs(spec.project_id).await?.into_iter()
+                    .find(|run|matches!(run.state.as_str(),"failed"|"script_error")) {
+                    // Import only Git objects. The user's live checkout and
+                    // index stay untouched; the Engineer can inspect git show.
+                    crate::project_sync::fetch_integration_commit(factory,command.runner_id,registration,
+                        &command,std::path::Path::new(&workspace.path),&run.commit,None).await?;
+                }
+            }
+        }
         if let Some(base)=project_merger_base(&command) {
             let (client,registration)=factory.context("Factory connection required for project Merger")?;
             let repo=tokio::task::block_in_place(||crate::workspace::common_dir(std::path::Path::new(&workspace.path)))?;
