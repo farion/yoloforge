@@ -18,10 +18,25 @@ pub(crate) async fn publish_engineer(client: &FactoryClient,runner: RunnerId,reg
 
 async fn pipe<R:AsyncRead+Unpin>(mut reader:R,sender:mpsc::Sender<Vec<u8>>) {
     let mut buffer=[0;8192];
+    let mut pending=Vec::new();
     loop {
         match reader.read(&mut buffer).await {
-            Ok(0)|Err(_)=>break,
-            Ok(n)=>if sender.send(buffer[..n].to_vec()).await.is_err() {break;},
+            Ok(0)|Err(_)=>{
+                if !pending.is_empty() {let _=sender.send(pending).await;}
+                break;
+            },
+            Ok(n)=>{
+                pending.extend_from_slice(&buffer[..n]);
+                let ready=match std::str::from_utf8(&pending) {
+                    Ok(_)=>pending.len(),
+                    Err(error) if error.error_len().is_none()=>error.valid_up_to(),
+                    Err(_)=>pending.len(), // Non-text output remains visible via lossy decoding.
+                };
+                if ready>0 {
+                    let tail=pending.split_off(ready);
+                    if sender.send(std::mem::replace(&mut pending,tail)).await.is_err() {break;}
+                }
+            },
         }
     }
 }
