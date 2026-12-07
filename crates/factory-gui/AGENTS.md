@@ -95,13 +95,15 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   auf der Vorschau, Dateiname/Typ/Größe nur im Hover-Tooltip.
   Nach dem Anpinnen eines Anhangs erhält das Promptfeld wieder den Fokus.
   Der Dialog wächst mit dem Inhalt bis zur verfügbaren Fensterhöhe, erst dann scrollt der Inhalt.
-  Unter der Trennlinie stehen zwei feste Zeilen außerhalb des Scrollbereichs:
-  zuerst breite Modellauswahl („Default (<Modell / Provider>)“ ohne Begleittext),
-  Zuordnung („Auto Runner“), Phosphor-Dateiauswahl und MCPs. Kein Einfügen-Icon;
-  Strg+V bleibt verfügbar. Die erste Zeile ist standardmäßig ausgeblendet.
-  Ein kleiner Phosphor-Reglerbutton links in der Aktionszeile toggelt die erste
-  Zeile einschließlich der Trennlinie zwischen den Zeilen.
-  Die zweite Zeile enthält rechtsbündig genau einen Aktionsbutton, direkt
+  Unter der Trennlinie stehen die Optionen und die Aktionszeile außerhalb des
+  Scrollbereichs. Die Optionen sind standardmäßig ausgeblendet und zweizeilig:
+  oben die breite Modellauswahl („Default (<Modell / Provider>)“ ohne Begleittext)
+  und Zuordnung („Auto Runner“), darunter Projektwissen, Phosphor-Dateiauswahl
+  und MCPs. Sind weder Modellwahl noch Zuordnung verfügbar, entfällt die obere
+  Zeile. Kein Einfügen-Icon; Strg+V bleibt verfügbar.
+  Ein kleiner Phosphor-Reglerbutton links in der Aktionszeile blendet beide
+  Optionszeilen einschließlich der Trennlinie vor der Aktionszeile ein und aus.
+  Die Aktionszeile enthält rechtsbündig genau einen Aktionsbutton, direkt
   links daneben „Nicht schließen“ und „Entwurf“ als dauerhaft gespeicherte
   Checkboxen. Ihr Zustand bestimmt den Buttontext („Einreihen“, „Einreihen & neu“,
   „Entwurf“, „Entwurf & neu“). Offline sind „Entwurf“ und „MCPs“ ausgeblendet;
@@ -124,8 +126,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
    zentrieren. Status als separate farbige Pill anzeigen, bei mehrzeiligen
    Titeln oben rechts.
   Freigabe bleibt ausdrücklich über „Einreihen“.
-  Die MCP-Auswahl steht nur hinter dem Button „MCPs“ in der ersten Footer-
-  Aktionszeile und öffnet ein Menü mit Checkboxen. Bei neuen Aufgaben sind
+  Die MCP-Auswahl steht nur hinter dem Button „MCPs“ in der zweiten Optionszeile
+  und öffnet ein Menü mit Checkboxen. Bei neuen Aufgaben sind
   alle vom Projekt freigegebenen MCPs vorausgewählt; Abwahlen bleiben im
   Entwurf erhalten. Die Session-Promptleiste bekommt keine MCP-Auswahl.
 - **Icons:** Phosphor über `egui-phosphor` verwenden. Keine Emoji oder zufälligen
