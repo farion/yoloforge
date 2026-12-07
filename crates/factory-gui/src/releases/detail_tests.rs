@@ -22,6 +22,7 @@ fn running_release_shows_a_standard_pill_before_the_runner() {
     app.releases.overviews.insert(
         project,
         Overview {
+            validations:vec![],
             runners: vec![],
             history: vec![release.clone()],
             busy: true,

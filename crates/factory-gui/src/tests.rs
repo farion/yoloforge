@@ -2746,9 +2746,9 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     let text = render(&mut app, vec![]);
     assert_eq!(text.iter().filter(|line| line.contains(prompt)).count(), 1, "{text:?}");
     assert!(text.iter().any(|line| line==crate::tr!("Factory Prompt")), "{text:?}");
-    assert!(!text.iter().any(|line| line.contains("You are the project Release Agent")), "{text:?}");
+    assert!(!text.iter().any(|line| line.contains("You are the project's Project Engineer")), "{text:?}");
     assert!(app.tabs[0].archives[&command.id][0].message["text"].as_str().unwrap()
-        .contains("You are the project Release Agent"),"The raw native prompt remains unchanged");
+        .contains("You are the project's Project Engineer"),"The raw native prompt remains unchanged");
     assert!(app.queued_session_prompts.is_empty());
 }
 

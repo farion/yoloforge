@@ -807,7 +807,7 @@ mod tests {
             let request = app.next_request;
             poll(app);
             assert!(app.releases.pending.get(&request) == Some(&Operation::Overview(project)));
-            assert!(response(app, request, &Ok(json!(Overview { runners: vec![], history, busy }))));
+            assert!(response(app, request, &Ok(json!(Overview { runners: vec![], history, busy,validations:vec![] }))));
         };
 
         let _ = draw(&mut app, 0.0);
@@ -848,6 +848,7 @@ mod tests {
         snapshot.server_capabilities.push(CAPABILITY.into());
         let project = app.settings.project.unwrap();
         let runner = AvailableRunner {
+            checks:Default::default(),
             id: snapshot.runners[0].id,
             name: "Test-Runner".into(),
             agent_ready: true,
@@ -896,6 +897,7 @@ mod tests {
         app.releases.overviews.insert(
             project,
             Overview {
+                validations:vec![],
                 runners: vec![runner.clone()],
                 history: vec![],
                 busy: true,

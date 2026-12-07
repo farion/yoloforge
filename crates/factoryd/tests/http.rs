@@ -60,7 +60,7 @@ async fn releases_dispatch_only_to_registered_waiting_runner() {
     let body = json!(rel::Start { request_id: RequestId::new(), script: script.clone(),
         manifest_blob: None, runner: None, attributes: rel::Values::new() });
     assert!(client.management_request("POST", &path, &body).await.is_err());
-    let observations = [rel::Observation { checkout, configuration: rel::Configuration::Ready(rel::Definition {
+    let observations = [rel::Observation { checks:Default::default(),checkout, configuration: rel::Configuration::Ready(rel::Definition {
         script, manifest_blob: None, manifest: rel::Manifest::default(),
     }) }];
     let listening = async { client.listen_for_release(runner.id, registration, &observations).await.unwrap().unwrap() };

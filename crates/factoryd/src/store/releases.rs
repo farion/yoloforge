@@ -508,6 +508,7 @@ mod tests {
             .release_agent(
                 project.id,
                 vec![AvailableRunner {
+                    checks:Default::default(),
                     id: runner,
                     name: "Runner".into(),
                     agent_ready: true,
