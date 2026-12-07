@@ -1506,7 +1506,7 @@ impl TaskDialog {
                 let title = match stage {
                     "Discussion" => crate::tr!("Diskussion").into(),
                     "Git Merge" => crate::tr!("Git Merge").into(),
-                    "Implementer" => attempt().map_or_else(|| stage.into(), |n| crate::tr!("Implementierung – Versuch {}", n)),
+                    "Implementer" => crate::tr!("Implementierung").into(),
                     "Merger" => attempt().map_or_else(|| stage.into(), |n| crate::tr!("Merger Versuch {}", n)),
                     _ => intent_run_role(c).into(),
                 };

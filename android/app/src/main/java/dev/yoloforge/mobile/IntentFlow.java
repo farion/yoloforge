@@ -305,12 +305,13 @@ final class IntentFlow {
         return entries;
     }
     private static boolean sessionStage(JSONObject run){return discussion(run)||"Implementer".equals(runRole(run));}
+    private static boolean reviewerStage(JSONObject run){return "Reviewer".equals(runRole(run));}
     private static boolean mergerStage(JSONObject run){return "Merger".equals(runRole(run));}
     record RunChoice(JSONObject run,String label){
         boolean matches(JSONObject selected){
             return sessionStage(run)&&sessionStage(selected)
                 ? discussion(run)==discussion(selected)&&root(run).equals(root(selected))
-                : mergerStage(run)&&mergerStage(selected)?root(run).equals(root(selected))
+                : (reviewerStage(run)&&reviewerStage(selected)||mergerStage(run)&&mergerStage(selected))?root(run).equals(root(selected))
                 : field(run,"id").equals(field(selected,"id"));
         }
         String selectedLabel(){return sessionStage(run)||mergerStage(run)?label:runRole(run);}
@@ -320,6 +321,7 @@ final class IntentFlow {
         for(JSONObject run:runs(ticket)){
             String key=discussion(run)?"discussion:"+root(run)
                 : sessionStage(run)?"implementation:"+root(run)
+                : reviewerStage(run)?"reviewer:"+root(run)
                 : mergerStage(run)?"merger:"+root(run):field(run,"id");
             // Keep the first chronological slot, but open its latest conversation turn.
             sessions.put(key,run);
@@ -328,8 +330,9 @@ final class IntentFlow {
         List<RunChoice> choices=new ArrayList<>();
         for(JSONObject run:sessions.values()){
             String stage=runRole(run);
-            String label=discussion(run)?"Diskussion":"Git Merge".equals(stage)?stage:
-                (sessionStage(run)?"Implementierung – Versuch ":mergerStage(run)?"Merger Versuch ":stage+" · Versuch ")
+            String label=discussion(run)?"Diskussion":sessionStage(run)?"Implementierung":
+                reviewerStage(run)||"Git Merge".equals(stage)?stage:
+                (mergerStage(run)?"Merger Versuch ":stage+" · Versuch ")
                     +attempts.merge(stage,1,Integer::sum);
             choices.add(new RunChoice(run,label));
         }

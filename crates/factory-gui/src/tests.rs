@@ -6426,7 +6426,7 @@ fn opencode_tab_uses_full_width_without_an_intent_sidebar() {
 }
 
 #[test]
-fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
+fn discussion_is_selectable_and_implementation_is_unnumbered() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
@@ -6459,7 +6459,6 @@ fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
     snapshot.tickets[0].execution_command = Some(continued.id);
     let continued_id = continued.id;
     snapshot.commands.push(continued);
-    assert_eq!(intent_stage_attempt(snapshot, &snapshot.tickets[0], &snapshot.commands[0], "Implementer"), Some(1));
     assert!(!crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).contains("Versuch 2"));
 
     let ctx = app.backend.context().clone();
@@ -6479,9 +6478,9 @@ fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
     let _ = draw(&mut app, vec![]);
     let text = texts(draw(&mut app, vec![]));
     assert!(text.iter().any(|text| text == "Diskussion"));
-    assert!(text.iter().any(|text| text == "Implementierung – Versuch 1"));
+    assert!(text.iter().any(|text| text == "Implementierung"));
     assert!(rect(discussion).right() < rect(implementation).left());
-    assert!(!text.iter().any(|text| text.contains("Versuch 2")));
+    assert!(!text.iter().any(|text| text.starts_with("Implementierung –")));
 
     let _ = draw(&mut app, click_events(rect(discussion).center()));
     assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(reply_id));
@@ -6500,7 +6499,7 @@ fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
     app.view_intent(intent);
     let _ = draw(&mut app, vec![]);
     let text = texts(draw(&mut app, vec![]));
-    assert!(text.iter().any(|text| text == "Implementierung – Versuch 2"));
+    assert!(text.iter().any(|text| text == "Implementierung"));
     let menu = rect(egui::Id::new("test-session-attempt-menu"));
     let _ = draw(&mut app, click_events(menu.center()));
     let _ = draw(&mut app, vec![]);
@@ -6671,7 +6670,7 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
 
 #[test]
 fn opencode_tab_switches_runs_without_opening_another_tab() {
-    for (size, wraps) in [(egui::vec2(640.0, 560.0), true), (egui::vec2(1440.0, 1000.0), false)] {
+    for (size, wraps) in [(egui::vec2(480.0, 560.0), true), (egui::vec2(1440.0, 1000.0), false)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.questions.clear();
@@ -6708,6 +6707,15 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         review.id = CommandId::new();
         review.created_unix_ms = 2;
         let latest_review = review.id;
+        snapshot.commands.push(review.clone());
+        review.id = CommandId::new();
+        review.created_unix_ms = 3;
+        let latest_turn = review.id;
+        let spec = review.agent_spec.as_mut().unwrap();
+        spec.review_source = Some(CommandId::new());
+        spec.continuation = Some(SessionContinuation {
+            root_command_id: latest_review, previous_command_id: latest_review,
+        });
         snapshot.commands.push(review);
 
         let ctx = app.backend.context().clone();
@@ -6782,7 +6790,7 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
         assert!(rect(egui::Id::new("test-intent-history-button")).is_positive());
-        for run in [first_review, latest_review] {
+        for run in [first_review, latest_review, latest_turn] {
             assert!(ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-attempt", run)))).is_none());
         }
         let _ = draw(&mut app, click_events(more.center()));
@@ -6792,18 +6800,20 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.active_tab, 1);
         assert_eq!(app.tabs[0].root, latest_review);
-        assert_eq!(app.tabs[0].selected_execution, Some(latest_review));
+        assert_eq!(app.tabs[0].selected_execution, None);
         let _ = draw(&mut app, vec![]);
         let attempts = rect(egui::Id::new("test-session-attempt-menu"));
         let _ = draw(&mut app, click_events(attempts.center()));
         let _ = draw(&mut app, vec![]);
+        assert!(rect(egui::Id::new(("test-session-attempt", latest_turn))).is_positive());
+        assert!(ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-attempt", latest_review)))).is_none());
         let first = rect(egui::Id::new(("test-session-attempt", first_review)));
         let _ = draw(&mut app, click_events(first.center()));
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.active_tab, 1);
         assert_eq!(app.tabs[0].root, first_review);
-        assert_eq!(app.tabs[0].selected_execution, Some(first_review));
+        assert_eq!(app.tabs[0].selected_execution, None);
 
         for (role, run) in [(0, discussion_id), (3, git_id), (4, merger_id), (1, root)] {
             let _ = draw(&mut app, vec![]);

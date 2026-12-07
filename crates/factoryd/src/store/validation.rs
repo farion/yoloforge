@@ -358,6 +358,12 @@ pub(super) fn start(tx: &Transaction<'_>, policy: &SchedulerPolicy) -> Result<()
     let ticket=super::relational::load_ticket(tx,ticket.parse().map_err(|_|StoreError::Internal)?)?;
     let source = super::command_storage::load(tx, source.parse().map_err(|_| StoreError::Internal)?)?;
     let Some(controller) = controller(tx, policy, &source, ticket.id)? else { return Ok(()); };
+    // The controller stream is shared. Only resume this intent's latest review,
+    // regardless of any intervening turns for other intents on that stream.
+    let previous = super::command_storage::select(tx,
+        "SELECT c.id FROM validations v JOIN commands c ON c.id=v.reviewer_id
+         WHERE v.ticket_id=$1 ORDER BY v.rowid DESC NULLS LAST,c.id DESC LIMIT 1",
+        [ticket.id.to_string()])?.pop();
     let mut stmt = tx.prepare(
         "SELECT cr.agent_summary_utf8, v.followup FROM validations v
          JOIN commands c ON c.id=v.source_id
@@ -403,7 +409,7 @@ The latest_implementer_answered_questions field contains up to four most recent 
 For an implementation request, a proposal, a description of what could be done, or a report that nothing was implemented is not completion. Apply this even without Git evidence. An unchanged tree is confirmed only when runner_reports_unchanged_git_tree is true; false is not proof of changes. If the requested deliverable is solely a completed decision or other non-code result and no files should be published, use approve_decision. Do this even when the worktree contains changes from earlier turns: approve_decision never approves a snapshot. Name the evidence in no_change_reason; do not infer completion from a plan.
 For an implementation with a reported failing test, return rework even if the same test already failed on the baseline. Identify the test and ask the Implementer to diagnose the failure, fix the underlying cause or correct an outdated expectation against intended behavior, and rerun the affected tests. Do not ask the Implementer to skip, weaken, or delete tests merely to get a green run.
 Decide on the whole current intent, not a single turn. Return approve if you cannot identify a concrete, evidenced problem. Rework is ONLY for an actual defect, an explicitly unfulfilled requirement, or a reported failing test. Name the problem and cite the supplied evidence establishing it, then request the smallest correction. A possible risk, uncertainty, missing proof, or a request only to inspect, verify, test, repeat tests, or report more detail is NOT rework.
-Use the current Runner snapshot as the source for the current diff; earlier reports and diffs are historical context. A missing or truncated diff is NEVER evidence that a call site, wiring, draft path, or test is absent. Do not ask the Implementer to inspect an unseen part, prove a reported implementation again, or rerun successful tests merely because you cannot see all the code. For example, "the preview change is visible, but verify whether the new-intent draft path calls it" must be approve unless the supplied evidence actually shows a broken path. Accept harmless incidental improvements; do not require scope purity or extra evidence for its own sake. Do not block the intent, ask the user yourself, expand scope, answer a user interview, or ask to replay reported Git or external effects.
+Use the current Runner snapshot as the source for the current diff; earlier reviews, reports and diffs are historical context. Re-evaluate earlier findings against the latest Implementer report. A missing or truncated diff is NEVER evidence that a call site, wiring, draft path, or test is absent. Do not ask the Implementer to inspect an unseen part, prove a reported implementation again, or rerun successful tests merely because you cannot see all the code. For example, "the preview change is visible, but verify whether the new-intent draft path calls it" must be approve unless the supplied evidence actually shows a broken path. Accept harmless incidental improvements; do not require scope purity or extra evidence for its own sake. Do not block the intent, ask the user yourself, expand scope, answer a user interview, or ask to replay reported Git or external effects.
 Return exactly one JSON object without markdown:
 {{"action":"approve"}}
 {{"action":"approve_decision","no_change_reason":"specific evidence that the requested non-code result is complete and no files are to be published"}}
@@ -423,11 +429,69 @@ Evidence:
     }, None, "reviewer", pins.as_ref().and_then(|m| m.reviewer.as_ref()))?;
     cmd.agent_spec.as_mut().ok_or(StoreError::Internal)?.review_of = Some(ticket.id);
     cmd.agent_spec.as_mut().ok_or(StoreError::Internal)?.review_source = Some(source.id);
+    if let Some(previous) = previous.filter(|previous| compatible_review(&cmd, previous)) {
+        let root = previous.session_root();
+        let archived: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",
+            [previous.id.to_string()], |r| r.get(0))?;
+        if archived && !super::sessions::closed(tx, root)? && super::termination::load(tx, previous.id)?.is_none() {
+            cmd.agent_spec.as_mut().ok_or(StoreError::Internal)?.continuation = Some(SessionContinuation {
+                root_command_id: root, previous_command_id: previous.id,
+            });
+        }
+    }
     super::work::save_command(tx, &cmd, "pending")?;
     tx.execute("INSERT INTO validations(source_id,ticket_id,reviewer_id) VALUES($1,$2,$3)",
         params![source.id.to_string(), ticket.id.to_string(), cmd.id.to_string()])?;
     super::intent_state::observe(tx,cmd.id)?;
     Ok(())
+}
+
+fn compatible_review(next: &RunnerCommand, previous: &RunnerCommand) -> bool {
+    let (Some(next_spec), Some(prior_spec)) = (&next.agent_spec, &previous.agent_spec) else { return false; };
+    next.stream_id == previous.stream_id && next.runner_id == previous.runner_id
+        && next.ownership_epoch == previous.ownership_epoch && next.workspace_spec == previous.workspace_spec
+        && next_spec.profile == prior_spec.profile && next_spec.review_of.is_some() && prior_spec.review_of == next_spec.review_of
+        && prior_spec.role == "reviewer" && prior_spec.read_only && !prior_spec.discussion && !prior_spec.manual_turn
+        && match &previous.result {
+            Some(CommandOutput::Agent { agent }) => match agent.phase {
+                AgentPhase::Succeeded => previous.state == CommandState::Succeeded,
+                AgentPhase::Failed => previous.state == CommandState::Failed
+                    && !matches!(agent.summary.as_str(), factory_protocol::releases::CONTINUATION_NOT_SENT | WORKSPACE_IDENTITY_FAILURE),
+                _ => false,
+            },
+            _ => false,
+        }
+}
+
+#[test]
+fn reviewer_session_reuse_is_scoped_to_the_intent_and_runner_epoch() {
+    let ticket = TicketId::new();
+    let mut previous: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": RunnerId::new(),
+        "ownership_epoch": 1, "kind": "run_agent", "state": "succeeded", "created_unix_ms": 1,
+        "agent_spec": {"prompt": "Review", "profile": ExecutionProfile::default(),
+            "role": "reviewer", "read_only": true, "review_of": ticket, "review_source": CommandId::new()}
+    })).unwrap();
+    previous.result = Some(CommandOutput::Agent { agent: AgentProgress {
+        session_id: previous.session_id(), message_id: agent_message_id(previous.id),
+        phase: AgentPhase::Succeeded, summary: r#"{"action":"approve"}"#.into(),
+    }});
+    let mut next = previous.clone();
+    next.id = CommandId::new();
+    next.agent_spec.as_mut().unwrap().review_source = Some(CommandId::new());
+    assert!(compatible_review(&next, &previous));
+    next.agent_spec.as_mut().unwrap().review_of = Some(TicketId::new());
+    assert!(!compatible_review(&next, &previous));
+    next.agent_spec.as_mut().unwrap().review_of = Some(ticket);
+    next.ownership_epoch += 1;
+    assert!(!compatible_review(&next, &previous));
+    next.ownership_epoch = previous.ownership_epoch;
+    let Some(CommandOutput::Agent { agent }) = &mut previous.result else { unreachable!() };
+    previous.state = CommandState::Failed;
+    agent.phase = AgentPhase::Failed;
+    agent.summary = factory_protocol::releases::CONTINUATION_NOT_SENT.into();
+    assert!(!compatible_review(&next, &previous));
 }
 
 fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCommand, ticket: TicketId) -> Result<Option<Workstream>> {

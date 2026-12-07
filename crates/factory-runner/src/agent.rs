@@ -817,12 +817,16 @@ async fn advance(
                 .agent
                 .as_ref()
                 .context("Predecessor execution missing")?;
-            let recovering_failure = allows_failed_predecessor(spec, &previous.command, &previous.result);
+            let reviewer = spec.role == "reviewer";
+            let same_review = same_review_intent(spec, &previous.command);
+            let recovering_failure = allows_failed_predecessor(spec, &previous.command, &previous.result)
+                || same_review && matches!(&previous.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed);
             ensure!(
                 previous.command.stream_id == command.stream_id
                     && previous.command.runner_id == command.runner_id
                     && previous.command.ownership_epoch == command.ownership_epoch
                     && previous.command.session_root() == command.session_root()
+                    && (!reviewer || same_review)
                     && (matches!(previous.result,Some(CommandOutput::Agent {ref agent}) if matches!(agent.phase, AgentPhase::Succeeded | AgentPhase::Interrupted))
                         || session_stopped_without_result(&previous.result)
                         || recovering_failure)
@@ -891,6 +895,13 @@ async fn advance(
                     == serde_json::json!([{"action":"*","resource":"*","effect":"deny"}]),
                 "Supervisor tool permissions changed"
             );
+        }
+        // Older Runners archived each review as a one-shot decision. Reopen
+        // only after checking the exact predecessor and read-only permissions.
+        if spec.role == "reviewer" && spec.continuation.is_some()
+            && session["time"]["archived"].as_u64().is_some_and(|time| time > 0)
+        {
+            client.set_session_archived(&session_id, false).await?;
         }
         let current = tokio::task::block_in_place(|| crate::publication::execution_workspace(journal, record, args, false));
         let current = match current {
@@ -1179,6 +1190,13 @@ async fn advance(
         }
     }
     settle_inactive(journal, record, client, &command).await
+}
+
+fn same_review_intent(spec: &AgentSpec, previous: &RunnerCommand) -> bool {
+    spec.role == "reviewer" && spec.read_only && !spec.discussion && !spec.manual_turn
+        && spec.review_of.is_some() && previous.agent_spec.as_ref().is_some_and(|prior|
+            prior.role == spec.role && prior.read_only && !prior.discussion && !prior.manual_turn
+                && prior.review_of == spec.review_of)
 }
 
 fn allows_failed_predecessor(spec: &AgentSpec, previous: &RunnerCommand, result: &Option<CommandOutput>) -> bool {

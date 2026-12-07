@@ -2511,6 +2511,7 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     assert!(spec.prompt.contains(&format!("\"implementer_stopped_without_final_response\":{interrupted}")));
     assert!(!s.desktop_snapshot().unwrap().intent_session_activity.contains_key(&intent.id));
     agent_reply(&s, &review, r#"{"action":"rework","problem":"Steps two and three are missing.","evidence":"The Implementer reports only step one complete.","followup":"Implement steps two and three."}"#);
+    final_archive(&s, &review);
     sample(&s, &review, 1, "Review in progress");
     assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Review in progress");
     sample(&s, &review, 2, "Review update");
@@ -2546,9 +2547,15 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     agent_reply(&s, rework, &format!("{PUBLICATION_PREPARED_PREFIX}\nI implemented steps two and three."));
     s.scheduler_tick().unwrap();
     let reviewer = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
-    let prompt = &reviewer.agent_spec.as_ref().unwrap().prompt;
+    let spec = reviewer.agent_spec.as_ref().unwrap();
+    assert_eq!(reviewer.session_id(), review.session_id());
+    assert_eq!(spec.continuation.as_ref().unwrap().previous_command_id, review.id);
+    assert_eq!(spec.review_source, Some(rework.id));
+    assert!(spec.read_only);
+    let prompt = &spec.prompt;
     assert!(prompt.contains("I implemented step one.") && prompt.contains("I implemented steps two and three."));
     agent_reply(&s, &reviewer, r#"{"action":"rework","followup":"The visible diff is incomplete. Check the draft preview call sites and repeat the UI tests."}"#);
+    final_archive(&s, &reviewer);
     s.scheduler_tick().unwrap();
     let retried = current(&s, intent.id);
     assert_eq!(retried.status, TicketState::ValidationQueued);
@@ -2558,6 +2565,8 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     s.scheduler_tick().unwrap();
     let new_review = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
     assert_ne!(new_review.id, reviewer.id);
+    assert_eq!(new_review.session_id(), review.session_id());
+    assert_eq!(new_review.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, reviewer.id);
     assert!(s.snapshot().unwrap().commands.iter().any(|c| c.id == reviewer.id));
     let current_project = s.snapshot().unwrap().projects.into_iter()
         .find(|p| p.id == project.id).unwrap();

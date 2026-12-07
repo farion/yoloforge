@@ -97,8 +97,8 @@ fn deferred_backfill(journal: &Journal, id: CommandId, now: u64, error: &anyhow:
     record.archive.backfill_error = error.to_string().chars().take(240).collect();
     Ok(record)
 }
-/// Only one-shot, read-only controller runs are disposable. Worker sessions
-/// remain available for follow-ups. Require both durable receipts before cleanup.
+/// Only one-shot, read-only controller runs are disposable. Worker and Reviewer
+/// sessions remain available for follow-ups. Require both durable receipts before cleanup.
 pub async fn archive_decision(journal: &Journal, record: &mut Record, args: &Args) -> Result<()> {
     if record.archive.native_archived
         || !record.reported
@@ -109,7 +109,7 @@ pub async fn archive_decision(journal: &Journal, record: &mut Record, args: &Arg
             spec.read_only
                 && matches!(
                     spec.role.as_str(),
-                    "orchestrator" | "orchestrator-question" | "orchestrator-memory" | "supervisor" | "memorizer" | "reviewer"
+                    "orchestrator" | "orchestrator-question" | "orchestrator-memory" | "supervisor" | "memorizer"
                 )
         })
     {
@@ -536,11 +536,15 @@ mod tests {
         assert!(archive_decision(&journal, &mut record, &args).await.is_err());
         assert!(updates.lock().unwrap().is_empty());
         active.store(false, std::sync::atomic::Ordering::SeqCst);
-        // Workers are reusable and must not be archived.
+        // Workers and Reviewers are reusable and must not be archived.
         record.command.agent_spec.as_mut().unwrap().read_only = false;
         archive_decision(&journal, &mut record, &args).await.unwrap();
         assert!(updates.lock().unwrap().is_empty());
         record.command.agent_spec.as_mut().unwrap().read_only = true;
+        record.command.agent_spec.as_mut().unwrap().role = "reviewer".into();
+        archive_decision(&journal, &mut record, &args).await.unwrap();
+        assert!(updates.lock().unwrap().is_empty());
+        record.command.agent_spec.as_mut().unwrap().role = "memorizer".into();
         record.archive.supplement_scan_complete = true;
         journal.save(&record).unwrap();
         assert!(journal.archive_backfill(0).unwrap().is_some(), "Historical decisions must be selected");

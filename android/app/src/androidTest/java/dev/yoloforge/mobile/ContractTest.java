@@ -155,7 +155,7 @@ public final class ContractTest {
         }
     }
 
-    @Test public void discussionDoesNotCountAsAnImplementationAttempt()throws Exception{
+    @Test public void implementationTurnsShareAnUnnumberedEntry()throws Exception{
         var ticket=new JSONObject("{\"id\":\"intent\",\"project_id\":\"project\",\"execution_command\":\"implementation-turn\"}");
         var snapshot=new JSONObject("""
             {"streams":[{"id":"discussion-stream","project_id":"project","ticket_ids":["intent"]},
@@ -169,7 +169,7 @@ public final class ContractTest {
             """);
         var flow=new IntentFlow(snapshot);
         var choices=flow.runChoices(ticket);
-        assertEquals(List.of("Diskussion","Implementierung – Versuch 1"),choices.stream().map(IntentFlow.RunChoice::label).collect(Collectors.toList()));
+        assertEquals(List.of("Diskussion","Implementierung"),choices.stream().map(IntentFlow.RunChoice::label).collect(Collectors.toList()));
         assertEquals("discussion-reply",choices.get(0).run().getString("id"));
         assertEquals("implementation-turn",choices.get(1).run().getString("id"));
         assertTrue(choices.get(0).matches(flow.find("commands","discussion")));
@@ -181,8 +181,24 @@ public final class ContractTest {
             """));
         ticket.put("execution_command","retry");
         choices=new IntentFlow(snapshot).runChoices(ticket);
-        assertEquals(List.of("Diskussion","Implementierung – Versuch 1","Implementierung – Versuch 2"),
+        assertEquals(List.of("Diskussion","Implementierung","Implementierung"),
             choices.stream().map(IntentFlow.RunChoice::label).collect(Collectors.toList()));
+    }
+
+    @Test public void reviewTurnsShareAnUnnumberedEntryAcrossSnapshots()throws Exception{
+        var snapshot=new JSONObject("""
+            {"commands":[
+                {"id":"first","kind":"run_agent","created_unix_ms":1,"agent_spec":{"role":"reviewer","review_of":"intent","review_source":"work-1"}},
+                {"id":"other","kind":"run_agent","created_unix_ms":2,"agent_spec":{"role":"reviewer","review_of":"other-intent"}},
+                {"id":"second","kind":"run_agent","created_unix_ms":3,"agent_spec":{"role":"reviewer","review_of":"intent","review_source":"work-2","continuation":{"root_command_id":"first"}}}
+            ]}
+            """);
+        var flow=new IntentFlow(snapshot);
+        var choices=flow.runChoices(new JSONObject("{\"id\":\"intent\"}"));
+        assertEquals(1,choices.size());
+        assertEquals("Reviewer",choices.get(0).label());
+        assertEquals("second",choices.get(0).run().getString("id"));
+        assertTrue(choices.get(0).matches(flow.find("commands","first")));
     }
 
     @Test public void discussionInboxEntryReopensOnTheLatestTurn()throws Exception{

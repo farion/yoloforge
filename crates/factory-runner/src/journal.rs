@@ -366,7 +366,7 @@ impl Journal {
                       WHERE c.reported=1 AND c.kind='run_agent' AND c.inputs_purged=0
                       AND e.prompt_attempted=1 AND a.finished=1 AND a.native_archived=0
                       AND i.agent_read_only=1
-                      AND i.agent_role IN ('orchestrator','orchestrator-question','orchestrator-memory','supervisor','memorizer','reviewer')
+                      AND i.agent_role IN ('orchestrator','orchestrator-question','orchestrator-memory','supervisor','memorizer')
                       AND a.retry_after_ms<=?1
                       ORDER BY a.retry_after_ms,c.rowid,c.id LIMIT 1",
                     [&bound],

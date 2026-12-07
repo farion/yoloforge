@@ -3013,13 +3013,7 @@ impl App {
                 let active = group.iter().any(|run| Some(run.id) == selected
                     || (selected.is_none() && run.session_root() == root));
                 let mut attempts: Vec<&RunnerCommand> = Vec::new();
-                let key = |run: &RunnerCommand| {
-                    if role == "Reviewer" {
-                        run.agent_spec.as_ref().and_then(|spec| spec.review_source).unwrap_or(run.session_root())
-                    } else {
-                        run.session_root()
-                    }
-                };
+                let key = RunnerCommand::session_root;
                 for run in group.iter().copied() {
                     if let Some(slot) = attempts.iter_mut().find(|prior| key(prior) == key(run)) {
                         *slot = run;
@@ -3033,8 +3027,8 @@ impl App {
                     .unwrap_or_else(|| attempts.iter().position(|run| key(run) == key(latest)).unwrap());
                 let label = |index: usize| match role {
                     "Discussion" => format!("{} · {}", crate::tr!("Diskussion"), timestamp(attempts[index].created_unix_ms)),
-                    "Implementer" => crate::tr!("Implementierung – Versuch {}", index + 1),
-                    "Reviewer" => crate::tr!("Review-Runde {}", index + 1),
+                    "Implementer" => crate::tr!("Implementierung").into(),
+                    "Reviewer" => "Reviewer".into(),
                     "Git Merge" => crate::tr!("Git Merge").into(),
                     "Merger" => crate::tr!("Merger Versuch {}", index + 1),
                     _ => crate::tr!("Versuch {}", index + 1),
@@ -3056,7 +3050,7 @@ impl App {
                 if let Some(menu) = menu {
                     let popup = egui::Popup::menu(&menu).show(|ui| {
                             for (option_index, run) in attempts.iter().copied().enumerate() {
-                                let title = if role == "Git Merge" {
+                                let title = if matches!(role, "Implementer" | "Reviewer" | "Git Merge") {
                                     format!("{} · {}", label(option_index), timestamp(run.created_unix_ms))
                                 } else {
                                     label(option_index)
