@@ -2338,14 +2338,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void automationBlock(LinearLayout target,String key,String title,String details,int statusColor,Set<String> expanded){
         LinearLayout block=new LinearLayout(this);block.setOrientation(LinearLayout.VERTICAL);
         block.setPadding(dp(12),dp(6),dp(12),dp(6));block.setBackground(fill(this,0xff231930,0));
-        TextView header=label(this,title,14,PURPLE);header.setTypeface(android.graphics.Typeface.MONOSPACE);
-        header.setCompoundDrawablePadding(dp(8));block.addView(header);
+        int separator=title.lastIndexOf(" · ");
+        String heading=separator>0?title.substring(0,separator):title;
+        LinearLayout headingRow=new LinearLayout(this);headingRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView header=label(this,heading,14,PURPLE);header.setTypeface(android.graphics.Typeface.MONOSPACE);
+        headingRow.addView(header,new LinearLayout.LayoutParams(0,-2,1));
+        if(separator>0)headingRow.addView(statusPill(this,title.substring(separator+3),statusColor));
+        block.addView(headingRow);
         TextView output=label(this,details,14,TEXT);output.setTypeface(android.graphics.Typeface.MONOSPACE);
         output.setTextIsSelectable(true);output.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);block.addView(output);
         header.setContentDescription(title);
-        header.setOnClickListener(v->{if(expanded.contains(key))expanded.remove(key);else expanded.add(key);
+        headingRow.setOnClickListener(v->{if(expanded.contains(key))expanded.remove(key);else expanded.add(key);
             output.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);});
-        View status=new View(this);status.setBackgroundColor(statusColor);block.addView(status,new LinearLayout.LayoutParams(-1,dp(2)));
         target.addView(block,new LinearLayout.LayoutParams(-1,-2));
     }
     private void releases(){
