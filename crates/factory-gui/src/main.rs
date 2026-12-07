@@ -38,6 +38,8 @@ mod factory_skills;
 mod tests;
 #[cfg(test)]
 mod language_tests;
+#[cfg(test)]
+mod status_presentation_tests;
 mod views;
 
 use clap::Parser;

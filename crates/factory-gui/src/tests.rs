@@ -3646,7 +3646,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
 
 #[test]
 fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
-    use crate::app::{BLUE,MUTED,AMBER,GREEN};
+    use crate::app::{BLUE,MUTED,AMBER};
     for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
         let mut app=fixture();
         let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3675,8 +3675,8 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
                 egui::Id::new(("test-project-navigation-badges",page)))).unwrap();
             assert_eq!(badges(Page::Tasks),vec![(123,BLUE),(4,MUTED)]);
             assert_eq!(badges(Page::Questions),vec![(13,AMBER)]);
-            assert_eq!(badges(Page::Sessions),vec![(9,GREEN)]);
-            assert_eq!(badges(Page::ProjectActivity),vec![(2,GREEN),(1,BLUE)]);
+            assert_eq!(badges(Page::Sessions),vec![(9,BLUE)]);
+            assert_eq!(badges(Page::ProjectActivity),vec![(2,BLUE),(1,AMBER)]);
             assert_eq!(ctx.data(|d| d.get_temp::<Option<crate::overview::FactoryAttention>>(
                 egui::Id::new("test-overview-navigation-attention"))).flatten(),
                 Some(crate::overview::FactoryAttention::Blocked),
@@ -3692,7 +3692,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
 
 #[test]
 fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
-    use crate::app::{AMBER, BLUE, GREEN, MUTED};
+    use crate::app::{AMBER, BLUE, MUTED};
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3776,7 +3776,7 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
         (Page::Tasks, &[(4, BLUE), (1, MUTED)][..]),
         (Page::Questions, &[(2, AMBER)][..]),
         (Page::Sessions, &[][..]),
-        (Page::ProjectActivity, &[(3, GREEN), (3, BLUE)][..]),
+        (Page::ProjectActivity, &[(3, BLUE), (3, AMBER)][..]),
     ] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-project-navigation", page)))).unwrap();
         assert_eq!(*width.get_or_insert(rect.width()), rect.width());
@@ -4873,6 +4873,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
 #[test]
 fn header_tab_gear_uses_pill_color_and_rotates_only_during_agent_work() {
     let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
     let project = app.settings.project.unwrap();
     let root = app.snapshot.as_ref().unwrap().commands[0].id;
     app.open_session(project, root);
@@ -4893,16 +4894,21 @@ fn header_tab_gear_uses_pill_color_and_rotates_only_during_agent_work() {
     assert!(gear(&draw(&mut app, 0.0)).is_none());
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
+    snapshot.tickets[0].status = TicketState::InProgress;
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let color = crate::views::intent_pill_color(snapshot.tickets[0].status);
     let first = gear(&draw(&mut app, 0.2)).unwrap();
     let second = gear(&draw(&mut app, 0.4)).unwrap();
     assert_ne!(first.0, second.0);
     assert_eq!((first.1, second.1), (color, color));
-    let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.tickets[0].status=TicketState::ImplementationQueued;
+    let command = &mut snapshot.commands[0];
     command.state = CommandState::Pending;
     assert!(gear(&draw(&mut app, 0.6)).is_none());
-    let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.tickets[0].status=TicketState::WaitingAcceptance;
+    let command = &mut snapshot.commands[0];
     command.state = CommandState::Succeeded;
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
     assert!(gear(&draw(&mut app, 0.8)).is_none());
@@ -5139,7 +5145,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         assert_eq!(rect(egui::Id::new(("test-header-runner", local_id))), local);
     }
 
-    for (blocked, expected) in [(0, GREEN), (1, RED)] {
+    for (blocked, expected) in [(0, GREEN), (1, crate::app::PURPLE)] {
         let runner = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0];
         runner.connection = ConnectionState::Online;
         runner.project_sync = Some(project_sync::RunnerStatus { projects: 1, blocked, ..Default::default() });

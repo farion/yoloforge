@@ -1,4 +1,4 @@
-use crate::{app::{App, AMBER, BLUE, GREEN, MUTED, RED}, design, dialogs::{Dialog,TaskDialog}, model::*};
+use crate::{app::{App, AMBER, MUTED, RED}, design, dialogs::{Dialog,TaskDialog}, model::*};
 use factory_core::*;
 use factory_protocol::{directs::*, models::ModelSelection, AnswerQuestion, Snapshot};
 use serde_json::json;
@@ -38,7 +38,7 @@ pub(crate) fn title(s: &Snapshot, direct: &Direct) -> String {
 pub(crate) fn status(s: &Snapshot, direct: &Direct) -> (&'static str, egui::Color32) {
     match direct.state {
         DirectState::Archived => (crate::tr!("Archiviert"), MUTED),
-        DirectState::Archiving => (crate::tr!("Abschluss offen"), AMBER),
+        DirectState::Archiving => (crate::tr!("Abschluss offen"), crate::app::PURPLE),
         DirectState::Open if direct.preparation_failed => (crate::tr!("Fehlgeschlagen"), RED),
         DirectState::Open => {
             if let Some(c) = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id)) {
@@ -47,11 +47,11 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct) -> (&'static str, egui::Colo
                 }
                 if matches!(c.state, CommandState::Pending | CommandState::Accepted) {
                     let status = session_status(s, c);
-                    let color = if status == crate::tr!("In Bearbeitung") { GREEN } else { crate::views::status_color(status) };
+                    let color = crate::views::pill_status_color(status);
                     return (status, color);
                 }
             }
-            (crate::tr!("Offen"), BLUE)
+            (crate::tr!("Offen"), AMBER)
         }
     }
 }
@@ -184,7 +184,7 @@ mod tests {
             Direct { id: CommandId::new(), project_id: ProjectId::new(), ..manual },
         ]);
         let badges = |s: &Snapshot| crate::views::project_navigation_badges(s, project, Page::Sessions).0;
-        assert_eq!(badges(s), [(1, GREEN)]);
+        assert_eq!(badges(s), [(1, crate::app::BLUE)]);
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
         assert!(badges(s).is_empty());
     }
@@ -263,9 +263,17 @@ mod tests {
         assert!(row.contains_rect(plus));
         assert!(!has_fill(&idle, plus, NAVIGATION_ACTION_HOVER_FILL));
         let row_hover = draw(&mut app, vec![egui::Event::PointerMoved(row.center())]);
+        let row=ctx.data(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap());
+        let plus=ctx.data(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-icon-button", crate::tr!("Neue manuelle Session")))).unwrap());
         assert!(has_fill(&row_hover, row, HOVER_FILL));
         assert!(!has_fill(&row_hover, plus, NAVIGATION_ACTION_HOVER_FILL));
         let plus_hover = draw(&mut app, vec![egui::Event::PointerMoved(plus.center())]);
+        let (row,plus)=ctx.data(|d| (
+            d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap(),
+            d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neue manuelle Session")))).unwrap(),
+        ));
         assert!(has_fill(&plus_hover, row, HOVER_FILL));
         assert!(has_fill(&plus_hover, plus, NAVIGATION_ACTION_HOVER_FILL));
         assert!(NAVIGATION_ACTION_HOVER_FILL.r() > HOVER_FILL.r()

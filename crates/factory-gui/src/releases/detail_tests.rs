@@ -68,7 +68,7 @@ fn running_release_shows_a_standard_pill_before_the_runner() {
         "pill {pill:?}, runner {runner:?}"
     );
     assert!(
-        (pill.width() - status.width() - 18.0).abs() <= 1.0
+        (pill.width() - status.width() - 34.0).abs() <= 1.0
             && (pill.height() - status.height() - 8.0).abs() <= 1.0,
         "pill {pill:?}, label {status:?}"
     );

@@ -322,7 +322,9 @@ pub(crate) fn intent_analyzing(t: &Ticket) -> bool {
 
 /// User-facing Intent status shared by lists, Overview and sessions.
 pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
-    if intent_analyzing(t) { crate::tr!("Analysiere Intent") } else { task_status(s, t) }
+    if intent_analyzing(t) && t.status.pill_status() == "working" {
+        crate::tr!("Analysiere Intent")
+    } else { task_status(s, t) }
 }
 
 pub fn task_runner_blocker(s: &Snapshot, t: &Ticket) -> Option<&'static str> {

@@ -557,21 +557,12 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
     result.working_sessions=working;
     result.activity_working=activity_working;
     result.activity_open=activity_open;
+    let ranks=overview_pill_rank_sql();
     let rank: Option<i32> = db.query_row(
-        "SELECT max(CASE
-            WHEN factory_intent_lifecycle(t.status)='blocked' OR c.state='failed' THEN 5
-            WHEN EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id
-                AND q.state IN ('pending','rejected','answer_queued')
-                AND NOT (q.state='pending' AND q.orchestration_note='automation pending')) THEN 4
-            WHEN c.state='accepted' AND progress.phase IN ('starting','running','finalizing') THEN 3
-            WHEN factory_intent_lifecycle(t.status) IN ('backlog','ready','in_progress','validating','rework_queued') THEN 2
-            ELSE 1 END)
-         FROM tickets t JOIN active_projects p ON p.id=t.project_id
-         LEFT JOIN commands c ON c.id=t.execution_command
-         LEFT JOIN command_progress progress ON progress.command_id=c.id
-         WHERE ($1::text IS NULL OR t.project_id=$1) AND NOT t.draft
-            AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')
-            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+        &format!("SELECT max(CASE t.status {ranks} END)
+          FROM tickets t JOIN active_projects p ON p.id=t.project_id
+          WHERE ($1::text IS NULL OR t.project_id=$1)
+             AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)"),
         [overview_project.map(|id| id.to_string())], |r| r.get(0))?;
     result.overview_attention = rank.map(|rank| match rank {
         5 => OverviewAttention::Blocked, 4 => OverviewAttention::Questions,
@@ -579,6 +570,17 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
         _ => OverviewAttention::Completed,
     });
     Ok(result)
+}
+
+fn overview_pill_rank_sql() -> String {
+    TicketState::ALL.iter().filter(|state|state.visible_overview_column().is_some())
+        .map(|state| {
+            let rank=match state.pill_status() {
+                "error"=>5,"user"=>4,"working"=>3,"technical"=>2,"ready"=>1,
+                status=>unreachable!("Hidden overview pill status: {status}"),
+            };
+            format!("WHEN '{}' THEN {rank}",state.code())
+        }).collect::<Vec<_>>().join(" ")
 }
 
 fn intent_page(mut rows: Vec<IntentRow>,limit: usize,reverse: bool) -> IntentPage {
@@ -840,6 +842,19 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn overview_pill_ranks_match_the_shared_status_palette_without_command_history() {
+        let sql=super::overview_pill_rank_sql();
+        for &state in factory_core::TicketState::ALL {
+            let prefix=format!("WHEN '{}' THEN ",state.code());
+            assert_eq!(sql.contains(&prefix),state.visible_overview_column().is_some(),"{}",state.code());
+        }
+        for (code,rank) in [("ready",1),("waiting_runner",2),("in_progress",3),
+            ("waiting_acceptance",4),("merger_exhausted",4),("blocked",5)] {
+            assert!(sql.contains(&format!("WHEN '{code}' THEN {rank}")));
+        }
+    }
+
     use super::*;
     #[test]
     #[ignore = "Requires explicit permission to start a test database"]

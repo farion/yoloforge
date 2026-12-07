@@ -2,90 +2,89 @@
 package dev.yoloforge.mobile;
 
 enum IntentState {
-    Backlog("backlog","backlog","Orchestrator","Eingereiht","Queued","edit,enqueue,implement,cancel",false,"info"),
-    Ready("ready","ready","Orchestrator","Bereit","Ready","edit,enqueue,implement,cancel",false,"info"),
-    InProgress("in_progress","in_progress","Implementer","Implementieren","Implementing","prompt,manual,cancel",false,"info"),
-    Blocked("blocked","blocked","Implementer","Blockiert","Blocked","prompt,manual,retry,cancel",true,"error"),
-    Review("review","review","Validation","Wartet auf Review","Waiting for review","validate,cancel",false,"info"),
-    Validating("validating","validating","Validation","In Validierung","In validation","validate,approve,manual,cancel",false,"info"),
-    ValidationQueued("validation_queued","validating","Validation","Wartet auf Reviewer","Waiting for Reviewer","manual,cancel",false,"warning"),
-    ValidationStarting("validation_starting","validating","Validation","Reviewer wird gestartet","Starting Reviewer","manual,cancel",false,"info"),
-    ValidationRecovering("validation_recovering","validating","Validation","Reviewer wird wiederhergestellt","Recovering Reviewer","manual,cancel",false,"warning"),
-    ValidationNeedsReply("validation_needs_reply","validating","Validation","Reviewer benötigt Antwort","Reviewer needs a reply","answer,manual,cancel",true,"warning"),
-    ValidationFinalizing("validation_finalizing","validating","Validation","Review wird gespeichert","Saving review","manual,cancel",false,"info"),
-    ReworkQueued("rework_queued","rework_queued","Implementer","Nacharbeit hat Vorrang","Rework takes priority","manual,cancel",false,"info"),
-    Done("done","done","Completed","Abgeschlossen","Completed","reopen,implementation_prompt",false,"neutral"),
-    Cancelled("cancelled","cancelled","Hidden","Abgebrochen","Cancelled","reopen",false,"neutral"),
-    Draft("draft","backlog","Hidden","Entwurf","Draft","edit,enqueue",false,"neutral"),
-    DispatchPreparing("dispatch_preparing","backlog","Orchestrator","Orchestrator wird vorbereitet","Preparing Orchestrator","cancel",false,"info"),
-    Dispatching("dispatching","backlog","Orchestrator","Dispatching","Dispatching","cancel",false,"info"),
-    DispatchWaiting("dispatch_waiting","backlog","Orchestrator","Orchestrator wartet","Orchestrator waiting","edit,cancel",false,"warning"),
-    DispatchRetry("dispatch_retry","backlog","Orchestrator","Wartet auf Wiederholung","Waiting to retry","retry,cancel",false,"warning"),
-    DispatchBlocked("dispatch_blocked","backlog","Orchestrator","Dispatching blockiert","Dispatching blocked","edit,retry,cancel",true,"error"),
-    WaitingRunner("waiting_runner","backlog","Orchestrator","Wartet auf Runner","Waiting for Runner","edit,cancel",true,"warning"),
-    WaitingSource("waiting_source","backlog","Orchestrator","Warte auf freien Runner","Waiting for an available Runner","edit,cancel",true,"warning"),
-    WaitingSession("waiting_session","backlog","Orchestrator","Wartet auf Session","Waiting for session","edit,cancel",true,"warning"),
-    DiscussionQueued("discussion_queued","backlog","Orchestrator","Diskussion eingereiht","Discussion queued","edit,cancel",false,"info"),
-    DiscussionPreparing("discussion_preparing","in_progress","Implementer","Diskussion wird vorbereitet","Preparing discussion","cancel",false,"info"),
-    DiscussionRunning("discussion_running","in_progress","Implementer","Diskussion läuft","Discussion running","prompt,cancel",false,"info"),
-    DiscussionNeedsReply("discussion_needs_reply","in_progress","Implementer","Diskussion: Antwort benötigt","Discussion: reply needed","answer,cancel",true,"warning"),
-    DiscussionNeedsDecision("discussion_needs_decision","in_progress","Implementer","Diskussion: Entscheidung benötigt","Discussion: decision needed","prompt,implement,close,cancel",true,"warning"),
-    DiscussionWaitingRunner("discussion_waiting_runner","in_progress","Implementer","Wartet auf Runner-Rückmeldung","Waiting for Runner update","cancel",false,"warning"),
-    DiscussionClosed("discussion_closed","done","Completed","Diskussion abgeschlossen","Discussion closed","reopen",false,"neutral"),
-    ImplementationQueued("implementation_queued","backlog","Orchestrator","Umsetzung eingereiht","Implementation queued","cancel",false,"info"),
-    ImplementationPreparing("implementation_preparing","in_progress","Implementer","Wird vorbereitet","Preparing","manual,cancel",false,"info"),
-    ImplementationStarting("implementation_starting","in_progress","Implementer","Wird gestartet","Starting","manual,cancel",false,"info"),
-    ImplementationNeedsReply("implementation_needs_reply","in_progress","Implementer","Antwort benötigt","Reply needed","answer,cancel",true,"warning"),
-    ImplementationWaitingRunner("implementation_waiting_runner","in_progress","Implementer","Wartet auf Runner-Rückmeldung","Waiting for Runner update","cancel",false,"warning"),
-    ExecutionReconnecting("execution_reconnecting","in_progress","Implementer","Runner verbindet sich mit OpenCode","Runner reconnecting to OpenCode","cancel",false,"warning"),
-    ExecutionRestoringSession("execution_restoring_session","in_progress","Implementer","OpenCode-Session wird neu angelegt","Recreating OpenCode session","cancel",false,"info"),
-    ExecutionDeliveringPrompt("execution_delivering_prompt","in_progress","Implementer","Runner übermittelt Prompt an OpenCode","Runner delivering prompt to OpenCode","cancel",false,"info"),
-    ExecutionDeliveringFollowup("execution_delivering_followup","in_progress","Implementer","Runner übermittelt Zwischenprompt","Runner delivering follow-up","cancel",false,"info"),
-    ExecutionModelMissing("execution_model_missing","in_progress","Implementer","Modellzugang ist nicht vollständig konfiguriert","Model access configuration is incomplete","cancel",true,"error"),
-    ExecutionModelMismatch("execution_model_mismatch","in_progress","Implementer","Gespeicherte Modellzuordnung weicht vom Auftrag ab","Saved model assignment differs from command","cancel",true,"error"),
-    ExecutionWaitingSession("execution_waiting_session","in_progress","Implementer","OpenCode-Session fehlt","OpenCode session missing","manual,cancel",true,"error"),
-    ExecutionWaitingPromptReceipt("execution_waiting_prompt_receipt","in_progress","Implementer","Wartet auf Prompt-Annahme durch OpenCode","Waiting for OpenCode prompt admission","cancel",false,"warning"),
-    ExecutionWaitingRuntime("execution_waiting_runtime","in_progress","Implementer","Wartet auf OpenCode-Laufzeitumgebung","Waiting for OpenCode runtime","cancel",false,"warning"),
-    ManualHeld("manual_held","in_progress","Implementer","Session wird manuell geführt","Session under manual control","prompt,manual,handoff,cancel",false,"info"),
-    HandoffPending("handoff_pending","in_progress","Implementer","Übergabe an Factory läuft","Handing over to Factory","prompt,manual,cancel",false,"info"),
-    HandoffBlocked("handoff_blocked","blocked","Implementer","Übergabe blockiert","Handoff blocked","prompt,manual,retry,cancel",true,"error"),
-    SnapshotRetry("snapshot_retry","in_progress","Validation","Review-Snapshot wird erneut gesichert","Retrying review snapshot","manual,cancel",false,"info"),
-    ValidationManualQueued("validation_manual_queued","validating","Validation","Wartet auf Reviewer","Waiting for Reviewer","manual,cancel",false,"warning"),
-    ValidationBlocked("validation_blocked","blocked","Validation","Validierung blockiert","Validation blocked","prompt,manual,validate,approve,cancel",true,"error"),
-    ValidationExhausted("validation_exhausted","blocked","Validation","Nacharbeit benötigt Entscheidung","Rework needs a decision","prompt,manual,validate,approve,cancel",true,"error"),
-    IntegrationQueued("integration_queued","in_progress","Validation","Reintegrieren","Reintegrating","cancel",false,"info"),
-    IntegrationRetry("integration_retry","in_progress","Validation","Integration wird erneut versucht","Retrying integration","retry,cancel",false,"info"),
-    IntegrationCheckoutBlocked("integration_checkout_blocked","in_progress","Validation","Merger wird fortgesetzt","Resuming Merger","cancel",false,"warning"),
-    IntegrationCheckoutResume("integration_checkout_resume","in_progress","Validation","Git-Übernahme wird fortgesetzt","Resuming Git delivery","cancel",false,"info"),
-    TargetMainPending("target_main_pending","in_progress","Validation","Factory-Integration läuft","Factory integration in progress","cancel",false,"warning"),
-    TargetMainConfirmed("target_main_confirmed","done","Completed","Warten auf Abnahme","Waiting for acceptance","accept,implementation_prompt",false,"info"),
-    WaitingAcceptance("waiting_acceptance","done","Completed","Warten auf Abnahme","Waiting for acceptance","accept,implementation_prompt",false,"info"),
-    Accepted("accepted","done","Completed","Abgeschlossen","Completed","reopen,implementation_prompt",false,"neutral"),
-    LegacyFactoryConfirmed("legacy_factory_confirmed","in_progress","Validation","Factory-Stand wird geprüft","Checking Factory state","reconcile,cancel",true,"warning"),
-    MergerExhausted("merger_exhausted","blocked","Validation","Merger benötigt Entscheidung","Merger needs a decision","validate,approve,cancel",true,"error"),
-    RecoveryQueued("recovery_queued","backlog","Orchestrator","Recovery eingereiht","Recovery queued","cancel",false,"info"),
-    RecoveryNeedsReply("recovery_needs_reply","blocked","Orchestrator","Recovery: Antwort benötigt","Recovery: reply needed","answer,cancel",true,"warning"),
-    StateUnresolved("state_unresolved","blocked","Orchestrator","Altabschluss prüfen","Check legacy completion","reconcile,enqueue,cancel",true,"error");
+    Backlog("backlog","backlog","Orchestrator","Eingereiht","Queued","edit,enqueue,implement,cancel",false,"info","technical"),
+    Ready("ready","ready","Orchestrator","Bereit","Ready","edit,enqueue,implement,cancel",false,"info","ready"),
+    InProgress("in_progress","in_progress","Implementer","Implementieren","Implementing","prompt,manual,cancel",false,"info","working"),
+    Blocked("blocked","blocked","Implementer","Blockiert","Blocked","prompt,manual,retry,cancel",true,"error","error"),
+    Review("review","review","Validation","Wartet auf Review","Waiting for review","validate,cancel",false,"info","technical"),
+    Validating("validating","validating","Validation","In Validierung","In validation","validate,approve,manual,cancel",false,"info","working"),
+    ValidationQueued("validation_queued","validating","Validation","Wartet auf Reviewer","Waiting for Reviewer","manual,cancel",false,"warning","technical"),
+    ValidationStarting("validation_starting","validating","Validation","Reviewer wird gestartet","Starting Reviewer","manual,cancel",false,"info","working"),
+    ValidationRecovering("validation_recovering","validating","Validation","Reviewer wird wiederhergestellt","Recovering Reviewer","manual,cancel",false,"warning","working"),
+    ValidationNeedsReply("validation_needs_reply","validating","Validation","Reviewer benötigt Antwort","Reviewer needs a reply","answer,manual,cancel",true,"warning","user"),
+    ValidationFinalizing("validation_finalizing","validating","Validation","Review wird gespeichert","Saving review","manual,cancel",false,"info","working"),
+    ReworkQueued("rework_queued","rework_queued","Implementer","Nacharbeit hat Vorrang","Rework takes priority","manual,cancel",false,"info","technical"),
+    Done("done","done","Completed","Abgeschlossen","Completed","reopen,implementation_prompt",false,"neutral","ready"),
+    Cancelled("cancelled","cancelled","Hidden","Abgebrochen","Cancelled","reopen",false,"neutral","inactive"),
+    Draft("draft","backlog","Hidden","Entwurf","Draft","edit,enqueue",false,"neutral","inactive"),
+    DispatchPreparing("dispatch_preparing","backlog","Orchestrator","Orchestrator wird vorbereitet","Preparing Orchestrator","cancel",false,"info","working"),
+    Dispatching("dispatching","backlog","Orchestrator","Dispatching","Dispatching","cancel",false,"info","working"),
+    DispatchWaiting("dispatch_waiting","backlog","Orchestrator","Orchestrator wartet","Orchestrator waiting","edit,cancel",false,"warning","technical"),
+    DispatchRetry("dispatch_retry","backlog","Orchestrator","Wartet auf Wiederholung","Waiting to retry","retry,cancel",false,"warning","technical"),
+    DispatchBlocked("dispatch_blocked","backlog","Orchestrator","Dispatching blockiert","Dispatching blocked","edit,retry,cancel",true,"error","error"),
+    WaitingRunner("waiting_runner","backlog","Orchestrator","Wartet auf Runner","Waiting for Runner","edit,cancel",true,"warning","technical"),
+    WaitingSource("waiting_source","backlog","Orchestrator","Warte auf freien Runner","Waiting for an available Runner","edit,cancel",true,"warning","technical"),
+    WaitingSession("waiting_session","backlog","Orchestrator","Wartet auf Session","Waiting for session","edit,cancel",true,"warning","technical"),
+    DiscussionQueued("discussion_queued","backlog","Orchestrator","Diskussion eingereiht","Discussion queued","edit,cancel",false,"info","technical"),
+    DiscussionPreparing("discussion_preparing","in_progress","Implementer","Diskussion wird vorbereitet","Preparing discussion","cancel",false,"info","working"),
+    DiscussionRunning("discussion_running","in_progress","Implementer","Diskussion läuft","Discussion running","prompt,cancel",false,"info","working"),
+    DiscussionNeedsReply("discussion_needs_reply","in_progress","Implementer","Diskussion: Antwort benötigt","Discussion: reply needed","answer,cancel",true,"warning","user"),
+    DiscussionNeedsDecision("discussion_needs_decision","in_progress","Implementer","Diskussion: Entscheidung benötigt","Discussion: decision needed","prompt,implement,close,cancel",true,"warning","user"),
+    DiscussionWaitingRunner("discussion_waiting_runner","in_progress","Implementer","Wartet auf Runner-Rückmeldung","Waiting for Runner update","cancel",false,"warning","technical"),
+    DiscussionClosed("discussion_closed","done","Completed","Diskussion abgeschlossen","Discussion closed","reopen",false,"neutral","ready"),
+    ImplementationQueued("implementation_queued","backlog","Orchestrator","Umsetzung eingereiht","Implementation queued","cancel",false,"info","technical"),
+    ImplementationPreparing("implementation_preparing","in_progress","Implementer","Wird vorbereitet","Preparing","manual,cancel",false,"info","working"),
+    ImplementationStarting("implementation_starting","in_progress","Implementer","Wird gestartet","Starting","manual,cancel",false,"info","working"),
+    ImplementationNeedsReply("implementation_needs_reply","in_progress","Implementer","Antwort benötigt","Reply needed","answer,cancel",true,"warning","user"),
+    ImplementationWaitingRunner("implementation_waiting_runner","in_progress","Implementer","Wartet auf Runner-Rückmeldung","Waiting for Runner update","cancel",false,"warning","technical"),
+    ExecutionReconnecting("execution_reconnecting","in_progress","Implementer","Runner verbindet sich mit OpenCode","Runner reconnecting to OpenCode","cancel",false,"warning","technical"),
+    ExecutionRestoringSession("execution_restoring_session","in_progress","Implementer","OpenCode-Session wird neu angelegt","Recreating OpenCode session","cancel",false,"info","working"),
+    ExecutionDeliveringPrompt("execution_delivering_prompt","in_progress","Implementer","Runner übermittelt Prompt an OpenCode","Runner delivering prompt to OpenCode","cancel",false,"info","working"),
+    ExecutionDeliveringFollowup("execution_delivering_followup","in_progress","Implementer","Runner übermittelt Zwischenprompt","Runner delivering follow-up","cancel",false,"info","working"),
+    ExecutionModelMissing("execution_model_missing","in_progress","Implementer","Modellzugang ist nicht vollständig konfiguriert","Model access configuration is incomplete","cancel",true,"error","error"),
+    ExecutionModelMismatch("execution_model_mismatch","in_progress","Implementer","Gespeicherte Modellzuordnung weicht vom Auftrag ab","Saved model assignment differs from command","cancel",true,"error","error"),
+    ExecutionWaitingSession("execution_waiting_session","in_progress","Implementer","OpenCode-Session fehlt","OpenCode session missing","manual,cancel",true,"error","error"),
+    ExecutionWaitingPromptReceipt("execution_waiting_prompt_receipt","in_progress","Implementer","Wartet auf Prompt-Annahme durch OpenCode","Waiting for OpenCode prompt admission","cancel",false,"warning","technical"),
+    ExecutionWaitingRuntime("execution_waiting_runtime","in_progress","Implementer","Wartet auf OpenCode-Laufzeitumgebung","Waiting for OpenCode runtime","cancel",false,"warning","technical"),
+    ManualHeld("manual_held","in_progress","Implementer","Session wird manuell geführt","Session under manual control","prompt,manual,handoff,cancel",false,"info","user"),
+    HandoffPending("handoff_pending","in_progress","Implementer","Übergabe an Factory läuft","Handing over to Factory","prompt,manual,cancel",false,"info","working"),
+    HandoffBlocked("handoff_blocked","blocked","Implementer","Übergabe blockiert","Handoff blocked","prompt,manual,retry,cancel",true,"error","error"),
+    SnapshotRetry("snapshot_retry","in_progress","Validation","Review-Snapshot wird erneut gesichert","Retrying review snapshot","manual,cancel",false,"info","working"),
+    ValidationManualQueued("validation_manual_queued","validating","Validation","Wartet auf Reviewer","Waiting for Reviewer","manual,cancel",false,"warning","technical"),
+    ValidationBlocked("validation_blocked","blocked","Validation","Validierung blockiert","Validation blocked","prompt,manual,validate,approve,cancel",true,"error","error"),
+    ValidationExhausted("validation_exhausted","blocked","Validation","Nacharbeit benötigt Entscheidung","Rework needs a decision","prompt,manual,validate,approve,cancel",true,"error","user"),
+    IntegrationQueued("integration_queued","in_progress","Validation","Reintegrieren","Reintegrating","cancel",false,"info","technical"),
+    IntegrationRetry("integration_retry","in_progress","Validation","Integration wird erneut versucht","Retrying integration","retry,cancel",false,"info","working"),
+    IntegrationCheckoutBlocked("integration_checkout_blocked","in_progress","Validation","Merger wird fortgesetzt","Resuming Merger","cancel",false,"warning","working"),
+    IntegrationCheckoutResume("integration_checkout_resume","in_progress","Validation","Git-Übernahme wird fortgesetzt","Resuming Git delivery","cancel",false,"info","working"),
+    TargetMainPending("target_main_pending","in_progress","Validation","Factory-Integration läuft","Factory integration in progress","cancel",false,"warning","working"),
+    TargetMainConfirmed("target_main_confirmed","done","Completed","Warten auf Abnahme","Waiting for acceptance","accept,implementation_prompt",false,"info","user"),
+    WaitingAcceptance("waiting_acceptance","done","Completed","Warten auf Abnahme","Waiting for acceptance","accept,implementation_prompt",false,"info","user"),
+    Accepted("accepted","done","Completed","Abgeschlossen","Completed","reopen,implementation_prompt",false,"neutral","ready"),
+    LegacyFactoryConfirmed("legacy_factory_confirmed","in_progress","Validation","Factory-Stand wird geprüft","Checking Factory state","reconcile,cancel",true,"warning","user"),
+    MergerExhausted("merger_exhausted","blocked","Validation","Merger benötigt Entscheidung","Merger needs a decision","validate,approve,cancel",true,"error","user"),
+    RecoveryQueued("recovery_queued","backlog","Orchestrator","Recovery eingereiht","Recovery queued","cancel",false,"info","technical"),
+    RecoveryNeedsReply("recovery_needs_reply","blocked","Orchestrator","Recovery: Antwort benötigt","Recovery: reply needed","answer,cancel",true,"warning","user"),
+    StateUnresolved("state_unresolved","blocked","Orchestrator","Altabschluss prüfen","Check legacy completion","reconcile,enqueue,cancel",true,"error","user");
     static final String CAPABILITY="typed-intent-state-v2";
-    final String code,lifecycle,column,de,en,actions,tone;
+    final String code,lifecycle,column,de,en,actions,tone,pillStatus;
     final boolean attention;
-    IntentState(String code,String lifecycle,String column,String de,String en,String actions,boolean attention,String tone) {
+    IntentState(String code,String lifecycle,String column,String de,String en,String actions,boolean attention,String tone,String pillStatus) {
         this.code=code;this.lifecycle=lifecycle;this.column=column;
         this.de=de;this.en=en;this.actions=actions;
         this.attention=attention;
         this.tone=tone;
+        this.pillStatus=pillStatus;
     }
     String label(boolean german) {return german?de:en;}
     boolean requiresAttention() {return attention;}
     String tone() {return tone;}
+    String pillStatus() {return pillStatus;}
     boolean permits(String action) {
         for(String allowed:actions.split(",")) if(allowed.equals(action)) return true;
         return false;
     }
     static IntentState parse(String code) {
-        if("target_main_blocked".equals(code)) return TargetMainPending;
-        if("discussion_uncertain".equals(code)) return DiscussionWaitingRunner;
-        if("implementation_uncertain".equals(code)) return ImplementationWaitingRunner;
         for(IntentState state:values()) if(state.code.equals(code)) return state;
         throw new IllegalArgumentException("Unsupported Intent state: "+code);
     }

@@ -22,77 +22,81 @@ Review ohne Git-Übernahme auf die Abnahme.
 `target_main_confirmed` bezeichnet aus Kompatibilitätsgründen den Git-Abschluss
 im maßgeblichen Factory-Stand. Eine lokale Kopie oder ein Runner-Abgleich
 ist dafür keine Voraussetzung und kann diesen Abschluss nicht zurückstufen.
-`target_main_blocked` ist entfernt; alte Nachrichten werden als
-`target_main_pending` gelesen. Lokale Änderungen werden ausschließlich
+Es werden ausschließlich die unten aufgeführten Statuskennungen akzeptiert.
+Lokale Änderungen werden ausschließlich
 nach ausdrücklichem Einreichen zur Factory übertragen.
 
 Erforderliches koordiniertes Update: Factory/API (Schema 97),
 Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich
 abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 
-| Kennung | Deutsch | English | Overview |
-| --- | --- | --- | --- |
-| `backlog` | Eingereiht | Queued | Orchestrator |
-| `ready` | Bereit | Ready | Orchestrator |
-| `in_progress` | Implementieren | Implementing | Implementer |
-| `blocked` | Blockiert | Blocked | Implementer |
-| `review` | Wartet auf Review | Waiting for review | Validierung |
-| `validating` | In Validierung | In validation | Validierung |
-| `validation_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung |
-| `validation_starting` | Reviewer wird gestartet | Starting Reviewer | Validierung |
-| `validation_recovering` | Reviewer wird wiederhergestellt | Recovering Reviewer | Validierung |
-| `validation_needs_reply` | Reviewer benötigt Antwort | Reviewer needs a reply | Validierung |
-| `validation_finalizing` | Review wird gespeichert | Saving review | Validierung |
-| `rework_queued` | Nacharbeit hat Vorrang | Rework takes priority | Implementer |
-| `done` | Abgeschlossen | Completed | Nicht im Overview |
-| `cancelled` | Abgebrochen | Cancelled | Nicht im Overview |
-| `draft` | Entwurf | Draft | Nicht im Overview |
-| `dispatch_preparing` | Orchestrator wird vorbereitet | Preparing Orchestrator | Orchestrator |
-| `dispatching` | Dispatching | Dispatching | Orchestrator |
-| `dispatch_waiting` | Orchestrator wartet | Orchestrator waiting | Orchestrator |
-| `dispatch_retry` | Wartet auf Wiederholung | Waiting to retry | Orchestrator |
-| `dispatch_blocked` | Dispatching blockiert | Dispatching blocked | Orchestrator |
-| `waiting_runner` | Wartet auf Runner | Waiting for Runner | Orchestrator |
-| `waiting_source` | Warte auf freien Runner | Waiting for an available Runner | Orchestrator |
-| `waiting_session` | Wartet auf Session | Waiting for session | Orchestrator |
-| `discussion_queued` | Diskussion eingereiht | Discussion queued | Orchestrator |
-| `discussion_preparing` | Diskussion wird vorbereitet | Preparing discussion | Implementer |
-| `discussion_running` | Diskussion läuft | Discussion running | Implementer |
-| `discussion_needs_reply` | Diskussion: Antwort benötigt | Discussion: reply needed | Implementer |
-| `discussion_needs_decision` | Diskussion: Entscheidung benötigt | Discussion: decision needed | Implementer |
-| `discussion_waiting_runner` | Wartet auf Runner-Rückmeldung | Waiting for Runner update | Implementer |
-| `discussion_closed` | Diskussion abgeschlossen | Discussion closed | Nicht im Overview |
-| `implementation_queued` | Umsetzung eingereiht | Implementation queued | Orchestrator |
-| `implementation_preparing` | Wird vorbereitet | Preparing | Implementer |
-| `implementation_starting` | Wird gestartet | Starting | Implementer |
-| `implementation_needs_reply` | Antwort benötigt | Reply needed | Implementer |
-| `implementation_waiting_runner` | Wartet auf Runner-Rückmeldung | Waiting for Runner update | Implementer |
-| `execution_reconnecting` | Runner verbindet sich mit OpenCode | Runner reconnecting to OpenCode | Implementer |
-| `execution_restoring_session` | OpenCode-Session wird neu angelegt | Recreating OpenCode session | Implementer |
-| `execution_delivering_prompt` | Runner übermittelt Prompt an OpenCode | Runner delivering prompt to OpenCode | Implementer |
-| `execution_delivering_followup` | Runner übermittelt Zwischenprompt | Runner delivering follow-up | Implementer |
-| `execution_model_missing` | Modellzugang ist nicht vollständig konfiguriert | Model access configuration is incomplete | Implementer |
-| `execution_model_mismatch` | Gespeicherte Modellzuordnung weicht vom Auftrag ab | Saved model assignment differs from command | Implementer |
-| `execution_waiting_session` | OpenCode-Session fehlt | OpenCode session missing | Implementer |
-| `execution_waiting_prompt_receipt` | Wartet auf Prompt-Annahme durch OpenCode | Waiting for OpenCode prompt admission | Implementer |
-| `execution_waiting_runtime` | Wartet auf OpenCode-Laufzeitumgebung | Waiting for OpenCode runtime | Implementer |
-| `manual_held` | Session wird manuell geführt | Session under manual control | Implementer |
-| `handoff_pending` | Übergabe an Factory läuft | Handing over to Factory | Implementer |
-| `handoff_blocked` | Übergabe blockiert | Handoff blocked | Implementer |
-| `snapshot_retry` | Review-Snapshot wird erneut gesichert | Retrying review snapshot | Validierung |
-| `validation_manual_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung |
-| `validation_blocked` | Validierung blockiert | Validation blocked | Validierung |
-| `validation_exhausted` | Nacharbeit benötigt Entscheidung | Rework needs a decision | Validierung |
-| `integration_queued` | Reintegrieren | Reintegrating | Validierung |
-| `integration_retry` | Integration wird erneut versucht | Retrying integration | Validierung |
-| `integration_checkout_blocked` | Merger wird fortgesetzt | Resuming Merger | Validierung |
-| `integration_checkout_resume` | Git-Übernahme wird fortgesetzt | Resuming Git delivery | Validierung |
-| `target_main_pending` | Factory-Integration läuft | Factory integration in progress | Validierung |
-| `target_main_confirmed` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme |
-| `waiting_acceptance` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme |
-| `accepted` | Abgeschlossen | Completed | Nicht im Overview |
-| `legacy_factory_confirmed` | Factory-Stand wird geprüft | Checking Factory state | Validierung |
-| `merger_exhausted` | Merger benötigt Entscheidung | Merger needs a decision | Validierung |
-| `recovery_queued` | Recovery eingereiht | Recovery queued | Orchestrator |
-| `recovery_needs_reply` | Recovery: Antwort benötigt | Recovery: reply needed | Orchestrator |
-| `state_unresolved` | Altabschluss prüfen | Check legacy completion | Orchestrator |
+Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = blau,
+technical = lila, user = gelb, error = rot, inactive = grau.
+UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
+
+| Kennung | Deutsch | English | Overview | Pill-Status |
+| --- | --- | --- | --- | --- |
+| `backlog` | Eingereiht | Queued | Orchestrator | technical |
+| `ready` | Bereit | Ready | Orchestrator | ready |
+| `in_progress` | Implementieren | Implementing | Implementer | working |
+| `blocked` | Blockiert | Blocked | Implementer | error |
+| `review` | Wartet auf Review | Waiting for review | Validierung | technical |
+| `validating` | In Validierung | In validation | Validierung | working |
+| `validation_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung | technical |
+| `validation_starting` | Reviewer wird gestartet | Starting Reviewer | Validierung | working |
+| `validation_recovering` | Reviewer wird wiederhergestellt | Recovering Reviewer | Validierung | working |
+| `validation_needs_reply` | Reviewer benötigt Antwort | Reviewer needs a reply | Validierung | user |
+| `validation_finalizing` | Review wird gespeichert | Saving review | Validierung | working |
+| `rework_queued` | Nacharbeit hat Vorrang | Rework takes priority | Implementer | technical |
+| `done` | Abgeschlossen | Completed | Nicht im Overview | ready |
+| `cancelled` | Abgebrochen | Cancelled | Nicht im Overview | inactive |
+| `draft` | Entwurf | Draft | Nicht im Overview | inactive |
+| `dispatch_preparing` | Orchestrator wird vorbereitet | Preparing Orchestrator | Orchestrator | working |
+| `dispatching` | Dispatching | Dispatching | Orchestrator | working |
+| `dispatch_waiting` | Orchestrator wartet | Orchestrator waiting | Orchestrator | technical |
+| `dispatch_retry` | Wartet auf Wiederholung | Waiting to retry | Orchestrator | technical |
+| `dispatch_blocked` | Dispatching blockiert | Dispatching blocked | Orchestrator | error |
+| `waiting_runner` | Wartet auf Runner | Waiting for Runner | Orchestrator | technical |
+| `waiting_source` | Warte auf freien Runner | Waiting for an available Runner | Orchestrator | technical |
+| `waiting_session` | Wartet auf Session | Waiting for session | Orchestrator | technical |
+| `discussion_queued` | Diskussion eingereiht | Discussion queued | Orchestrator | technical |
+| `discussion_preparing` | Diskussion wird vorbereitet | Preparing discussion | Implementer | working |
+| `discussion_running` | Diskussion läuft | Discussion running | Implementer | working |
+| `discussion_needs_reply` | Diskussion: Antwort benötigt | Discussion: reply needed | Implementer | user |
+| `discussion_needs_decision` | Diskussion: Entscheidung benötigt | Discussion: decision needed | Implementer | user |
+| `discussion_waiting_runner` | Wartet auf Runner-Rückmeldung | Waiting for Runner update | Implementer | technical |
+| `discussion_closed` | Diskussion abgeschlossen | Discussion closed | Nicht im Overview | ready |
+| `implementation_queued` | Umsetzung eingereiht | Implementation queued | Orchestrator | technical |
+| `implementation_preparing` | Wird vorbereitet | Preparing | Implementer | working |
+| `implementation_starting` | Wird gestartet | Starting | Implementer | working |
+| `implementation_needs_reply` | Antwort benötigt | Reply needed | Implementer | user |
+| `implementation_waiting_runner` | Wartet auf Runner-Rückmeldung | Waiting for Runner update | Implementer | technical |
+| `execution_reconnecting` | Runner verbindet sich mit OpenCode | Runner reconnecting to OpenCode | Implementer | technical |
+| `execution_restoring_session` | OpenCode-Session wird neu angelegt | Recreating OpenCode session | Implementer | working |
+| `execution_delivering_prompt` | Runner übermittelt Prompt an OpenCode | Runner delivering prompt to OpenCode | Implementer | working |
+| `execution_delivering_followup` | Runner übermittelt Zwischenprompt | Runner delivering follow-up | Implementer | working |
+| `execution_model_missing` | Modellzugang ist nicht vollständig konfiguriert | Model access configuration is incomplete | Implementer | error |
+| `execution_model_mismatch` | Gespeicherte Modellzuordnung weicht vom Auftrag ab | Saved model assignment differs from command | Implementer | error |
+| `execution_waiting_session` | OpenCode-Session fehlt | OpenCode session missing | Implementer | error |
+| `execution_waiting_prompt_receipt` | Wartet auf Prompt-Annahme durch OpenCode | Waiting for OpenCode prompt admission | Implementer | technical |
+| `execution_waiting_runtime` | Wartet auf OpenCode-Laufzeitumgebung | Waiting for OpenCode runtime | Implementer | technical |
+| `manual_held` | Session wird manuell geführt | Session under manual control | Implementer | user |
+| `handoff_pending` | Übergabe an Factory läuft | Handing over to Factory | Implementer | working |
+| `handoff_blocked` | Übergabe blockiert | Handoff blocked | Implementer | error |
+| `snapshot_retry` | Review-Snapshot wird erneut gesichert | Retrying review snapshot | Validierung | working |
+| `validation_manual_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung | technical |
+| `validation_blocked` | Validierung blockiert | Validation blocked | Validierung | error |
+| `validation_exhausted` | Nacharbeit benötigt Entscheidung | Rework needs a decision | Validierung | user |
+| `integration_queued` | Reintegrieren | Reintegrating | Validierung | technical |
+| `integration_retry` | Integration wird erneut versucht | Retrying integration | Validierung | working |
+| `integration_checkout_blocked` | Merger wird fortgesetzt | Resuming Merger | Validierung | working |
+| `integration_checkout_resume` | Git-Übernahme wird fortgesetzt | Resuming Git delivery | Validierung | working |
+| `target_main_pending` | Factory-Integration läuft | Factory integration in progress | Validierung | working |
+| `target_main_confirmed` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
+| `waiting_acceptance` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
+| `accepted` | Abgeschlossen | Completed | Nicht im Overview | ready |
+| `legacy_factory_confirmed` | Factory-Stand wird geprüft | Checking Factory state | Validierung | user |
+| `merger_exhausted` | Merger benötigt Entscheidung | Merger needs a decision | Validierung | user |
+| `recovery_queued` | Recovery eingereiht | Recovery queued | Orchestrator | technical |
+| `recovery_needs_reply` | Recovery: Antwort benötigt | Recovery: reply needed | Orchestrator | user |
+| `state_unresolved` | Altabschluss prüfen | Check legacy completion | Orchestrator | user |

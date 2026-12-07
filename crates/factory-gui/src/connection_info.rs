@@ -122,7 +122,7 @@ impl RunnerDetails<'_> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum SyncBar { Unknown, Current, Syncing, Failed, Action }
+pub(crate) enum SyncBar { Unknown, Current, Syncing, Technical, Failed, Action }
 
 impl SyncBar {
     fn color(self, ctx: &egui::Context) -> Color32 {
@@ -137,6 +137,7 @@ impl SyncBar {
             }
             Self::Failed => RED,
             Self::Action => AMBER,
+            Self::Technical => crate::app::PURPLE,
         }
     }
 }
@@ -158,9 +159,10 @@ pub(crate) fn header_runners(ui: &egui::Ui, app: &App) -> Vec<(RunnerId, HeaderI
             FontId::proportional(12.0), color, 120.0);
         let detail = HeaderItem::line(ui, version_text(Some(&details.runner.version), None), 11.0, MUTED, 120.0);
         let sync = match details.sync {
-            Some(status) if details.online() && status.blocked > 0 => SyncBar::Failed,
             Some(status) if details.online() && status.syncing => SyncBar::Syncing,
+            Some(status) if details.online() && status.blocked > 0 => SyncBar::Technical,
             Some(status) if details.online() && status.projects > 0 && status.behind == 0 => SyncBar::Current,
+            Some(status) if details.online() && status.projects > 0 => SyncBar::Technical,
             _ => SyncBar::Unknown,
         };
         (details.runner.id, HeaderItem { icon: details.icon(), icon_color: details.icon_color(), detail_color: MUTED,
@@ -173,12 +175,10 @@ fn factory_sync(app: &App) -> SyncBar {
         return SyncBar::Unknown;
     };
     let Some(projects) = &presence.projects else { return SyncBar::Unknown; };
-    if projects.values().any(|state| state.conflicted || state.integration.blocked) {
-        SyncBar::Failed
-    } else if projects.values().any(|state| state.integration.working) {
+    if projects.values().any(|state| state.integration.working) {
         SyncBar::Syncing
-    } else if projects.values().any(|state| state.integration.waiting > 0) {
-        SyncBar::Action
+    } else if projects.values().any(|state| state.conflicted || state.integration.blocked || state.integration.waiting > 0) {
+        SyncBar::Technical
     } else if presence.runners.iter().any(|runner| !app.runner_removed(runner.id)
         && runner.connection == ConnectionState::Online && runner.project_sync.is_some_and(|sync| sync.syncing)) {
         SyncBar::Syncing
@@ -198,6 +198,7 @@ pub(crate) fn header_factory(ui: &egui::Ui, app: &App, status: &str, color: Colo
         SyncBar::Failed => crate::tr!("Sync fehlgeschlagen"),
         SyncBar::Syncing => crate::tr!("Sync läuft"),
         SyncBar::Action => crate::tr!("Zielbranch wird abgeglichen"),
+        SyncBar::Technical => crate::tr!("Wartet auf Integration"),
         _ => crate::tr!("Sync-Status unbekannt"),
     };
     let title = crate::tr!("Verbindungsübersicht");
@@ -258,7 +259,7 @@ mod tests {
             }
             app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
             app.receive();
-            assert_eq!(factory_sync(&app), SyncBar::Failed);
+            assert_eq!(factory_sync(&app), SyncBar::Technical);
             assert_eq!(crate::project_sync_view::personal_status(&app).0, SyncBar::Action);
             assert_eq!(super::runners(&app).next().unwrap().sync, presence.runners[0].project_sync);
         }

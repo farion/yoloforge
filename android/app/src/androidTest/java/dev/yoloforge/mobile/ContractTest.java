@@ -85,7 +85,7 @@ public final class ContractTest {
         assertEquals(running,flow.status(ticket));
         assertNotNull(flow.discussionQuestionBlocker(turn));
         question.put("state","unknown");
-        ticket.put("status","discussion_uncertain");
+        ticket.put("status","discussion_waiting_runner");
         assertEquals(IntentState.DiscussionWaitingRunner.label(true),flow.status(ticket));
         assertNotNull(flow.discussionQuestionBlocker(turn));
         questions.remove(1);

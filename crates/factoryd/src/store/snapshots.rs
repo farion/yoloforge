@@ -292,7 +292,7 @@ mod tests {
             ("done", "implementer", "succeeded", PUBLICATION_CONFIRMED_PREFIX, None, true),
             ("done", "implementer", "succeeded", PUBLICATION_PREPARED_PREFIX, None, true),
             ("in_progress", "implementer", "succeeded", PUBLICATION_PREPARED_PREFIX, None, false),
-            ("target_main_blocked", "implementer", "succeeded", PUBLICATION_BLOCKED_PREFIX, None, false),
+            ("target_main_pending", "implementer", "succeeded", PUBLICATION_BLOCKED_PREFIX, None, false),
             ("target_main_pending", "implementer", "succeeded", "success without publication", None, false),
             ("implementation_needs_reply", "implementer", "succeeded", PUBLICATION_CONFIRMED_PREFIX, Some("pending"), false),
             ("done", "implementer", "succeeded", PUBLICATION_CONFIRMED_PREFIX, Some("answered"), true),

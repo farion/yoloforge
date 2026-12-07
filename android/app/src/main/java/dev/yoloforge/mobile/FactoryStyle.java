@@ -33,7 +33,7 @@ final class FactoryStyle {
     static final int CONTROL=0xff2a303b, SELECTED=0xff1e3045, HOVER=0xff364151, LINE=0xff2c323e;
     private static final int NAVIGATION_ACTION_HOVER=0xff465161;
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
-    static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54;
+    static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54, PURPLE=0xffb48feb;
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
     static final int INTENT_ACTION_FILL=0xff2d4057;
     static final int FLOW_TITLE_SIZE=14, FLOW_META_SIZE=12;
@@ -253,6 +253,60 @@ final class FactoryStyle {
         view.setMaxLines(1);
         view.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return view;
+    }
+
+    static int statusIcon(int color) {
+        return color==GREEN?R.drawable.ic_check_circle:color==BLUE?R.drawable.ic_gear_six:
+            color==PURPLE?R.drawable.ic_clock:color==AMBER?R.drawable.ic_question:
+            color==RED?R.drawable.ic_warning_circle:R.drawable.ic_minus;
+    }
+
+    static TextView statusPill(Context context,String text,int color) {
+        TextView view=new StatusPill(context);
+        view.setTextSize(12);
+        view.setPaddingRelative(dp(context,9),dp(context,4),dp(context,9),dp(context,4));
+        view.setMaxLines(1);
+        view.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        updateStatusPill(view,text,color);
+        return view;
+    }
+
+    static void updateStatusPill(TextView view,String text,int color) {
+        if(view instanceof StatusPill pill) {
+            if(pill.spin!=null){pill.spin.cancel();pill.spin=null;}
+        }
+        view.setText(text);view.setTextColor(color);
+        view.setBackground(fill(view.getContext(),pillFill(color),6));
+        Drawable glyph=view.getContext().getDrawable(statusIcon(color)).mutate();
+        glyph.setTint(color);
+        if(color==BLUE&&view instanceof StatusPill pill) {
+            var rotation=new android.graphics.drawable.RotateDrawable();
+            rotation.setDrawable(glyph);rotation.setFromDegrees(0);rotation.setToDegrees(360);
+            glyph=rotation;
+            pill.spin=android.animation.ObjectAnimator.ofInt(rotation,"level",0,10000);
+            pill.spin.setDuration(2400);
+            pill.spin.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            pill.spin.setInterpolator(new android.view.animation.LinearInterpolator());
+        }
+        int size=dp(view.getContext(),12);
+        glyph.setBounds(0,0,size,size);
+        view.setCompoundDrawablesRelative(glyph,null,null,null);
+        view.setCompoundDrawablePadding(dp(view.getContext(),4));
+        view.setTooltipText(text);
+        if(view instanceof StatusPill pill)pill.updateAnimation();
+    }
+
+    private static final class StatusPill extends TextView {
+        android.animation.ObjectAnimator spin;
+        StatusPill(Context context){super(context);}
+        void updateAnimation(){
+            if(spin==null)return;
+            if(isAttachedToWindow()&&isShown()){if(!spin.isStarted())spin.start();}
+            else spin.cancel();
+        }
+        @Override protected void onAttachedToWindow(){super.onAttachedToWindow();updateAnimation();}
+        @Override protected void onDetachedFromWindow(){if(spin!=null)spin.cancel();super.onDetachedFromWindow();}
+        @Override protected void onVisibilityChanged(View view,int visibility){super.onVisibilityChanged(view,visibility);updateAnimation();}
     }
 
     static ImageButton intentCardPillAction(Context context,int resource,String label) {

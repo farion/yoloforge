@@ -46,11 +46,9 @@ mod tests {
         assert_eq!(TicketState::parse("a newly invented state"),None);
     }
     #[test]
-    fn retired_generic_execution_states_are_read_aliases_not_emitted_statuses() {
+    fn runner_wait_states_use_only_canonical_names() {
         assert!(TicketState::HandoffPending.permits("prompt"));
         assert!(TicketState::HandoffPending.permits("manual"));
-        assert_eq!(TicketState::parse("discussion_uncertain"),Some(TicketState::DiscussionWaitingRunner));
-        assert_eq!(TicketState::parse("implementation_uncertain"),Some(TicketState::ImplementationWaitingRunner));
         for &state in TicketState::ALL {
             assert!(!state.code().ends_with("_uncertain"));
             assert!(!state.label_de().contains("Nachweis"));
@@ -61,13 +59,14 @@ mod tests {
     }
 
     #[test]
-    fn retired_checkout_blocker_is_only_a_read_compatibility_alias() {
-        assert_eq!(TicketState::parse("target_main_blocked"),Some(TicketState::TargetMainPending));
-        let state:TicketState=serde_json::from_str("\"target_main_blocked\"").unwrap();
-        assert_eq!(state,TicketState::TargetMainPending);
-        assert_eq!(serde_json::to_string(&state).unwrap(),"\"target_main_pending\"");
-        assert!(!state.requires_attention());
-        assert!(!TicketState::ALL.iter().any(|state|state.code()=="target_main_blocked"));
+    fn removed_state_aliases_are_rejected_by_both_parsers() {
+        for removed in ["target_main_blocked", "discussion_uncertain", "implementation_uncertain"] {
+            assert_eq!(TicketState::parse(removed), None);
+            assert!(serde_json::from_value::<TicketState>(serde_json::json!(removed)).is_err());
+            assert!(!TicketState::ALL.iter().any(|state| state.code() == removed));
+        }
+        assert_eq!(TicketState::parse("target_main_pending"), Some(TicketState::TargetMainPending));
+        assert!(!TicketState::TargetMainPending.requires_attention());
     }
 
     #[test]
