@@ -179,6 +179,9 @@ impl Store {
         if input.offset<log.len() as u64 {
             let end=(input.offset as usize).saturating_add(input.log.len());
             if log.get(input.offset as usize..end)!=Some(input.log.as_bytes()) {return Err(StoreError::WorkConflict);}
+            db.execute("UPDATE project_validation_runs SET lease_until=$1 WHERE id=$2",
+                params![crate::unix_ms()+LEASE,id.to_string()])?;
+            db.commit()?;
             return Ok(true);
         }
         log.extend_from_slice(input.log.as_bytes());

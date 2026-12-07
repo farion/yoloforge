@@ -1,0 +1,150 @@
+use anyhow::{Context,Result,ensure};
+use factory_core::*;
+use factory_protocol::{client::FactoryClient,project_checks as wire,project_sync};
+use std::{path::Path,process::Stdio,sync::{Arc,atomic::{AtomicU64,Ordering}},time::Duration};
+use tokio::{io::{AsyncRead,AsyncReadExt},process::Command,sync::mpsc};
+
+pub(crate) async fn publish_engineer(client: &FactoryClient,runner: RunnerId,reg: RegistrationId,
+    checkout: &factory_protocol::releases::Checkout,command: CommandId) -> Result<()> {
+    let checkout=checkout.clone();
+    let (project,oid,_dir,bundle)=tokio::task::spawn_blocking(move || -> Result<_> {
+        let (path,oid)=crate::releases::checked_checkout(&checkout)?;
+        let (dir,bundle)=crate::project_sync::bundle(&path,&oid,None)?;
+        Ok((checkout.project,oid,dir,bundle))
+    }).await??;
+    let _:()=client.submit_integration(&format!("/v1/runners/{runner}/project-engineer/{project}"),
+        Some(reg),&wire::Publish {command,oid},&bundle).await?;
+    Ok(())
+}
+
+async fn pipe<R:AsyncRead+Unpin>(mut reader:R,sender:mpsc::Sender<Vec<u8>>) {
+    let mut buffer=[0;8192];
+    loop {
+        match reader.read(&mut buffer).await {
+            Ok(0)|Err(_)=>break,
+            Ok(n)=>if sender.send(buffer[..n].to_vec()).await.is_err() {break;},
+        }
+    }
+}
+
+async fn report(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,id:RequestId,
+    update:&wire::Update) -> Result<()> {
+    // Same offset and bytes are safe to retry after an acknowledgement is lost.
+    for _ in 0..3 {
+        match client.update_project_check(runner,reg,id,update).await {
+            Ok(true)=>return Ok(()),
+            Ok(false)=>anyhow::bail!("Validation ownership expired; stop this execution"),
+            Err(_)=>tokio::time::sleep(Duration::from_secs(1)).await,
+        }
+    }
+    anyhow::bail!("Factory unavailable; validation stopped without publishing success")
+}
+
+pub(crate) async fn execute(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:wire::Job) {
+    let offset=Arc::new(AtomicU64::new(0));
+    let heartbeat={
+        let (client,offset,job)=(client.clone(),offset.clone(),job.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                if !matches!(client.update_project_check(runner,reg,job.id,
+                    &wire::Update{offset:offset.load(Ordering::SeqCst),..Default::default()}).await,Ok(true)) {
+                    break;
+                }
+            }
+        })
+    };
+    let result=run(client,runner,reg,&job,&offset).await;
+    heartbeat.abort();
+    if let Err(error)=result {
+        let _=report(client,runner,reg,job.id,&wire::Update {
+            offset:offset.load(Ordering::SeqCst),log:format!("\nValidation execution error: {error:#}\n"),
+            exit_code:Some(2),script_error:true,
+        }).await;
+    }
+}
+
+async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire::Job,
+    offset:&AtomicU64) -> Result<()> {
+    let directory=tempfile::Builder::new().prefix("factory-validation-").tempdir()?;
+    let bundle=directory.path().join("candidate.bundle");
+    client.sync_bundle(runner,reg,job.project,&project_sync::Download {oid:job.commit.clone(),from:None},&bundle).await?;
+    let root=directory.path().join("source");
+    let source=root.clone();
+    let oid=job.commit.clone();
+    tokio::task::spawn_blocking(move ||prepare(&source,&bundle,&oid)).await??;
+    let script=root.join(wire::SCRIPT);
+    ensure!(script.is_file() && !script.is_symlink(),"Missing ordinary tracked .factory/validate.sh; Project Engineer setup required");
+    let mut command=Command::new("bash");
+    command.arg("--").arg(crate::workspace::git_path(&script)?.as_ref()).current_dir(&root)
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    for (name,_) in std::env::vars_os() {
+        let name_upper=name.to_string_lossy().to_ascii_uppercase();
+        if matches!(name_upper.as_str(),"FACTORY_TOKEN"|"FACTORY_TOKEN_FILE"|"BASH_ENV"|"ENV"|
+            "DATABASE_URL"|"TEST_DATABASE_URL"|"FACTORY_TEST_DATABASE_URL"|"FACTORY_TEST_POSTGRES_URL"|
+            "PGHOST"|"PGPORT"|"PGDATABASE"|"PGUSER"|"PGPASSWORD"|"PGSERVICE") {
+            command.env_remove(name);
+        }
+    }
+    command.env("FACTORY_VALIDATION_COMMIT",&job.commit)
+        .env("FACTORY_VALIDATION_RUNNER_ID",runner.to_string())
+        .env("FACTORY_VALIDATION_ID",job.id.to_string());
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child=command.spawn().context("Cannot start validation Bash interpreter")?;
+    let (sender,mut receiver)=mpsc::channel(16);
+    let stdout=tokio::spawn(pipe(child.stdout.take().context("Missing stdout")?,sender.clone()));
+    let stderr=tokio::spawn(pipe(child.stderr.take().context("Missing stderr")?,sender));
+    let outcome=async {
+        while let Some(bytes)=receiver.recv().await {
+            let log=String::from_utf8_lossy(&bytes).into_owned();
+            report(client,runner,reg,job.id,&wire::Update {offset:offset.load(Ordering::SeqCst),
+                log:log.clone(),..Default::default()}).await?;
+            offset.fetch_add(log.len() as u64,Ordering::SeqCst);
+        }
+        stdout.await?;
+        stderr.await?;
+        let status=child.wait().await?;
+        // A validator may explicitly use exit 2 for tooling/setup problems.
+        // Other failures are diagnosed by the Engineer before code repair.
+        report(client,runner,reg,job.id,&wire::Update {offset:offset.load(Ordering::SeqCst),
+            exit_code:Some(status.code().unwrap_or(-1)),script_error:status.code()==Some(2),
+            ..Default::default()}).await
+    }.await;
+    if outcome.is_err() {
+        #[cfg(unix)]
+        if let Some(pid)=child.id() {unsafe {libc::kill(-(pid as i32),libc::SIGKILL);}}
+        let _=child.kill().await;
+    }
+    outcome
+}
+
+fn prepare(root:&Path,bundle:&Path,oid:&str) -> Result<()> {
+    std::fs::create_dir(root)?;
+    crate::workspace::git(root,&["init","--quiet"])?;
+    crate::project_sync::import(root,oid,bundle)?;
+    crate::workspace::git(root,&["-c","core.hooksPath=/dev/null","checkout","--detach",oid])?;
+    ensure!(crate::workspace::git(root,&["rev-parse","HEAD"])?==oid,"Validation checkout differs from candidate");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validation_workspace_is_an_exact_isolated_commit_and_preserves_checkout_edits() {
+        let directory=tempfile::tempdir().unwrap();
+        let repo=directory.path().join("repo");std::fs::create_dir(&repo).unwrap();
+        let git=|args:&[&str]|crate::workspace::git(&repo,args).unwrap();
+        git(&["init","--quiet"]);git(&["config","user.name","Test"]);git(&["config","user.email","test@example.com"]);
+        std::fs::write(repo.join("value"),"committed").unwrap();
+        git(&["add","."]);git(&["commit","-qm","fixture"]);
+        let oid=git(&["rev-parse","HEAD"]);
+        std::fs::write(repo.join("value"),"uncommitted").unwrap();
+        let (_bundle_dir,bundle)=crate::project_sync::bundle(&repo,&oid,None).unwrap();
+        let source=directory.path().join("validation");
+        prepare(&source,&bundle,&oid).unwrap();
+        assert_eq!(std::fs::read_to_string(source.join("value")).unwrap(),"committed");
+        assert_eq!(std::fs::read_to_string(repo.join("value")).unwrap(),"uncommitted");
+    }
+}

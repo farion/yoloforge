@@ -52,7 +52,21 @@ impl Drop for Listener {
 
 async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId) {
     loop {
+        match client.next_project_check(runner,registration).await {
+            Ok(Some(job))=>{
+                crate::project_checks::execute(&client,runner,registration,job).await;
+                continue;
+            },
+            _=>{},
+        }
         if let Ok(checkouts) = client.release_checkouts(runner, registration).await {
+            for checkout in &checkouts {
+                if let Ok(Some(command))=client.engineer_publication(runner,registration,checkout.project).await {
+                    if let Err(error)=crate::project_checks::publish_engineer(&client,runner,registration,checkout,command).await {
+                        eprintln!("Project Engineer publication: {error:#}");
+                    }
+                }
+            }
             let observations = tokio::task::spawn_blocking(move || {
                 checkouts
                     .iter()
@@ -62,6 +76,9 @@ async fn listen(client: FactoryClient, runner: RunnerId, registration: Registrat
                         Some(Observation {
                             checkout: c.clone(),
                             configuration: config,
+                            checks:factory_protocol::project_checks::Observation {
+                                commit:commit.clone(),validation:blob(&path,&commit,factory_protocol::project_checks::SCRIPT).ok().flatten(),
+                            },
                         })
                     })
                     .collect::<Vec<_>>()

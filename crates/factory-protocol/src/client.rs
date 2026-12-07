@@ -205,6 +205,22 @@ impl FactoryClient {
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(4)).send().await).await
     }
 
+    pub async fn next_project_check(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<crate::project_checks::Job>,ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/validations/next",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+    }
+
+    pub async fn update_project_check(&self, runner: RunnerId, registration: RegistrationId,id: RequestId,
+        input: &crate::project_checks::Update) -> Result<bool,ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/validations/{id}",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).timeout(Duration::from_secs(5)).json(input).send().await).await
+    }
+
+    pub async fn engineer_publication(&self, runner: RunnerId, registration: RegistrationId,project: ProjectId) -> Result<Option<CommandId>,ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/project-engineer/{project}",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+    }
+
     pub async fn listen_for_release(&self, runner: RunnerId, registration: RegistrationId, observations: &[releases::Observation]) -> Result<Option<releases::Job>, ClientError> {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/releases/listen", self.base))
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(5)).json(observations).send().await).await

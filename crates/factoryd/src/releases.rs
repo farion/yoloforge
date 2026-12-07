@@ -206,7 +206,7 @@ pub(super) async fn listen(
         // Never hold the registry/listener locks while admitting agent work.
         drop(registry);
         drop(listeners);
-        let _=tokio::task::spawn_blocking(move || -> store::Result<()> {
+        let _=tokio::task::spawn_blocking(move || -> std::result::Result<(),StoreError> {
             for (observation,choice) in observations.into_iter().zip(choices) {
                 store.engineer_observe(observation.checkout.project,choice,&observation.checks)?;
             }
