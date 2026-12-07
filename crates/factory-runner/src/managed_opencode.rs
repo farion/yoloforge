@@ -127,7 +127,7 @@ fn private_replacement_supports_long_paths_and_existing_files() {
     replace_private(&path, b"first").unwrap();
     replace_private(&path, b"replacement").unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"replacement");
-    factory_platform::ensure_private(&path).unwrap();
+    factory_platform::ensure_private(&path.canonicalize().unwrap()).unwrap();
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
 }
 
