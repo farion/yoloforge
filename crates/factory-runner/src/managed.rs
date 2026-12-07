@@ -265,7 +265,7 @@ pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Resu
             } else {
                 std::borrow::Cow::Borrowed(plan.source.as_str())
             };
-            let mut command = tokio::process::Command::new("git");
+            let mut command = tokio::process::Command::from(factory_platform::background_command("git"));
             for (key, _) in std::env::vars_os() {
                 if key.to_string_lossy().starts_with("GIT_") {
                     command.env_remove(key);

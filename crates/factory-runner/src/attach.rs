@@ -23,7 +23,7 @@ pub async fn fetch_repository(args: &Args, id: CommandId) -> Result<()> {
     async fn git(path: &std::path::Path, args: &[&str]) -> Result<String> {
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(90),
-            tokio::process::Command::new("git")
+            tokio::process::Command::from(factory_platform::background_command("git"))
                 .current_dir(path)
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .args(args)

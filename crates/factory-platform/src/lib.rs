@@ -8,6 +8,18 @@ pub mod child_job;
 
 pub const GUI_LIFETIME_PIPE: &str = "YOLOFORGE_GUI_LIFETIME_PIPE";
 
+/// Background tools must not open a console or steal focus on Windows.
+pub fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    command
+}
+
 /// Only GUI-owned services use stdin as a lifetime pipe. A plain thread lets
 /// independent shutdown paths exit without joining a blocked async stdin read.
 pub fn watch_gui_lifetime(on_close: impl FnOnce() + Send + 'static) -> Result<()> {

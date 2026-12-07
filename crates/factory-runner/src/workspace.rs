@@ -8,7 +8,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -281,7 +281,7 @@ fn git_status_with_input(
     let out = tempfile::tempfile()?;
     let err = tempfile::tempfile()?;
     let network = timeout == Duration::from_secs(60);
-    let mut command = Command::new("git");
+    let mut command = factory_platform::background_command("git");
     // Git for Windows rejects a long explicit GIT_DIR before core.longpaths
     // applies, and passes that value to helpers such as pack-objects. Address
     // bare repositories by their short name relative to the direct parent.

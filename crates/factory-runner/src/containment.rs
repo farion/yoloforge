@@ -73,7 +73,7 @@ fn config(args: &Args, stream: StreamId) -> Result<Config> {
     Ok(config)
 }
 pub(crate) async fn docker(config: &Config, args: &[&str]) -> Result<Vec<u8>> {
-    let mut command = Command::new("docker");
+    let mut command = Command::from(factory_platform::background_command("docker"));
     command
         .arg("--host")
         .arg(format!("unix://{}", config.docker_socket.display()))

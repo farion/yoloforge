@@ -97,7 +97,7 @@ impl ProcessGroup {
             #[cfg(unix)]
             unsafe {libc::kill(-(pid as i32),libc::SIGKILL);}
             #[cfg(windows)]
-            let _=std::process::Command::new("taskkill")
+            let _=factory_platform::background_command("taskkill")
                 .args(["/PID",&pid.to_string(),"/T","/F"]).spawn();
         }
     }
@@ -118,7 +118,7 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     ensure!(entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "),
         "Validation script must be an ordinary tracked file");
     ensure!(script.is_file() && !script.is_symlink(),"Missing ordinary tracked .factory/validate.sh; Project Engineer setup required");
-    let mut command=Command::new("bash");
+    let mut command=Command::from(factory_platform::background_command("bash"));
     command.arg("--").arg(crate::workspace::git_path(&script)?.as_ref()).current_dir(&root)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     for (name,_) in std::env::vars_os() {

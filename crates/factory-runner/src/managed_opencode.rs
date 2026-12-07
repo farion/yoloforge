@@ -213,7 +213,7 @@ pub(crate) async fn start(
     let password = format!("{}{}", RequestId::new(), RequestId::new());
     let url = format!("http://127.0.0.1:{port}");
     let command = || {
-        let mut command = tokio::process::Command::new(&binary);
+        let mut command = tokio::process::Command::from(factory_platform::background_command(&binary));
         command
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -786,7 +786,7 @@ mod tests {
     #[tokio::test]
     async fn version_probe_is_bounded_and_preserves_the_pinned_version_contract() {
         fn shell(script: &str) -> tokio::process::Command {
-            let mut command = tokio::process::Command::new("sh");
+            let mut command = tokio::process::Command::from(factory_platform::background_command("sh"));
             command.args(["-c", script]);
             command
         }

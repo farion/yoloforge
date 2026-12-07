@@ -208,7 +208,7 @@ impl Process {
         if let Some(pid) = self.child.id() {
             let _ = tokio::time::timeout(
                 Duration::from_secs(2),
-                Command::new("taskkill")
+                Command::from(factory_platform::background_command("taskkill"))
                     .args(["/PID", &pid.to_string(), "/T", "/F"])
                     .output(),
             )
@@ -324,7 +324,7 @@ where
         current == (path.clone(), commit),
         "Checkout changed before script launch; start a new release"
     );
-    let mut command = Command::new("bash");
+    let mut command = Command::from(factory_platform::background_command("bash"));
     command
         .arg("--")
         .arg(git_path(file.path())?.as_ref())
