@@ -62,7 +62,7 @@ pub enum Event {
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
     IntegrationPage(ProjectId, u64, Result<project_sync::IntegrationPage, Failure>),
     ProjectSyncStatus(ProjectId, u64, Option<project_sync::StatusView>),
-    TabActivity(u64, std::collections::BTreeMap<CommandId, bool>),
+    TabStatus(u64, Vec<(desktop_reads::TabStatusTarget, desktop_reads::TabStatus)>),
     IntegrationWrite(ProjectId, Result<project_sync::Integration, Failure>),
     LocalTarget(ProjectId, project_sync::TargetReport),
     LocalSyncFailure(ProjectId,String),
@@ -610,21 +610,21 @@ impl Backend {
             ));
         });
     }
-    pub(crate) fn tab_activity(&self, roots: Vec<CommandId>, request: u64) {
-        use factory_protocol::desktop_reads::{PAGE_SIZE, TabActivityQuery};
+    pub(crate) fn tab_status(&self, tabs: Vec<desktop_reads::TabStatusTarget>, request: u64) {
+        use factory_protocol::desktop_reads::{PAGE_SIZE, TabStatus, TabStatusQuery};
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
         self.runtime.spawn(async move {
-            let mut activity = std::collections::BTreeMap::new();
-            for batch in roots.chunks(PAGE_SIZE) {
-                let body = serde_json::json!(TabActivityQuery { roots: batch.to_vec() });
-                if let Ok(value) = perform_request(&client, "POST", "/v1/desktop/tab-activity", &body).await {
-                    if let Ok(rows) = serde_json::from_value::<std::collections::BTreeMap<CommandId, bool>>(value) {
-                        activity.extend(rows);
+            let mut statuses = Vec::new();
+            for batch in tabs.chunks(PAGE_SIZE) {
+                let body = serde_json::json!(TabStatusQuery { tabs: batch.to_vec() });
+                if let Ok(value) = perform_request(&client, "POST", "/v1/desktop/tab-status", &body).await {
+                    if let Ok(rows) = serde_json::from_value::<Vec<TabStatus>>(value) {
+                        if rows.len() == batch.len() { statuses.extend(batch.iter().copied().zip(rows)); }
                     }
                 }
             }
-            sender.send(Event::TabActivity(request, activity));
+            sender.send(Event::TabStatus(request, statuses));
         });
     }
 

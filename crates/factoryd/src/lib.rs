@@ -147,6 +147,7 @@ pub fn router_with_shutdown(
         .route("/v1/desktop/projects/{id}/detail", get(indexed_project_detail))
         .route("/v1/desktop/sessions/{id}/context", get(indexed_session_context))
         .route("/v1/desktop/tab-activity", post(tab_activity))
+        .route("/v1/desktop/tab-status", post(tab_status))
         .route("/v1/android-push/settings", get(android_push::settings).put(android_push::save))
         .route("/v1/android-push/config", get(android_push::config))
         .route("/v1/android-push/devices/{id}", axum::routing::put(android_push::register).delete(android_push::unregister))
@@ -1136,6 +1137,12 @@ async fn tab_activity(State(app): State<App>, Json(query): Json<factory_protocol
         .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
     db_call(RequestId::new(), move || app.store.tab_activity(&query.roots, &online)).await
 }
+async fn tab_status(State(app): State<App>, Json(query): Json<factory_protocol::desktop_reads::TabStatusQuery>) -> Response {
+    let online = app.registry.read().await.entries.iter()
+        .filter(|(_, entry)| ConnectionState::from_age(entry.seen.elapsed()) == ConnectionState::Online)
+        .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
+    db_call(RequestId::new(), move || app.store.tab_status(&query.tabs, &online)).await
+}
 async fn indexed_desktop_view(
     State(app): State<App>, Query(query): Query<factory_protocol::desktop_reads::ViewQuery>,
 ) -> Response {
@@ -1261,6 +1268,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::inbox::OFFLINE_RESTART_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::COMPLETION_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::desktop_reads::TAB_STATUS_CAPABILITY.into());
     snapshot
 }
 

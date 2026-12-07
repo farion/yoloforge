@@ -1189,7 +1189,12 @@ impl App {
 
     pub(crate) fn session_prompt_pending(&self, index: usize) -> bool {
         let tab = &self.tabs[index];
-        tab.selected_execution.is_none() && self.settings.pending.iter().any(|r|
+        tab.selected_execution.is_none() && self.tab_prompt_pending(index)
+    }
+
+    pub(crate) fn tab_prompt_pending(&self, index: usize) -> bool {
+        let tab = &self.tabs[index];
+        self.settings.pending.iter().any(|r|
             r.server == self.server && prompt_targets_tab(r, tab))
     }
 
@@ -3682,8 +3687,8 @@ impl App {
                 Event::ProjectSyncStatus(project, request, view) => {
                     crate::project_sync_view::receive_status(self, project, request, view);
                 }
-                Event::TabActivity(request, activity) => {
-                    crate::tab_activity::receive(self, request, activity);
+                Event::TabStatus(request, statuses) => {
+                    crate::tab_activity::receive(self, request, statuses);
                 }
                 Event::IntegrationPage(project, revision, result) => {
                     if self.sync_details.matches(project, revision) {

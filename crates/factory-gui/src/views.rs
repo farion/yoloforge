@@ -984,22 +984,7 @@ impl App {
     }
 
     pub(crate) fn top_tab_status(&self, index: usize) -> design::SessionTabStatus {
-        use egui_phosphor::regular::TERMINAL_WINDOW;
-        let mut status = self.header_tab_status(index);
-        let tab = &self.tabs[index];
-        if let Some(working) = crate::tab_activity::working(self, tab.root) {
-            if working || self.online && self.session_prompt_pending(index) {
-                if !status.working {
-                    status = design::SessionTabStatus {
-                        label: Some(crate::tr!("In Bearbeitung")), glyph: TERMINAL_WINDOW, color: BLUE, working: true,
-                    };
-                }
-            } else if status.working {
-                // The selected view can lag behind the independent observation.
-                status = design::SessionTabStatus { label: None, glyph: TERMINAL_WINDOW, color: MUTED, working: false };
-            }
-        }
-        status
+        crate::tab_activity::status(self, index).unwrap_or_else(|| self.header_tab_status(index))
     }
 
     fn header_tab_status(&self, index: usize) -> design::SessionTabStatus {
