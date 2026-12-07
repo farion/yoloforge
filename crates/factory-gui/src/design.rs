@@ -409,13 +409,16 @@ fn show_compact_status_pill(
         .inner_margin(COMPACT_STATUS_PADDING)
         .show(ui, |ui| {
             ui.spacing_mut().interact_size.y = 0.0;
-            ui.horizontal(|ui| {
+            let row = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = COMPACT_STATUS_ICON_GAP;
                 let (_, rect) = ui.allocate_space(egui::Vec2::splat(COMPACT_STATUS_ICON_SIZE));
-                let angle = (color == crate::app::BLUE).then(||gear_angle(ui,true));
-                paint_status_icon(ui, rect.center(), COMPACT_STATUS_ICON_SIZE, color, angle);
                 ui.add(egui::Label::new(galley));
+                rect.center().x
             });
+            // The label may make the row taller than the icon slot.
+            let center = egui::pos2(row.inner, row.response.rect.center().y);
+            let angle = (color == crate::app::BLUE).then(|| gear_angle(ui, true));
+            paint_status_icon(ui, center, COMPACT_STATUS_ICON_SIZE, color, angle);
         })
         .response
         .on_hover_text(text)
@@ -2295,6 +2298,26 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn compact_status_pill_centers_rotating_gear_vertically() {
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        for time in [0.0, 0.3, 0.6] {
+            let mut pill = egui::Rect::NOTHING;
+            let output = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    pill = compact_status_pill(ui, "Implementieren", crate::app::BLUE, 150.0).rect;
+                });
+            });
+            let gear = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX => Some(t),
+                _ => None,
+            }).expect("working status gear");
+            assert!((gear.visual_bounding_rect().center().y - pill.center().y).abs() < 0.1,
+                "gear must be centered in the pill at angle {}", gear.angle);
+        }
+    }
+
     #[test]
     fn session_choices_wrap_titles_and_put_status_pills_at_the_top_right() {
         let ctx = egui::Context::default();
