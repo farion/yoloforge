@@ -94,7 +94,7 @@ impl Store {
                 let owner = Store::create_stream_in(tx, &CreateStream {
                     request_id: body.request_id,
                     project_id: project.id,
-                    goal: if direct.release_agent { "Release Agent" } else { "Direct" }.into(),
+                    goal: if direct.release_agent { "Project Engineer" } else { "Direct" }.into(),
                     runner_id: selection.runner_id,
                     ticket_ids: vec![],
                 })?;
@@ -144,7 +144,7 @@ impl Store {
     pub fn set_direct_archived(&self, id: CommandId, body: SetDirectArchived) -> Result<Direct> {
         self.mutate(body.request_id, &format!("direct.archive/{id}"), &body, |tx| {
             let mut direct = load(tx, id)?;
-            if direct.release_agent { return Err(StoreError::Invalid("Release Agent cannot be archived here")); }
+            if direct.release_agent { return Err(StoreError::Invalid("Project Engineer cannot be archived here")); }
             if !body.archived { return Err(StoreError::Invalid("Archived Directs are read-only")); }
             if direct.state != DirectState::Open { return Ok(direct); }
             direct.state = DirectState::Archiving;
@@ -398,7 +398,9 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     };
     let user_prompt = if turn.prompt.trim().is_empty() { String::new() } else { turn.prompt };
     let prompt = if user_prompt.is_empty() { embedded_prompt!("shared/direct-attachments.md") } else { &user_prompt };
-    let prompt = if direct.release_agent && previous.is_none() {
+    // Include the current role on continuations too: existing Release-Agent
+    // sessions keep their history but gain the Engineer responsibilities.
+    let prompt = if direct.release_agent {
         format!("{}\n\n{prompt}", release_protocol::AGENT_INSTRUCTIONS)
     } else { prompt.into() };
     let original = (prompt != user_prompt).then_some(user_prompt);

@@ -54,6 +54,23 @@ pub(super) fn request_engineer(db: &Transaction<'_>, project: ProjectId, reason:
 }
 
 impl Store {
+    pub(crate) fn engineer_release_request(&self,project: ProjectId,definition: &releases::Definition)
+        -> Result<Option<releases::Start>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let id=db.query_row("SELECT c.id FROM release_agents a JOIN directs d ON d.id=a.direct_id
+            JOIN commands c ON c.id=d.current_command_id WHERE a.project_id=$1 AND c.state='succeeded'
+            AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.id=c.id)",
+            [project.to_string()],|r|r.get::<_,String>(0)).optional()?;
+        let Some(id)=id else {return Ok(None);};
+        let command=super::command_storage::load(&db,id.parse().map_err(|_|StoreError::Internal)?)?;
+        let Some(CommandOutput::Agent{agent})=command.result else {return Ok(None);};
+        let Some(values)=wire::release_request(&agent.summary) else {return Ok(None);};
+        let values=definition.manifest.values(values).map_err(StoreError::Invalid)?;
+        Ok(Some(releases::Start {request_id:id.parse().map_err(|_|StoreError::Internal)?,
+            script:definition.script.clone(),manifest_blob:definition.manifest_blob.clone(),
+            runner:definition.manifest.runner_selection.then_some(command.runner_id),attributes:values}))
+    }
+
     pub(crate) fn engineer_publication(&self, runner: RunnerId, project: ProjectId) -> Result<Option<CommandId>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         Ok(db.query_row("SELECT c.id FROM release_agents a JOIN directs d ON d.id=a.direct_id
