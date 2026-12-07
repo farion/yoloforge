@@ -6057,6 +6057,8 @@ fn check_task_list_layout(size: egui::Vec2) {
     };
     let reference = painted_text("TEST-1").visual_bounding_rect();
     assert!(reference.right() < title.left() && reference.y_range().intersects(title.y_range()));
+    assert!((painted_text("Aufgabe Grüße").pos.x - title.left()).abs() < 1.0);
+    assert!(title.left() - reference.right() < 24.0, "title must follow the ticket number");
     let preview = painted_text(&prompt);
     let metadata = painted_text(&footer).visual_bounding_rect();
     assert_eq!(preview.galley.rows.len(), 3);
@@ -6069,7 +6071,8 @@ fn check_task_list_layout(size: egui::Vec2) {
     assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
     assert!((pills.right() - action.right()).abs() < 1.0);
     assert!(action.left() > metadata.right() && action.y_range().contains(metadata.center().y));
-    assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"Anzeigen must be a real button, not a text link");
+    assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect == action && r.fill == crate::design::INTENT_ACTION_FILL)));
     let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
     let (_, border, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
@@ -6085,7 +6088,8 @@ fn check_task_list_layout(size: egui::Vec2) {
     ticket.execution_command = None;
     ticket.status = TicketState::Draft;
     ticket.draft = true;
-    ticket.prompt = Some("Kurzer Prompt".into());
+    let draft_prompt = "\r\nErste Zeile\r\n \t\r\n  Zweite Zeile\r\n\r\nDritte Zeile\r\n";
+    ticket.prompt = Some(draft_prompt.into());
     s.editable_tasks.clear();
     app.task_filter = TaskBucket::Draft.index();
     for _ in 0..3 {
@@ -6098,26 +6102,28 @@ fn check_task_list_layout(size: egui::Vec2) {
     }
     assert!(text.iter().any(|s| s == crate::tr!("Entwurf")));
     assert!(text.iter().any(|s| s == "Bearbeiten"));
+    assert!(!text.iter().any(|s| s.ends_with(" Tks")));
+    assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].prompt.as_deref(), Some(draft_prompt));
     let (action, _) = ctx
         .data_mut(|d| {
             d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new(("test-task-row-action", id)))
         })
         .unwrap();
-    let mut short_preview_visible = false;
+    let mut compact_preview_visible = false;
     let mut metadata_on_action_row = false;
     for shape in &output.shapes {
         if let egui::epaint::Shape::Text(shape) = &shape.shape {
-            if shape.galley.text() == "Kurzer Prompt" {
-                assert_eq!(shape.galley.rows.len(), 1);
+            if shape.galley.text() == "Erste Zeile\n  Zweite Zeile\nDritte Zeile" {
+                assert_eq!(shape.galley.rows.len(), 3);
                 assert!(!shape.galley.elided);
-                short_preview_visible = true;
+                compact_preview_visible = true;
             } else if shape.galley.text() == footer {
                 let metadata = shape.visual_bounding_rect();
                 metadata_on_action_row = action.left() > metadata.right() && action.y_range().contains(metadata.center().y);
             }
         }
     }
-    assert!(short_preview_visible && metadata_on_action_row);
+    assert!(compact_preview_visible && metadata_on_action_row);
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     assert!(
         app.settings.pending.is_empty(),

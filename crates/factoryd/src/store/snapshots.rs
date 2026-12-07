@@ -32,7 +32,8 @@ const INTENT_ARCHIVE_SQL: &str = "
     FROM page JOIN tickets t ON t.id=page.id
     LEFT JOIN input_counts inputs ON inputs.ticket_id=t.id
     CROSS JOIN LATERAL (
-        SELECT CASE WHEN t.prompt ~ '[^[:space:]]' THEN t.prompt ELSE t.description END AS preview
+        SELECT regexp_replace(CASE WHEN t.prompt ~ '[^[:space:]]' THEN t.prompt ELSE t.description END,
+            '^[[:space:]]*(\\n|$)', '', 'gn') AS preview
     ) text ORDER BY t.created_ms DESC,t.id DESC";
 
 fn archive_row(row: &pg::Row) -> pg::Result<IntentArchiveRow> {
@@ -156,7 +157,7 @@ mod tests {
         assert!(sql.find("strpos(factory_archive_lower").unwrap()<limit);
         assert!(sql.contains("ORDER BY t.created_ms DESC,t.id DESC LIMIT $5"));
         assert!(sql.contains("JOIN page ON page.id=a.ticket_id"));
-        assert!(sql.contains("WHEN t.prompt ~ '[^[:space:]]' THEN t.prompt ELSE t.description"));
+        assert!(sql.contains("regexp_replace(CASE WHEN t.prompt ~ '[^[:space:]]' THEN t.prompt ELSE t.description"));
         assert!(sql.contains("char_length(text.preview)>320"));
     }
 

@@ -1303,39 +1303,33 @@ impl App {
                           let card = design::intent_list_card(ui, border, clickable, |ui| {
                              let prompt = task_intent_source(t);
                              let status = task_display_status(&s, t);
-                             let tokens = task_tokens(&s, t);
+                              let tokens = (t.status != TicketState::Draft)
+                                  .then(|| design::token_label(task_tokens(&s, t)));
                              ui.horizontal_top(|ui| {
                                  if !t.key.is_empty() { design::intent_card_pill(ui, &t.key, None, None); }
                                  let status = design::flow_status_text(status);
-                                 let pills_width = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens))
+                                  let pills_width = design::badge_width(ui, status)
+                                      + tokens.as_deref().map_or(0.0, |label| design::badge_width(ui, label))
                                      + if gear_angle.is_some() { 15.0 } else { 0.0 };
                                   let action_width = if t.status.permits("accept") {
                                       design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.x
                                   } else { 0.0 };
                                   let width = (ui.available_width() - pills_width - action_width).max(1.0);
                                  let summary = task_intent_text(t);
-                                 let _title = ui.add_sized([width, 18.0], egui::Label::new(RichText::new(&summary)
-                                     .size(design::FLOW_CARD_TITLE_SIZE)).truncate().selectable(false)
-                                     .show_tooltip_when_elided(false)).on_hover_text(summary);
+                                  let _title = design::intent_list_title(ui, &summary, width);
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
                                  let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                                      self.intent_accept_button(ui, &s, t);
                                      design::intent_card_pill(ui, status, Some(color), gear_angle);
-                                     design::intent_card_pill(ui, &design::token_label(tokens), Some(MUTED), None);
+                                      if let Some(label) = &tokens {
+                                          design::intent_card_pill(ui, label, Some(MUTED), None);
+                                      }
                                 });
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
                             });
-                            if !prompt.trim().is_empty() {
-                                let mut job = design::elided_text_job(
-                                     prompt.to_owned(), egui::FontId::proportional(11.5),
-                                    ui.visuals().text_color(), ui.available_width(), 3,
-                                );
-                                job.wrap.break_anywhere = false;
-                                let galley = ui.painter().layout_job(job);
-                                 ui.add(egui::Label::new(galley).selectable(false).show_tooltip_when_elided(false)).on_hover_text(prompt);
-                            }
+                             design::intent_list_preview(ui, prompt, 3);
                                     let editable = t.status.permits("edit")
                                         && (t.status == TicketState::Draft || s.editable_tasks.contains_key(&t.id));
                                   let retryable = retryable_task(&s, t);
@@ -1630,17 +1624,14 @@ impl App {
                 if !row.key.is_empty() { design::intent_card_pill(ui, &row.key, None, None); }
                 let status = design::flow_status_text(status);
                 let reserved = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens));
-                ui.add_sized([(ui.available_width() - reserved).max(1.0), 18.0],
-                    egui::Label::new(RichText::new(&title).size(design::FLOW_CARD_TITLE_SIZE)).truncate().selectable(false).show_tooltip_when_elided(false))
-                    .on_hover_text(&title);
+                 let width = ui.available_width() - reserved;
+                 design::intent_list_title(ui, &title, width);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     design::intent_card_pill(ui, status, Some(color), None);
                     design::intent_card_pill(ui, &design::token_label(tokens), Some(MUTED), None);
                 });
             });
-            let preview = design::elided_text_job(row.preview.clone(), egui::FontId::proportional(11.5),
-                ui.visuals().text_color(), ui.available_width(), 1);
-            ui.add(egui::Label::new(ui.painter().layout_job(preview)).selectable(false).show_tooltip_when_elided(false)).on_hover_text(&row.preview);
+             design::intent_list_preview(ui, &row.preview, 1);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let pending = self.opening_archived_intent.is_some_and(|open| open.1 == row.id);
                 let blocked = design::pending(pending).or(design::offline(self.online));

@@ -2009,7 +2009,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         card.setBackground(overviewCard(this,statusColor));
         card.setPadding(dp(12),dp(12),dp(12),dp(12));
         String reference=ticketReference(ticket);
-        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);header.setBaselineAligned(false);
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);header.setBaselineAligned(false);
         card.addView(header,new LinearLayout.LayoutParams(-1,-2));
         if(!reference.isEmpty()){
             LinearLayout.LayoutParams number=new LinearLayout.LayoutParams(-2,-2);
@@ -2017,6 +2017,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             header.addView(pill(this,reference,MUTED),number);
         }
         TextView body=label(this,"",FLOW_TITLE_SIZE,TEXT);truncate(body);
+        body.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         header.addView(body,new LinearLayout.LayoutParams(0,-2,1));
         if(IntentFlow.permits(ticket,"accept")){
             IntentAction action=IntentAction.Accept;
@@ -2072,19 +2073,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         intentDetails(ticket);
     }
     private void intentListExtras(LinearLayout card,IntentFlow flow,JSONObject ticket,JSONObject command){
-        String prompt=intentPrompt(ticket);
-        if(!prompt.trim().isEmpty()){
+        String prompt=IntentFlow.listPreview(intentPrompt(ticket));
+        if(!prompt.isEmpty()){
             TextView preview=label(this,prompt,FLOW_META_SIZE,TEXT);
             preview.setMaxLines(3);preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
             card.addView(preview);
         }
         int attachments=ticket.optInt("attachment_count",records(ticket.optJSONArray("files")).size()+records(ticket.optJSONArray("images")).size());
-        JSONObject usage=IntentFlow.child(IntentFlow.child(snapshot,"token_totals"),"by_execution");
-        long tokens=usage==null?-1:usage.optLong(IntentFlow.field(ticket,"execution_command"),-1);
-        String tokenLabel=(tokens<0?"—":String.format(Locale.GERMANY,"%,d",tokens))+" Tks";
-        String date=ticket.optLong("created_unix_ms")==0?"":" · "+date(ticket.optLong("created_unix_ms"));
-        card.addView(label(this,attachments+(attachments==1?" Anhang":" Anhänge")+date+" · "+tokenLabel,FLOW_META_SIZE,MUTED));
         boolean draft=IntentFlow.state(ticket)==IntentState.Draft;
+        String tokenLabel="";
+        if(!draft){
+            JSONObject usage=IntentFlow.child(IntentFlow.child(snapshot,"token_totals"),"by_execution");
+            long tokens=usage==null?-1:usage.optLong(IntentFlow.field(ticket,"execution_command"),-1);
+            tokenLabel=" · "+(tokens<0?"—":String.format(Locale.GERMANY,"%,d",tokens))+" Tks";
+        }
+        String date=ticket.optLong("created_unix_ms")==0?"":" · "+date(ticket.optLong("created_unix_ms"));
+        card.addView(label(this,attachments+(attachments==1?" Anhang":" Anhänge")+date+tokenLabel,FLOW_META_SIZE,MUTED));
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         card.addView(actions);
         if(draft){
@@ -2099,11 +2103,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             "Der Intent wird entfernt. OpenCode-Verlauf und Dateien bleiben erhalten.","Löschen",()->intentAction("DELETE","/v1/tasks/"+ticket.optString("id")+"/intent",null)));
         if(!more.isEmpty()){
             ImageButton menu=iconButton(actions,R.drawable.ic_dots_three,"Weitere Intent-Aktionen",null);
+            menu.setBackground(interactive(this,INTENT_ACTION_FILL,4));
             OverflowMenu.bind(menu,items->more.forEach((name,action)->items.action(name,0,online?null:"Keine Verbindung zur Factory.",action)));
         }
     }
     private void intentListButton(LinearLayout actions,String text,boolean enabled,Runnable action){
-        Button button=FactoryStyle.button(this,text,false);
+        Button button=FactoryStyle.intentListButton(this,text);
         button.setEnabled(enabled);button.setOnClickListener(v->action.run());actions.addView(button);
     }
     private record OverviewTarget(View panel,List<TextView> rows){

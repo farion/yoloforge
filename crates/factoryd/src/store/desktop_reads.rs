@@ -16,9 +16,8 @@ const ROW_SQL: &str = "t.id,t.project_id,t.revision,t.key,
     CASE WHEN char_length(t.intent_title)>160 THEN left(t.intent_title,159)||'…'
         ELSE t.intent_title END AS intent_title,
     t.prompt IS NOT NULL AS has_prompt,
-    CASE WHEN char_length(COALESCE(t.prompt,t.description))>320
-        THEN left(COALESCE(t.prompt,t.description),319)||'…'
-        ELSE COALESCE(t.prompt,t.description) END AS preview,
+    CASE WHEN char_length(text.preview)>320 THEN left(text.preview,319)||'…'
+        ELSE text.preview END AS preview,
      t.status,t.state_changed_ms,t.draft,t.execution_command,t.requested_session,t.requested_runner,
     CASE WHEN t.status='state_unresolved' THEN
         'Altzustand nicht eindeutig. Originalverlauf und gespeicherten Arbeitsstand öffnen und prüfen; anschließend ausdrücklich Zustand klären oder abbrechen. Originalnotiz bleibt in den Details erhalten.'
@@ -58,7 +57,10 @@ fn intent_rows_sql(selected: &str) -> String {
         input_counts AS (SELECT a.ticket_id,count(*) AS attachment_count FROM ticket_attachments a
             JOIN selected page ON page.id=a.ticket_id GROUP BY a.ticket_id)
         SELECT {ROW_SQL} FROM selected page JOIN tickets t ON t.id=page.id
-        LEFT JOIN input_counts inputs ON inputs.ticket_id=t.id ORDER BY t.created_ms DESC,t.id DESC")
+        LEFT JOIN input_counts inputs ON inputs.ticket_id=t.id
+        CROSS JOIN LATERAL (
+            SELECT regexp_replace(COALESCE(t.prompt,t.description), '^[[:space:]]*(\\n|$)', '', 'gn') AS preview
+        ) text ORDER BY t.created_ms DESC,t.id DESC")
 }
 const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::text AS revision,
     q.state,q.answer_request,q.orchestration_note,q.external_id,q.kind,
@@ -974,6 +976,8 @@ mod tests {
         assert!(query.contains("JOIN selected page ON page.id=a.ticket_id"));
         assert!(query.contains("GROUP BY a.ticket_id"));
         assert!(query.contains("LIMIT 26)"));
+        assert!(query.contains("regexp_replace(COALESCE(t.prompt,t.description)"));
+        assert!(query.contains("left(text.preview,319)"));
         assert!(query.contains("ORDER BY t.created_ms DESC,t.id DESC"));
         assert!(!SEARCH_SQL.contains("jsonb"));
         assert!(!SEARCH_SQL.contains("metadata"));

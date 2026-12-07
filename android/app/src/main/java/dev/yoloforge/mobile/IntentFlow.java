@@ -23,6 +23,12 @@ final class IntentFlow {
     static boolean permits(JSONObject ticket,String action){return ticket!=null&&state(ticket).permits(action);}
     static boolean discussionIntent(JSONObject ticket){return ticket!=null&&state(ticket).code.startsWith("discussion_")&&state(ticket)!=IntentState.DiscussionClosed;}
     static String lifecycle(JSONObject ticket){return state(ticket).lifecycle;}
+    static String listPreview(String prompt){
+        StringJoiner preview=new StringJoiner("\n");
+        for(String line:prompt.split("\\r?\\n"))
+            if(line.codePoints().anyMatch(c->!Character.isWhitespace(c)&&!Character.isSpaceChar(c)))preview.add(line);
+        return preview.toString();
+    }
     static final class IncompatibleServer extends IllegalArgumentException {
         IncompatibleServer(){super("Factory und Android-App aktualisieren: typisierte Intent-Zustände ("+IntentState.CAPABILITY+") erforderlich.");}
     }
