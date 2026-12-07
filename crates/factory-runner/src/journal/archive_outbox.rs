@@ -63,6 +63,16 @@ pub(super) fn migrate_shell_max(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn migrate_tool_namespace(tx: &Transaction<'_>) -> Result<()> {
+    let present: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content_state_metadata_tool_calls')
+         WHERE name='input_namespace_state')", [], |row| row.get(0))?;
+    if !present {
+        tx.execute_batch(include_str!("archive_tool_namespace.sql"))?;
+    }
+    Ok(())
+}
+
 // ============================================================================
 // u64 text
 // ============================================================================
@@ -1277,7 +1287,10 @@ fn save_outbox(tx: &Transaction<'_>, record: &Record, previous: &Cursor) -> Resu
                 object.get("publication").is_none(),
                 "native archive message has an unknown publication field"
             );
-            NativeArchiveMessage::from_wire(&value).map_err(|error| unsupported(&error))?;
+            NativeArchiveMessage::from_wire(&value).map_err(|error| {
+                let context = unsupported(&error).to_string();
+                anyhow::Error::new(error).context(context)
+            })?;
             None
         };
         native.push(value);
@@ -1427,6 +1440,48 @@ mod tests {
             "files": [],
             "exit": "Infinity"
         })
+    }
+
+    #[test]
+    fn tool_namespace_upgrade_preserves_existing_archives_and_exact_values() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
+        let old_ddl = DDL.lines().filter(|line| !line.contains("input_namespace_")).collect::<Vec<_>>().join("\n");
+        db.execute_batch(&old_ddl).unwrap();
+        let id = CommandId::new();
+        insert_command(&db, id);
+        let tx = db.transaction().unwrap();
+        save(&tx, &record(id)).unwrap();
+        tx.commit().unwrap();
+        db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id)
+                    VALUES(?1,0,1,'existing')", [id.to_string()]).unwrap();
+        let tx = db.transaction().unwrap();
+        migrate_tool_namespace(&tx).unwrap();
+        migrate_tool_namespace(&tx).unwrap();
+        assert_eq!(tx.query_row("SELECT message_id FROM archive_native", [], |r| r.get::<_,String>(0)).unwrap(), "existing");
+        tx.commit().unwrap();
+
+        let id = CommandId::new();
+        insert_command(&db, id);
+        let mut original = record(id);
+        let mut messages = Vec::new();
+        for collection in ["content", "parts"] {
+            for input in [json!({}), json!({"namespace":null}), json!({"namespace":""}), json!({"namespace":"opencode\u{0}界"})] {
+                messages.push(json!({"id":format!("msg_{}", messages.len()),(collection):[
+                    {"type":"tool","name":"execute","state":{"status":"completed","input":{"code":"fixture"},
+                        "metadata":{"toolCalls":[{"tool":"search","status":"completed","input":input}]}}}
+                ]}));
+            }
+        }
+        original.archive.pending = Some(ArchiveBatch {
+            session_id:"ses".into(), revision:1, captured_unix_ms:1, final_scan_complete:false, messages,
+        });
+        let tx = db.transaction().unwrap();
+        save(&tx, &original).unwrap();
+        tx.commit().unwrap();
+        let restored = load(&db, id).unwrap();
+        assert_eq!(serde_json::to_vec(&restored.pending).unwrap(), serde_json::to_vec(&original.archive.pending).unwrap());
+        assert!(db.execute("UPDATE archive_native_content_state_metadata_tool_calls SET input_namespace_state=2,input_namespace_utf8=NULL", []).is_err());
     }
 
     #[test]
@@ -1666,12 +1721,25 @@ mod tests {
             messages: vec![json!({"id": "msg_unknown", "future": {"field": 1}})],
         });
         let tx = db.transaction().unwrap();
-        let error = save(&tx, &record).unwrap_err().to_string();
+        let error = save(&tx, &record).unwrap_err();
+        assert!(crate::archive::adapter_failure(&error), "The Runner must recognize this as a command-local import failure");
+        let error = error.to_string();
         assert!(error.contains(&id.to_string()), "{error}");
         assert!(error.contains("msg_unknown"), "{error}");
         assert!(error.contains("missing adapter"), "{error}");
         drop(tx);
         assert!(load(&db, id).unwrap().pending.is_none());
+        let other = CommandId::new();
+        insert_command(&db, other);
+        let mut next = self::record(other);
+        next.archive.pending = Some(ArchiveBatch {
+            session_id:"other".into(), revision:1, captured_unix_ms:1, final_scan_complete:true,
+            messages:vec![json!({"id":"msg_other","type":"assistant","content":[{"type":"text","text":"retained"}]})],
+        });
+        let tx = db.transaction().unwrap();
+        save(&tx, &next).unwrap();
+        tx.commit().unwrap();
+        assert!(load(&db, other).unwrap().pending.is_some(), "An incompatible session must not block other archives");
     }
 
     #[test]

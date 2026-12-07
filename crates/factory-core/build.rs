@@ -1,6 +1,7 @@
 use std::{collections::BTreeSet, env, fs, path::PathBuf};
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
     let path=PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
         .join("../../shared/intent-states.tsv");
     println!("cargo:rerun-if-changed={}",path.display());
@@ -21,7 +22,8 @@ fn main() {
         let mut actions=BTreeSet::new();
         for action in row[6].split(',') {
             assert!(matches!(action,"edit"|"cancel"|"prompt"|"retry"|"validate"|"reopen"|"enqueue"
-                |"answer"|"implement"|"close"|"reconcile"|"handoff"|"approve"|"accept"|"manual"),"Unknown action");
+                |"answer"|"implement"|"close"|"reconcile"|"handoff"|"approve"|"accept"|"manual"),
+                "Unknown action {action:?} in intent state {:?}", row[0]);
             assert!(actions.insert(action),"Duplicate state action");
         }
     }

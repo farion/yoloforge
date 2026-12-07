@@ -16,7 +16,7 @@
       "input": {"questions": []}, "metadata": {"answers": [["second", "\u0000界"], [], ["first"]]}}},
     {"type": "tool", "name": "execute", "state": {"status": "completed",
       "input": {"code": "fixture"}, "metadata": {"toolCalls": [
-        {"tool": "fixture_http", "status": "completed", "input": {"method": "GET", "url": "https://example.invalid"}},
+        {"tool": "fixture_http", "status": "completed", "input": {"method": "GET", "url": "https://example.invalid", "namespace": "fixture\u0000界"}},
         {"tool": "fixture_search", "status": "completed", "input": {"query": "\u0000界", "limit": 16}},
         {"tool": "fixture_empty", "status": "completed", "input": {}},
         {"tool": "fixture_absent", "status": "completed"}

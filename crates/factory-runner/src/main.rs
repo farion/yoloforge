@@ -179,14 +179,14 @@ async fn report(
         archive::step(client, journal, &mut record, args, registration).await
     };
     if !matches!(archived, Ok(true)) {
-        let (phase, summary) = if archived.is_ok() {
-            (AgentPhase::Finalizing, "Execution result recorded locally; final session archive pending.")
-        } else {
-            (AgentPhase::Unknown, "Final session archive could not be saved; local result retained and stream reserved.")
+        let summary = match &archived {
+            Ok(_) => "Execution result recorded locally; final session archive pending.".to_owned(),
+            Err(error) => format!("Session-Archiv konnte nicht gespeichert werden; Ergebnis bleibt lokal erhalten und der Import wird erneut versucht: {error:#}")
+                .chars().take(2048).collect(),
         };
         client.observe_agent(record.command.runner_id,registration,record.command.id,&ObserveAgent {
             ownership_epoch:record.command.ownership_epoch,
-            progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),phase,summary:summary.into()},
+             progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),phase:AgentPhase::Finalizing,summary},
         }).await?;
         archived?;
         return Ok(());
@@ -300,7 +300,10 @@ async fn commands(
     let outbox = tokio::task::block_in_place(|| journal.unreported())?;
     for id in outbox {
         if let Some(record)=tokio::task::block_in_place(||journal.record(id))? {
-            report(client, journal, registration, record, args).await?;
+            if let Err(error) = report(client, journal, registration, record, args).await {
+                if !archive::adapter_failure(&error) { return Err(error); }
+                eprintln!("Archive import deferred for {id}; other commands continue: {error:#}");
+            }
         }
     }
     // Run before dispatch: active agents and several other command paths
@@ -1309,6 +1312,10 @@ async fn run(mut args: Args) -> Result<()> {
                             delay = Duration::from_secs(3);
                         }
                         Some(ClientError::Http { status, .. }) if status.is_server_error() => {
+                            delay = Duration::from_secs(3);
+                        }
+                        None if archive::adapter_failure(&error) => {
+                            eprintln!("Archive import deferred; Runner remains connected: {error:#}");
                             delay = Duration::from_secs(3);
                         }
                         _ => return Err(error),

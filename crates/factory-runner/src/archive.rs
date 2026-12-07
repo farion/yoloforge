@@ -8,6 +8,10 @@ use factory_opencode::OpenCodeClient;
 use factory_protocol::{client::FactoryClient, ReportArchive};
 use serde::{Deserialize, Serialize};
 
+pub(crate) fn adapter_failure(error: &anyhow::Error) -> bool {
+    error.is::<factory_core::native_archive::AdapterError>()
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Cursor {
     #[serde(default)]
