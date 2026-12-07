@@ -2,6 +2,7 @@ use super::*;
 
 impl Store {
     pub fn run_intent_action(&self, id: TicketId, body: RunIntentAction, device: Option<DeviceId>) -> Result<Ticket> {
+        let action = body.action;
         let result = self.mutate(body.request_id, &format!("intent.action/{id}"), &body, |tx| {
             draft_resets::require_not_resetting(tx, id)?;
             let (raw, paused): (String, bool) = tx.query_row(
@@ -19,6 +20,14 @@ impl Store {
             }
             if !body.action.permitted_by(ticket.status) {
                 return Err(StoreError::Invalid("Aktion ist im aktuellen Intent-Zustand nicht erlaubt"));
+            }
+            // Acceptance records a user's decision, not a new job. It also
+            // works when the project is paused and never touches Git or queues.
+            if body.action == IntentAction::Accept {
+                ticket.status = TicketState::Accepted;
+                scheduler::save_ticket(tx, &mut ticket)?;
+                log_action(tx, &ticket, &body, ticket.execution_command, device)?;
+                return Ok(ticket);
             }
             if body.action != IntentAction::Requeue && paused {
                 return Err(StoreError::Invalid("Projekt zuerst fortsetzen"));
@@ -53,6 +62,7 @@ impl Store {
             }
 
             match body.action {
+                IntentAction::Accept => unreachable!("handled before work actions"),
                 IntentAction::Requeue | IntentAction::Implement => {
                     routing::close_clarification(tx, id)?;
                     if let Some(command) = &current {
@@ -143,15 +153,21 @@ impl Store {
             }
             scheduler::activate_prompts(tx, ticket.project_id)?;
             scheduler::save_ticket(tx, &mut ticket)?;
-            event(tx, "intent.action", id.to_string(), &serde_json::json!({
-                "action":body.action, "previous_command":current.map(|c| c.id),
-                "command_id":ticket.execution_command, "request_id":body.request_id, "device_id":device,
-            }))?;
+            log_action(tx, &ticket, &body, current.map(|c| c.id), device)?;
             Ok(ticket)
         });
-        if result.is_ok() { self.wake_scheduler(); }
+        if result.is_ok() && action != IntentAction::Accept { self.wake_scheduler(); }
         result
     }
+}
+
+fn log_action(tx: &Transaction<'_>, ticket: &Ticket, body: &RunIntentAction,
+    previous: Option<CommandId>, device: Option<DeviceId>) -> Result<()> {
+    event(tx, "intent.action", ticket.id.to_string(), &serde_json::json!({
+        "action":body.action, "previous_command":previous,
+        "command_id":ticket.execution_command, "request_id":body.request_id, "device_id":device,
+    }))?;
+    Ok(())
 }
 
 fn require_idle(tx: &Transaction<'_>, ticket: &Ticket) -> Result<()> {

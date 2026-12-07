@@ -37,17 +37,12 @@ public final class IntentFlowTest {
                 case "Orchestrator" -> IntentFlow.ROUTING;
                 case "Implementer" -> IntentFlow.EXECUTION;
                 case "Validation" -> IntentFlow.VALIDATION;
-                case "Completed" -> IntentFlow.RESULT;
+                case "Completed" -> state.permits("accept")?IntentFlow.RESULT:-1;
                 default -> -1;
             };
-            assertEquals(state.code,column,flow.stage(ticket,1_000_000));
-            assertEquals(state.code,"Completed".equals(state.column)?-1:column,
-                flow.stage(ticket,1_000_000+IntentState.COMPLETION_VISIBLE_MS));
-            if("Completed".equals(state.column)){
-                assertEquals(IntentFlow.RESULT,flow.stage(ticket,1_000_000+IntentState.COMPLETION_VISIBLE_MS-1));
-                assertEquals(IntentFlow.RESULT,flow.stage(ticket,999_999));
-            }
+            assertEquals(state.code,column,flow.stage(ticket));
             int bucket=state==IntentState.Draft?IntentFlow.DRAFT:
+                state.permits("accept")?IntentFlow.CURRENT:
                 ("done".equals(state.lifecycle)||"cancelled".equals(state.lifecycle)?IntentFlow.ARCHIVE:IntentFlow.CURRENT);
             assertEquals(state.code,bucket,flow.bucket(ticket));
             for(String action:new String[]{"edit","enqueue","reopen","retry","implement","close","answer","prompt","cancel","handoff","validate","approve","reconcile"})
@@ -56,11 +51,12 @@ public final class IntentFlowTest {
             assertEquals(state.code,state.permits("implement")||state.permits("retry")||state.permits("reopen"),IntentAction.Implement.permittedBy(state));
             assertEquals(state.code,state.permits("validate"),IntentAction.Validate.permittedBy(state));
             assertEquals(state.code,state.permits("approve"),IntentAction.Merge.permittedBy(state));
+            assertEquals(state.code,state.permits("accept"),IntentAction.Accept.permittedBy(state));
             // Explanations, stale legacy flags and command phases never override the server fact.
             ticket.put("draft",state!=IntentState.Draft).put("routing_note","Diskussion offen");
             assertEquals(state.label(true),flow.status(ticket));
             assertEquals(bucket,flow.bucket(ticket));
-            assertEquals(column,flow.stage(ticket,1_000_000));
+            assertEquals(column,flow.stage(ticket));
             ticket.put("routing_note","Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.");
             assertEquals(state.label(true),flow.status(ticket));
         }
@@ -123,50 +119,26 @@ public final class IntentFlowTest {
         assertNotNull(flow.actionBlocker(ticket,IntentAction.Requeue));
     }
 
-    @Test public void futureCompletionClampsAtFirstObservationAndNeverExtendsOnRefresh() throws Exception {
-        IntentCompletionVisibility deadlines=new IntentCompletionVisibility();
-        JSONObject ticket=new JSONObject().put("id","intent").put("status","done").put("state_changed_unix_ms",9_000_000).put("updated_unix_ms",9_000_000);
-        JSONObject snapshot=new JSONObject().put("boot_id","boot").put("tickets",new JSONArray().put(ticket));
-        long first=1_000_000;
-        deadlines.observe("server",snapshot,first);
-        assertEquals(IntentFlow.RESULT,new IntentFlow(snapshot,deadlines).stage(ticket,first));
-        ticket.put("updated_unix_ms",10_000_000).put("intent_title","New title").put("routing_note","New explanation");
-        deadlines.observe("server",snapshot,first+60_000);
-        assertEquals(IntentFlow.RESULT,new IntentFlow(snapshot,deadlines).stage(ticket,first+119_999));
-        deadlines.observe("server",snapshot,first+120_000);
-        assertEquals(-1,new IntentFlow(snapshot,deadlines).stage(ticket,first+120_000));
-        // A new completion is distinguished by its canonical transition timestamp.
-        ticket.put("status","in_progress").put("state_changed_unix_ms",first+130_000);deadlines.observe("server",snapshot,first+130_000);
-        ticket.put("status","done").put("state_changed_unix_ms",first+140_000);deadlines.observe("server",snapshot,first+140_000);
-        assertEquals(IntentFlow.RESULT,new IntentFlow(snapshot,deadlines).stage(ticket,first+140_000));
-        assertEquals(-1,new IntentFlow(snapshot,deadlines).stage(ticket,first+260_000));
-        ticket.put("state_changed_unix_ms",9_000_000);
-        deadlines.observe("other-server",snapshot,first+300_000);
-        assertEquals(IntentFlow.RESULT,new IntentFlow(snapshot,deadlines).stage(ticket,first+300_000));
-        snapshot.put("boot_id","new-boot");deadlines.observe("other-server",snapshot,first+500_000);
-        assertEquals(IntentFlow.RESULT,new IntentFlow(snapshot,deadlines).stage(ticket,first+500_000));
-    }
-
-    @Test public void completionWithoutTransitionTimestampNeverFallsBackToUpdatedTime() throws Exception {
-        IntentFlow flow=new IntentFlow(new JSONObject());
-        JSONObject ticket=new JSONObject().put("id","intent").put("status","done").put("updated_unix_ms",1_000_000);
-        assertEquals(-1,flow.stage(ticket,1_000_000));
-        ticket.put("state_changed_unix_ms",0);
-        assertEquals(-1,flow.stage(ticket,1_000_000));
-        ticket.put("state_changed_unix_ms",-1);
-        assertEquals(-1,flow.stage(ticket,1_000_000));
-        ticket.put("state_changed_unix_ms",1_000_000);
-        assertEquals(IntentFlow.RESULT,flow.stage(ticket,1_000_000));
-    }
-
-    @Test public void changingOverviewPageDoesNotRestartAFutureCompletionDeadline() throws Exception {
-        IntentCompletionVisibility deadlines=new IntentCompletionVisibility();
-        JSONObject ticket=new JSONObject().put("id","intent").put("status","done").put("state_changed_unix_ms",9_000_000);
-        JSONObject snapshot=new JSONObject().put("boot_id","boot").put("tickets",new JSONArray().put(ticket));
-        deadlines.observe("server",snapshot,1_000_000);
-        deadlines.observe("server",new JSONObject().put("boot_id","boot").put("tickets",new JSONArray()),1_060_000);
-        deadlines.observe("server",snapshot,1_120_000);
-        assertEquals(-1,new IntentFlow(snapshot,deadlines).stage(ticket,1_120_000));
+    @Test public void waitingResultsSurviveRefreshWithoutTimeLimitAndArchiveOnlyOnAcceptance() throws Exception {
+        JSONObject ticket=new JSONObject().put("id","intent").put("project_id","p").put("state_changed_unix_ms",1);
+        JSONObject snapshot=new JSONObject().put("server_capabilities",new JSONArray().put(IntentState.CAPABILITY))
+            .put("projects",new JSONArray().put(new JSONObject().put("id","p").put("paused",true)))
+            .put("tickets",new JSONArray().put(ticket));
+        for(String status:new String[]{"waiting_acceptance","target_main_confirmed"}){
+            ticket.put("status",status);
+            IntentFlow flow=new IntentFlow(new JSONObject(snapshot.toString()));
+            JSONObject fresh=flow.find("tickets","intent");
+            assertEquals(IntentFlow.RESULT,flow.stage(fresh));
+            assertEquals(IntentFlow.CURRENT,flow.bucket(fresh));
+            assertEquals("Warten auf Abnahme",flow.status(fresh));
+            assertNull(flow.actionBlocker(fresh,IntentAction.Accept));
+        }
+        ticket.put("status","accepted");
+        IntentFlow flow=new IntentFlow(snapshot);
+        assertEquals(-1,flow.stage(ticket));
+        assertEquals(IntentFlow.ARCHIVE,flow.bucket(ticket));
+        assertEquals("Abgeschlossen",flow.status(ticket));
+        assertNotNull(flow.actionBlocker(ticket,IntentAction.Accept));
     }
 
     @Test public void oldProblemStopsRequiringAttentionWhenCanonicalBlockerIsResolved() throws Exception {

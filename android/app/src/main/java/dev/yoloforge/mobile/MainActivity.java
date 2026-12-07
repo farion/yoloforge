@@ -88,7 +88,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean overviewOnlyProject;
     private boolean overviewPreview=true;
     private boolean overviewSession;
-    private static final String[] OVERVIEW_STAGES={"Orchestrator","Implementer","Validierung","Erledigt"};
+    private static final String[] OVERVIEW_STAGES={"Orchestrator","Implementer","Validierung","Warten auf Abnahme"};
     private static final int[] OVERVIEW_ICONS={R.drawable.ic_robot,R.drawable.ic_robot,R.drawable.ic_shield_check,R.drawable.ic_check_circle};
     private int overviewStage;
     private int[] overviewScrollY=new int[OVERVIEW_STAGES.length];
@@ -233,7 +233,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     @Override public void onNewIntent(Intent intent) { super.onNewIntent(intent);setIntent(intent);readIntent(intent);refresh(); }
     @Override protected void onStart(){super.onStart();foreground=true;startSnapshotEvents(true);connectionHandler.post(connectionProbe);if(liveConversation!=null)liveConversation.request(false);}
     @Override protected void onStop(){foreground=false;stopSnapshotEvents();connectionWatch++;connectionHandler.removeCallbacks(connectionProbe);if(liveConversation!=null)liveConversation.stop();super.onStop();}
-    @Override public void onDestroy() { if(globalInbox!=null)globalInbox.dismiss();if(archiveImageDialog!=null)archiveImageDialog.dismiss();if(liveConversation!=null)liveConversation.close();cancelOverviewExpiry(); worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
+    @Override public void onDestroy() { if(globalInbox!=null)globalInbox.dismiss();if(archiveImageDialog!=null)archiveImageDialog.dismiss();if(liveConversation!=null)liveConversation.close();worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
     private void stopSnapshotEvents(){
         eventWatch++;connectionHandler.removeCallbacks(eventRefresh);
         eventRefreshScheduled=false;
@@ -251,9 +251,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }catch(Exception ignored){}
     }
     private void updateSnapshotEvents(JSONObject fresh,JSONObject previous){
-        try{completionVisibility.observe(api().base,fresh,System.currentTimeMillis());}
-        catch(IntentFlow.IncompatibleServer failure){reportReadFailure(failure,"");return;}
-        catch(Exception failure){android.util.Log.w("YoloForge","Could not observe completion deadlines",failure);}
         if(snapshotEvents!=null&&previous!=null&&
             (!IntentFlow.field(fresh,"boot_id").equals(IntentFlow.field(previous,"boot_id"))||
                 fresh.optLong("event_cursor")<previous.optLong("event_cursor")))stopSnapshotEvents();
@@ -396,7 +393,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(globalInbox!=null)globalInbox.dismiss();
         inboxBadgeView=null;inboxButton=null;
         if(liveConversation!=null){liveConversation.close();liveConversation=null;}
-        cancelOverviewExpiry();
         rememberOverviewScroll();overviewScrolls=null;
         if(!Arrays.asList("OpenCode","Archiv","Verbinden").contains(title))overviewSession=false;
         detailBack=back;detailNavigation.setEnabled(back!=null);
@@ -533,7 +529,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         navigationRow(rows,R.drawable.ic_list_checks,"Alle Projekte auswählen",false,0,()->projectPage(null));
         intentShortcut(rows,project);
         navigationRow(rows,R.drawable.ic_list_checks,"Intents",section==Section.INTENTS,0,this::project);
-        IntentFlow flow=new IntentFlow(snapshot,completionVisibility);
+        IntentFlow flow=new IntentFlow(snapshot);
         LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",section==Section.SESSIONS,0,GREEN,()->sessionList(false));
         ImageButton quickDirect=iconButton(directsRow,R.drawable.ic_plus,"Neues Direct",()->{
             closeFlyout();createDirect();
@@ -1095,7 +1091,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private String viewKey="";
     private String intentQuery="";
     private boolean intentStateIncompatible;
-    private final IntentCompletionVisibility completionVisibility=new IntentCompletionVisibility();
     private void reportReadFailure(Exception failure,String fallback){
         if(failure instanceof IntentFlow.IncompatibleServer)intentStateIncompatible=true;
         toast(failure instanceof IntentFlow.IncompatibleServer?failure.getMessage():fallback);
@@ -1579,16 +1574,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void intentActionMenu(OverflowMenu menu,IntentFlow flow,JSONObject ticket){
         for(IntentAction action:IntentAction.values()){
+            if(action==IntentAction.Accept){
+                if(IntentFlow.permits(ticket,"accept"))menu.action(action.label,R.drawable.ic_check_circle,
+                    intentActionBlocker(flow,ticket,action),()->sendIntentAction(ticket,action));
+                continue;
+            }
             if(action==IntentAction.Implement&&IntentFlow.discussionIntent(ticket)&&flow.supports("intent-discussion-v1"))continue;
-            String blocked=intentStateIncompatible?new IntentFlow.IncompatibleServer().getMessage():!online?"Keine Verbindung zur Factory.":!flow.supports("intent-actions-v1")?
-                "Die Factory-Version unterstützt diese Aktion noch nicht.":pendingIntentWriteBlocker();
-            if(blocked==null)blocked=flow.actionBlocker(ticket,action);
-            menu.action(action.label+" …",0,blocked,()->compactConfirmation(action.label,action.help,action.label,()->{
-                try{intentAction("POST","/v1/tasks/"+ticket.getString("id")+"/action",new JSONObject()
-                    .put("expected_revision",ticket.getLong("revision")).put("action",action.code));}
-                catch(Exception failure){toast("Intent-Aktion konnte nicht ausgeführt werden.");}
-            }));
+            menu.action(action.label+" …",0,intentActionBlocker(flow,ticket,action),
+                ()->compactConfirmation(action.label,action.help,action.label,()->sendIntentAction(ticket,action)));
         }
+    }
+    private String intentActionBlocker(IntentFlow flow,JSONObject ticket,IntentAction action){
+        String blocked=intentStateIncompatible?new IntentFlow.IncompatibleServer().getMessage():!online?"Keine Verbindung zur Factory.":!flow.supports("intent-actions-v1")?
+            "Die Factory-Version unterstützt diese Aktion noch nicht.":pendingIntentWriteBlocker();
+        return blocked==null?flow.actionBlocker(ticket,action):blocked;
+    }
+    private void sendIntentAction(JSONObject ticket,IntentAction action){
+        try{intentAction("POST","/v1/tasks/"+ticket.getString("id")+"/action",new JSONObject()
+            .put("expected_revision",ticket.getLong("revision")).put("action",action.code));}
+        catch(Exception failure){toast("Intent-Aktion konnte nicht ausgeführt werden.");}
     }
     private String pendingIntentWriteBlocker(){
         try{return vault.get("pending")==null?null:"Der vorherige Auftrag wird gerade abgeglichen.";}
@@ -1848,10 +1852,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         render.run();pageNavigation(()->sessionList(activity));
     }
     private String activityQuery="";
-    private Runnable overviewExpiry;
-    private void cancelOverviewExpiry(){
-        if(overviewExpiry!=null){connectionHandler.removeCallbacks(overviewExpiry);overviewExpiry=null;}
-    }
     private void rememberOverviewScroll(){
         if(overviewScrolls!=null)for(int i=0;i<overviewScrolls.length;i++){
             ScrollView scroll=overviewScrolls[i];
@@ -1914,23 +1914,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void renderStages(OverviewLane[] columns){
-        cancelOverviewExpiry();
         overviewTargets.clear();
-        IntentFlow flow=new IntentFlow(snapshot,completionVisibility);
+        IntentFlow flow=new IntentFlow(snapshot);
         List<List<JSONObject>> lanes=new ArrayList<>();
         for(String title:OVERVIEW_STAGES)lanes.add(new ArrayList<>());
-        long now=System.currentTimeMillis(), nextExpiry=Long.MAX_VALUE;
         for(JSONObject t:records(array("tickets"))){
             if(find("projects",t.optString("project_id"))==null)continue;
             if(overviewOnlyProject&&projectId!=null&&!projectId.equals(t.optString("project_id")))continue;
-            int stage=flow.stage(t,now);
+            int stage=flow.stage(t);
             if(stage>=0)lanes.get(stage).add(t);
-            if(stage==IntentFlow.RESULT&&flow.bucket(t)==IntentFlow.ARCHIVE)
-                nextExpiry=Math.min(nextExpiry,completionVisibility.deadline(t,now));
-        }
-        if(nextExpiry!=Long.MAX_VALUE){
-            overviewExpiry=()->renderStages(columns);
-            connectionHandler.postDelayed(overviewExpiry,Math.max(0,nextExpiry-System.currentTimeMillis()));
         }
         for(int i=0;i<OVERVIEW_STAGES.length;i++){
             List<JSONObject> lane=lanes.get(i);
@@ -1945,12 +1937,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){
         if(!online)return;
-        boolean completed=false,waiting=false,blocked=false,handoff=false,analyzing=false;
+        boolean acceptance=false,waiting=false,blocked=false,handoff=false,analyzing=false;
         boolean question=flow.list("questions").stream().anyMatch(MainActivity::questionOpen);
         for(JSONObject ticket:flow.list("tickets")){
-            int stage=flow.stage(ticket,System.currentTimeMillis());
+            int stage=flow.stage(ticket);
             if(stage<0)continue;
-            if(flow.bucket(ticket)==IntentFlow.ARCHIVE)completed=true;
+            if(stage==IntentFlow.RESULT)acceptance=true;
             else if(IntentFlow.permits(ticket,"implement"))handoff=true;
             else if(flow.attention(ticket)==0)question=true;
             else if(flow.attention(ticket)==1)blocked=true;
@@ -1960,10 +1952,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         blocked|=flow.list("intent_problems").stream().anyMatch(this::problemOpen);
         boolean working=analyzing||flow.list("commands").stream().anyMatch(c->!"check_open_code".equals(c.optString("kind"))&&flow.working(c));
         int image=question?R.drawable.ic_question:handoff?R.drawable.ic_chat_circle_text:working?R.drawable.ic_gear:
-            blocked?R.drawable.ic_warning_circle:waiting?R.drawable.ic_clock:completed?R.drawable.ic_check_circle:0;
+            blocked?R.drawable.ic_warning_circle:waiting?R.drawable.ic_clock:acceptance?R.drawable.ic_check_circle:0;
         if(image==0)return;
         String hint=question?"Offene Fragen":handoff?"Diskussionsübergabe ausstehend":working?"Arbeit läuft":
-            blocked?"Aktion erforderlich":waiting?"Intents warten":"Intents abgeschlossen";
+            blocked?"Aktion erforderlich":waiting?"Intents warten":"Warten auf Abnahme";
         ImageView status=icon(image,question||handoff?AMBER:working?BLUE:blocked?RED:waiting?MUTED:GREEN);
         status.setTooltipText(hint);row.setContentDescription("Overview · "+hint);
         row.addView(status,new LinearLayout.LayoutParams(dp(18),dp(18)));
@@ -2026,6 +2018,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         TextView body=label(this,"",FLOW_TITLE_SIZE,TEXT);truncate(body);
         header.addView(body,new LinearLayout.LayoutParams(0,-2,1));
+        if(IntentFlow.permits(ticket,"accept")){
+            IntentAction action=IntentAction.Accept;
+            String blocked=intentActionBlocker(flow,ticket,action);
+            ImageButton accept=iconButton(header,R.drawable.ic_check_circle,action.label,()->{
+                if(intentActionBlocker(flow,ticket,action)==null)sendIntentAction(ticket,action);
+            });
+            accept.setEnabled(blocked==null);
+            accept.setAlpha(blocked==null?1f:0.5f);
+            if(blocked!=null)accept.setTooltipText(action.label+" · "+blocked);
+        }
         bindIntentTitle(body,ticket,false,card);
         card.addView(intentStatusBadge(flow,ticket,flow.working(assigned)),new LinearLayout.LayoutParams(-2,-2));
         card.setTooltipText(inboxPreview(intentPrompt(ticket)));

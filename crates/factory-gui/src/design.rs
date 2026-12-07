@@ -36,7 +36,6 @@ pub const FLOW_MIN_CARD_WIDTH: f32 = 204.0;
 pub const FLOW_CARD_GAP: f32 = 14.0;
 pub const FLOW_COLUMN_GAP: f32 = 12.0;
 pub const FLOW_VISIBLE_CARDS: usize = 3;
-pub const FLOW_SUCCESS_MS: u64 = factory_core::INTENT_COMPLETION_VISIBLE_MS;
 pub const FLOW_TRANSITION_MS: f32 = 650.0;
 pub const FLOW_HEADER_FILL: Color32 = Color32::from_rgb(29, 34, 43);
 pub const FLOW_HEADER_BUSY_LOW: Color32 = Color32::from_rgb(25, 39, 58);

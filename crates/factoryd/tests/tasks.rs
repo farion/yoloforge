@@ -1878,7 +1878,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         agent_reply(&s, &review, decision);
         s.scheduler_tick().unwrap();
         if decision_only {
-            assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Done);
+            assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::WaitingAcceptance);
             s.merger_tick().unwrap();
             assert!(s.pending(runner).unwrap().iter().all(|command|
                 command.agent_spec.as_ref().is_none_or(|spec| spec.role != MERGER_ROLE)));
@@ -1905,6 +1905,12 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             assert_ne!(merger.id, retry.id);
             agent_reply(&s, &merger, &format!("{PUBLICATION_CONFIRMED_PREFIX}\nPublished"));
             confirm_test_main_receipt(&s,&path,intent.id,project.id,turn.id,runner);
+            let waiting=s.task_payload(intent.id).unwrap();
+            let accepted=s.run_intent_action(intent.id,RunIntentAction {
+                request_id:RequestId::new(),expected_revision:waiting.revision,action:IntentAction::Accept,
+            },None).unwrap();
+            assert_eq!(accepted.status,TicketState::Accepted);
+            assert_eq!(accepted.execution_command,waiting.execution_command);
             let file = PromptFile::from_bytes("notes.txt".into(), b"Prior format options").unwrap();
             let prompt = PromptSession { request_id: RequestId::new(), prompt: "Could we also support TSV?".into(),
                 files: vec![file.clone()], images: vec![] };
@@ -1929,7 +1935,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         } else {
             assert!(!s.pending(runner).unwrap().iter().any(|cmd| cmd.agent_spec.as_ref()
                 .is_some_and(|spec| spec.role == MERGER_ROLE)));
-            assert_eq!(s.snapshot().unwrap().tickets[0].status, TicketState::Done);
+            assert_eq!(s.snapshot().unwrap().tickets[0].status, TicketState::WaitingAcceptance);
         }
     }
 }
@@ -2494,7 +2500,7 @@ fn unchanged_implementation_requires_a_justified_approval_or_an_actionable_block
         if read_only {
             agent_reply(&s, &reviewer, r#"{"action":"approve","no_change_reason":"The report identifies how the six Overview columns mix queue and execution statuses; the request was analysis only."}"#);
             s.scheduler_tick().unwrap();
-            assert_eq!(current().status, TicketState::Done);
+            assert_eq!(current().status, TicketState::WaitingAcceptance);
             assert!(current().state_changed_unix_ms>0);
             assert!(s.pending(runner).unwrap().is_empty(),"No publication or invented main receipt for a justified no-change result");
         } else {

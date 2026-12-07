@@ -23,7 +23,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 96;
+pub const SCHEMA_VERSION: u32 = 97;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -333,6 +333,13 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/096_intent_title_input.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=96")?;
             version=96;
+        }
+        if version == 96 {
+            intent_state::install_contract(&tx)
+                .map_err(|error|anyhow::anyhow!("Intent acceptance state migration failed: {error:?}"))?;
+            tx.execute_batch(include_str!("../postgres/097_intent_acceptance.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=97")?;
+            version=97;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

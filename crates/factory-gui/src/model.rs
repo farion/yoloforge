@@ -405,9 +405,9 @@ impl TaskBucket {
     }
 }
 
-/// Archive cancelled intents and confirmed successes, not unresolved work.
+/// Keep results in the current list until the user accepts them.
 pub fn task_bucket(_snapshot: &Snapshot, ticket: &Ticket) -> TaskBucket {
-    if ticket.status.completed() || ticket.status == TicketState::Cancelled {
+    if (ticket.status.completed() && !ticket.status.permits("accept")) || ticket.status == TicketState::Cancelled {
         return TaskBucket::Archive;
     }
     if ticket.status == TicketState::Draft {

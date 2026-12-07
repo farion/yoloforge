@@ -12,14 +12,13 @@ Schema 92 unterscheidet wartende, startende, laufende und wiederhergestellte Rev
 Schema 94 überträgt den konkreten Runner-Wiederanlaufschritt als typisierte Aktion;
 Diagnosetexte bestimmen keinen Intent-Status.
 
-`Erledigt` zeigt bestätigte Abschlüsse für höchstens 120.000 ms ab
-`state_changed_unix_ms` (bei zukünftiger Serverzeit ab erster Beobachtung).
-Titel- und Erläuterungsänderungen verlängern die Anzeige nicht.
-Danach bleiben diese Intents im Archiv, nicht im Overview.
-Ohne gültigen Zustandszeitpunkt wird keine neue Erledigt-Anzeige erfunden.
+Seit Schema 97 bleiben technisch abgeschlossene Intents in `Warten auf Abnahme`,
+bis ein Benutzer den Intent abnimmt. `accepted` erscheint als `Abgeschlossen` im Archiv.
+Die Abnahme verändert weder das Git-Ergebnis noch die bisherige Session.
 `draft` und `cancelled` werden nie im Overview angezeigt.
 
-`done` bezeichnet einen belegten Abschluss ohne Git-Übernahme;
+`done` bezeichnet einen früheren Abschluss; `waiting_acceptance` wartet nach einem
+Review ohne Git-Übernahme auf die Abnahme.
 `target_main_confirmed` bezeichnet aus Kompatibilitätsgründen den Git-Abschluss
 im maßgeblichen Factory-Stand. Eine lokale Kopie oder ein Runner-Abgleich
 ist dafür keine Voraussetzung und kann diesen Abschluss nicht zurückstufen.
@@ -27,7 +26,7 @@ ist dafür keine Voraussetzung und kann diesen Abschluss nicht zurückstufen.
 `target_main_pending` gelesen. Lokale Änderungen werden ausschließlich
 nach ausdrücklichem Einreichen zur Factory übertragen.
 
-Erforderliches koordiniertes Update: Factory/API (Schema 94),
+Erforderliches koordiniertes Update: Factory/API (Schema 97),
 Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich
 abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 
@@ -45,7 +44,7 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `validation_needs_reply` | Reviewer benötigt Antwort | Reviewer needs a reply | Validierung |
 | `validation_finalizing` | Review wird gespeichert | Saving review | Validierung |
 | `rework_queued` | Nacharbeit hat Vorrang | Rework takes priority | Implementer |
-| `done` | Abgeschlossen | Completed | Erledigt (2 Minuten) |
+| `done` | Abgeschlossen | Completed | Nicht im Overview |
 | `cancelled` | Abgebrochen | Cancelled | Nicht im Overview |
 | `draft` | Entwurf | Draft | Nicht im Overview |
 | `dispatch_preparing` | Orchestrator wird vorbereitet | Preparing Orchestrator | Orchestrator |
@@ -62,7 +61,7 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `discussion_needs_reply` | Diskussion: Antwort benötigt | Discussion: reply needed | Implementer |
 | `discussion_needs_decision` | Diskussion: Entscheidung benötigt | Discussion: decision needed | Implementer |
 | `discussion_waiting_runner` | Wartet auf Runner-Rückmeldung | Waiting for Runner update | Implementer |
-| `discussion_closed` | Diskussion abgeschlossen | Discussion closed | Erledigt (2 Minuten) |
+| `discussion_closed` | Diskussion abgeschlossen | Discussion closed | Nicht im Overview |
 | `implementation_queued` | Umsetzung eingereiht | Implementation queued | Orchestrator |
 | `implementation_preparing` | Wird vorbereitet | Preparing | Implementer |
 | `implementation_starting` | Wird gestartet | Starting | Implementer |
@@ -89,7 +88,9 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `integration_checkout_blocked` | Merger wird fortgesetzt | Resuming Merger | Validierung |
 | `integration_checkout_resume` | Git-Übernahme wird fortgesetzt | Resuming Git delivery | Validierung |
 | `target_main_pending` | Factory-Integration läuft | Factory integration in progress | Validierung |
-| `target_main_confirmed` | Abgeschlossen | Completed | Erledigt (2 Minuten) |
+| `target_main_confirmed` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme |
+| `waiting_acceptance` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme |
+| `accepted` | Abgeschlossen | Completed | Nicht im Overview |
 | `legacy_factory_confirmed` | Factory-Stand wird geprüft | Checking Factory state | Validierung |
 | `merger_exhausted` | Merger benötigt Entscheidung | Merger needs a decision | Validierung |
 | `recovery_queued` | Recovery eingereiht | Recovery queued | Orchestrator |

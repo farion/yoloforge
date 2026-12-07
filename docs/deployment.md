@@ -32,7 +32,7 @@ Desktop noch Android aus einem Textpräfix oder einem Fragezeichen einen
 fachlichen Zustand rekonstruieren.
 
 Die Umstellung erfordert Server, Runner, Desktop-GUI und Android mit
-`typed-intent-state-v1`. Alte und neue Zustandsermittlung dürfen nicht
+`typed-intent-state-v2`. Alte und neue Zustandsermittlung dürfen nicht
 unbemerkt gemischt werden; fehlende Unterstützung erfordert ein explizites
 Update. Unbekannte Zustandskennungen werden nicht als „Eingereiht“ oder
 als anderer Ersatzstatus interpretiert. Ein Statuswechsel erlaubt weiterhin
@@ -40,14 +40,9 @@ keinen Eingriff ohne die üblichen Eigentums-, Revisions- und Git-Prüfungen.
 Auch Runner müssen die neuen Zustände in ihren explizit angeforderten
 Ausführungskontexten lesen können; nur den Server zu ersetzen genügt nicht.
 
-Die Zwei-Minuten-Frist unter „Erledigt“ verwendet
-`state_changed_unix_ms`, nicht den Zeitpunkt einer Titel- oder Notizänderung.
-Beide Clients verwenden denselben begrenzten, nach Server/Boot/Intent und
-Zustandswechsel getrennten Ablaufcache: Ein gültiger vergangener Zeitstempel
-läuft nach 120.000 ms ab; ein zukünftiger Zeitstempel wird auf die erste lokale
-Beobachtung begrenzt. Aktualisierungen starten die Frist nicht erneut.
-Ein fehlender oder nullwertiger historischer Zeitstempel erfindet keine neue
-Erledigt-Anzeige.
+Der Status „Warten auf Abnahme“ läuft nicht ab. Die Factory speichert die
+ausdrückliche Abnahme als Zustandswechsel; historische `done`-Einträge bleiben
+im Archiv.
 
 Der Katalog lässt sich ohne Datenbank, Dienste oder Benutzer-GUIs prüfen:
 
@@ -85,8 +80,9 @@ den Abschluss im Factory-Stand, nicht eine lokale Checkout-Quittung.
 Factory/API, Runner, Desktop-GUI und Android für diesen Ablauf gemeinsam
 aktualisieren. Es wird kein zusätzlicher Runner, Worker oder Container
 eingerichtet. Keine Testdatenbank und keine Datenbanksicherung beim Rollout
-anlegen. Die Overview zeigt den bestätigten Factory-Abschluss zwei Minuten
-unter „Erledigt“; danach bleibt der Intent im Archiv.
+anlegen. Seit Schema 97 zeigt die Overview den bestätigten Factory-Abschluss
+ohne Zeitlimit unter „Warten auf Abnahme“. Erst die Abnahme verschiebt den Intent
+als „Abgeschlossen“ ins Archiv.
 
 ### Projekt-Merger in der Factory
 

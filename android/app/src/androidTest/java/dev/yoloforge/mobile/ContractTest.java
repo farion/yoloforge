@@ -17,9 +17,8 @@ import org.json.JSONObject;
 @RunWith(AndroidJUnit4.class)
 public final class ContractTest {
     @Test public void reviewedDiagnosisLeavesImplementerWithoutGitPublication()throws Exception{
-        long now=1_000_000;
         var snapshot=new JSONObject("""
-            {"tickets":[{"id":"diagnosis","project_id":"project","status":"done",
+            {"tickets":[{"id":"diagnosis","project_id":"project","status":"waiting_acceptance",
                           "execution_command":"source","state_changed_unix_ms":1000000,"updated_unix_ms":1000000},
                         {"id":"follow-up","project_id":"project","status":"in_progress","execution_command":"next"}],
              "streams":[{"id":"shared","project_id":"project","ticket_ids":["diagnosis","follow-up"]}],
@@ -32,16 +31,15 @@ public final class ContractTest {
             """);
         var flow=new IntentFlow(snapshot);
         var diagnosis=flow.find("tickets","diagnosis");
-        assertEquals(IntentFlow.ARCHIVE,flow.bucket(diagnosis));
-        assertEquals("Abgeschlossen",flow.status(diagnosis));
-        assertEquals(IntentFlow.RESULT,flow.stage(diagnosis,now));
-        assertEquals(-1,flow.stage(diagnosis,now+IntentFlow.COMPLETED_MS));
-        assertEquals(IntentFlow.EXECUTION,flow.stage(flow.find("tickets","follow-up"),now));
+        assertEquals(IntentFlow.CURRENT,flow.bucket(diagnosis));
+        assertEquals("Warten auf Abnahme",flow.status(diagnosis));
+        assertEquals(IntentFlow.RESULT,flow.stage(diagnosis));
+        assertEquals(IntentFlow.EXECUTION,flow.stage(flow.find("tickets","follow-up")));
 
         diagnosis.put("status","in_progress");
         assertEquals(IntentFlow.CURRENT,flow.bucket(diagnosis));
-        assertEquals(IntentFlow.EXECUTION,flow.stage(diagnosis,now));
-        diagnosis.put("status","done");
+        assertEquals(IntentFlow.EXECUTION,flow.stage(diagnosis));
+        diagnosis.put("status","accepted");
         var questions=snapshot.getJSONArray("questions");
         questions.put(new JSONObject("{\"command_id\":\"source\",\"state\":\"pending\"}"));
         assertEquals(IntentFlow.ARCHIVE,flow.bucket(diagnosis));
@@ -49,7 +47,7 @@ public final class ContractTest {
         var result=flow.command(diagnosis).getJSONObject("result").getJSONObject("agent");
         result.put("summary","[yoloforge:publication-blocked]");
         assertEquals(IntentFlow.ARCHIVE,flow.bucket(diagnosis));
-        assertEquals(IntentFlow.RESULT,flow.stage(diagnosis,now));
+        assertEquals(-1,flow.stage(diagnosis));
     }
 
     @Test public void completedDiscussionAwaitsHandoffRatherThanAReply()throws Exception{

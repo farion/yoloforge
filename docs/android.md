@@ -27,10 +27,11 @@ sein Kürzel. Dialoge und Detailansichten haben links einen Zurück-Pfeil statt
 des Hauptmenüs. Pfeil und Android-Zurück führen zur vorherigen Ansicht;
 lokale Intent- und Antwortentwürfe bleiben erhalten.
 
-- **Overview:** Orchestrator, Implementer, Validierung und Erledigt zeigen
+- **Overview:** Orchestrator, Implementer, Validierung und Warten auf Abnahme zeigen
   Status, Ticketnummer und auf Wunsch bis zu drei Zeilen aus OpenCode.
-  Abschlusskarten verschwinden nach zwei Minuten aus der Overview, bleiben
-  aber im Archiv auffindbar.
+  Technisch abgeschlossene Intents bleiben bis zur Abnahme sichtbar. Die Abnahme
+  ist per Häkchen auf der Kachel und in der Liste oder über das Detailmenü möglich.
+  Danach ist der Intent als „Abgeschlossen“ im Archiv auffindbar.
 - **Intents und Inbox:** Entwürfe öffnen ohne Verlauf; laufende und archivierte
   Intents zeigen den Originalprompt und ihre Läufe. Für Probleme zeigt die App
   serverseitig angebotene Lösungen, Wiederholung oder die Rückkehr zum Entwurf.

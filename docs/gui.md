@@ -303,7 +303,7 @@ Die Desktop-Version steht neben dem Zahnrad unten rechts.
 Der Zähler zeigt ungelesene Meldungen; der bisherige Meldungsbutton im Kopfbereich entfällt.
 
 **Overview** ist der erste Eintrag unter FACTORY und zeigt den lebenden Aufgabenfluss:
-Orchestrator, Implementer, Validierung und Erledigt. Beim Orchestrator zeigt
+Orchestrator, Implementer, Validierung und Warten auf Abnahme. Beim Orchestrator zeigt
 der Kartenstatus, ob ein Intent eingereiht ist, vorbereitet wird oder auf eine
 Session wartet. Unter Validierung unterscheidet der Status zwischen Prüfung und
 Übernahme, ohne Reviewer und Merger im Ablauf zusammenzulegen.
@@ -323,17 +323,17 @@ weitere Aufgaben bilden einen aufklappbaren Stapel. Rückfragen, Fehler und akti
 Aufgaben stehen dabei vor gewöhnlichen Warteschlangeneinträgen.
 
 Rückfragen bleiben an ihrer Ausführungsstation mit gelbem Rückfrage-Icon und
-pulsierendem Rand; Fehler bleiben sichtbar. Bestätigt erfolgreiche Aufgaben
-verschwinden nach zwei Minuten aus der Grafik, nicht aus der Factory. Bereits
-alte Archivaufgaben werden beim Öffnen nicht erneut eingeblendet. Der
-Erledigt-Zähler zeigt nur die noch sichtbaren Abschlüsse im gewählten Filter.
+pulsierendem Rand; Fehler bleiben sichtbar. Technisch abgeschlossene Intents
+bleiben ohne Zeitlimit unter „Warten auf Abnahme“. Das Häkchen oben rechts auf
+der Kachel, das Häkchen in der Intent-Liste und „Intent abnehmen“ im Detailmenü
+schließen den Intent ab. Er bleibt danach als „Abgeschlossen“ im Archiv.
 Ein Kartenklick öffnet die Aufgabe schreibgeschützt; der Kopf einer
 Ausführungsstation öffnet die zugehörige Session.
 
 Lichtimpulse auf aktiven Verbindungen, ein Heartbeat an aktiven Stationen und
 kurze Kartenbewegungen zeigen beobachtete Aktivität, keinen geschätzten
 Fortschritt. Animation lässt sich abschalten. Offline zeigt die Ansicht
-den letzten Stand und hält die Bewegung an. Erledigte Karten laufen auch offline ab.
+den letzten Stand und hält die Bewegung an. Die Abnahme erfordert eine Verbindung zur Factory.
 
 ### Infrastructure
 

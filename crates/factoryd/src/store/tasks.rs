@@ -145,7 +145,7 @@ pub(super) fn set_publication_state(
         }
     }
     for mut ticket in super::relational::related_tickets(tx,&owner.ticket_ids,
-        "t.execution_command=$1 AND t.status<>'cancelled' AND NOT t.draft",params![command.to_string()])? {
+         "t.execution_command=$1 AND t.status NOT IN ('cancelled','accepted') AND NOT t.draft",params![command.to_string()])? {
         let id=ticket.id;
         if ticket.status==state && ticket.routing_note==note {
             if needs_attention {super::desktop::require_intent_attention(tx,&ticket,&note)?;}

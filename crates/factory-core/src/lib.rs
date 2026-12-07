@@ -1286,7 +1286,7 @@ pub enum StreamState {
 }
 
 mod intent_state;
-pub use intent_state::{TicketState,IntentOverviewColumn,INTENT_STATE_CAPABILITY,INTENT_COMPLETION_VISIBLE_MS};
+pub use intent_state::{TicketState,IntentOverviewColumn,INTENT_STATE_CAPABILITY};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]

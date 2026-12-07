@@ -1088,7 +1088,7 @@ async fn scoped_command_execution_context(State(app): State<App>, Path(id): Path
             .is_some_and(|entry|entry.input.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY));
         if !compatible {
             return error(StatusCode::CONFLICT,ErrorCode::WorkConflict,
-                "Runner aktualisieren: Ausführungskontext benötigt typed-intent-state-v1; kein Auftrag wurde erneut gestartet.");
+                "Runner aktualisieren: Der Ausführungskontext benötigt typisierte Intent-Zustände mit Abnahme; kein Auftrag wurde erneut gestartet.");
         }
     }
     db_call(RequestId::new(), move || app.store.command_execution_context(id)).await

@@ -175,6 +175,7 @@ mod indexed_context_tests {
             streams: compact.streams.clone(), questions: vec![], next_before: None,
         })));
         app.receive();
+        assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(implementation.id));
 
         let mut review = implementation.clone();
         review.id = CommandId::new();
@@ -211,8 +212,11 @@ mod indexed_context_tests {
         let _ = draw(&mut app, crate::tests::click_events(rect.center()));
         assert_eq!(app.tabs.len(), 1);
         let tab = &app.tabs[app.active_tab - 1];
-        assert_eq!(tab.selected_execution, Some(review.id));
-        assert_eq!(tab.root, review.id);
+        assert_eq!(tab.intent, Some(intent.id));
+        assert_eq!(tab.root, review.session_root());
+        // The Reviewer phase opens its whole session, so follow-up reviews
+        // are visible instead of filtering the transcript to a single turn.
+        assert_eq!(tab.selected_execution, None);
     }
 
     #[test]
@@ -2895,7 +2899,8 @@ impl App {
                             let receipt = serde_json::from_value::<RunIntentAction>(request.body.clone()).ok()
                                 .zip(serde_json::from_value::<Ticket>(value.clone()).ok())
                                 .filter(|(action, ticket)| request.path == format!("/v1/tasks/{}/action", ticket.id)
-                                    && ticket.revision.0 > action.expected_revision.0);
+                                    && ticket.revision.0 > action.expected_revision.0
+                                    && (action.action != IntentAction::Accept || ticket.status == TicketState::Accepted));
                             if let Some((action, ticket)) = receipt {
                                 if let Some(snapshot) = self.snapshot.as_mut().filter(|_| request.server == self.server) {
                                     if let Some(current) = std::sync::Arc::make_mut(snapshot).tickets.iter_mut()
@@ -2907,6 +2912,7 @@ impl App {
                                     IntentAction::Implement => crate::tr!("Implementierung eingereiht."),
                                     IntentAction::Validate => crate::tr!("Validierung eingereiht."),
                                     IntentAction::Merge => crate::tr!("Merge-Auftrag eingereiht."),
+                                    IntentAction::Accept => crate::tr!("Intent abgenommen."),
                                 }.into());
                             } else {
                                 result = Err(Failure { message: "Unexpected intent action receipt".into(), uncertain: true });

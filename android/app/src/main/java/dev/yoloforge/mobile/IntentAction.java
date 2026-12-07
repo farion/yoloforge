@@ -5,7 +5,8 @@ enum IntentAction {
     Requeue("requeue","Neu einreihen","Der Intent wird erneut dem Orchestrator vorgelegt. Bisherige Sessions und Arbeitsstände bleiben erhalten."),
     Implement("implement","Jetzt implementieren","Der Implementer erhält einen neuen Auftrag mit Vorrang, ohne erneute Orchestrierung. Bisherige Arbeitsstände bleiben erhalten."),
     Validate("validate","Jetzt validieren","Der Reviewer prüft den gespeicherten Arbeitsstand erneut. Ein früheres Review wird dafür nicht übernommen."),
-    Merge("merge","Jetzt mergen","Deine Bestätigung ersetzt die Reviewer-Freigabe für diesen Git-Snapshot. Der Merger übernimmt ihn erst nach erfolgreichen Git-Prüfungen.");
+    Merge("merge","Jetzt mergen","Deine Bestätigung ersetzt die Reviewer-Freigabe für diesen Git-Snapshot. Der Merger übernimmt ihn erst nach erfolgreichen Git-Prüfungen."),
+    Accept("accept","Intent abnehmen","");
 
     final String code,label,help;
     IntentAction(String code,String label,String help){this.code=code;this.label=label;this.help=help;}
@@ -15,6 +16,7 @@ enum IntentAction {
             case Implement -> state.permits("implement")||state.permits("retry")||state.permits("reopen");
             case Validate -> state.permits("validate");
             case Merge -> state.permits("approve");
+            case Accept -> state.permits("accept");
         };
     }
 }

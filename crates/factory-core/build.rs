@@ -21,7 +21,7 @@ fn main() {
         let mut actions=BTreeSet::new();
         for action in row[6].split(',') {
             assert!(matches!(action,"edit"|"cancel"|"prompt"|"retry"|"validate"|"reopen"|"enqueue"
-                |"answer"|"implement"|"close"|"reconcile"|"handoff"|"approve"|"manual"),"Unknown action");
+                |"answer"|"implement"|"close"|"reconcile"|"handoff"|"approve"|"accept"|"manual"),"Unknown action");
             assert!(actions.insert(action),"Duplicate state action");
         }
     }
@@ -72,8 +72,5 @@ fn main() {
     code.push_str("_=>None}}\n}\n");
     code.push_str(&format!("pub const INTENT_STATE_CAPABILITY:&str={:?};\n",
         setting("capability")));
-    let visible:u64=setting("completion_visible_ms").parse().unwrap();
-    assert_eq!(visible,120_000,"The user requires two minutes");
-    code.push_str(&format!("pub const INTENT_COMPLETION_VISIBLE_MS:u64={visible};\n"));
     fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("intent_states.rs"),code).unwrap();
 }
