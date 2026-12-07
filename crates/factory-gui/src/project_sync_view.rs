@@ -61,11 +61,23 @@ fn request_details(app: &mut App, project: ProjectId) {
 pub(crate) fn personal_status(app: &App) -> (crate::connection_info::SyncBar, &'static str) {
     use crate::connection_info::SyncBar;
     if !app.online { return (SyncBar::Unknown, crate::tr!("Offline · Sync nicht bestätigt")); }
-    let copy=app.settings.project.and_then(|project|app.settings.local_copies.iter()
-        .find(|copy|copy.project==project && copy.server==app.server));
-    let Some(copy)=copy else {return (SyncBar::Unknown,crate::tr!("Keine lokale Kopie registriert"));};
-    let state=app.snapshot.as_ref().and_then(|snapshot|snapshot.project_sync.get(&copy.project));
-    if state.is_some_and(|state|!state.conflict.is_empty()) {
+    app.settings.local_copies.iter()
+        .filter(|copy| copy.server.trim_end_matches('/') == app.server.trim_end_matches('/'))
+        .map(|copy| personal_copy_status(app, copy))
+        .max_by_key(|(status, _)| match status {
+            SyncBar::Failed | SyncBar::Action => 3,
+            SyncBar::Syncing => 2,
+            SyncBar::Unknown => 1,
+            SyncBar::Current => 0,
+        })
+        .unwrap_or((SyncBar::Unknown, crate::tr!("Keine lokale Kopie registriert")))
+}
+
+fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (crate::connection_info::SyncBar, &'static str) {
+    use crate::connection_info::SyncBar;
+    let state = app.header_presence.as_ref().and_then(|presence| presence.projects.as_ref())
+        .and_then(|projects| projects.get(&copy.project));
+    if state.is_some_and(|state| state.conflicted) {
         return (SyncBar::Action,crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Inbox klären."));
     }
     let Some(report)=app.local_copy_status.get(&copy.project).filter(|report|report.path==copy.path) else {
@@ -77,6 +89,8 @@ pub(crate) fn personal_status(app: &App) -> (crate::connection_info::SyncBar, &'
         wire::TargetPhase::LocalChanges=>(SyncBar::Action,crate::tr!("Lokale Änderungen einreichen")),
         wire::TargetPhase::Current if report.commit.is_some()
             && report.commit.as_ref()==state.and_then(|state|state.head.as_ref())=>(SyncBar::Current,crate::tr!("Synchron")),
+        wire::TargetPhase::Current if state.and_then(|state|state.head.as_ref()).is_none() =>
+            (SyncBar::Unknown, crate::tr!("Abgleich ausstehend")),
         _=>(SyncBar::Unknown,crate::tr!("Lokale Kopie weicht vom Factory-Stand ab")),
     }
 }
@@ -727,6 +741,10 @@ mod tests {
         });
         assert_eq!(personal_status(&app).0, SyncBar::Unknown);
         let head=app.snapshot.as_ref().unwrap().project_sync[&project].head.clone();
+        app.header_presence = Some(crate::connection_info::HeaderPresence {
+            runners: vec![],
+            projects: Some([(project, wire::HeaderProject { head: head.clone(), ..Default::default() })].into()),
+        });
         let report=wire::TargetReport {
             name:"Local".into(),path:"/checkout".into(),commit:head,phase:wire::TargetPhase::Current,
         };

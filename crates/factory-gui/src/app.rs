@@ -436,6 +436,7 @@ pub struct App {
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
     pub(crate) sync_details: crate::project_sync_view::Details,
     pub(crate) local_copy_status: BTreeMap<ProjectId, factory_protocol::project_sync::TargetReport>,
+    pub(crate) header_presence: Option<crate::connection_info::HeaderPresence>,
     pub(crate) local_copy_picker: Option<(String, ProjectId)>,
     local_copy_generation: u64,
     pub local_runners_busy: bool,
@@ -611,6 +612,7 @@ impl App {
             local_runners: vec![],
             sync_details: Default::default(),
             local_copy_status: Default::default(),
+            header_presence: None,
             local_copy_picker: None,
             local_copy_generation:0,
             session_prompts: BTreeMap::new(),
@@ -799,6 +801,7 @@ impl App {
         self.server_peer = None;
         self.restore_local_runners_at = Some(Instant::now());
         self.snapshot = None;
+        self.header_presence = None;
         self.factory_flow.cancel_activity_requests();
         self.confirmed_session_prompts.clear();
         self.updated = None;
@@ -917,6 +920,7 @@ impl App {
     pub fn disconnect(&mut self) {
         egui::Popup::close_all(self.backend.context());
         self.backend.disconnect();
+        self.header_presence = None;
         self.intent_archive.invalidate();
         self.opening_archived_intent = None;
         self.factory_flow.cancel_activity_requests();
@@ -2305,6 +2309,9 @@ impl App {
                 Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
+                    if self.snapshot.as_ref().is_some_and(|old| old.boot_id != s.boot_id) {
+                        self.header_presence = None;
+                    }
                     // Question receipts can update the current snapshot before
                     // the next compact poll drops all answered-question rows.
                     // Preserve that full revision in the selected session, not
@@ -2544,6 +2551,7 @@ impl App {
                     }
                 }
                 Event::Snapshot(Err(e)) => {
+                    self.header_presence = None;
                     if self.online {
                         self.intent_archive.invalidate();
                         self.opening_archived_intent = None;
@@ -2557,11 +2565,14 @@ impl App {
                 }
                 Event::Presence(presence) => {
                     if let Some(snapshot) = &mut self.snapshot {
-                        std::sync::Arc::make_mut(snapshot).server_resources = presence.server_resources;
+                        let snapshot = std::sync::Arc::make_mut(snapshot);
+                        snapshot.server_resources = presence.server_resources;
+                        snapshot.runners.clone_from(&presence.runners);
                     }
-                    if let Some(snapshot) = self.snapshot.as_mut() {
-                        std::sync::Arc::make_mut(snapshot).runners = presence.runners;
-                    }
+                    self.header_presence = Some(crate::connection_info::HeaderPresence {
+                        runners: presence.runners,
+                        projects: presence.project_sync,
+                    });
                     self.instances = presence.instances;
                     self.clients = presence.clients;
                     self.instance_error = None;

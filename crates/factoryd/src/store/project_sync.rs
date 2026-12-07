@@ -549,6 +549,14 @@ pub(crate) struct Overview {
 }
 
 impl Overview {
+    pub(crate) fn header_projects(&self) -> BTreeMap<ProjectId, wire::HeaderProject> {
+        self.states.iter().map(|(&id, state)| (id, wire::HeaderProject {
+            head: state.head.clone(),
+            conflicted: !state.conflict.is_empty(),
+            integration: state.integration.clone(),
+        })).collect()
+    }
+
     pub(super) fn load(db: &Connection, states: BTreeMap<ProjectId, wire::State>, now: u64) -> Result<Self> {
         let mut stmt = db.prepare("SELECT r.project_id,r.runner_id,r.oid,r.seen_ms FROM project_sync_ready r
             JOIN active_projects p ON p.id=r.project_id WHERE r.seen_ms>=$1")?;
