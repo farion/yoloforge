@@ -2240,6 +2240,100 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(command!=null&&"run_agent".equals(command.optString("kind"))){session(command);return;}
         screen("Benachrichtigung",this::factoryNotifications);text(item.optString("title"));text(date(item.optLong("created_unix_ms")));
     }
+    private void openProjectEngineer(String project){
+        JSONObject existing=records(array("directs")).stream()
+            .filter(d->d.optBoolean("release_agent")&&project.equals(d.optString("project_id"))).findFirst().orElse(null);
+        if(existing!=null){directSession(existing);return;}
+        releaseWrite("POST","/v1/projects/"+project+"/project-engineer",null);
+    }
+    private void renderEngineerStatus(LinearLayout target,JSONObject data){
+        target.removeAllViews();
+        List<JSONObject> runners=records(data.optJSONArray("runners"));
+        boolean releaseReady=runners.stream().anyMatch(r->ProjectRelease.definition(r)!=null);
+        boolean validationReady=runners.stream().anyMatch(r->!IntentFlow.child(r,"checks").isNull("validation")
+            &&!IntentFlow.field(IntentFlow.child(r,"checks"),"validation").isEmpty());
+        List<JSONObject> validations=records(data.optJSONArray("validations"));
+        boolean repairing=!validations.isEmpty()&&Arrays.asList("failed","script_error").contains(validations.get(0).optString("state"));
+        String waiting=runners.isEmpty()?"Wartet auf geeigneten Projekt-Runner":"Wird eingerichtet";
+        target.addView(label(this,".factory/release.sh · "+(releaseReady?"Bereit":waiting),13,MUTED));
+        target.addView(label(this,".factory/validate.sh · "+(repairing?"Wird repariert":validationReady?"Bereit":waiting),13,MUTED));
+        if(!validations.isEmpty())target.addView(label(this,ProjectAutomation.action(validations.get(0).optString("next_action")),13,TEXT));
+    }
+    private void projectMerger(String project){
+        screen("Projekt-Merger",this::showSection,find("projects",project));
+        int started=generation;
+        LinearLayout timeline=new LinearLayout(this);timeline.setOrientation(LinearLayout.VERTICAL);addControl(page,timeline,true);
+        EditText prompt=new EditText(this);FactoryStyle.input(prompt,"Projekt-Merger unterstützen …");
+        prompt.setMinLines(2);addControl(page,prompt,true);
+        button("Senden",()->{
+            if(prompt.getText().toString().trim().isEmpty())return;
+            try{
+                JSONObject body=newRequest().put("prompt",prompt.getText().toString());
+                background(()->{try{
+                    api().request("POST","/v1/projects/"+project+"/merger/prompt",body);
+                    ui(()->{if(generation==started){prompt.setText("");toast("Prompt für den Projekt-Merger eingereiht.");}});
+                }catch(Exception failure){ui(()->toast("Merger-Prompt konnte nicht eingereiht werden."));}});
+            }catch(Exception failure){toast("Merger-Prompt konnte nicht vorbereitet werden.");}
+        });
+        button("Projekt-Engineer öffnen",()->openProjectEngineer(project));
+        Set<String> expanded=new HashSet<>();
+        Runnable poll=new Runnable(){
+            @Override public void run(){
+                if(generation!=started||!foreground)return;
+                if(!online){connectionHandler.postDelayed(this,2000);return;}
+                background(()->{try{
+                    JSONObject body=new JSONObject().put("timeline",true);
+                    JSONObject view=api().request("POST","/v1/projects/"+project+"/merger/open",body);
+                    ui(()->{if(generation!=started)return;
+                        timeline.removeAllViews();
+                        for(JSONObject operation:records(view.optJSONArray("git_operations"))){
+                            automationBlock(timeline,"git/"+operation.optLong("sequence"),
+                                "Factory · Git · "+(operation.optInt("exit_code",-1)==0?"Erfolgreich":"Exit "+operation.optInt("exit_code",-1)),
+                                "$ git "+operation.optJSONArray("arguments")+"\n"+operation.optString("directory"),
+                                operation.optInt("exit_code",-1)==0?GREEN:RED,expanded);
+                        }
+                        for(JSONObject run:ProjectAutomation.orderedValidations(view.optJSONArray("validations"))){
+                            automationBlock(timeline,"validation/"+run.optString("id"),
+                                "Factory · Integrationsvalidierung · "+ProjectAutomation.status(run.optString("state")),
+                                ProjectAutomation.details(run),ProjectAutomation.color(run.optString("state")),expanded);
+                        }
+                        for(JSONObject event:records(view.optJSONArray("integration_events"))){
+                            String step=event.optString("step");
+                            automationBlock(timeline,"integration/"+event.optLong("sequence"),
+                                "Factory · "+("factory_merged".equals(step)?"Geprüften Commit übernommen":step),
+                                event.optString("commit")+"\n"+IntentFlow.field(event,"blocker"),PURPLE,expanded);
+                        }
+                        String root=IntentFlow.field(view,"root");
+                        if(!root.isEmpty()){
+                            TextView history=label(MainActivity.this,"Merger-Unterhaltung öffnen",14,BLUE);
+                            history.setOnClickListener(v->archive(root,0,null,()->projectMerger(project)));timeline.addView(history);
+                        }
+                        if(timeline.getChildCount()==0)timeline.addView(label(MainActivity.this,
+                            "Der Projekt-Merger bereitet seinen Arbeitsbereich vor.",14,MUTED));
+                        connectionHandler.postDelayed(this,1000);
+                    });
+                }catch(Exception failure){ui(()->{if(generation==started){
+                    timeline.removeAllViews();timeline.addView(label(MainActivity.this,
+                        "Merger-Daten konnten nicht geladen werden. Verbindung wird erneut geprüft.",14,RED));
+                    connectionHandler.postDelayed(this,3000);
+                }});}});
+            }
+        };
+        poll.run();
+    }
+    private void automationBlock(LinearLayout target,String key,String title,String details,int statusColor,Set<String> expanded){
+        LinearLayout block=new LinearLayout(this);block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(dp(12),dp(6),dp(12),dp(6));block.setBackground(fill(this,0xff231930,0));
+        TextView header=label(this,title,14,PURPLE);header.setTypeface(android.graphics.Typeface.MONOSPACE);
+        header.setCompoundDrawablePadding(dp(8));block.addView(header);
+        TextView output=label(this,details,14,TEXT);output.setTypeface(android.graphics.Typeface.MONOSPACE);
+        output.setTextIsSelectable(true);output.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);block.addView(output);
+        header.setContentDescription(title);
+        header.setOnClickListener(v->{if(expanded.contains(key))expanded.remove(key);else expanded.add(key);
+            output.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);});
+        View status=new View(this);status.setBackgroundColor(statusColor);block.addView(status,new LinearLayout.LayoutParams(-1,dp(2)));
+        target.addView(block,new LinearLayout.LayoutParams(-1,-2));
+    }
     private void releases(){
         section=Section.RELEASES;sectionScreen("Releases");
         if(projectId==null){text("Projekt auswählen");return;}
