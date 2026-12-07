@@ -294,7 +294,7 @@ impl Store {
     pub(crate) fn runner_project_check_runs(&self, runner: RunnerId, id: CommandId) -> Result<Vec<wire::Run>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let command=super::command_storage::load(&db,id)?;
-        let owner=super::work::stream(&db,command.stream_id)?;
+        let owner=super::relational::load_stream(&db,command.stream_id)?;
         if !engineer_validation_reader(runner,&command,&owner) { return Err(StoreError::WorkConflict); }
         runs(&db,owner.project_id)
     }
