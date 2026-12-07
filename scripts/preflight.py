@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Shared local/CI pre-push checks; never starts PostgreSQL or a Factory service."""
+import argparse
+import os
+import re
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SCOPES = ("source", "native", "android")
+# These exercise a live Factory backed by PostgreSQL, not just runner code.
+# They remain mandatory in the full native CI job.
+POSTGRES_RUNNER_TESTS = (
+    "project_sync::tests::two_runners_converge_on_confirmed_cache_without_mutating_local_checkouts",
+    "project_sync::tests::project_sync_large_first_import_starts_intent_on_confirmed_commit",
+)
+
+
+def checks(scopes, target=None):
+    python = sys.executable
+    cargo = ["cargo"]
+    target_args = ["--target", target] if target else []
+    result = []
+    if "source" in scopes:
+        result.extend((False, command) for command in [
+            [python, "scripts/test-preflight.py"],
+            [python, "docs/api/generate.py", "--check"],
+            [python, "-m", "unittest", "discover", "-s", "docs/api", "-p", "test_*.py"],
+            [python, "scripts/generate-intent-states.py", "--check", "--verify-java"],
+        ])
+    if "native" in scopes:
+        result.extend((False, command) for command in [
+            [python, "scripts/test-package-release.py"],
+            [python, "scripts/test-ci-postgres.py"],
+            [python, "scripts/test-cargo-paths.py"],
+            [*cargo, "check", "--locked", "--workspace", "--all-targets", *target_args],
+            [*cargo, "test", "--locked", "--no-fail-fast", *target_args,
+             "-p", "factory-core", "-p", "factory-protocol", "-p", "factory-platform",
+             "-p", "factory-client-core", "-p", "factory-opencode",
+             "-p", "factory-cli", "-p", "factory-gui", "--all-targets"],
+            [*cargo, "test", "--locked", *target_args, "-p", "factory-runner",
+             "--bin", "factory-runner", "--",
+             *[arg for name in POSTGRES_RUNNER_TESTS for arg in ("--skip", name)]],
+            [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--lib", "stateless_"],
+            ["node", "--test", "crates/factory-runner/tests/factory_handoff_tool.test.mjs"],
+        ])
+    if "android" in scopes:
+        result.append((False, [python, "scripts/generate-intent-states.py", "--check", "--verify-java"]))
+        result.append((True, ["./gradlew", "--no-daemon", ":app:testDebugUnitTest",
+                              ":app:assembleDebug", ":app:lintDebug"]))
+    return result
+
+
+def check_environment():
+    env = dict(os.environ)
+    # Never accidentally use an operator's or a developer's real database.
+    for key in ("DATABASE_URL", "TEST_DATABASE_URL", "FACTORY_TEST_DATABASE_URL",
+                "FACTORY_TEST_POSTGRES_URL", "PGHOST", "PGPORT", "PGDATABASE",
+                "PGUSER", "PGPASSWORD", "PGSERVICE", "PGSERVICEFILE"):
+        env.pop(key, None)
+    return env
+
+
+def run_checks(source, scopes, target, env):
+    failed = []
+    for android, command in checks(scopes, target):
+        label = shlex.join(command)
+        print(f"\nPREFLIGHT: {label}", flush=True)
+        try:
+            process = subprocess.Popen(command, cwd=source / "android" if android else source,
+                                       env=env, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, text=True,
+                                       encoding="utf-8", errors="replace")
+            lines = []
+            for line in process.stdout:
+                print(line, end="", flush=True)
+                lines.append(line)
+            code = process.wait()
+            # A renamed Rust test filter must not silently turn a gate green.
+            if code == 0 and command[:2] == ["cargo", "test"]:
+                if not any(re.search(r"test result: ok\. [1-9]\d* passed;", line) for line in lines):
+                    code = 1
+                    print("PREFLIGHT ERROR: no Rust tests passed for this command.", flush=True)
+        except OSError as error:
+            code = 1
+            print(f"PREFLIGHT ERROR: {error}", flush=True)
+        if code:
+            failed.append(label)
+    if failed:
+        print("\nPREFLIGHT FAILED:\n" + "\n".join(f"  {item}" for item in failed), flush=True)
+        return 1
+    print("\nPREFLIGHT PASSED (PostgreSQL integration/platform release checks remain in CI).", flush=True)
+    return 0
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
+
+
+def push_commits(lines):
+    """Use the outgoing object IDs, not HEAD; deletions need no build."""
+    commits = []
+    for line in lines:
+        local_ref, oid, remote_ref, remote_oid = line.split()
+        if set(oid) == {"0"}:
+            continue
+        commit = git("rev-parse", "--verify", oid + "^{commit}")
+        if commit not in commits:
+            commits.append(commit)
+    return commits
+
+
+def check_commit(commit, scopes, target, env):
+    commit = git("rev-parse", "--verify", commit + "^{commit}")
+    env = dict(env)
+    if "CARGO_TARGET_DIR" not in env:
+        import json
+        metadata = json.loads(subprocess.check_output(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+            cwd=ROOT, env=env, text=True))
+        env["CARGO_TARGET_DIR"] = metadata["target_directory"]
+    scratch = Path("/tmp/opencode") if Path("/tmp/opencode").is_dir() else None
+    with tempfile.TemporaryDirectory(prefix="yoloforge-preflight-", dir=scratch) as raw:
+        directory = Path(raw)
+        archive = directory / "source.tar"
+        subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar",
+                        "--output", str(archive), commit], check=True)
+        source = directory / "source"
+        source.mkdir()
+        with tarfile.open(archive) as file:
+            file.extractall(source, filter="data")
+        print(f"PREFLIGHT COMMIT: {commit}", flush=True)
+        return run_checks(source, scopes, target, env)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--commit", help="Check an immutable exported commit, ignoring checkout edits")
+    mode.add_argument("--push", action="store_true", help="Read outgoing refs from Git's pre-push hook")
+    parser.add_argument("--scope", action="append", choices=SCOPES,
+                        help="CI partition; default: all checks")
+    parser.add_argument("--target", help="Native Rust target, as used by the CI matrix")
+    args = parser.parse_args()
+    scopes = args.scope or SCOPES
+    env = check_environment()
+    if args.push:
+        commits = push_commits(sys.stdin)
+        return max((check_commit(commit, scopes, args.target, env) for commit in commits), default=0)
+    if args.commit:
+        return check_commit(args.commit, scopes, args.target, env)
+    return run_checks(ROOT, scopes, args.target, env)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

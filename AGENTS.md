@@ -20,6 +20,8 @@
 
 ## Test und Deployment
 
+- Vor jedem Push `python3 scripts/preflight.py --commit <zu-pushender-commit>` ausführen. Fehler reparieren und den neuen Commit erneut prüfen; keine Hooks mit `--no-verify` umgehen. Für den aktuellen Arbeitsstand: `python3 scripts/preflight.py`. Der Vorabcheck startet kein PostgreSQL und keine Factory-Dienste. Vollständige Datenbank- und Plattformprüfungen bleiben in CI.
+
 - keine unnötigen langlaufenden Tests starten. Insbesondere keine Testdatenbanken oder ähnliche Infrastruktur verwenden.
 
 - keine unnötige Datensicherung. Backups nur auf expliziten Wunsch.

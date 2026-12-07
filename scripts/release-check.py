@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,7 +33,7 @@ def main():
     scratch = Path("/tmp/opencode")
     scratch.mkdir(exist_ok=True)
     env = dict(os.environ)
-    for key in ["DATABASE_URL", "FACTORY_TEST_DATABASE_URL", "FACTORY_TEST_POSTGRES_URL"]:
+    for key in ["DATABASE_URL", "TEST_DATABASE_URL", "FACTORY_TEST_DATABASE_URL", "FACTORY_TEST_POSTGRES_URL"]:
         env.pop(key, None)
     env["TMPDIR"] = str(scratch)
     # Share compiled dependencies, but never read source from a mutable checkout.
@@ -40,25 +41,8 @@ def main():
         ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT, env=env))
     env["CARGO_TARGET_DIR"] = metadata["target_directory"]
     checks = [
-        ["python3", "docs/api/generate.py", "--check"],
-        ["python3", "-m", "unittest", "discover", "-s", "docs/api", "-p", "test_*.py"],
-        ["python3", "scripts/generate-intent-states.py", "--check", "--verify-java"],
-        ["python3", "scripts/test-package-release.py"],
-        ["cargo", "check", "--locked", "--workspace", "--all-targets"],
-        ["cargo", "test", "--locked", "-p", "factory-core", "--lib", "intent_state::tests"],
-        ["cargo", "test", "--locked", "-p", "factory-protocol", "--lib"],
-        ["cargo", "test", "--locked", "-p", "factory-runner", "--bin", "factory-runner", "agent::tests::"],
-        ["cargo", "test", "--locked", "-p", "factoryd", "--lib", "stateless_review_status"],
-        ["cargo", "test", "--locked", "-p", "factoryd", "--lib", "stateless_execution_recovery"],
-        ["cargo", "test", "--locked", "-p", "factoryd", "--lib", "store::main_delivery::tests::"],
-        ["cargo", "test", "--locked", "-p", "factory-gui", "--bin", "yoloforge-gui", "project_sync_view::tests::"],
-        ["cargo", "test", "--locked", "-p", "factory-gui", "--bin", "yoloforge-gui", "project_merger_view::tests::"],
-        ["cargo", "test", "--locked", "-p", "factory-gui", "--bin", "yoloforge-gui", "reviewer_queue_start_and_recovery"],
-        ["cargo", "test", "--locked", "-p", "factory-gui", "--bin", "yoloforge-gui", "factory_handoff_control_never_asks"],
-        ["cargo", "test", "--locked", "-p", "factory-gui", "--bin", "yoloforge-gui", "concrete_execution_action_is_also_used"],
-        ["cargo", "test", "--locked", "-p", "factory-gui", "--bin", "yoloforge-gui", "running_session_accepts_multiple_native_followups"],
+        [sys.executable, "scripts/preflight.py"],
         ["cargo", "build", "--locked", "--release", "-p", "factoryd", "-p", "factory-runner", "-p", "factory-gui"],
-        ["./gradlew", "--no-daemon", ":app:testDebugUnitTest", ":app:assembleDebug", ":app:lintDebug"],
     ]
     with tempfile.TemporaryDirectory(prefix="yoloforge-release-check-", dir=scratch) as raw:
         source = Path(raw)

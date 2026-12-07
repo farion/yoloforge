@@ -82,6 +82,46 @@ Es erfolgt kein Deployment auf Betreiber-Server.
 
 ## Lokale Checks
 
+Vor jedem Push läuft derselbe Vorabcheck wie in CI:
+
+```sh
+python3 scripts/preflight.py
+```
+
+Er prüft generierte Quellen, kompiliert alle Rust-Targets und führt die
+Unit-Tests einschließlich der vollständigen Headless-GUI-Suite, der
+Runner-Journaltests und der Android-Unit-Tests samt Build und Lint aus.
+Er startet keinen PostgreSQL-Server und keine Factory-Dienste. Runner-Journale
+nutzen temporäre SQLite-Dateien; PostgreSQL-Integrationstests und die
+eingebetteten PostgreSQL-Lebenszyklustests bleiben im vollständigen CI-Lauf.
+Beim Runner sind genau zwei PostgreSQL-Integrationstests ausgeschlossen,
+beim Server werden die ausdrücklich zustandslosen `stateless_`-Tests ausgeführt.
+Alle Server-Integrationstests werden trotzdem mitkompiliert.
+Ein leerer Rust-Testfilter zählt nicht als Erfolg. Fehler werden gesammelt,
+damit ein Durchlauf alle betroffenen Prüfgruppen zeigt.
+
+Lokalen Push-Hook einmal pro Clone aktivieren (bestehende eigene Hooks vorher
+integrieren, nicht überschreiben):
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+Der Hook prüft die tatsächlich ausgehenden Commit-IDs in temporären
+Git-Exports. Offene Änderungen im Checkout bleiben erhalten und beeinflussen
+das Ergebnis nicht. Tags werden auf ihren Commit aufgelöst, reine
+Branch-/Tag-Löschungen benötigen keinen Build. Ohne Push:
+
+```sh
+python3 scripts/preflight.py --commit HEAD
+```
+
+CI teilt dieselbe Prüfdefinition über `--scope source`, `--scope native`
+und `--scope android` auf; lokal laufen standardmäßig alle drei Gruppen.
+Der Vorabcheck ist keine Freigabe der anderen Zielplattformen oder der
+PostgreSQL-Integration. Factory-Pushes mit `--no-verify` umgehen Git-Hooks;
+sie benötigen einen zusätzlichen festen Prüfschritt im Integrationsablauf.
+
 ```sh
 cargo test --locked -p factory-platform -p factory-opencode -p factory-runner
 cargo test --locked -p factory-gui

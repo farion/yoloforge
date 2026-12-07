@@ -78,10 +78,8 @@ jobs:
         run: |
           git config --global core.autocrlf false
           git config --global core.symlinks true
-      - name: Packaging regression tests
-        run: |
-          python scripts/test-package-release.py
-          python scripts/test-ci-postgres.py
+      - name: Shared native preflight without PostgreSQL
+        run: python scripts/preflight.py --scope native --target "$BUILD_TARGET"
       - name: Windows embedded PostgreSQL lifecycle preflight
         if: runner.os == 'Windows'
         run: cargo +stable test --locked --target "$BUILD_TARGET" -p factoryd --lib database::embedded::tests -- --nocapture
