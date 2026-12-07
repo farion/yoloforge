@@ -1455,7 +1455,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         bindIntentTitle(screenHeading,ticket,true);
         openTicket=ticket.optString("id");
         intentDetailActions(header,flow,ticket,command,run);
-        page.addView(intentStatusBadge(flow,ticket,false),new LinearLayout.LayoutParams(-2,-2));
+        page.addView(statusPill(this,flow.status(ticket),IntentFlow.intentColor(ticket)),new LinearLayout.LayoutParams(-2,-2));
         int tabsAt=page.getChildCount();
         sectionLabel(page,"Prompt");
         String original=intentPrompt(ticket);
@@ -1970,9 +1970,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static String ticketReference(JSONObject ticket){
         return IntentFlow.field(ticket,"key");
     }
-    private View intentStatusBadge(IntentFlow flow,JSONObject ticket,boolean working){
-        return statusPill(this,flow.status(ticket),IntentFlow.intentColor(ticket));
-    }
     private void intentCard(LinearLayout list,IntentFlow flow,JSONObject ticket,boolean preview){
         int statusColor=IntentFlow.intentColor(ticket);
         boolean overview=section==Section.OVERVIEW;
@@ -1988,24 +1985,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(intentCardBackground(this,statusColor,overview));
         card.setPadding(dp(12),dp(12),dp(12),dp(12));
-        String reference=ticketReference(ticket);
-        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);header.setBaselineAligned(false);
+        FrameLayout header=new FrameLayout(this);
         card.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        if(!reference.isEmpty()){
-            LinearLayout.LayoutParams number=new LinearLayout.LayoutParams(-2,-2);
-            number.setMarginEnd(dp(8));
-            header.addView(pill(this,reference,MUTED),number);
-        }
-        TextView body=label(this,"",FLOW_TITLE_SIZE,TEXT);truncate(body);
-        body.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        header.addView(body,new LinearLayout.LayoutParams(0,-2,1));
+        TextView badge=intentCardStatusPill(this,ticketReference(ticket),flow.status(ticket),statusColor);
+        var badgeParams=new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.CENTER_VERTICAL);
         if(IntentFlow.permits(ticket,"accept")){
             ImageButton accept=intentAcceptButton();
-            header.addView(accept);
+            var size=accept.getLayoutParams();
+            badgeParams.setMarginEnd(size.width+dp(4));
+            header.addView(accept,new FrameLayout.LayoutParams(size.width,size.height,Gravity.END|Gravity.CENTER_VERTICAL));
             bindIntentAcceptButton(accept,flow,ticket);
         }
+        header.addView(badge,badgeParams);
+        badge.setOnClickListener(v->card.performClick());
+        badge.setFocusable(false);
+        TextView body=label(this,"",FLOW_TITLE_SIZE,TEXT);truncate(body);
+        var bodyParams=new LinearLayout.LayoutParams(-1,-2);
+        bodyParams.topMargin=dp(4);
+        card.addView(body,bodyParams);
         bindIntentTitle(body,ticket,false,card);
-        card.addView(intentStatusBadge(flow,ticket,flow.working(assigned)),new LinearLayout.LayoutParams(-2,-2));
         card.setTooltipText(inboxPreview(intentPrompt(ticket)));
         TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),FLOW_META_SIZE,MUTED);truncate(meta);
         meta.setPadding(0,dp(4),0,0);

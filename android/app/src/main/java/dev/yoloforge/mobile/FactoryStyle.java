@@ -262,21 +262,38 @@ final class FactoryStyle {
     }
 
     static TextView statusPill(Context context,String text,int color) {
+        return statusPill(context,text,color,true);
+    }
+
+    static TextView intentCardStatusPill(Context context,String reference,String status,int color) {
+        return statusPill(context,reference.isEmpty()?status:reference+": "+status,color,color!=MUTED);
+    }
+
+    private static TextView statusPill(Context context,String text,int color,boolean withIcon) {
         TextView view=new StatusPill(context);
         view.setTextSize(12);
         view.setPaddingRelative(dp(context,9),dp(context,4),dp(context,9),dp(context,4));
         view.setMaxLines(1);
         view.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        updateStatusPill(view,text,color);
+        updateStatusPill(view,text,color,withIcon);
         return view;
     }
 
     static void updateStatusPill(TextView view,String text,int color) {
+        updateStatusPill(view,text,color,true);
+    }
+
+    private static void updateStatusPill(TextView view,String text,int color,boolean withIcon) {
         if(view instanceof StatusPill pill) {
             if(pill.spin!=null){pill.spin.cancel();pill.spin=null;}
         }
         view.setText(text);view.setTextColor(color);
         view.setBackground(fill(view.getContext(),pillFill(color),6));
+        view.setTooltipText(text);
+        if(!withIcon){
+            view.setCompoundDrawablesRelative(null,null,null,null);
+            return;
+        }
         Drawable glyph=view.getContext().getDrawable(statusIcon(color)).mutate();
         glyph.setTint(color);
         if(color==BLUE&&view instanceof StatusPill pill) {
@@ -292,7 +309,6 @@ final class FactoryStyle {
         glyph.setBounds(0,0,size,size);
         view.setCompoundDrawablesRelative(glyph,null,null,null);
         view.setCompoundDrawablePadding(dp(view.getContext(),4));
-        view.setTooltipText(text);
         if(view instanceof StatusPill pill)pill.updateAnimation();
     }
 

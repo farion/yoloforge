@@ -542,19 +542,24 @@ public final class AppFlowTest {
         });
     }
 
-    @Test public void intentCardsAlignNumberTitleAndStatusOnTheSameRow() throws Exception {
+    @Test public void intentCardsCombineReferenceAndStatusInOnePill() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
             var tickets=sample.getJSONArray("tickets");
             tickets.getJSONObject(0).put("key","DEMO-1");
             tickets.put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"status\":\"draft\",\"draft\":true,\"prompt\":\"Unnummerierter Entwurf\",\"intent_title\":\"Automatischer Draft-Titel\"}"));
+            tickets.put(new JSONObject("{\"id\":\"archive\",\"key\":\"DEMO-2\",\"project_id\":\"demo\",\"status\":\"cancelled\",\"intent_title\":\"Testarchiv\"}"));
             factory.reply(SNAPSHOT,200,sample.toString());
-            selectDemo();click("Intents");
-            assertIntentPills("Testintent","DEMO-1","Eingereiht");
+            selectDemo();click("Overview");
+            assertIntentPill("Testintent","DEMO-1: Eingereiht",FactoryStyle.PURPLE,true);
+            click("Navigation öffnen");click("Intents");
+            assertIntentPill("Testintent","DEMO-1: Eingereiht",FactoryStyle.PURPLE,false);
             click("Entwurf (1)");
-            assertIntentPills("Automatischer Draft-Titel",null,"Entwurf");
+            assertIntentPill("Automatischer Draft-Titel","Entwurf",FactoryStyle.MUTED,false);
             assertFalse(controlExists("Bearbeiten"));
             assertFalse(controlExists("Einreihen"));
+            click("Archiv (1)");
+            assertIntentPill("Testarchiv","DEMO-2: Abgebrochen",FactoryStyle.MUTED,false);
         });
     }
 
@@ -849,37 +854,24 @@ public final class AppFlowTest {
             """);
     }
 
-    private void assertIntentPills(String title,String reference,String status) throws Exception {
+    private void assertIntentPill(String title,String label,int color,boolean overview) throws Exception {
         ViewGroup card=(ViewGroup)windowControl(title,false);
         instrument.runOnMainSync(()->{
             var ripple=(android.graphics.drawable.RippleDrawable)card.getBackground();
             var layers=(android.graphics.drawable.LayerDrawable)ripple.getDrawable(0);
             var surface=(android.graphics.drawable.GradientDrawable)layers.getDrawable(0);
-            assertEquals("Intent cards have a transparent fill",android.graphics.Color.TRANSPARENT,surface.getColor().getDefaultColor());
+            if(!overview)assertEquals("List cards have a transparent fill",android.graphics.Color.TRANSPARENT,surface.getColor().getDefaultColor());
             assertEquals("The status stripe remains visible",FactoryStyle.dp(activity,3),layers.getLayerWidth(1));
-            Rect badgeBounds=intentLabelBounds(card,status);
-            Rect bodyBounds=intentLabelBounds(card,title);
-            assertEquals("Status pill starts at the same left inset as in Overview",card.getPaddingLeft(),badgeBounds.left);
-            assertTrue("Status sits below the title as in Overview",bodyBounds.bottom<=badgeBounds.top);
-            if(reference!=null){
-                Rect numberBounds=intentLabelBounds(card,reference);
-                assertEquals("Intent number must align with the card's left content edge",card.getPaddingLeft(),numberBounds.left);
-                assertEquals("Reference and title share the header",numberBounds.centerY(),bodyBounds.centerY(),1);
-                assertTrue("Intent number should precede the title",numberBounds.right<bodyBounds.left);
-            }
+            ViewGroup header=(ViewGroup)card.getChildAt(0);
+            assertEquals(1,header.getChildCount());
+            TextView badge=(TextView)header.getChildAt(0),body=(TextView)card.getChildAt(1);
+            assertEquals(label,badge.getText().toString());
+            assertEquals(label,badge.getTooltipText());
+            assertEquals(color,badge.getCurrentTextColor());
+            assertEquals(color!=FactoryStyle.MUTED,badge.getCompoundDrawablesRelative()[0]!=null);
+            assertEquals(card.getPaddingLeft(),header.getLeft()+badge.getLeft());
+            assertTrue(header.getTop()+badge.getBottom()<body.getTop());
         });
-    }
-
-    private Rect intentLabelBounds(ViewGroup card,String label){
-        var matches=new java.util.ArrayList<View>();
-        card.findViewsWithText(matches,label,View.FIND_VIEWS_WITH_TEXT);
-        for(View view:matches){
-            if(!(view instanceof TextView text)||!label.contentEquals(text.getText()))continue;
-            Rect bounds=new Rect(0,0,view.getWidth(),view.getHeight());
-            card.offsetDescendantRectToMyCoords(view,bounds);
-            return bounds;
-        }
-        throw new AssertionError("Missing intent text: "+label);
     }
 
     private void assertFilterTabs(int active,String... labels) throws Exception {

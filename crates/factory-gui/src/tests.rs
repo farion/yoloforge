@@ -4443,19 +4443,21 @@ fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt(
     let mut output=None;
     for _ in 0..4 {output=Some(draw(&mut app));}
     let output=output.unwrap();
+    let status = crate::design::flow_status_text(task_display_status(app.snapshot.as_ref().unwrap(), &original));
+    let label = format!("WOAI-7: {status}");
     let number=output.shapes.iter().find_map(|shape|match &shape.shape {
-        egui::epaint::Shape::Text(text) if text.galley.job.text=="WOAI-7"=>Some(text),
+        egui::epaint::Shape::Text(text) if text.galley.job.text==label=>Some(text),
         _=>None,
     }).expect("Ticket reference must remain visible when searched");
     assert!(number.galley.job.sections.iter().all(|section|
-        section.format.color==crate::design::FLOW_ID_TEXT));
+        section.format.color==crate::design::FLOW_STATUS_TEXT));
     let pill_rect = |fill| {
         output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::epaint::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect),
+            egui::epaint::Shape::Rect(rect) if rect.fill == fill && rect.rect.contains(number.pos) => Some(rect.rect),
             _ => None,
         }).expect("Expected a visible pill background")
     };
-    let ticket_rect = pill_rect(crate::design::FLOW_ID_FILL);
+    let ticket_rect = pill_rect(crate::views::intent_pill_color(original.status).gamma_multiply(0.45));
     assert!(ticket_rect.contains(number.pos));
     let title=ctx.data_mut(|d|d.get_temp::<egui::Rect>(
         egui::Id::new(("test-task-row-title",original.id)),
@@ -6083,7 +6085,8 @@ fn check_task_list_layout(size: egui::Vec2) {
     }
     let s = app.snapshot.as_ref().unwrap();
     let id = s.tickets[0].id;
-    assert!(text.iter().any(|s| s == TicketState::ImplementationNeedsReply.label_de()));
+    let status_label = format!("TEST-1: {}", TicketState::ImplementationNeedsReply.label_de());
+    assert!(text.contains(&status_label));
     let title = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", id))))
         .unwrap();
@@ -6094,7 +6097,7 @@ fn check_task_list_layout(size: egui::Vec2) {
             _ => None,
         }).unwrap_or_else(|| panic!("Missing text: {text}"))
     };
-    let reference = painted_text("TEST-1").visual_bounding_rect();
+    let reference = painted_text(&status_label).visual_bounding_rect();
     assert!(reference.right() < title.left() && reference.y_range().intersects(title.y_range()));
     assert!((painted_text("Aufgabe Grüße").pos.x - title.left()).abs() < 1.0);
     assert!(title.left() - reference.right() < 24.0, "title must follow the ticket number");
@@ -6137,7 +6140,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut text);
     }
-    assert!(text.iter().any(|s| s == crate::tr!("Entwurf")));
+    assert!(text.contains(&format!("TEST-1: {}", crate::tr!("Entwurf"))));
     assert!(!text.iter().any(|s| s == "Bearbeiten" || s == "Einreihen"));
     assert!(!text.iter().any(|s| s.ends_with(" Tks")));
     assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].prompt.as_deref(), Some(draft_prompt));
