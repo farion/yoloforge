@@ -563,6 +563,29 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void directAndProjectActivityCardsUseTheIntentListLayout() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            sample.put("directs",new org.json.JSONArray("""
+                [{"id":"direct","project_id":"demo","reference":"DEMO-D1","state":"open"}]
+                """));
+            sample.getJSONArray("streams").put(new JSONObject("""
+                {"id":"activity-stream","project_id":"demo","goal":"Projekt prüfen"}
+                """));
+            sample.getJSONArray("commands").put(new JSONObject("""
+                {"id":"activity","stream_id":"activity-stream","kind":"run_agent","state":"accepted",
+                 "agent_spec":{"role":"supervisor"},"agent_progress":{"phase":"starting","summary":"Projektstand lesen"}}
+                """));
+            factory.reply(SNAPSHOT,200,sample.toString());
+
+            selectDemo();click("Navigation öffnen");click("Directs");
+            assertIntentPill("Neues Direct","DEMO-D1: Bereit für Prompt",FactoryStyle.BLUE,false);
+            click("Navigation öffnen");click("Projektaktivität");
+            assertIntentPill("Projekt prüfen","Wird gestartet",FactoryStyle.BLUE,false);
+            assertLabel("Projektstand lesen");
+        });
+    }
+
     @Test public void inboxArchiveOpensWithAllFilters() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));

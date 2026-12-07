@@ -1852,8 +1852,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         List<JSONObject> directs=activity?Collections.emptyList():records(array("directs")).stream()
             .filter(d->projectId.equals(d.optString("project_id"))&&!d.optBoolean("release_agent")).collect(java.util.stream.Collectors.toList());
         IntentFlow flow=new IntentFlow(snapshot);
-        int closed=0;for(JSONObject command:sessions)if(sessionClosed(command))closed++;
-        for(JSONObject direct:directs)if("archived".equals(direct.optString("state")))closed++;
         LinearLayout tabs=new LinearLayout(this);addTabs(tabs,0);
         for(int i=0;i<2;i++){
             boolean archive=i==1;
@@ -1863,25 +1861,24 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);page.addView(list);
         Runnable render=()->{
         list.removeAllViews();boolean empty=true;
-        String query=activity?activityQuery.trim().toLowerCase(Locale.ROOT):"";
         for(JSONObject command:sessions){
             if(sessionArchive!=(sessionClosed(command)||activity&&IntentFlow.activityFinished(command)))continue;
             String role=role(command);
-            String badge=activity?IntentFlow.activityStatus(command):sessionArchive?"Geschlossen":flow.sessionStatus(command);
-            int color=activity?IntentFlow.activityColor(command):IntentFlow.pillColor(badge);
-            JSONObject ticket=activity?null:flow.sessionIntent(sessionRoot(command));
-            String title=ticket==null?sessionTitle(command):IntentFlow.field(ticket,"intent_title");
-            String reference=IntentFlow.field(ticket,"key");
+            String actor="supervisor".equals(role)?"Supervisor":role.contains("memory")||"memorizer".equals(role)?"Memorizer":"Orchestrator";
+            String summary=IntentFlow.field(command.optJSONObject("agent_progress"),"summary");
+            sessionListCard(list,"",sessionTitle(command),summary,actor,IntentFlow.activityStatus(command),
+                IntentFlow.activityColor(command),sessionRoot(command),command,0,()->session(command));
             empty=false;
-            inboxEntry(list,activity?R.drawable.ic_pulse:R.drawable.ic_terminal_window,reference,title,
-                "supervisor".equals(role)?"Supervisor":role.contains("memory")||"memorizer".equals(role)?"Memorizer":"Orchestrator",
-                badge,color,()->session(command),ticket);
         }
         for(JSONObject direct:directs){
             if(sessionArchive!="archived".equals(direct.optString("state")))continue;
             JSONObject run=find("commands",IntentFlow.field(direct,"current_command_id"));
             String status=sessionArchive?"Archiviert":run==null?"Bereit für Prompt":flow.sessionStatus(run);
-            inboxEntry(list,R.drawable.ic_terminal_window,direct.optString("reference",""),run==null?"Neues Direct":sessionTitle(run),"Direct",status,IntentFlow.pillColor(status),()->directSession(direct));
+            JSONObject spec=IntentFlow.spec(run);
+            String prompt=spec!=null&&spec.has("user_prompt")?IntentFlow.field(spec,"user_prompt"):IntentFlow.field(spec,"prompt");
+            sessionListCard(list,IntentFlow.field(direct,"reference"),run==null?"Neues Direct":sessionTitle(run),
+                prompt,"Direct",status,IntentFlow.pillColor(status),IntentFlow.field(direct,"root_command_id"),run,
+                direct.optLong("created_unix_ms"),()->directSession(direct));
             empty=false;
         }
         if(empty)emptyList(list,activity?"Keine Einträge zur Projektaktivität.":"Keine Directs in dieser Ansicht.");
@@ -1889,6 +1886,32 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(search!=null){EditText field=search;field.setOnEditorActionListener((v,action,event)->{
             activityQuery=field.getText().toString();sessionList(activity);return true;});}
         render.run();pageNavigation(()->sessionList(activity));
+    }
+    private void sessionListCard(LinearLayout list,String reference,String title,String preview,String role,
+                                 String status,int color,String root,JSONObject run,long created,Runnable open){
+        LinearLayout card=newIntentCard(color,false);
+        addIntentCardHeader(card,reference,status,color,null);
+        TextView body=addIntentCardTitle(card,title,false);
+        body.setTooltipText(title);
+        addIntentListPreview(card,preview);
+        JSONObject usage=snapshot.optJSONObject("token_totals");
+        JSONObject tokensBySession=IntentFlow.child(usage,"by_session");
+        long tokens=tokensBySession==null?0:tokensBySession.optLong(root);
+        long activity=created;
+        if(run!=null){
+            activity=Math.max(activity,run.optLong("created_unix_ms"));
+            JSONObject changes=snapshot.optJSONObject("session_activity_unix_ms");
+            String nativeId=IntentFlow.field(run.optJSONObject("agent_progress"),"session_id");
+            if(nativeId.isEmpty())nativeId="ses_factory_"+root.replace("-","");
+            if(changes!=null)activity=Math.max(activity,changes.optLong(nativeId));
+        }
+        List<String> metadata=new ArrayList<>();
+        if(!role.isEmpty())metadata.add(role);
+        if(activity>0)metadata.add("Zuletzt aktiv "+date(activity));
+        if(tokens>0)metadata.add(String.format(Locale.GERMANY,"%,d",tokens)+" Tks");
+        if(!metadata.isEmpty())card.addView(label(this,String.join(" · ",metadata),FLOW_META_SIZE,MUTED));
+        card.setContentDescription(title);
+        finishIntentCard(list,card,body,false,open);
     }
     private String activityQuery="";
     private void rememberOverviewScroll(){
@@ -1997,27 +2020,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject profile=IntentFlow.child(IntentFlow.spec(assigned),"profile");
         if(profile==null)profile=IntentFlow.child(flow.find("projects",ticket.optString("project_id")),"profile");
         String model=intentModel(profile,"provider_id");
-        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(intentCardBackground(this,statusColor,overview));
-        card.setPadding(dp(12),dp(12),dp(12),dp(12));
-        FrameLayout header=new FrameLayout(this);
-        card.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        TextView badge=intentCardStatusPill(this,ticketReference(ticket),flow.status(ticket),statusColor);
-        var badgeParams=new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.CENTER_VERTICAL);
+        LinearLayout card=newIntentCard(statusColor,overview);
+        ImageButton accept=null;
         if(IntentFlow.permits(ticket,"accept")){
-            ImageButton accept=intentAcceptButton();
-            var size=accept.getLayoutParams();
-            badgeParams.setMarginEnd(size.width+dp(4));
-            header.addView(accept,new FrameLayout.LayoutParams(size.width,size.height,Gravity.END|Gravity.CENTER_VERTICAL));
+            accept=intentAcceptButton();
             bindIntentAcceptButton(accept,flow,ticket);
         }
-        header.addView(badge,badgeParams);
-        badge.setOnClickListener(v->card.performClick());
-        badge.setFocusable(false);
-        TextView body=label(this,"",overview?FLOW_TITLE_SIZE:INTENT_LIST_TITLE_SIZE,TEXT);truncate(body);
-        var bodyParams=new LinearLayout.LayoutParams(-1,-2);
-        bodyParams.topMargin=dp(4);
-        card.addView(body,bodyParams);
+        addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,accept);
+        TextView body=addIntentCardTitle(card,"",overview);
         bindIntentTitle(body,ticket,false,card);
         card.setTooltipText(inboxPreview(intentPrompt(ticket)));
         TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),FLOW_META_SIZE,MUTED);truncate(meta);
@@ -2043,10 +2053,40 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             loadOverviewText(flow,run,new OverviewTarget(previewPanel,lines));
         }
-        card.setFocusable(true);card.setOnClickListener(v->{
+        finishIntentCard(list,card,body,overview,()->{
             if(!overview){openIntentCard(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);
         });
+    }
+    private LinearLayout newIntentCard(int statusColor,boolean overview){
+        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(intentCardBackground(this,statusColor,overview));
+        card.setPadding(dp(12),dp(12),dp(12),dp(12));
+        return card;
+    }
+    private void addIntentCardHeader(LinearLayout card,String reference,String status,int color,ImageButton action){
+        FrameLayout header=new FrameLayout(this);
+        card.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        TextView badge=intentCardStatusPill(this,reference,status,color);
+        var badgeParams=new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.CENTER_VERTICAL);
+        if(action!=null){
+            var size=action.getLayoutParams();
+            badgeParams.setMarginEnd(size.width+dp(4));
+            header.addView(action,new FrameLayout.LayoutParams(size.width,size.height,Gravity.END|Gravity.CENTER_VERTICAL));
+        }
+        header.addView(badge,badgeParams);
+        badge.setOnClickListener(v->card.performClick());
+        badge.setFocusable(false);
+    }
+    private TextView addIntentCardTitle(LinearLayout card,String title,boolean overview){
+        TextView body=label(this,title,overview?FLOW_TITLE_SIZE:INTENT_LIST_TITLE_SIZE,TEXT);truncate(body);
+        var bodyParams=new LinearLayout.LayoutParams(-1,-2);
+        bodyParams.topMargin=dp(4);
+        card.addView(body,bodyParams);
+        return body;
+    }
+    private void finishIntentCard(LinearLayout list,LinearLayout card,TextView body,boolean overview,Runnable open){
+        card.setFocusable(true);card.setOnClickListener(v->open.run());
         if(!overview){
             // The title's tooltip makes it handle touch events itself.
             body.setOnClickListener(v->card.performClick());
@@ -2070,13 +2110,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             !selectedContext(id,null,()->{JSONObject loaded=find("tickets",id);if(loaded!=null)openIntentCard(loaded);}))return;
         intentDetails(ticket);
     }
-    private void intentListMetadata(LinearLayout card,JSONObject ticket){
-        String prompt=IntentFlow.listPreview(intentPrompt(ticket));
+    private void addIntentListPreview(LinearLayout card,String text){
+        String prompt=IntentFlow.listPreview(text);
         if(!prompt.isEmpty()){
             TextView preview=label(this,prompt,INTENT_LIST_PREVIEW_SIZE,TEXT);
             preview.setMaxLines(3);preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
             card.addView(preview);
         }
+    }
+    private void intentListMetadata(LinearLayout card,JSONObject ticket){
+        addIntentListPreview(card,intentPrompt(ticket));
         int attachments=ticket.optInt("attachment_count",records(ticket.optJSONArray("files")).size()+records(ticket.optJSONArray("images")).size());
         boolean draft=IntentFlow.state(ticket)==IntentState.Draft;
         String tokenLabel="";

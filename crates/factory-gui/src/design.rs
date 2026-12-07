@@ -156,6 +156,32 @@ pub(crate) fn intent_list_title(ui: &mut egui::Ui, title: &str, width: f32) -> e
     }).inner
 }
 
+pub(crate) fn intent_list_header(
+    ui: &mut egui::Ui,
+    title: &str,
+    tokens: Option<u64>,
+    has_action: bool,
+    status: impl FnOnce(&egui::Ui, f32) -> IntentCardPill,
+    action: impl FnOnce(&mut egui::Ui),
+) -> (egui::Response, Option<egui::Response>) {
+    let tokens = IntentCardPill::tokens(ui, tokens);
+    ui.horizontal_top(|ui| {
+        let spacing = ui.spacing().item_spacing.x;
+        let trailing_width = tokens.as_ref().map_or(0.0, |pill| pill.width() + spacing)
+            + if has_action { FLOW_PILL_ACTION_SIZE.x + spacing } else { 0.0 };
+        let max_width = ((ui.available_width() - trailing_width) * 0.5).max(0.0);
+        status(ui, max_width).show(ui);
+        let title = intent_list_title(ui, title, ui.available_width() - trailing_width);
+        let trailing = (tokens.is_some() || has_action).then(|| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                if has_action { action(ui); }
+                if let Some(tokens) = tokens { tokens.show(ui); }
+            }).response
+        });
+        (title, trailing)
+    }).inner
+}
+
 pub(crate) fn intent_list_preview(ui: &mut egui::Ui, prompt: &str, rows: usize) -> Option<egui::Response> {
     let preview = prompt.lines().filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n");
     if preview.is_empty() { return None; }
@@ -164,6 +190,11 @@ pub(crate) fn intent_list_preview(ui: &mut egui::Ui, prompt: &str, rows: usize) 
     job.wrap.break_anywhere = false;
     let galley = ui.painter().layout_job(job);
     Some(ui.add(egui::Label::new(galley).selectable(false).show_tooltip_when_elided(false)).on_hover_text(prompt))
+}
+
+pub(crate) fn intent_list_metadata(ui: &mut egui::Ui, text: String) -> egui::Response {
+    ui.add(egui::Label::new(RichText::new(text).size(FLOW_CARD_META_SIZE).color(crate::app::MUTED))
+        .truncate().selectable(false))
 }
 
 pub(crate) fn flow_status_text(status: &str) -> &str {
