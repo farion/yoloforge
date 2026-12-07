@@ -234,6 +234,10 @@ impl App {
             if item.sync_error.is_some() {
                 continue;
             }
+            if item.draft.requested_runner.is_some() && !self.snapshot.as_deref().is_some_and(|s|
+                crate::model::server_supports(s, factory_protocol::INTENT_RUNNER_CAPABILITY)) {
+                continue;
+            }
             if !self
                 .available_projects()
                 .iter()
@@ -257,6 +261,7 @@ impl App {
                 "/v1/tasks/submit-with-model".into(),
                 json!(factory_protocol::models::SubmitTaskWithModel {
                     submission: SubmitTask {
+                        runner_selection: item.draft.requested_runner.map(|id| factory_protocol::IntentRunnerSelection { runner_id: Some(id) }),
                         include_project_knowledge: item.draft.include_project_knowledge,
                         edit_token: None,
                         draft: true,

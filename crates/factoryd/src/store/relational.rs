@@ -201,7 +201,7 @@ fn refresh_legacy_project_views(tx: &Transaction<'_>) -> anyhow::Result<()> {
 const TICKET_COLUMNS: &str = "id,project_id,revision,key,draft,status,title,
     intent_title,intent_title_requested_ms,prompt,description,acceptance_criteria,
     priority,execution_command,requested_session,session_prompt_request,routing_note,
-    created_ms,updated_ms,state_changed_ms";
+    created_ms,updated_ms,state_changed_ms,requested_runner";
 
 fn legacy_ticket(raw: &str) -> anyhow::Result<Ticket> {
     let value: serde_json::Value = serde_json::from_str(raw)?;
@@ -262,6 +262,7 @@ fn legacy_ticket(raw: &str) -> anyhow::Result<Ticket> {
 /// and writers still exist. Preparing a parallel projection is not a rollout.
 pub(super) fn migrate_tickets(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_tickets.sql"))?;
+    tx.execute_batch(include_str!("../../postgres/095_intent_runner_ticket.sql"))?;
     tx.execute_batch("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS state_changed_ms bigint NOT NULL DEFAULT 0 CHECK(state_changed_ms>=0)")?;
     tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
     let mut after = 0_u64;
@@ -366,6 +367,8 @@ fn ticket_row(row: &pg::Row) -> pg::Result<Ticket> {
             .get::<_, Option<String>>("execution_command")?
             .map(|v| v.parse().map_err(|_| pg::Error::Conversion))
             .transpose()?,
+        requested_runner: row.get::<_, Option<String>>("requested_runner")?
+            .map(|v| v.parse().map_err(|_| pg::Error::Conversion)).transpose()?,
         requested_session: row
             .get::<_, Option<String>>("requested_session")?
             .map(|v| v.parse().map_err(|_| pg::Error::Conversion))
@@ -531,8 +534,8 @@ pub(super) fn save_ticket_header(tx: &Transaction<'_>, ticket: &mut Ticket) -> R
 fn upsert_ticket_header(tx:&Transaction<'_>,ticket:&mut Ticket)->Result<()> {
     ticket.state_changed_unix_ms=tx.query_row("INSERT INTO tickets(id,project_id,revision,key,draft,status,title,
         intent_title,intent_title_requested_ms,prompt,description,acceptance_criteria,
-        priority,execution_command,requested_session,session_prompt_request,routing_note,created_ms,updated_ms,state_changed_ms)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+         priority,execution_command,requested_session,session_prompt_request,routing_note,created_ms,updated_ms,requested_runner,state_changed_ms)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
         ON CONFLICT(id) DO UPDATE SET project_id=EXCLUDED.project_id,revision=EXCLUDED.revision,
             key=EXCLUDED.key,draft=EXCLUDED.draft,status=EXCLUDED.status,title=EXCLUDED.title,
             intent_title=EXCLUDED.intent_title,intent_title_requested_ms=EXCLUDED.intent_title_requested_ms,
@@ -540,7 +543,7 @@ fn upsert_ticket_header(tx:&Transaction<'_>,ticket:&mut Ticket)->Result<()> {
             acceptance_criteria=EXCLUDED.acceptance_criteria,priority=EXCLUDED.priority,
             execution_command=EXCLUDED.execution_command,requested_session=EXCLUDED.requested_session,
             session_prompt_request=EXCLUDED.session_prompt_request,routing_note=EXCLUDED.routing_note,
-            created_ms=EXCLUDED.created_ms,updated_ms=EXCLUDED.updated_ms,
+             created_ms=EXCLUDED.created_ms,updated_ms=EXCLUDED.updated_ms,requested_runner=EXCLUDED.requested_runner,
             state_changed_ms=CASE WHEN tickets.status IS DISTINCT FROM EXCLUDED.status
                 THEN EXCLUDED.updated_ms ELSE tickets.state_changed_ms END RETURNING state_changed_ms",
         ticket_header_values(ticket),|r|r.get(0))?;
@@ -568,6 +571,7 @@ fn ticket_header_values(ticket: &Ticket) -> Vec<pg::Value> {
         ticket.routing_note,
         ticket.created_unix_ms,
         ticket.updated_unix_ms,
+        ticket.requested_runner.map(|v| v.to_string()),
         ticket.state_changed_unix_ms
     ]
 }
@@ -587,9 +591,9 @@ pub(super) fn update_ticket_header(
     let updated=tx.query_row("UPDATE tickets SET project_id=$2,revision=$3,key=$4,draft=$5,status=$6,title=$7,
         intent_title=$8,intent_title_requested_ms=$9,prompt=$10,description=$11,acceptance_criteria=$12,
         priority=$13,execution_command=$14,requested_session=$15,session_prompt_request=$16,routing_note=$17,
-        created_ms=$18,updated_ms=$19,state_changed_ms=CASE WHEN status IS DISTINCT FROM $6
+         created_ms=$18,updated_ms=$19,requested_runner=$20,state_changed_ms=CASE WHEN status IS DISTINCT FROM $6
             THEN $19 ELSE state_changed_ms END
-        WHERE id=$1 AND revision=$20 RETURNING state_changed_ms",values,|r|r.get::<_,u64>(0)).optional()?;
+         WHERE id=$1 AND revision=$21 RETURNING state_changed_ms",values,|r|r.get::<_,u64>(0)).optional()?;
     if let Some(changed)=updated {
         ticket.state_changed_unix_ms=changed;
         super::inbox::ticket(tx,ticket,previous)?;

@@ -587,7 +587,12 @@ Ein kleiner Phosphor-Reglerbutton links blendet die erweiterten Optionen samt
 zweiter Trennlinie ein und aus, ohne ausgewählte Werte zu verwerfen.
 Die erweiterte Zeile enthält die breite
 Modellauswahl (etwa **Default (gpt-6.2-sol / OpenAI Arbeit)**), die Zuordnung mit
-**Auto Runner**, die Datei-Auswahl und **MCPs**. Modellnamen stehen als
+**Auto Runner** oder einem namentlich gewählten Runner, die Datei-Auswahl und
+**MCPs**. In Android steht die Runner-Auswahl im Menü **Erweitert**. Die Auswahl
+bleibt im Entwurf gespeichert. Jeder neue Intent startet mit **Auto Runner**;
+bei einer festen Auswahl wartet der Intent auf diesen Runner und einen
+verfügbaren Projektstand, statt auf einen anderen Runner auszuweichen.
+Modellnamen stehen als
 **Modell / Provider**. Eine weitere Trennlinie grenzt die Aktionszeile ab.
 Sie enthält rechtsbündig genau einen Button mit fester Breite (200 pt);
 direkt links daneben stehen mit 24 pt Abstand zwischen den Bedienelementen

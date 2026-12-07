@@ -667,6 +667,7 @@ mod tests {
         for reason in [PUBLICATION_BLOCKED_PREFIX, PUBLICATION_CONFLICT_PREFIX] {
             let mut ticket = store
                 .submit_task(SubmitTask {
+                    runner_selection: None,
                     include_project_knowledge: false,
                     task: SaveTask {
                         request_id: RequestId::new(),

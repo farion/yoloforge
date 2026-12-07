@@ -108,8 +108,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   den Checkboxen und zum Button liegen jeweils 24 pt Abstand.
    „Einreihen“ schließt nach Serverbestätigung;
    „Einreihen & neu“ öffnet einen leeren Auftrag im selben Projekt. Die
-   Bestätigung erscheint als Toast, nicht im Dialog. Zuordnung
-  zeigt nur offene, nicht beendete Sessions mit ihrem OpenCode-Titel statt IDs.
+   Bestätigung erscheint als Toast, nicht im Dialog. Zuordnung für neue
+  Intents bietet „Auto Runner“ als Standard und registrierte Runner nach Namen.
   Während der Übertragung deckt ein Overlay den gesamten Dialog ab und zeigt
   einen mittigen Spinner. Keine Inline-Ladeanzeige.
   Beim Öffnen zur Bearbeitung blockiert bis zur Serverantwort ein Overlay das

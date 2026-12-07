@@ -19,7 +19,7 @@ const ROW_SQL: &str = "t.id,t.project_id,t.revision,t.key,
     CASE WHEN char_length(COALESCE(t.prompt,t.description))>320
         THEN left(COALESCE(t.prompt,t.description),319)||'…'
         ELSE COALESCE(t.prompt,t.description) END AS preview,
-    t.status,t.state_changed_ms,t.draft,t.execution_command,t.requested_session,
+     t.status,t.state_changed_ms,t.draft,t.execution_command,t.requested_session,t.requested_runner,
     CASE WHEN t.status='state_unresolved' THEN
         'Altzustand nicht eindeutig. Originalverlauf und gespeicherten Arbeitsstand öffnen und prüfen; anschließend ausdrücklich Zustand klären oder abbrechen. Originalnotiz bleibt in den Details erhalten.'
         WHEN char_length(t.routing_note)>320 THEN left(t.routing_note,319)||'…'
@@ -37,6 +37,8 @@ fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
         draft:row.get("draft")?,execution_command:row.get::<_,Option<String>>("execution_command")?
             .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
         requested_session:row.get::<_,Option<String>>("requested_session")?
+            .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
+        requested_runner:row.get::<_,Option<String>>("requested_runner")?
             .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
         routing_note:row.get("routing_note")?,priority:row.get("priority")?,
         created_unix_ms:row.get("created_ms")?,updated_unix_ms:row.get("updated_ms")?,
@@ -860,6 +862,7 @@ mod tests {
             }
         }
         store.submit_task(SubmitTask {
+            runner_selection: None,
             include_project_knowledge: false,
             edit_token:None,draft:true,files:vec![],task:SaveTask {
                 request_id:RequestId::new(),id:None,expected_revision:Revision(0),project_id:selected.id,
@@ -904,7 +907,7 @@ mod tests {
             id:format!("00000000-0000-0000-0000-{n:012x}").parse().unwrap(),
             project_id:ProjectId::new(),revision:Revision(1),key:format!("TEST-{n}"),title:"Title".into(),
             intent_title:None,has_prompt:false,preview:"Preview".into(),status:TicketState::Done,state_changed_unix_ms:1,draft:false,
-            execution_command:None,requested_session:None,routing_note:String::new(),priority:1,
+             execution_command:None,requested_session:None,requested_runner:None,routing_note:String::new(),priority:1,
             created_unix_ms:42,updated_unix_ms:42,attachment_count:0,
         }).collect::<Vec<_>>();
         let newer=intent_page(rows.clone(),25,true);

@@ -23,7 +23,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 94;
+pub const SCHEMA_VERSION: u32 = 95;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -118,6 +118,13 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/001_initial.sql"))?;
         }
         let mut version: u32 = tx.query_row("SELECT version FROM factory_schema", [], |row| row.get(0))?;
+        // Older upgrade steps already use the current typed ticket/replay code.
+        if (71..95).contains(&version) {
+            tx.execute_batch(include_str!("../postgres/095_intent_runner_ticket.sql"))?;
+        }
+        if (78..95).contains(&version) {
+            tx.execute_batch(include_str!("../postgres/095_intent_runner_history.sql"))?;
+        }
         if version<=85 {
             // Prepare inside the same atomic upgrade before legacy relational
             // round-trips. Historic SQL files remain independent of schema86.
@@ -317,6 +324,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=94")?;
             version=94;
         }
+        if version == 94 {
+            tx.execute_batch("ALTER TABLE tickets ADD FOREIGN KEY (requested_runner) REFERENCES runner_identities(id);
+                UPDATE factory_schema SET version=95")?;
+            version=95;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
@@ -445,6 +457,7 @@ impl Store {
                 files: vec![],
                 execution_command: None,
                 requested_session: None,
+                requested_runner: None,
                 session_prompt_request: None,
                 routing_note: String::new(),
                 intent_title: None,

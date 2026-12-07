@@ -899,6 +899,8 @@ public final class AppFlowTest {
     @Test public void intentComposerUsesOpenCodeLayoutAndOneConfigurableSubmitAction() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("server_capabilities").put("intent-runner-selection-v1");
+            sample.put("runners",new org.json.JSONArray().put(new JSONObject().put("id","runner-choice").put("name","Test-Runner")));
             sample.getJSONArray("commands").getJSONObject(0).put("agent_spec",new JSONObject().put("role","implementer"));
             factory.reply(SNAPSHOT,200,sample.toString());
             click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");click("Neuer Intent");
@@ -928,8 +930,13 @@ public final class AppFlowTest {
             });
             tap(center(more));
             dialogNode("Anhang auswählen");
-            clickMenuItem("Session-Zuordnung");
-            clickMenuItem("Testsession");
+            clickMenuItem("Erweitert");
+            clickMenuItem("Runner: Auto Runner");
+            clickMenuItem("Test-Runner");
+            click("Zurück");click("Navigation öffnen");click("Neuer Intent");
+            tap(center(intentComposerToolbar(waitLabel("neuer Intent"))));
+            clickMenuItem("Erweitert");clickMenuItem("Runner: Test-Runner");
+            clickMenuItem("Test-Runner");
 
             String route="POST /v1/tasks/submit";
             for(String choice:new String[]{"Entwurf & neu","Einreihen & neu","Entwurf","Einreihen"}){
@@ -949,7 +956,8 @@ public final class AppFlowTest {
                     assertEquals(choice.startsWith("Entwurf"),submitted.getBoolean("draft"));
                     assertFalse(submitted.has("next_intent"));
                     assertEquals(choice+" testen",submitted.getJSONObject("task").getString("prompt"));
-                    assertEquals(choice.equals("Entwurf & neu")?"run":"",IntentFlow.field(submitted.getJSONObject("task"),"requested_session"));
+                     if(choice.equals("Entwurf & neu"))assertEquals("runner-choice",submitted.getJSONObject("runner_selection").getString("runner_id"));
+                     else assertFalse(submitted.has("runner_selection"));
                     instrument.runOnMainSync(()->assertTrue(current.isAttachedToWindow()));
                 }
                 if(choice.endsWith("& neu")){

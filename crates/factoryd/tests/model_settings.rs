@@ -134,6 +134,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     let ticket = store
         .submit_task_with_model(SubmitTaskWithModel {
             submission: SubmitTask {
+                runner_selection: None,
                 include_project_knowledge: false,
                 task: submit(project.id, "Write tests"),
                 edit_token: None,
@@ -201,6 +202,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     fixed.requested_session = Some(work.id);
     let result = store.submit_task_with_model(SubmitTaskWithModel {
         submission: SubmitTask {
+            runner_selection: None,
             include_project_knowledge: false,
             task: fixed,
             edit_token: None,
