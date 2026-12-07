@@ -352,7 +352,7 @@ fn automatic_target(
     )?;
     for id in rows {
         let id = id?.parse().map_err(|_| StoreError::Internal)?;
-        if (!local_only || super::models::local_runner(tx, id)?) && super::mcp::runner_ready(tx, id, &mcps)? {
+        if (!local_only || super::models::claude_ticket_ready(tx, ticket, id)?) && super::mcp::runner_ready(tx, id, &mcps)? {
             return Ok(Some(id));
         }
     }
@@ -363,7 +363,7 @@ fn restart_on_runner(
     tx: &Transaction<'_>, mut owner: Workstream, ticket: &Ticket, checkpoint: Option<&RunnerCommand>,
     pending: Option<RunnerCommand>, target: RunnerId,
 ) -> Result<bool> {
-    if super::models::ticket_requires_local(tx, ticket)? && !super::models::local_runner(tx, target)? {
+    if super::models::ticket_requires_local(tx, ticket)? && !super::models::claude_ticket_ready(tx, ticket, target)? {
         return Ok(false);
     }
     let import = match checkpoint {
@@ -446,7 +446,7 @@ fn restart_source_runner(tx: &Transaction<'_>, project: &Project, ticket: &Ticke
     let rows = candidates.query_map(params![previous.to_string(),since,super::super::unix_ms()], |r|r.get::<_,String>(0))?;
     for row in rows {
         let runner = row?.parse().map_err(|_| StoreError::Internal)?;
-        if local_only && !super::models::local_runner(tx, runner)? { continue; }
+        if local_only && !super::models::claude_ticket_ready(tx, ticket, runner)? { continue; }
         let usable = if let Some(sync) = &sync {
             if let Some(head) = &sync.head { !super::project_sync::ready(tx, project.id, Some(runner), head)?.is_empty() }
             else { false }
@@ -667,7 +667,8 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, 
     let candidates = query.query_map([now], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
     let local_repository = is_local_repository(&project.repository);
-    let local_only = super::models::ticket_requires_local(tx, &super::relational::load_ticket(tx, ticket)?)?;
+    let task = super::relational::load_ticket(tx, ticket)?;
+    let local_only = super::models::ticket_requires_local(tx, &task)?;
     let mcps = super::mcp::for_ticket(tx, ticket, project.id)?;
     if !super::mcp::allowed(tx, project.id, &mcps)? {
         return Ok(());
@@ -676,7 +677,7 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, 
     for (id, local_source) in candidates {
         let id = id.parse().map_err(|_| StoreError::Internal)?;
         if (local_repository && !local_source && !has_runner_repository_source(tx, &project, id)?)
-            || (local_only && !super::models::local_runner(tx, id)?)
+            || (local_only && !super::models::claude_ticket_ready(tx, &task, id)?)
             || !super::mcp::runner_ready(tx, id, &mcps)?
         {
             continue;
@@ -1842,9 +1843,9 @@ impl Store {
                      portable_source(&tx, p.project_id, since)?
                  } else { None };
                  let (runner, seed) = if let Some(runner) = t.requested_runner {
-                     if local_only && !super::models::local_runner(&tx, runner)? {
+                     if local_only && !super::models::claude_ticket_ready(&tx, &t, runner)? {
                          t.status=TicketState::WaitingRunner;
-                         super::routing::note(&tx,&mut t,"Claude Agent benötigt einen erreichbaren lokalen Runner. Lokalen Runner starten oder in der Intent-Zuordnung auswählen.")?;
+                         super::routing::note(&tx,&mut t,"Wartet auf den für Claude Agent ausgewählten Runner und die benötigten Modelle. Bei fester Intent-Zuordnung muss derselbe Runner gewählt sein.")?;
                          continue;
                      }
                      let ready: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners r
@@ -1899,7 +1900,7 @@ impl Store {
                     let runner = if preferred.is_some() {
                         preferred
                     } else if !offline && checkpoint_runner_ready(&tx, source.runner_id, since)?
-                        && (!local_only || super::models::local_runner(&tx, source.runner_id)?)
+                        && (!local_only || super::models::claude_ticket_ready(&tx, &t, source.runner_id)?)
                         && super::mcp::runner_ready(&tx, source.runner_id, &local_mcps)?
                     {
                         Some(source.runner_id)
@@ -1915,7 +1916,7 @@ impl Store {
                 } else {
                     let mut eligible = Vec::new();
                     for candidate in &p.runner_ids {
-                        if (!local_only || super::models::local_runner(&tx, *candidate)?)
+                        if (!local_only || super::models::claude_ticket_ready(&tx, &t, *candidate)?)
                             && super::mcp::runner_ready(&tx, *candidate, &local_mcps)?
                             && (conversion_seed.is_none() || checkpoint_runner_ready(&tx, *candidate, since)?) {
                             eligible.push(*candidate);
@@ -1926,7 +1927,7 @@ impl Store {
                     else {
                         t.status=TicketState::WaitingRunner;
                         super::routing::note(&tx, &mut t, if local_only {
-                            "Claude Agent benötigt einen lokalen Runner mit dem Projektstand und den freigegebenen MCPs."
+                            "Wartet auf den für Claude Agent ausgewählten Runner mit den benötigten Modellen, dem Projektstand und den freigegebenen MCPs."
                         } else { "Runner starten oder aktualisieren und die freigegebenen MCPs prüfen." })?;
                         continue;
                     };

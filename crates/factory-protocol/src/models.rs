@@ -44,6 +44,32 @@ pub const OPENCODE_FREE_ACCESS: &str = "opencode";
 /// Native OpenCode provider; requests never go through the Factory gateway.
 pub const CLAUDE_AGENT_ACCESS: &str = "claude-agent";
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudeCatalog {
+    Models(Vec<String>),
+    Unavailable,
+}
+
+pub fn valid_claude_model_id(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 200 && !id.chars().any(char::is_control)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ClaudeRunner {
+    pub id: factory_core::RunnerId,
+    pub name: String,
+    pub online: bool,
+    pub catalog_ready: bool,
+    pub models: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ClaudeRunnerOptions {
+    pub selected: Option<factory_core::RunnerId>,
+    pub runners: Vec<ClaudeRunner>,
+}
+
 pub fn is_copilot_access(id: &str) -> bool {
     id.strip_prefix(COPILOT_ACCESS_PREFIX).is_some_and(|suffix| {
         suffix.parse::<RequestId>().is_ok_and(|id| id.to_string() == suffix)

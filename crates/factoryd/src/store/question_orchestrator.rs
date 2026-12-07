@@ -381,11 +381,11 @@ pub(super) fn controller_for_model(
     tx: &Transaction<'_>, p: &SchedulerPolicy, model: Option<&factory_protocol::models::ModelSelection>,
     preferred: Option<RunnerId>,
 ) -> Result<Option<Workstream>> {
-    if model.is_none_or(|m| m.access_id != factory_protocol::models::CLAUDE_AGENT_ACCESS) {
+    let Some(model) = model.filter(|m| m.access_id == factory_protocol::models::CLAUDE_AGENT_ACCESS) else {
         return controller(tx, p);
-    }
+    };
     for runner in preferred.into_iter().chain(p.runner_ids.iter().copied()) {
-        if super::models::local_runner(tx, runner)? {
+        if super::models::claude_model_ready(tx, runner, &model.model_id)? {
             return controller_on(tx, p, Some(runner));
         }
     }

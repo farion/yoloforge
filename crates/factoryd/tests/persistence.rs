@@ -496,7 +496,8 @@ fn rejects_newer_schema_missing_project_and_embedded_http_credentials() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("future.db");
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    db.execute_batch("CREATE TABLE factory_schema(version BIGINT); INSERT INTO factory_schema VALUES(99)").unwrap();
+    db.execute_batch(&format!("CREATE TABLE factory_schema(version BIGINT); INSERT INTO factory_schema VALUES({})",
+        factoryd::store::SCHEMA_VERSION + 1)).unwrap();
     assert!(Store::open_test(&path).is_err());
     let store = Store::open_test(&dir.path().join("valid.db")).unwrap();
     assert!(matches!(

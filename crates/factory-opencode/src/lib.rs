@@ -39,6 +39,49 @@ pub struct OpenCodeClient {
     registration: ServiceRegistration,
 }
 
+fn claude_agent_model_ids(value: &serde_json::Value) -> Result<Vec<String>> {
+    let models = value["data"].as_array().context("Invalid OpenCode model catalog")?;
+    let mut ids: Vec<_> = models.iter()
+        .filter(|model| model["providerID"] == "claude-agent" && model["enabled"] == true)
+        .filter_map(|model| model["id"].as_str().map(str::to_owned))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+#[test]
+fn claude_catalog_uses_enabled_native_ids_not_provider_ids_or_variants() {
+    let catalog = serde_json::json!({"data":[
+        {"providerID":"claude-agent","id":"opus","modelID":"upstream","enabled":true,"variants":{"high":{}}},
+        {"providerID":"claude-agent","id":"sonnet","enabled":true},
+        {"providerID":"claude-agent","id":"opus","enabled":true},
+        {"providerID":"claude-agent","id":"haiku","enabled":false},
+        {"providerID":"anthropic","id":"opus-api","enabled":true}
+    ]});
+    assert_eq!(claude_agent_model_ids(&catalog).unwrap(), ["opus", "sonnet"]);
+    assert!(claude_agent_model_ids(&serde_json::json!({})).is_err());
+}
+
+#[tokio::test]
+async fn claude_catalog_uses_the_registered_opencode_server() {
+    use axum::{http::{HeaderMap, StatusCode}, routing::get, Json, Router};
+    let server = Router::new().route("/api/model", get(|headers: HeaderMap| async move {
+        if headers.get("authorization").and_then(|value| value.to_str().ok())
+            != Some("Basic b3BlbmNvZGU6Y2F0YWxvZy10ZXN0") {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok(Json(serde_json::json!({"data":[{"providerID":"claude-agent","id":"runner-model","enabled":true}]})))
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let client = OpenCodeClient::from_credentials(url, "catalog-test".into()).unwrap();
+    let result = client.claude_agent_models().await;
+    server.abort();
+    assert_eq!(result.unwrap(), ["runner-model"]);
+}
+
 impl OpenCodeClient {
     /// A local, user-facing entry into OpenCode's provider and MCP sign-in UI.
     pub async fn project_terminal_command(
@@ -150,6 +193,15 @@ impl OpenCodeClient {
         );
         Ok(value["data"].clone())
     }
+    pub async fn claude_agent_models(&self) -> Result<Vec<String>> {
+        let response = self.client
+            .get(format!("{}/api/model", self.registration.url.trim_end_matches('/')))
+            .basic_auth("opencode", Some(&self.registration.password))
+            .timeout(std::time::Duration::from_secs(3))
+            .send().await?.error_for_status()?;
+        claude_agent_model_ids(&response.json().await?)
+    }
+
     pub async fn default_model(&self, directory: &str) -> Result<(String, String)> {
         let response = self
             .client

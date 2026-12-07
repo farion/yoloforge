@@ -220,6 +220,8 @@ pub mod skills;
 #[serde(deny_unknown_fields)]
 pub struct Heartbeat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_catalog: Option<models::ClaudeCatalog>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<factory_core::resources::ResourceUsage>,
     pub registration_id: RegistrationId,
     pub opencode: OpenCodeStatus,
@@ -227,6 +229,8 @@ pub struct Heartbeat {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Registration {
+    #[serde(default)]
+    pub claude_catalog: bool,
     /// Omit resource telemetry when speaking to an older, strict server.
     #[serde(default)]
     pub resource_telemetry: bool,

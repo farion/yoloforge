@@ -191,7 +191,7 @@ pub fn router_with_shutdown(
         )
         .route(
             "/v1/model-settings/claude-agent",
-            post(model_gateway::claude_agent::add),
+            get(model_gateway::claude_agent::runners).post(model_gateway::claude_agent::save),
         )
         .route(
             "/v1/model-settings/accesses/{access}/{provider}/oauth",
@@ -723,6 +723,7 @@ fn unix_ms() -> u64 {
 fn registration(app: &App, id: RegistrationId) -> Json<Registration> {
     Json(Registration {
         resource_telemetry: true,
+        claude_catalog: true,
         registration_id: id,
         boot_id: app.boot_id,
         heartbeat_seconds: HEARTBEAT_INTERVAL.as_secs(),
@@ -1016,7 +1017,12 @@ async fn heartbeat(
                 if !merger_worker {store.autostart_runner_at(id, server_runner)?;}
                 store.observe_mcp_runner(id, mcp_ready, remote)?;
                 store.observe_merger_worker(id,merger_worker && ready)?;
-                store.observe_automatic_runner_location(id, ready && !merger_worker, local_source, checkpoint, server_runner)?;
+                 store.observe_automatic_runner_location(id, ready && !merger_worker, local_source, checkpoint, server_runner)?;
+                 if input.location == RunnerLocation::Local && !merger_worker {
+                     if let Some(catalog) = body.claude_catalog {
+                         store.observe_claude_catalog(id, catalog)?;
+                     }
+                 }
                 if local {
                     store.recover_local_projects(id)?;
                 }

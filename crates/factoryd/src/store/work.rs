@@ -943,8 +943,17 @@ impl Store {
              JOIN active_projects p ON p.id=s.project_id WHERE c.runner_id=$1
              AND (c.state='accepted' OR (c.state='pending' AND NOT p.paused))
              AND ($2 OR NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))
+             AND (c.state='accepted' OR NOT EXISTS(
+                 SELECT 1 FROM command_agents a WHERE a.command_id=c.id AND a.provider_id=$3
+                 AND NOT EXISTS(SELECT 1 FROM factory_model_settings f
+                     JOIN live_automatic_runners l ON l.runner_id=f.claude_runner_id
+                     JOIN claude_runner_catalogs k ON k.runner_id=l.runner_id
+                     JOIN claude_runner_models m ON m.runner_id=k.runner_id
+                     WHERE f.id=1 AND l.runner_id=c.runner_id AND l.server_runner=0 AND l.seen_ms >= $4
+                         AND k.verified_ms >= $4 AND m.model_id=a.model_id)))
              ORDER BY CASE WHEN c.state='accepted' THEN 0 WHEN EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id)
-                 THEN 1 ELSE 2 END NULLS FIRST,c.rowid NULLS FIRST,c.id LIMIT 16",params![runner.to_string(),directs])
+                 THEN 1 ELSE 2 END NULLS FIRST,c.rowid NULLS FIRST,c.id LIMIT 16",
+             params![runner.to_string(), directs, factory_protocol::models::CLAUDE_AGENT_ACCESS, super::models::fresh_after()])
     }
 
     pub fn acknowledge(
@@ -960,6 +969,12 @@ impl Store {
             |tx| {
                 let mut value = command(tx, id, runner, body.ownership_epoch)?;
                 if value.state == CommandState::Pending {
+                    if let Some(spec) = value.agent_spec.as_ref().filter(|spec|
+                        spec.profile.provider_id == factory_protocol::models::CLAUDE_AGENT_ACCESS) {
+                        if !super::models::claude_model_ready(tx, runner, &spec.profile.model_id)? {
+                            return Err(StoreError::Invalid("Claude Agent benötigt den zugeordneten lokalen Runner und das ausgewählte Modell."));
+                        }
+                    }
                     super::tasks::require_no_publication_recovery(tx, stream(tx, value.stream_id)?.project_id)?;
                     if let Some(spec) = value.workspace_spec.as_ref().filter(|_| sync_first_turn(&value)) {
                         if spec.setup.as_ref().and_then(|s| sync_commit(&s.repository_source)).is_some() {

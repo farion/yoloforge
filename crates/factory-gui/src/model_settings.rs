@@ -4,7 +4,7 @@ use crate::{
     model::Page,
     project_settings::{ProjectSection, ProjectSettings},
 };
-use factory_core::{DeviceRole, ProjectId, RequestId};
+use factory_core::{DeviceRole, ProjectId, RequestId, RunnerId};
 use factory_protocol::models::*;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -426,7 +426,10 @@ struct FactoryPane {
     name: String,
     api_key: String,
     endpoint: String,
-    native_models: String,
+    claude_options: Load<ClaudeRunnerOptions>,
+    claude_refresh: Option<Instant>,
+    claude_runner: Option<RunnerId>,
+    editing_claude: bool,
     key_request: Option<u64>,
     remove_access: Option<(String, String)>,
     remove_request: Option<(String, u64)>,
@@ -435,6 +438,28 @@ struct FactoryPane {
     provider: Provider,
     status: BTreeMap<String, Load<Status>>,
     login: Option<Login>,
+}
+
+fn claude_runner_state(runner: &ClaudeRunner) -> &'static str {
+    if !runner.online {
+        crate::tr!("Runner offline")
+    } else if !runner.catalog_ready {
+        crate::tr!("OpenCode-Modellkatalog nicht erreichbar")
+    } else if runner.models.is_empty() {
+        crate::tr!("Claude Agent in OpenCode verbinden")
+    } else {
+        crate::tr!("Modelle aus OpenCode")
+    }
+}
+
+#[test]
+fn claude_offline_runner_keeps_its_catalog_visible() {
+    let runner = ClaudeRunner {
+        id: RunnerId::new(), name: "Arbeit".into(), online: false,
+        catalog_ready: false, models: vec!["opus".into()],
+    };
+    assert_eq!(claude_runner_state(&runner), crate::tr!("Runner offline"));
+    assert_eq!(runner.models.join(", "), "opus");
 }
 
 pub fn show_factory(ui: &mut egui::Ui, app: &mut App, defaults_bottom: Option<f32>) {
@@ -477,7 +502,9 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
         match result {
             Ok(value) if value["connected"] == true => {
                 pane.api_key.clear();
-                pane.native_models.clear();
+                pane.claude_refresh = None;
+                pane.claude_runner = None;
+                pane.editing_claude = false;
                 let name = std::mem::take(&mut pane.name);
                 pane.naming = false;
                 let mut factory = std::mem::take(&mut app.models.factory);
@@ -491,7 +518,7 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                     });
                 } else {
                     app.notice_success(if pane.provider == Provider::ClaudeAgent {
-                        crate::tr!("Lokale Modelle hinzugefügt.")
+                        crate::tr!("Claude-Agent-Zugang gespeichert.")
                     } else { crate::tr!("Modellzugang verbunden.") });
                 }
             }
@@ -576,6 +603,16 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
 }
 
 impl FactoryPane {
+    fn refresh_claude_runners(&mut self, app: &mut App) {
+        self.claude_options.settle(app);
+        let now = Instant::now();
+        if app.online && self.claude_options.request.is_none()
+            && self.claude_refresh.is_none_or(|next| now >= next) {
+            self.claude_options.fetch(app, "/v1/model-settings/claude-agent");
+            self.claude_refresh = Some(now + Duration::from_secs(5));
+        }
+    }
+
     fn show_remove_dialog(&mut self, ctx: &egui::Context, app: &mut App) {
         let Some((id, name)) = self.remove_access.as_ref() else { return };
         let response = egui::Modal::new(egui::Id::new("remove-model-access"))
@@ -637,6 +674,8 @@ impl FactoryPane {
     }
 
     fn show_key_dialog(&mut self, ctx: &egui::Context, app: &mut App) {
+        let claude = self.provider == Provider::ClaudeAgent;
+        if claude { self.refresh_claude_runners(app); }
         let provider = match self.provider {
             Provider::Key(provider) => Some(provider),
             Provider::OpenCodeFree | Provider::ClaudeAgent => None,
@@ -649,7 +688,9 @@ impl FactoryPane {
                 let size = design::dialog_content_size(ctx.content_rect().size());
                 ui.set_width(size.x.min(440.0));
                 let max_bottom = ui.cursor().top() + size.y;
-                close = design::dialog_header(ui, &crate::tr!("{} hinzufügen", self.provider.label())).clicked();
+                let title = if self.editing_claude { crate::tr!("Claude-Agent-Zugang bearbeiten").to_owned() }
+                    else { crate::tr!("{} hinzufügen", self.provider.label()) };
+                close = design::dialog_header(ui, &title).clicked();
                 ui.separator();
                 let pending = self.key_request.is_some();
                 let max_height = design::settings_body_height(ui, max_bottom).max(24.0);
@@ -697,12 +738,34 @@ impl FactoryPane {
                                  ui.colored_label(MUTED, crate::tr!("Die Nutzung wird über das Guthaben in der OpenCode Console abgerechnet."));
                              }
                          });
-                     } else if self.provider == Provider::ClaudeAgent {
-                         design::settings_field(ui, crate::tr!("OpenCode-Modell-IDs"), |ui| {
-                             ui.add(design::singleline(&mut self.native_models)
-                                 .hint_text(design::input_hint("sonnet, opus"))
-                                 .desired_width(f32::INFINITY));
-                             ui.colored_label(MUTED, crate::tr!("IDs aus /models in OpenCode, durch Kommas getrennt. Nur für lokale Runner."));
+                     } else if claude {
+                         design::settings_field(ui, crate::tr!("Lokaler Runner"), |ui| {
+                             let options = self.claude_options.value.as_ref();
+                             let selected = options.and_then(|o| o.runners.iter().find(|r| Some(r.id) == self.claude_runner));
+                             let runners = options.map_or(&[][..], |o| o.runners.as_slice());
+                             ui.add_enabled_ui(!runners.is_empty(), |ui| {
+                                 egui::ComboBox::from_id_salt("claude-runner")
+                                     .selected_text(selected.map_or(crate::tr!("Runner auswählen"), |r| r.name.as_str()))
+                                     .width(ui.available_width())
+                                     .show_ui(ui, |ui| {
+                                         for runner in runners {
+                                             if design::picker_row(ui, &runner.name, Some(runner.id) == self.claude_runner).clicked() {
+                                                 self.claude_runner = Some(runner.id);
+                                                 ui.close();
+                                             }
+                                         }
+                                     }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                             });
+                             if let Some(error) = &self.claude_options.error {
+                                 ui.colored_label(RED, error);
+                             } else if options.is_none() {
+                                 ui.colored_label(MUTED, crate::tr!("Lokale Runner werden geladen …"));
+                             } else if runners.is_empty() {
+                                 ui.colored_label(MUTED, crate::tr!("Kein lokaler Runner mit OpenCode erreichbar."));
+                             } else if let Some(runner) = runners.iter().find(|r| Some(r.id) == self.claude_runner) {
+                                 ui.colored_label(MUTED, claude_runner_state(runner));
+                                 if !runner.models.is_empty() { ui.label(runner.models.join(", ")); }
+                             }
                          });
                      } else {
                          ui.colored_label(MUTED, crate::tr!("Keine Anmeldung und kein API-Schlüssel nötig. Manche Modelle speichern Eingaben zur Modellverbesserung."));
@@ -710,7 +773,8 @@ impl FactoryPane {
                     });
                     let name = self.name.trim();
                     let duplicate = app.models.factory.value.as_ref().is_some_and(|settings| {
-                        settings.accesses.iter().any(|a| a.name.trim().to_lowercase() == name.to_lowercase())
+                        settings.accesses.iter().any(|a| !(claude && a.id == CLAUDE_AGENT_ACCESS)
+                            && a.name.trim().to_lowercase() == name.to_lowercase())
                     });
                     if duplicate {
                         ui.colored_label(RED, crate::tr!("Dieser Name ist bereits vergeben."));
@@ -726,9 +790,11 @@ impl FactoryPane {
                 let name = self.name.trim();
                 let key = self.api_key.trim();
                 let endpoint = self.endpoint.trim();
-                let models: Vec<_> = self.native_models.split(',').map(str::trim).filter(|id| !id.is_empty()).collect();
+                let runner_can_save = self.claude_options.value.as_ref().is_some_and(|o|
+                    o.runners.iter().any(|r| Some(r.id) == self.claude_runner
+                        && (o.selected == self.claude_runner || (r.catalog_ready && !r.models.is_empty()))));
                 let blocked = design::offline(app.online).or(design::saving(pending)).or(name_blocked(name, body.inner))
-                    .or((self.provider == Provider::ClaudeAgent && models.is_empty()).then_some(crate::tr!("Gib mindestens eine OpenCode-Modell-ID ein.")))
+                    .or((claude && !runner_can_save).then_some(crate::tr!("Wähle einen lokalen Runner, der Claude-Agent-Modelle meldet.")))
                     .or((provider.is_some_and(|p| !p.key_optional()) && key.is_empty()).then_some(crate::tr!("Gib den API-Schlüssel ein.")))
                     .or((!endpoint.is_empty() && !endpoint.starts_with("https://") && !endpoint.starts_with("http://"))
                         .then_some(crate::tr!("Der Endpunkt muss mit http:// oder https:// beginnen.")))
@@ -756,7 +822,7 @@ impl FactoryPane {
                         let url = (provider.endpoint_env().is_some() && !endpoint.is_empty()).then_some(endpoint);
                         json!({"name":name,"key":key,"url":url})
                     } else if self.provider == Provider::ClaudeAgent {
-                        json!({"name":name,"models":models})
+                        json!({"name":name,"runner_id":self.claude_runner})
                     } else {
                         json!({"name":name})
                     };
@@ -850,6 +916,9 @@ impl FactoryPane {
     }
 
     fn show_providers(&mut self, ui: &mut egui::Ui, app: &mut App, saved: &FactoryModelSettings, admin: bool, blocked: Option<&str>) {
+        if admin && saved.accesses.iter().any(|a| a.id == CLAUDE_AGENT_ACCESS) {
+            self.refresh_claude_runners(app);
+        }
         if !admin {
             ui.colored_label(
                 MUTED,
@@ -869,6 +938,9 @@ impl FactoryPane {
                     .or(already_added.then_some(crate::tr!("Dieser Anbieter ist bereits hinzugefügt.")))).clicked() {
                     self.naming = true;
                     self.focus_name = true;
+                    self.editing_claude = false;
+                    self.claude_runner = None;
+                    self.claude_refresh = None;
                 }
             });
         });
@@ -894,7 +966,28 @@ impl FactoryPane {
                     if remove.clicked() {
                         self.remove_access = Some((access.id.clone(), access.name.clone()));
                     }
-                    match status.value.as_ref().map(|status| status.state.as_str()) {
+                    if access.id == CLAUDE_AGENT_ACCESS && admin {
+                        if design::icon_button(ui, egui_phosphor::regular::PENCIL_SIMPLE,
+                            crate::tr!("Claude-Agent-Zugang bearbeiten"), blocked).clicked() {
+                            self.provider = Provider::ClaudeAgent;
+                            self.name = access.name.clone();
+                            self.endpoint.clear();
+                            self.api_key.clear();
+                            self.claude_runner = self.claude_options.value.as_ref().and_then(|o| o.selected);
+                            self.claude_refresh = None;
+                            self.editing_claude = true;
+                            self.naming = true;
+                        }
+                        let label = match self.claude_options.value.as_ref() {
+                            Some(o) => match o.runners.iter().find(|r| Some(r.id) == o.selected) {
+                                Some(r) => format!("{} · {}", r.name, claude_runner_state(r)),
+                                None => crate::tr!("Runner zuordnen").to_owned(),
+                            },
+                            None => self.claude_options.error.clone().unwrap_or_else(|| crate::tr!("Lokale Runner werden geladen …").to_owned()),
+                        };
+                        ui.add(egui::Label::new(egui::RichText::new(&label).color(MUTED)).truncate())
+                            .on_hover_text(format!("{}\n{}", label, access.models.join(", ")));
+                    } else { match status.value.as_ref().map(|status| status.state.as_str()) {
                         Some("local_only") => { ui.colored_label(MUTED, crate::tr!("Nur lokale Runner")); }
                         Some("ready") => {
                             ui.colored_label(crate::app::GREEN, crate::tr!("Verbunden"));
@@ -928,7 +1021,7 @@ impl FactoryPane {
                                 status.error.as_deref().unwrap_or(crate::tr!("Wird geprüft …")),
                             );
                         }
-                    }
+                    } }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(egui::Label::new(egui::RichText::new(&access.name).strong()).truncate())
                             .on_hover_text(&access.name);
