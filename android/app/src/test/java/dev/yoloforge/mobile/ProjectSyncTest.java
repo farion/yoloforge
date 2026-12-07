@@ -6,6 +6,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectSyncTest {
+    @Test public void failedValidationNamesItsAutomaticRepairInsteadOfOnlyQueueCounts() throws Exception {
+        JSONObject check=new JSONObject().put("integration",380).put("state","failed").put("exit_code",1)
+            .put("repair_role","engineer").put("repair_state","accepted");
+        JSONObject state=new JSONObject().put("head","a".repeat(40)).put("integration",
+            new JSONObject().put("waiting",7).put("working",true).put("blocked",true).put("check",check));
+        JSONObject response=new JSONObject().put("state",state).put("runners",new JSONArray());
+        ProjectSync sync=ProjectSync.fromStatus(response,"p",true);
+        assertTrue(sync.validationDetail().contains("#380 · Projektprüfung fehlgeschlagen · Exit 1"));
+        assertTrue(sync.validationDetail().contains("Project Engineer untersucht den Fehler"));
+        assertEquals(ProjectSync.Status.RETRYING,sync.factoryStatus(true));
+        assertEquals(FactoryStyle.AMBER,sync.validationColor());
+        check.put("repair_state","succeeded");
+        assertTrue(ProjectSync.fromStatus(response,"p",true).validationDetail().contains("erneute Projektprüfung ausstehend"));
+        check.put("state","running").put("exit_code",JSONObject.NULL).remove("repair_state");
+        sync=ProjectSync.fromStatus(response,"p",true);
+        assertTrue(sync.validationDetail().contains("Projektprüfung läuft"));
+        assertFalse(sync.validationDetail().contains("Exit"));
+        assertEquals(FactoryStyle.BLUE,sync.validationColor());
+    }
+
     @Test public void showsDistanceOnlyForTheMatchingFactoryHeadAndCopy() throws Exception {
         JSONObject comparison=new JSONObject().put("head","main").put("distances",new JSONObject()
             .put("old",new JSONObject().put("ahead",0).put("behind",3))

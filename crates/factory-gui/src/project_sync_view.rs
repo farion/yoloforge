@@ -929,6 +929,28 @@ mod tests {
     }
 
     #[test]
+    fn sync_names_failed_validation_and_its_real_repair_even_when_counts_do_not_change() {
+        let mut app=fixture();
+        let project=app.settings.project.unwrap();
+        let check=wire::IntegrationCheck {integration:380,state:"failed".into(),exit_code:Some(1),
+            repair_command:Some(CommandId::new()),repair_role:Some("engineer".into()),repair_state:Some("accepted".into())};
+        let activity=&mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration;
+        activity.waiting=7;activity.working=true;activity.blocked=true;activity.check=Some(check.clone());
+        for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
+            frame(&mut app,size,vec![]);
+            let output=frame(&mut app,size,vec![]);
+            assert!(shows(&output,crate::tr!("Projektprüfung fehlgeschlagen")));
+            assert!(shows(&output,&check_message(&check)));
+        }
+        let mut finished=check;
+        finished.repair_state=Some("succeeded".into());
+        assert!(check_message(&finished).contains(crate::tr!("erneute Projektprüfung ausstehend")));
+        finished.state="running".into();finished.exit_code=None;finished.repair_state=None;
+        assert_eq!(check_status(&finished),crate::tr!("Projektprüfung läuft"));
+        assert!(!check_message(&finished).contains("Exit"));
+    }
+
+    #[test]
     fn pending_local_checkout_warning_is_only_in_sync_content() {
         let mut app=fixture();
         let project=app.settings.project.unwrap();

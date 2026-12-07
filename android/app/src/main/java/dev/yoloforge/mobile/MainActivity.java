@@ -1305,7 +1305,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         all.setOnClickListener(v->confirmSyncRepair(project,sync,targets,true));
         LinearLayout factoryCard=syncCard("Factory","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
         if(!sync.validationDetail().isEmpty())
-            factoryCard.addView(label(this,sync.validationDetail(),13,AMBER));
+            factoryCard.addView(label(this,sync.validationDetail(),13,sync.validationColor()));
         if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
             if(sync.copiesReadFailed)text("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
             else if(sync.copies==null)text(online?"Lokale Kopien werden geladen.":"Keine Verbindung zur Factory.");
