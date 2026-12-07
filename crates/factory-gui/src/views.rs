@@ -2442,8 +2442,11 @@ impl App {
     }
 
     fn log_contents(&mut self, ui: &mut egui::Ui) {
+        self.runner_process_logs.poll(&self.server, &self.local_runners, ui.ctx());
         let events = self.events.clone();
         let mut runners = std::collections::BTreeMap::new();
+        runners.extend(self.local_runners.iter().filter(|runner| runner.server == self.server)
+            .map(|runner| (runner.id, runner.name.clone())));
         if let Some(snapshot) = &self.snapshot {
             runners.extend(snapshot.runners.iter().map(|r| (r.id, r.name.clone())));
         }
@@ -2476,7 +2479,10 @@ impl App {
                         for source in [LogSource::Gui, LogSource::Factory].into_iter()
                             .chain(runners.keys().copied().map(LogSource::Runner))
                         {
-                            ui.selectable_value(&mut self.log_source, Some(source), source_name(source));
+                            let response = ui.selectable_value(&mut self.log_source, Some(source), source_name(source));
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-log-source-option", source)), response.rect));
+                            let _ = response;
                         }
                     });
                 #[cfg(test)]
@@ -2504,6 +2510,8 @@ impl App {
             .map(|(time, message)| (*time, LogSource::Gui, Severity::Error, message.clone())).collect();
         rows.extend(self.connection_log.iter().map(|(time, level, message)| (*time, LogSource::Gui, *level, message.clone())));
         rows.extend(self.runner_log.iter().map(|(time, id, level, message)| (*time, LogSource::Runner(*id), *level, message.clone())));
+        rows.extend(self.runner_process_logs.rows.iter().map(|row|
+            (0, LogSource::Runner(row.runner), row.severity, row.message.clone())));
         rows.extend(self.client_error.iter().chain(&self.instance_error).map(|error| (0, LogSource::Gui, Severity::Error, error.clone())));
         rows.extend(self.tabs.iter().flat_map(|tab| tab.archive_errors.values().map(|error|
             (0, LogSource::Gui, Severity::Error, format!("OpenCode · {}: {error}", tab.title)))));

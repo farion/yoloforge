@@ -31,6 +31,37 @@ fn check_loopback_port(port: u16) -> Result<()> {
     Ok(())
 }
 
+pub(crate) struct ManagedChild {
+    child: tokio::process::Child,
+    #[cfg(windows)]
+    _job: factory_platform::child_job::ChildJob,
+}
+
+impl ManagedChild {
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.child.try_wait()
+    }
+}
+
+async fn prepare_loopback_port(port: u16, root: &Path, binary: &Path) -> Result<()> {
+    if let Err(error) = check_loopback_port(port) {
+        #[cfg(windows)]
+        if binary.canonicalize()?.starts_with(root) {
+            let port_arg = port.to_string();
+            let recovered = tokio::task::block_in_place(|| factory_platform::child_job::stop_orphan(
+                binary, &["serve", "--hostname", "127.0.0.1", "--port", &port_arg]))?;
+            if recovered {
+                eprintln!("Zurückgebliebenes Factory-OpenCode auf 127.0.0.1:{port} beendet; verwalteter Neustart läuft.");
+                return check_loopback_port(port);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = (root, binary);
+        return Err(error);
+    }
+    Ok(())
+}
+
 const CONFIGS: &[&str] = &[
     "opencode.json",
     "opencode.jsonc",
@@ -122,7 +153,7 @@ pub(crate) async fn start(
     settings: &Path,
     registration: &Path,
     factory_url: &str,
-) -> Result<tokio::process::Child> {
+) -> Result<ManagedChild> {
     let settings: Settings = serde_json::from_slice(&fs::read(settings)?)
         .context("Invalid managed OpenCode settings")?;
     let port = settings.port;
@@ -130,7 +161,6 @@ pub(crate) async fn start(
         port != 0,
         "Verwaltetes OpenCode braucht einen festen Loopback-Port"
     );
-    check_loopback_port(port)?;
     ensure!(
         !exists(Path::new("/etc/opencode"))?,
         "System-Konfiguration /etc/opencode ist sichtbar; Runner isoliert starten"
@@ -151,9 +181,10 @@ pub(crate) async fn start(
     let base = owned_dir(&root.join("workspace"))?;
     no_ambient_config(&base)?;
     no_ambient_config(&root)?;
-    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url).await?;
     let override_path = std::env::var_os("FACTORY_OPENCODE_BIN").map(PathBuf::from);
     let binary = distribution::binary(&root, settings.binary.as_deref().or(override_path.as_deref())).await?;
+    prepare_loopback_port(port, &root, &binary).await?;
+    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url).await?;
     let password = format!("{}{}", RequestId::new(), RequestId::new());
     let url = format!("http://127.0.0.1:{port}");
     let command = || {
@@ -196,6 +227,8 @@ pub(crate) async fn start(
     let stderr = tempfile::NamedTempFile::new_in(&root)?;
     factory_platform::private_file(stderr.path())?;
     let stderr = stderr.persist(&stderr_path)?;
+    #[cfg(windows)]
+    let job = factory_platform::child_job::ChildJob::new()?;
     let mut child = command()
         .args([
             "serve",
@@ -207,6 +240,8 @@ pub(crate) async fn start(
         .stderr(Stdio::from(stderr))
         .spawn()
         .context("Factory-OpenCode konnte nicht gestartet werden")?;
+    #[cfg(windows)]
+    job.assign(child.id().context("Managed OpenCode exited before job assignment")?, &binary)?;
     let probe = tempfile::NamedTempFile::new_in(&root)?;
     let descriptor = serde_json::to_vec(&serde_json::json!({"url": url, "password": password}))?;
     fs::write(probe.path(), &descriptor)?;
@@ -218,7 +253,7 @@ pub(crate) async fn start(
         if let OpenCodeStatus::Ready { version } = client.status().await {
             ensure!(version == VERSION, "Unerwartete Factory-OpenCode-Version");
             replace_private(registration, &descriptor)?;
-            return Ok(child);
+            return Ok(ManagedChild { child, #[cfg(windows)] _job: job });
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -978,7 +1013,7 @@ mod tests {
             assert_eq!(observed["permissions"], expected);
         }
         native.delete_session(session).await.unwrap();
-        child.kill().await.unwrap();
+        child.child.kill().await.unwrap();
         mock.abort();
     }
 }

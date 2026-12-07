@@ -128,6 +128,33 @@ schreibende Agentenaufträge aus und übernimmt nach Runner-Neustart deren Ergeb
 
 ## Build und Tests
 
+### Windows: Desktop-GUI mit GNU-Toolchain
+
+Die GUI baut SDL3 aus den Quellen. Für `x86_64-pc-windows-gnu` werden neben
+Rust auch GCC, CMake und MinGW Make benötigt. In der **MSYS2-MINGW64-Shell**
+die passenden Pakete installieren:
+
+```sh
+pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-make
+```
+
+Beim Build aus PowerShell muss das MINGW64-Binärverzeichnis im `PATH` stehen
+(bei der Standardinstallation `C:\msys64\mingw64\bin`):
+
+```powershell
+$env:Path = "C:\msys64\mingw64\bin;$env:Path"
+cmake --version
+mingw32-make --version
+cargo build --locked -p factory-gui --bin yoloforge-gui
+```
+
+`no valid generator found for GNU toolchain` bedeutet, dass Cargos CMake-Anbindung
+kein passendes Make-Programm findet. `mingw32-make.exe` muss zusammen mit
+`cmake.exe` und `gcc.exe` aus derselben MINGW64-Installation erreichbar sein.
+Die Windows-Release-Builds in CI verwenden MSVC.
+
+### Eingebettetes PostgreSQL und Tests
+
 Das Factory-Binary enthält PostgreSQL 16.16.0 für sein Build-Ziel:
 Linux x86-64/ARM64, macOS x86-64/ARM64 oder Windows x86-64 (MSVC).
 `crates/factoryd/build.rs` lädt das festgelegte Archiv beim Build, prüft dessen
