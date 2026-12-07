@@ -80,8 +80,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private Runnable saveProjectDraft;
     private String screenTitle;
     private TextView screenHeading;
-    private enum Section { OVERVIEW, INTENTS, INBOX, SESSIONS, ACTIVITY, RELEASES, SYNC, NOTIFICATIONS, INFRASTRUCTURE, LOG }
+    enum Section {
+        OVERVIEW("overview.png"), INTENTS("intents.png"), INBOX(null), SESSIONS("directs.png"),
+        ACTIVITY("activity.png"), RELEASES("releases.png"), SYNC("synchronization.png"),
+        NOTIFICATIONS("activity.png"), INFRASTRUCTURE("infrastructure.png"), LOG(null);
+
+        final String artwork;
+        Section(String artwork){this.artwork=artwork;}
+    }
     private Section section=Section.OVERVIEW;
+    private final SectionBackground sectionBackground=new SectionBackground();
     private boolean sessionArchive;
     private int activityRole;
     private long unreadNotifications;
@@ -385,6 +393,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void screen(String title){screen(title,true);}
     private void screen(String title,boolean scrollContent){screen(title,scrollContent,null,find("projects",projectId));}
+    private void sectionScreen(String title){sectionScreen(title,true);}
+    private void sectionScreen(String title,boolean scrollContent){
+        sectionScreen(title,scrollContent,find("projects",projectId));
+    }
+    private LinearLayout sectionScreen(String title,boolean scrollContent,JSONObject project){
+        LinearLayout header=screen(title,scrollContent,null,project);
+        pageBody.setBackground(sectionBackground.drawable(getAssets(),section.artwork));
+        return header;
+    }
     private void screen(String title,Runnable back){screen(title,back,find("projects",projectId));}
     private LinearLayout screen(String title,Runnable back,JSONObject project){return screen(title,true,back,project);}
     private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project) {
@@ -1234,7 +1251,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 projectSync();
             });return;
         }
-        section=Section.SYNC;screen("Synchronisierung");
+        section=Section.SYNC;sectionScreen("Synchronisierung");
         String project=projectId;
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
         ProjectSync sync=projectSyncStatus(project);
@@ -1382,7 +1399,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void project() {
         section=Section.INTENTS;
         if(!scopedView("tasks",intentQuery,"",false,new String[]{"active","draft","archive"}[intentBucket],this::project))return;
-        section=Section.INTENTS;screen("Intents");
+        section=Section.INTENTS;sectionScreen("Intents");
         JSONObject p=find("projects",projectId); if(p==null){text("Wähle im Menü ein Projekt aus.");return;}
         EditText search=input("Intents durchsuchen …",intentQuery,InputType.TYPE_CLASS_TEXT);
         LinearLayout tabs=new LinearLayout(this);addTabs(tabs,0);
@@ -1789,7 +1806,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         section=activity?Section.ACTIVITY:Section.SESSIONS;
         if(!scopedView("sessions",activity?activityQuery:"",activity?(activityRole==1?"supervisor":activityRole==2?"memorizer":activityRole==3?"orchestrator":"activity"):"directs",
             sessionArchive,"active",()->sessionList(activity)))return;
-        section=activity?Section.ACTIVITY:Section.SESSIONS;screen(activity?"Projektaktivität":"Directs");
+        section=activity?Section.ACTIVITY:Section.SESSIONS;sectionScreen(activity?"Projektaktivität":"Directs");
         JSONObject project=find("projects",projectId);
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
         if(!activity){
@@ -1868,7 +1885,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void overview(){
         section=Section.OVERVIEW;
         if(!scopedView("overview","","",false,"active",this::overview))return;
-        section=Section.OVERVIEW;screen("Overview",false);
+        section=Section.OVERVIEW;sectionScreen("Overview",false);
         pageNavigation(this::overview);
         int count=OVERVIEW_STAGES.length;
         OverviewLane[] lanes=new OverviewLane[count];
@@ -2106,7 +2123,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void factoryNotifications(){
-        section=Section.NOTIFICATIONS;screen("Benachrichtigungen");notificationPage(0);
+        section=Section.NOTIFICATIONS;sectionScreen("Benachrichtigungen");notificationPage(0);
     }
     private void markAllNotificationsRead(){
         int started=generation;loading("Ungelesene Benachrichtigungen werden als gelesen markiert.");
@@ -2211,7 +2228,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         screen("Benachrichtigung",this::factoryNotifications);text(item.optString("title"));text(date(item.optLong("created_unix_ms")));
     }
     private void releases(){
-        section=Section.RELEASES;screen("Releases");
+        section=Section.RELEASES;sectionScreen("Releases");
         if(projectId==null){text("Projekt auswählen");return;}
         readRelease("/v1/projects/"+projectId+"/releases",this::renderReleases);
     }
@@ -2445,7 +2462,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void infrastructure(){
         section=Section.INFRASTRUCTURE;
         if(!scopedView("infrastructure","","",false,"active",this::infrastructure))return;
-        section=Section.INFRASTRUCTURE;screen("Infrastructure");
+        section=Section.INFRASTRUCTURE;sectionScreen("Infrastructure");
         Api client;
         try{client=api();}catch(Exception e){client=null;}
         infrastructureObservations.open(client==null?"":client.base,snapshot);
@@ -2489,7 +2506,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void showLog(){
         section=Section.LOG;
-        LinearLayout header=screen("Log",false,null,null);
+        LinearLayout header=sectionScreen("Log",false,null);
         iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",()->loadLog(0,true));
         logView=new ComponentLogView(this,componentLog,()->loadLog(componentLog.before(),true));
         page.addView(logView.root,new LinearLayout.LayoutParams(-1,-1));

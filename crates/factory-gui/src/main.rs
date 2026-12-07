@@ -41,6 +41,7 @@ mod language_tests;
 #[cfg(test)]
 mod status_presentation_tests;
 mod views;
+mod view_background;
 
 use clap::Parser;
 
