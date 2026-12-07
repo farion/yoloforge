@@ -102,6 +102,24 @@ pub(super) fn idle(ui: &mut egui::Ui,value: &Value) -> bool {
     true
 }
 
+pub(super) fn retry_info(value: &Value) -> Option<(u64, &str)> {
+    let retry = &value["retry"];
+    let attempt = retry["attempt"].as_u64().filter(|n| (1..=9_007_199_254_740_991).contains(n))?;
+    let detail = retry["error"]["message"].as_str().filter(|text| !text.trim().is_empty())?;
+    retry["at"].is_number().then_some((attempt, detail))
+}
+
+pub(super) fn retry(ui: &mut egui::Ui, value: &Value, attempt: u64, detail: &str) {
+    transcript_block(ui, TOOL_BACKGROUND, |ui| {
+        ui.label(RichText::new(crate::tr!("Modellanfrage: Wiederholung geplant (Versuch {})", attempt))
+            .monospace().color(AMBER));
+        read_text(ui, detail, true);
+        egui::CollapsingHeader::new(RichText::new(crate::tr!("OpenCode-Details")).monospace().color(MUTED))
+            .id_salt("native-retry-details")
+            .show(ui, |ui| json_read(ui, value));
+    });
+}
+
 fn questions(part: &Value) -> Option<&[Value]> {
     if tool_name(part)!="question" || !known_fields(tool_input(part),&["questions"]) {return None;}
     let questions=tool_input(part)["questions"].as_array()?;
@@ -235,6 +253,29 @@ pub(super) fn source(ui: &mut egui::Ui,output: &str,path: Option<&str>) -> bool 
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn retry_warning_renders_the_native_error_instead_of_the_empty_assistant_json() {
+        let detail = "Connection lost while reading the response: ECONNRESET";
+        let retry = serde_json::json!({"type":"assistant","id":"msg_retry","agent":"build",
+            "content":[],"model":{"id":"gpt-6.2-sol"},"time":{"created":1796666789420u64},
+            "retry":{"at":1796677127832u64,"attempt":2,
+                "error":{"type":"provider.transport","message":detail,"status":200}}});
+        let mut malformed = retry.clone();
+        malformed["retry"]["attempt"] = "2".into();
+        let heading = crate::tr!("Modellanfrage: Wiederholung geplant (Versuch {})", 2);
+        let mut app = crate::tests::fixture();
+        for (value, styled) in [(retry, true), (malformed, false)] {
+            let entry = ArchivedMessage { sequence:1, sample_revision:1, captured_unix_ms:1, message:value };
+            let command = CommandId::new();
+            let text = painted(|ui| { message(ui, &mut app, command, &entry, false); }, egui::vec2(820.0,560.0));
+            assert_eq!(text.iter().any(|t| t.galley.text() == heading.as_str()
+                && t.galley.job.sections.iter().all(|section| section.format.color == AMBER)), styled);
+            assert_eq!(text.iter().any(|t| t.galley.text() == detail), styled);
+            assert_eq!(text.iter().any(|t| t.galley.text().contains("msg_retry")), !styled);
+            assert_eq!(text.iter().any(|t| t.galley.text() == crate::tr!("OpenCode-Details")), styled);
+        }
+    }
 
     #[test]
     fn file_reads_are_marked_without_coloring_patch_or_directory_output() {

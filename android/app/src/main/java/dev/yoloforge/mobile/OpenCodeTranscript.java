@@ -171,8 +171,12 @@ final class OpenCodeTranscript {
                 default -> {flushTools();addLogBlock(mono(part.toString(),MUTED));}
             }
         }
-        if(!answered&&(parts==null||parts.length()==0)&&message.isNull("error")){
+        boolean literalFallback=!answered&&(parts==null||parts.length()==0)&&message.isNull("error");
+        boolean retryShown="assistant".equals(role)&&showRetry(message);
+        if(literalFallback&&!retryShown){
             flushTools();addLogBlock(mono(message.toString(),MUTED));
+        }else if(!retryShown&&"assistant".equals(role)&&!message.isNull("retry")){
+            flushTools();addLogBlock(mono(String.valueOf(message.opt("retry")),MUTED));
         }
         if(answered&&"assistant".equals(role)&&message.isNull("error")){
             String footer=footer(message);
@@ -186,6 +190,30 @@ final class OpenCodeTranscript {
             TextView failure=line(rows,detail.isEmpty()?"OpenCode-Lauf fehlgeschlagen":detail,RED);
             insetLog(failure);failure.setTag(blockKey());
         }
+    }
+
+    private boolean showRetry(JSONObject message){
+        JSONObject retry=message.optJSONObject("retry");
+        if(retry==null||!(retry.opt("attempt") instanceof Number attempt)
+            ||!(retry.opt("at") instanceof Number at)||!Double.isFinite(at.doubleValue()))return false;
+        long count=attempt.longValue();
+        String detail=string(retry.optJSONObject("error"),"message");
+        if(count<1||count>9_007_199_254_740_991L||attempt.doubleValue()!=count||detail.isBlank())return false;
+
+        flushTools();
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
+        block.setBackgroundColor(CELL);insetLog(block);
+        line(block," ",TEXT);
+        line(block,context.getString(R.string.open_code_retry_scheduled,count),AMBER);
+        line(block,detail,TEXT);
+        block.addView(collapsible(context.getString(R.string.open_code_details),true,blockKey()+"/retry",null,details->{
+            String raw=message.toString();
+            try{raw=message.toString(2);}catch(org.json.JSONException ignored){}
+            line(details,raw,MUTED);
+        }));
+        line(block," ",TEXT);
+        addBlock(block);
+        return true;
     }
 
     private void compaction(JSONObject message){
