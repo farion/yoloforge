@@ -1366,7 +1366,7 @@ async fn run(mut args: Args) -> Result<()> {
             Err(error) if heartbeat::registration_lost(&error) => {
                 eprintln!("Factory runner registration expired or returned 404; renewing registration: {error}");
                 registration = None;
-                delay = Duration::from_millis(100);
+                delay = Duration::from_secs(3);
             }
             Err(ClientError::Http { status, .. }) if status.is_server_error() => {
                 delay = Duration::from_secs(3);
