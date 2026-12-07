@@ -2579,6 +2579,67 @@ fn session_prompt_runner_failure_shows_one_toast_without_replaying_history() {
 }
 
 #[test]
+fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
+    use factory_protocol::{desktop_reads::ViewQuery, directs::{Direct, DirectState, CAPABILITY}};
+
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    snapshot.server_capabilities.push(CAPABILITY.into());
+    let runner = &mut snapshot.runners[0];
+    runner.capabilities.push(CAPABILITY.into());
+    let runner = runner.id;
+    let project = &mut snapshot.projects[0];
+    project.runner_bindings.insert(runner, ProjectLocation {
+        repository_path: "/repo/test".into(), service_registration: Default::default(),
+    });
+    let direct = Direct {
+        reference: None, id: CommandId::new(), project_id: project.id, release_agent: false,
+        state: DirectState::Open, created_unix_ms: 1, stream_id: None, selection: None,
+        root_command_id: None, current_command_id: None, preparation_failed: false,
+    };
+    snapshot.directs.push(direct.clone());
+    app.open_direct(&direct);
+
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    draw(&mut app, vec![]);
+    let output = draw(&mut app, vec![]);
+    assert!(app.backend.desktop_query_is_current(&ViewQuery {
+        view: "intent".into(), direct: Some(direct.id), project: Some(direct.project_id),
+        navigation_project: Some(direct.project_id), ..Default::default()
+    }));
+    let hint = crate::tr!("Starte mit prompten ...");
+    fn text_center(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+        match shape {
+            egui::Shape::Text(glyphs) if glyphs.galley.text() == text =>
+                Some(glyphs.galley.rect.translate(glyphs.pos.to_vec2()).center()),
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| text_center(shape, text)),
+            _ => None,
+        }
+    }
+    let hint_center = output.shapes.iter().find_map(|shape| text_center(&shape.shape, hint)).unwrap();
+    let viewport = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().1;
+    assert!(hint_center.distance(viewport.center()) <= 1.0, "{hint_center:?} vs {viewport:?}");
+
+    let prompt = "Erster Prompt im Direct";
+    let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+    ctx.memory_mut(|mem| mem.request_focus(editor));
+    draw(&mut app, vec![egui::Event::Text(prompt.into())]);
+    assert!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", direct.id)))).unwrap());
+    let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
+    let output = draw(&mut app, click_events(button.center()));
+    let [request] = app.settings.pending.as_slice() else { panic!("Expected one Direct prompt"); };
+    assert_eq!(request.path, format!("/v1/directs/{}/prompt", direct.id));
+    assert_eq!(request.body["prompt"], prompt);
+    assert_eq!(request.body["selection"]["runner_id"], json!(runner));
+    assert!(output.shapes.iter().all(|shape| text_center(&shape.shape, hint).is_none()));
+}
+
+#[test]
 fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     use crate::backend::{ArchiveRead, Event};
     use factory_protocol::{directs::{Direct, DirectSelection, DirectState, CAPABILITY}, releases};
@@ -4564,7 +4625,7 @@ fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
     }))));
     app.receive();
     let text = draw(&mut app);
-    assert!(text.iter().any(|label| label == crate::tr!("Noch keine archivierten Nachrichten verfügbar.")));
+    assert!(text.iter().any(|label| label == crate::tr!("Starte mit prompten ...")));
 }
 
 fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_older: bool) {
@@ -10404,7 +10465,7 @@ fn opencode_session_view_shows_automatic_answers_without_native_messages() {
     }
     assert!(text.iter().any(|line| line == crate::tr!("Beantwortet")), "{text:?}");
     assert!(text.iter().any(|line| line == "Blau"), "{text:?}");
-    assert!(!text.iter().any(|line| line.contains("Noch keine archivierten Nachrichten")));
+    assert!(!text.iter().any(|line| line == crate::tr!("Starte mit prompten ...")));
 }
 
 #[test]

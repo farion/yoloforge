@@ -609,7 +609,12 @@ impl App {
                 } else {
                     query.view="intent".into();
                     query.intent=tab.intent;
-                    query.session=Some(tab.root);
+                    if let Some(direct)=tab.direct_id {
+                        query.direct=Some(direct);
+                        query.project=Some(tab.project);
+                    } else {
+                        query.session=Some(tab.root);
+                    }
                 }
             } else {
                 query.view=match self.page() {
@@ -3363,7 +3368,8 @@ impl App {
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
-        let direct = self.tabs[index].direct_id.and_then(|id|
+        let direct_id = self.tabs[index].direct_id;
+        let direct = direct_id.and_then(|id|
             self.snapshot.as_ref()?.directs.iter().find(|d| d.id == id)).cloned();
         let active_questions = self.snapshot.as_ref().map(|s| s.questions.iter().filter(|q|
             question_blocks_prompt(q) && self.tabs[index].has_question(s, q)
@@ -3477,7 +3483,7 @@ impl App {
                          let blocked = design::offline(self.online)
                              .unwrap_or(crate::tr!("Senden ist erst nach dem Start der OpenCode-Session möglich."));
                          ui.push_id(root, |ui| crate::dialogs::waiting_session_prompt(ui, root, &mut footer, blocked));
-                     } else if direct.is_none() {
+                      } else if direct_id.is_none() {
                         let mut composer = self.session_prompts.remove(&root)
                             .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
                         let submitted = ui.push_id(root, |ui| composer.show_session_prompt(ui, self, send_blocked, &mut footer)).inner;
@@ -3565,7 +3571,8 @@ impl App {
                 submitted.insert(request, (prompt.clone(), RED));
             }
         }
-        let empty = !awaiting_session && self.online && !prompt_blocked && rows.is_empty() && !working && direct.is_none()
+        let empty = !awaiting_session && self.online && !prompt_blocked && rows.is_empty() && !working
+            && (direct_id.is_none() || direct.as_ref().is_some_and(|d| d.state == factory_protocol::directs::DirectState::Open))
             && outcome.is_none() && submitted.is_empty() && restored.is_empty();
         let list_key = format!("archive/{root}");
         let mut list = self.take_list(
@@ -3706,20 +3713,21 @@ impl App {
         // Background polls must not move the transcript or change its height.
         // After a failure the toast reports the retry. Don't flash the initial
         // loading indicator on and off on each automatic retry.
-        if empty && !archive_failed {
+        let direct_loading = direct_id.is_some() && direct.is_none();
+        if direct_loading || (empty && !archive_failed) {
             let mut status = ui.new_child(egui::UiBuilder::new()
                 .max_rect(scroll.inner_rect.shrink(12.0)));
             status.set_clip_rect(ui.clip_rect().intersect(scroll.inner_rect));
-            status.horizontal(|ui| {
-                if archive_loading {
+            if archive_loading || direct_loading {
+                status.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0));
-                }
-                ui.colored_label(MUTED, if archive_loading {
-                    crate::tr!("OpenCode-Verlauf wird geladen …")
-                } else {
-                    crate::tr!("Noch keine archivierten Nachrichten verfügbar.")
+                    ui.colored_label(MUTED, crate::tr!("OpenCode-Verlauf wird geladen …"));
                 });
-            });
+            } else {
+                status.centered_and_justified(|ui| {
+                    ui.colored_label(MUTED, crate::tr!("Starte mit prompten ..."));
+                });
+            }
         }
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-scroll"), (scroll.id, scroll.inner_rect)));

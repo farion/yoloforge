@@ -6,16 +6,22 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ScrollView;
+import android.widget.TextView;
 
 /** A scrollable transcript with a jump action that does not take up transcript space. */
 final class ConversationViewport extends FrameLayout {
     final TranscriptScroll scroll;
     private final Button latest;
+    private final TextView promptHint;
 
     ConversationViewport(Context context){
         super(context);
         scroll=new TranscriptScroll(context);
         addView(scroll,new LayoutParams(-1,-1));
+        promptHint=FactoryStyle.label(context,"Starte mit prompten ...",14,FactoryStyle.MUTED);
+        promptHint.setGravity(Gravity.CENTER);
+        promptHint.setVisibility(View.GONE);
+        addView(promptHint,new LayoutParams(-1,-2,Gravity.CENTER));
         latest=FactoryStyle.button(context,"Zum aktuellsten Eintrag",false);
         latest.setVisibility(View.INVISIBLE);
         latest.setElevation(FactoryStyle.dp(context,4));
@@ -24,6 +30,8 @@ final class ConversationViewport extends FrameLayout {
         addView(latest,overlay);
         latest.setOnClickListener(v->scroll.smoothScrollTo(0,scroll.endOffset()));
     }
+
+    void showPromptHint(boolean show){promptHint.setVisibility(show?View.VISIBLE:View.GONE);}
 
     final class TranscriptScroll extends ScrollView {
         private boolean following=true,layingOut;

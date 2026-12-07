@@ -2327,20 +2327,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         liveConversation=live;live.update(flow,run,null,direct);live.requestSnapshot();
         String state=direct.optString("state");
         if(!online||!"open".equals(state)||!direct.isNull("selection"))return;
-        String path="/v1/directs/"+id+"/prompt";
-        String projectId=direct.optString("project_id");
-        JSONObject project=find("projects",projectId),bindings=IntentFlow.child(project,"runner_bindings");
-        List<JSONObject> runners=flow.list("runners");
-        runners.removeIf(r->bindings==null||!bindings.has(r.optString("id"))||!"online".equals(r.optString("connection"))
-            ||!"ready".equals(IntentFlow.field(r.optJSONObject("opencode"),"status"))
-            ||!IntentFlow.contains(r.optJSONArray("capabilities"),"direct-sessions-v1"));
-        String preferred=IntentFlow.field(IntentFlow.child(project,"setup"),"runner_id");
-        if(agent)readRelease("/v1/projects/"+projectId+"/releases",data->{
-            Set<String> ready=new HashSet<>();
-            for(JSONObject r:records(data.optJSONArray("runners")))if(r.optBoolean("agent_ready"))ready.add(r.optString("id"));
-            runners.removeIf(r->!ready.contains(r.optString("id")));
-            directRunnerPicker(projectId,path,runners,preferred);
-        });else directRunnerPicker(projectId,path,runners,preferred);
+        directRunnerPicker(live,direct);
     }
     private static JSONObject directConversationRun(IntentFlow flow,JSONObject direct){
         JSONObject current=flow.find("commands",IntentFlow.field(direct,"current_command_id"));
@@ -2348,24 +2335,39 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return flow.latestRun(IntentFlow.field(direct,"root_command_id"));
         return current;
     }
-    private void directRunnerPicker(String project,String path,List<JSONObject> choices,String preferred){
-        if(choices.isEmpty()){addControl(conversationControls(),label(this,"Kein geeigneter Runner verfügbar. Projektbindung und OpenCode des Runners prüfen.",14,TEXT),true);return;}
+    private void directRunnerPicker(LiveConversation live,JSONObject direct){
+        String project=direct.optString("project_id"),path="/v1/directs/"+live.directId+"/prompt";
         int started=generation;loading("Die Optionen für die Session werden gerade geladen.");
         background(()->{
             try{
-                DirectOptions options=DirectOptions.load(api(),project);
-                ui(()->{if(generation==started){loading(false);renderDirectOptions(path,choices,preferred,options);}});
+                Api client=api();
+                JSONObject detail=client.request("GET","/v1/projects/"+project,null);
+                JSONObject release=direct.optBoolean("release_agent")?client.request("GET","/v1/projects/"+project+"/releases",null):null;
+                DirectOptions options=DirectOptions.load(client,project);
+                ui(()->{
+                    if(generation!=started||liveConversation!=live)return;
+                    loading(false);
+                    if(!"open".equals(IntentFlow.field(live.direct,"state"))||!live.direct.isNull("selection"))return;
+                    List<JSONObject> choices=DirectOptions.runners(new IntentFlow(snapshot),detail,release);
+                    if(choices.isEmpty()){
+                        LinearLayout actions=conversationControls();
+                        addControl(actions,label(this,"Kein geeigneter Runner verfügbar. Projektbindung und OpenCode des Runners prüfen.",14,TEXT),true);
+                        Button retry=FactoryStyle.button(this,"Runner erneut prüfen",false);addControl(actions,retry,false);
+                        retry.setOnClickListener(v->{page.removeView(actions);directRunnerPicker(live,direct);});
+                    }else renderDirectOptions(path,choices,IntentFlow.field(IntentFlow.child(detail,"setup"),"runner_id"),options);
+                });
             }catch(Exception e){
                 android.util.Log.w("YoloForge","Direct options failed",e);
                 ui(()->{if(generation==started){loading(false);toast("Session-Optionen konnten nicht geladen werden.");
                     LinearLayout actions=conversationControls();
                     Button retry=FactoryStyle.button(this,"Optionen erneut laden",false);addControl(actions,retry,false);
-                    retry.setOnClickListener(v->{page.removeView(actions);directRunnerPicker(project,path,choices,preferred);});}});
+                    retry.setOnClickListener(v->{page.removeView(actions);directRunnerPicker(live,direct);});}});
             }
         });
     }
     private void renderDirectOptions(String path,List<JSONObject> choices,String preferred,DirectOptions options){
         LinearLayout optionsPanel=conversationControls();
+        liveConversation.directOptions=optionsPanel;
         sectionLabel(optionsPanel,"Runner für diese Session");
         Spinner select=spinner(optionsPanel,"Runner",choices.stream().map(r->r.optString("name","Runner")).collect(java.util.stream.Collectors.toList()));
         for(int i=0;i<choices.size();i++)if(preferred.equals(choices.get(i).optString("id")))select.setSelection(i);
@@ -2382,6 +2384,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         liveConversation.editor=sessionComposer(path,path,
             ()->options.selection(choices.get(select.getSelectedItemPosition()).getString("id"),model.getSelectedItemPosition(),checked),null);
+        liveConversation.updateDirect(new IntentFlow(snapshot));
     }
     private void infrastructure(){
         section=Section.INFRASTRUCTURE;
@@ -2839,7 +2842,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final OpenCodeWorkingDots thinking=new OpenCodeWorkingDots(MainActivity.this);
         private final LinearLayout subagents=column();
         private String subagentCommand="";
-        private final ConversationViewport.TranscriptScroll scroll=((ConversationViewport)pageBody).scroll;
+        private final ConversationViewport viewport=(ConversationViewport)pageBody;
+        private final ConversationViewport.TranscriptScroll scroll=viewport.scroll;
         private final TextView olderLink=label(MainActivity.this,"",14,BLUE);
         private final ConversationHistory.Reader history=new ConversationHistory.Reader();
         private final ConversationQuestions questionDetails=new ConversationQuestions();
@@ -2855,7 +2859,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
         };
         private final List<Runnable> questionDrafts=new ArrayList<>();
-        private LinearLayout info;
+        private LinearLayout info,directOptions;
         private TextView titleStatus;
         private JSONObject run,ticket,direct;
         private SessionControls controls;
@@ -3307,7 +3311,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }else if(!direct.optBoolean("preparation_failed")&&info!=null)info.setVisibility(View.GONE);
             String path="/v1/directs/"+directId+"/prompt",root=IntentFlow.root(run);
             boolean queued=flow.nativePromptQueue(run);
-            if(!direct.isNull("selection"))updateEditor(path,open?(queued?queuedPromptPath(root):path):null,
+            boolean pinned=!direct.isNull("selection");
+            if(directOptions!=null)directOptions.setVisibility(open&&!pinned?View.VISIBLE:View.GONE);
+            if(pinned&&editor!=null)editor.selection=null;
+            if(pinned||editor!=null)updateEditor(path,open?(queued?queuedPromptPath(root):path):null,
                 !online?"Keine Verbindung zur Factory."
                 :flow.promptQuestionBlocker(run)!=null?flow.promptQuestionBlocker(run)
                 :!queued&&IntentFlow.live(run)?"In dieser Session läuft noch ein Auftrag.":null);
@@ -3375,7 +3382,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 sending||awaitingRun||reopeningPrompt!=null||preparing!=null&&IntentFlow.field(direct,"root_command_id").isEmpty()
                     ||follow&&"pending".equals(IntentFlow.field(deferred,"state")));
             String key=provisional.toString(),questionState=toolQuestions+"\n"+submittedAnswers;
-            boolean showEmpty=confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run);
+            boolean newDirect=direct!=null&&"open".equals(direct.optString("state"))&&direct.isNull("selection");
+            boolean showEmpty=!hasOlder&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)
+                &&(direct==null||"open".equals(direct.optString("state"))));
             if(lastMessages.equals(renderedMessages)&&key.equals(provisionalKey)&&questionState.equals(renderedQuestions)&&showEmpty==renderedEmpty)return;
             renderedMessages=lastMessages;provisionalKey=key;renderedQuestions=questionState;renderedEmpty=showEmpty;messages.removeAllViews();
             Map<Integer,List<OpenCodeQuestion>> questionsAt=new HashMap<>();
@@ -3396,7 +3405,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             for(JSONObject body:provisional){
                 showSentPrompt(messages,body);
             }
-            if(messages.getChildCount()==0&&showEmpty)emptyList(messages,"Noch keine OpenCode-Nachrichten verfügbar.");
+            viewport.showPromptHint(messages.getChildCount()==0&&showEmpty);
         }
         private void renderQuestions(OpenCodeTranscript renderer,List<OpenCodeQuestion> rows){
             if(rows==null)return;
@@ -3531,6 +3540,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final List<JSONObject> images,files;
         final Runnable update,persist;
         String path;
+        Selection selection;
         SessionEditor(LinearLayout container,EditText input,ImageButton send,String key,String draftPath,String path,List<JSONObject> images,List<JSONObject> files,Runnable update,Runnable persist){
             this.container=container;this.input=input;this.send=send;this.key=key;this.draftPath=draftPath;this.path=path;this.images=images;this.files=files;this.update=update;this.persist=persist;
         }
@@ -3579,6 +3589,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ((LinearLayout.LayoutParams)send.getLayoutParams()).setMarginStart(dp(6));
             send.setBackground(interactive(this,PRIMARY,4));
             SessionEditor state=new SessionEditor(editor,input,send,key,draftPath,path,attachments,files,update,persist);
+            state.selection=selection;
             state.availability(blocked==null?sessionWriteBlocker():blocked);
             send.setOnClickListener(v->{
                 if(!send.isEnabled()||state.path==null)return;
@@ -3589,7 +3600,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(vault.get("pending")!=null){deliveryNotice();return;}
                     persist.run();
                     JSONObject body=newRequest().put("prompt",value).put("images",new JSONArray(attachments)).put("files",new JSONArray(files));
-                    if(state.path.startsWith("/v1/directs/"))body.put("selection",selection==null?JSONObject.NULL:selection.get());
+                    if(state.path.startsWith("/v1/directs/"))body.put("selection",state.selection==null?JSONObject.NULL:state.selection.get());
                     write("POST",state.path,body,draftPath);
                     if(liveConversation!=null){liveConversation.renderMessages();liveConversation.scrollToEnd();}
                 }catch(Exception failure){toast("Prompt konnte nicht gesendet werden.");}
@@ -4513,8 +4524,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if((releaseMutation||path.equals("/v1/directs"))&&result!=null){
             ui(()->{
                 if(reconcile&&generation!=started)return;
-                if(path.endsWith("/release-agent")||path.equals("/v1/directs"))openDirect=result.optString("id");
-                else if("POST".equals(method))releaseDetail=result.optString("id");
+                if(path.endsWith("/release-agent")||path.equals("/v1/directs")){
+                    openDirect=result.optString("id");
+                    directSession(result);
+                    return;
+                }
+                if("POST".equals(method))releaseDetail=result.optString("id");
                 refresh();
                 if(releaseMutation&&path.endsWith("/releases")&&"running".equals(result.optString("status")))toast("Release-Auftrag angenommen.");
             });return;
