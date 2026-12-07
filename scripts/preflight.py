@@ -132,8 +132,10 @@ def check_commit(commit, scopes, target, env):
     with tempfile.TemporaryDirectory(prefix="yoloforge-preflight-", dir=scratch) as raw:
         directory = Path(raw)
         archive = directory / "source.tar"
-        subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar",
-                        "--output", str(archive), commit], check=True)
+        # Python can open extended-length Windows paths that Git's --output rejects.
+        with archive.open("wb") as output:
+            subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", commit],
+                           stdout=output, check=True)
         source = directory / "source"
         source.mkdir()
         with tarfile.open(archive) as file:

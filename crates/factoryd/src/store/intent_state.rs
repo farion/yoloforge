@@ -46,7 +46,11 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         let command=reviewer.map(|id|id.parse().map_err(|_|StoreError::Internal))
             .transpose()?.map(|id|command_storage::load(tx,id)).transpose()?;
         if command.is_some() || ticket.status!=TicketState::ValidationManualQueued {
-            ticket.status=review_state(command.as_ref());
+            let questions=match &command {
+                Some(command)=>reply_status(tx,command.id)?,
+                None=>ReplyStatus::default(),
+            };
+            ticket.status=review_state(command.as_ref(),questions);
         }
         return Ok(());
     }
@@ -74,11 +78,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     let command=command_storage::load(tx,command)?;
     let discussion=command.agent_spec.as_ref().is_some_and(|s|s.discussion)
         || ticket.status.is_discussion();
-    let open:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM questions q WHERE command_id=$1
-        AND state IN ('pending','rejected','answer_queued')
-        AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
-            AND n.permission_action=convert_to($2,'UTF8')))",
-        params![command.id.to_string(),FACTORY_HANDOFF_ACTION],|r|r.get(0))?;
+    let questions=reply_status(tx,command.id)?;
     let phase=command.agent_progress.as_ref().map(|progress|progress.phase)
         .or_else(||match &command.result {Some(CommandOutput::Agent {agent})=>Some(agent.phase),_=>None});
     let awaiting_runner=command.state==CommandState::Accepted
@@ -93,7 +93,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     let handoff_pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM manual_sessions
         WHERE stream_id=$1 AND ticket_id=$2 AND held=1 AND review_source=$3)",
         params![command.stream_id.to_string(),ticket.id.to_string(),command.id.to_string()],|r|r.get(0))?;
-    ticket.status=if open {
+    ticket.status=if questions.needs_reply {
         if discussion {TicketState::DiscussionNeedsReply} else {TicketState::ImplementationNeedsReply}
     } else if command.state==CommandState::Accepted && recovery.is_some() {
         recovery_state(recovery.unwrap())
@@ -149,15 +149,36 @@ fn recovery_state(action:AgentRecoveryAction)->TicketState {
     }
 }
 
-fn review_state(command: Option<&RunnerCommand>) -> TicketState {
+#[derive(Clone, Copy, Default)]
+struct ReplyStatus {
+    needs_reply: bool,
+    submitted: bool,
+}
+
+fn reply_status(tx: &Transaction<'_>, command: CommandId) -> Result<ReplyStatus> {
+    Ok(tx.query_row("SELECT
+        COALESCE(bool_or(q.state IN ('pending','rejected')), false),
+        COALESCE(bool_or(q.state IN ('answer_queued','answered')
+            OR (q.state='unknown' AND q.answer_request IS NOT NULL)), false)
+        FROM questions q WHERE q.command_id=$1
+        AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
+            AND n.permission_action=convert_to($2,'UTF8'))",
+        params![command.to_string(),FACTORY_HANDOFF_ACTION],|r|Ok(ReplyStatus {
+            needs_reply:r.get(0)?, submitted:r.get(1)?,
+        }))?)
+}
+
+fn review_state(command: Option<&RunnerCommand>, questions: ReplyStatus) -> TicketState {
     let Some(command)=command else {return TicketState::ValidationQueued;};
     let phase=command.agent_progress.as_ref().map(|p|p.phase);
     match (command.state,phase) {
         (CommandState::Failed,_)=>TicketState::ValidationRecovering,
         (CommandState::Succeeded,_)=>TicketState::ValidationFinalizing,
         (CommandState::Pending,_)=>TicketState::ValidationQueued,
-        (_,Some(AgentPhase::Running))=>TicketState::Validating,
-        (_,Some(AgentPhase::WaitingInput))=>TicketState::ValidationNeedsReply,
+        (_,Some(AgentPhase::Running|AgentPhase::WaitingInput)) if questions.needs_reply=>TicketState::ValidationNeedsReply,
+        // The Runner may still report WaitingInput after the Factory saved the answer.
+        (_,Some(AgentPhase::WaitingInput)) if !questions.submitted=>TicketState::ValidationNeedsReply,
+        (_,Some(AgentPhase::Running|AgentPhase::WaitingInput))=>TicketState::Validating,
         (_,Some(AgentPhase::Unknown|AgentPhase::Interrupted|AgentPhase::Failed))=>TicketState::ValidationRecovering,
         (_,Some(AgentPhase::Finalizing|AgentPhase::Succeeded))=>TicketState::ValidationFinalizing,
         _=>TicketState::ValidationStarting,
@@ -288,12 +309,13 @@ mod tests {
     }
     #[test]
     fn stateless_review_status_requires_a_running_reviewer_not_just_a_validation_request() {
-        assert_eq!(review_state(None),TicketState::ValidationQueued);
+        let no_questions=ReplyStatus::default();
+        assert_eq!(review_state(None,no_questions),TicketState::ValidationQueued);
         let mut command:RunnerCommand=serde_json::from_value(serde_json::json!({
             "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
             "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1
         })).unwrap();
-        assert_eq!(review_state(Some(&command)),TicketState::ValidationQueued);
+        assert_eq!(review_state(Some(&command),no_questions),TicketState::ValidationQueued);
         command.state=CommandState::Accepted;
         for (phase,state) in [
             (AgentPhase::Starting,TicketState::ValidationStarting),
@@ -305,14 +327,17 @@ mod tests {
         ] {
             command.agent_progress=Some(AgentProgress {session_id:"s".into(),message_id:"m".into(),
                 phase,summary:"This prose is not state evidence".into()});
-            assert_eq!(review_state(Some(&command)),state);
+            assert_eq!(review_state(Some(&command),no_questions),state);
             if state!=TicketState::ValidationNeedsReply {assert!(!state.requires_attention());}
             assert_ne!(state.tone(),"error");
         }
+        command.agent_progress.as_mut().unwrap().phase=AgentPhase::WaitingInput;
+        assert_eq!(review_state(Some(&command),ReplyStatus {needs_reply:false,submitted:true}),TicketState::Validating);
+        assert_eq!(review_state(Some(&command),ReplyStatus {needs_reply:true,submitted:true}),TicketState::ValidationNeedsReply);
         command.state=CommandState::Failed;
-        assert_eq!(review_state(Some(&command)),TicketState::ValidationRecovering);
+        assert_eq!(review_state(Some(&command),no_questions),TicketState::ValidationRecovering);
         command.state=CommandState::Succeeded;
-        assert_eq!(review_state(Some(&command)),TicketState::ValidationFinalizing);
+        assert_eq!(review_state(Some(&command),no_questions),TicketState::ValidationFinalizing);
     }
     #[test]
     fn stateless_notes_are_never_state_inputs() {

@@ -26,7 +26,7 @@ class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         gen.load()
-        cls.docs = {name: json.loads((HERE / f"{name}.openapi.json").read_text())
+        cls.docs = {name: json.loads((HERE / f"{name}.openapi.json").read_text(encoding="utf-8"))
                     for name in ("factoryd", "model-gateway", "factory-gui", "opencode")}
 
     def test_generated_files_are_current(self):
@@ -35,7 +35,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.docs["factory-gui"], gen.gui_document())
 
     def test_intent_states_are_the_shared_typed_contract_not_prose(self):
-        rows = [line.split("\t") for line in (gen.ROOT / "shared/intent-states.tsv").read_text().splitlines()
+        rows = [line.split("\t") for line in (gen.ROOT / "shared/intent-states.tsv").read_text(encoding="utf-8").splitlines()
                 if line and not line.startswith("#")]
         schema = self.docs["factoryd"]["components"]["schemas"]["core.TicketState"]
         self.assertEqual(schema["enum"], [row[0] for row in rows])

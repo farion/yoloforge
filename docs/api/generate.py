@@ -78,14 +78,14 @@ def module(path):
     if "factory-protocol" in str(path):
         return "protocol." + ("" if path.stem == "lib" else path.stem + ".")
     rel = path.relative_to(ROOT / "crates/factoryd/src").with_suffix("")
-    return "http." + ("" if str(rel) == "lib" else str(rel).replace("/", ".") + ".")
+    return "http." + ("" if rel.parts == ("lib",) else ".".join(rel.parts) + ".")
 
 
 def load():
     for path in sorted((ROOT / "crates/factoryd/src").rglob("*.rs")):
         if path.name != "store.rs" and "store" not in path.parts:
             continue
-        text = clean(path.read_text())
+        text = clean(path.read_text(encoding="utf-8"))
         for m in re.finditer(r"pub(?:\([^)]*\))?\s+fn (\w+)\s*\(", text):
             end = closing(text, m.end() - 1, "(", ")")
             signature = text[m.end():end]
@@ -100,7 +100,7 @@ def load():
         for path in sorted((ROOT / "crates" / crate / "src").rglob("*.rs")):
             if crate == "factoryd" and ("store" in path.parts or "database" in path.parts):
                 continue
-            text = clean(path.read_text())
+            text = clean(path.read_text(encoding="utf-8"))
             SOURCES[path] = text
             for alias in re.finditer(r"pub type (\w+)\s*=\s*([^;]+);", text):
                 ALIASES[module(path) + alias[1]] = (alias[2], path)
@@ -112,12 +112,12 @@ def load():
                 end = closing(text, start, opening, "}" if opening == "{" else ")")
                 key = module(path) + name
                 DEFS[key] = (kind, attrs, text[start + 1:end], opening, path)
-    for name in re.findall(r"id!\((\w+)\)", (ROOT / "crates/factory-core/src/lib.rs").read_text()):
+    for name in re.findall(r"id!\((\w+)\)", (ROOT / "crates/factory-core/src/lib.rs").read_text(encoding="utf-8")):
         SCHEMAS["core." + name] = {"type": "string", "format": "uuid"}
     SCHEMAS["core.Revision"] = {"type": "integer", "minimum": 0}
     # TicketState is generated at build time, not independently declared in
     # Rust source. The HTTP schema must consume the very same state contract.
-    states = [line.split("\t") for line in (ROOT / "shared/intent-states.tsv").read_text().splitlines()
+    states = [line.split("\t") for line in (ROOT / "shared/intent-states.tsv").read_text(encoding="utf-8").splitlines()
               if line and not line.startswith("#")]
     SCHEMAS["core.TicketState"] = {
         "type": "string",
@@ -147,10 +147,10 @@ def resolve(name, path):
     name = name.replace("factory_core::", "core.").replace("factory_protocol::", "protocol.")
     # `wire` is a local Rust alias, not a global alias for project_sync.
     # Project Engineer validation has its own protocol and must retain it.
-    wire_alias = re.search(r"\b(\w+)\s+as\s+wire\b", path.read_text())
+    wire_alias = re.search(r"\b(\w+)\s+as\s+wire\b", path.read_text(encoding="utf-8"))
     wire_module = wire_alias[1] if wire_alias else "project_sync"
     if wire_module == "self":
-        parent = re.search(r"factory_protocol::(\w+)::\{\s*self\s+as\s+wire\b", path.read_text())
+        parent = re.search(r"factory_protocol::(\w+)::\{\s*self\s+as\s+wire\b", path.read_text(encoding="utf-8"))
         wire_module = parent[1] if parent else "project_sync"
     name = name.replace("wire::", f"protocol.{wire_module}.").replace("::", ".")
     if name in DEFS or name in SCHEMAS or name in ALIASES:
@@ -288,7 +288,7 @@ def build_schema(key):
         result = {"oneOf": variants}
         if all(v.get("type") == "string" for v in variants):
             result = {"type": "string", "enum": [v["const"] for v in variants]}
-    result["x-rust-source"] = str(path.relative_to(ROOT))
+    result["x-rust-source"] = path.relative_to(ROOT).as_posix()
     SCHEMAS[key] = result
 
 
@@ -377,9 +377,9 @@ def document(gateway=False):
             "operationId": method + "_" + re.sub(r"\W+", "_", path).strip("_"),
             "tags": [handler.rsplit("::", 1)[0] if "::" in handler else path.split("/")[2] if path.startswith("/v1/") else "health"],
             "summary": handler.split("::")[-1].replace("_", " ").capitalize(),
-            "description": f"Implemented by `{handler}` in `{file.relative_to(ROOT)}`.",
+            "description": f"Implemented by `{handler}` in `{file.relative_to(ROOT).as_posix()}`.",
             "x-rust-handler": handler,
-            "x-rust-source": str(file.relative_to(ROOT)),
+            "x-rust-source": file.relative_to(ROOT).as_posix(),
             "parameters": parameters,
             "responses": {"200": response({}, "Handler-specific JSON value; consult linked implementation.")},
         }
@@ -474,7 +474,7 @@ def document(gateway=False):
 
 def gui_document():
     """The native GUI exposes only a short-lived OAuth HTTP callback."""
-    protocol = (ROOT / "crates/factory-protocol/src/mcp.rs").read_text()
+    protocol = (ROOT / "crates/factory-protocol/src/mcp.rs").read_text(encoding="utf-8")
     redirect = re.search(r'MCP_OAUTH_LOOPBACK_REDIRECT: &str = "([^"]+)"', protocol)[1]
     from urllib.parse import urlsplit
     url = urlsplit(redirect)
@@ -518,10 +518,10 @@ def main():
         target = HERE / (name + ".openapi.json")
         rendered = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
         if args.check:
-            if not target.exists() or target.read_text() != rendered:
+            if not target.exists() or target.read_text(encoding="utf-8") != rendered:
                 raise SystemExit(f"{target.relative_to(ROOT)} is stale; run python3 docs/api/generate.py")
         else:
-            target.write_text(rendered)
+            target.write_text(rendered, encoding="utf-8", newline="\n")
         print(f"{name}: {len(doc['paths'])} paths, {sum(len(p) for p in doc['paths'].values())} operations, {len(doc.get('components', {}).get('schemas', {}))} schemas")
 
 
