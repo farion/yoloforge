@@ -470,7 +470,7 @@ fn evaluate(
             continue;
         }
         let owner = super::work::stream(tx, c.stream_id)?;
-        if local_only && !super::models::local_runner(tx, owner.runner_id)? { continue; }
+        if local_only && !super::models::claude_ticket_ready(tx, t, owner.runner_id)? { continue; }
         if super::manual_sessions::held(tx, owner.id)? || super::validation::awaiting(tx, owner.id)? {
             continue;
         }
@@ -879,9 +879,9 @@ pub(super) fn continue_task(
         unusable_session(tx, t, root)?;
         return Ok(None);
     }
-    if super::models::ticket_requires_local(tx, t)? && !super::models::local_runner(tx, owner.runner_id)? {
+    if super::models::ticket_requires_local(tx, t)? && !super::models::claude_ticket_ready(tx, t, owner.runner_id)? {
         t.status = TicketState::WaitingSession;
-        note(tx, t, "Claude Agent benötigt einen lokalen Runner. Den Runner dieser Session verbinden oder eine neue lokale Session auswählen.")?;
+        note(tx, t, "Wartet auf den für Claude Agent ausgewählten Runner und die benötigten Modelle.")?;
         return Ok(None);
     }
     if previous.state != CommandState::Succeeded

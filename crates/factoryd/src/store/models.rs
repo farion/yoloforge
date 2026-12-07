@@ -3,7 +3,39 @@ use factory_protocol::models::*;
 use std::collections::HashSet;
 
 pub(super) fn factory(db: &Connection) -> Result<Option<FactoryModelSettings>> {
-    super::catalog_storage::load_factory_models(db)
+    let mut settings = super::catalog_storage::load_factory_models(db)?;
+    if let Some(access) = settings.as_mut().and_then(|s| s.accesses.iter_mut().find(|a| a.id == CLAUDE_AGENT_ACCESS)) {
+        if let Some(runner) = claude_runner(db)? {
+            access.models = claude_models(db, runner)?;
+        }
+    }
+    Ok(settings)
+}
+
+fn save_factory(tx: &Transaction<'_>, settings: &FactoryModelSettings) -> Result<()> {
+    let mut stored = settings.clone();
+    if let Some(access) = stored.accesses.iter_mut().find(|a| a.id == CLAUDE_AGENT_ACCESS) {
+        access.models.clear(); // The bound runner's catalog is the sole source of IDs.
+    }
+    super::catalog_storage::save_factory_models(tx, &stored)
+}
+
+fn claude_models(db: &Connection, runner: RunnerId) -> Result<Vec<String>> {
+    let mut stmt = db.prepare("SELECT model_id FROM claude_runner_models WHERE runner_id=$1 ORDER BY model_id COLLATE \"C\"")?;
+    Ok(stmt.query_map([runner.to_string()], |row| row.get(0))?.collect::<pg::Result<Vec<_>>>()?)
+}
+
+fn claude_runner(db: &Connection) -> Result<Option<RunnerId>> {
+    db.query_row("SELECT claude_runner_id FROM factory_model_settings WHERE id=1", [],
+        |r| r.get::<_, Option<String>>(0)).optional()?.flatten()
+        .map(|id| id.parse().map_err(|_| StoreError::Internal)).transpose()
+}
+
+pub(super) fn fresh_after() -> u64 { super::super::unix_ms().saturating_sub(30_000) }
+
+fn claude_catalog_ready(db: &Connection, runner: RunnerId) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM claude_runner_catalogs WHERE runner_id=$1 AND verified_ms >= $2)",
+        params![runner.to_string(), fresh_after()], |r| r.get(0))?)
 }
 
 fn project(db: &Connection, id: ProjectId) -> Result<ProjectModelSettings> {
@@ -61,13 +93,15 @@ fn check_selection(catalog: &FactoryModelSettings, selection: &ModelSelection) -
     }
 }
 
-fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels) -> Result<()> {
+fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels, previous: Option<&RoleModels>) -> Result<()> {
     check_server_model(roles.merger.as_ref())?;
-    for model in [&roles.orchestrator, &roles.implementer, &roles.supervisor, &roles.memorizer, &roles.merger, &roles.reviewer]
-        .into_iter()
-        .flatten()
-    {
-        check_selection(catalog, model)?;
+    for role in ["orchestrator", "implementer", "supervisor", "memorizer", MERGER_ROLE, "reviewer"] {
+        let Some(model) = self::role(roles, role) else { continue; };
+        // A catalog update must not force a change to an unrelated role setting.
+        if model.access_id == CLAUDE_AGENT_ACCESS && previous.and_then(|r| self::role(r, role)) == Some(model.clone()) {
+            continue;
+        }
+        check_selection(catalog, &model)?;
     }
     Ok(())
 }
@@ -92,12 +126,16 @@ fn claude_agent_is_a_role_choice_but_not_a_server_model() {
         accesses: vec![ModelAccess { id: selected.access_id.clone(), name: "Claude Agent".into(),
             models: vec![selected.model_id.clone()], transports: Default::default() }],
     };
-    assert!(check_roles(&factory, &roles).is_ok());
+    assert!(check_roles(&factory, &roles, None).is_ok());
     for role in ["orchestrator", "orchestrator-question", "orchestrator-memory", "implementer", "reviewer", "supervisor", "memorizer"] {
         assert_eq!(resolve(&factory, &roles, role), Some(selected.clone()));
     }
     assert!(check_server_model(Some(&selected)).is_err());
-    assert!(check_roles(&factory, &RoleModels { merger: Some(selected), ..roles }).is_err());
+    assert!(check_roles(&factory, &RoleModels { merger: Some(selected), ..roles.clone() }, None).is_err());
+    let mut changed_catalog = factory;
+    changed_catalog.accesses[0].models.clear();
+    assert!(check_roles(&changed_catalog, &roles, Some(&roles)).is_ok());
+    assert!(check_roles(&changed_catalog, &roles, None).is_err());
 }
 
 pub(super) fn local_runner(db: &Connection, runner: RunnerId) -> Result<bool> {
@@ -107,10 +145,31 @@ pub(super) fn local_runner(db: &Connection, runner: RunnerId) -> Result<bool> {
 }
 
 pub(super) fn require_runner(db: &Connection, runner: RunnerId, provider: &str) -> Result<()> {
-    if provider == CLAUDE_AGENT_ACCESS && !local_runner(db, runner)? {
-        return Err(StoreError::Invalid("Claude Agent benötigt einen erreichbaren lokalen Runner mit OpenCode."));
+    if provider == CLAUDE_AGENT_ACCESS && !claude_runner_ready(db, runner)? {
+        return Err(StoreError::Invalid("Claude Agent benötigt den zugeordneten lokalen Runner mit erreichbarem OpenCode-Modellkatalog."));
     }
     Ok(())
+}
+
+pub(super) fn claude_runner_ready(db: &Connection, runner: RunnerId) -> Result<bool> {
+    Ok(claude_runner(db)? == Some(runner) && local_runner(db, runner)? && claude_catalog_ready(db, runner)?)
+}
+
+pub(super) fn claude_model_ready(db: &Connection, runner: RunnerId, model: &str) -> Result<bool> {
+    Ok(claude_runner_ready(db, runner)? && db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM claude_runner_models WHERE runner_id=$1 AND model_id=$2)",
+        params![runner.to_string(), model], |r| r.get(0))?)
+}
+
+pub(super) fn claude_ticket_ready(db: &Connection, task: &Ticket, runner: RunnerId) -> Result<bool> {
+    if !claude_runner_ready(db, runner)? { return Ok(false); }
+    let available = claude_models(db, runner)?;
+    if let Some(models) = ticket(db, task.id)? {
+        return Ok([models.orchestrator, models.implementer, models.reviewer, models.supervisor, models.memorizer]
+            .into_iter().flatten().filter(|m| m.access_id == CLAUDE_AGENT_ACCESS)
+            .all(|m| available.contains(&m.model_id)));
+    }
+    Ok(available.contains(&super::relational::load_project(db, task.project_id)?.profile.model_id))
 }
 
 pub(super) fn ticket_requires_local(db: &Connection, task: &Ticket) -> Result<bool> {
@@ -380,7 +439,10 @@ impl Store {
         }
         clear_role_accesses(&mut settings.roles, alias);
         settings.revision.0 = settings.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-        super::catalog_storage::save_factory_models(&tx, &settings)?;
+        if alias == CLAUDE_AGENT_ACCESS {
+            tx.execute("UPDATE factory_model_settings SET claude_runner_id=NULL WHERE id=1", [])?;
+        }
+        save_factory(&tx, &settings)?;
         for (id, mut project) in super::catalog_storage::all_project_models(&tx)? {
             if clear_role_accesses(&mut project.roles, alias) {
                 project.revision.0 = project.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
@@ -434,9 +496,88 @@ impl Store {
         self.add_model_access(access, None, None)
     }
 
-    pub(crate) fn add_claude_agent_access(&self, access: ModelAccess) -> Result<Option<ModelSelection>> {
-        debug_assert_eq!(access.id, CLAUDE_AGENT_ACCESS);
-        self.add_model_access(access, None, None)
+    pub(crate) fn claude_runner_options(&self) -> Result<ClaudeRunnerOptions> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let selected = claude_runner(&db)?;
+        let selected_id = selected.map(|id| id.to_string());
+        let mut stmt = db.prepare("SELECT i.id,i.name,COALESCE(a.seen_ms >= $1 AND NOT i.removed,false),
+                COALESCE(l.seen_ms >= $1 AND l.server_runner=0 AND c.verified_ms >= $1,false)
+            FROM runner_identities i LEFT JOIN live_automatic_runners l ON l.runner_id=i.id
+            LEFT JOIN automatic_runner_contacts a ON a.runner_id=i.id
+            LEFT JOIN claude_runner_catalogs c ON c.runner_id=i.id
+            WHERE (NOT i.removed AND l.server_runner=0 AND l.seen_ms >= $1) OR i.id=$2
+            ORDER BY lower(i.name),i.id")?;
+        let rows = stmt.query_map(params![fresh_after(), selected_id], |r| Ok((r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
+        let mut runners = Vec::new();
+        for (id, name, online, catalog_ready) in rows {
+            let id = id.parse().map_err(|_| StoreError::Internal)?;
+            runners.push(ClaudeRunner { id, name, online, catalog_ready: online && catalog_ready, models: claude_models(&db, id)? });
+        }
+        Ok(ClaudeRunnerOptions { selected, runners })
+    }
+
+    pub(crate) fn observe_claude_catalog(&self, runner: RunnerId, catalog: ClaudeCatalog) -> Result<()> {
+        let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if super::runner_identities::is_removed(&tx, runner)? { return Ok(()); }
+        let key = runner.to_string();
+        let was_ready = claude_catalog_ready(&tx, runner)?;
+        let mut changed = false;
+        match catalog {
+            ClaudeCatalog::Models(mut models) if models.len() <= 256 && models.iter().all(|id| valid_claude_model_id(id)) => {
+                models.sort_unstable();
+                models.dedup();
+                changed = claude_models(&tx, runner)? != models;
+                tx.execute("INSERT INTO claude_runner_catalogs VALUES($1,$2)
+                    ON CONFLICT(runner_id) DO UPDATE SET verified_ms=excluded.verified_ms",
+                    params![key, super::super::unix_ms()])?;
+                if changed {
+                    tx.execute("DELETE FROM claude_runner_models WHERE runner_id=$1", [&key])?;
+                    for model in models {
+                        tx.execute("INSERT INTO claude_runner_models VALUES($1,$2)", params![key, model])?;
+                    }
+                    tx.execute("UPDATE factory_model_settings SET revision=revision+1 WHERE id=1 AND claude_runner_id=$1", [&key])?;
+                }
+            }
+            _ => { tx.execute("UPDATE claude_runner_catalogs SET verified_ms=0 WHERE runner_id=$1 AND verified_ms<>0", [&key])?; }
+        }
+        let ready_changed = was_ready != claude_catalog_ready(&tx, runner)?;
+        tx.commit()?;
+        if changed || ready_changed { self.wake_scheduler(); }
+        Ok(())
+    }
+
+    pub(crate) fn save_claude_agent_access(&self, name: String, runner: RunnerId) -> Result<()> {
+        let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut settings = factory(&tx)?.ok_or(StoreError::Internal)?;
+        let current_runner = claude_runner(&tx)?;
+        if current_runner == Some(runner) && settings.accesses.iter().any(|a| a.id == CLAUDE_AGENT_ACCESS && a.name == name) {
+            return Ok(());
+        }
+        if current_runner != Some(runner)
+            && (!local_runner(&tx, runner)? || !claude_catalog_ready(&tx, runner)? || claude_models(&tx, runner)?.is_empty()) {
+            return Err(StoreError::Invalid("Der gewählte lokale Runner meldet keine Claude-Agent-Modelle."));
+        }
+        let exists = settings.accesses.iter().any(|a| a.id == CLAUDE_AGENT_ACCESS);
+        if settings.accesses.iter().any(|a| a.id != CLAUDE_AGENT_ACCESS && a.name.trim().to_lowercase() == name.to_lowercase())
+            || (!exists && settings.accesses.len() >= 64) {
+            return Err(StoreError::WorkConflict);
+        }
+        if let Some(access) = settings.accesses.iter_mut().find(|a| a.id == CLAUDE_AGENT_ACCESS) {
+            access.name = name;
+            access.models = claude_models(&tx, runner)?;
+        } else {
+            settings.accesses.push(ModelAccess { id: CLAUDE_AGENT_ACCESS.into(), name, models: claude_models(&tx, runner)?, transports: Default::default() });
+        }
+        settings.revision.0 = settings.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
+        save_factory(&tx, &settings)?;
+        tx.execute("UPDATE factory_model_settings SET claude_runner_id=$1 WHERE id=1", [runner.to_string()])?;
+        event(&tx, "models.factory_changed", "factory".into(), &settings)?;
+        tx.commit()?;
+        self.wake_scheduler();
+        Ok(())
     }
 
     fn add_model_access(
@@ -488,7 +629,7 @@ impl Store {
         if automatic_default.is_some() {
             event(&tx, "models.factory_changed", "factory".into(), &settings)?;
         }
-        super::catalog_storage::save_factory_models(&tx, &settings)?;
+        save_factory(&tx, &settings)?;
         tx.commit()?;
         Ok(automatic_default)
     }
@@ -630,9 +771,9 @@ impl Store {
             }
             check_server_model(next.default_model.as_ref())?;
             if let Some(model) = &next.default_model { check_selection(&next, model)?; }
-            check_roles(&next, &next.roles)?;
+            check_roles(&next, &next.roles, previous.as_ref().map(|s| &s.roles))?;
             next.revision.0 = revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-            super::catalog_storage::save_factory_models(tx, &next)?;
+            save_factory(tx, &next)?;
             // Unassigned legacy tasks used to be admitted without an explicit model.
             // Pin the first available default once; never rewrite an existing pin.
             if let Some(default) = &next.default_model {
@@ -670,7 +811,7 @@ impl Store {
                 let factory = factory(tx)?.ok_or(StoreError::Invalid(
                     "OpenCode zuerst in der Factory einrichten",
                 ))?;
-                check_roles(&factory, &next.roles)?;
+                check_roles(&factory, &next.roles, Some(&original.roles))?;
                 next.revision.0 = original
                     .revision
                     .0

@@ -160,23 +160,28 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
 2. Mit **genau der Loopback-Instanz des Runners** verbinden: URL und Passwort
    stehen in ihrer privaten `registration.json`. Für die CLI `OPENCODE_PASSWORD`
    nur im lokalen Prozess setzen und `opencode --server <url>` öffnen. Dort in
-   `/connect` **Claude Agent** verbinden und die Modelle in `/models` prüfen.
+   `/connect` **Claude Agent** verbinden.
 3. Im Desktop als Factory-Admin **Factory-Einstellungen → Modell-Anbieter →
-   Claude Agent (OpenCode) → Hinzufügen** wählen. Namen und die Modell-IDs
-   aus Schritt 2 eingeben, etwa `sonnet, opus`, ohne `claude-agent/` und ohne
-   Effort-Suffix. Die Factory speichert nur Namen und Modell-IDs. „Nur lokale
-   Runner“ ist kein Anmeldestatus.
+   Claude Agent (OpenCode) → Hinzufügen** wählen. Namen eingeben und den lokalen
+   Runner auswählen. Die Factory übernimmt alle von dessen OpenCode gemeldeten
+   Claude-Agent-Modelle automatisch und aktualisiert die Liste, solange der Runner
+   verbunden ist. Dabei wird kein Modell aufgerufen; Zugangsdaten bleiben lokal.
+   Für einen bestehenden Zugang unter **Vorhandene Zugänge** auf Bearbeiten klicken
+   und einmalig einen Runner zuordnen. Dort lässt sich der Runner später auch ändern.
 4. Unter **Factory-Einstellungen → Default-Modelle → Agenten Overrides** oder
    **Projekteinstellungen → Modell-Anbieter → Agenten-Overrides** das Modell
    explizit für **Orchestrator, Implementer, Reviewer, Supervisor oder Memorizer**
    wählen. Für einen einzelnen Intent lässt es sich auch in der Modellauswahl
    des Aufgabendialogs setzen; bei einem neuen Direct in dessen Modellauswahl
-   einen entsprechend eingerichteten lokalen Runner wählen.
+   den dem Zugang zugeordneten Runner wählen.
 
 Das Factory-Standardmodell und der zentral ausgeführte Merger verwenden
 weiterhin einen nicht lokalen Zugang. Ist eine Rolle auf Claude Agent festgelegt,
-wird der Intent nicht auf einem Server-Runner gestartet; ohne passenden lokalen
-Runner wartet er. Bestehende Session- und Modellbindungen werden nicht geändert.
+wird der Intent ausschließlich auf dem zugeordneten Runner gestartet. Ist dieser
+offline, bleiben seine zuletzt erkannten Modelle sichtbar und der Intent wartet.
+Es gibt keinen automatischen Kontowechsel. Meldet OpenCode ein Modell nicht mehr,
+verschwindet es aus der Auswahl; bereits gespeicherte Modellbindungen werden
+nicht auf ein anderes Modell umgestellt.
 
 **OpenCode Console:** Separater, kostenpflichtiger Zugang. In der
 [OpenCode Console](https://opencode.ai/console) anmelden, Guthaben hinterlegen und

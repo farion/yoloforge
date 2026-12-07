@@ -1,6 +1,7 @@
 use factory_core::{RunnerId, HEARTBEAT_INTERVAL};
 use factory_protocol::{
     client::{ClientError, FactoryClient},
+    models::{ClaudeCatalog, valid_claude_model_id},
     ErrorCode, Heartbeat, Registration,
 };
 use std::{path::PathBuf, time::Duration};
@@ -24,12 +25,14 @@ impl Lease {
         client: FactoryClient,
         runner: RunnerId,
         opencode_path: Option<PathBuf>,
+        local: bool,
         registration: Registration,
     ) -> Self {
         Self::spawn(
             client,
             runner,
             opencode_path,
+            local,
             registration,
             HEARTBEAT_INTERVAL,
             RETRY_DELAY,
@@ -40,6 +43,7 @@ impl Lease {
         client: FactoryClient,
         runner: RunnerId,
         opencode_path: Option<PathBuf>,
+        local: bool,
         mut registration: Registration,
         interval: Duration,
         retry_delay: Duration,
@@ -51,12 +55,30 @@ impl Lease {
             loop {
                 sleep_until(next).await;
                 let started = Instant::now();
-                // OpenCode's status request has its own three-second timeout.
-                let opencode = super::opencode_status(&opencode_path).await;
+                let (opencode, claude_catalog) = tokio::join!(
+                    super::opencode_status(&opencode_path),
+                    async {
+                        if !local || !registration.claude_catalog { return None; }
+                        let models = match opencode_path.as_ref().and_then(|path|
+                            factory_opencode::OpenCodeClient::from_registration(path).ok()) {
+                            Some(client) => client.claude_agent_models().await.ok(),
+                            None => None,
+                        };
+                        Some(match models {
+                            Some(mut models) => {
+                                models.retain(|id| valid_claude_model_id(id));
+                                models.truncate(256);
+                                ClaudeCatalog::Models(models)
+                            }
+                            None => ClaudeCatalog::Unavailable,
+                        })
+                    },
+                );
                 match client
                     .heartbeat(
                         runner,
                         &Heartbeat {
+                            claude_catalog,
                             resources: registration.resource_telemetry.then(factory_platform::resources::latest).flatten(),
                             registration_id: registration.registration_id,
                             opencode,
@@ -189,6 +211,7 @@ mod tests {
                 self.client.clone(),
                 RunnerId::new(),
                 None,
+                true,
                 registration.clone(),
                 TEST_INTERVAL,
                 TEST_INTERVAL,
@@ -214,6 +237,7 @@ mod tests {
 
     fn registration() -> Registration {
         Registration {
+            claude_catalog: false,
             resource_telemetry: false,
             registration_id: RegistrationId::new(),
             boot_id: BootId::new(),

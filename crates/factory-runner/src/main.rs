@@ -1146,6 +1146,7 @@ async fn run(mut args: Args) -> Result<()> {
                         client.clone(),
                         args.id,
                         args.opencode_registration.clone(),
+                        matches!(args.location, Location::Local),
                         current.clone(),
                     ));
                 }

@@ -196,12 +196,12 @@ impl Store {
                 None => super::relational::load_project(&tx, p.project_id)?.profile.provider_id,
             };
             let owner = if provider == factory_protocol::models::CLAUDE_AGENT_ACCESS
-                && !super::models::local_runner(&tx, owner.runner_id)? {
+                && !super::models::claude_runner_ready(&tx, owner.runner_id)? {
                 let Some(policy) = super::scheduler::policy(&tx, p.project_id)? else { continue; };
                 let Some(local) = super::question_orchestrator::controller_for_model(
                     &tx, &policy, supervisor.as_ref(), Some(target_stream.runner_id),
                 )? else { continue; };
-                if !super::models::local_runner(&tx, local.runner_id)? { continue; }
+                if !super::models::claude_runner_ready(&tx, local.runner_id)? { continue; }
                 local
             } else { owner };
             let mut command = Self::enqueue_with_model(
