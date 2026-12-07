@@ -31,7 +31,7 @@ import android.widget.TextView;
 final class FactoryStyle {
     static final int PANEL=0xff16191f, SHELL=0xff13161c, INPUT=0xff12151b, CELL=0xff1b1f27;
     static final int CONTROL=0xff2a303b, SELECTED=0xff1e3045, HOVER=0xff364151, LINE=0xff2c323e;
-    private static final int NAVIGATION_ACTION_HOVER=0xff465161;
+    private static final int NESTED_ACTION_HOVER=0xff465161;
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54;
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
@@ -130,10 +130,14 @@ final class FactoryStyle {
     }
 
     static Drawable navigationActionBackground(Context context) {
+        return nestedActionBackground(context,0x00000000,4);
+    }
+
+    private static Drawable nestedActionBackground(Context context,int color,int radius) {
         StateListDrawable background=new StateListDrawable();
         background.addState(new int[]{android.R.attr.state_enabled,android.R.attr.state_hovered,-android.R.attr.state_pressed},
-            fill(context,NAVIGATION_ACTION_HOVER,4));
-        background.addState(new int[]{},interactive(context,0x00000000,4));
+            fill(context,NESTED_ACTION_HOVER,radius));
+        background.addState(new int[]{},interactive(context,color,radius));
         return background;
     }
 
@@ -261,7 +265,7 @@ final class FactoryStyle {
         button.setContentDescription(label);button.setTooltipText(label);
         // Draw a compact pill inside a separate, finger-sized touch target.
         int insetX=dp(context,6),insetY=dp(context,10);
-        button.setBackground(new InsetDrawable(interactive(context,pillFill(MUTED),6),insetX,insetY,insetX,insetY));
+        button.setBackground(new InsetDrawable(nestedActionBackground(context,pillFill(MUTED),6),insetX,insetY,insetX,insetY));
         button.setPadding(dp(context,14),dp(context,14),dp(context,14),dp(context,14));
         button.setScaleType(ImageView.ScaleType.FIT_CENTER);
         button.setLayoutParams(new LinearLayout.LayoutParams(dp(context,44),dp(context,44)));

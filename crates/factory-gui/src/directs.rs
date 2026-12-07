@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn directs_navigation_plus_has_a_lighter_hover_than_its_row() {
-        use crate::design::{HOVER_FILL, NAVIGATION_ACTION_HOVER_FILL};
+        use crate::design::{HOVER_FILL, NESTED_ACTION_HOVER_FILL};
 
         let mut app = crate::tests::fixture();
         app.online = true;
@@ -251,7 +251,9 @@ mod tests {
         }, |ctx| app.draw_shell(ctx));
         let _ = draw(&mut app, vec![]);
         let idle = draw(&mut app, vec![]);
-        let (row, plus) = ctx.data(|d| (
+        // The sidebar scrollbar can still change the row width between frames.
+        // Match each output against the geometry recorded while drawing it.
+        let geometry = || ctx.data(|d| (
             d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap(),
             d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neue manuelle Session")))).unwrap(),
         ));
@@ -260,17 +262,21 @@ mod tests {
                 if r.fill == fill && r.rect.center().distance(rect.center()) < 1.0))
         };
 
+        let (row, plus) = geometry();
         assert!(row.contains_rect(plus));
-        assert!(!has_fill(&idle, plus, NAVIGATION_ACTION_HOVER_FILL));
+        assert!(!has_fill(&idle, row, HOVER_FILL));
+        assert!(!has_fill(&idle, plus, NESTED_ACTION_HOVER_FILL));
         let row_hover = draw(&mut app, vec![egui::Event::PointerMoved(row.center())]);
+        let (row, plus) = geometry();
         assert!(has_fill(&row_hover, row, HOVER_FILL));
-        assert!(!has_fill(&row_hover, plus, NAVIGATION_ACTION_HOVER_FILL));
+        assert!(!has_fill(&row_hover, plus, NESTED_ACTION_HOVER_FILL));
         let plus_hover = draw(&mut app, vec![egui::Event::PointerMoved(plus.center())]);
+        let (row, plus) = geometry();
         assert!(has_fill(&plus_hover, row, HOVER_FILL));
-        assert!(has_fill(&plus_hover, plus, NAVIGATION_ACTION_HOVER_FILL));
-        assert!(NAVIGATION_ACTION_HOVER_FILL.r() > HOVER_FILL.r()
-            && NAVIGATION_ACTION_HOVER_FILL.g() > HOVER_FILL.g()
-            && NAVIGATION_ACTION_HOVER_FILL.b() > HOVER_FILL.b());
+        assert!(has_fill(&plus_hover, plus, NESTED_ACTION_HOVER_FILL));
+        assert!(NESTED_ACTION_HOVER_FILL.r() > HOVER_FILL.r()
+            && NESTED_ACTION_HOVER_FILL.g() > HOVER_FILL.g()
+            && NESTED_ACTION_HOVER_FILL.b() > HOVER_FILL.b());
     }
 
     #[test]

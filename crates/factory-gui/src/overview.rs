@@ -2313,6 +2313,9 @@ mod tests {
                 let title: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-title", id)))).unwrap();
                 assert!(title.right() < button.left());
             }
+            let hovered = frame(&mut app, size, vec![egui::Event::PointerMoved(button.center())]);
+            assert!(hovered.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if rect.rect == button && rect.fill == design::NESTED_ACTION_HOVER_FILL)));
             click(&mut app, size, button);
             click(&mut app, size, button);
             assert!(app.tabs.is_empty() && app.detail.is_none());
