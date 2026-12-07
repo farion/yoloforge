@@ -223,6 +223,20 @@ pub fn rename_noreplace(source: &Path, destination: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn background_tools_run_without_a_windows_console() {
+        let output = background_command("powershell.exe")
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", r#"
+                Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class ConsoleProbe { [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); }';
+                if ([ConsoleProbe]::GetConsoleWindow() -ne [IntPtr]::Zero) { exit 1 }
+                'no-console'
+            "#])
+            .output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "no-console");
+    }
+
     #[test]
     fn publication_never_replaces_an_existing_directory() {
         let root = tempfile::tempdir().unwrap();
