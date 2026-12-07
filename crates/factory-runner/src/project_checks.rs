@@ -82,9 +82,9 @@ pub(crate) async fn execute(client:&FactoryClient,runner:RunnerId,reg:Registrati
 }
 
 struct ProcessGroup(Option<u32>);
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        if let Some(pid)=self.0 {
+impl ProcessGroup {
+    fn stop(&mut self) {
+        if let Some(pid)=self.0.take() {
             #[cfg(unix)]
             unsafe {libc::kill(-(pid as i32),libc::SIGKILL);}
             #[cfg(windows)]
@@ -93,6 +93,7 @@ impl Drop for ProcessGroup {
         }
     }
 }
+impl Drop for ProcessGroup {fn drop(&mut self) {self.stop();}}
 
 async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire::Job,
     offset:&AtomicU64) -> Result<()> {
@@ -124,12 +125,21 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     #[cfg(unix)]
     command.process_group(0);
     let mut child=command.spawn().context("Cannot start validation Bash interpreter")?;
-    let group=ProcessGroup(child.id());
+    let mut group=ProcessGroup(child.id());
     let (sender,mut receiver)=mpsc::channel(16);
     let stdout=tokio::spawn(pipe(child.stdout.take().context("Missing stdout")?,sender.clone()));
     let stderr=tokio::spawn(pipe(child.stderr.take().context("Missing stderr")?,sender));
     let outcome=async {
-        while let Some(bytes)=receiver.recv().await {
+        let mut finished=None;
+        loop {
+            let bytes=tokio::select! {
+                status=child.wait(),if finished.is_none()=>{
+                    finished=Some(status?);
+                    group.stop();
+                    continue;
+                },
+                bytes=receiver.recv()=>match bytes {Some(bytes)=>bytes,None=>break},
+            };
             let log=String::from_utf8_lossy(&bytes).into_owned();
             report(client,runner,reg,job.id,&wire::Update {offset:offset.load(Ordering::SeqCst),
                 log:log.clone(),..Default::default()}).await?;
@@ -137,8 +147,8 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
         }
         stdout.await?;
         stderr.await?;
-        let status=child.wait().await?;
-        drop(group);
+        let status=match finished {Some(status)=>status,None=>child.wait().await?};
+        group.stop();
         if status.success() {
             let source=root.clone();let oid=job.commit.clone();
             tokio::task::spawn_blocking(move || -> Result<()> {
