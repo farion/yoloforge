@@ -264,10 +264,7 @@ impl Store {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let command=super::command_storage::load(&db,id)?;
         let owner=super::work::stream(&db,command.stream_id)?;
-        if command.runner_id!=runner || owner.runner_id!=runner
-            || command.ownership_epoch!=owner.ownership_epoch || command.state!=CommandState::Accepted
-            || command.agent_spec.as_ref().is_none_or(|spec|spec.role!=factory_protocol::releases::AGENT_ROLE)
-        { return Err(StoreError::WorkConflict); }
+        if !engineer_validation_reader(runner,&command,&owner) { return Err(StoreError::WorkConflict); }
         runs(&db,owner.project_id)
     }
 
