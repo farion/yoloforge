@@ -231,6 +231,16 @@ fn restartable_controller(spec: &AgentSpec) -> bool {
         && spec.continuation.is_none() && !spec.manual_turn
 }
 
+fn pristine_worker(spec: &AgentSpec, execution: &Execution, session: &serde_json::Value) -> bool {
+    matches!(spec.role.as_str(), "" | "implementer") && !spec.read_only
+        && !spec.discussion && !spec.manual_turn && spec.continuation.is_none()
+        && execution.previous_assistant.is_none() && execution.queued_prompt.is_none()
+        && execution.queued_input_prompt.is_none() && !execution.interrupt_attempted
+        && ["/cost", "/tokens/input", "/tokens/output", "/tokens/reasoning",
+            "/tokens/cache/read", "/tokens/cache/write"].iter()
+            .all(|path| session.pointer(path).and_then(serde_json::Value::as_f64) == Some(0.0))
+}
+
 fn record_idle_observation(journal: &Journal, record: &mut Record, idle: bool) -> Result<bool> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
     let execution = record.agent.as_mut().context("Execution record missing")?;
@@ -1128,6 +1138,25 @@ async fn advance(
     }
     if !admitted {
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::WaitForPromptReceipt);
+        if pristine_worker(spec, &execution, &session)
+            && client.session_items(&session_id, "message?limit=1").await?.as_array().unwrap().is_empty()
+            && client.session_items(&session_id, "inbox").await?.as_array().unwrap().is_empty()
+            && client.session_log_is_empty(&session_id).await?
+        {
+            if record_idle_observation(journal, record, true)? {
+                record_idle_observation(journal, record, false)?;
+                // A zero-sequence durable log positively excludes earlier execution.
+                // Keep both the session and immutable message ID; never reset attempt flags.
+                record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
+                client.prompt_with_materialized_files(&session_id, &message_id,
+                    execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
+                    &spec.images, &spec.files, false).await?;
+                record.agent.as_mut().unwrap().recovery=None;
+                return Ok(progress(&command, AgentPhase::Starting, "Initialer Prompt in leerer OpenCode-Session erneut bereitgestellt"));
+            }
+            return Ok(progress(&command, AgentPhase::Starting, "Initialer Prompt fehlt; automatische Zustellung nach kurzer Wartefrist"));
+        }
+        record_idle_observation(journal, record, false)?;
     }
     ensure!(
         admitted,

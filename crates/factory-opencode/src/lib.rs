@@ -27,6 +27,7 @@ fn native_v2_versions_are_not_pinned_to_one_patch() {
     }
 }
 mod excerpt;
+mod admission;
 
 #[derive(Deserialize)]
 struct ServiceRegistration {
@@ -839,7 +840,7 @@ impl OpenCodeClient {
         ensure!(
             matches!(
                 kind,
-                "inbox" | "form" | "permission" | "message?type=assistant&order=desc&limit=1"
+                "inbox" | "form" | "permission" | "message?limit=1" | "message?type=assistant&order=desc&limit=1"
             ),
             "Invalid session resource"
         );
