@@ -503,8 +503,15 @@ final class IntentFlow {
         JSONObject run=find("commands",field(ticket,"execution_command"));
         return agent(run)&&!discussion(run)&&!"pending".equals(field(run,"state"))&&"Implementer".equals(runRole(run))?run:null;
     }
+    static boolean analyzing(JSONObject ticket){
+        if(ticket==null||ticket.isNull("prompt")||!field(ticket,"intent_title").isEmpty())return false;
+        return switch(state(ticket)){
+            case Backlog, Ready, DispatchPreparing, Dispatching -> true;
+            default -> false;
+        };
+    }
     String status(JSONObject ticket){
-        return state(ticket).label(true);
+        return analyzing(ticket)?"Analysiere Intent":state(ticket).label(true);
     }
     static int intentColor(JSONObject ticket){
         return switch(state(ticket).tone()){
@@ -532,7 +539,7 @@ final class IntentFlow {
     int attention(JSONObject t){
         IntentState state=state(t);
         if(state.requiresAttention())return state.permits("answer")||state.permits("implement")?0:1;
-        if("in_progress".equals(state.lifecycle))return 2;
+        if(analyzing(t)||"in_progress".equals(state.lifecycle))return 2;
         return 3;
     }
 }

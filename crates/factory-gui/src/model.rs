@@ -314,9 +314,15 @@ pub fn task_status(_s: &Snapshot, t: &Ticket) -> &'static str {
     if crate::i18n::is_german() { t.status.label_de() } else { t.status.label_en() }
 }
 
-/// Canonical user-facing Intent status shared by lists, Overview and sessions.
+/// Submitted prompts need a generated title; drafts and explicit blockers keep their own status.
+pub(crate) fn intent_analyzing(t: &Ticket) -> bool {
+    t.prompt.is_some() && t.intent_title.is_none() && matches!(t.status,
+        TicketState::Backlog | TicketState::Ready | TicketState::DispatchPreparing | TicketState::Dispatching)
+}
+
+/// User-facing Intent status shared by lists, Overview and sessions.
 pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
-    task_status(s, t)
+    if intent_analyzing(t) { crate::tr!("Analysiere Intent") } else { task_status(s, t) }
 }
 
 pub fn task_runner_blocker(s: &Snapshot, t: &Ticket) -> Option<&'static str> {

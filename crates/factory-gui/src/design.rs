@@ -85,16 +85,16 @@ pub(crate) fn flow_status_text(status: &str) -> &str {
     if status == crate::tr!("In Bearbeitung") { crate::tr!("Bearbeitung") } else { status }
 }
 
-pub(crate) fn intent_card_pill(ui: &mut egui::Ui, text: &str, status: Option<Color32>, working: bool) {
+pub(crate) fn intent_card_pill(ui: &mut egui::Ui, text: &str, status: Option<Color32>, gear_angle: Option<f32>) {
     let (fill, color) = status.map_or((FLOW_ID_FILL, FLOW_ID_TEXT), |color| (color.gamma_multiply(0.45), FLOW_STATUS_TEXT));
-    let icon_space = if working { 15.0 } else { 0.0 };
+    let icon_space = if gear_angle.is_some() { 15.0 } else { 0.0 };
     let galley = ui.painter().layout_job(elided_text_job(text.to_owned(), egui::FontId::proportional(FLOW_CARD_META_SIZE),
         color, (ui.available_width() - 12.0 - icon_space).max(1.0), 1));
     let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x.ceil() + 12.0 + icon_space, 18.0), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
     if galley.elided { response.on_hover_text(text); }
     ui.painter().rect_filled(rect, 6, fill);
-    if working { paint_gear(ui, rect.left_center() + egui::vec2(12.0, 0.0), 12.0, color, 0.0); }
+    if let Some(angle) = gear_angle { paint_gear(ui, rect.left_center() + egui::vec2(12.0, 0.0), 12.0, color, angle); }
     ui.painter().galley(egui::pos2(rect.left() + 6.0 + icon_space, rect.center().y - galley.size().y * 0.5), galley, color);
 }
 

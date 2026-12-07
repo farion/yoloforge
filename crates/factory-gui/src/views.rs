@@ -1290,15 +1290,19 @@ impl App {
                     let start=ui.next_widget_position().y;
                     ui.push_id(t.id, |ui| {
                          let (color, border, working) = crate::overview::intent_card_appearance(&s, t);
+                         let gear_angle = working.then(|| if intent_analyzing(t) {
+                             analysis_gear_angle(ui, self.online && self.factory_flow.motion)
+                         } else { 0.0 });
                          let clickable = current_intent_run(&s, t).is_some();
                          let card = design::intent_list_card(ui, border, clickable, |ui| {
                              let prompt = task_intent_source(t);
                              let status = task_display_status(&s, t);
                              let tokens = task_tokens(&s, t);
                              ui.horizontal_top(|ui| {
-                                 if !t.key.is_empty() { design::intent_card_pill(ui, &t.key, None, false); }
+                                 if !t.key.is_empty() { design::intent_card_pill(ui, &t.key, None, None); }
                                  let status = design::flow_status_text(status);
-                                 let pills_width = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens));
+                                 let pills_width = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens))
+                                     + if gear_angle.is_some() { 15.0 } else { 0.0 };
                                  let width = (ui.available_width() - pills_width).max(1.0);
                                  let summary = task_intent_text(t);
                                  let _title = ui.add_sized([width, 18.0], egui::Label::new(RichText::new(&summary)
@@ -1307,8 +1311,8 @@ impl App {
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
                                  let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                     design::intent_card_pill(ui, status, Some(color), working);
-                                     design::intent_card_pill(ui, &design::token_label(tokens), Some(MUTED), false);
+                                     design::intent_card_pill(ui, status, Some(color), gear_angle);
+                                     design::intent_card_pill(ui, &design::token_label(tokens), Some(MUTED), None);
                                 });
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
@@ -1608,15 +1612,15 @@ impl App {
         let card = design::intent_list_card(&mut inner, color.gamma_multiply(0.8), clickable, |ui| {
             ui.set_min_height(84.0);
             ui.horizontal_top(|ui| {
-                if !row.key.is_empty() { design::intent_card_pill(ui, &row.key, None, false); }
+                if !row.key.is_empty() { design::intent_card_pill(ui, &row.key, None, None); }
                 let status = design::flow_status_text(status);
                 let reserved = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens));
                 ui.add_sized([(ui.available_width() - reserved).max(1.0), 18.0],
                     egui::Label::new(RichText::new(&title).size(design::FLOW_CARD_TITLE_SIZE)).truncate().selectable(false).show_tooltip_when_elided(false))
                     .on_hover_text(&title);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    design::intent_card_pill(ui, status, Some(color), false);
-                    design::intent_card_pill(ui, &design::token_label(tokens), Some(MUTED), false);
+                    design::intent_card_pill(ui, status, Some(color), None);
+                    design::intent_card_pill(ui, &design::token_label(tokens), Some(MUTED), None);
                 });
             });
             let preview = design::elided_text_job(row.preview.clone(), egui::FontId::proportional(11.5),
@@ -1687,8 +1691,7 @@ impl App {
             }
         }
         ui.horizontal_wrapped(|ui| {
-            let status = task_display_status(&s, t);
-            badge(ui, status, intent_pill_color(t.status));
+            intent_status_badge(ui, &s, t, self.online && self.factory_flow.motion);
             design::token_pill(ui, task_tokens(&s, t));
             if t.status.permits("edit") && (t.status == TicketState::Draft || s.editable_tasks.contains_key(&t.id))
                 && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
@@ -4193,6 +4196,31 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand, last_task: Opt
     let color = if status == "Working" { GREEN }
         else if status == crate::tr!("Offen") { BLUE } else { MUTED };
     (status, color)
+}
+
+fn analysis_gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
+    if animate {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        (ui.input(|i| i.time).rem_euclid(2.4) / 2.4) as f32 * std::f32::consts::TAU
+    } else { 0.0 }
+}
+
+fn intent_status_badge(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket, animate: bool) {
+    let status = task_display_status(snapshot, ticket);
+    let color = intent_pill_color(ticket.status);
+    if !intent_analyzing(ticket) {
+        badge(ui, status, color);
+        return;
+    }
+    let angle = analysis_gear_angle(ui, animate);
+    design::badge_frame(color.gamma_multiply(0.15)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let (_, rect) = ui.allocate_space(egui::vec2(12.0, 12.0));
+            design::paint_gear(ui, rect.center(), 12.0, color, angle);
+            ui.label(RichText::new(status).color(color).strong());
+        });
+    });
 }
 
 pub(crate) fn intent_pill_color(state: TicketState) -> egui::Color32 {
