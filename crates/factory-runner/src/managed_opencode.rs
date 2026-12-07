@@ -100,11 +100,18 @@ fn owned_dir(path: &Path) -> Result<PathBuf> {
 }
 
 fn replace_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().context("Missing directory")?)?;
+    // tempfile's Windows rename uses the supplied path directly. Canonicalize
+    // the existing parent to retain the extended-length prefix even when the
+    // destination is new (build-cache keys can push it past MAX_PATH).
+    let parent = path.parent().context("Missing directory")?.canonicalize()
+        .with_context(|| format!("Cannot resolve private file directory: {}", path.display()))?;
+    let destination = parent.join(path.file_name().context("Missing private file name")?);
+    let mut file = tempfile::NamedTempFile::new_in(&parent)?;
     factory_platform::private_file(file.path())?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
-    file.persist(path)?;
+    file.persist(&destination)
+        .with_context(|| format!("Cannot replace private file: {}", destination.display()))?;
     Ok(())
 }
 
