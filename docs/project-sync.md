@@ -9,8 +9,9 @@ Die Desktop-Tableiste liest die Ausführungsaktivität ihrer offenen Sessions
 separat über `POST /v1/desktop/tab-activity`. Der grüne Haken setzt einen bestätigten Factory-Stand,
 aktuelle Checkout-Bestätigungen der Online-Runner und keine offenen Abgleiche
 bei den aktiven Desktop-Kopien voraus. Ein beobachteter Commit allein genügt
-nicht. Laufende Abgleiche erscheinen als Zahnrad; wartende Abgleiche und
-automatische Wiederholungen werden nicht als Fehler angezeigt.
+nicht. Der Menüeintrag bleibt einzeilig. Laufende Abgleiche erscheinen als
+blaues, drehendes Zahnrad; wartende Abgleiche und automatische Wiederholungen
+werden nicht als Fehler angezeigt.
 
 Die Kacheln stehen in der Reihenfolge **Factory → lokale Kopien → Runner**.
 Rechts steht der gemeldete Commit. Die Factory ist der Referenzstand; für
