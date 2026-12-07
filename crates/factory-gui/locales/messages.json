@@ -3170,6 +3170,26 @@
     "Compaction anfordern …",
     "Request compaction …"
   ],
+  "Kontext wird komprimiert …": [
+    "Kontext wird komprimiert …",
+    "Compacting context …"
+  ],
+  "Kontext komprimiert": [
+    "Kontext komprimiert",
+    "Context compacted"
+  ],
+  "Kontextkomprimierung fehlgeschlagen": [
+    "Kontextkomprimierung fehlgeschlagen",
+    "Context compaction failed"
+  ],
+  "automatisch": [
+    "automatisch",
+    "automatic"
+  ],
+  "manuell": [
+    "manuell",
+    "manual"
+  ],
   "Session komprimieren": [
     "Session komprimieren",
     "Compact Session"

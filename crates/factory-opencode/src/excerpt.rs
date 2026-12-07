@@ -110,6 +110,17 @@ pub(super) fn project(value: Value) -> Result<(Vec<ExcerptMessage>, bool)> {
         if let Some(t) = item["text"].as_str() {
             text.push_str(t);
         }
+        if kind == "compaction" {
+            if let Some(summary) = item["summary"].as_str() {
+                text.push_str(summary);
+            }
+            let error = &item["error"];
+            if !error.is_null() {
+                if !text.is_empty() { text.push('\n'); }
+                text.push_str(&error["message"].as_str().or_else(|| error.as_str())
+                    .map(str::to_owned).unwrap_or_else(|| error.to_string()));
+            }
+        }
         if let Some(parts) = item["content"].as_array() {
             for part in parts {
                 match part["type"].as_str() {
@@ -181,6 +192,18 @@ pub(super) fn project(value: Value) -> Result<(Vec<ExcerptMessage>, bool)> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn compaction_excerpt_preserves_summary_and_error_text() {
+        let (messages, _) = project(json!({"cursor":{"next":null},"data":[
+            {"id":"failed", "type":"compaction", "status":"failed", "error":{"message":"Model timed out"}},
+            {"id":"completed", "type":"compaction", "status":"completed", "summary":"## Objective\n\n- Fix sync"},
+        ]})).unwrap();
+        assert_eq!(messages[0].kind, "compaction");
+        assert_eq!(messages[0].text, "## Objective\n\n- Fix sync");
+        assert_eq!(messages[1].text, "Model timed out");
+        assert!(messages.iter().all(|message| !message.truncated));
+    }
+
     #[test]
     fn activity_reports_the_latest_three_lines_in_the_current_turn_without_tool_payloads() {
         let mut page = json!({"cursor":{"next":null},"data":[

@@ -339,6 +339,42 @@ public final class ContractTest {
         });
         if(failure[0]!=null)throw new AssertionError(failure[0]);
     }
+    @Test public void openCodeRendersNativeCompactionStatusSummaryAndError()throws Exception {
+        var completed=new JSONObject("""
+            {"type":"compaction","status":"completed","reason":"auto","metadata":{"keepID":"msg_keep"},
+            "summary":"## Objective\\n\\n- Fix the **sync indicator**.\\n\\n## Next Move\\n\\nCheck the green mark."}
+            """);
+        var running=new JSONObject("""
+            {"type":"compaction","status":"running","reason":"manual","summary":"Partial summary"}
+            """);
+        var failed=new JSONObject("""
+            {"type":"compaction","status":"failed","reason":"manual","error":{"message":"Model timed out"}}
+            """);
+        var unknown=new JSONObject("""
+            {"type":"compaction","status":"new-status","reason":"auto","summary":{"body":"Future payload"}}
+            """);
+        var excerpt=new JSONObject().put("kind","compaction").put("text","**Excerpt summary**");
+        Throwable[] failure={null};
+        getInstrumentation().runOnMainSync(()->{try{
+            var context=getInstrumentation().getTargetContext();
+            var rows=new android.widget.LinearLayout(context);
+            var renderer=new OpenCodeTranscript(rows);
+            for(var message:List.of(completed,running,failed,unknown,excerpt))renderer.append(message);
+            renderer.finish();
+            var labels=new java.util.ArrayList<android.widget.TextView>();
+            collectLabels(rows,labels);
+            var text=labels.stream().map(label->label.getText().toString()).collect(java.util.stream.Collectors.joining("\n"));
+            for(var expected:List.of(context.getString(R.string.open_code_compacted)+" · "+context.getString(R.string.open_code_compaction_auto),
+                "Objective","sync indicator","Next Move","Check the green mark.",context.getString(R.string.open_code_compacting),"Partial summary",
+                context.getString(R.string.open_code_compaction_failed),"Model timed out","new-status","Future payload","Excerpt summary")){
+                assertTrue("Missing "+expected+": "+text,text.contains(expected));
+            }
+            assertFalse(text.contains("keepID"));
+            assertFalse(text.contains("**sync indicator**"));
+            assertFalse(text.contains("**Excerpt summary**"));
+        }catch(Throwable error){failure[0]=error;}});
+        if(failure[0]!=null)throw new AssertionError(failure[0]);
+    }
     @Test public void encryptedReasoningRendersOnlyANonExpandableLabel()throws Exception {
         var message=new JSONObject("""
             {"type":"assistant","content":[{"type":"reasoning","text":"",
