@@ -1588,6 +1588,7 @@ mod tests {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
             json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.id},"location":{"directory":"/prepared"},
+                "cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},
                 "permissions":if spec.read_only {json!([{"action":"*","resource":"*","effect":"deny"}])}else{json!(null)},
                 "model":{"providerID":spec.profile.provider_id,"id":spec.profile.model_id},"outcome":if matches!(mode,4|6|7|8) {"interrupted"} else {"succeeded"}}})
         } else if path.ends_with("/form") && mode == 9 {
@@ -1602,15 +1603,23 @@ mod tests {
         } else if path.ends_with("/inbox") && mode == 16 {
             json!({"data":[{"id":agent_message_id(fake.command.id),"payload":{"text":spec.prompt}}]})
         } else if path.ends_with(&format!("/message/{}", agent_message_id(fake.command.id))) {
-            if matches!(mode, 1 | 8 | 16 | 17) {
+            if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
             json!({"data":{"type":"user","text":if mode==3 {"different"} else {&spec.prompt}}})
         } else if path.ends_with("/message") {
+            if request.uri().query() == Some("limit=1") && matches!(mode, 18 | 19 | 20 | 21) {
+                return Json(json!({"data":[]})).into_response();
+            }
             if request.uri().query() == Some("order=desc&limit=32") {
                 return Json(if mode==5 {json!({"invalid":true})} else {json!({"data":[{"id":"msg_excerpt","type":"assistant","content":[{"type":"text","text":"durable output"}]}],"cursor":{"next":null}})}).into_response();
             }
             json!({"data":[{"type":"assistant","finish":"stop","time":{"completed":1},"content":[{"type":"text","text":"Finished and tested"}]}]})
+        } else if path == format!("/api/experimental/session/{id}/log") {
+            if mode == 20 {return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();}
+            if mode == 21 {return "data: broken\n\n".into_response();}
+            return format!("data: {{\"type\":\"log.synced\",\"aggregateID\":\"{id}\",\"seq\":{}}}\n\n",
+                if mode == 19 {1} else {0}).into_response();
         } else {
             json!({"data":[]})
         };
@@ -1639,7 +1648,20 @@ mod tests {
             reconcile(false, Some(role)).await;
         }
     }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn initial_worker_recovers_only_with_empty_native_history_and_durable_log() {
+        reconcile_initial_worker().await;
+    }
+
+    async fn reconcile_initial_worker() {
+        reconcile_case(false, None, true).await;
+    }
+
     async fn reconcile(automatic_model: bool, controller_role: Option<&str>) {
+        reconcile_case(automatic_model, controller_role, false).await;
+    }
+
+    async fn reconcile_case(automatic_model: bool, controller_role: Option<&str>, initial_worker: bool) {
         let reviewer=controller_role.is_some();
         let dir = tempfile::tempdir().unwrap();
         let runner = RunnerId::new();
@@ -1775,6 +1797,45 @@ mod tests {
         };
         record.command.agent_progress=Some(progress(&record.command,AgentPhase::Running,"Native execution confirmed"));
         journal.save(&record).unwrap();
+        if initial_worker {
+            mode.store(18, Ordering::SeqCst);
+            assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, AgentPhase::Starting);
+            assert_eq!(posts.load(Ordering::SeqCst), 0, "Wait for native projection before retrying");
+            record.agent.as_mut().unwrap().idle_without_result_since_ms=Some(1);
+            assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, AgentPhase::Unknown);
+            assert_eq!(posts.load(Ordering::SeqCst), 1, "Fake rejects the same-ID redelivery");
+            assert!(record.agent.as_ref().unwrap().prompt_attempted);
+            assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, AgentPhase::Starting);
+            assert_eq!(posts.load(Ordering::SeqCst), 1, "Lost replies must be reconciled before another retry");
+            for mode_value in [19, 20, 21, 1, 16, 17] {
+                mode.store(mode_value, Ordering::SeqCst);
+                record.agent.as_mut().unwrap().idle_without_result_since_ms=Some(1);
+                let result = step(&journal, &mut record, &args, None).await;
+                if matches!(mode_value, 20 | 21) { assert!(result.is_err()); }
+                else { result.unwrap(); }
+                assert_eq!(posts.load(Ordering::SeqCst), 1,
+                    "Never retry a nonempty log/history, failed read, queued prompt or active session: {mode_value}");
+            }
+            mode.store(18, Ordering::SeqCst);
+            for forbidden in ["discussion", "manual", "continuation", "previous", "queued", "interrupted", "used"] {
+                let mut spec=record.command.agent_spec.clone().unwrap();
+                let mut execution=record.agent.clone().unwrap();
+                let mut session=json!({"cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}});
+                match forbidden {
+                    "discussion" => spec.discussion=true,
+                    "manual" => spec.manual_turn=true,
+                    "continuation" => spec.continuation=Some(SessionContinuation {root_command_id:CommandId::new(),previous_command_id:CommandId::new()}),
+                    "previous" => execution.previous_assistant=Some("msg_previous".into()),
+                    "queued" => execution.queued_input_prompt=Some((RequestId::new(),"followup".into())),
+                    "interrupted" => execution.interrupt_attempted=true,
+                    "used" => session["tokens"]["input"]=json!(1),
+                    _ => unreachable!(),
+                }
+                assert!(!pristine_worker(&spec, &execution, &session), "{forbidden}");
+            }
+            server.abort();
+            return;
+        }
         if reviewer {
             // A failed observation is never permission to recreate a session.
             mode.store(14,Ordering::SeqCst);
