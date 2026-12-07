@@ -62,6 +62,11 @@ def check_environment():
                 "FACTORY_TEST_POSTGRES_URL", "PGHOST", "PGPORT", "PGDATABASE",
                 "PGUSER", "PGPASSWORD", "PGSERVICE", "PGSERVICEFILE"):
         env.pop(key, None)
+    # Git hooks export repository-local variables. They must not redirect
+    # Git fixture commands or isolated commit checks into the user's checkout.
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+        env.pop(key, None)
     return env
 
 
