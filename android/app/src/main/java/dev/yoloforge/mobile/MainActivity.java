@@ -2021,7 +2021,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(IntentFlow.permits(ticket,"accept")){
             IntentAction action=IntentAction.Accept;
             String blocked=intentActionBlocker(flow,ticket,action);
-            ImageButton accept=iconButton(header,R.drawable.ic_check_circle,action.label,()->{
+            ImageButton accept=intentCardPillAction(this,R.drawable.ic_check_circle,action.label);
+            header.addView(accept);
+            accept.setOnClickListener(v->{
                 if(intentActionBlocker(flow,ticket,action)==null)sendIntentAction(ticket,action);
             });
             accept.setEnabled(blocked==null);
