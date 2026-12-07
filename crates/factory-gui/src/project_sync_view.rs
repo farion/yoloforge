@@ -500,7 +500,7 @@ fn local_copy_behind(app: &App, project: ProjectId) -> bool {
         copy.commit.as_ref()!=state.head.as_ref())
 }
 
-pub(crate) fn local_copy_warning(ui: &mut egui::Ui, app: &mut App) {
+fn local_copy_warning(ui: &mut egui::Ui, app: &mut App) {
     if !app.settings.project.is_some_and(|project|local_copy_behind(app,project)) {return;}
     ui.horizontal_wrapped(|ui| {
         crate::app::badge(ui,crate::tr!("Lokale Kopie nicht synchron"),crate::app::PURPLE);
@@ -828,7 +828,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_local_checkout_is_visible_without_hover_in_intents_and_sync() {
+    fn pending_local_checkout_warning_is_only_in_sync_content() {
         let mut app=fixture();
         let project=app.settings.project.unwrap();
         app.local_copy_status.insert(project,wire::TargetReport {
@@ -841,12 +841,16 @@ mod tests {
                 app.set_page(page);
                 app.query="kein Treffer".into();
                 let output=frame(&mut app,size,vec![]);
-                assert!(occurrences(&output,crate::tr!("Lokale Kopie nicht synchron"))>0);
-                assert!(occurrences(&output,crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie."))>0);
+                assert_eq!(shows(&output,crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.")),
+                    page == Page::Synchronization);
                 let menu=app.backend.context().data(|d|d.get_temp::<egui::Rect>(
                     egui::Id::new(("test-project-navigation",Page::Synchronization)))).unwrap();
-                assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
-                    if t.galley.job.text==crate::tr!("Lokale Kopie nicht synchron") && menu.contains(t.pos))));
+                let mut status_labels=output.shapes.iter().filter_map(|s|match &s.shape {
+                    egui::Shape::Text(t) if t.galley.job.text==crate::tr!("Lokale Kopie nicht synchron") => Some(t.pos),
+                    _ => None,
+                });
+                assert!(status_labels.clone().any(|pos|menu.contains(pos)));
+                assert_eq!(status_labels.any(|pos|!menu.contains(pos)),page == Page::Synchronization);
             }
         }
         app.local_copy_status.get_mut(&project).unwrap().commit=Some("a".repeat(40));

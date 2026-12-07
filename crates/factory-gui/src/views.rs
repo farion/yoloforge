@@ -719,10 +719,7 @@ impl App {
                     return;
                 }
                 match self.page() {
-                      Page::Tasks => {
-                          crate::project_sync_view::local_copy_warning(ui,self);
-                          self.tasks(ui);
-                      },
+                      Page::Tasks => self.tasks(ui),
                      Page::Releases => {},
                      Page::Synchronization => {},
                     Page::Questions => self.questions(ui),
