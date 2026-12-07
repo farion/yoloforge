@@ -104,6 +104,17 @@ class ApiTests(unittest.TestCase):
         self.assertIn("application/octet-stream", bundle["put"]["requestBody"]["content"])
         self.assertIn("application/octet-stream", bundle["get"]["responses"]["200"]["content"])
 
+    def test_project_engineer_protocol_and_local_wire_aliases(self):
+        source=gen.ROOT / "crates/factoryd/src/store/project_checks.rs"
+        self.assertEqual(gen.resolve("wire::Run",source),"protocol.project_checks.Run")
+        source=gen.ROOT / "crates/factoryd/src/store/project_integrations.rs"
+        self.assertEqual(gen.resolve("wire::Integration",source),"protocol.project_sync.Integration")
+        paths=self.docs["factoryd"]["paths"]
+        self.assertIn("post",paths["/v1/projects/{id}/project-engineer"])
+        self.assertIn("post",paths["/v1/runners/{id}/validations/next"])
+        request=paths["/v1/runners/{id}/project-engineer/{project}"]["put"]["requestBody"]
+        self.assertIn("application/octet-stream",request["content"])
+
     def test_parser_nesting_serde_and_raw_strings(self):
         self.assertEqual(gen.split("Option<Vec<String>>, u64"), ["Option<Vec<String>>", "u64"])
         text = '{ let url = "https://example.test/}"; let value = r#"{"x":"}"}"#; } tail'

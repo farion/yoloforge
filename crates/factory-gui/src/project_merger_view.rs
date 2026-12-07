@@ -334,7 +334,7 @@ impl TimelineStep {
             Self::Progress(progress)=>{
                 let (title,status)=match progress.status {
                     IntegrationStatus::Integrated=>(crate::tr!("Git Merge"),crate::tr!("Im Factory-Stand übernommen")),
-                    IntegrationStatus::Proposed=>(crate::tr!("Git Merge"),crate::tr!("Factory prüft die übergebene Konfliktlösung")),
+                    IntegrationStatus::Proposed=>(crate::tr!("Git Merge"),crate::tr!("Integrationskandidat wartet auf erfolgreiche Validierung")),
                     IntegrationStatus::Queued=>(crate::tr!("Git Merge"),if progress.working {crate::tr!("Factory führt den Git Merge aus")}
                         else {crate::tr!("Factory übernimmt automatisch")}),
                     IntegrationStatus::Conflict=>(crate::tr!("Git Merge"),crate::tr!("Factory bereitet den Merger vor oder führt ihn aus")),
@@ -381,6 +381,30 @@ fn target_title(branch: Option<&str>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn validation_steps_have_their_own_identity_and_show_real_script_output() {
+        let run=factory_protocol::project_checks::Run {id:RequestId::new(),integration:7,
+            project:ProjectId::new(),commit:"a".repeat(40),state:"failed".into(),runner:None,
+            started_ms:10,finished_ms:Some(20),exit_code:Some(1),
+            log:"test unit::actual_product_contract ... FAILED".into(),engineer:None,
+            next_action:"repair_product".into()};
+        let step=TimelineStep::Validation(std::sync::Arc::new(run.clone()));
+        assert_eq!(step.order(),(10,7));
+        assert_eq!(step.key(),(3,run.id.to_string()));
+        assert_eq!(validation_status(&run.state),crate::tr!("Fehlgeschlagen"));
+        assert_eq!(validation_action(&run.next_action),crate::tr!("Merger repariert den Produktfehler"));
+        assert_ne!(step.key(),TimelineStep::Progress(MergerIntegrationProgress {
+            integration:7,status:IntegrationStatus::Proposed,branch:None,target_confirmed:false,
+            working:false,blocker:None,delivery_reason:None}).key());
+        let ctx=egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
+        });
+        let text=crate::tests::texts(&output);
+        assert!(text.iter().any(|text|text.contains(crate::tr!("Integrationsvalidierung"))));
+        assert!(text.iter().any(|text|text.contains(crate::tr!("Fehlgeschlagen"))));
+    }
     #[test]
     fn merger_timeline_keeps_exact_arguments_and_ignores_late_pages() {
         assert_eq!(shell_argument("a b'c"),"'a b'\\''c'");
