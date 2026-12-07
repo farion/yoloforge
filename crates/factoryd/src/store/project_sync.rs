@@ -20,6 +20,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stateless_commit_distance_counts_the_two_sides_of_real_git_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        checked(repo, &["init", "--bare", "--object-format=sha1"]).unwrap();
+        let tree = checked(repo, &["mktree"]).unwrap();
+        let make = |name: &str, parent: Option<&str>| {
+            let mut args = vec!["commit-tree", tree.as_str(), "-m", name];
+            if let Some(parent) = parent { args.extend(["-p", parent]); }
+            checked(repo, &args).unwrap()
+        };
+        let root = make("root", None);
+        let first = make("first", Some(&root));
+        let head = make("head", Some(&first));
+        let fork = make("fork", Some(&root));
+        assert_eq!(commit_distance(repo, &root, &head), Some(wire::CommitDistance { ahead: 0, behind: 2 }));
+        assert_eq!(commit_distance(repo, &head, &root), Some(wire::CommitDistance { ahead: 2, behind: 0 }));
+        assert_eq!(commit_distance(repo, &fork, &head), Some(wire::CommitDistance { ahead: 1, behind: 2 }));
+        assert_eq!(commit_distance(repo, &"0".repeat(40), &head), None);
+        assert_eq!(commit_distance(repo, "--all", &head), None);
+    }
+
+    #[test]
     fn stateless_sync_readiness_selects_only_receipts_conflicts_and_runner_blockers() {
         for forbidden in ["json","data","observed_oid","replaced_oid","SELECT *"] {
             assert!(!READY_SQL.contains(forbidden),"Readiness must not load {forbidden}");
@@ -641,15 +663,31 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {
     git_env(repo, args, &[])
 }
 
-fn git_env(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<(bool, String)> {
-    let started=crate::unix_ms();
+fn commit_distance(repo: &Path, copy: &str, head: &str) -> Option<wire::CommitDistance> {
+    if !valid_git_oid(copy) || !valid_git_oid(head) || copy.len() != head.len()
+        || !repo.join("HEAD").is_file() || repo.join("shallow").exists() { return None; }
+    let output = git_command(repo).args(["--no-replace-objects", "rev-list", "--left-right", "--count",
+        &format!("{copy}...{head}"), "--"]).output().ok()?;
+    if !output.status.success() { return None; }
+    let text = std::str::from_utf8(&output.stdout).ok()?;
+    let (ahead, behind) = text.trim().split_once('\t')?;
+    Some(wire::CommitDistance { ahead: ahead.parse().ok()?, behind: behind.parse().ok()? })
+}
+
+fn git_command(repo: &Path) -> Command {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os().filter(|(k,_)| k.to_string_lossy().starts_with("GIT_")) {
         command.env_remove(key);
     }
+    command.current_dir(repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" });
+    command
+}
+
+fn git_env(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<(bool, String)> {
+    let started=crate::unix_ms();
     let flags=["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "transfer.fsckObjects=true"];
-    let output = command.current_dir(repo)
-        .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+    let output = git_command(repo)
         .env("GIT_AUTHOR_NAME", "YoloForge").env("GIT_AUTHOR_EMAIL", "factory@yoloforge.invalid")
         .env("GIT_COMMITTER_NAME", "YoloForge").env("GIT_COMMITTER_EMAIL", "factory@yoloforge.invalid")
         .envs(env.iter().copied())
@@ -930,6 +968,16 @@ impl Store {
             checked(&repo, &["init", "--bare", if oid.len() == 64 { "--object-format=sha256" } else { "--object-format=sha1" }])?;
         }
         Ok(repo)
+    }
+
+    pub(crate) fn sync_comparison<'a>(&self, id: ProjectId, head: &str,
+        commits: impl IntoIterator<Item = &'a str>) -> wire::CommitComparison {
+        let repo = self.3.join(id.to_string());
+        let distances = commits.into_iter().filter(|oid| *oid != head)
+            .collect::<std::collections::BTreeSet<_>>().into_iter()
+            .filter_map(|oid| commit_distance(&repo, oid, head).map(|distance| (oid.to_owned(), distance)))
+            .collect();
+        wire::CommitComparison { head: head.into(), distances }
     }
 
     pub(crate) fn sync_projects(&self, runner: RunnerId) -> Result<Vec<wire::Project>> {

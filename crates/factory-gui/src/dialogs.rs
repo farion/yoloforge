@@ -32,7 +32,8 @@ impl RunnerEditor {
     fn new(app: &mut App, id: RunnerId, name: String, metadata: String) -> Self {
         let draft = egui::Id::new(("runner-name-draft", &app.server, id));
         let edited = app.backend.context().data(|data| data.get_temp::<String>(draft));
-        let registered = app.snapshot.as_ref().is_some_and(|s| s.runners.iter().any(|r| r.id == id));
+        let registered = app.snapshot.as_ref().is_some_and(|s| s.runners.iter().any(|r| r.id == id))
+            || crate::project_sync_view::has_runner(app, id);
         let lookup = (app.online && registered && !crate::infrastructure::runner_management_incompatible(app))
             .then(|| Self::request(app, id, "GET", Value::Null));
         Self { id, name: edited.unwrap_or_else(|| name.clone()), original: name, metadata,

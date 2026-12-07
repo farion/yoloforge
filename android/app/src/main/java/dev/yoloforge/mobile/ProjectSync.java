@@ -16,18 +16,20 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 final class ProjectSync {
     static final String CAPABILITY="project-sync-repair-v1";
     static final String STATUS_CAPABILITY="project-sync-status-v1";
+    static final String TARGETS_CAPABILITY="project-sync-targets-v1";
     enum Status {
         NEEDS_INPUT("Nutzeraktion für Sync erforderlich"),
         RETRYING("Sync wird automatisch wiederholt"), RUNNING("Sync läuft"), CURRENT("Synchron"),
-        OFFLINE("Offline · Sync nicht bestätigt"), QUEUED("Warte auf Sync"), UNKNOWN("Abgleich ausstehend"),
-        LOCAL_CHANGES("Lokale Änderungen werden abgeglichen"), LOCAL_BEHIND("Lokale Kopie nicht synchron");
+        OFFLINE("Offline · Warte auf Verbindung"), QUEUED("Warte auf Sync"), UNKNOWN("Abgleich ausstehend"),
+        LOCAL_CHANGES("Lokale Änderungen werden abgeglichen"), LOCAL_BEHIND("Lokale Kopie nicht synchron"),
+        UNAVAILABLE("Warte auf Sync · Kopie nicht verfügbar");
         final String label;
         Status(String label){this.label=label;}
         int color(){
             return switch(this){
                 case CURRENT -> GREEN;
                 case RUNNING -> BLUE;
-                case RETRYING, QUEUED, UNKNOWN, LOCAL_BEHIND -> PURPLE;
+                case RETRYING, QUEUED, UNKNOWN, LOCAL_BEHIND, UNAVAILABLE -> PURPLE;
                 case LOCAL_CHANGES -> PURPLE;
                 case NEEDS_INPUT -> RED;
                 case OFFLINE -> MUTED;
@@ -35,25 +37,31 @@ final class ProjectSync {
         }
         int icon(){return this==LOCAL_CHANGES?R.drawable.ic_box_arrow_up:statusIcon(color());}
     }
-    record Row(String id,String name,Status status,String applied,boolean supported,boolean pending,boolean connected){}
+    record Row(String id,String name,Status status,String applied,boolean supported,boolean pending,boolean connected,JSONObject runner){}
     final JSONObject state;
     final String head;
     final boolean conflict;
     final List<Row> rows;
     final Status summary;
     final boolean requiresInput;
+    final JSONObject comparison, copies;
+    final boolean copiesReadFailed;
 
     ProjectSync(JSONObject snapshot,String project,boolean online){
-        this(child(child(snapshot,"project_sync"),project),new IntentFlow(snapshot).list("runners"),project,online,false);
+        this(child(child(snapshot,"project_sync"),project),new IntentFlow(snapshot).list("runners"),project,online,false,null,null,false);
     }
 
     static ProjectSync fromStatus(JSONObject response,String project,boolean online){
         return new ProjectSync(child(response,"state"),new IntentFlow(response).list("runners"),project,online,
-            response!=null&&response.optBoolean("requires_input"));
+            flag(response,"requires_input"),child(response,"comparison"),child(response,"copies"),flag(response,"copies_read_failed"));
     }
 
-    private ProjectSync(JSONObject reported,List<JSONObject> runners,String project,boolean online,boolean requiresInput){
+    private ProjectSync(JSONObject reported,List<JSONObject> runners,String project,boolean online,boolean requiresInput,
+                        JSONObject comparison,JSONObject copies,boolean copiesReadFailed){
         this.requiresInput=requiresInput;
+        this.comparison=comparison;
+        this.copies=copies;
+        this.copiesReadFailed=copiesReadFailed;
         state=reported;
         head=field(state,"head");
         conflict=state!=null&&state.optJSONArray("conflict")!=null&&state.optJSONArray("conflict").length()>0;
@@ -78,7 +86,7 @@ final class ProjectSync {
             Status status=!connected?Status.OFFLINE:syncing?Status.RUNNING:failed?Status.RETRYING:
                 pending?Status.QUEUED:evidence!=null&&evidence.optBoolean("confirmed")
                     &&!head.isEmpty()&&head.equals(applied)?Status.CURRENT:Status.UNKNOWN;
-            known.put(id,new Row(id,runner.optString("name","Runner"),status,applied,supported,pending,connected));
+            known.put(id,new Row(id,runner.optString("name","Runner"),status,applied,supported,pending,connected,runner));
         }
         for(JSONObject map:new JSONObject[]{observed,blocked,repairs}){
             if(map==null)continue;
@@ -86,7 +94,7 @@ final class ProjectSync {
                 String id=key.split("/",2)[0];
                 try{UUID.fromString(id);}catch(IllegalArgumentException notRunner){return;}
                 known.putIfAbsent(id,new Row(id,"Runner "+id,
-                    Status.OFFLINE,"",false,repairs!=null&&repairs.has(id),false));
+                    Status.OFFLINE,"",false,repairs!=null&&repairs.has(id),false,null));
             });
         }
         var sorted=new ArrayList<>(known.values());
@@ -112,6 +120,26 @@ final class ProjectSync {
             ?Status.CURRENT:Status.UNKNOWN;
     }
     private static boolean flag(JSONObject value,String name){return value!=null&&value.optBoolean(name);}
+
+    Status factoryStatus(boolean online){
+        if(!online)return Status.OFFLINE;
+        JSONObject integration=child(state,"integration");
+        if(flag(integration,"working"))return Status.RUNNING;
+        if(conflict||requiresInput)return Status.NEEDS_INPUT;
+        if(flag(integration,"blocked")||integration!=null&&integration.optLong("waiting")>0)return Status.QUEUED;
+        return head.isEmpty()?Status.UNKNOWN:Status.CURRENT;
+    }
+
+    String distance(String commit,JSONObject comparison){
+        if(commit.isEmpty())return "Kein Stand zum Vergleichen";
+        if(head.isEmpty()||conflict)return "Kein Factory-Referenzstand";
+        if(head.equals(commit))return "Aktuell";
+        JSONObject distance=head.equals(field(comparison,"head"))?child(child(comparison,"distances"),commit):null;
+        if(distance==null)return "Git-Abstand nicht verfügbar";
+        long ahead=distance.optLong("ahead"),behind=distance.optLong("behind");
+        if(ahead==0)return behind==1?"1 Commit zurück":behind+" Commits zurück";
+        return behind==0?"Voraus: "+ahead:"Abgezweigt: +"+ahead+" / −"+behind;
+    }
 
     boolean repairInProgress(){return rows.stream().anyMatch(row->row.pending&&(row.status==Status.RUNNING||row.status==Status.QUEUED));}
     List<Row> targets(){return rows.stream().filter(row->row.status!=Status.CURRENT&&!row.pending&&row.supported)

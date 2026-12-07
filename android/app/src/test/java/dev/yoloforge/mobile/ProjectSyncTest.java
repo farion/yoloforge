@@ -6,6 +6,22 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectSyncTest {
+    @Test public void showsDistanceOnlyForTheMatchingFactoryHeadAndCopy() throws Exception {
+        JSONObject comparison=new JSONObject().put("head","main").put("distances",new JSONObject()
+            .put("old",new JSONObject().put("ahead",0).put("behind",3))
+            .put("fork",new JSONObject().put("ahead",2).put("behind",1))
+            .put("ahead",new JSONObject().put("ahead",4).put("behind",0)));
+        JSONObject response=new JSONObject().put("state",new JSONObject().put("head","main")).put("comparison",comparison);
+        ProjectSync sync=ProjectSync.fromStatus(response,"p",true);
+        assertEquals("3 Commits zurück",sync.distance("old",sync.comparison));
+        assertEquals("Abgezweigt: +2 / −1",sync.distance("fork",sync.comparison));
+        assertEquals("Voraus: 4",sync.distance("ahead",sync.comparison));
+        assertEquals("Aktuell",sync.distance("main",null));
+        assertEquals("Git-Abstand nicht verfügbar",sync.distance("unreported",sync.comparison));
+        comparison.put("head","different");
+        assertEquals("Git-Abstand nicht verfügbar",sync.distance("old",sync.comparison));
+    }
+
     @Test public void localChangesNeverHidePendingFactoryCheckoutEvenWithCurrentRunners() throws Exception {
         JSONObject copies=new JSONObject().put("waiting",1).put("local_changes",true);
         JSONObject state=new JSONObject().put("head","a".repeat(40)).put("local_targets",copies);

@@ -33,7 +33,8 @@ pub(crate) fn poll_status(app: &mut App, ctx: &egui::Context) {
         if remaining.is_zero() {
             read.request = read.request.wrapping_add(1);
             read.loading = true;
-            app.backend.project_sync_status(project, read.request);
+            let compare = app.active_tab == 0 && app.settings.page == Page::Synchronization;
+            app.backend.project_sync_status(project, read.request, compare);
         } else {
             ctx.request_repaint_after(remaining);
         }
@@ -77,6 +78,10 @@ fn runner_rows(app: &App, project: ProjectId) -> &[RunnerView] {
     })
 }
 
+pub(crate) fn has_runner(app: &App, id: RunnerId) -> bool {
+    app.settings.project.is_some_and(|project| runner_rows(app, project).iter().any(|runner| runner.id == id))
+}
+
 /// Existing mappings are retained on the server for older clients. Adopt only
 /// this GUI's known local runner mapping, never a remote machine's path.
 pub(crate) fn migrate_local_copy(app: &mut App) {
@@ -118,21 +123,24 @@ impl Details {
 }
 
 fn request_details(app: &mut App, project: ProjectId) {
-    if !app.snapshot.as_ref().is_some_and(|s|server_supports(s,wire::FACTORY_MERGER_CAPABILITY)
-        && server_supports(s,wire::MAIN_DELIVERY_CAPABILITY)) {return;}
+    let Some(snapshot) = app.snapshot.as_ref() else { return; };
+    let integrations = server_supports(snapshot, wire::FACTORY_MERGER_CAPABILITY)
+        && server_supports(snapshot, wire::MAIN_DELIVERY_CAPABILITY);
+    let targets = server_supports(snapshot, wire::TARGETS_CAPABILITY);
+    if !integrations && !targets { return; }
     let details = &mut app.sync_details;
     details.request = details.request.wrapping_add(1);
-    details.loading = true;
+    details.loading = integrations;
     details.polled=Some(std::time::Instant::now());
-    app.backend.integrations(project, details.request);
-    if app.snapshot.as_ref().is_some_and(|s|server_supports(s,wire::TARGETS_CAPABILITY)) {
+    if integrations { app.backend.integrations(project, details.request); }
+    if targets {
         app.backend.local_targets(project,details.request,details.target_after.clone());
     }
 }
 
 pub(crate) fn personal_status(app: &App) -> (crate::connection_info::SyncBar, &'static str) {
     use crate::connection_info::SyncBar;
-    if !app.online { return (SyncBar::Unknown, crate::tr!("Offline · Sync nicht bestätigt")); }
+    if !app.online { return (SyncBar::Unknown, crate::tr!("Offline · Warte auf Verbindung")); }
     app.settings.local_copies.iter()
         .filter(|copy| copy.server.trim_end_matches('/') == app.server.trim_end_matches('/'))
         .map(|copy| personal_copy_status(app, copy))
@@ -168,7 +176,7 @@ fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (cra
 }
 
 fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State) {
-    if !server_supports(snapshot, wire::INTEGRATION_CAPABILITY) { return; }
+    let supports_integration = server_supports(snapshot, wire::INTEGRATION_CAPABILITY);
     let changed = app.sync_details.project != Some(project) || app.sync_details.generation != app.backend.generation;
     if changed {
         app.sync_details = Details { project: Some(project), generation: app.backend.generation, refresh: true, ..Default::default() };
@@ -191,10 +199,12 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         .find(|row|!row.factory_integrated())).cloned();
     let waiting=state.integration.waiting>0 || state.integration.blocked
         || !state.conflict.is_empty() || active.is_some();
-    let color=if state.integration.working || active.as_ref().is_some_and(|r|r.working) {BLUE}
+    let working = app.online && (state.integration.working || active.as_ref().is_some_and(|r| r.working));
+    let color=if !app.online {MUTED}
+        else if working {BLUE}
         else if waiting {crate::app::PURPLE}
         else if state.head.is_some() {GREEN} else {MUTED};
-    let status=active.as_ref().map_or_else(|| {
+    let status=if !app.online {Status::Offline.label()} else {active.as_ref().map_or_else(|| {
         if state.integration.working {crate::tr!("Projekt-Merger synchronisiert.")}
         else if waiting {crate::tr!("Wartet auf Integration")}
         else if state.head.is_some() {crate::tr!("Im Factory-Stand bestätigt")} else {crate::tr!("Warte auf Sync")}
@@ -203,15 +213,17 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         else if row.blocker.is_some() || row.merger_retry_available {crate::tr!("Wartet auf Integration")}
         else if row.status==wire::IntegrationStatus::Conflict {crate::tr!("Git-Konflikt · Commit bleibt gespeichert")}
         else {crate::tr!("Wartet auf Integration")}
-    });
+    })};
     let mut retry = None;
-    design::sync_status_tile(ui,"Factory",status,color,|ui| {
-        if !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
+    design::sync_status_tile(ui, design::SyncTile {
+        title: "Factory", subtitle: None, status,
+        icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working,
+        clickable: false, commit: state.head.as_deref(), distance: Some(crate::tr!("Referenzstand")),
+    }, |ui| {
+        if waiting && !working { ui.colored_label(color, status); }
+        if supports_integration && !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."));
         }
-        let detail=app.sync_details.page.as_ref().and_then(|p|p.factory_git_path.as_deref()).unwrap_or_default();
-        ui.label(crate::tr!("Factory-Stand: {commit}",commit=short_commit(state.head.as_deref())))
-            .on_hover_text(format!("{}\n{detail}",state.head.as_deref().unwrap_or_default()));
         if let Some(row)=&active {
             if row.merger_retry_available {
                 ui.label(crate::tr!("Der Merger hat keine Lösung gespeichert. Runner und Merger-Modell prüfen, dann erneut versuchen."));
@@ -256,14 +268,15 @@ fn target_label(phase: wire::TargetPhase, current: bool, connected: bool) -> &'s
 fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, state: &wire::State) {
     let own=app.settings.local_copies.iter().find(|c|c.server==app.server && c.project==project).cloned();
     let mut targets=app.sync_details.targets.as_ref().map(|p|p.entries.clone()).unwrap_or_default();
+    let comparison = app.sync_details.targets.as_ref().and_then(|page| page.comparison.clone());
     if let (Some(copy),Some(desktop))=(&own,app.backend.desktop_id) {
-        let report=app.local_copy_status.get(&project);
+        let report=app.local_copy_status.get(&project).filter(|report| report.path == copy.path);
         targets.retain(|t|t.desktop!=desktop);
-        targets.insert(0,wire::LocalTarget {desktop,name:crate::tr!("Lokale Kopie · dieses Gerät").into(),
+        targets.insert(0,wire::LocalTarget {desktop,name:report.map_or_else(|| crate::tr!("Dieses Gerät").into(), |r| r.name.clone()),
             path:copy.path.clone(),commit:report.and_then(|r|r.commit.clone()),
-            phase:report.map_or(wire::TargetPhase::Waiting,|r|r.phase),seen_ms:crate::overview::now_ms()});
+            phase:report.map_or(wire::TargetPhase::Waiting,|r|r.phase),seen_ms:crate::overview::now_ms(),
+            operating_system:Some(factory_protocol::client_operating_system().into())});
     }
-    ui.heading(crate::tr!("Lokale Kopien"));
     if targets.is_empty() {
         ui.label(crate::tr!("Im Projektmenü eine lokale Kopie einrichten."));
     }
@@ -275,11 +288,19 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
                 wire::TargetPhase::Syncing=>BLUE,wire::TargetPhase::LocalChanges=>crate::app::PURPLE,
                 wire::TargetPhase::Unavailable=>crate::app::PURPLE,_ if current=>GREEN,_=>crate::app::PURPLE,
             }};
-            design::sync_status_tile(ui,&target.name,target_label(target.phase,current,connected),color,|ui| {
-            ui.add(egui::Label::new(&target.path).wrap());
-            if connected && target.phase==wire::TargetPhase::Syncing {ui.spinner();}
+            let working = connected && target.phase == wire::TargetPhase::Syncing;
+            let os = target.operating_system.as_deref().unwrap_or(crate::tr!("OS nicht gemeldet"));
+            let title = format!("{} ({os})", target.name);
+            let distance = distance_label(state, target.commit.as_deref(), comparison.as_ref());
+            design::sync_status_tile(ui, design::SyncTile {
+                title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected),
+                icon: if !connected {Status::Offline.icon()}
+                    else if target.phase == wire::TargetPhase::LocalChanges {Status::LocalChanges.icon()}
+                    else {design::status_icon(color)}, color, working,
+                clickable: false, commit: target.commit.as_deref(), distance: Some(&distance),
+            }, |ui| {
             if app.backend.desktop_id==Some(target.desktop) {
-                if let Some(copy)=&own {
+                if let Some(copy)=own.as_ref().filter(|_| !current || target.phase != wire::TargetPhase::Current) {
                     if target.phase==wire::TargetPhase::Unavailable {
                         ui.label(crate::tr!("Pfad, Dateirechte und laufende Git-Vorgänge prüfen; der Abgleich wird automatisch erneut versucht."));
                         if design::button(ui, egui::Button::new(crate::tr!("Lokale Kopie")), None).clicked() {
@@ -303,24 +324,36 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             } else if target.phase==wire::TargetPhase::LocalChanges {
                 ui.label(crate::tr!("Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein."));
             }
-            ui.label(crate::tr!("Lokaler Stand: {commit}",commit=short_commit(target.commit.as_deref())));
-            ui.label(crate::tr!("Factory-Stand: {commit}",commit=short_commit(state.head.as_deref())));
             });
         });
     }
-    if let Some(next)=app.sync_details.targets.as_ref().and_then(|p|p.next.clone()) {
-        if design::button(ui,egui::Button::new(crate::tr!("Weitere lokale Kopien")),design::offline(app.online)).clicked() {
-            app.sync_details.target_after=Some(next.clone());
-            app.backend.local_targets(project,app.sync_details.request,Some(next));
+    ui.horizontal_wrapped(|ui| {
+        if app.sync_details.target_after.is_some() && design::button(ui,
+            egui::Button::new(crate::tr!("Erste lokale Kopien")), design::offline(app.online)).clicked() {
+            app.sync_details.target_after = None;
+            request_details(app, project);
         }
-    }
+        if let Some(next) = app.sync_details.targets.as_ref().and_then(|p|p.next.clone()) {
+            if design::button(ui, egui::Button::new(crate::tr!("Weitere lokale Kopien")), design::offline(app.online)).clicked() {
+                app.sync_details.target_after = Some(next);
+                request_details(app, project);
+            }
+        }
+    });
 }
 
-fn filesystem_label(scope: wire::FilesystemScope) -> &'static str {
-    match scope {
-        wire::FilesystemScope::Host => crate::tr!("Host-Dateisystem"),
-        wire::FilesystemScope::Container => crate::tr!("Container-Dateisystem"),
-        wire::FilesystemScope::Unknown => crate::tr!("Dateisystem nicht gemeldet"),
+fn distance_label(state: &wire::State, commit: Option<&str>, comparison: Option<&wire::CommitComparison>) -> String {
+    let Some(commit) = commit else { return crate::tr!("Kein Stand zum Vergleichen").into(); };
+    let Some(head) = state.head.as_deref().filter(|_| state.conflict.is_empty()) else {
+        return crate::tr!("Kein Factory-Referenzstand").into();
+    };
+    if commit == head { return crate::tr!("Aktuell").into(); }
+    match comparison.filter(|c| c.head == head).and_then(|c| c.distances.get(commit)) {
+        Some(wire::CommitDistance { ahead: 0, behind: 1 }) => crate::tr!("1 Commit zurück").into(),
+        Some(wire::CommitDistance { ahead: 0, behind }) => crate::tr!("{count} Commits zurück", count=behind),
+        Some(wire::CommitDistance { ahead, behind: 0 }) => crate::tr!("Voraus: {count}", count=ahead),
+        Some(wire::CommitDistance { ahead, behind }) => crate::tr!("Abgezweigt: +{ahead} / −{behind}", ahead=ahead, behind=behind),
+        None => crate::tr!("Git-Abstand nicht verfügbar").into(),
     }
 }
 
@@ -336,7 +369,7 @@ impl Status {
             Self::LocalBehind => crate::tr!("Lokale Kopie nicht synchron"),
             Self::Syncing => crate::tr!("Synchronisieren"),
             Self::Current => crate::tr!("Synchron"),
-            Self::Offline => crate::tr!("Offline · Sync nicht bestätigt"),
+            Self::Offline => crate::tr!("Offline · Warte auf Verbindung"),
             Self::Queued => crate::tr!("Warte auf Sync"),
             Self::Unknown => crate::tr!("Warte auf Sync"),
         }
@@ -365,6 +398,7 @@ impl Status {
 struct Row {
     id: RunnerId,
     name: String,
+    ip: Option<std::net::IpAddr>,
     status: Status,
     applied: Option<String>,
     error: Option<String>,
@@ -396,7 +430,7 @@ fn rows(app: &App, project: ProjectId) -> Vec<Row> {
             Status::Current
         } else { Status::Unknown };
         result.insert(runner.id, Row {
-            id: runner.id, name: runner.name.clone(), status,
+            id: runner.id, name: runner.name.clone(), ip: runner.ip, status,
             applied: evidence.and_then(|s| s.applied.clone()), error, pending, connected,
             supported: runner.capabilities.iter().any(|c| c == wire::REPAIR_CAPABILITY),
         });
@@ -409,7 +443,7 @@ fn rows(app: &App, project: ProjectId) -> Vec<Row> {
             let Ok(id) = raw.parse::<RunnerId>() else { continue; };
             if app.runner_removed(id) { continue; }
             result.entry(id).or_insert_with(|| Row {
-                id, name: format!("Runner {id}"), status: Status::Offline,
+                id, name: format!("Runner {id}"), ip: None, status: Status::Offline,
                 applied: None, error: state.blocked.get(raw).cloned(),
                 supported: true, pending: state.repairs.contains_key(raw), connected: false,
             });
@@ -658,21 +692,19 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
     if rows.is_empty() {
         ui.label(crate::tr!("Noch kein Runner für dieses Projekt bekannt."));
     }
+    let comparison = current_view(app, project).and_then(|view| view.comparison.clone());
     egui::ScrollArea::vertical().id_salt(("project-sync-runners", project)).show(ui, |ui| {
-        let local_first=local_copy_behind(app,project) && server_supports(snapshot,wire::TARGETS_CAPABILITY);
-        if local_first {show_local_targets(ui,app,project,state);}
         show_integrations(ui, app, snapshot, project, state);
-        if !local_first && server_supports(snapshot,wire::TARGETS_CAPABILITY) {show_local_targets(ui,app,project,state);}
+        if server_supports(snapshot,wire::TARGETS_CAPABILITY) {show_local_targets(ui,app,project,state);}
         for row in rows {
-            let width = ui.available_width();
-            let response = ui.push_id(row.id, |ui| {
-                let _=width;
-                design::sync_status_tile(ui,&row.name,row.status.label(),row.status.color(),|ui| {
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, row.status.icon(),
-                        egui::FontId::proportional(19.0), row.status.color());
-                });
+            let ip = row.ip.map(|ip| ip.to_string());
+            let address = ip.as_deref().unwrap_or(crate::tr!("IP nicht gemeldet"));
+            let distance = distance_label(state, row.applied.as_deref(), comparison.as_ref());
+            let response = ui.push_id(row.id, |ui| design::sync_status_tile(ui, design::SyncTile {
+                title: &row.name, subtitle: Some(address), status: row.status.label(), icon: row.status.icon(),
+                color: row.status.color(), working: row.status == Status::Syncing, clickable: true,
+                commit: row.applied.as_deref(), distance: Some(&distance),
+            }, |ui| {
                 if let Some(error) = &row.error { ui.label(error); }
                 if row.pending && row.status != Status::Syncing {
                     ui.label(if !row.connected {
@@ -682,15 +714,6 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                     } else {
                         crate::tr!("Reparatur gespeichert. Der Runner hat noch nicht begonnen.")
                     });
-                }
-                ui.colored_label(MUTED, crate::tr!("Bestätigter Stand: {commit}", commit = short_commit(row.applied.as_deref())))
-                    .on_hover_text(row.applied.as_deref().unwrap_or_default());
-                let storage = app.sync_details.page.as_ref().and_then(|page| page.runner_storage.get(&row.id));
-                let scope = filesystem_label(storage.map_or(wire::FilesystemScope::Unknown, |storage| storage.filesystem));
-                if let Some(storage) = storage {
-                    let sep=if storage.workspace_root.contains('\\') {'\\'} else {'/'};
-                    let path=format!("{}{sep}.project-sync{sep}{project}",storage.workspace_root.trim_end_matches(['\\','/']));
-                    ui.colored_label(MUTED, crate::tr!("Runner-Speicher ({}): {}", scope, path));
                 }
                 if row.status == Status::Retrying || row.pending {
                     let blocked = common_blocker
@@ -707,11 +730,12 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                         app.active_tab=0;
                     }
                 }
-                });
-            }).response;
+            })).inner;
+            if response.clicked() {
+                crate::dialogs::RunnerEditor::open(app, row.id, row.name, format!("{} · {address}", row.status.label()));
+            }
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-runner-row", row.id)), response.rect));
-            let _ = response;
         }
     });
 }
@@ -721,6 +745,56 @@ mod tests {
     use super::*;
     use crate::app::RED;
     use std::sync::Arc;
+
+    #[test]
+    fn comparison_belongs_to_the_current_factory_head_and_copy() {
+        let state = wire::State { head: Some("head".into()), ..Default::default() };
+        let mut comparison = wire::CommitComparison { head: "head".into(), distances: BTreeMap::from([
+            ("copy".into(), wire::CommitDistance { ahead: 0, behind: 3 }),
+            ("fork".into(), wire::CommitDistance { ahead: 2, behind: 1 }),
+        ]) };
+        assert_eq!(distance_label(&state, Some("copy"), Some(&comparison)), crate::tr!("{count} Commits zurück", count=3));
+        assert_eq!(distance_label(&state, Some("fork"), Some(&comparison)), crate::tr!("Abgezweigt: +{ahead} / −{behind}", ahead=2, behind=1));
+        assert_eq!(distance_label(&state, Some("head"), None), crate::tr!("Aktuell"));
+        comparison.head = "old".into();
+        assert_eq!(distance_label(&state, Some("copy"), Some(&comparison)), crate::tr!("Git-Abstand nicht verfügbar"));
+    }
+
+    #[test]
+    fn factory_then_local_copy_then_runner_with_ip_and_normal_runner_click() {
+        let size = egui::vec2(1250.0, 900.0);
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(wire::TARGETS_CAPABILITY.into());
+        snapshot.runners[0].ip = Some("192.0.2.14".parse().unwrap());
+        let runner = snapshot.runners[0].id;
+        let desktop = RequestId::new();
+        app.backend.desktop_id = Some(desktop);
+        app.settings.local_copies.push(crate::persistence::LocalCopy { server: app.server.clone(), project, path: "/my/checkout".into() });
+        app.local_copy_status.insert(project, wire::TargetReport {
+            name: "Laptop".into(), path: "/my/checkout".into(), commit: Some("b".repeat(40)), phase: wire::TargetPhase::Syncing,
+        });
+        frame(&mut app, size, vec![]);
+        let earlier = frame(&mut app, size, vec![]);
+        let output = frame(&mut app, size, vec![]);
+        let ctx = app.backend.context().clone();
+        let tile = |title: &str| ctx.data(|d| d.get_temp::<(egui::Rect, Color32)>(egui::Id::new(("test-sync-tile", title)))).unwrap();
+        let (factory, _) = tile("Factory");
+        let (local, color) = tile(&format!("Laptop ({})", factory_protocol::client_operating_system()));
+        let bounds = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-sync-runner-row", runner)))).unwrap();
+        assert_eq!(color, BLUE);
+        assert!(factory.bottom() < local.top() && local.bottom() < bounds.top());
+        assert!(shows(&output, "/my/checkout") && shows(&output, "192.0.2.14"));
+        let gear_angle = |output: &egui::FullOutput| output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(text) if local.contains(text.pos)
+                && text.galley.job.text == egui_phosphor::regular::GEAR_SIX => Some(text.angle),
+            _ => None,
+        }).unwrap();
+        assert_ne!(gear_angle(&earlier), gear_angle(&output));
+        frame(&mut app, size, crate::tests::click_events(bounds.center()));
+        assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::RunnerDetails(_))));
+    }
 
     #[test]
     fn sync_tiles_fill_the_width_and_merger_action_precedes_the_tiles_without_commit_history() {
@@ -1127,7 +1201,7 @@ mod tests {
         let mut state = snapshot.project_sync.remove(&project).unwrap();
         state.blocked.insert(offline.to_string(), "Earlier Git attempt".into());
         state.repairs.insert(offline.to_string(), RequestId::new());
-        let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(), requires_input: false };
+        let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(), requires_input: false, comparison: None };
         for runner in &mut snapshot.runners { runner.project_sync_status.clear(); }
         app.sync_status.scope = scope(&app);
         receive_status(&mut app, project, 0, Some(view.clone()));

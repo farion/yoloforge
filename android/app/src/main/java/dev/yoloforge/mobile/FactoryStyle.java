@@ -149,8 +149,16 @@ final class FactoryStyle {
     }
 
     static Drawable intentCardBackground(Context context,int border,boolean overview) {
+        return listCardBackground(context,border,overview?FLOW_CARD:INTENT_LIST_CARD);
+    }
+
+    static Drawable syncCardBackground(Context context,int border,boolean syncing) {
+        return listCardBackground(context,border,syncing?0xff295381:INTENT_LIST_CARD);
+    }
+
+    private static Drawable listCardBackground(Context context,int border,int color) {
         LayerDrawable layers=new LayerDrawable(new Drawable[]{
-            outlined(context,overview?FLOW_CARD:INTENT_LIST_CARD,10,border),fill(context,border,2)});
+            outlined(context,color,10,border),fill(context,border,2)});
         layers.setLayerWidth(1,dp(context,3));
         layers.setLayerGravity(1,Gravity.LEFT|Gravity.FILL_VERTICAL);
         layers.setLayerInset(1,0,dp(context,12),0,dp(context,12));

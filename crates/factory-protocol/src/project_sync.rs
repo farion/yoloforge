@@ -144,6 +144,21 @@ pub struct StatusView {
     /// Derived from current Merger blockers, not from historical failures.
     #[serde(default)]
     pub requires_input: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<CommitComparison>,
+}
+
+/// Distances are valid only for this exact Factory head and reported copy OID.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CommitComparison {
+    pub head: String,
+    pub distances: BTreeMap<String, CommitDistance>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitDistance {
+    pub ahead: u64,
+    pub behind: u64,
 }
 pub const TARGET_PAGE_SIZE: usize = 16;
 /// A desktop checkout without a recent report is only shown as offline history.
@@ -192,6 +207,8 @@ pub struct LocalTarget {
     pub commit: Option<String>,
     pub phase: TargetPhase,
     pub seen_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operating_system: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -201,6 +218,8 @@ pub struct TargetQuery { pub after: Option<String> }
 pub struct TargetPage {
     pub entries: Vec<LocalTarget>,
     pub next: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<CommitComparison>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -531,11 +550,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sync_card_metadata_is_optional_for_older_factories() {
+        let view: StatusView = serde_json::from_value(serde_json::json!({
+            "boot_id": factory_core::BootId::new(), "state": null, "runners": []
+        })).unwrap();
+        let page: TargetPage = serde_json::from_value(serde_json::json!({
+            "entries": [{"desktop": RequestId::new(), "name": "Client", "path": "/checkout",
+                "phase": "waiting", "seen_ms": 1}]
+        })).unwrap();
+        assert!(view.comparison.is_none());
+        assert!(page.comparison.is_none());
+        assert!(page.entries[0].operating_system.is_none());
+    }
+
+    #[test]
     fn maximum_target_page_stays_below_uncompressed_desktop_limit() {
         let page=TargetPage {entries:(0..TARGET_PAGE_SIZE).map(|_|LocalTarget {
             desktop:RequestId::new(),name:"\\".repeat(240),path:"\\".repeat(4096),
-            commit:Some("a".repeat(64)),phase:TargetPhase::LocalChanges,seen_ms:u64::MAX,
-        }).collect(),next:Some(RequestId::new().to_string())};
+            commit:Some("a".repeat(64)),phase:TargetPhase::LocalChanges,seen_ms:u64::MAX,operating_system:None,
+        }).collect(),next:Some(RequestId::new().to_string()),comparison:None};
         assert!(serde_json::to_vec(&page).unwrap().len()<crate::desktop_reads::RESPONSE_LIMIT);
     }
 

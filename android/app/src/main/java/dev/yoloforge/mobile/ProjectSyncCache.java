@@ -11,6 +11,7 @@ final class ProjectSyncCache {
     private Scope scope;
     private Read pending;
     private JSONObject status;
+    private String targetCursor="";
 
     void select(String project, String bootId) {
         Scope next=project==null||project.isEmpty()||bootId.isEmpty()?null:new Scope(project,bootId);
@@ -18,6 +19,7 @@ final class ProjectSyncCache {
         scope=next;
         pending=null;
         status=null;
+        targetCursor="";
     }
 
     JSONObject status(String project) {
@@ -27,6 +29,17 @@ final class ProjectSyncCache {
     Read begin() {
         if(scope==null||pending!=null)return null;
         return pending=new Read(scope);
+    }
+
+    String targetCursor(){return targetCursor;}
+
+    void showTargetsAfter(String cursor){
+        targetCursor=cursor;
+        pending=null;
+        if(status!=null){
+            status.remove("copies");
+            status.remove("copies_read_failed");
+        }
     }
 
     boolean complete(Read read, JSONObject response) {
