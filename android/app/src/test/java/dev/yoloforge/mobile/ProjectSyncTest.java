@@ -6,6 +6,17 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectSyncTest {
+    @Test public void localChangesNeverHidePendingFactoryCheckoutEvenWithCurrentRunners() throws Exception {
+        JSONObject copies=new JSONObject().put("waiting",1).put("local_changes",true);
+        JSONObject state=new JSONObject().put("head","a".repeat(40)).put("local_targets",copies);
+        JSONObject response=new JSONObject().put("state",state).put("runners",new JSONArray());
+        ProjectSync sync=ProjectSync.fromStatus(response,"p",true);
+        assertEquals(ProjectSync.Status.LOCAL_BEHIND,sync.summary);
+        assertEquals("Lokale Kopie nicht synchron",sync.summary.label);
+        assertEquals(FactoryStyle.PURPLE,sync.summary.color());
+        copies.put("waiting",0);
+        assertEquals(ProjectSync.Status.LOCAL_CHANGES,ProjectSync.fromStatus(response,"p",true).summary);
+    }
     @Test public void manualErrorsRetryAndSyncAllTakePriorityOverUpload() throws Exception {
         JSONObject copies=new JSONObject().put("local_changes",true);
         JSONObject integration=new JSONObject();
@@ -43,7 +54,7 @@ public class ProjectSyncTest {
         assertTrue(sync.rows.stream().anyMatch(row->row.pending()&&row.status()==ProjectSync.Status.OFFLINE));
         assertEquals(ProjectSync.Status.OFFLINE,ProjectSync.fromStatus(status,"p",false).summary);
         copies.put("waiting",1);
-        assertEquals(ProjectSync.Status.QUEUED,ProjectSync.fromStatus(status,"p",true).summary);
+        assertEquals(ProjectSync.Status.LOCAL_BEHIND,ProjectSync.fromStatus(status,"p",true).summary);
         copies.remove("waiting");
         evidence.put("applied","b".repeat(40));
         assertEquals(ProjectSync.Status.UNKNOWN,ProjectSync.fromStatus(status,"p",true).summary);

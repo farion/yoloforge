@@ -697,6 +697,7 @@ impl Backend {
         }
         self.local_copies=copies.clone();
         let sender=self.sender();
+        let desktop=self.desktop_id;
         self.local_sync=Some(AbortTask(self.runtime.spawn(async move {
             let name=std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_|"Desktop".into()).chars().take(80).collect::<String>();
@@ -704,7 +705,7 @@ impl Backend {
                 for copy in &copies {
                     let mut report=project_sync::TargetReport {name:name.clone(),path:copy.path.clone(),
                         commit:None,phase:project_sync::TargetPhase::Waiting};
-                    let result=sync_local_copy(&client,copy,&mut report,&sender).await;
+                    let result=sync_local_copy(&client,copy,&mut report,&sender,desktop).await;
                     if matches!(result,Ok(false)) {continue;}
                     if let Err(error)=result {
                         eprintln!("Local checkout {}/{}: {error:#}",copy.project,copy.path);
@@ -1757,18 +1758,19 @@ struct DurableRequest {
     body: Value,
 }
 async fn sync_local_copy(client: &FactoryClient, copy: &crate::persistence::LocalCopy,
-    report: &mut project_sync::TargetReport, sender: &Sender) -> anyhow::Result<bool> {
+    report: &mut project_sync::TargetReport, sender: &Sender, desktop: Option<RequestId>) -> anyhow::Result<bool> {
     let response=match perform_request(client,"GET",&format!("/v1/projects/{}/local-sync",copy.project),&Value::Null).await {
         Ok(value)=>value,Err(error)=>{
             eprintln!("Local checkout connection {}/{}: {}",copy.project,copy.path,error.message);
             return Ok(false);
         },
     };
-    sync_checkout(client, copy, report, sender, serde_json::from_value(response)?).await
+    sync_checkout(client, copy, report, sender, serde_json::from_value(response)?,desktop).await
 }
 
 async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalCopy,
-    report: &mut project_sync::TargetReport, sender: &Sender, state: project_sync::CheckoutState) -> anyhow::Result<bool> {
+    report: &mut project_sync::TargetReport, sender: &Sender, state: project_sync::CheckoutState,
+    desktop: Option<RequestId>) -> anyhow::Result<bool> {
     let head=state.head.ok_or_else(||anyhow::anyhow!("Bestätigter Factory-Stand fehlt; Synchronisation prüfen"))?;
     anyhow::ensure!(!state.conflicted,"Factory-Stand widersprüchlich; Synchronisation prüfen");
     let path=copy.path.clone();let branch=state.branch;let target=head.clone();
@@ -1784,26 +1786,152 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
     let Some((lock,commit,phase,present))=checkout else {return Ok(false);};
     report.commit=commit;
     report.phase=phase;
-    if phase==project_sync::TargetPhase::Current || phase==project_sync::TargetPhase::LocalChanges && present {return Ok(true);}
+    if phase==project_sync::TargetPhase::Current {return Ok(true);}
     report.phase=project_sync::TargetPhase::Syncing;
     sender.send(Event::LocalTarget(copy.project,report.clone()));
     perform_request(client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report))
         .await.map_err(|e|anyhow::anyhow!(e.message))?;
     let dir=tempfile::tempdir()?;
     let bundle=dir.path().join("factory.bundle");
-    client.local_sync_bundle(copy.project,&project_sync::Download {oid:head.clone(),from:report.commit.clone()},&bundle).await?;
+    if !present {
+        client.local_sync_bundle(copy.project,&project_sync::Download {oid:head.clone(),from:report.commit.clone()},&bundle).await?;
+    }
     let path=copy.path.clone();
+    let target=head.clone();
     let (commit,phase)=tokio::task::spawn_blocking(move || {
-        let _lock=lock;
-        crate::personal_checkout::apply(&path,&head,&bundle)
+        if present {crate::personal_checkout::advance(&path,&target)}
+        else {crate::personal_checkout::apply(&path,&target,&bundle)}
     }).await??;
     report.commit=commit;report.phase=phase;
+    if phase==project_sync::TargetPhase::LocalChanges {
+        let desktop=desktop.ok_or_else(||anyhow::anyhow!("Desktop-Identität für automatische Integration fehlt"))?;
+        let scope=format!("{}/{desktop}",copy.project);
+        let path=copy.path.clone();let target=head.clone();let receipt_scope=scope.clone();
+        let (oid,submission)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let oid=crate::personal_checkout::commit_all(&path,&target)?;
+            let submission=if crate::personal_checkout::submitted(&path,&receipt_scope)?.as_ref()==Some(&oid) {None}
+                else {Some(crate::personal_checkout::bundle(&path,&target,&oid)?)};
+            Ok((oid,submission))
+        }).await??;
+        if let Some((_dir,bundle))=submission {
+            let result=client.submit_integration(&format!("/v1/projects/{}/integrations",copy.project),None,
+                &project_sync::PersonalSubmission {oid:oid.clone(),runner:None,desktop:Some(desktop)},&bundle).await?;
+            anyhow::ensure!(result.oid==oid,"Factory hat einen anderen lokalen Commit angenommen");
+            let path=copy.path.clone();let uploaded=oid.clone();
+            tokio::task::spawn_blocking(move ||crate::personal_checkout::acknowledge_submission(&path,&scope,&uploaded)).await??;
+        }
+        report.commit=Some(oid);
+        report.phase=project_sync::TargetPhase::Syncing;
+    }
+    drop(lock);
     Ok(true)
 }
 
 #[cfg(test)]
 mod local_sync_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_result() {
+        use std::{io::{Read,Write},process::Command};
+        use crate::personal_checkout as checkout;
+        let git=|path: &std::path::Path,args: &[&str]| {
+            let out=Command::new("git").current_dir(path)
+                .args(["-c","user.name=Test","-c","user.email=test@example.invalid","-c","core.hooksPath=/dev/null"])
+                .args(args).output().unwrap();
+            assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        let source=tempfile::tempdir().unwrap();
+        git(source.path(),&["init","-b","main"]);
+        std::fs::write(source.path().join("file"),"base\n").unwrap();
+        git(source.path(),&["add","."]);git(source.path(),&["commit","-m","base"]);
+        let base=git(source.path(),&["rev-parse","HEAD"]);
+        let target=tempfile::tempdir().unwrap();let path=target.path().to_str().unwrap();
+        checkout::prepare(path,"main").unwrap();
+        git(target.path(),&["fetch",source.path().to_str().unwrap(),"HEAD"]);
+        git(target.path(),&["merge","--ff-only",&base]);
+        std::fs::write(source.path().join("file"),"Factory\n").unwrap();
+        git(source.path(),&["add","."]);git(source.path(),&["commit","-m","Factory"]);
+        let head=git(source.path(),&["rev-parse","HEAD"]);
+        git(target.path(),&["fetch",source.path().to_str().unwrap(),"HEAD"]);
+        std::fs::write(target.path().join("file"),"local\n").unwrap();
+        std::fs::write(target.path().join("draft"),"preserved untracked work\n").unwrap();
+        std::fs::write(target.path().join(".gitignore"),"secret\n").unwrap();
+        std::fs::write(target.path().join("secret"),"never publish").unwrap();
+
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server=format!("http://{}",listener.local_addr().unwrap());
+        let project=ProjectId::new();let desktop=RequestId::new();
+        let worker=std::thread::spawn(move || {
+            let mut uploads=0;
+            for _ in 0..4 {
+                let (mut stream,_)=listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut bytes=Vec::new();let mut buffer=[0;8192];
+                let header_end=loop {
+                    let n=stream.read(&mut buffer).unwrap();assert!(n>0);
+                    bytes.extend_from_slice(&buffer[..n]);
+                    if let Some(end)=bytes.windows(4).position(|w|w==b"\r\n\r\n") {break end+4;}
+                };
+                let header=String::from_utf8_lossy(&bytes[..header_end]).into_owned();
+                let length=header.lines().find_map(|line|line.to_ascii_lowercase().strip_prefix("content-length:")
+                    .and_then(|n|n.trim().parse::<usize>().ok())).unwrap_or(0);
+                while bytes.len()<header_end+length {
+                    let n=stream.read(&mut buffer).unwrap();assert!(n>0);bytes.extend_from_slice(&buffer[..n]);
+                }
+                let body=if header.starts_with(&format!("PUT /v1/projects/{project}/integrations?")) {
+                    uploads+=1;
+                    assert!(header.contains(&format!("desktop={desktop}")));
+                    let query=header.lines().next().unwrap().split_whitespace().nth(1).unwrap();
+                    let url=url::Url::parse(&format!("http://test{query}")).unwrap();
+                    let oid=url.query_pairs().find(|(k,_)|k=="oid").unwrap().1.into_owned();
+                    assert!(bytes[header_end..].starts_with(b"# v2 git bundle\n") ||
+                        bytes[header_end..].starts_with(b"# v3 git bundle\n"));
+                    serde_json::json!({"sequence":1,"source":format!("desktop/{desktop}"),
+                        "command":null,"oid":oid,"status":"queued","base":null,"resolution":null,"result":null}).to_string()
+                } else {
+                    assert!(header.starts_with(&format!("PUT /v1/projects/{project}/local-targets ")));
+                    "null".into()
+                };
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+            uploads
+        });
+        let copy=crate::persistence::LocalCopy {server:server.clone(),project,path:path.into()};
+        let client=FactoryClient::new_desktop(&server,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
+        let (tx,_rx)=mpsc::channel();
+        let sender=Sender {tx,ctx:egui::Context::default(),generation:0};
+        let mut report=project_sync::TargetReport {name:"Desktop".into(),path:path.into(),commit:None,phase:project_sync::TargetPhase::Waiting};
+        let state=|head: String|project_sync::CheckoutState {head:Some(head),branch:"main".into(),conflicted:false};
+        assert!(sync_checkout(&client,&copy,&mut report,&sender,state(head.clone()),Some(desktop)).await.unwrap());
+        assert_eq!(report.phase,project_sync::TargetPhase::Syncing);
+        let local=checkout::current(path).unwrap().unwrap();
+        assert_ne!(local,base);
+        assert!(git(target.path(),&["status","--porcelain"]).is_empty());
+        assert!(Command::new("git").current_dir(target.path()).args(["cat-file","-e",&format!("{local}:secret")])
+            .output().unwrap().status.success()==false);
+        assert!(sync_checkout(&client,&copy,&mut report,&sender,state(head.clone()),Some(desktop)).await.unwrap());
+        assert_eq!(checkout::current(path).unwrap().as_ref(),Some(&local),"Receipt retries must not create commits");
+
+        // The Factory Merger resolves the conflict in its own repository.
+        git(source.path(),&["fetch",path,"HEAD"]);
+        let merge=Command::new("git").current_dir(source.path())
+            .args(["-c","user.name=Test","-c","user.email=test@example.invalid","merge","--no-ff","--no-commit",&local])
+            .output().unwrap();
+        assert!(!merge.status.success(),"Conflicting edits require the Factory Merger");
+        std::fs::write(source.path().join("file"),"Factory\nlocal\n").unwrap();
+        git(source.path(),&["add","."]);git(source.path(),&["commit","-m","Factory Merger resolution"]);
+        let resolved=git(source.path(),&["rev-parse","HEAD"]);
+        git(target.path(),&["fetch",source.path().to_str().unwrap(),"HEAD"]);
+        assert!(sync_checkout(&client,&copy,&mut report,&sender,state(resolved.clone()),Some(desktop)).await.unwrap());
+        assert_eq!(report.phase,project_sync::TargetPhase::Current);
+        assert_eq!(checkout::current(path).unwrap(),Some(resolved));
+        assert_eq!(std::fs::read_to_string(target.path().join("file")).unwrap(),"Factory\nlocal\n");
+        assert_eq!(std::fs::read_to_string(target.path().join("draft")).unwrap(),"preserved untracked work\n");
+        assert_eq!(std::fs::read_to_string(target.path().join("secret")).unwrap(),"never publish");
+        assert_eq!(worker.join().unwrap(),1,"One immutable snapshot, one accepted upload");
+    }
 
     #[tokio::test]
     async fn local_sync_defers_while_submission_holds_the_checkout_lock() {
@@ -1833,20 +1961,20 @@ mod local_sync_tests {
         };
 
         let submission = personal_checkout::lock(path).unwrap();
-        assert!(!sync_checkout(&client, &copy, &mut report, &sender, state()).await.unwrap());
+        assert!(!sync_checkout(&client, &copy, &mut report, &sender, state(),None).await.unwrap());
         assert_eq!(report.phase, TargetPhase::Waiting);
         assert!(report.commit.is_none());
         assert!(rx.try_recv().is_err());
 
         drop(submission);
-        assert!(sync_checkout(&client, &copy, &mut report, &sender, state()).await.unwrap());
+        assert!(sync_checkout(&client, &copy, &mut report, &sender, state(),None).await.unwrap());
         assert_eq!(report.phase, TargetPhase::Current);
         assert_eq!(report.commit, Some(head.clone()));
 
         let lock_path = dir.path().join(".git/factory-local-sync.lock");
         std::fs::remove_file(&lock_path).unwrap();
         std::fs::create_dir(&lock_path).unwrap();
-        assert!(sync_checkout(&client, &copy, &mut report, &sender, state()).await.is_err(),
+        assert!(sync_checkout(&client, &copy, &mut report, &sender, state(),None).await.is_err(),
             "A lock file that cannot be opened is a real error, not contention");
     }
 }

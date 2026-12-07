@@ -574,6 +574,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             syncIndicator.setColorFilter(status.color());
             syncIndicator.setTooltipText(status.label);
             syncMenuRow.setContentDescription("Synchronisierung · "+status.label);
+            TextView title=(TextView)syncMenuRow.getChildAt(3);
+            title.setSingleLine(false);title.setMaxLines(2);
+            title.setText(status==ProjectSync.Status.CURRENT?"Synchronisierung":"Synchronisierung\n"+status.label);
+            syncMenuRow.setMinimumHeight(dp(status==ProjectSync.Status.CURRENT?44:62));
     }
     private void addConnectionMenuRow(LinearLayout rows){
         connectionMenuRow=navigationRow(rows,R.drawable.ic_plugs_connected,connectionStatus(),false,0,AMBER,this::connectionDetails);
@@ -1238,6 +1242,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String project=projectId;
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
         ProjectSync sync=projectSyncStatus(project);
+        page.addView(statusPill(this,sync.summary.label,sync.summary.color()),new LinearLayout.LayoutParams(-2,-2));
+        if(sync.state!=null&&IntentFlow.child(sync.state,"local_targets")!=null
+            &&IntentFlow.child(sync.state,"local_targets").optLong("waiting")>0){
+            text("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.");
+        }
         text("Factory-Stand: "+(sync.head.isEmpty()?"Nicht bestätigt":sync.head));
         if(sync.conflict)text("Widersprüchliche Projektstände. Eine Reparatur übernimmt den Factory-Stand.");
         if(sync.repairInProgress())text("Sync-Reparatur läuft oder wartet auf einen Runner.");
@@ -1825,7 +1834,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout tabs=new LinearLayout(this);addTabs(tabs,0);
         for(int i=0;i<2;i++){
             boolean archive=i==1;
-            addFilterTab(tabs,archive?(activity?"Geschlossen":"Archiviert"):"Offen",-1,
+            addFilterTab(tabs,activity?(archive?"Verlauf":"Aktiv"):(archive?"Archiviert":"Offen"),-1,
                 sessionArchive==archive,()->{sessionArchive=archive;sessionList(activity);});
         }
         LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);page.addView(list);
@@ -1833,10 +1842,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         list.removeAllViews();boolean empty=true;
         String query=activity?activityQuery.trim().toLowerCase(Locale.ROOT):"";
         for(JSONObject command:sessions){
-            if(sessionArchive!=sessionClosed(command))continue;
+            if(sessionArchive!=(sessionClosed(command)||activity&&IntentFlow.activityFinished(command)))continue;
             String role=role(command);
-            String badge=sessionArchive?"Geschlossen":flow.sessionStatus(command);
-            int color=IntentFlow.pillColor(badge);
+            String badge=activity?IntentFlow.activityStatus(command):sessionArchive?"Geschlossen":flow.sessionStatus(command);
+            int color=activity?IntentFlow.activityColor(command):IntentFlow.pillColor(badge);
             JSONObject ticket=activity?null:flow.sessionIntent(sessionRoot(command));
             String title=ticket==null?sessionTitle(command):IntentFlow.field(ticket,"intent_title");
             String reference=IntentFlow.field(ticket,"key");

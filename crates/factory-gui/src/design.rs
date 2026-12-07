@@ -1424,8 +1424,17 @@ pub fn navigation_row_with_status_icon(
 pub fn navigation_row_with_status(
     ui: &mut egui::Ui, title: &str, selected: bool, status: &str, color: Color32,
 ) -> egui::Response {
-    navigation_row_layout(ui, None, title, selected, &[], None, None, LIST_ROW_HEIGHT, Some((status, color)))
+    navigation_row_layout(ui, None, title, selected, &[], None, None, LIST_ROW_HEIGHT, Some((status, color)), None)
         .on_hover_text(format!("{title} · {status}"))
+}
+
+pub fn navigation_row_with_status_detail(
+    ui: &mut egui::Ui, icon: &str, title: &str, selected: bool,
+    status_icon: &str, color: Color32, detail: &str,
+) -> egui::Response {
+    navigation_row_layout(ui, Some(icon), title, selected, &[], None, Some((status_icon,color)),
+        LIST_ROW_HEIGHT+18.0, None, Some((detail,color)))
+        .on_hover_text(format!("{title} · {detail}"))
 }
 
 fn navigation_row_content(
@@ -1434,13 +1443,13 @@ fn navigation_row_content(
     status_icon: Option<(&str, Color32)>,
     height: f32,
 ) -> egui::Response {
-    navigation_row_layout(ui, icon, title, selected, counts, activity, status_icon, height, None)
+    navigation_row_layout(ui, icon, title, selected, counts, activity, status_icon, height, None, None)
 }
 
 fn navigation_row_layout(
     ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
     counts: &[(usize, Color32)], activity: Option<(f32, &str)>, status_icon: Option<(&str, Color32)>,
-    height: f32, status: Option<(&str, Color32)>,
+    height: f32, status: Option<(&str, Color32)>, detail: Option<(&str, Color32)>,
 ) -> egui::Response {
     const BADGE_MIN_WIDTH: f32 = 24.0;
     let (rect, response) = ui.allocate_exact_size(
@@ -1452,7 +1461,7 @@ fn navigation_row_layout(
             egui::WidgetType::SelectableLabel,
             ui.is_enabled(),
             selected,
-            activity.map(|(_, label)| label).or(status.map(|(text, _)| text))
+            detail.map(|(text,_)|text).or(activity.map(|(_, label)| label)).or(status.map(|(text, _)| text))
                 .map_or_else(|| title.to_owned(), |text| format!("{title} · {text}")),
         )
     });
@@ -1503,8 +1512,15 @@ fn navigation_row_layout(
         1,
     );
     let galley = ui.painter().layout_job(job);
-    let text_pos = egui::pos2(rect.left() + 14.0 + icon_width, rect.center().y - galley.size().y / 2.0);
+    let text_pos = egui::pos2(rect.left() + 14.0 + icon_width,
+        rect.center().y - galley.size().y / 2.0 - if detail.is_some() {9.0} else {0.0});
     ui.painter().galley(text_pos, galley, color);
+    if let Some((text,color))=detail {
+        let job=elided_text_job(text.to_owned(),egui::FontId::proportional(11.5),color,
+            (rect.width()-28.0-badge_width-icon_width).max(1.0),1);
+        let galley=ui.painter().layout_job(job);
+        ui.painter().galley(egui::pos2(text_pos.x,rect.center().y+3.0),galley,color);
+    }
     let mut right = rect.right() - 14.0;
     for (text, size, color) in badges.into_iter().rev() {
         let center = egui::pos2(right - size.x / 2.0, rect.center().y);

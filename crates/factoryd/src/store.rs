@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 mod termination_storage;
 mod checkpoint_storage;
 mod intent_knowledge;
+mod controller_lifecycle;
 use std::{
     path::Path,
     sync::Arc,

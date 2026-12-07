@@ -273,6 +273,25 @@ public final class IntentFlowTest {
         assertEquals(RED,flow.overviewColor());
     }
 
+    @Test public void automaticActivityHasNoOpenUserTaskAndTerminalRunsAreHistory() throws Exception {
+        JSONObject command=new JSONObject().put("state","accepted")
+            .put("agent_progress",new JSONObject().put("phase","unknown"));
+        assertEquals("Automatische Wiederherstellung",IntentFlow.activityStatus(command));
+        assertEquals(PURPLE,IntentFlow.activityColor(command));
+        assertFalse(IntentFlow.activityFinished(command));
+        command.getJSONObject("agent_progress").put("phase","running");
+        assertEquals(BLUE,IntentFlow.activityColor(command));
+        command.put("state","succeeded");
+        assertEquals("Abgeschlossen",IntentFlow.activityStatus(command));
+        assertEquals(GREEN,IntentFlow.activityColor(command));
+        assertTrue(IntentFlow.activityFinished(command));
+        command.put("state","failed");
+        assertEquals(MUTED,IntentFlow.activityColor(command));
+        assertTrue(IntentFlow.activityFinished(command));
+        command.getJSONObject("agent_progress").put("phase","interrupted");
+        assertEquals("Abgebrochen",IntentFlow.activityStatus(command));
+    }
+
     private static void assertIncompatible(JSONObject snapshot){
         try{IntentFlow.validate(snapshot);fail("Incompatible state accepted");}
         catch(IntentFlow.IncompatibleServer expected){assertTrue(expected.getMessage().contains(IntentState.CAPABILITY));}

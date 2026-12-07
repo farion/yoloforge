@@ -223,10 +223,11 @@ async fn process_steering(
 
 const INACTIVE_RESULT_GRACE_MS: u64 = 10_000;
 
-// Only an isolated, tool-denied review is safe to repeat automatically.
+// Only isolated, tool-denied automatic evaluations may be repeated.
 // Never apply this to workers, discussions, or continuation sessions.
-fn restartable_reviewer(spec: &AgentSpec) -> bool {
-    spec.role == "reviewer" && spec.read_only && !spec.discussion
+fn restartable_controller(spec: &AgentSpec) -> bool {
+    matches!(spec.role.as_str(), "reviewer" | "orchestrator" | "orchestrator-question"
+        | "supervisor" | "memorizer" | "orchestrator-memory") && spec.read_only && !spec.discussion
         && spec.continuation.is_none() && !spec.manual_turn
 }
 
@@ -673,7 +674,7 @@ async fn advance(
             record.question_snapshot = Some(Vec::new());
         }
         ensure!(
-            !execution.session_attempted || !execution.prompt_attempted || restartable_reviewer(spec),
+            !execution.session_attempted || !execution.prompt_attempted || restartable_controller(spec),
             "OpenCode-Session fehlt; erneutes Senden eines Worker-Prompts ist gesperrt"
         );
         // A successful GET returned 404 (not a failed observation). An unsent
@@ -681,7 +682,7 @@ async fn advance(
         // checkout. Rebuild only those deterministic sessions. Attempt flags remain monotonic, including
         // during recovery; never erase a delivery boundary from the journal.
         if execution.session_attempted {
-            ensure!(!client.active(&session_id).await?, "Reviewer session is still active");
+            ensure!(!client.active(&session_id).await?, "Automatic controller session is still active");
         }
         record.agent.as_mut().unwrap().session_attempted = true;
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::RestoreSession);
@@ -952,7 +953,7 @@ async fn advance(
         record.agent.as_mut().unwrap().recovery=None;
         return Ok(progress(
             &command,
-            if restartable_reviewer(spec) {AgentPhase::Starting} else {AgentPhase::Running},
+            if restartable_controller(spec) {AgentPhase::Starting} else {AgentPhase::Running},
             "Prompt durably admitted",
         ));
     }
@@ -1085,10 +1086,10 @@ async fn advance(
         record_idle_observation(journal, record, false)?;
         return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet in der OpenCode-Warteschlange"));
     }
-    if !admitted && restartable_reviewer(spec) {
+    if !admitted && restartable_controller(spec) {
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::WaitForPromptReceipt);
         ensure!(session["permissions"] == serde_json::json!([{"action":"*","resource":"*","effect":"deny"}]),
-            "Reviewer recovery requires native tool-denied permissions");
+            "Automatic controller recovery requires native tool-denied permissions");
         if record_idle_observation(journal, record, true)? {
             record_idle_observation(journal, record, false)?;
             // Repeat only the immutable, tool-denied review with its SAME
@@ -1098,10 +1099,10 @@ async fn advance(
                 execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
                 &spec.images,&spec.files,false).await?;
             record.agent.as_mut().unwrap().recovery=None;
-            return Ok(progress(&command, AgentPhase::Starting, "Reviewer-Prompt erneut bereitgestellt"));
+            return Ok(progress(&command, AgentPhase::Starting, "Controller-Prompt erneut bereitgestellt"));
         }
         return Ok(progress(&command, AgentPhase::Unknown,
-            "Reviewer-Prompt fehlt in der inaktiven Session; automatische Wiederherstellung"));
+            "Controller-Prompt fehlt in der inaktiven Session; automatische Wiederherstellung"));
     }
     if !admitted {
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::WaitForPromptReceipt);
@@ -1567,21 +1568,28 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn connection_hiccup_preserves_confirmed_execution_and_never_reposts() {
-        reconcile(false, false).await;
+        reconcile(false, None).await;
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn restart_reconciles_uncertain_session_and_prompt_without_reposting() {
-        reconcile(false, false).await;
+        reconcile(false, None).await;
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn missing_explicit_model_never_uses_default_even_after_restart() {
-        reconcile(true, false).await;
+        reconcile(true, None).await;
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn reviewer_recovers_missing_session_and_unadmitted_prompt_without_replaying_workers() {
-        reconcile(false, true).await;
+        reconcile(false, Some("reviewer")).await;
     }
-    async fn reconcile(automatic_model: bool, reviewer: bool) {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn automatic_project_controllers_recover_without_replaying_workers_or_active_prompts() {
+        for role in ["orchestrator", "orchestrator-question", "supervisor", "memorizer", "orchestrator-memory"] {
+            reconcile(false, Some(role)).await;
+        }
+    }
+    async fn reconcile(automatic_model: bool, controller_role: Option<&str>) {
+        let reviewer=controller_role.is_some();
         let dir = tempfile::tempdir().unwrap();
         let runner = RunnerId::new();
         let stream = StreamId::new();
@@ -1632,7 +1640,7 @@ mod tests {
         let mode = Arc::new(AtomicUsize::new(0));
         if reviewer {
             let spec=command.agent_spec.as_mut().unwrap();
-            spec.role="reviewer".into();
+            spec.role=controller_role.unwrap().into();
             spec.read_only=true;
         }
         let posts = Arc::new(AtomicUsize::new(0));
@@ -1748,15 +1756,15 @@ mod tests {
             assert_eq!(step(&journal,&mut record,&args,None).await.unwrap().phase,AgentPhase::Running);
             assert_eq!(posts.load(Ordering::SeqCst),2,"An active review must never be resubmitted");
             let mut spec=record.command.agent_spec.clone().unwrap();
-            assert!(restartable_reviewer(&spec));
+            assert!(restartable_controller(&spec));
             spec.read_only=false;
-            assert!(!restartable_reviewer(&spec));
+            assert!(!restartable_controller(&spec));
             spec.read_only=true;
             spec.discussion=true;
-            assert!(!restartable_reviewer(&spec));
+            assert!(!restartable_controller(&spec));
             spec.discussion=false;
             spec.continuation=Some(SessionContinuation {root_command_id:CommandId::new(),previous_command_id:CommandId::new()});
-            assert!(!restartable_reviewer(&spec));
+            assert!(!restartable_controller(&spec));
             let unsent_journal=Journal::open(&dir.path().join("unsent.db"),"http://localhost:7432",runner).unwrap();
             let mut unsent_command=record.command.clone();
             unsent_command.agent_spec.as_mut().unwrap().role.clear();

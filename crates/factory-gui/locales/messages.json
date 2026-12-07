@@ -1,4 +1,11 @@
 {
+  "Lokale Änderungen werden abgeglichen": ["Lokale Änderungen werden abgeglichen", "Local changes are being synchronized"],
+  "Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.": ["Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.", "The associated GUI automatically submits local changes to the Factory."],
+  "Lokaler Stand: {commit}": ["Lokaler Stand: {commit}", "Local version: {commit}"],
+  "Lokale Kopie nicht synchron": ["Lokale Kopie nicht synchron", "Local copy out of sync"],
+  "Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.": ["Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.", "Acceptance refers to the Factory version, not the local copy."],
+  "Automatische Wiederherstellung": ["Automatische Wiederherstellung", "Automatic recovery"],
+  "Wartet auf Technik": ["Wartet auf Technik", "Waiting for infrastructure"],
   "Wartet auf Runner-Rückmeldung": ["Wartet auf Runner-Rückmeldung", "Waiting for Runner update"],
   "Wartet auf OpenCode-Rückmeldung zur Antwort": ["Wartet auf OpenCode-Rückmeldung zur Antwort", "Waiting for OpenCode answer delivery response"],
   "Wartet auf Runner-Stopp": ["Wartet auf Runner-Stopp", "Waiting for Runner stop"],

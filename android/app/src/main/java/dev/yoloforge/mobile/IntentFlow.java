@@ -538,6 +538,28 @@ final class IntentFlow {
     String status(JSONObject ticket){
         return analyzing(ticket)&&"working".equals(state(ticket).pillStatus())?"Analysiere Intent":state(ticket).label(true);
     }
+    static boolean activityFinished(JSONObject command){
+        return Set.of("succeeded","failed").contains(field(command,"state"));
+    }
+    static String activityStatus(JSONObject command){
+        return switch(field(command,"state")){
+            case "pending" -> "Wartet auf Start";
+            case "succeeded" -> "Abgeschlossen";
+            case "failed" -> "interrupted".equals(phase(command))?"Abgebrochen":"Fehlgeschlagen";
+            default -> switch(phase(command)){
+                case "unknown","interrupted","failed","waiting_input" -> "Automatische Wiederherstellung";
+                case "starting" -> "Wird gestartet";
+                case "finalizing","succeeded" -> "Wird abgeschlossen";
+                case "" -> "Wartet auf Runner-Rückmeldung";
+                default -> "In Bearbeitung";
+            };
+        };
+    }
+    static int activityColor(JSONObject command){
+        if("succeeded".equals(field(command,"state")))return GREEN;
+        if("failed".equals(field(command,"state")))return MUTED;
+        return "pending".equals(field(command,"state"))||Set.of("","unknown","interrupted","failed","waiting_input").contains(phase(command))?PURPLE:BLUE;
+    }
     static int intentColor(JSONObject ticket){
         return stateColor(state(ticket));
     }

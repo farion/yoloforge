@@ -460,16 +460,25 @@ Entfernen löst nur die Zuordnung und löscht keine Dateien.
 
 **Synchronisation** zeigt Runner und die registrierten Kopien aller GUIs mit
 Name, Pfad und Commit. Der Abgleich vom Factory-Stand erfolgt automatisch, auch
-nach einem GUI-Neustart. Bei eigenen Commits oder uncommitteten Änderungen hält
-die Automatik an. **Lokale Änderungen einreichen** committet den gesamten
-Arbeitsstand einschließlich neuer, nicht ignorierter Dateien und Löschungen
-und reicht den aktuellen Commit mit seiner Vorgeschichte ein. Es gibt keine
+nach einem GUI-Neustart. Eigene Commits und uncommittete Änderungen werden
+automatisch als normaler Git-Commit bei der Factory eingereicht. Bei Dateikonflikten
+übernimmt der Factory-Merger; anschließend übernimmt die GUI das integrierte
+Ergebnis per Fast-Forward. Ein dauerhaft gespeicherter Upload-Beleg verhindert
+mehrfache Übertragungen desselben Commits, auch nach einem Neustart.
+**Lokale Änderungen einreichen** kann diesen automatischen Abgleich zusätzlich
+sofort anstoßen. Er umfasst neue, nicht ignorierte Dateien und Löschungen.
+Es gibt keine
 Einzelauswahl pro Commit und kein automatisches Stash, Reset oder Verwerfen.
 
 Nach dem Review zeigen Intents bis zur Integration **Reintegrieren** in Liste
 und Overview. Sie sind erledigt, sobald ihr Ergebnis im Factory-Stand liegt;
 offline Targets verzögern den Abschluss nicht. Laufende Integrationen und
 Target-Abgleiche sind auch am Menüpunkt Synchronisation sichtbar.
+Ein abweichender lokaler Stand bleibt auch bei lokalen Änderungen als
+**Lokale Kopie nicht synchron** sichtbar: als Text unter dem Sync-Menüpunkt
+und als Hinweis in der Desktop-Intentsansicht. Die Sync-Ansicht zeigt den
+lokalen und den Factory-Commit getrennt. „Wartet auf Abnahme“ bestätigt nicht,
+dass eine lokale Kopie den Factory-Stand bereits übernommen hat.
 
 **Projekt-Merger öffnen** öffnet einen wiederverwendbaren OpenCode-Tab, etwa
 **RUFL Merger**. Dieser arbeitet unabhängig vom ursprünglichen Intent-Runner
@@ -482,18 +491,19 @@ konkrete Blocker und nächste Aktionen in der Oberfläche.
 
 ### Aufgaben
 
-Schlägt die Orchestrator-Vorbereitung fehl, zeigt **Orchestrator → Offen**
+Schlägt die Orchestrator-Vorbereitung fehl, zeigt **Orchestrator → Aktiv**
 den fehlgeschlagenen Versuch mit Ursache; der erste Fehler eines Arbeitsbereichs
 erscheint zusätzlich als Benachrichtigung und Toast. Die Aufgabe bleibt
 eingereiht. Die Factory versucht die Vorbereitung nach einer Minute erneut,
 auch nach einem Neustart. Fehlgeschlagene Modell-Auswertungen werden mit längeren
 Abständen weiter versucht. Es muss kein neuer Auftrag angelegt werden.
 
-Fehlgeschlagene Orchestrator-Läufe (Vorbereitungen und Auswertungen) wechseln
-eine Stunde nach dem Fehlschlag von **Offen** ins **Archiv**. Der Button
-**Alle Fehlgeschlagenen ins Archiv verschieben** neben der Suche archiviert sie
-auf diesem Desktop sofort für das gewählte Projekt, unabhängig vom Suchfilter.
-Das Archivieren löst keine Wiederholung aus und beendet keine laufende Ausführung.
+Automatische Projektauswertungen erscheinen unter **Aktiv / Verlauf**, nicht als
+offene Nutzeraufgaben. Beendete Auswertungen wechseln sofort in den Verlauf;
+technische Wartezustände und automatische Wiederherstellung sind violett.
+Ersetzte Orchestrator-Auswertungen ohne angenommenen Prompt werden automatisch
+beendet, sobald kein aktiver Intent sie mehr benötigt. Historie und Sessions bleiben
+erhalten. Arbeitsbereich-Vorbereitungen behalten ihre bisherige Archivierung.
 
 **Eingereiht** heißt, dass der Orchestrator diesen Auftrag noch nicht prüft.
 Danach zeigt die Aufgabenliste den aktuellen Schritt oder dass die Aufgabe
@@ -779,7 +789,7 @@ Interrupt-Schaltflächen oder direkte Agentsteuerung gibt es im OpenCode-Tab nic
 
 ### Orchestrator, Runner und Diagnose
 
-Orchestrator und Supervisor haben getrennte Sessionlisten mit Offen-/Archiv-Tabs.
+Orchestrator und Supervisor haben getrennte Sessionlisten mit Aktiv-/Verlauf-Tabs.
 Verteilung, Sessionlimit und Supervisor-Konfiguration samt Historie liegen in den
 erweiterten Projekteinstellungen.
 Neue Verteilung und bereits laufende Prozesse werden bei Pause nicht gleichgesetzt.
