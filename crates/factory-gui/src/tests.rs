@@ -4325,7 +4325,7 @@ fn project_create_and_edit_render_basic_fields_and_automatic_runner_default() {
 }
 
 #[test]
-fn ticket_numbers_are_neutral_pills_searchable_and_never_change_the_prompt() {
+fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt() {
     let mut app=fixture();
     let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.projects[0].key="WOAI".into();
@@ -4347,14 +4347,14 @@ fn ticket_numbers_are_neutral_pills_searchable_and_never_change_the_prompt() {
         _=>None,
     }).expect("Ticket reference must remain visible when searched");
     assert!(number.galley.job.sections.iter().all(|section|
-        section.format.color==egui::Color32::from_rgb(196,202,213)));
+        section.format.color==crate::design::FLOW_ID_TEXT));
     let pill_rect = |fill| {
         output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::epaint::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect),
             _ => None,
         }).expect("Expected a visible pill background")
     };
-    let ticket_rect = pill_rect(egui::Color32::from_rgb(42, 47, 56));
+    let ticket_rect = pill_rect(crate::design::FLOW_ID_FILL);
     assert!(ticket_rect.contains(number.pos));
     let title=ctx.data_mut(|d|d.get_temp::<egui::Rect>(
         egui::Id::new(("test-task-row-title",original.id)),
@@ -5890,7 +5890,7 @@ fn task_list_shows_only_one_tooltip_for_elided_title_and_prompt() {
         _ => None,
     }).expect("Expected an elided label in the list");
 
-    for pos in [elided_label_center(title.as_str()), elided_label_center(prompt.as_str())] {
+    for (pos, hovering_title) in [(elided_label_center(title.as_str()), true), (elided_label_center(prompt.as_str()), false)] {
         let _ = draw(vec![egui::Event::PointerMoved(pos)]);
         let mut output = draw(vec![]);
         for _ in 0..7 {
@@ -5900,9 +5900,9 @@ fn task_list_shows_only_one_tooltip_for_elided_title_and_prompt() {
         for shape in output.shapes {
             shape_text(&shape.shape, &mut text);
         }
-        // The labels themselves still paint once. Only the full prompt is added on hover.
-        assert_eq!(text.iter().filter(|s| *s == &title).count(), 1);
-        assert_eq!(text.iter().filter(|s| *s == &prompt).count(), 2);
+        // The labels themselves paint once; only the hovered text is repeated in its tooltip.
+        assert_eq!(text.iter().filter(|s| *s == &title).count(), if hovering_title { 2 } else { 1 });
+        assert_eq!(text.iter().filter(|s| *s == &prompt).count(), if hovering_title { 1 } else { 2 });
     }
 }
 
@@ -5946,7 +5946,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     assert!(text.iter().any(|s| s == "Aufgabe Grüße"));
     let date = timestamp(app.snapshot.as_ref().unwrap().tickets[0].created_unix_ms);
     let footer = format!("0 Anhänge · {date}");
-    assert!(text.contains(&footer));
+    assert!(text.contains(&footer), "{text:?}");
     assert!(text.iter().any(|s| s == "— Tks"));
     assert_eq!(text.iter().filter(|s| s.as_str() == "Anzeigen").count(), 1);
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
@@ -5993,9 +5993,13 @@ fn check_task_list_layout(size: egui::Vec2) {
     assert!((pills.right() - action.right()).abs() < 1.0);
     assert!(action.left() > metadata.right() && action.y_range().contains(metadata.center().y));
     assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"Anzeigen must be a real button, not a text link");
-    let frame = crate::design::task_row_frame();
-    assert_eq!(frame.stroke, egui::Stroke::NONE);
-    assert_eq!(frame.corner_radius, egui::CornerRadius::same(2));
+    let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
+    let (_, border, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);
+    assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect == card && r.corner_radius == egui::CornerRadius::same(10) && r.stroke == egui::Stroke::new(1.0_f32, border))));
+    assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect.left() == card.left() && r.rect.top() == card.top() + 12.0 && r.rect.width() == 3.0 && r.fill == border)));
+    assert_eq!(painted_text("Aufgabe Grüße").galley.job.sections[0].format.font_id.size, crate::design::FLOW_CARD_TITLE_SIZE);
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.commands.clear();
     s.streams.clear();
@@ -6123,10 +6127,11 @@ fn check_intent_trash(state: CommandState) {
 
 #[test]
 fn every_task_bucket_opens_the_unified_intent_view() {
-    for (bucket, draft, success) in [
-        (TaskBucket::Current, false, false),
-        (TaskBucket::Draft, true, false),
-        (TaskBucket::Archive, false, true),
+    for (bucket, draft, success, click_card) in [
+        (TaskBucket::Current, false, false, false),
+        (TaskBucket::Current, false, false, true),
+        (TaskBucket::Draft, true, false, false),
+        (TaskBucket::Archive, false, true, false),
     ] {
         let mut app = fixture();
         app.online = true;
@@ -6174,7 +6179,10 @@ fn every_task_bucket_opens_the_unified_intent_view() {
             )).is_some());
             continue;
         }
-        let pos = view.unwrap().center();
+        let pos = if click_card {
+            let rect: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
+            rect.left_center() + egui::vec2(6.0, 0.0)
+        } else { view.unwrap().center() };
         let _ = draw(
             &mut app,
             vec![

@@ -1289,37 +1289,38 @@ impl App {
                     let t = tasks[index];
                     let start=ui.next_widget_position().y;
                     ui.push_id(t.id, |ui| {
-                        design::task_row_frame().show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            let prompt = task_intent_source(t);
-                            ui.horizontal_top(|ui| {
-                                let status = task_display_status(&s, t);
-                                let tokens = task_tokens(&s, t);
-                                let pills_width = design::badge_width(ui, status)
-                                    + design::badge_width(ui, &design::token_label(tokens));
-                                let width = (ui.available_width() - pills_width.max(185.0)).max(1.0);
-                                let summary = task_intent_text(t);
-                                let _title = design::ticket_title(ui, design::ListEntryKind::Intent, &t.key,
-                                    &summary, egui::FontId::proportional(18.0), width)
-                                    .on_hover_text(prompt);
+                         let (color, border, working) = crate::overview::intent_card_appearance(&s, t);
+                         let clickable = current_intent_run(&s, t).is_some();
+                         let card = design::intent_list_card(ui, border, clickable, |ui| {
+                             let prompt = task_intent_source(t);
+                             let status = task_display_status(&s, t);
+                             let tokens = task_tokens(&s, t);
+                             ui.horizontal_top(|ui| {
+                                 if !t.key.is_empty() { design::intent_card_pill(ui, &t.key, None, false); }
+                                 let status = design::flow_status_text(status);
+                                 let pills_width = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens));
+                                 let width = (ui.available_width() - pills_width).max(1.0);
+                                 let summary = task_intent_text(t);
+                                 let _title = ui.add_sized([width, 18.0], egui::Label::new(RichText::new(&summary)
+                                     .size(design::FLOW_CARD_TITLE_SIZE)).truncate().selectable(false)
+                                     .show_tooltip_when_elided(false)).on_hover_text(summary);
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
-                                let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    badge(ui, status, intent_pill_color(t.status));
-                                    design::token_pill(ui, tokens);
+                                 let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                     design::intent_card_pill(ui, status, Some(color), working);
+                                     design::intent_card_pill(ui, &design::token_label(tokens), Some(MUTED), false);
                                 });
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
                             });
                             if !prompt.trim().is_empty() {
                                 let mut job = design::elided_text_job(
-                                    prompt.to_owned(), egui::FontId::proportional(14.0),
+                                     prompt.to_owned(), egui::FontId::proportional(11.5),
                                     ui.visuals().text_color(), ui.available_width(), 3,
                                 );
                                 job.wrap.break_anywhere = false;
                                 let galley = ui.painter().layout_job(job);
-                                ui.add(egui::Label::new(galley));
+                                 ui.add(egui::Label::new(galley).selectable(false).show_tooltip_when_elided(false)).on_hover_text(prompt);
                             }
                                     let editable = t.status.permits("edit")
                                         && (t.status == TicketState::Draft || s.editable_tasks.contains_key(&t.id));
@@ -1448,13 +1449,16 @@ impl App {
                                         let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
                                         let metadata = format!("{attachments} {unit} · {}", timestamp(t.created_unix_ms));
                                         let galley = ui.painter().layout_job(design::elided_text_job(
-                                            metadata, egui::TextStyle::Body.resolve(ui.style()),
+                                             metadata, egui::FontId::proportional(design::FLOW_CARD_META_SIZE),
                                             MUTED, size.x.max(1.0), 1,
                                         ));
-                                        ui.add(egui::Label::new(galley));
-                                    });
-                                });
-                        });
+                                         ui.add(egui::Label::new(galley).selectable(false));
+                                     });
+                                 });
+                         });
+                         #[cfg(test)]
+                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-card", t.id)), card.rect));
+                         if clickable && card.clicked() { self.view_intent(t.id); }
                     });
                     scroll.record(&t.id.to_string(),start,ui.next_widget_position().y-start);
                     1
@@ -1599,22 +1603,25 @@ impl App {
         });
         let status = if crate::i18n::is_german() { row.status.label_de() } else { row.status.label_en() };
         let tokens = row.execution_command.and_then(|id| snapshot.token_totals.by_execution.get(&id).copied());
-        design::task_row_frame().show(&mut inner, |ui| {
-            ui.set_width(ui.available_width());
+        let clickable = row.execution_command.is_some();
+        let color = intent_pill_color(row.status);
+        let card = design::intent_list_card(&mut inner, color.gamma_multiply(0.8), clickable, |ui| {
             ui.set_min_height(84.0);
-            ui.spacing_mut().item_spacing.y = 4.0;
             ui.horizontal_top(|ui| {
+                if !row.key.is_empty() { design::intent_card_pill(ui, &row.key, None, false); }
+                let status = design::flow_status_text(status);
                 let reserved = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens));
-                design::ticket_title(ui, design::ListEntryKind::Intent, &row.key, &title,
-                    egui::FontId::proportional(18.0), (ui.available_width() - reserved.max(155.0)).max(1.0));
+                ui.add_sized([(ui.available_width() - reserved).max(1.0), 18.0],
+                    egui::Label::new(RichText::new(&title).size(design::FLOW_CARD_TITLE_SIZE)).truncate().selectable(false).show_tooltip_when_elided(false))
+                    .on_hover_text(&title);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    badge(ui, status, intent_pill_color(row.status));
-                    design::token_pill(ui, tokens);
+                    design::intent_card_pill(ui, status, Some(color), false);
+                    design::intent_card_pill(ui, &design::token_label(tokens), Some(MUTED), false);
                 });
             });
-            let preview = design::elided_text_job(row.preview.clone(), egui::FontId::proportional(14.0),
+            let preview = design::elided_text_job(row.preview.clone(), egui::FontId::proportional(11.5),
                 ui.visuals().text_color(), ui.available_width(), 1);
-            ui.label(ui.painter().layout_job(preview)).on_hover_text(&row.preview);
+            ui.add(egui::Label::new(ui.painter().layout_job(preview)).selectable(false).show_tooltip_when_elided(false)).on_hover_text(&row.preview);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let pending = self.opening_archived_intent.is_some_and(|open| open.1 == row.id);
                 let blocked = design::pending(pending).or(design::offline(self.online));
@@ -1638,10 +1645,15 @@ impl App {
                 let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
                 let text = format!("{attachments} {unit} · {}", timestamp(row.created_unix_ms));
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(text).color(MUTED)).truncate());
+                    ui.add(egui::Label::new(RichText::new(text).size(design::FLOW_CARD_META_SIZE).color(MUTED)).truncate().selectable(false));
                 });
             });
         });
+        if clickable && card.clicked() {
+            if snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {
+                self.view_intent(row.id);
+            } else { self.open_intent_archive_row(project, row.id); }
+        }
     }
 
     fn task_details(&mut self, ui: &mut egui::Ui, id: TicketId) {

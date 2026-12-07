@@ -85,7 +85,11 @@ fn response_object(summary: &str) -> Option<serde_json::Map<String, serde_json::
 fn save_title(tx: &Transaction<'_>, ticket: &mut Ticket, title: String) -> Result<()> {
     if ticket.intent_title.is_none() {
         ticket.intent_title = Some(title);
-        super::scheduler::save_ticket(tx, ticket)?;
+        // A generated heading is not a user edit. In particular it must not
+        // invalidate the revision held by an open draft editor.
+        tx.execute("UPDATE tickets SET intent_title=$2 WHERE id=$1",
+            params![ticket.id.to_string(), ticket.intent_title.as_deref()])?;
+        event(tx, "ticket.updated", ticket.id.to_string(), ticket)?;
     }
     Ok(())
 }
@@ -140,7 +144,7 @@ pub(super) fn save_streamed_title(
           WHERE i.command_id=$1 AND (
               EXISTS(SELECT 1 FROM task_routing r WHERE r.ticket_id=t.id AND r.command_id=$1)
               OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id AND r.command_id=$1))
-            AND t.intent_title IS NULL AND NOT t.draft
+            AND t.intent_title IS NULL AND (NOT t.draft OR t.title_input_event IS NOT NULL)
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
         [command.id.to_string()])?.pop();
     if let Some(mut ticket) = ticket {
@@ -383,11 +387,12 @@ pub(super) fn prepare_title(
 pub(super) fn backfill_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     let now = super::super::unix_ms();
     let candidates=super::relational::select_tickets(tx,"SELECT t.id FROM tickets t WHERE t.project_id=$1
-        AND t.prompt IS NOT NULL AND NOT t.draft AND t.intent_title IS NULL
+        AND t.prompt IS NOT NULL AND t.intent_title IS NULL
         AND (NOT $3 OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id))
-        AND (t.requested_session IS NOT NULL OR COALESCE(t.intent_title_requested_ms,t.created_ms)<=$4)
+        AND ((t.draft AND t.title_input_event IS NOT NULL) OR
+            (NOT t.draft AND (t.requested_session IS NOT NULL OR COALESCE(t.intent_title_requested_ms,t.created_ms)<=$4)))
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-        AND NOT EXISTS(SELECT 1 FROM task_edits e WHERE e.ticket_id=t.id AND e.expires_ms>$2)
+        AND (t.draft OR NOT EXISTS(SELECT 1 FROM task_edits e WHERE e.ticket_id=t.id AND e.expires_ms>$2))
         ORDER BY t.rowid",params![p.project_id.to_string(),now,p.runner_ids.is_empty(),now.saturating_sub(10_000)])?;
     for mut ticket in candidates {
         tx.execute_batch("SAVEPOINT intent_title")?;
@@ -400,6 +405,16 @@ pub(super) fn backfill_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Resu
         tx.execute_batch("RELEASE intent_title")?;
     }
     Ok(())
+}
+
+pub(super) fn title_input_event(db: &Connection, id: TicketId) -> Result<Option<u64>> {
+    Ok(db.query_row("SELECT title_input_event FROM tickets WHERE id=$1", [id.to_string()], |r| r.get(0))?)
+}
+
+pub(super) fn saved_title_input(db: &Connection, sequence: u64) -> Result<Ticket> {
+    let value = super::structured_storage::event_payloads_by_sequences(db, &[sequence])?.remove(&sequence)
+        .ok_or(StoreError::Internal)?;
+    Ok(serde_json::from_value(value)?)
 }
 
 fn evaluate(
@@ -489,24 +504,28 @@ fn evaluate(
         }
         offered.push(c.session_root());
     }
-    let evidence = (&t.prompt, &t.description, &t.images, &t.files, &implementer_profile);
-    let serialized = match (orchestrator, repo_skills.repo.as_ref()) {
-        (Some(model), Some(skills)) => serde_json::to_vec(&(evidence, model, skills))?,
-        (None, Some(skills)) => serde_json::to_vec(&(evidence, skills))?,
-        (Some(model), None) => serde_json::to_vec(&(evidence, model))?,
-        (None, None) => serde_json::to_vec(&evidence)?,
-    };
-    let input = if local_mcps.is_empty() && repo_skills.factory.is_empty() {
-        format!("{:x}", Sha256::digest(serialized))
-    } else if repo_skills.factory.is_empty() {
-        format!("{:x}", Sha256::digest(serde_json::to_vec(&(serialized, &local_mcps))?))
+    let title_input = if title_only { title_input_event(tx, t.id)? } else { None };
+    let input = if let Some(sequence) = title_input {
+        format!("title-only:saved:{sequence}")
     } else {
-        format!("{:x}", Sha256::digest(serde_json::to_vec(&(serialized, &local_mcps, &repo_skills.factory))?))
+        let evidence = (&t.prompt, &t.description, &t.images, &t.files, &implementer_profile);
+        let serialized = match (orchestrator, repo_skills.repo.as_ref()) {
+            (Some(model), Some(skills)) => serde_json::to_vec(&(evidence, model, skills))?,
+            (None, Some(skills)) => serde_json::to_vec(&(evidence, skills))?,
+            (Some(model), None) => serde_json::to_vec(&(evidence, model))?,
+            (None, None) => serde_json::to_vec(&evidence)?,
+        };
+        let input = if local_mcps.is_empty() && repo_skills.factory.is_empty() {
+            format!("{:x}", Sha256::digest(serialized))
+        } else if repo_skills.factory.is_empty() {
+            format!("{:x}", Sha256::digest(serde_json::to_vec(&(serialized, &local_mcps))?))
+        } else {
+            format!("{:x}", Sha256::digest(serde_json::to_vec(&(serialized, &local_mcps, &repo_skills.factory))?))
+        };
+        if title_only {
+            format!("title-only:{}:{input}", t.intent_title_requested_unix_ms.unwrap_or_default())
+        } else { format!("routing-v2:{input}") }
     };
-    // Give already waiting intents one evaluation under the new discard policy.
-    let input = if title_only {
-        format!("title-only:{}:{input}", t.intent_title_requested_unix_ms.unwrap_or_default())
-    } else { format!("routing-v2:{input}") };
     let now = super::super::unix_ms();
     let mut previous = super::workflow_storage::load_routing_evaluation(tx, t.id, title_only)?;
     if previous.as_ref().is_some_and(|e| e.input != input) {
@@ -759,7 +778,11 @@ fn evaluate(
         }
         return Ok(Route::Pending);
     }
-    let task = t.prompt.as_deref().unwrap_or(&t.description);
+    // A draft may have been edited before a Runner became available, or while
+    // an earlier attempt was running. Retries must still name the same input.
+    let saved = title_input.map(|seq| saved_title_input(tx, seq)).transpose()?;
+    let prompt_source = saved.as_ref().unwrap_or(t);
+    let task = prompt_source.prompt.as_deref().unwrap_or(&prompt_source.description);
     let prompt = if title_only {
         embedded_prompt!("orchestrator/title-intent.md", task = serde_json::to_string(&clip(task, 16_000))?)
     } else {
@@ -782,11 +805,11 @@ fn evaluate(
     let spec = c.agent_spec.as_mut().ok_or(StoreError::Internal)?;
     spec.role = "orchestrator".into();
     if !title_only { spec.prompt.push_str(embedded_prompt!("orchestrator/routing-decision-rules.md")); }
-    spec.images = t.images.clone();
+    spec.images = prompt_source.images.clone();
     // Routing needs attachment names, not arbitrary binary data for a read-only model.
-    if !t.files.is_empty() {
+    if !prompt_source.files.is_empty() {
         spec.prompt.push_str(&embedded_prompt!("orchestrator/attachment-names.md",
-            files = t.files
+            files = prompt_source.files
                 .iter()
                 .map(|f| f.name.as_str())
                 .collect::<Vec<_>>()

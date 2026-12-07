@@ -47,6 +47,56 @@ pub const FLOW_TASK_FILL: Color32 = Color32::from_rgb(32, 51, 75);
 pub const FLOW_ID_FILL: Color32 = Color32::from_rgb(36, 77, 121);
 pub const FLOW_ID_TEXT: Color32 = Color32::from_rgb(173, 216, 255);
 pub const FLOW_STATUS_TEXT: Color32 = Color32::from_rgb(235, 243, 255);
+pub const FLOW_CARD_TITLE_SIZE: f32 = 12.0;
+pub const FLOW_CARD_META_SIZE: f32 = 10.5;
+pub const FLOW_CARD_INSET: i8 = 12;
+
+pub(crate) fn intent_card_shapes(rect: egui::Rect, border: Color32, hovered: bool) -> [egui::Shape; 3] {
+    [
+        egui::Shape::rect_filled(rect, 10, if hovered { HOVER_FILL } else { FLOW_TASK_FILL }),
+        egui::Shape::rect_stroke(rect, 10, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside),
+        egui::Shape::rect_filled(egui::Rect::from_min_size(
+            rect.min + egui::vec2(0.0, 12.0), egui::vec2(3.0, (rect.height() - 24.0).max(0.0)),
+        ), 2, border),
+    ]
+}
+
+pub(crate) fn intent_list_card(ui: &mut egui::Ui, border: Color32, clickable: bool,
+    content: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let slots = [(); 3].map(|_| ui.painter().add(egui::Shape::Noop));
+    // The parent receives clicks on the background; child controls take priority.
+    let response = ui.scope_builder(egui::UiBuilder::new().sense(
+        if clickable { egui::Sense::click() } else { egui::Sense::hover() }), |ui| {
+        egui::Frame::new().inner_margin(egui::Margin::same(FLOW_CARD_INSET)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
+            content(ui);
+        });
+    }).response;
+    for (slot, shape) in slots.into_iter().zip(intent_card_shapes(response.rect, border,
+        clickable && (response.contains_pointer() || response.has_focus()))) {
+        ui.painter().set(slot, shape);
+    }
+    if clickable { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+pub(crate) fn flow_status_text(status: &str) -> &str {
+    if status == crate::tr!("In Bearbeitung") { crate::tr!("Bearbeitung") } else { status }
+}
+
+pub(crate) fn intent_card_pill(ui: &mut egui::Ui, text: &str, status: Option<Color32>, working: bool) {
+    let (fill, color) = status.map_or((FLOW_ID_FILL, FLOW_ID_TEXT), |color| (color.gamma_multiply(0.45), FLOW_STATUS_TEXT));
+    let icon_space = if working { 15.0 } else { 0.0 };
+    let galley = ui.painter().layout_job(elided_text_job(text.to_owned(), egui::FontId::proportional(FLOW_CARD_META_SIZE),
+        color, (ui.available_width() - 12.0 - icon_space).max(1.0), 1));
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x.ceil() + 12.0 + icon_space, 18.0), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    if galley.elided { response.on_hover_text(text); }
+    ui.painter().rect_filled(rect, 6, fill);
+    if working { paint_gear(ui, rect.left_center() + egui::vec2(12.0, 0.0), 12.0, color, 0.0); }
+    ui.painter().galley(egui::pos2(rect.left() + 6.0 + icon_space, rect.center().y - galley.size().y * 0.5), galley, color);
+}
 
 /// egui 0.33 exposes interact_cursor but does not apply it to all controls.
 /// Complete that policy centrally, without replacing text or resize cursors.

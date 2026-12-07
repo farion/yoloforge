@@ -1089,7 +1089,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(spec!=null&&spec.optBoolean("manual_turn"))run=newest;
             }
             if(overviewSession&&ticket!=null){session(run==null?new IntentFlow(fresh).currentRun(ticket):run,ticket,this::overview);return;}
-            if(run!=null){session(run,ticket,ticket==null?this::showSection:()->intentDetails(ticket));return;}
+            if(run!=null){session(run,ticket,ticket==null?this::showSection:section==Section.INTENTS?this::project:()->intentDetails(ticket));return;}
             if(ticket!=null){intentDetails(ticket);return;}
             showSection();
         });});
@@ -1620,12 +1620,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!IntentFlow.permits(ticket,action)||!online){toast("Diese Aktion ist im aktuellen Intent-Zustand nicht verfügbar.");return;}
         write("/v1/tasks/"+ticket.getString("id")+"/discussion",newRequest().put("action",action));
     }catch(Exception e){toast("Diskussion konnte nicht geändert werden.");}}
+    private String queueDraftId;
     private void beginDraftEdit(JSONObject ticket){
         beginDraftEdit(ticket,IntentFlow.state(ticket)!=IntentState.Draft);
     }
     private void beginDraftEdit(JSONObject ticket,boolean keepQueued){
+        beginDraftEdit(ticket,keepQueued,false);
+    }
+    private void beginDraftEdit(JSONObject ticket,boolean keepQueued,boolean queue){
         try{
+            if(vault.get("pending")!=null){deliveryNotice();return;}
             String id=ticket.getString("id");
+            queueDraftId=queue?id:null;
             JSONObject saved=vault.get(editDraftKey(api().base,id));
             JSONObject previous=IntentFlow.child(saved,"ticket");
             if(previous!=null&&previous.optLong("revision")!=ticket.optLong("revision")){
@@ -1983,9 +1989,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(profile==null)profile=IntentFlow.child(flow.find("projects",ticket.optString("project_id")),"profile");
         String model=intentModel(profile,"provider_id");
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(overview?overviewCard(this,statusColor):interactive(this,CELL,8));
-        int padding=dp(overview?12:9);
-        card.setPadding(dp(12),padding,dp(12),padding);
+        card.setBackground(overviewCard(this,statusColor));
+        card.setPadding(dp(12),dp(12),dp(12),dp(12));
         String reference=ticketReference(ticket);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);header.setBaselineAligned(false);
         card.addView(header,new LinearLayout.LayoutParams(-1,-2));
@@ -1994,20 +1999,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             number.setMarginEnd(dp(8));
             header.addView(pill(this,reference,MUTED),number);
         }
-        TextView body=label(this,"",14,TEXT);truncate(body);
+        TextView body=label(this,"",FLOW_TITLE_SIZE,TEXT);truncate(body);
         header.addView(body,new LinearLayout.LayoutParams(0,-2,1));
         bindIntentTitle(body,ticket,false,card);
-        TextView badge=pill(this,status,IntentFlow.intentColor(ticket));
+        TextView badge=pill(this,status,statusColor);
         if(flow.working(assigned)){
-            var gear=getDrawable(overview?R.drawable.ic_gear_six:R.drawable.ic_gear);if(gear!=null){gear=gear.mutate();gear.setTint(statusColor);gear.setBounds(0,0,dp(14),dp(14));}
+            var gear=getDrawable(R.drawable.ic_gear_six);if(gear!=null){gear=gear.mutate();gear.setTint(statusColor);gear.setBounds(0,0,dp(14),dp(14));}
             badge.setCompoundDrawablesRelative(gear,null,null,null);badge.setCompoundDrawablePadding(dp(4));
         }
-        if(!overview)header.addView(badge,new LinearLayout.LayoutParams(-2,-2));
-        if(overview)card.addView(badge,new LinearLayout.LayoutParams(-2,-2));
+        card.addView(badge,new LinearLayout.LayoutParams(-2,-2));
         card.setTooltipText(inboxPreview(intentPrompt(ticket)));
-        TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),12,MUTED);truncate(meta);
-        if(overview)meta.setPadding(0,dp(4),0,0);
+        TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),FLOW_META_SIZE,MUTED);truncate(meta);
+        meta.setPadding(0,dp(4),0,0);
         card.addView(meta);
+        if(!overview)intentListExtras(card,flow,ticket,command);
         if(preview&&run!=null){
             TextView trail=label(this,"Noch keine Ausgabe",12,MUTED);
             trail.setTypeface(android.graphics.Typeface.MONOSPACE);trail.setLines(3);trail.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2017,13 +2022,56 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             loadOverviewText(run,trail);
         }
         card.setFocusable(true);card.setOnClickListener(v->{
-            if(section!=Section.OVERVIEW){intentDetails(ticket);return;}
+            if(!overview){openIntentCard(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);
         });
-        if(overview){
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
-            params.bottomMargin=dp(10);list.addView(card,params);
-        }else addControl(list,card,true);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.bottomMargin=dp(10);list.addView(card,params);
+    }
+    private void openIntentCard(JSONObject ticket){
+        String id=ticket.optString("id");
+        IntentFlow flow=new IntentFlow(snapshot);
+        JSONObject run=flow.currentRun(ticket);
+        if(run!=null){session(run,ticket,this::project);return;}
+        // Archived pages only carry the Intent row, not its execution context.
+        if(!IntentFlow.field(ticket,"execution_command").isEmpty()&&
+            !selectedContext(id,null,()->{JSONObject loaded=find("tickets",id);if(loaded!=null)openIntentCard(loaded);}))return;
+        intentDetails(ticket);
+    }
+    private void intentListExtras(LinearLayout card,IntentFlow flow,JSONObject ticket,JSONObject command){
+        String prompt=intentPrompt(ticket);
+        if(!prompt.trim().isEmpty()){
+            TextView preview=label(this,prompt,FLOW_META_SIZE,TEXT);
+            preview.setMaxLines(3);preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            card.addView(preview);
+        }
+        int attachments=ticket.optInt("attachment_count",records(ticket.optJSONArray("files")).size()+records(ticket.optJSONArray("images")).size());
+        JSONObject usage=IntentFlow.child(IntentFlow.child(snapshot,"token_totals"),"by_execution");
+        long tokens=usage==null?-1:usage.optLong(IntentFlow.field(ticket,"execution_command"),-1);
+        String tokenLabel=(tokens<0?"—":String.format(Locale.GERMANY,"%,d",tokens))+" Tks";
+        String date=ticket.optLong("created_unix_ms")==0?"":" · "+date(ticket.optLong("created_unix_ms"));
+        card.addView(label(this,attachments+(attachments==1?" Anhang":" Anhänge")+date+" · "+tokenLabel,FLOW_META_SIZE,MUTED));
+        boolean draft=IntentFlow.state(ticket)==IntentState.Draft;
+        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        card.addView(actions);
+        if(draft){
+            intentListButton(actions,"Bearbeiten",online,()->beginDraftEdit(ticket));
+            intentListButton(actions,"Einreihen",online,()->beginDraftEdit(ticket,false,true));
+        }else intentListButton(actions,"Anzeigen",true,()->openIntentCard(ticket));
+        Map<String,Runnable> more=new java.util.LinkedHashMap<>();
+        if(!draft&&flow.editable(ticket))more.put("Bearbeiten",()->beginDraftEdit(ticket));
+        if(IntentFlow.retryable(ticket,command))more.put("Erneut einreihen",()->retryIntent(ticket,command));
+        if(flow.supports("cancel-intent-v1")&&IntentFlow.permits(ticket,"cancel"))more.put("Intent abbrechen",()->showIntentStateConfirmation(ticket,false));
+        if(flow.supports("delete-intent-v2"))more.put("Intent löschen",()->compactConfirmation("Intent löschen",
+            "Der Intent wird entfernt. OpenCode-Verlauf und Dateien bleiben erhalten.","Löschen",()->intentAction("DELETE","/v1/tasks/"+ticket.optString("id")+"/intent",null)));
+        if(!more.isEmpty()){
+            ImageButton menu=iconButton(actions,R.drawable.ic_dots_three,"Weitere Intent-Aktionen",null);
+            OverflowMenu.bind(menu,items->more.forEach((name,action)->items.action(name,0,online?null:"Keine Verbindung zur Factory.",action)));
+        }
+    }
+    private void intentListButton(LinearLayout actions,String text,boolean enabled,Runnable action){
+        Button button=FactoryStyle.button(this,text,false);
+        button.setEnabled(enabled);button.setOnClickListener(v->action.run());actions.addView(button);
     }
     private void loadOverviewText(JSONObject run,TextView view){
         String id=run.optString("id"),cached=overviewText.get(id);
@@ -2537,9 +2585,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         surface.addView(actions,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
         var preferences=getPreferences(MODE_PRIVATE);
         IntentSubmitMode[] mode={queued?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
-        if(!queued)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
+        boolean queueShortcut=ticket!=null&&ticket.optString("id").equals(queueDraftId);
+        queueDraftId=null;
+        if(!queued&&!queueShortcut)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
             if(choice.name().equals(preferences.getString("intent-submit-mode","")))mode[0]=choice;
-        if(!queued){
+        if(!queued&&!queueShortcut){
             Button modePicker=FactoryStyle.button(this,mode[0].label,false);
             modePicker.setId(R.id.intent_submit_mode);
             modePicker.setTooltipText("Einreichmodus wählen");
@@ -2559,7 +2609,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
         }
         actions.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
-        Button submit=FactoryStyle.button(this,queued?IntentSubmitMode.SAVE.label:"Senden",true);
+        Button submit=FactoryStyle.button(this,queued?IntentSubmitMode.SAVE.label:queueShortcut?IntentSubmitMode.QUEUE.label:"Senden",true);
         actions.addView(submit,new LinearLayout.LayoutParams(-2,-2));
         submit.setOnClickListener(v->submitDraft(mode[0]));
     }

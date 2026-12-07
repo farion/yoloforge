@@ -32,6 +32,7 @@ final class FactoryStyle {
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54;
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
+    static final int FLOW_TITLE_SIZE=14, FLOW_META_SIZE=12;
 
     private FactoryStyle() {}
 
