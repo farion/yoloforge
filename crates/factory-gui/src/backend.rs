@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 fn selected_project_for_view(query: &desktop_reads::ViewQuery, projects: &[Project]) -> Option<ProjectId> {
+    if query.direct.is_some() && query.project.is_some() { return query.project; }
     query.navigation_project.or(query.project).or_else(||projects.first().map(|p|p.id))
 }
 

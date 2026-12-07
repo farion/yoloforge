@@ -3100,9 +3100,9 @@
     "Ungeklärt",
     "Unresolved"
   ],
-  "Noch keine archivierten Nachrichten verfügbar.": [
-    "Noch keine archivierten Nachrichten verfügbar.",
-    "No archived messages available yet."
+  "Starte mit prompten ...": [
+    "Starte mit prompten ...",
+    "Start by entering a prompt ..."
   ],
   "OpenCode-Verlauf wird geladen …": ["OpenCode-Verlauf wird geladen …", "Loading OpenCode history …"],
   "OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut.": ["OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut.", "Could not load the OpenCode history. The app will retry."],

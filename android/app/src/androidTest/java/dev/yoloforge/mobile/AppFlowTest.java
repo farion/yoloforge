@@ -1404,7 +1404,7 @@ public final class AppFlowTest {
                 tapRunChoice("Reviewer");
                 excerpt.await();
                 instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),
-                    "Noch keine OpenCode-Nachrichten verfügbar.")));
+                    "Starte mit prompten ...")));
             }
             waitLabel("Review abgeschlossen");
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Implementierung abgeschlossen")));
@@ -1808,7 +1808,7 @@ public final class AppFlowTest {
                 gate.await();assertFalse(controlExists("Ältere Einträge laden..."));
             }
             assertEquals(0,factory.count(ARCHIVE+"0"));
-            waitLabel("Noch keine OpenCode-Nachrichten verfügbar.");assertFalse(controlExists("Weitere Nachrichten laden"));
+            waitLabel("Starte mit prompten ...");assertFalse(controlExists("Weitere Nachrichten laden"));
             click("OpenCode-Aktionen");
             var archiveItem=dialogNode("Archiv und Anhänge");
             try(var gate=factory.hold(ARCHIVE+"0",200,archiveReply(1,true))){

@@ -111,10 +111,13 @@ impl Store {
             // Project selection metadata. Original project settings are fetched
             // only for the selected project, not for every project in the list.
             let mut statement=db.prepare("SELECT id,revision,name,key,created_ms,paused,max_sessions
-                FROM projects WHERE NOT deleted AND (id=$1 OR id IN
+                FROM projects WHERE NOT deleted AND (id=$1 OR id=$2 OR id IN
                     (SELECT id FROM projects WHERE NOT deleted ORDER BY rowid,id LIMIT 49))
                 ORDER BY rowid,id")?;
-            snapshot.projects=statement.query_map([query.navigation_project.or(query.project).map(|id|id.to_string())],|r|Ok(Project {
+            snapshot.projects=statement.query_map([
+                query.navigation_project.or(query.project).map(|id|id.to_string()),
+                query.direct.and(query.project).map(|id|id.to_string()),
+            ],|r|Ok(Project {
                 id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 revision:Revision(r.get(1)?),name:r.get(2)?,key:r.get(3)?,
                 created_unix_ms:r.get(4)?,paused:r.get(5)?,max_sessions:r.get(6)?,
