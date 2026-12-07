@@ -328,7 +328,7 @@ mod tests {
 
         // A rolling restart/proxy can return a bare 404 on any runner route.
         // The work loop must reacquire a lease instead of terminating the process.
-        let replacement = registration();
+        let replacement = self::registration();
         drop(lease);
         let mut lease = server.lease(&replacement);
         server.next(&replacement).await.send(Ok(replacement.clone())).unwrap();

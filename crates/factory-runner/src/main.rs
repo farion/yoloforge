@@ -1310,11 +1310,11 @@ async fn run(mut args: Args) -> Result<()> {
                 }
                 if let Err(error) = command_result {
                     match error.downcast_ref::<ClientError>() {
-                        Some(error) if heartbeat::registration_lost(error) => {
+                        Some(client_error) if heartbeat::registration_lost(client_error) => {
                             // Dispatch can discover an expired lease before the
                             // independent heartbeat does. Keep the journal and
                             // reacquire the lease before polling the same work.
-                            eprintln!("Factory returned an unstructured 404 during command processing; renewing runner registration, journal retained: {error:#}");
+                            eprintln!("Factory command registration expired or returned 404; renewing runner registration, journal retained: {error:#}");
                             registration = None;
                             delay = Duration::from_secs(3);
                         }
