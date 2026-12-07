@@ -320,6 +320,7 @@ pub struct SessionTab {
     execution_details_loading: BTreeSet<CommandId>,
     pub cursors: BTreeMap<CommandId, u64>,
     pub(crate) older_cursors: BTreeMap<CommandId, u64>,
+    older_requested: bool,
     pub(crate) history_prepended: bool,
     pub statuses: BTreeMap<CommandId, ArchiveStatus>,
     pub loading: BTreeMap<CommandId, (u64, ArchiveRead)>,
@@ -413,6 +414,27 @@ impl SessionTab {
             else if !self.initialized.contains(&id) { Some((id, None)) }
             else { None }
         })
+    }
+
+    pub(crate) fn loading_older(&self) -> bool {
+        self.older_requested || self.loading.values().any(|(_, mode)| matches!(mode, ArchiveRead::Older(_)))
+    }
+
+    fn start_requested_older(&mut self, snapshot: &Snapshot, backend: &Backend, next_request: &mut u64) {
+        if !self.older_requested { return; }
+        let Some((id, before)) = self.older_archive(snapshot) else {
+            self.older_requested = false;
+            return;
+        };
+        // Let the background read finish before reading the other end of the same archive.
+        if self.loading.contains_key(&id) { return; }
+        self.older_requested = false;
+        let request = *next_request;
+        *next_request += 1;
+        let mode = ArchiveRead::Older(before);
+        self.loading.insert(id, (request, mode));
+        self.follow = false;
+        backend.archive(id, mode, request, self.show_versions);
     }
 
     pub(crate) fn has_question(&self, snapshot: &Snapshot, question: &Question) -> bool {
@@ -1298,6 +1320,7 @@ impl App {
             archives: BTreeMap::new(),
             cursors: BTreeMap::new(),
             older_cursors: BTreeMap::new(),
+            older_requested: false,
             history_prepended: false,
             statuses: BTreeMap::new(),
             loading: BTreeMap::new(),
@@ -2470,6 +2493,7 @@ impl App {
                             tab.message_positions.clear();
                             tab.cursors.clear();
                             tab.older_cursors.clear();
+                            tab.older_requested = false;
                             tab.history_prepended = false;
                             tab.follow = true;
                             tab.statuses.clear();
@@ -3652,6 +3676,9 @@ impl App {
                                 }
                             }
                         }
+                        if let Some(snapshot) = self.snapshot.as_ref().filter(|_| self.online) {
+                            tab.start_requested_older(snapshot, &self.backend, &mut self.next_request);
+                        }
                     }
                     if let Some((project, older)) = failed_history {
                         self.project_notice(ToastKind::Error, Some(project),
@@ -4050,6 +4077,7 @@ impl App {
             return;
         };
         if let Some(tab) = index.and_then(|index| self.tabs.get_mut(index)).filter(|tab| !tab.awaiting_session) {
+            tab.start_requested_older(snapshot, &self.backend, &mut self.next_request);
             if Instant::now() < tab.next_poll {
                 return;
             }
@@ -4091,14 +4119,9 @@ impl App {
     pub(crate) fn load_older_archive(&mut self, index: usize) {
         let Some(snapshot) = &self.snapshot else { return; };
         let tab = &mut self.tabs[index];
-        let Some((id, before)) = tab.older_archive(snapshot) else { return; };
-        if !self.online || tab.loading.contains_key(&id) || tab.loading.values().any(|(_, mode)| matches!(mode, ArchiveRead::Older(_))) { return; }
-        let request = self.next_request;
-        self.next_request += 1;
-        let mode = ArchiveRead::Older(before);
-        tab.loading.insert(id, (request, mode));
-        tab.follow = false;
-        self.backend.archive(id, mode, request, tab.show_versions);
+        if !self.online || tab.loading_older() || tab.older_archive(snapshot).is_none() { return; }
+        tab.older_requested = true;
+        tab.start_requested_older(snapshot, &self.backend, &mut self.next_request);
     }
 }
 impl App {

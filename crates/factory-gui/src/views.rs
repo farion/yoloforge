@@ -3536,10 +3536,9 @@ impl App {
         let show_versions = tab.show_versions;
         let archive_loading = tab.loading.values().any(|(_, mode)| *mode == crate::backend::ArchiveRead::Latest);
         let archive_failed = !tab.archive_errors.is_empty();
-        let loading_older = tab.loading.values().any(|(_, mode)| matches!(mode, crate::backend::ArchiveRead::Older(_)));
+        let loading_older = tab.loading_older();
         let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
-        let older_blocked = design::offline(self.online).or(older.filter(|(id, _)| tab.loading.contains_key(id))
-            .map(|_| crate::tr!("OpenCode-Verlauf wird geladen …")));
+        let older_blocked = design::offline(self.online);
         let mut rows = conversation::transcript_rows_with_history(entries, self.snapshot.as_deref(), root, None,
             &tab.question_details);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));

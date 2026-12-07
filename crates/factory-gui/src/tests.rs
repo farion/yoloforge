@@ -4747,11 +4747,23 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     let (text, _, _) = draw(&mut app, size, vec![]);
     assert!(text.contains(&load), "{text:?}");
     let link = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-opencode-older-link"))).unwrap();
+    let background = app.next_request;
+    app.tabs[0].next_poll = std::time::Instant::now();
+    app.poll_tabs();
+    assert_eq!(app.tabs[0].loading.get(&root), Some(&(background, ArchiveRead::Newer(70))));
+    assert!(draw(&mut app, size, vec![]).0.contains(&load));
+    assert!(!app.tabs[0].loading_older(), "A background refresh is not an older-page request");
     let older = app.next_request;
     let events=if scroll_older {vec![egui::Event::PointerMoved(pane.center()),egui::Event::MouseWheel {
         unit:egui::MouseWheelUnit::Point,delta:egui::vec2(0.0,20.0),modifiers:egui::Modifiers::NONE,
     }]} else {click_events(link.center())};
     let _ = draw(&mut app, size, events);
+    assert_eq!(app.next_request, older, "Wait for the background read of the same archive");
+    assert!(app.tabs[0].loading_older(), "Accept the user's request while the refresh is running");
+    let (text, _, _) = draw(&mut app, size, vec![]);
+    assert!(!text.contains(&load) && text.iter().any(|s| ["|", "/", "-", "\\"].contains(&s.as_str())), "{text:?}");
+    app.backend.emit_for_test(Event::Archive(root, background, ArchiveRead::Newer(70), page(70, None, vec![])));
+    app.receive();
     assert_eq!(app.tabs[0].loading.get(&root), Some(&(older, ArchiveRead::Older(Some(39)))));
     if scroll_older {
         for _ in 0..60 {let _=draw(&mut app,size,vec![]);}
