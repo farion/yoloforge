@@ -549,16 +549,16 @@ fn matching_question_header(form: &Value, input: &Value) -> bool {
 }
 
 pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
-    question_with_choice_blocker(ui, question, app, None);
+    question_with_composer(ui, question, app, None);
 }
 
-pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>, choice_blocked: Option<&'static str>) {
+pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>, composer: Option<(CommandId, Option<&'static str>)>) {
     if crate::model::question_metadata_only(question) {
         if let Some(app)=app {
             let cached=app.tabs.iter().find_map(|tab|tab.question_details.get(&question.id))
                 .filter(|q|q.update_seq==question.update_seq && q.state==question.state).cloned();
             if let Some(full)=cached {
-                question_with_choice_blocker(ui,&full,Some(app),choice_blocked);
+                question_with_composer(ui,&full,Some(app),composer);
                 return;
             }
             app.load_question_details(question,false);
@@ -670,7 +670,11 @@ pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Questio
         }
         if let Some(app) = app.filter(|_| editing) {
             ui.add_space(design::QUESTION_SECTION_GAP);
-            crate::dialogs::inline_question_answer(ui, app, question, choice_blocked);
+            if let Some((root, blocked)) = composer.filter(|_| crate::dialogs::session_question_fields(question).is_some()) {
+                crate::dialogs::session_question_controls(ui, app, root, question, blocked);
+            } else {
+                crate::dialogs::inline_question_answer(ui, app, question);
+            }
             return;
         }
         let fields = payload["fields"].as_array().map_or(&[][..], Vec::as_slice);

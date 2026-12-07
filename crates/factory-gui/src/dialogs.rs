@@ -2276,7 +2276,7 @@ impl QuestionAnswer {
         if let Some(draft) = app.settings.question_drafts.iter()
             .find(|d| d.server == app.server && d.question == self.question.id)
         {
-            self.values.clone_from(&draft.values);
+            self.values.extend(draft.values.clone());
             self.custom_answers.clone_from(&draft.custom_answers);
             self.decision.clone_from(&draft.decision);
         }
@@ -2372,10 +2372,10 @@ pub(crate) struct SessionPromptFooter {
 impl SessionPromptFooter {
     pub(crate) const ROW_HEIGHT: f32 = 36.0;
 
-    fn row(&mut self, ui: &mut egui::Ui, submit: Option<Option<&str>>) -> Option<egui::Response> {
+    fn row(&mut self, ui: &mut egui::Ui, submit: Option<(&str, Option<&str>)>) -> Option<egui::Response> {
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), Self::ROW_HEIGHT),
             egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let response = submit.map(|blocked| design::accent_button(ui, egui::Button::new(crate::tr!("Senden")),
+            let response = submit.map(|(label, blocked)| design::accent_button(ui, egui::Button::new(label),
                 blocked, BLUE.gamma_multiply(0.7)));
             if submit.is_some() {
                 if let Some((_root, blocked)) = self.discussion {
@@ -2428,6 +2428,13 @@ pub(crate) fn session_prompt_bar<T>(
     ui: &mut egui::Ui, root: CommandId, footer: &mut SessionPromptFooter, blocked: Option<&'static str>,
     editor: impl FnOnce(&mut egui::Ui) -> T,
 ) -> (T, egui::Response) {
+    session_prompt_bar_with_action(ui, root, footer, crate::tr!("Senden"), blocked, editor)
+}
+
+fn session_prompt_bar_with_action<T>(
+    ui: &mut egui::Ui, root: CommandId, footer: &mut SessionPromptFooter, label: &str,
+    blocked: Option<&'static str>, editor: impl FnOnce(&mut egui::Ui) -> T,
+) -> (T, egui::Response) {
     let editor_height = (ui.ctx().content_rect().height() * 0.35).clamp(100.0, 280.0);
     let (enter, submit) = egui::Frame::new()
         .inner_margin(crate::conversation::SURFACE_INSET)
@@ -2438,7 +2445,7 @@ pub(crate) fn session_prompt_bar<T>(
                 .min_scrolled_height(editor_height)
                 .auto_shrink([false, true])
                 .show(ui, editor).inner;
-            let submit = footer.row(ui, Some(blocked)).unwrap();
+            let submit = footer.row(ui, Some((label, blocked))).unwrap();
             (enter, submit)
         }).inner;
     #[cfg(test)]
@@ -2449,48 +2456,198 @@ pub(crate) fn session_prompt_bar<T>(
     (enter, submit)
 }
 
-pub(crate) fn session_radio_schema(question: &Question) -> Option<&Value> {
+pub(crate) fn session_question_fields(question: &Question) -> Option<&[Value]> {
     if question.external.kind != QuestionKind::Form { return None; }
-    let [schema] = question.external.payload["fields"].as_array()?.as_slice() else { return None; };
-    (schema["hidden"] != true && schema["key"].is_string()
+    let fields = question.external.payload["fields"].as_array()?;
+    (!fields.is_empty() && fields.iter().all(|schema| schema["hidden"] != true && schema["key"].is_string()
         && schema["when"].as_array().is_none_or(Vec::is_empty)
-        && single_choice_options(schema).is_some()).then_some(schema)
+        && matches!(schema["type"].as_str(), Some("string" | "multiselect")))).then_some(fields)
 }
 
-pub(crate) fn session_radio_prompt(ui: &mut egui::Ui, app: &mut App, root: CommandId, question: &Question, schema: &Value, footer: &mut SessionPromptFooter) {
+fn session_question_tab(root: CommandId, question: &Question) -> egui::Id {
+    egui::Id::new(("session-question-tab", root, question.id))
+}
+
+fn session_field_valid(schema: &Value, value: &Value) -> bool {
+    !value.is_null() && validate_field(schema, value).is_ok()
+        && !value.as_array().is_some_and(Vec::is_empty)
+        && !value.as_str().is_some_and(|text| text.trim().is_empty())
+}
+
+fn session_field_title(schema: &Value) -> &str {
+    schema["title"].as_str().or(schema["key"].as_str()).unwrap_or(crate::tr!("Frage"))
+}
+
+fn session_field_preview(schema: &Value, value: &Value) -> String {
+    if value.is_null() { String::new() } else { answer_text(value, Some(schema)) }
+}
+
+// Keep predefined selections and the custom draft independent, even when the
+// custom text is identical to one of the option values.
+fn session_field_value(entry: &QuestionAnswer, schema: &Value) -> Value {
     let key = schema["key"].as_str().unwrap();
-    let options = single_choice_options(schema).unwrap();
-    let custom = schema["custom"] == true;
+    let value = &entry.values[key];
+    if schema["type"] == "multiselect" {
+        if let Some(custom) = entry.custom_answers.get(key).filter(|draft| draft.selected && !draft.text.trim().is_empty()) {
+            let mut selected = value.as_array().cloned().unwrap_or_default();
+            let custom = json!(custom.text);
+            if !selected.contains(&custom) { selected.push(custom); }
+            return json!(selected);
+        }
+    }
+    value.clone()
+}
+
+pub(crate) fn session_question_controls(ui: &mut egui::Ui, app: &mut App, root: CommandId, question: &Question, blocked: Option<&'static str>) {
+    let fields = session_question_fields(question).unwrap();
     let mut entry = QuestionAnswer::new(question.clone());
     entry.restore_draft(app);
-    let value = entry.values.get(key).unwrap_or(&Value::Null);
-    let (selected, own) = single_choice_selection(options, custom, value, &entry.custom_answers, key);
-    let mut text = single_choice_text(options, value, selected, own);
+    let tab_id = session_question_tab(root, question);
+    let mut tab = ui.data(|d| d.get_temp::<usize>(tab_id)).unwrap_or(0).min(fields.len());
+    let blocked = blocked.or(design::pending(entry.pending_request(app).is_some()));
+    if fields.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            for (index, schema) in fields.iter().enumerate() {
+                let value = session_field_value(&entry, schema);
+                let status = if session_field_valid(schema, &value) { crate::tr!("Bereit") }
+                    else if value.is_null() && schema["required"] != true { crate::tr!("Optional") }
+                    else { crate::tr!("Offen") };
+                let title = format!("{status} · {}", session_field_title(schema));
+                let response = design::tab(ui, &title, tab == index, 180.0, false).0;
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-inline-question-tab", question.id, index)), response.rect));
+                if response.clicked() { tab = index; ui.ctx().request_repaint(); }
+            }
+            let index = fields.len();
+            let response = design::tab(ui, crate::tr!("Übersicht"), tab == index, 180.0, false).0;
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-inline-question-tab", question.id, index)), response.rect));
+            if response.clicked() { tab = index; ui.ctx().request_repaint(); }
+        });
+        ui.data_mut(|d| d.insert_temp(tab_id, tab));
+        ui.add_space(design::QUESTION_SECTION_GAP);
+    }
+    let Some(schema) = fields.get(tab) else {
+        for schema in fields {
+            let value = session_field_value(&entry, schema);
+            let preview = session_field_preview(schema, &value);
+            let preview = if !preview.trim().is_empty() { &preview } else if schema["required"] == true {
+                crate::tr!("Antwort fehlt")
+            } else { crate::tr!("Keine Antwort") };
+            ui.label(format!("{}: {preview}", session_field_title(schema)));
+        }
+        return;
+    };
+    let key = schema["key"].as_str().unwrap();
+    let value = entry.values.get_mut(key).unwrap();
+    let before = (value.clone(), entry.custom_answers.get(key).cloned());
+    design::action_scope(ui, blocked, |ui| {
+        question_field_heading(ui, schema);
+        ui.push_id(key, |ui| {
+            if let Some(options) = single_choice_options(schema) {
+                single_choice_radios(ui, options, schema["custom"] == true, value, &mut entry.custom_answers, key);
+            } else if schema["type"] == "multiselect" {
+                let options = schema["options"].as_array().map_or(&[][..], Vec::as_slice);
+                let mut selected = value.as_array().cloned().unwrap_or_default();
+                for (i, option) in options.iter().enumerate() {
+                    let checked = selected.contains(&option["value"]);
+                    if ui.push_id(i, |ui| question_option(ui, checked, true, question_option_label(option), option["description"].as_str())).inner {
+                        if checked { selected.retain(|v| v != &option["value"]); }
+                        else { selected.push(option["value"].clone()); }
+                        *value = if selected.is_empty() { Value::Null } else { json!(selected) };
+                    }
+                }
+                if schema["custom"] == true {
+                    let own = entry.custom_answers.get(key).is_some_and(|draft| draft.selected);
+                    if ui.push_id("own", |ui| question_option(ui, own, true, crate::tr!("Eigene Antwort"), None)).inner {
+                        entry.custom_answers.entry(key.to_owned()).or_default().selected = !own;
+                    }
+                }
+            }
+        });
+    });
+    if before.0 != *value || before.1.as_ref() != entry.custom_answers.get(key) {
+        entry.save_draft(app);
+        ui.ctx().request_repaint();
+    }
+}
+
+pub(crate) fn session_question_prompt(ui: &mut egui::Ui, app: &mut App, root: CommandId, question: &Question, footer: &mut SessionPromptFooter) {
+    footer.discussion = None;
+    let fields = session_question_fields(question).unwrap();
+    let tab_id = session_question_tab(root, question);
+    let tab = ui.data(|d| d.get_temp::<usize>(tab_id)).unwrap_or(0).min(fields.len());
+    let multi = fields.len() > 1;
+    let review = tab == fields.len();
+    let mut entry = QuestionAnswer::new(question.clone());
+    if crate::model::needs_answer(question) { entry.restore_draft(app); }
     let pending = design::pending(entry.pending_request(app).is_some() || !crate::model::needs_answer(question));
-    let blocked = pending.or(design::offline(app.online))
-        .or((!own && selected.is_none()).then_some(crate::tr!("Wähle zuerst eine Antwort aus.")));
-    let edit_blocked = pending.or(single_choice_edit_blocker(custom, selected, own));
-    let (enter, submit) = session_prompt_bar(ui, root, footer, blocked, |ui| {
+    let invalid = |entry: &QuestionAnswer| fields.iter().any(|schema| {
+        let value = session_field_value(entry, schema);
+        (!value.is_null() || schema["required"] == true || fields.len() == 1)
+            && !session_field_valid(schema, &value)
+    });
+    let blocked = pending.or_else(|| if review || !multi {
+        design::offline(app.online).or(invalid(&entry).then_some(crate::tr!("Ergänze die fehlenden oder ungültigen Antworten.")))
+    } else { None });
+    let label = if !multi { crate::tr!("Antwort abgeben") }
+        else if review { crate::tr!("Antworten absenden") } else { crate::tr!("Prüfen & absenden") };
+    let (enter, submit) = session_prompt_bar_with_action(ui, root, footer, label, blocked, |ui| {
+        let schema = fields.get(tab);
+        let key = schema.and_then(|schema| schema["key"].as_str()).unwrap_or_default();
+        let value = entry.values.get(key).unwrap_or(&Value::Null);
+        let mut own = false;
+        let (mut text, edit_blocked) = match schema {
+            Some(schema) if single_choice_options(schema).is_some() => {
+                let options = single_choice_options(schema).unwrap();
+                let custom = schema["custom"] == true;
+                let (selected, custom_selected) = single_choice_selection(options, custom, value, &entry.custom_answers, key);
+                own = custom_selected;
+                (single_choice_text(options, value, selected, own), single_choice_edit_blocker(custom, selected, own))
+            }
+            Some(schema) if schema["type"] == "multiselect" => {
+                let custom = entry.custom_answers.get(key).filter(|draft| draft.selected);
+                own = custom.is_some();
+                (custom.map_or_else(|| session_field_preview(schema, value), |draft| draft.text.clone()),
+                    (!own).then_some(crate::tr!("Wähle eine Antwort aus den Optionen.")))
+            }
+            Some(_) => (value.as_str().unwrap_or_default().to_owned(), None),
+            None => (String::new(), Some(crate::tr!("Prüfe deine Antworten in der Übersicht."))),
+        };
         // Keep answer cursor, undo history and IME state separate from the normal prompt.
-        let (input, enter) = ui.push_id(("radio-answer", question.id), |ui| {
-            design::answer_prompt(ui, &mut text, 3, edit_blocked)
+        let (input, enter) = ui.push_id(("question-answer", question.id, key), |ui| {
+            design::answer_prompt(ui, &mut text, 3, pending.or(edit_blocked))
         }).inner;
         #[cfg(test)]
         ui.data_mut(|d| {
             d.insert_temp(egui::Id::new(("test-session-radio-editor", root)), input.rect);
             d.insert_temp(egui::Id::new(("test-session-radio-editor-enabled", root)), input.enabled());
         });
-        if own && input.changed() {
-            let value = entry.values.entry(key.to_owned()).or_insert(Value::Null);
-            save_custom_choice(value, &mut entry.custom_answers, key, text);
+        if let Some(schema) = schema.filter(|_| input.changed()) {
+            let value = entry.values.get_mut(key).unwrap();
+            if own && schema["type"] == "multiselect" {
+                let custom = entry.custom_answers.get_mut(key).unwrap();
+                custom.text = text;
+            } else if own {
+                save_custom_choice(value, &mut entry.custom_answers, key, text);
+            } else {
+                *value = if text.trim().is_empty() { Value::Null } else { json!(text) };
+            }
             entry.save_draft(app);
+            ui.ctx().request_repaint();
         }
         enter
     });
-    if submit.clicked() || (submit.enabled() && enter && app.dialog.is_none()) {
+    if submit.clicked() && multi && !review {
+        ui.data_mut(|d| d.insert_temp(tab_id, fields.len()));
+        ui.ctx().request_repaint();
+    } else if (submit.clicked() || (!multi && enter && pending.is_none() && app.online && app.dialog.is_none())) && !invalid(&entry) {
+        let effective_values = fields.iter().map(|schema| (schema["key"].as_str().unwrap().to_owned(), session_field_value(&entry, schema)))
+            .collect::<BTreeMap<_, _>>();
+        entry.save_draft(app);
+        entry.values = effective_values;
         match entry.payload() {
             Ok(body) => {
-                entry.save_draft(app);
                 entry.send(app, body);
             }
             Err(error) => app.project_notice(crate::app::ToastKind::Error, None, error),
@@ -2499,27 +2656,10 @@ pub(crate) fn session_radio_prompt(ui: &mut egui::Ui, app: &mut App, root: Comma
 }
 
 /// Edit an open question in the session transcript without a modal or another scroll area.
-pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question: &Question, choice_blocked: Option<&'static str>) {
+pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question: &Question) {
     let mut entry = QuestionAnswer::new(question.clone());
     entry.restore_draft(app);
     let pending = entry.pending_request(app);
-    if let Some(schema) = session_radio_schema(question) {
-        let key = schema["key"].as_str().unwrap();
-        let value = entry.values.entry(key.to_owned()).or_insert(Value::Null);
-        let before = value.clone();
-        let before_custom = entry.custom_answers.get(key).cloned();
-        design::action_scope(ui, design::pending(pending.is_some()).or(choice_blocked), |ui| {
-            question_field_heading(ui, schema);
-            ui.push_id(key, |ui| single_choice_radios(ui, single_choice_options(schema).unwrap(),
-                schema["custom"] == true, value, &mut entry.custom_answers, key));
-        });
-        if before != *value || before_custom.as_ref() != entry.custom_answers.get(key) {
-            entry.save_draft(app);
-            // The bottom panel reserves space before the transcript handles the click.
-            ui.ctx().request_repaint();
-        }
-        return;
-    }
     let error_id = ui.make_persistent_id(("inline-question-validation", question.update_seq.0));
     let tab_id = ui.make_persistent_id("question-tab");
     let permission = question.external.kind == QuestionKind::Permission;
