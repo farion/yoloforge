@@ -27,13 +27,13 @@ pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>
             let engineer:Option<String>=r.get(9)?;
             let repair:Option<String>=r.get(10)?;
             let next_action=match state.as_str() {
-                "queued"=>"Wartet auf geeigneten Projekt-Runner",
-                "running"=>"Validierung läuft",
-                "succeeded"=>"Validierung erfolgreich; Factory übernimmt den geprüften Commit",
-                "failed" if repair.is_some()=>"Merger repariert den Produktfehler",
-                "failed"|"script_error" if engineer.is_some()=>"Projekt-Engineer prüft und repariert das Validierungsskript",
-                "interrupted"=>"Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt",
-                _=>"Projekt-Engineer untersucht den Ausführungsfehler",
+                "queued"=>"waiting_runner",
+                "running"=>"running",
+                "succeeded"=>"validated",
+                "failed" if repair.is_some()=>"repair_product",
+                "failed"|"script_error" if engineer.is_some()=>"repair_scripts",
+                "interrupted"=>"runner_reconnect",
+                _=>"diagnosing",
             }.to_owned();
             Ok(wire::Run {id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 integration:r.get(1)?,project,commit:r.get(2)?,state,

@@ -63,6 +63,7 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
                     tab.merger_blocker=old.merger_blocker.take();
                     tab.merger_git=std::mem::take(&mut old.merger_git);
                     tab.merger_events=std::mem::take(&mut old.merger_events);
+                    tab.merger_validations=std::mem::take(&mut old.merger_validations);
                     tab.merger_git_next=old.merger_git_next;
                     tab.merger_integration=old.merger_integration.take();
                     app.tabs[index]=tab;
@@ -73,6 +74,7 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
             if app.tabs[index].merger_git_before==view.git_before {
                 app.tabs[index].merger_git=view.git_operations.into_iter().map(std::sync::Arc::new).collect();
                 app.tabs[index].merger_events=view.integration_events.into_iter().map(std::sync::Arc::new).collect();
+                app.tabs[index].merger_validations=view.validations.into_iter().map(std::sync::Arc::new).collect();
                 app.tabs[index].merger_integration=view.integration_progress;
                 app.tabs[index].merger_git_next=view.git_next_before;
             }
@@ -222,6 +224,7 @@ pub(crate) fn timeline_steps(tab: &crate::app::SessionTab) -> Vec<TimelineStep> 
             && matches!(event.step,MergerIntegrationStep::FactoryMerged))
     });
     tab.merger_git.iter().cloned().map(TimelineStep::Git)
+        .chain(tab.merger_validations.iter().cloned().map(TimelineStep::Validation))
         .chain(tab.merger_events.iter().cloned().map(TimelineStep::Integration))
         .chain(progress.cloned().map(TimelineStep::Progress)).collect()
 }
@@ -255,6 +258,7 @@ use factory_protocol::project_sync::{IntegrationStatus, MergerGitOperation, Merg
 
 #[derive(Clone)]
 pub(crate) enum TimelineStep {
+    Validation(std::sync::Arc<factory_protocol::project_checks::Run>),
     Git(std::sync::Arc<MergerGitOperation>),
     Integration(std::sync::Arc<MergerIntegrationEvent>),
     Progress(MergerIntegrationProgress),
@@ -263,6 +267,7 @@ pub(crate) enum TimelineStep {
 impl TimelineStep {
     pub(crate) fn order(&self) -> (u64, u64) {
         match self {
+            Self::Validation(run)=>(run.started_ms,run.integration),
             Self::Git(git)=>(git.started_ms,git.sequence),
             Self::Integration(event)=>(event.at_ms,event.sequence),
             // Current state is not a historical event with an invented timestamp.
@@ -270,12 +275,26 @@ impl TimelineStep {
         }
     }
 
-    pub(crate) fn key(&self) -> (bool,u64) {
-        (matches!(self,Self::Progress(_)),self.order().1)
+    pub(crate) fn key(&self) -> (u8,String) {
+        match self {
+            Self::Git(value)=>(0,value.sequence.to_string()),
+            Self::Integration(value)=>(1,value.sequence.to_string()),
+            Self::Progress(value)=>(2,value.integration.to_string()),
+            Self::Validation(value)=>(3,value.id.to_string()),
+        }
     }
 
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> bool {
         let (title,status,details)=match self {
+            Self::Validation(run)=>{
+                let runner=run.runner.map(|id|id.to_string()).unwrap_or_else(||crate::tr!("Noch kein Runner").into());
+                let duration=run.finished_ms.map(|end|format!("{} ms",end.saturating_sub(run.started_ms)))
+                    .unwrap_or_else(||crate::tr!("Laufend oder wartend").into());
+                let details=format!("$ bash .factory/validate.sh\nCommit: {}\nRunner: {}\n{} · Exit: {}\n{}\n\n{}",
+                    run.commit,runner,duration,run.exit_code.map(|code|code.to_string()).unwrap_or_else(||"—".into()),
+                    validation_action(&run.next_action),run.log);
+                (crate::tr!("Integrationsvalidierung").into(),validation_status(&run.state).into(),details)
+            },
             Self::Git(git)=>{
                 let action=git.arguments.get(if git.arguments.first().is_some_and(|s|s=="-c") {6} else {0});
                 let title=match action.map(String::as_str) {
@@ -329,6 +348,28 @@ impl TimelineStep {
             }
         };
         crate::conversation::factory_step(ui,self.key(),&format!("Factory · {title} · {status}"),&details)
+    }
+}
+
+pub(crate) fn validation_status(state:&str) -> &'static str {
+    match state {
+        "queued"=>crate::tr!("Wartet auf Runner"),
+        "running"=>crate::tr!("In Ausführung"),
+        "succeeded"=>crate::tr!("Erfolgreich"),
+        "interrupted"=>crate::tr!("Wird erneut ausgeführt"),
+        _=>crate::tr!("Fehlgeschlagen"),
+    }
+}
+
+pub(crate) fn validation_action(action:&str) -> &'static str {
+    match action {
+        "waiting_runner"=>crate::tr!("Wartet auf geeigneten Projekt-Runner"),
+        "running"=>crate::tr!("Validierung läuft"),
+        "validated"=>crate::tr!("Validierung erfolgreich"),
+        "repair_product"=>crate::tr!("Merger repariert den Produktfehler"),
+        "repair_scripts"=>crate::tr!("Projekt-Engineer prüft und repariert das Validierungsskript"),
+        "runner_reconnect"=>crate::tr!("Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt"),
+        _=>crate::tr!("Projekt-Engineer untersucht den Ausführungsfehler"),
     }
 }
 

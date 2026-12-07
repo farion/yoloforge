@@ -26,7 +26,7 @@ pub(crate) fn create(app: &mut App, project: ProjectId) {
 }
 
 pub(crate) fn title(s: &Snapshot, direct: &Direct) -> String {
-    if direct.release_agent { return crate::tr!("Release-Agent").into(); }
+    if direct.release_agent { return crate::tr!("Projekt-Engineer").into(); }
     let title = direct.root_command_id.and_then(|root| {
         s.session_titles.get(&agent_session_id(root))
             .map(|title| title.trim())
@@ -77,6 +77,9 @@ pub(crate) fn finish_menu(ui: &mut egui::Ui, app: &mut App, direct: &Direct) {
 pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct, prompt_blocked: bool,
     footer: &mut crate::dialogs::SessionPromptFooter) -> Option<u64> {
     let s = app.snapshot.clone()?;
+    if direct.release_agent {
+        crate::releases::engineer_status(ui,app,direct.project_id);
+    }
     let current = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id));
     let busy = direct.current_command_id.is_some()
         && current.is_none_or(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted));

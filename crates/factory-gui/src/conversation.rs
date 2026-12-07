@@ -1740,7 +1740,17 @@ pub fn show_display_row(
         DisplayRow::Original(TranscriptRow::Question(q)) => {
             ui.push_id(("question", q.id), |ui| question(ui, q, (!preview).then_some(app)));
         }
-        DisplayRow::Original(TranscriptRow::Factory(step)) => return step.show(ui),
+        DisplayRow::Original(TranscriptRow::Factory(step)) => {
+            let clicked=step.show(ui);
+            if !preview {
+                if let crate::project_merger_view::TimelineStep::Validation(run)=step {
+                    if ui.link(crate::tr!("Projekt-Engineer öffnen")).clicked() {
+                        crate::releases::open_engineer(app,run.project);
+                    }
+                }
+            }
+            return clicked;
+        },
         DisplayRow::MessageSlice(command, entry, range, tail) => {
             ui.push_id(("slice", message_identity(entry), range.start), |ui| {
                 message_content(ui, app, *command, entry, false, Some(range.clone()), *tail, preview);
@@ -2252,7 +2262,7 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
     });
 }
 
-pub(crate) fn factory_step(ui: &mut egui::Ui, key: (bool,u64), title: &str, details: &str) -> bool {
+pub(crate) fn factory_step(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str) -> bool {
     let width=ui.available_width();
     let block=egui::Frame::new().fill(Color32::from_rgb(35,25,48))
         .inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {

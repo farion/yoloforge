@@ -1072,7 +1072,9 @@ impl App {
         let merger=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekt-Merger öffnen"),false,None),
             blocked.or(design::offline(self.online)).or(self.snapshot.as_ref().is_none_or(|s|
                 !server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY))
-                .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
+                 .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
+        let engineer=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekt-Engineer öffnen"),false,None),
+            blocked.or(design::offline(self.online)));
         let local_copy = design::disabled_tooltip(
             design::navigation_row(ui, crate::tr!("Lokale Kopie"), false, None), blocked,
         );
@@ -1092,6 +1094,10 @@ impl App {
         let Some(p)=project else {return;};
         if merger.clicked() {
             crate::project_merger_view::open(self,p.id);
+            ui.close();
+        }
+        if engineer.clicked() {
+            crate::releases::open_engineer(self,p.id);
             ui.close();
         }
         if settings.clicked() {

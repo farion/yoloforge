@@ -83,6 +83,7 @@ impl Store {
             [id.to_string()],
         )?;
         Ok(Overview {
+            validations:super::project_checks::runs(&db,id)?,
             busy: p.paused || busy(&db, id)?,
             runners: runners
                 .into_iter()
@@ -310,6 +311,7 @@ mod tests {
             manifest: Manifest::default(),
         };
         let candidate = AvailableRunner {
+            checks:Default::default(),
             id: runner,
             name: "test runner".into(),
             agent_ready: true,

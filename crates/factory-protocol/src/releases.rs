@@ -160,6 +160,8 @@ pub struct Observation {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AvailableRunner {
+    #[serde(default)]
+    pub checks: crate::project_checks::Observation,
     pub id: RunnerId,
     pub name: String,
     pub agent_ready: bool,
@@ -199,6 +201,8 @@ pub struct Detail {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Overview {
+    #[serde(default)]
+    pub validations: Vec<crate::project_checks::Run>,
     pub runners: Vec<AvailableRunner>,
     pub history: Vec<Release>,
     pub busy: bool,

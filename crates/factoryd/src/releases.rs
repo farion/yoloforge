@@ -28,6 +28,7 @@ fn available(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<
                 .iter()
                 .find(|o| o.checkout.project == project)?;
             Some(AvailableRunner {
+                checks: observation.checks.clone(),
                 id: *id,
                 name: entry.input.name.clone(),
                 configuration: observation.configuration.clone(),
@@ -200,7 +201,7 @@ pub(super) async fn listen(
     let supports_checks=entry.input.capabilities.iter().any(|c|c==factory_protocol::project_checks::CAPABILITY);
     if supports_checks {
         let observations=observations.clone();
-        let choices=observations.iter().map(|o|AvailableRunner {id:runner,name:entry.input.name.clone(),
+        let choices=observations.iter().map(|o|AvailableRunner {id:runner,name:entry.input.name.clone(),checks:o.checks.clone(),
             agent_ready:matches!(entry.input.opencode,OpenCodeStatus::Ready {..}),
             checkout:o.checkout.clone(),configuration:o.configuration.clone()}).collect::<Vec<_>>();
         let store=app.store.clone();
