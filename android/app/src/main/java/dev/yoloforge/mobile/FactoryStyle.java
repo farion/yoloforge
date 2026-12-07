@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.StyleSpan;
@@ -30,6 +31,7 @@ import android.widget.TextView;
 final class FactoryStyle {
     static final int PANEL=0xff16191f, SHELL=0xff13161c, INPUT=0xff12151b, CELL=0xff1b1f27;
     static final int CONTROL=0xff2a303b, SELECTED=0xff1e3045, HOVER=0xff364151, LINE=0xff2c323e;
+    private static final int NAVIGATION_ACTION_HOVER=0xff465161;
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54;
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
@@ -125,6 +127,14 @@ final class FactoryStyle {
 
     static Drawable interactive(Context context,int color,int radius) {
         return ripple(context,fill(context,color,radius),radius);
+    }
+
+    static Drawable navigationActionBackground(Context context) {
+        StateListDrawable background=new StateListDrawable();
+        background.addState(new int[]{android.R.attr.state_enabled,android.R.attr.state_hovered,-android.R.attr.state_pressed},
+            fill(context,NAVIGATION_ACTION_HOVER,4));
+        background.addState(new int[]{},interactive(context,0x00000000,4));
+        return background;
     }
 
     static GradientDrawable outlined(Context context,int color,int radius,int border) {

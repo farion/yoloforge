@@ -26,6 +26,7 @@ pub(crate) const WORK_INDICATOR_COLORS: [Color32; 6] = [
     Color32::from_rgb(27, 36, 61),
 ];
 pub const HOVER_FILL: Color32 = Color32::from_rgb(54, 65, 81);
+pub(crate) const NAVIGATION_ACTION_HOVER_FILL: Color32 = Color32::from_rgb(70, 81, 97);
 pub const SELECTED_FILL: Color32 = Color32::from_rgb(30, 48, 69);
 /// Twice the main panel's RGB values: lighter, with the same blue-black hue.
 pub const SEPARATOR_COLOR: Color32 = Color32::from_rgb(44, 50, 62);
@@ -1602,6 +1603,13 @@ pub fn session_choice(
 
 pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
     icon_button_impl(ui, icon, label, blocked, false)
+}
+
+pub(crate) fn navigation_icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
+    ui.scope(|ui| {
+        ui.visuals_mut().widgets.hovered.weak_bg_fill = NAVIGATION_ACTION_HOVER_FILL;
+        icon_button(ui, icon, label, blocked)
+    }).inner
 }
 
 pub fn flat_icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {

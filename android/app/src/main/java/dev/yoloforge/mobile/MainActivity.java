@@ -536,6 +536,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ImageButton quickDirect=iconButton(directsRow,R.drawable.ic_plus,"Neues Direct",()->{
             closeFlyout();createDirect();
         });
+        quickDirect.setBackground(FactoryStyle.navigationActionBackground(this));
         actionAvailability(quickDirect,!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,"Neues Direct");
         navigationRow(rows,R.drawable.ic_pulse,"Projektaktivität",section==Section.ACTIVITY,0,()->sessionList(true));
         if(flow.supports("project-releases-v1")){
