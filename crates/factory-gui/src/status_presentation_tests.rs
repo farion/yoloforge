@@ -41,6 +41,19 @@ fn every_pill_status_has_one_distinct_phosphor_icon() {
 }
 
 #[test]
+fn acceptance_uses_an_amber_checkmark_in_both_languages() {
+    for (state, icon) in [
+        (TicketState::WaitingAcceptance, design::ACCEPTANCE_ICON),
+        (TicketState::TargetMainConfirmed, design::ACCEPTANCE_ICON),
+        (TicketState::ImplementationNeedsReply, egui_phosphor::regular::QUESTION),
+    ] {
+        for label in [state.label_de(), state.label_en()] {
+            assert_eq!(design::labeled_status_icon(label, AMBER), icon, "{label}");
+        }
+    }
+}
+
+#[test]
 fn technical_pills_do_not_recolor_logs_or_native_opencode_statuses() {
     assert_eq!(views::pill_status_color(crate::tr!("In Bearbeitung")),BLUE);
     assert_eq!(views::status_color(crate::tr!("In Bearbeitung")),GREEN);

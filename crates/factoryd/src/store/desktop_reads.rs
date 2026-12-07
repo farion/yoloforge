@@ -566,10 +566,11 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
              AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)"),
         [overview_project.map(|id| id.to_string())], |r| r.get(0))?;
     result.overview_attention = rank.map(|rank| match rank {
-        5 => OverviewAttention::Blocked, 4 => OverviewAttention::Questions,
+        6 => OverviewAttention::Blocked, 4 | 5 => OverviewAttention::Questions,
         3 => OverviewAttention::Working, 2 => OverviewAttention::Waiting,
         _ => OverviewAttention::Completed,
     });
+    result.overview_waiting_acceptance = rank == Some(4);
     Ok(result)
 }
 
@@ -577,7 +578,8 @@ fn overview_pill_rank_sql() -> String {
     TicketState::ALL.iter().filter(|state|state.visible_overview_column().is_some())
         .map(|state| {
             let rank=match state.pill_status() {
-                "error"=>5,"user"=>4,"working"=>3,"technical"=>2,"ready"=>1,
+                "error"=>6,"user" if state.permits("accept")=>4,"user"=>5,
+                "working"=>3,"technical"=>2,"ready"=>1,
                 status=>unreachable!("Hidden overview pill status: {status}"),
             };
             format!("WHEN '{}' THEN {rank}",state.code())
@@ -838,14 +840,14 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
 #[cfg(test)]
 mod tests {
     #[test]
-    fn overview_pill_ranks_match_the_shared_status_palette_without_command_history() {
+    fn stateless_overview_pill_ranks_put_questions_before_acceptance() {
         let sql=super::overview_pill_rank_sql();
         for &state in factory_core::TicketState::ALL {
             let prefix=format!("WHEN '{}' THEN ",state.code());
             assert_eq!(sql.contains(&prefix),state.visible_overview_column().is_some(),"{}",state.code());
         }
         for (code,rank) in [("ready",1),("waiting_runner",2),("in_progress",3),
-            ("waiting_acceptance",4),("merger_exhausted",4),("blocked",5)] {
+            ("waiting_acceptance",4),("target_main_confirmed",4),("merger_exhausted",5),("blocked",6)] {
             assert!(sql.contains(&format!("WHEN '{code}' THEN {rank}")));
         }
     }

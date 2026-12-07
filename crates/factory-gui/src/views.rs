@@ -469,12 +469,13 @@ impl App {
                                 let attention = self.online.then(|| {
                                     if snapshot.as_ref().is_some_and(|s| server_supports(s,
                                         factory_protocol::desktop_reads::CAPABILITY)) {
-                                        self.navigation_counts.as_ref().and_then(|n| n.overview_attention).map(|state| {
+                                        self.navigation_counts.as_ref().and_then(|n| n.overview_attention.map(|state| {
                                             use factory_protocol::desktop_reads::OverviewAttention as A;
                                             use crate::overview::FactoryAttention as B;
                                             match state { A::Completed=>B::Completed, A::Waiting=>B::Waiting,
+                                                A::Questions if n.overview_waiting_acceptance => B::WaitingAcceptance,
                                                 A::Working=>B::Working, A::Questions=>B::Questions, A::Blocked=>B::Blocked }
-                                        })
+                                        }))
                                     } else {
                                         snapshot.as_deref().and_then(|s| crate::overview::factory_attention(s, &self.factory_flow, self.settings.project))
                                     }
@@ -508,12 +509,18 @@ impl App {
                                                         egui_phosphor::regular::CLOCK, crate::app::PURPLE,
                                                       crate::tr!("Wartende Intents"),
                                                   ),
-                                               Some(crate::overview::FactoryAttention::Questions) =>
+                                                Some(crate::overview::FactoryAttention::Questions) =>
                                                    design::navigation_row_with_status_icon(
                                                        ui, page.icon(), page.title(), selected,
                                                        egui_phosphor::regular::QUESTION, AMBER,
                                                         crate::tr!("Antwort oder Entscheidung erforderlich"),
-                                                   ),
+                                                    ),
+                                                Some(crate::overview::FactoryAttention::WaitingAcceptance) =>
+                                                    design::navigation_row_with_status_icon(
+                                                        ui, page.icon(), page.title(), selected,
+                                                        design::ACCEPTANCE_ICON, AMBER,
+                                                        crate::tr!("Warten auf Abnahme"),
+                                                    ),
                                                Some(crate::overview::FactoryAttention::Completed) =>
                                                    design::navigation_row_with_status_icon(
                                                        ui, page.icon(), page.title(), selected,
@@ -1004,7 +1011,7 @@ impl App {
             && self.session_working(index, s.questions.iter().filter(|q| question_blocks_prompt(q) && tab.has_question(s, q)));
         if let Some(ticket) = tab.title_intent(s) {
             status.working &= ticket.status.pill_status() == "working";
-            status.glyph = design::status_icon(status.color);
+            status.glyph = design::labeled_status_icon(label.unwrap_or_default(), status.color);
             return status;
         }
         let question = [crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Antwort benötigt")];

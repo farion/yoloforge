@@ -59,6 +59,17 @@ pub fn status_icon(color: Color32) -> &'static str {
 }
 
 const STATUS_ICON_SIZE: f32 = 12.0;
+pub(crate) const ACCEPTANCE_ICON: &str = egui_phosphor::regular::CHECK_CIRCLE;
+
+pub(crate) fn labeled_status_icon(label: &str, color: Color32) -> &'static str {
+    let acceptance = factory_core::TicketState::WaitingAcceptance;
+    if color == crate::app::AMBER && [acceptance.label_de(), acceptance.label_en()].contains(&label) {
+        ACCEPTANCE_ICON
+    } else {
+        status_icon(color)
+    }
+}
+
 const STATUS_ICON_GAP: f32 = 4.0;
 const STATUS_ICON_WIDTH: f32 = STATUS_ICON_SIZE + STATUS_ICON_GAP;
 
@@ -68,7 +79,7 @@ fn paint_status_contents(
     label_inset: f32,
     label: std::sync::Arc<egui::Galley>,
     label_color: Color32,
-    icon: Option<(f32, Color32, f32)>,
+    icon: Option<(f32, Color32, f32, &'static str)>,
 ) {
     let ppp = painter.ctx().pixels_per_point();
     let (round_rect, round_text) = painter.ctx().tessellation_options(|opts| {
@@ -83,10 +94,10 @@ fn paint_status_contents(
         center_y = origin.y + ink_y;
         painter.galley(origin, label, label_color);
     }
-    if let Some((inset, color, angle)) = icon {
+    if let Some((inset, color, angle, glyph)) = icon {
         let angle = if color == crate::app::BLUE { angle } else { 0.0 };
         let mut glyph = painter.layout_no_wrap(
-            status_icon(color).into(), egui::FontId::proportional(STATUS_ICON_SIZE), color,
+            glyph.into(), egui::FontId::proportional(STATUS_ICON_SIZE), color,
         );
         let rotate = egui::emath::Rot2::from_angle(angle);
         let origin = egui::pos2(rect.left() + inset, center_y)
@@ -212,7 +223,7 @@ pub(crate) fn flow_status_text(status: &str) -> &str {
 pub(crate) struct IntentCardPill {
     galley: std::sync::Arc<egui::Galley>,
     color: Color32,
-    icon: bool,
+    icon: Option<&'static str>,
     gear_angle: Option<f32>,
     width: f32,
 }
@@ -221,17 +232,17 @@ impl IntentCardPill {
     pub(crate) fn status(ui: &egui::Ui, reference: &str, status: &str, color: Color32, gear_angle: Option<f32>, max_width: f32) -> Self {
         let status = flow_status_text(status);
         let text = if reference.is_empty() { status.to_owned() } else { format!("{reference}: {status}") };
-        let icon = color != crate::app::MUTED;
+        let icon = (color != crate::app::MUTED).then(|| labeled_status_icon(status, color));
         Self::new(ui, text, color, icon, gear_angle, max_width)
     }
 
     pub(crate) fn tokens(ui: &egui::Ui, tokens: Option<u64>) -> Option<Self> {
-        token_label(tokens).map(|text| Self::new(ui, text, crate::app::MUTED, false, None, ui.available_width()))
+        token_label(tokens).map(|text| Self::new(ui, text, crate::app::MUTED, None, None, ui.available_width()))
     }
 
-    fn new(ui: &egui::Ui, text: String, color: Color32, icon: bool, gear_angle: Option<f32>, max_width: f32) -> Self {
-        let icon = icon && max_width >= 27.0;
-        let insets = 12.0 + if icon { 15.0 } else { 0.0 };
+    fn new(ui: &egui::Ui, text: String, color: Color32, icon: Option<&'static str>, gear_angle: Option<f32>, max_width: f32) -> Self {
+        let icon = icon.filter(|_| max_width >= 27.0);
+        let insets = 12.0 + if icon.is_some() { 15.0 } else { 0.0 };
         let galley = ui.painter().layout_job(elided_text_job(text, egui::FontId::proportional(FLOW_CARD_META_SIZE),
             FLOW_STATUS_TEXT, (max_width - insets).max(1.0), 1));
         let width = (galley.size().x.ceil() + insets).min(max_width);
@@ -252,8 +263,8 @@ impl IntentCardPill {
         let rect = egui::Rect::from_min_size(pos, egui::vec2(self.width, FLOW_PILL_HEIGHT));
         ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, self.color.gamma_multiply(0.45));
         paint_status_contents(&ui.painter().with_clip_rect(rect), rect,
-            if self.icon { 21.0 } else { 6.0 }, self.galley, FLOW_STATUS_TEXT,
-            self.icon.then_some((12.0, self.color, self.gear_angle.unwrap_or(0.0))));
+            if self.icon.is_some() { 21.0 } else { 6.0 }, self.galley, FLOW_STATUS_TEXT,
+            self.icon.map(|glyph| (12.0, self.color, self.gear_angle.unwrap_or(0.0), glyph)));
     }
 }
 
@@ -359,6 +370,7 @@ pub fn badge_frame(fill: Color32) -> egui::Frame {
 }
 
 pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, animate: bool) {
+    let glyph = labeled_status_icon(&text, color);
     let left = f32::from(BADGE_PADDING.left);
     let label_inset = left + STATUS_ICON_WIDTH;
     let insets = label_inset + f32::from(BADGE_PADDING.right);
@@ -375,7 +387,7 @@ pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, anim
         ui.painter().rect_filled(rect, 6, color.gamma_multiply(0.15));
         let angle = gear_angle(ui, animate && color == crate::app::BLUE);
         paint_status_contents(&ui.painter().with_clip_rect(rect), rect, label_inset, label, color,
-            Some((left + STATUS_ICON_SIZE / 2.0, color, angle)));
+            Some((left + STATUS_ICON_SIZE / 2.0, color, angle, glyph)));
     }
 }
 
@@ -535,7 +547,7 @@ fn show_compact_status_pill(
         let left = f32::from(COMPACT_STATUS_PADDING.left);
         let angle = gear_angle(ui, color == crate::app::BLUE);
         paint_status_contents(ui.painter(), rect, left + STATUS_ICON_WIDTH, galley, color,
-            Some((left + STATUS_ICON_SIZE / 2.0, color, angle)));
+            Some((left + STATUS_ICON_SIZE / 2.0, color, angle, labeled_status_icon(text, color))));
     }
     response.on_hover_text(text)
 }
@@ -1690,10 +1702,10 @@ pub fn session_choice(
             ui.painter()
                 .layout_no_wrap(text.to_string(), egui::FontId::proportional(11.5), color);
         let size = galley.size() + egui::vec2(32.0, 8.0);
-        (galley, size, color)
+        (galley, size, color, labeled_status_icon(text, color))
     });
     let title_width =
-        (width - 2.0 * padding - pill.as_ref().map_or(0.0, |(_, size, _)| size.x + 12.0)).max(1.0);
+        (width - 2.0 * padding - pill.as_ref().map_or(0.0, |(_, size, _, _)| size.x + 12.0)).max(1.0);
     let galley = ui.painter().layout(
         title.to_string(),
         egui::TextStyle::Body.resolve(ui.style()),
@@ -1703,7 +1715,7 @@ pub fn session_choice(
     let content_height = galley
         .size()
         .y
-        .max(pill.as_ref().map_or(0.0, |(_, size, _)| size.y));
+        .max(pill.as_ref().map_or(0.0, |(_, size, _, _)| size.y));
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(width, (content_height + 2.0 * padding).max(36.0)),
         egui::Sense::click(),
@@ -1746,7 +1758,7 @@ pub fn session_choice(
         egui::Rect::from_min_size(egui::pos2(rect.left() + padding, title_y), galley.size());
     ui.painter()
         .galley(title_rect.min, galley, ui.visuals().text_color());
-    let _pill_rect = pill.map(|(galley, size, color)| {
+    let _pill_rect = pill.map(|(galley, size, color, glyph)| {
         let pill_rect = egui::Rect::from_min_size(
             egui::pos2(rect.right() - padding - size.x, if title_lines == 1 {
                 rect.center().y - size.y / 2.0
@@ -1760,7 +1772,7 @@ pub fn session_choice(
             (size.y / 2.0).round() as u8,
             color.gamma_multiply(0.18),
         );
-        paint_status_contents(ui.painter(), pill_rect, 24.0, galley, color, Some((14.0, color, 0.0)));
+        paint_status_contents(ui.painter(), pill_rect, 24.0, galley, color, Some((14.0, color, 0.0, glyph)));
         pill_rect
     });
     #[cfg(test)]

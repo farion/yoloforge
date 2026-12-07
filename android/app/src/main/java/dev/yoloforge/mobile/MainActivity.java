@@ -1130,12 +1130,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!intent.isEmpty()&&query.isNull("session"))fresh.put("tickets",new JSONArray().put(client.request("GET","/v1/tasks/"+intent,null)));
         return fresh;
     }
+    private void addNavigationScope(JSONObject query)throws org.json.JSONException{
+        if(projectId!=null){
+            query.put("navigation_project",projectId);
+            if(overviewOnlyProject)query.put("overview_project",projectId);
+        }
+    }
     /** A navigation/filter change reads one page. Never accumulate a history in memory. */
     private boolean scopedView(String view,String query,String role,boolean closed,String bucket,Runnable render){
         try{
             JSONObject wanted=new JSONObject().put("view",view).put("q",query).put("role",role)
                 .put("closed",closed).put("bucket",bucket).put("page_size",25);
             if(projectId!=null&&(!"overview".equals(view)||overviewOnlyProject))wanted.put("project",projectId);
+            addNavigationScope(wanted);
             if("questions".equals(view))wanted.put("inbox",inboxFilter==1?"questions":inboxFilter==2?"problems":"all");
             String key=wanted.toString();
             if(!key.equals(viewKey)){viewKey=key;viewQuery=wanted;}
@@ -1174,6 +1181,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean selectedContext(String intent,String session,Runnable render){
         try{
             JSONObject query=new JSONObject().put("view","intent").put("page_size",25);
+            addNavigationScope(query);
             if(intent!=null)query.put("intent",intent);
             if(session!=null)query.put("session",session);
             JSONObject loaded=snapshot==null?null:snapshot.optJSONObject("_query");
@@ -2100,12 +2108,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){
         if(!online)return;
-        int color=flow.overviewColor();
-        if(color==0)return;
-        String hint=color==RED?"Fehler beheben":color==AMBER?"Antwort oder Entscheidung erforderlich":
-            color==BLUE?"Factory arbeitet":color==PURPLE?"Intents warten auf Technik":"Bereit";
-        ImageView status=icon(statusIcon(color),color);
-        status.setTooltipText(hint);row.setContentDescription("Overview · "+hint);
+        IntentFlow.OverviewAttention attention=flow.overviewAttention(overviewOnlyProject?projectId:null);
+        if(attention==null)return;
+        ImageView status=icon(attention.icon(),attention.color);
+        status.setTooltipText(attention.hint);row.setContentDescription("Overview · "+attention.hint);
         row.addView(status,new LinearLayout.LayoutParams(dp(18),dp(18)));
     }
     private static String ticketReference(JSONObject ticket){

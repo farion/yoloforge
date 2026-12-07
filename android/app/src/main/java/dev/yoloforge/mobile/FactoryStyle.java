@@ -272,14 +272,21 @@ final class FactoryStyle {
     }
 
     static TextView statusPill(Context context,String text,int color) {
-        return statusPill(context,text,color,true);
+        return statusPill(context,text,color,labeledStatusIcon(text,color));
+    }
+
+    static int labeledStatusIcon(String status,int color) {
+        IntentState acceptance=IntentState.WaitingAcceptance;
+        return color==AMBER&&(acceptance.de.equals(status)||acceptance.en.equals(status))
+            ?R.drawable.ic_check_circle:statusIcon(color);
     }
 
     static TextView intentCardStatusPill(Context context,String reference,String status,int color) {
-        return statusPill(context,reference.isEmpty()?status:reference+": "+status,color,color!=MUTED);
+        return statusPill(context,reference.isEmpty()?status:reference+": "+status,color,
+            color==MUTED?0:labeledStatusIcon(status,color));
     }
 
-    private static TextView statusPill(Context context,String text,int color,boolean withIcon) {
+    private static TextView statusPill(Context context,String text,int color,int icon) {
         TextView view=new StatusPill(context);
         view.setTextSize(12);
         view.setIncludeFontPadding(false);
@@ -287,26 +294,26 @@ final class FactoryStyle {
         view.setPaddingRelative(dp(context,9),dp(context,4),dp(context,9),dp(context,4));
         view.setMaxLines(1);
         view.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        updateStatusPill(view,text,color,withIcon);
+        updateStatusPill(view,text,color,icon);
         return view;
     }
 
     static void updateStatusPill(TextView view,String text,int color) {
-        updateStatusPill(view,text,color,true);
+        updateStatusPill(view,text,color,labeledStatusIcon(text,color));
     }
 
-    private static void updateStatusPill(TextView view,String text,int color,boolean withIcon) {
+    private static void updateStatusPill(TextView view,String text,int color,int icon) {
         if(view instanceof StatusPill pill) {
             if(pill.spin!=null){pill.spin.cancel();pill.spin=null;}
         }
         view.setText(text);view.setTextColor(color);
         view.setBackground(fill(view.getContext(),pillFill(color),6));
         view.setTooltipText(text);
-        if(!withIcon){
+        if(icon==0){
             view.setCompoundDrawablesRelative(null,null,null,null);
             return;
         }
-        Drawable glyph=view.getContext().getDrawable(statusIcon(color)).mutate();
+        Drawable glyph=view.getContext().getDrawable(icon).mutate();
         glyph.setTint(color);
         if(color==BLUE&&view instanceof StatusPill pill) {
             var rotation=new android.graphics.drawable.RotateDrawable();

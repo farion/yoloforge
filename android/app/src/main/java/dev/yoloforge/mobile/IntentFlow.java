@@ -574,15 +574,42 @@ final class IntentFlow {
             default -> throw new IncompatibleServer();
         };
     }
-    int overviewColor(){
-        int color=0,priority=-1;
-        for(JSONObject ticket:list("tickets")){
-            if(stage(ticket)<0)continue;
-            int candidate=intentColor(ticket);
-            int rank=candidate==RED?5:candidate==AMBER?4:candidate==BLUE?3:candidate==PURPLE?2:candidate==GREEN?1:0;
-            if(rank>priority){priority=rank;color=candidate;}
+    enum OverviewAttention {
+        COMPLETED(GREEN,"Bereit"), WAITING(PURPLE,"Intents warten auf Technik"), WORKING(BLUE,"Factory arbeitet"),
+        WAITING_ACCEPTANCE(AMBER,IntentState.WaitingAcceptance.de), QUESTIONS(AMBER,"Antwort oder Entscheidung erforderlich"),
+        BLOCKED(RED,"Fehler beheben");
+
+        final int color;
+        final String hint;
+        OverviewAttention(int color,String hint){this.color=color;this.hint=hint;}
+        int icon(){return this==WAITING_ACCEPTANCE?R.drawable.ic_check_circle:statusIcon(color);}
+    }
+    OverviewAttention overviewAttention(String project){
+        JSONObject navigation=child(snapshot,"_navigation");
+        if(navigation!=null&&navigation.has("overview_waiting_acceptance")){
+            return switch(field(navigation,"overview_attention")){
+                case "completed" -> OverviewAttention.COMPLETED;
+                case "waiting" -> OverviewAttention.WAITING;
+                case "working" -> OverviewAttention.WORKING;
+                case "questions" -> navigation.optBoolean("overview_waiting_acceptance")?
+                    OverviewAttention.WAITING_ACCEPTANCE:OverviewAttention.QUESTIONS;
+                case "blocked" -> OverviewAttention.BLOCKED;
+                default -> null;
+            };
         }
-        return color;
+        OverviewAttention attention=null;
+        for(JSONObject ticket:list("tickets")){
+            if((project!=null&&!project.equals(field(ticket,"project_id")))||stage(ticket)<0)continue;
+            OverviewAttention candidate=switch(state(ticket).pillStatus()){
+                case "error" -> OverviewAttention.BLOCKED;
+                case "user" -> permits(ticket,"accept")?OverviewAttention.WAITING_ACCEPTANCE:OverviewAttention.QUESTIONS;
+                case "working" -> OverviewAttention.WORKING;
+                case "ready" -> OverviewAttention.COMPLETED;
+                default -> OverviewAttention.WAITING;
+            };
+            if(attention==null||candidate.compareTo(attention)>0)attention=candidate;
+        }
+        return attention;
     }
     // Technical execution/history/question labels are not canonical Intent state labels.
     static int color(String status){

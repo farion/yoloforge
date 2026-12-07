@@ -3685,6 +3685,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
         let project=app.settings.project.unwrap();
         app.navigation_counts=Some(factory_protocol::desktop_reads::NavigationCounts {
             overview_attention: Some(factory_protocol::desktop_reads::OverviewAttention::Blocked),
+            overview_waiting_acceptance: false,
             project_id:project,intents:123,drafts:4,questions:7,problems:2,discussions:3,
             sync_attention:true,working_sessions:9,activity_working:2,activity_open:1,
         });
