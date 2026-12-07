@@ -1,1 +1,4 @@
 /prompts/**/*.md text eol=lf
+# Keep pinned Swagger distribution bytes unchanged for checksum verification.
+/docs/api/vendor/** -text
+/docs/api/vendor/checksums.json !text

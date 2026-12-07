@@ -18,7 +18,7 @@ DOC = ROOT / "docs/intent-states.md"
 
 
 def outputs():
-    text = CONTRACT.read_text()
+    text = CONTRACT.read_text(encoding="utf-8")
     settings = dict(line[2:].split("=", 1) for line in text.splitlines()
                     if line.startswith("# ") and "=" in line)
     rows = [line.split("\t") for line in text.splitlines()
@@ -131,10 +131,11 @@ def verify_java():
         harness = root / "CheckIntentStates.java"
         harness.write_text("""package dev.yoloforge.mobile;
 final class CheckIntentStates {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws java.io.UnsupportedEncodingException {
+        java.io.PrintStream output = new java.io.PrintStream(System.out, true, "UTF-8");
         for(IntentState state:IntentState.values()) {
             if(IntentState.parse(state.code)!=state) throw new AssertionError();
-            System.out.println(String.join("\\t",state.code,state.name(),state.lifecycle,
+            output.println(String.join("\\t",state.code,state.name(),state.lifecycle,
                 state.column,state.de,state.en,state.actions,Boolean.toString(state.requiresAttention()),state.tone(),state.pillStatus()));
         }
         for(String removed:new String[]{"target_main_blocked","discussion_uncertain","implementation_uncertain"}) {
@@ -146,13 +147,22 @@ final class CheckIntentStates {
     }
 }
 """)
-        subprocess.run(["javac", "-d", directory, str(JAVA), str(harness)], check=True)
-        actual = subprocess.check_output(["java", "-cp", directory,
-            "dev.yoloforge.mobile.CheckIntentStates"], text=True)
-        rows = [line.split("\t") for line in CONTRACT.read_text().splitlines()
+        # Java's class loader expects a regular Windows path, not a Win32 device path.
+        classpath = directory
+        if os.name == "nt":
+            if classpath.startswith("\\\\?\\UNC\\"):
+                classpath = "\\\\" + classpath[len("\\\\?\\UNC\\"):]
+            else:
+                classpath = classpath.removeprefix("\\\\?\\")
+        subprocess.run(["javac", "-encoding", "UTF-8", "-d", directory, str(JAVA), str(harness)],
+                       check=True)
+        actual = subprocess.check_output(["java", "-cp", classpath,
+            "dev.yoloforge.mobile.CheckIntentStates"], encoding="utf-8")
+        text = CONTRACT.read_text(encoding="utf-8")
+        rows = [line.split("\t") for line in text.splitlines()
                 if line and not line.startswith("#")]
         codes = {row[1]: row[0] for row in rows}
-        settings = dict(line[2:].split("=", 1) for line in CONTRACT.read_text().splitlines()
+        settings = dict(line[2:].split("=", 1) for line in text.splitlines()
                         if line.startswith("# ") and "=" in line)
         def attention(row):
             return (row[2] in settings["attention_lifecycles"].split(",")
@@ -181,11 +191,11 @@ def main():
     failed = []
     for path, content in outputs().items():
         if args.check:
-            if not path.exists() or path.read_text() != content:
+            if not path.exists() or path.read_text(encoding="utf-8") != content:
                 failed.append(str(path.relative_to(ROOT)))
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content)
+            path.write_text(content, encoding="utf-8", newline="\n")
     if failed:
         raise SystemExit("Generated state contract differs: " + ", ".join(failed))
     if args.verify_java:

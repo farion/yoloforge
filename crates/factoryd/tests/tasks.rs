@@ -1616,6 +1616,19 @@ fn run_discussion_handoff(from_chat: bool) {
         request_id: RequestId::new(), legacy_revision: None, answer: serde_json::json!({"format":"JSON"}),
     }).unwrap();
     assert_eq!(queued.state, QuestionState::AnswerQueued);
+    let running = store.task_payload(ticket.id).unwrap().status;
+    assert_eq!(running, TicketState::DiscussionRunning);
+    assert_eq!(running.tone(), "info");
+    assert!(!running.requires_attention());
+    store.answer_delivery(runner, queued.id, AnswerDelivery {
+        request_id: RequestId::new(), ownership_epoch: first.ownership_epoch,
+        answer_request: queued.answer_request.unwrap(), state: QuestionState::Rejected,
+    }).unwrap();
+    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::DiscussionNeedsReply);
+    let queued = store.answer_question(queued.id, AnswerQuestion {
+        request_id: RequestId::new(), legacy_revision: None, answer: serde_json::json!({"format":"JSON"}),
+    }).unwrap();
+    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::DiscussionRunning);
     store.answer_delivery(runner, queued.id, AnswerDelivery {
         request_id: RequestId::new(), ownership_epoch: first.ownership_epoch,
         answer_request: queued.answer_request.unwrap(), state: QuestionState::Answered,
@@ -1632,6 +1645,7 @@ fn run_discussion_handoff(from_chat: bool) {
     assert!(questions.iter().any(|q| q.id == queued.id && q.state == QuestionState::Answered));
     let followup_question = questions.iter().find(|q| q.external.external_id == "request_encoding").unwrap();
     assert_eq!(followup_question.state, QuestionState::Pending);
+    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::DiscussionNeedsReply);
     assert_eq!(followup_question.session_id, first.session_id());
     assert!(followup_question.orchestration_note.is_empty());
     let followup_answer = store.answer_question(followup_question.id, AnswerQuestion {
