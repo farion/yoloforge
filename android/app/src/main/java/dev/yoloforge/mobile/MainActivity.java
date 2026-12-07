@@ -1572,13 +1572,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ImageButton more=iconButton(header,R.drawable.ic_dots_three,"Weitere Intent-Aktionen",null);
         OverflowMenu.bind(more,menu->{
             actions.forEach(menu::action);
-            intentActionMenu(menu,flow,ticket);
+            intentActionMenu(menu,flow,ticket,true);
         });
     }
-    private void intentActionMenu(OverflowMenu menu,IntentFlow flow,JSONObject ticket){
+    private void intentActionMenu(OverflowMenu menu,IntentFlow flow,JSONObject ticket,boolean includeAccept){
         for(IntentAction action:IntentAction.values()){
             if(action==IntentAction.Accept){
-                if(IntentFlow.permits(ticket,"accept"))menu.action(action.label,R.drawable.ic_check_circle,
+                if(includeAccept&&IntentFlow.permits(ticket,"accept"))menu.action(action.label,R.drawable.ic_check_circle,
                     intentActionBlocker(flow,ticket,action),()->sendIntentAction(ticket,action));
                 continue;
             }
@@ -1596,6 +1596,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         try{intentAction("POST","/v1/tasks/"+ticket.getString("id")+"/action",new JSONObject()
             .put("expected_revision",ticket.getLong("revision")).put("action",action.code));}
         catch(Exception failure){toast("Intent-Aktion konnte nicht ausgeführt werden.");}
+    }
+    private ImageButton intentAcceptButton(){
+        return intentCardPillAction(this,R.drawable.ic_check_circle,IntentAction.Accept.label);
+    }
+    private void bindIntentAcceptButton(ImageButton button,IntentFlow flow,JSONObject ticket){
+        boolean visible=IntentFlow.permits(ticket,"accept");
+        button.setVisibility(visible?View.VISIBLE:View.GONE);
+        if(!visible){button.setOnClickListener(null);return;}
+        IntentAction action=IntentAction.Accept;
+        String blocked=intentActionBlocker(flow,ticket,action);
+        button.setOnClickListener(v->{
+            if(intentActionBlocker(flow,ticket,action)==null)sendIntentAction(ticket,action);
+        });
+        button.setEnabled(blocked==null);
+        button.setAlpha(blocked==null?1f:0.5f);
+        button.setTooltipText(blocked==null?action.label:action.label+" · "+blocked);
     }
     private String pendingIntentWriteBlocker(){
         try{return vault.get("pending")==null?null:"Der vorherige Auftrag wird gerade abgeglichen.";}
@@ -2021,16 +2037,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         body.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         header.addView(body,new LinearLayout.LayoutParams(0,-2,1));
         if(IntentFlow.permits(ticket,"accept")){
-            IntentAction action=IntentAction.Accept;
-            String blocked=intentActionBlocker(flow,ticket,action);
-            ImageButton accept=intentCardPillAction(this,R.drawable.ic_check_circle,action.label);
+            ImageButton accept=intentAcceptButton();
             header.addView(accept);
-            accept.setOnClickListener(v->{
-                if(intentActionBlocker(flow,ticket,action)==null)sendIntentAction(ticket,action);
-            });
-            accept.setEnabled(blocked==null);
-            accept.setAlpha(blocked==null?1f:0.5f);
-            if(blocked!=null)accept.setTooltipText(action.label+" · "+blocked);
+            bindIntentAcceptButton(accept,flow,ticket);
         }
         bindIntentTitle(body,ticket,false,card);
         card.addView(intentStatusBadge(flow,ticket,flow.working(assigned)),new LinearLayout.LayoutParams(-2,-2));
@@ -2847,8 +2856,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         live.titleStatus.setMaxWidth(dp(104));
         truncate(live.titleStatus);
         LinearLayout.LayoutParams statusSpace=new LinearLayout.LayoutParams(-2,-2);
-        statusSpace.setMarginEnd(dp(8));
-        header.addView(live.titleStatus,header.indexOfChild(screenHeading),statusSpace);
+        statusSpace.setMarginStart(dp(8));
+        int statusIndex=header.indexOfChild(screenHeading)+1;
+        header.addView(live.titleStatus,statusIndex,statusSpace);
+        live.titleAccept=intentAcceptButton();
+        live.titleAccept.setVisibility(View.GONE);
+        header.addView(live.titleAccept,statusIndex+1);
         live.implementationRevision=implementationRevision;
         live.info=info;liveConversation=live;
         bindSessionMenu(header,live);
@@ -2944,7 +2957,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 menu.action("Ohne Umsetzung abschließen",0,live.controls.discussionBlocked(),()->discussion(live.controls.discussion(),"close"));
                 menu.action("Umsetzung einreihen",0,live.controls.discussionBlocked(),()->discussion(live.controls.discussion(),"implement"));
             }
-            if(live.ticket!=null)intentActionMenu(menu,new IntentFlow(snapshot),live.ticket);
+            if(live.ticket!=null)intentActionMenu(menu,new IntentFlow(snapshot),live.ticket,false);
             if(live.direct!=null&&!live.direct.optBoolean("release_agent")&&!"archived".equals(live.direct.optString("state"))){
                 String blocked=!online?"Keine Verbindung zur Factory.":!new IntentFlow(snapshot).supports("direct-confirmed-close-v1")?"Factory aktualisieren.":null;
                 menu.action("Direct abschließen …",0,blocked,()->finishDirect(live.direct));
@@ -2992,6 +3005,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final List<Runnable> questionDrafts=new ArrayList<>();
         private LinearLayout info,directOptions;
         private TextView titleStatus;
+        private ImageButton titleAccept;
         private JSONObject run,ticket,direct;
         private SessionControls controls;
         private long reopeningRevision;
@@ -3253,6 +3267,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 transcript.setVisibility(run==null&&reopeningPrompt==null&&!IntentFlow.permits(ticket,"reopen")?View.GONE:View.VISIBLE);
                 String status=flow.conversationStatus(run,ticket);
                 JSONObject namedIntent=ticket!=null?ticket:run==null?null:flow.sessionIntent(IntentFlow.root(run));
+                bindIntentAcceptButton(titleAccept,flow,namedIntent);
                 String title=namedIntent==null?(run!=null?sessionTitle(run):"OpenCode"):IntentFlow.field(namedIntent,"intent_title");
                 List<IntentFlow.RunChoice> choices=ticket==null||run==null?List.of():flow.runChoices(ticket);
                 InboxRecovery recovery=entry==null?null:InboxRecovery.resolve(flow,ticket,entry.problem(),online,MainActivity.this::problemOpen);

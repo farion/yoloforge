@@ -2978,6 +2978,7 @@ impl App {
             ))
         };
         let status = status.as_ref().map(|(label, color)| (label.as_ref(), *color));
+        let accept = intent.and_then(|(s, ticket)| self.intent_accept_control(s, ticket));
         let more_action = (egui_phosphor::regular::DOTS_THREE, crate::tr!("Weitere OpenCode-Aktionen"));
         let title = tab.display_title(snapshot.as_deref());
         let project = snapshot.as_ref().and_then(|s| s.projects.iter().find(|p| p.id == tab.project));
@@ -2992,14 +2993,17 @@ impl App {
                     ui.label(RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED));
                 }
                 if tab.direct_id.is_none() {
-                    let (_, controls) = design::content_header(ui, &title, [more_action], status, true, false);
-                    Some(controls)
+                    let (_, [more], accept) = design::content_header(ui, &title, [more_action], status, accept, true, false);
+                    Some((more, accept))
                 } else {
-                    design::content_header(ui, &title, [], status, true, false);
+                    design::content_header(ui, &title, [], status, None, true, false);
                     None
                 }
             }).inner;
-        if let Some([more]) = controls {
+        if let Some((more, accept)) = controls {
+            if let (Some(response), Some((_, ticket))) = (accept, intent) {
+                self.handle_intent_accept(ui, ticket, response);
+            }
             #[cfg(test)]
             ui.data_mut(|data| data.insert_temp(egui::Id::new("test-session-more"), more.rect));
             let menu = egui::Popup::menu(&more).show(|ui| {
@@ -3217,12 +3221,21 @@ impl App {
                 action: IntentAction::Accept }));
     }
 
+    fn intent_accept_control(&self, snapshot: &Snapshot, ticket: &Ticket) -> Option<(&'static str, &'static str, Option<&'static str>)> {
+        ticket.status.permits("accept").then(|| (egui_phosphor::regular::CHECK,
+            intent_action_label(IntentAction::Accept), self.intent_accept_blocker(snapshot, ticket)))
+    }
+
     pub(crate) fn intent_accept_button(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket) {
-        if !ticket.status.permits("accept") { return; }
-        let response = design::intent_card_pill_action(ui, egui_phosphor::regular::CHECK,
-            intent_action_label(IntentAction::Accept), self.intent_accept_blocker(snapshot, ticket));
+        if let Some((glyph, label, blocked)) = self.intent_accept_control(snapshot, ticket) {
+            let response = design::intent_card_pill_action(ui, glyph, label, blocked);
+            self.handle_intent_accept(ui, ticket, response);
+        }
+    }
+
+    fn handle_intent_accept(&mut self, _ui: &egui::Ui, ticket: &Ticket, response: egui::Response) {
         #[cfg(test)]
-        ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-intent-accept", ticket.id)), response.rect));
+        _ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-intent-accept", ticket.id)), response.rect));
         if response.clicked() {
             self.accept_intent(ticket);
         }
@@ -3274,7 +3287,6 @@ impl App {
             let supported = server_supports(s, INTENT_ACTION_CAPABILITY);
             let base = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending));
             ui.separator();
-            self.intent_accept_menu(ui, s, ticket);
             for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {
                 // Use the dedicated discussion handoff to preserve discussion history.
                 if action == IntentAction::Implement && ticket.status.is_discussion()
@@ -3290,7 +3302,7 @@ impl App {
                         IntentAction::Implement => crate::tr!("Der Implementer erhält einen neuen Auftrag mit Vorrang, ohne erneute Orchestrierung. Bisherige Arbeitsstände bleiben erhalten; Runner und Projektvorgaben gelten weiterhin."),
                         IntentAction::Validate => crate::tr!("Der Reviewer prüft den gespeicherten Arbeitsstand erneut. Ein früheres Review wird dafür nicht übernommen."),
                         IntentAction::Merge => crate::tr!("Deine Bestätigung ersetzt die Reviewer-Freigabe für diesen Git-Snapshot. Der Merger übernimmt ihn in den Zielbranch, sobald die Git-Prüfungen erfolgreich sind."),
-                        IntentAction::Accept => unreachable!("handled as a separate menu item"),
+                        IntentAction::Accept => unreachable!("acceptance is a header action"),
                     };
                     let title = if action != IntentAction::Merge || ticket.key.is_empty() {
                         intent_action_label(action).to_owned()

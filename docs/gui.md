@@ -328,8 +328,10 @@ auf der Seite vor gewöhnlichen Warteschlangeneinträgen.
 Rückfragen bleiben an ihrer Ausführungsstation mit gelbem Rückfrage-Icon und
 pulsierendem Rand; Fehler bleiben sichtbar. Technisch abgeschlossene Intents
 bleiben ohne Zeitlimit unter „Warten auf Abnahme“. Das Häkchen oben rechts auf
-der Kachel, das Häkchen in der Intent-Liste und „Intent abnehmen“ im Detailmenü
-schließen den Intent ab. Er bleibt danach als „Abgeschlossen“ im Archiv.
+der Kachel, in der Intent-Liste und direkt rechts neben der Status-Pill im
+OpenCode-Kopf schließt den Intent ab. In den separaten Intent-Details ist
+„Intent abnehmen“ weiterhin im Menü verfügbar. Nach der Abnahme bleibt der
+Intent als „Abgeschlossen“ im Archiv.
 Ein Kartenklick öffnet die Aufgabe schreibgeschützt; der Kopf einer
 Ausführungsstation öffnet die zugehörige Session.
 

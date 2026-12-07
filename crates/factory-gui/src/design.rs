@@ -1767,7 +1767,7 @@ pub fn settings_save_button(ui: &mut egui::Ui, blocked: Option<&str>) -> egui::R
 }
 
 pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
-    content_header(ui, title, [], None, false, true).0.expect("dialog close button")
+    content_header(ui, title, [], None, None, false, true).0.expect("dialog close button")
 }
 
 // Let the available width, not a line break in an intent title, decide where to elide.
@@ -1780,16 +1780,18 @@ pub(crate) fn single_line_title(title: &str) -> String {
 }
 
 /// Header actions are ordered from the right edge (or close button) toward the title.
-/// A status pill sits immediately to the left of those actions.
+/// A status pill and its optional compact action sit to the left of those actions.
 pub fn content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str); N],
-    status: Option<(&str, Color32)>, single_line: bool, with_close: bool,
-) -> (Option<egui::Response>, [egui::Response; N]) {
+    status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
+    single_line: bool, with_close: bool,
+) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
     let width = ui.available_width();
     let control_step = ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
     let close_slot = usize::from(with_close);
     let controls_width = (N + close_slot) as f32 * control_step;
-    let available = (width - controls_width).max(1.0);
+    let pill_action_width = pill_action.map_or(0.0, |_| FLOW_PILL_ACTION_SIZE.x + ui.spacing().item_spacing.x);
+    let available = (width - controls_width - pill_action_width).max(1.0);
     let status = status.map(|(text, color)| {
         (text, color, compact_status_galley(ui, text, color, available * 0.45))
     });
@@ -1839,7 +1841,8 @@ pub fn content_header<const N: usize>(
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), title));
     if let Some((text, color, galley)) = status {
         let pill_size = galley.size() + COMPACT_STATUS_PADDING.sum();
-        let origin = egui::pos2(row.right() - controls_width - pill_size.x, title_rect.center().y - pill_size.y / 2.0);
+        let origin = egui::pos2(row.right() - controls_width - pill_action_width - pill_size.x,
+            title_rect.center().y - pill_size.y / 2.0);
         // The tab header is a horizontal control row. Don't inherit its height for the pill.
         let mut pill = ui.new_child(egui::UiBuilder::new().id_salt("title-status")
             .layout(egui::Layout::top_down(egui::Align::LEFT))
@@ -1887,7 +1890,15 @@ pub fn content_header<const N: usize>(
         ui.painter().galley(rect.center() - icon.mesh_bounds.center().to_vec2(), icon, ui.style().interact(&response).text_color());
         action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
     });
-    (close, extra)
+    let pill_action = pill_action.map(|(glyph, label, blocked)| {
+        let origin = egui::pos2(row.right() - controls_width - FLOW_PILL_ACTION_SIZE.x,
+            title_rect.center().y - FLOW_PILL_ACTION_SIZE.y / 2.0);
+        let mut action_ui = ui.new_child(egui::UiBuilder::new().id_salt("title-pill-action")
+            .layout(egui::Layout::top_down(egui::Align::LEFT))
+            .max_rect(egui::Rect::from_min_size(origin, FLOW_PILL_ACTION_SIZE)));
+        intent_card_pill_action(&mut action_ui, glyph, label, blocked)
+    });
+    (close, extra, pill_action)
 }
 
 #[cfg(test)]
@@ -1924,8 +1935,8 @@ mod tests {
             }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     super::action_scope(ui, Some(reason), |ui| {
-                        let (close, [switch]) = super::content_header(ui, "OpenCode",
-                            [(egui_phosphor::regular::BROWSERS, "Switch view")], None, true, with_close);
+                        let (close, [switch], _) = super::content_header(ui, "OpenCode",
+                            [(egui_phosphor::regular::BROWSERS, "Switch view")], None, None, true, with_close);
                         assert_eq!(close.is_some(), with_close);
                         assert!(!switch.enabled());
                         assert!(close.as_ref().is_none_or(|button| !button.enabled()));
