@@ -1678,7 +1678,8 @@ impl TaskDialog {
         modal_id: egui::Id,
     ) -> bool {
         let expanded = !self.read_only && self.advanced;
-        let rows = if expanded { 2.0 } else { 1.0 };
+        let show_execution_options = expanded && (app.online && app.models.managed() || self.has_runner_choice(app));
+        let rows = if show_execution_options { 3.0 } else if expanded { 2.0 } else { 1.0 };
         let footer_height = rows * ui.spacing().interact_size.y + (rows + 1.0) * ui.spacing().item_spacing.y
             + if expanded { 44.0 } else { 20.0 };
         let body = egui::ScrollArea::vertical()
@@ -1688,9 +1689,9 @@ impl TaskDialog {
             .show(ui, |ui| self.show_body(ui, app));
         ui.separator();
         let close = if self.read_only {
-            body.inner || ui.horizontal(|ui| self.show_footer(ui, app, false)).inner
+            body.inner || ui.horizontal(|ui| self.show_footer(ui, app, false, false)).inner
         } else {
-            self.show_footer(ui, app, body.inner)
+            self.show_footer(ui, app, body.inner, show_execution_options)
         };
         #[cfg(test)]
         ui.ctx().data_mut(|data| {
@@ -1935,9 +1936,14 @@ impl TaskDialog {
         });
     }
 
+    const RUNNER_CHOICE_WIDTH: f32 = 110.0;
+
+    fn has_runner_choice(&self, app: &App) -> bool {
+        self.draft.requested_runner.is_some() || app.snapshot.as_deref()
+            .is_some_and(|s| server_supports(s, INTENT_RUNNER_CAPABILITY))
+    }
+
     fn show_runner(&mut self, ui: &mut egui::Ui, app: &App, editable: bool) {
-        let supports = app.snapshot.as_deref().is_some_and(|s| server_supports(s, INTENT_RUNNER_CAPABILITY));
-        if !supports && self.draft.requested_runner.is_none() { return; }
         let mut runners = app.snapshot.iter().flat_map(|s| &s.runners)
             .filter(|r| !app.runner_removed(r.id) && !r.capabilities.iter().any(|c|
                 c == factory_protocol::project_sync::MERGER_WORKER_CAPABILITY)).collect::<Vec<_>>();
@@ -1947,7 +1953,7 @@ impl TaskDialog {
             .map_or(crate::tr!("Runner nicht verfügbar"), |r| r.name.as_str()));
         ui.add_enabled_ui(editable, |ui| {
             let response = egui::ComboBox::from_id_salt(("intent-runner", self.id))
-                .width(110.0).truncate().selected_text(text).show_ui(ui, |ui| {
+                 .width(Self::RUNNER_CHOICE_WIDTH).truncate().selected_text(text).show_ui(ui, |ui| {
                     ui.set_min_width(180.0);
                     egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
                         for (id, name) in std::iter::once((None, "Auto Runner"))
@@ -2127,7 +2133,7 @@ impl TaskDialog {
         self.request.is_none()
     }
 
-    fn show_footer(&mut self, ui: &mut egui::Ui, app: &mut App, submit_from_prompt: bool) -> bool {
+    fn show_footer(&mut self, ui: &mut egui::Ui, app: &mut App, submit_from_prompt: bool, show_execution_options: bool) -> bool {
         if self.read_only {
             let execution = app.snapshot.as_ref().and_then(|s| {
                 let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket)?;
@@ -2161,61 +2167,71 @@ impl TaskDialog {
         }
         ui.add_space(8.0);
         if self.advanced {
-        ui.horizontal(|ui| {
-            let editable=self.request.is_none();
-            if app.online && app.models.managed() {
-                 let runner_width = if self.draft.requested_runner.is_some() || app.snapshot.as_deref()
-                     .is_some_and(|s| server_supports(s, INTENT_RUNNER_CAPABILITY)) { 134.0 } else { 0.0 };
-                 let model_width = (ui.available_width() - 292.0 - runner_width).clamp(120.0, 420.0);
-                design::action_scope(ui, design::pending(!editable), |ui| {
-                    let _model_control = ui.scope(|ui| {
-                        ui.set_width(model_width);
-                        self.show_model(ui, app);
-                    });
-                    #[cfg(test)]
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-model", self.id)), _model_control.response.rect));
+            let editable = self.request.is_none();
+            if show_execution_options {
+                let show_runner = self.has_runner_choice(app);
+                ui.horizontal(|ui| {
+                    if app.online && app.models.managed() {
+                        let runner_space = if show_runner {
+                            Self::RUNNER_CHOICE_WIDTH + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x
+                        } else { 0.0 };
+                        let model_width = (ui.available_width() - runner_space).clamp(132.0, 420.0);
+                        design::action_scope(ui, design::pending(!editable), |ui| {
+                            let _model_control = ui.scope(|ui| {
+                                ui.set_width(model_width);
+                                self.show_model(ui, app);
+                            });
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-model", self.id)), _model_control.response.rect));
+                        });
+                    }
+                    if show_runner {
+                        self.show_runner(ui, app, editable);
+                    }
                 });
-             }
-             self.show_runner(ui, app, editable);
-             let knowledge = design::action_widget(ui, egui::Checkbox::new(&mut self.draft.include_project_knowledge,
-                crate::tr!("Projektwissen hinzufügen")), design::pending(!editable));
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-knowledge", self.id)), knowledge.rect));
-            if knowledge.changed() {
-                self.dirty = true;
-                app.settings.task_include_project_knowledge = self.draft.include_project_knowledge;
-                app.settings_dirty = true;
             }
-             let attachments = design::icon_button(ui,egui_phosphor::regular::PAPERCLIP,crate::tr!("Bilder und Dateien hinzufügen"),design::pending(!editable));
-             #[cfg(test)]
-             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-attachments", self.id)), attachments.rect));
-             if attachments.clicked() {app.backend.pick_attachments(self.id);}
-              if app.online {
-              ui.add_enabled_ui(editable, |ui| {
-                 let (button, _) = egui::containers::menu::MenuButton::new("MCPs")
-                     .config(egui::containers::menu::MenuConfig::new()
-                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
-                     .ui(ui, |ui| {
-                         ui.set_min_width(220.0);
-                         let changed = egui::ScrollArea::vertical()
-                             .max_height((ui.ctx().content_rect().height() - 128.0).clamp(80.0, 320.0))
-                             .show(ui, |ui| crate::mcp_settings::task_choices(ui, app, self.draft.project, &mut self.draft.local_mcps)).inner;
-                         if changed {
-                             self.dirty = true;
-                         }
-                      });
-                 #[cfg(test)]
-                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-mcps", self.id)), button.rect));
-                   design::action_tooltip(ui, button, design::pending(!editable)).on_hover_text(crate::tr!("MCPs für diese Aufgabe auswählen"))
-                       .on_hover_cursor(egui::CursorIcon::PointingHand);
-               });
-              }
-        });
-        ui.add_space(8.0);
-        let _separator = ui.separator();
-        #[cfg(test)]
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-footer-divider", self.id)), _separator.rect));
-        ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let knowledge = design::action_widget(ui, egui::Checkbox::new(&mut self.draft.include_project_knowledge,
+                    crate::tr!("Projektwissen hinzufügen")), design::pending(!editable));
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-knowledge", self.id)), knowledge.rect));
+                if knowledge.changed() {
+                    self.dirty = true;
+                    app.settings.task_include_project_knowledge = self.draft.include_project_knowledge;
+                    app.settings_dirty = true;
+                }
+                let attachments = design::icon_button(ui, egui_phosphor::regular::PAPERCLIP,
+                    crate::tr!("Bilder und Dateien hinzufügen"), design::pending(!editable));
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-attachments", self.id)), attachments.rect));
+                if attachments.clicked() { app.backend.pick_attachments(self.id); }
+                if app.online {
+                    ui.add_enabled_ui(editable, |ui| {
+                        let (button, _) = egui::containers::menu::MenuButton::new("MCPs")
+                            .config(egui::containers::menu::MenuConfig::new()
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+                            .ui(ui, |ui| {
+                                ui.set_min_width(220.0);
+                                let changed = egui::ScrollArea::vertical()
+                                    .max_height((ui.ctx().content_rect().height() - 128.0).clamp(80.0, 320.0))
+                                    .show(ui, |ui| crate::mcp_settings::task_choices(ui, app, self.draft.project, &mut self.draft.local_mcps)).inner;
+                                if changed {
+                                    self.dirty = true;
+                                }
+                            });
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-mcps", self.id)), button.rect));
+                        design::action_tooltip(ui, button, design::pending(!editable))
+                            .on_hover_text(crate::tr!("MCPs für diese Aufgabe auswählen"))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    });
+                }
+            });
+            ui.add_space(8.0);
+            let _separator = ui.separator();
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-footer-divider", self.id)), _separator.rect));
+            ui.add_space(8.0);
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 24.0;

@@ -546,8 +546,9 @@ fn task_action_checkboxes_persist_and_offline_has_one_action_without_mcps() {
 }
 
 #[test]
-fn task_model_choice_is_below_the_prompt_without_surrounding_labels() {
+fn task_advanced_options_use_two_rows_without_widening_the_dialog() {
     let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());
     crate::model_settings::seed(&mut app, true);
     let project = app.settings.project.unwrap();
     let factory = app.models.factory.value.as_mut().unwrap();
@@ -557,37 +558,50 @@ fn task_model_choice_is_below_the_prompt_without_surrounding_labels() {
         Some(factory_protocol::models::ProjectModelSettings {
             revision: Revision(1), roles: Default::default(),
         });
-    let mut dialog = Dialog::task(app.server.clone(), project, None);
-    if let Dialog::Task(task) = &mut dialog { task.advanced = true; }
     let ctx = app.backend.context().clone();
-    let render = |app: &mut App, dialog: &mut Dialog| ctx.run(egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
-        ..Default::default()
-    }, |ctx| { dialog.show(ctx, app); });
-    for _ in 0..3 { let _ = render(&mut app, &mut dialog); }
-    let output = render(&mut app, &mut dialog);
-    let mut text = vec![];
-    for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|t| t == "Default (gpt-6.2-sol / OpenAI Arbeit)"));
-    assert!(text.iter().any(|t| t == "Projektwissen hinzufügen"));
-    assert!(!text.iter().any(|t| t == "Implementer-Modell" || t == "OpenAI Arbeit · gpt-6.2-sol"));
-    let prompt: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-task-prompt"))).unwrap();
-    let model_position = output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::epaint::Shape::Text(text) if text.galley.job.text == "Default (gpt-6.2-sol / OpenAI Arbeit)" => Some(text.pos),
-        _ => None,
-    }).unwrap();
-    assert!(model_position.y >= prompt.bottom());
-    let Dialog::Task(task) = &dialog else { unreachable!() };
-    let rect = |key| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new((key, task.id)))).unwrap();
-    let model = rect("test-task-model");
-    let runner = rect("test-task-knowledge");
-    let attachments = rect("test-task-attachments");
-    let mcps = rect("test-task-mcps");
-    assert!(model.width() >= 300.0 && model.width() <= 421.0);
-    assert!(model.right() < runner.left() && runner.right() < attachments.left() && attachments.right() < mcps.left());
-    assert!((model.center().y - runner.center().y).abs() < 1.0);
-    let queue: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-task-action", task.id, false)))).unwrap();
-    assert!(queue.top() > mcps.bottom());
+    for size in [egui::vec2(1360.0, 900.0), egui::vec2(680.0, 400.0)] {
+        let mut dialog = Dialog::task(app.server.clone(), project, None);
+        let Dialog::Task(task) = &dialog else { unreachable!() };
+        let id = task.id;
+        let modal_id = egui::Id::new(("factory-task", id));
+        let modal_rect = || ctx.memory(|m| m.area_rect(modal_id)).unwrap();
+        let render = |app: &mut App, dialog: &mut Dialog| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| { dialog.show(ctx, app); });
+        for _ in 0..3 { let _ = render(&mut app, &mut dialog); }
+        let collapsed = modal_rect();
+        let Dialog::Task(task) = &mut dialog else { unreachable!() };
+        task.advanced = true;
+        for _ in 0..3 { let _ = render(&mut app, &mut dialog); }
+        let output = render(&mut app, &mut dialog);
+        let expanded = modal_rect();
+        assert!((expanded.width() - collapsed.width()).abs() < 1.0, "{collapsed:?} {expanded:?}");
+        let mut text = vec![];
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|t| t == "Default (gpt-6.2-sol / OpenAI Arbeit)"));
+        assert!(text.iter().any(|t| t == "Projektwissen hinzufügen"));
+        assert!(!text.iter().any(|t| t == "Implementer-Modell" || t == "OpenAI Arbeit · gpt-6.2-sol"));
+
+        let rect = |key| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new((key, id)))).unwrap();
+        let (model, runner) = (rect("test-task-model"), rect("test-task-runner"));
+        let (knowledge, attachments, mcps) = (rect("test-task-knowledge"), rect("test-task-attachments"), rect("test-task-mcps"));
+        let divider = rect("test-task-footer-divider");
+        let queue: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-task-action", id, false)))).unwrap();
+        let (body, _): (egui::Rect, egui::Vec2) = ctx.data_mut(|d| d.get_temp(modal_id.with("test-body-scroll"))).unwrap();
+        assert!(body.bottom() <= model.top());
+        assert!(model.width() >= 300.0 && model.width() <= 421.0);
+        assert!(model.right() < runner.left() && (model.center().y - runner.center().y).abs() < 1.0);
+        assert!(model.bottom().max(runner.bottom()) < knowledge.top());
+        assert!(knowledge.right() < attachments.left() && attachments.right() < mcps.left());
+        for action in [attachments, mcps] {
+            assert!((action.center().y - knowledge.center().y).abs() < 1.0);
+        }
+        assert!(mcps.bottom() < divider.top() && divider.bottom() < queue.top());
+        for control in [model, runner, knowledge, attachments, mcps, queue] {
+            assert!(expanded.contains_rect(control) && control.bottom() <= size.y, "{control:?} in {expanded:?}");
+        }
+    }
     assert!(app.settings.pending.is_empty());
 }
 
@@ -5679,7 +5693,7 @@ fn advanced_intent_composer_does_not_offer_existing_sessions() {
 }
 
 #[test]
-fn task_composer_has_attachments_above_prompt_and_two_footer_rows() {
+fn task_composer_has_attachments_above_prompt_and_fixed_footer_actions() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
     let mut dialog = Dialog::task(app.server.clone(), app.settings.project.unwrap(), None);
