@@ -123,7 +123,8 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
             c.id,c.state,CASE WHEN c.id=i.merger_command THEN 'merger' ELSE 'engineer' END
             FROM project_integrations i JOIN project_validation_runs v ON v.integration=i.sequence
             LEFT JOIN project_engineer_requests q ON q.project_id=i.project_id AND q.validation_run=v.id
-            LEFT JOIN commands c ON c.id=COALESCE(i.merger_command,q.command_id,v.engineer_command,v.repair_command)
+            LEFT JOIN commands c ON c.id=COALESCE(CASE WHEN i.status='conflict' THEN i.merger_command END,
+                q.command_id,v.engineer_command,v.repair_command)
             WHERE i.project_id=ANY($1::text[]) AND i.status IN ('proposed','conflict')
             ORDER BY i.project_id,i.sequence,v.sequence DESC")?;
         for row in statement.query_map([keys.clone()],|r|Ok((r.get::<_,String>(0)?,wire::IntegrationCheck {
