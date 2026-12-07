@@ -4346,19 +4346,7 @@ pub fn badge(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
     });
 }
 pub fn status_badge(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
-    crate::design::badge_frame(color.gamma_multiply(0.15)).show(ui, |ui| {
-        ui.spacing_mut().interact_size.y = 0.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let (_, rect) = ui.allocate_space(egui::vec2(12.0,12.0));
-            let angle = if color == BLUE {
-                ui.ctx().request_repaint_after(Duration::from_millis(33));
-                Some((ui.input(|i|i.time).rem_euclid(2.4)/2.4) as f32 * std::f32::consts::TAU)
-            } else { None };
-            crate::design::paint_status_icon(ui,rect.center(),12.0,color,angle);
-            ui.label(RichText::new(text.into()).color(color).strong());
-        });
-    });
+    crate::design::status_badge(ui, text.into(), color, true);
 }
 pub fn card() -> egui::Frame {
     egui::Frame::new()

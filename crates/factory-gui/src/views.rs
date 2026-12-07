@@ -4237,18 +4237,7 @@ fn analysis_gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
 }
 
 fn intent_status_badge(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket, animate: bool) {
-    let status = task_display_status(snapshot, ticket);
-    let color = intent_pill_color(ticket.status);
-    let angle = analysis_gear_angle(ui, animate && color == BLUE);
-    design::badge_frame(color.gamma_multiply(0.15)).show(ui, |ui| {
-        ui.spacing_mut().interact_size.y = 0.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let (_, rect) = ui.allocate_space(egui::vec2(12.0, 12.0));
-            design::paint_status_icon(ui, rect.center(), 12.0, color, Some(angle));
-            ui.label(RichText::new(status).color(color).strong());
-        });
-    });
+    design::status_badge(ui, task_display_status(snapshot, ticket).into(), intent_pill_color(ticket.status), animate);
 }
 
 pub(crate) fn intent_pill_color(state: TicketState) -> egui::Color32 {
