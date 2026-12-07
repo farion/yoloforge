@@ -592,15 +592,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ProjectSync.Status status=projectSyncStatus(projectId).summary;
         if(status==syncIndicatorStatus)return;
         syncIndicatorStatus=status;
-        syncIndicator.clearAnimation();
-            syncIndicator.setImageResource(status.icon());
-            syncIndicator.setColorFilter(status.color());
-            syncIndicator.setTooltipText(status.label);
-            syncMenuRow.setContentDescription("Synchronisierung · "+status.label);
-            TextView title=(TextView)syncMenuRow.getChildAt(3);
-            title.setSingleLine(false);title.setMaxLines(2);
-            title.setText(status==ProjectSync.Status.CURRENT?"Synchronisierung":"Synchronisierung\n"+status.label);
-            syncMenuRow.setMinimumHeight(dp(status==ProjectSync.Status.CURRENT?44:62));
+        syncIndicator.setImageResource(status.icon());
+        syncIndicator.setColorFilter(status.color());
+        syncIndicator.setTooltipText(status.label);
+        syncMenuRow.setContentDescription("Synchronisierung · "+status.label);
+        animateNavigationGear(syncIndicator,status==ProjectSync.Status.RUNNING);
     }
     private void addConnectionMenuRow(LinearLayout rows){
         connectionMenuRow=navigationRow(rows,R.drawable.ic_plugs_connected,connectionStatus(),false,0,AMBER,this::connectionDetails);
@@ -2004,6 +2000,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ImageView status=icon(statusIcon(color),color);
         status.setTooltipText(hint);row.setContentDescription("Overview · "+hint);
         row.addView(status,new LinearLayout.LayoutParams(dp(18),dp(18)));
+        animateNavigationGear(status,color==BLUE);
+    }
+    private static void animateNavigationGear(ImageView icon,boolean working){
+        icon.clearAnimation();
+        if(!working||!android.animation.ValueAnimator.areAnimatorsEnabled())return;
+        var spin=new android.view.animation.RotateAnimation(0,360,
+            android.view.animation.Animation.RELATIVE_TO_SELF,0.5f,
+            android.view.animation.Animation.RELATIVE_TO_SELF,0.5f);
+        spin.setDuration(2400);
+        spin.setRepeatCount(android.view.animation.Animation.INFINITE);
+        spin.setInterpolator(new android.view.animation.LinearInterpolator());
+        icon.startAnimation(spin);
     }
     private static String ticketReference(JSONObject ticket){
         return IntentFlow.field(ticket,"key");

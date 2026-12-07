@@ -512,9 +512,9 @@ pub(crate) fn local_copy_warning(ui: &mut egui::Ui, app: &mut App) {
 
 pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::Response {
     let status = summary(app);
-    if status!=Status::Current {
-        return design::navigation_row_with_status_detail(ui,Page::Synchronization.icon(),Page::Synchronization.title(),
-            selected,status.icon(),status.color(),status.label());
+    if status == Status::Syncing {
+        return design::navigation_row_with_activity(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
+            selected, app.factory_flow.motion, status.color(), status.label());
     }
     design::navigation_row_with_status_icon(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
         selected, status.icon(), status.color(), status.label())
@@ -845,8 +845,10 @@ mod tests {
                 assert!(occurrences(&output,crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie."))>0);
                 let menu=app.backend.context().data(|d|d.get_temp::<egui::Rect>(
                     egui::Id::new(("test-project-navigation",Page::Synchronization)))).unwrap();
-                assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
+                assert!(!output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
                     if t.galley.job.text==crate::tr!("Lokale Kopie nicht synchron") && menu.contains(t.pos))));
+                assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
+                    if t.galley.job.text==egui_phosphor::regular::CLOCK && menu.contains(t.pos))));
             }
         }
         app.local_copy_status.get_mut(&project).unwrap().commit=Some("a".repeat(40));
@@ -1165,9 +1167,16 @@ mod tests {
         let mut app = fixture();
         let project = app.settings.project.unwrap();
         let ctx = app.backend.context().clone();
-        let draw = |app: &App, time| ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| { navigation(ui, app, false); });
-        });
+        let draw = |app: &App, time| {
+            let output = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert_eq!(navigation(ui, app, false).rect.height(), design::LIST_ROW_HEIGHT);
+                });
+            });
+            assert!(!output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.job.text == summary(app).label())));
+            output
+        };
         let contains = |output: &egui::FullOutput, icon: &str, color| output.shapes.iter().any(|s|
             matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == icon && t.fallback_color == color));
         assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
@@ -1200,6 +1209,15 @@ mod tests {
         let first = draw(&app, 0.0);
         assert!(contains(&first, egui_phosphor::regular::GEAR_SIX, BLUE));
         assert!(!contains(&first, egui_phosphor::regular::CLOCK, AMBER));
+        let angle = |output: &egui::FullOutput| output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX => Some(t.angle),
+            _ => None,
+        });
+        app.factory_flow.motion = true;
+        let earlier = angle(&draw(&app, 0.2)).unwrap();
+        assert!(angle(&draw(&app, 0.4)).unwrap() > earlier);
+        app.factory_flow.motion = false;
+        assert_eq!(angle(&draw(&app, 0.5)), Some(0.0));
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(), "conflict".into());
         assert_eq!(summary(&app),Status::Syncing,"Live automatic work takes priority over an old retry diagnostic");

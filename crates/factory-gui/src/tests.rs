@@ -3534,6 +3534,7 @@ fn overview_navigation_gear_rotates_only_during_factory_activity() {
         let gear = output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX
                 && row.contains(t.pos) => {
+                assert_eq!(t.fallback_color, crate::app::BLUE);
                 let center = t.pos + egui::emath::Rot2::from_angle(t.angle) * t.galley.mesh_bounds.center().to_vec2();
                 assert!((center.x - (row.right() - 26.0)).abs() < 0.1);
                 assert!((center.y - row.center().y).abs() < 0.1);

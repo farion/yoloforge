@@ -473,9 +473,10 @@ Einzelauswahl pro Commit und kein automatisches Stash, Reset oder Verwerfen.
 Nach dem Review zeigen Intents bis zur Integration **Reintegrieren** in Liste
 und Overview. Sie sind erledigt, sobald ihr Ergebnis im Factory-Stand liegt;
 offline Targets verzögern den Abschluss nicht. Laufende Integrationen und
-Target-Abgleiche sind auch am Menüpunkt Synchronisation sichtbar.
+Target-Abgleiche sind auch am Menüpunkt Synchronisierung als blaues, drehendes
+Zahnrad sichtbar.
 Ein abweichender lokaler Stand bleibt auch bei lokalen Änderungen als
-**Lokale Kopie nicht synchron** sichtbar: als Text unter dem Sync-Menüpunkt
+**Lokale Kopie nicht synchron** sichtbar: im Tooltip des Statussymbols
 und als Hinweis in der Desktop-Intentsansicht. Die Sync-Ansicht zeigt den
 lokalen und den Factory-Commit getrennt. „Wartet auf Abnahme“ bestätigt nicht,
 dass eine lokale Kopie den Factory-Stand bereits übernommen hat.
