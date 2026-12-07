@@ -41,25 +41,41 @@ async fn report(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,id:Requ
 
 pub(crate) async fn execute(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:wire::Job) {
     let offset=Arc::new(AtomicU64::new(0));
-    let heartbeat={
+    let mut heartbeat={
         let (client,offset,job)=(client.clone(),offset.clone(),job.clone());
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(5)).await;
-                if !matches!(client.update_project_check(runner,reg,job.id,
-                    &wire::Update{offset:offset.load(Ordering::SeqCst),..Default::default()}).await,Ok(true)) {
-                    break;
-                }
+                report(&client,runner,reg,job.id,
+                    &wire::Update{offset:offset.load(Ordering::SeqCst),..Default::default()}).await?;
             }
+            #[allow(unreachable_code)]
+            Ok::<(),anyhow::Error>(())
         })
     };
-    let result=run(client,runner,reg,&job,&offset).await;
+    let result=tokio::select! {
+        result=run(client,runner,reg,&job,&offset)=>result,
+        _=&mut heartbeat=>Err(anyhow::anyhow!("Runner validation lease could not be renewed; execution stopped")),
+    };
     heartbeat.abort();
     if let Err(error)=result {
         let _=report(client,runner,reg,job.id,&wire::Update {
             offset:offset.load(Ordering::SeqCst),log:format!("\nValidation execution error: {error:#}\n"),
             exit_code:Some(2),script_error:true,
         }).await;
+    }
+}
+
+struct ProcessGroup(Option<u32>);
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        if let Some(pid)=self.0 {
+            #[cfg(unix)]
+            unsafe {libc::kill(-(pid as i32),libc::SIGKILL);}
+            #[cfg(windows)]
+            let _=std::process::Command::new("taskkill")
+                .args(["/PID",&pid.to_string(),"/T","/F"]).spawn();
+        }
     }
 }
 
@@ -81,7 +97,9 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
         let name_upper=name.to_string_lossy().to_ascii_uppercase();
         if matches!(name_upper.as_str(),"FACTORY_TOKEN"|"FACTORY_TOKEN_FILE"|"BASH_ENV"|"ENV"|
             "DATABASE_URL"|"TEST_DATABASE_URL"|"FACTORY_TEST_DATABASE_URL"|"FACTORY_TEST_POSTGRES_URL"|
-            "PGHOST"|"PGPORT"|"PGDATABASE"|"PGUSER"|"PGPASSWORD"|"PGSERVICE") {
+            "PGHOST"|"PGPORT"|"PGDATABASE"|"PGUSER"|"PGPASSWORD"|"PGSERVICE"|
+            "GIT_DIR"|"GIT_WORK_TREE"|"GIT_INDEX_FILE"|"GIT_OBJECT_DIRECTORY"|"GIT_COMMON_DIR"|
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES") {
             command.env_remove(name);
         }
     }
@@ -91,6 +109,7 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     #[cfg(unix)]
     command.process_group(0);
     let mut child=command.spawn().context("Cannot start validation Bash interpreter")?;
+    let _group=ProcessGroup(child.id());
     let (sender,mut receiver)=mpsc::channel(16);
     let stdout=tokio::spawn(pipe(child.stdout.take().context("Missing stdout")?,sender.clone()));
     let stderr=tokio::spawn(pipe(child.stderr.take().context("Missing stderr")?,sender));
@@ -104,6 +123,16 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
         stdout.await?;
         stderr.await?;
         let status=child.wait().await?;
+        if status.success() {
+            let source=root.clone();let oid=job.commit.clone();
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                ensure!(crate::workspace::git(&source,&["rev-parse","HEAD"])?==oid,
+                    "Validator changed its pinned commit");
+                ensure!(crate::workspace::git(&source,&["diff","--name-only","HEAD","--"])?.is_empty(),
+                    "Validator modified tracked source files; validation cannot authorize integration");
+                Ok(())
+            }).await??;
+        }
         // A validator may explicitly use exit 2 for tooling/setup problems.
         // Other failures are diagnosed by the Engineer before code repair.
         report(client,runner,reg,job.id,&wire::Update {offset:offset.load(Ordering::SeqCst),

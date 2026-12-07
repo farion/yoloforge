@@ -118,8 +118,17 @@ impl Store {
                 // A diagnosis without changes must trigger the appropriate repair,
                 // not falsely revalidate the same failing tree.
                 let command=super::command_storage::load(&db,input.command)?;
-                let product=matches!(&command.result,Some(CommandOutput::Agent{agent})
-                    if agent.summary.lines().any(|line|line.starts_with("FACTORY_CHECK_PRODUCT_ERROR:")));
+                let diagnosis=match &command.result {
+                    Some(CommandOutput::Agent{agent})=>agent.summary.lines()
+                        .find_map(|line|line.strip_prefix("FACTORY_CHECK_PRODUCT_ERROR:"))
+                        .and_then(|id|id.parse::<RequestId>().ok()),
+                    _=>None,
+                };
+                let product=if let Some(id)=diagnosis {
+                    db.query_row("SELECT EXISTS(SELECT 1 FROM project_validation_runs WHERE id=$1
+                        AND integration=$2 AND commit_oid=$3 AND state IN ('failed','script_error'))",
+                        params![id.to_string(),sequence,candidate],|r|r.get::<_,bool>(0))?
+                } else {false};
                 if product {
                     db.execute("UPDATE project_integrations SET status='conflict',oid=resolution_oid,
                         resolution_oid=NULL,merger_command=NULL,merger_prepare=NULL,retry_after_ms=0 WHERE sequence=$1",[sequence])?;
@@ -163,6 +172,7 @@ impl Store {
             JOIN project_integrations i ON i.sequence=v.integration JOIN active_projects p ON p.id=i.project_id
             WHERE v.state='queued' AND NOT p.paused AND i.status='proposed' AND i.resolution_oid=v.commit_oid
             AND EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
+            AND (p.mapping_kind IS DISTINCT FROM 'runner' OR p.mapping_runner=$1)
             AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.project_id=p.id AND r.active=1)
             ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED",
             [runner.to_string()],|r|Ok(wire::Job {
@@ -185,6 +195,18 @@ impl Store {
         }
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
+        // A terminal acknowledgement can be lost. Recognize an identical
+        // replay without changing the result or executing the script again.
+        if let Some(code)=input.exit_code {
+            let duplicate:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_validation_runs
+                WHERE id=$1 AND runner_id=$2 AND registration=$3 AND state IN ('succeeded','failed','script_error')
+                AND exit_code=$4 AND octet_length(log_utf8)=$5
+                AND substring(log_utf8 FROM $6::integer)=$7::bytea)",
+                params![id.to_string(),runner.to_string(),registration.to_string(),code,
+                    input.offset.saturating_add(input.log.len() as u64),input.offset.saturating_add(1),input.log.as_bytes()],
+                |r|r.get(0))?;
+            if duplicate {return Ok(true);}
+        }
         let row=db.query_row("SELECT v.integration,i.project_id,v.commit_oid,v.log_utf8
             FROM project_validation_runs v JOIN project_integrations i ON i.sequence=v.integration
             WHERE v.id=$1 AND v.runner_id=$2 AND v.registration=$3 AND v.state='running'
@@ -207,7 +229,7 @@ impl Store {
             Some(_)=>if input.script_error {"script_error"} else {"failed"},
         };
         db.execute("UPDATE project_validation_runs SET state=$1,log_utf8=$2,exit_code=$3,
-            finished_ms=$4,lease_until=$5,registration=CASE WHEN $1='running' THEN registration ELSE NULL END WHERE id=$6",
+            finished_ms=$4,lease_until=$5 WHERE id=$6",
             params![state,log,input.exit_code,input.exit_code.map(|_|crate::unix_ms()),crate::unix_ms()+LEASE,id.to_string()])?;
         let project:ProjectId=project.parse().map_err(|_|StoreError::Internal)?;
         if matches!(state,"failed"|"script_error") {

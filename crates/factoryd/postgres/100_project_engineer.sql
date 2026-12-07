@@ -12,7 +12,7 @@ CREATE TABLE project_validation_runs (
     log_utf8 BYTEA NOT NULL DEFAULT ''::bytea,
     engineer_command TEXT REFERENCES commands(id),
     repair_command TEXT REFERENCES commands(id),
-    CHECK ((state='running') = (registration IS NOT NULL))
+    CHECK (state<>'running' OR registration IS NOT NULL)
 );
 CREATE UNIQUE INDEX project_validation_candidate ON project_validation_runs(integration,commit_oid)
     WHERE state<>'interrupted';
