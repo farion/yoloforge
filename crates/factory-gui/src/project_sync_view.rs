@@ -245,7 +245,8 @@ fn target_label(phase: wire::TargetPhase, current: bool, connected: bool) -> &'s
     if !connected {return crate::tr!("Warte auf Sync · GUI offline");}
     match phase {
         wire::TargetPhase::Syncing=>crate::tr!("Synchronisieren"),
-        wire::TargetPhase::LocalChanges=>crate::tr!("Warte auf Sync · lokale Änderungen"),
+        wire::TargetPhase::LocalChanges if !current=>crate::tr!("Lokale Kopie nicht synchron"),
+        wire::TargetPhase::LocalChanges=>crate::tr!("Lokale Änderungen werden abgeglichen"),
         wire::TargetPhase::Unavailable=>crate::tr!("Warte auf Sync · Kopie nicht verfügbar"),
         _ if current=>crate::tr!("Synchron"),
         _=>crate::tr!("Warte auf Sync"),
@@ -271,7 +272,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             let current=target.commit.is_some() && target.commit==state.head;
             let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<=wire::LOCAL_TARGET_FRESHNESS_MS;
             let color=if !connected {MUTED} else {match target.phase {
-                wire::TargetPhase::Syncing=>BLUE,wire::TargetPhase::LocalChanges=>crate::app::AMBER,
+                wire::TargetPhase::Syncing=>BLUE,wire::TargetPhase::LocalChanges=>crate::app::PURPLE,
                 wire::TargetPhase::Unavailable=>crate::app::PURPLE,_ if current=>GREEN,_=>crate::app::PURPLE,
             }};
             design::sync_status_tile(ui,&target.name,target_label(target.phase,current,connected),color,|ui| {
@@ -300,8 +301,10 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
                     }
                 }
             } else if target.phase==wire::TargetPhase::LocalChanges {
-                ui.label(crate::tr!("Änderungen in der zugehörigen GUI einreichen."));
+                ui.label(crate::tr!("Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein."));
             }
+            ui.label(crate::tr!("Lokaler Stand: {commit}",commit=short_commit(target.commit.as_deref())));
+            ui.label(crate::tr!("Factory-Stand: {commit}",commit=short_commit(state.head.as_deref())));
             });
         });
     }
@@ -322,14 +325,15 @@ fn filesystem_label(scope: wire::FilesystemScope) -> &'static str {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status { NeedsInput, Retrying, LocalChanges, Syncing, Current, Offline, Queued, Unknown }
+enum Status { NeedsInput, Retrying, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
 
 impl Status {
     fn label(self) -> &'static str {
         match self {
             Self::NeedsInput => crate::tr!("Nutzeraktion für Sync erforderlich"),
             Self::Retrying => crate::tr!("Sync wird automatisch wiederholt"),
-            Self::LocalChanges => crate::tr!("Lokale Änderungen einreichen"),
+            Self::LocalChanges => crate::tr!("Lokale Änderungen werden abgeglichen"),
+            Self::LocalBehind => crate::tr!("Lokale Kopie nicht synchron"),
             Self::Syncing => crate::tr!("Synchronisieren"),
             Self::Current => crate::tr!("Synchron"),
             Self::Offline => crate::tr!("Offline · Sync nicht bestätigt"),
@@ -340,9 +344,9 @@ impl Status {
     fn color(self) -> Color32 {
         match self {
             Self::NeedsInput => RED,
-            Self::LocalChanges => AMBER,
+            Self::LocalChanges => crate::app::PURPLE,
             Self::Syncing => BLUE,
-            Self::Retrying | Self::Queued | Self::Unknown => crate::app::PURPLE,
+            Self::Retrying | Self::Queued | Self::Unknown | Self::LocalBehind => crate::app::PURPLE,
             Self::Current => GREEN, Self::Offline => MUTED,
         }
     }
@@ -472,14 +476,16 @@ fn summary(app: &App) -> Status {
     if state.is_some_and(|s| s.integration.waiting > 0) { return Status::Queued; }
     if rows.iter().any(|row| row.connected && row.status == Status::Queued) { return Status::Queued; }
     if rows.iter().any(|row| row.connected && row.status == Status::Unknown) { return Status::Unknown; }
+    if local_copy_behind(app,project) {return Status::LocalBehind;}
     if state.is_some_and(|s| s.local_targets.local_changes)
         || local_phase == Some(wire::TargetPhase::LocalChanges) { return Status::LocalChanges; }
-    if state.is_some_and(|s| s.local_targets.waiting > 0) { return Status::Queued; }
     if local_phase == Some(wire::TargetPhase::Current)
         && app.local_copy_status.get(&project).and_then(|copy| copy.commit.as_ref()) != state.and_then(|s| s.head.as_ref()) {
         return Status::Unknown;
     }
     if local_phase == Some(wire::TargetPhase::Waiting) { return Status::Unknown; }
+    if local_phase.is_none() && app.settings.local_copies.iter().any(|copy|
+        copy.server==app.server && copy.project==project) {return Status::Unknown;}
     // Historical offline rows (including queued repairs) belong in the detail
     // view, not in the health of the checkouts that can currently sync.
     if state.is_some_and(|s| s.head.is_some()) && rows.iter().filter(|r| r.connected).all(|r| r.status == Status::Current) {
@@ -488,8 +494,28 @@ fn summary(app: &App) -> Status {
     Status::Unknown
 }
 
+fn local_copy_behind(app: &App, project: ProjectId) -> bool {
+    let Some(state)=state(app,project).filter(|s|s.head.is_some()) else {return false;};
+    state.local_targets.waiting>0 || app.local_copy_status.get(&project).is_some_and(|copy|
+        copy.commit.as_ref()!=state.head.as_ref())
+}
+
+pub(crate) fn local_copy_warning(ui: &mut egui::Ui, app: &mut App) {
+    if !app.settings.project.is_some_and(|project|local_copy_behind(app,project)) {return;}
+    ui.horizontal_wrapped(|ui| {
+        crate::app::badge(ui,crate::tr!("Lokale Kopie nicht synchron"),crate::app::PURPLE);
+        ui.label(crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie."));
+        if ui.link(crate::tr!("Zu Sync")).clicked() {app.set_page(Page::Synchronization);}
+    });
+    ui.add_space(12.0);
+}
+
 pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::Response {
     let status = summary(app);
+    if status!=Status::Current {
+        return design::navigation_row_with_status_detail(ui,Page::Synchronization.icon(),Page::Synchronization.title(),
+            selected,status.icon(),status.color(),status.label());
+    }
     design::navigation_row_with_status_icon(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
         selected, status.icon(), status.color(), status.label())
 }
@@ -553,6 +579,11 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Noch keine Sync-Daten vorhanden."));
         return;
     };
+    let status=summary(app);
+    if !app.settings.project.is_some_and(|project|local_copy_behind(app,project)) {
+        crate::app::badge(ui,status.label(),status.color());
+    }
+    local_copy_warning(ui,app);
     ui.horizontal_wrapped(|ui| {
         let open=design::button(ui,egui::Button::new(crate::tr!("Merger öffnen")),design::offline(app.online)
             .or((!server_supports(&snapshot,wire::FACTORY_MERGER_CAPABILITY))
@@ -628,8 +659,10 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
         ui.label(crate::tr!("Noch kein Runner für dieses Projekt bekannt."));
     }
     egui::ScrollArea::vertical().id_salt(("project-sync-runners", project)).show(ui, |ui| {
+        let local_first=local_copy_behind(app,project) && server_supports(snapshot,wire::TARGETS_CAPABILITY);
+        if local_first {show_local_targets(ui,app,project,state);}
         show_integrations(ui, app, snapshot, project, state);
-        if server_supports(snapshot,wire::TARGETS_CAPABILITY) {show_local_targets(ui,app,project,state);}
+        if !local_first && server_supports(snapshot,wire::TARGETS_CAPABILITY) {show_local_targets(ui,app,project,state);}
         for row in rows {
             let width = ui.available_width();
             let response = ui.push_id(row.id, |ui| {
@@ -759,7 +792,7 @@ mod tests {
             for _ in 0..2 {output=frame(&mut app,size,vec![]);}
             assert_eq!(occurrences(&output,crate::tr!("Lokale Änderungen einreichen")),1);
             assert_eq!(occurrences(&output,crate::tr!("Commit einreichen")),0);
-            assert!(shows(&output,crate::tr!("Warte auf Sync · lokale Änderungen")));
+            assert!(shows(&output,crate::tr!("Lokale Kopie nicht synchron")));
             let (button,enabled)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,bool)>(
                 egui::Id::new("test-submit-local-copy"))).unwrap();
             assert!(enabled);
@@ -792,6 +825,37 @@ mod tests {
             applied: Some("a".repeat(40)), confirmed: true, ..Default::default()
         });
         app
+    }
+
+    #[test]
+    fn pending_local_checkout_is_visible_without_hover_in_intents_and_sync() {
+        let mut app=fixture();
+        let project=app.settings.project.unwrap();
+        app.local_copy_status.insert(project,wire::TargetReport {
+            name:"Desktop".into(),path:"/checkout".into(),commit:Some("b".repeat(40)),
+            phase:wire::TargetPhase::LocalChanges,
+        });
+        assert_eq!(summary(&app),Status::LocalBehind);
+        for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
+            for page in [Page::Tasks,Page::Synchronization] {
+                app.set_page(page);
+                app.query="kein Treffer".into();
+                let output=frame(&mut app,size,vec![]);
+                assert!(occurrences(&output,crate::tr!("Lokale Kopie nicht synchron"))>0);
+                assert!(occurrences(&output,crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie."))>0);
+                let menu=app.backend.context().data(|d|d.get_temp::<egui::Rect>(
+                    egui::Id::new(("test-project-navigation",Page::Synchronization)))).unwrap();
+                assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
+                    if t.galley.job.text==crate::tr!("Lokale Kopie nicht synchron") && menu.contains(t.pos))));
+            }
+        }
+        app.local_copy_status.get_mut(&project).unwrap().commit=Some("a".repeat(40));
+        assert_eq!(summary(&app),Status::LocalChanges);
+        app.local_copy_status.get_mut(&project).unwrap().phase=wire::TargetPhase::Current;
+        assert_eq!(summary(&app),Status::Current);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap()
+            .local_targets=wire::LocalTargetActivity {waiting:1,local_changes:true,..Default::default()};
+        assert_eq!(summary(&app),Status::LocalBehind,"Other desktops must also report the outstanding checkout");
     }
 
     fn frame(app: &mut App, size: egui::Vec2, events: Vec<egui::Event>) -> egui::FullOutput {
@@ -1112,7 +1176,7 @@ mod tests {
             name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
             phase: wire::TargetPhase::LocalChanges,
         });
-        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::BOX_ARROW_UP, AMBER));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, crate::app::PURPLE));
         app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Unavailable;
         assert!(contains(&draw(&app, 0.0), warning, RED));
         app.local_copy_status.remove(&project);
@@ -1125,7 +1189,7 @@ mod tests {
 
         let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
         *targets = wire::LocalTargetActivity {waiting: 1, local_changes: true, ..Default::default()};
-        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::BOX_ARROW_UP, AMBER));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, crate::app::PURPLE));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
         assert!(contains(&draw(&app, 0.0), warning, RED));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
@@ -1150,7 +1214,7 @@ mod tests {
             name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
             phase: wire::TargetPhase::LocalChanges,
         });
-        assert_eq!(summary(&app), Status::LocalChanges);
+        assert_eq!(summary(&app), Status::LocalBehind);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.waiting = 1;
         assert_eq!(summary(&app), Status::Queued);
         let state = Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();

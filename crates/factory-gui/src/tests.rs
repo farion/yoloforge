@@ -3693,7 +3693,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             assert_eq!(badges(Page::Tasks),vec![(123,BLUE),(4,MUTED)]);
             assert_eq!(badges(Page::Questions),vec![(13,AMBER)]);
             assert_eq!(badges(Page::Sessions),vec![(9,BLUE)]);
-            assert_eq!(badges(Page::ProjectActivity),vec![(2,BLUE),(1,AMBER)]);
+            assert_eq!(badges(Page::ProjectActivity),vec![(2,BLUE),(1,crate::app::PURPLE)]);
             assert_eq!(ctx.data(|d| d.get_temp::<Option<crate::overview::FactoryAttention>>(
                 egui::Id::new("test-overview-navigation-attention"))).flatten(),
                 Some(crate::overview::FactoryAttention::Blocked),
@@ -3793,7 +3793,7 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
         (Page::Tasks, &[(4, BLUE), (1, MUTED)][..]),
         (Page::Questions, &[(2, AMBER)][..]),
         (Page::Sessions, &[][..]),
-        (Page::ProjectActivity, &[(3, BLUE), (3, AMBER)][..]),
+        (Page::ProjectActivity, &[(3, BLUE), (3, crate::app::PURPLE)][..]),
     ] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-project-navigation", page)))).unwrap();
         assert_eq!(*width.get_or_insert(rect.width()), rect.width());
@@ -3900,7 +3900,7 @@ fn indexed_project_activity_does_not_show_page_lengths_as_tab_totals() {
         for shape in &output.shapes {
             shape_text(&shape.shape, &mut text);
         }
-        for label in ["Offen", "Archiv"] {
+        for label in ["Aktiv", "Verlauf"] {
             assert!(text.iter().any(|t| t == label), "missing tab label: {label}");
             assert!(!text.iter().any(|t| t.starts_with(&format!("{label} ("))));
         }
@@ -4344,7 +4344,8 @@ fn orchestrator_archive_button_moves_only_project_failures_independent_of_search
     for c in [&failed, &prep, &other] {
         s.command_failed_unix_ms.insert(c.id, now);
     }
-    let expected = [failed.id, prep.id].into_iter().collect();
+    // The automatic evaluation is already history; only preparation needs this action.
+    let expected = [prep.id].into_iter().collect();
     s.commands.extend([running, failed, prep, other]);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, size, events| ctx.run(egui::RawInput {
@@ -4361,7 +4362,7 @@ fn orchestrator_archive_button_moves_only_project_failures_independent_of_search
         let action = rect("test-controller-action");
         let search = rect("test-controller-search");
         assert!(action.right() <= search.left() || action.bottom() <= search.top());
-        assert_eq!([count(0_usize), count(1_usize)], [Some(3), Some(0)]);
+        assert_eq!([count(0_usize), count(1_usize)], [Some(2), Some(1)]);
     }
     let size = egui::vec2(1360.0, 900.0);
     let _ = draw(&mut app, size, click_events(rect("test-controller-action").center()));
@@ -7859,13 +7860,13 @@ fn questions_directs_and_agent_activity_share_search_tab_layout_and_filtering() 
             (
                 Page::Orchestrator,
                 "controller",
-                ["Offen (1)", "Archiv (1)"],
+                ["Aktiv (1)", "Verlauf (1)"],
                 ["Offene Auswertung", "Archivierte Auswertung"],
             ),
             (
                 Page::Supervisor,
                 "supervisor",
-                ["Offen (1)", "Archiv (1)"],
+                ["Aktiv (1)", "Verlauf (1)"],
                 ["Offene Supervisor-Auswertung", "Archivierte Supervisor-Auswertung"],
             ),
         ] {

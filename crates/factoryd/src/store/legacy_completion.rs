@@ -71,11 +71,20 @@ impl Store {
     /// Connect to an EXISTING external database without startup recovery,
     /// migrations, background workers or embedded PostgreSQL.
     pub fn open_legacy_maintenance(path:&Path)->anyhow::Result<Self> {
+        Self::open_maintenance_schema(path,87)
+    }
+
+    /// Connect without migrations or startup recovery, requiring the current schema.
+    pub fn open_maintenance(path:&Path)->anyhow::Result<Self> {
+        Self::open_maintenance_schema(path,SCHEMA_VERSION)
+    }
+
+    fn open_maintenance_schema(path:&Path,expected:u32)->anyhow::Result<Self> {
         anyhow::ensure!(std::env::var("DATABASE_URL").is_ok_and(|url|!url.is_empty()),
             "DATABASE_URL for the existing Factory is required; embedded databases are forbidden");
         let db=Connection::open(path)?;
         let version:u32=db.query_row("SELECT version FROM factory_schema",[],|r|r.get(0))?;
-        anyhow::ensure!(version==87,"Maintenance requires existing schema 87, got {version}");
+        anyhow::ensure!(version==expected,"Maintenance requires existing schema {expected}, got {version}");
         let mut push=path.as_os_str().to_os_string();push.push(".android-push.json");
         let mut git=path.as_os_str().to_os_string();git.push(".project-sync");
         Ok(Self(Arc::new(pg::Pool::new(db)?),Arc::new(tokio::sync::Notify::new()),

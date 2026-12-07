@@ -101,20 +101,17 @@ pub(crate) fn import(path: &str, head: &str, bundle: &Path) -> Result<()> {
 
 pub(crate) fn apply(path: &str, head: &str, bundle: &Path) -> Result<(Option<String>,TargetPhase)> {
     import(path,head,bundle)?;
+    advance(path,head)
+}
+
+pub(crate) fn advance(path: &str, head: &str) -> Result<(Option<String>,TargetPhase)> {
+    ensure!(valid_git_oid(head),"Ungültiger Factory-Stand");
     let root=Path::new(path);
     let old=current(path)?;
     if !git(root,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
         return Ok((old,TargetPhase::LocalChanges));
     }
-    // Ongoing Git operations and detached heads are not ours to finish.
-    let branch=git(root,&["symbolic-ref","--quiet","HEAD"])
-        .context("Arbeitskopie hat keinen ausgecheckten Branch")?;
-    for operation in ["MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-merge","rebase-apply"] {
-        let marker=git(root,&["rev-parse","--git-path",operation])?;
-        let marker=Path::new(&marker);
-        ensure!(!if marker.is_absolute() {marker.exists()} else {root.join(marker).exists()},
-            "Lokalen Git-Vorgang zuerst abschließen");
-    }
+    let branch=update_branch(path)?;
     if let Some(old)=&old {
         if old==head {return Ok((Some(old.clone()),TargetPhase::Current));}
         if git(root,&["merge-base","--is-ancestor",old,head]).is_err() {
@@ -136,9 +133,24 @@ pub(crate) fn apply(path: &str, head: &str, bundle: &Path) -> Result<(Option<Str
     Ok((applied,TargetPhase::Current))
 }
 
-/// Called only following the user's explicit "submit local changes" action.
+fn update_branch(path: &str) -> Result<String> {
+    let root=Path::new(path);
+    // Ongoing Git operations and detached heads are not ours to finish.
+    let branch=git(root,&["symbolic-ref","--quiet","HEAD"])
+        .context("Arbeitskopie hat keinen ausgecheckten Branch")?;
+    for operation in ["MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-merge","rebase-apply"] {
+        let marker=git(root,&["rev-parse","--git-path",operation])?;
+        let marker=Path::new(&marker);
+        ensure!(!if marker.is_absolute() {marker.exists()} else {root.join(marker).exists()},
+            "Lokalen Git-Vorgang zuerst abschließen");
+    }
+    Ok(branch)
+}
+
+/// Preserve local edits as a normal commit before Factory-side integration.
 pub(crate) fn commit_all(path: &str, head: &str) -> Result<String> {
     let root=checked_copy(path,head)?;
+    update_branch(path)?;
     if !git(&root,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
         git(&root,&["add","--all","--","."])?;
         git(&root,&["-c","user.name=YoloForge","-c","user.email=desktop@yoloforge.invalid",
@@ -149,6 +161,18 @@ pub(crate) fn commit_all(path: &str, head: &str) -> Result<String> {
     Ok(oid)
 }
 
+/// A durable upload receipt, scoped to this Factory project and desktop.
+pub(crate) fn submitted(path: &str, scope: &str) -> Result<Option<String>> {
+    ensure!(scope.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'-' || b==b'/'),"Ungültiger Sync-Scope");
+    Ok(git(Path::new(path),&["rev-parse","--verify",&format!("refs/factory/local-submitted/{scope}")]).ok())
+}
+
+pub(crate) fn acknowledge_submission(path: &str, scope: &str, oid: &str) -> Result<()> {
+    submitted(path,scope)?;
+    ensure!(valid_git_oid(oid),"Ungültiger lokaler Commit");
+    git(Path::new(path),&["update-ref",&format!("refs/factory/local-submitted/{scope}"),oid])?;
+    Ok(())
+}
 pub(crate) fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::TempDir, PathBuf)> {
     ensure!(valid_git_oid(oid), "Ungültiger Commit");
     let source = checked_copy(path, head)?;

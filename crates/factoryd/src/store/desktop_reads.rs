@@ -538,8 +538,7 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
         "WITH live AS (
             SELECT COALESCE(a.continuation_root,c.id) AS root,
                 COALESCE(a.role,'') IN ('supervisor','memorizer','orchestrator-memory','orchestrator','orchestrator-question') AS activity,
-                COALESCE(progress.phase='finalizing',false) AS finalizing,
-                c.state='accepted' AND COALESCE(progress.phase IN ('starting','running','finalizing'),false)
+                c.state='accepted' AND COALESCE(progress.phase IN ('starting','running','finalizing','succeeded'),false)
                     AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state<>'answered')
                     AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id
                         AND control.state<>'released')
@@ -551,8 +550,8 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
                 AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
                 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id AND (d.release_agent OR d.state='archived'))
         ) SELECT count(DISTINCT root) FILTER(WHERE working),
-            count(DISTINCT root) FILTER(WHERE activity AND working AND NOT finalizing),
-            count(DISTINCT root) FILTER(WHERE activity AND (NOT working OR finalizing)) FROM live",
+            count(DISTINCT root) FILTER(WHERE activity AND working),
+            count(DISTINCT root) FILTER(WHERE activity AND NOT working) FROM live",
         [project.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     result.working_sessions=working;
     result.activity_working=activity_working;
@@ -785,12 +784,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
                 COALESCE(a.continuation_root,c.id))
             OR EXISTS(SELECT 1 FROM runtime_terminations rt WHERE rt.command_id=c.id AND rt.state='stopped')
             OR ((COALESCE(a.read_only,false) OR a.role='merger')
-                AND (c.state='succeeded' OR (c.state='failed' AND
-                    (COALESCE(a.role,'') IN ('supervisor','reviewer','memorizer','orchestrator-memory','merger')
-                    OR c.id=ANY($5::text[]) OR COALESCE((SELECT MIN(e.created_unix_ms) FROM events e
-                        WHERE e.aggregate_id=c.id AND e.kind='command.updated'
-                        AND e.entity_state='failed'),
-                        c.created_ms)<$4::bigint)))))
+                AND c.state IN ('succeeded','failed')))
             =$3::boolean
         UNION ALL
         SELECT 'direct',d.id,d.created_ms
@@ -798,12 +792,11 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
             AND NOT d.release_agent
             AND (d.state='archived')=$3::boolean
         ) page WHERE true");
-    let mut values=params![project.map(|id|id.to_string()),query.role,query.closed,
-        crate::unix_ms().saturating_sub(3_600_000),query.archived.iter().map(ToString::to_string).collect::<Vec<_>>()];
+    let mut values=params![project.map(|id|id.to_string()),query.role,query.closed];
     if let (Some(time),Some(id))=(query.before_key,query.before_id.as_ref()) {
         values.push(crate::database::ToValue::to_value(&time));
         values.push(crate::database::ToValue::to_value(id));
-        sql.push_str(if query.reverse {" AND (created,id)>($6::bigint,$7)"} else {" AND (created,id)<($6::bigint,$7)"});
+        sql.push_str(if query.reverse {" AND (created,id)>($4::bigint,$5)"} else {" AND (created,id)<($4::bigint,$5)"});
     }
     // Session titles are list metadata in excerpts, not prompt bodies. Search
     // is applied in SQL before limiting the page.

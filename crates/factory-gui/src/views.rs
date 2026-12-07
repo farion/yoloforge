@@ -719,7 +719,10 @@ impl App {
                     return;
                 }
                 match self.page() {
-                     Page::Tasks => self.tasks(ui),
+                      Page::Tasks => {
+                          crate::project_sync_view::local_copy_warning(ui,self);
+                          self.tasks(ui);
+                      },
                      Page::Releases => {},
                      Page::Synchronization => {},
                     Page::Questions => self.questions(ui),
@@ -2128,8 +2131,8 @@ impl App {
                 &mut self.query,
                 crate::tr!("Sessions durchsuchen …"),
                 &[
-                      (crate::tr!("Offen"), show_counts.then(|| sessions.len() - closed + awaiting_review.len() + manual.len() - manual_closed)),
-                      (if page == Page::Sessions { crate::tr!("Archiviert") } else if controllers { crate::tr!("Archiv") } else { crate::tr!("Geschlossen") }, show_counts.then(|| closed + manual_closed)),
+                      (if matches!(page,Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Memorizer) {crate::tr!("Aktiv")} else {crate::tr!("Offen")}, show_counts.then(|| sessions.len() - closed + awaiting_review.len() + manual.len() - manual_closed)),
+                      (if page == Page::Sessions { crate::tr!("Archiviert") } else if matches!(page,Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Memorizer) {crate::tr!("Verlauf")} else if controllers {crate::tr!("Archiv")} else {crate::tr!("Geschlossen")}, show_counts.then(|| closed + manual_closed)),
                 ],
                 &mut selected,
                 |ui| {
@@ -2300,7 +2303,7 @@ impl App {
                             ui.spacing_mut().item_spacing.y=4.0;
                             ui.horizontal_top(|ui| {
                                 let (status, color) = session_list_pill(&s, page, &c, session_index.last_task(c));
-                                let color = if self.sessions_closed { MUTED } else { color };
+                                let color = if self.sessions_closed && page == Page::Sessions { MUTED } else { color };
                                 let tokens=s.token_totals.by_session.get(&c.session_root()).copied();
                                  let role = (page == Page::Sessions).then(|| intent_run_role(c));
                                  let badges_width=design::badge_width(ui,status)+design::badge_width(ui,&design::token_label(tokens))
@@ -4085,7 +4088,7 @@ fn indexed_navigation_badges(n: &factory_protocol::desktop_reads::NavigationCoun
             (n.problems,AMBER,crate::tr!("Probleme")),(n.discussions,AMBER,crate::tr!("Diskussion")),
             (usize::from(n.sync_attention),AMBER,crate::tr!("Projektstand nicht synchronisiert"))],
         Page::Sessions=>vec![(n.working_sessions,BLUE,crate::tr!("Arbeitende Sessions"))],
-        Page::ProjectActivity=>vec![(n.activity_working,BLUE,"Working"),(n.activity_open,AMBER,crate::tr!("Offen"))],
+        Page::ProjectActivity=>vec![(n.activity_working,BLUE,"Working"),(n.activity_open,crate::app::PURPLE,crate::tr!("Wartet auf Technik"))],
         _=>vec![],
     };
     let hint=rows.iter().filter(|(count,_,_)|*count>0)
@@ -4178,8 +4181,29 @@ fn question_group_pill(total: usize, answered: usize) -> (&'static str, egui::Co
     else { (crate::tr!("Unbeantwortet"), AMBER) }
 }
 
+pub(crate) fn project_activity_pill(c: &RunnerCommand) -> (&'static str, egui::Color32) {
+    match c.state {
+        CommandState::Pending => (crate::tr!("Wartet auf Start"), crate::app::PURPLE),
+        CommandState::Succeeded => (crate::tr!("Abgeschlossen"), GREEN),
+        CommandState::Failed if c.agent_progress.as_ref().is_some_and(|p|p.phase==AgentPhase::Interrupted) =>
+            (crate::tr!("Abgebrochen"), MUTED),
+        CommandState::Failed => (crate::tr!("Fehlgeschlagen"), MUTED),
+        CommandState::Accepted => match c.agent_progress.as_ref().map(|p|p.phase) {
+            Some(AgentPhase::Unknown | AgentPhase::Interrupted | AgentPhase::Failed | AgentPhase::WaitingInput) =>
+                (crate::tr!("Automatische Wiederherstellung"), crate::app::PURPLE),
+            Some(AgentPhase::Starting) => (crate::tr!("Wird gestartet"), BLUE),
+            Some(AgentPhase::Finalizing | AgentPhase::Succeeded) => (crate::tr!("Wird abgeschlossen"), BLUE),
+            None => (crate::tr!("Wartet auf Runner-Rückmeldung"), crate::app::PURPLE),
+            _ => (crate::tr!("In Bearbeitung"), BLUE),
+        },
+    }
+}
+
 fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand, last_task: Option<&Ticket>) -> (&'static str, egui::Color32) {
     let page = if page == Page::Sessions { session_role_page(c) } else { page };
+    if matches!(page,Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Memorizer) {
+        return project_activity_pill(c);
+    }
     if page == Page::Sessions && !session_closed(s, c) {
         if let Some(ticket) = last_task {
             let status = task_display_status(s, ticket);

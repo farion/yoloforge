@@ -48,3 +48,32 @@ fn technical_pills_do_not_recolor_logs_or_native_opencode_statuses() {
     assert_eq!(views::pill_status_color(crate::tr!("Runner offline")),MUTED);
     assert_eq!(views::pill_status_color(crate::tr!("Abgebrochen")),MUTED);
 }
+
+#[test]
+fn automatic_project_activity_never_uses_an_open_user_action_status() {
+    use factory_core::{AgentPhase, CommandState};
+    let app=crate::tests::fixture();
+    let mut command=app.snapshot.as_ref().unwrap().commands[0].clone();
+    let spec=command.agent_spec.as_mut().unwrap();
+    spec.role="orchestrator".into();
+    spec.read_only=true;
+    for (state,phase,color) in [
+        (CommandState::Pending,AgentPhase::Starting,PURPLE),
+        (CommandState::Accepted,AgentPhase::Running,BLUE),
+        (CommandState::Accepted,AgentPhase::Unknown,PURPLE),
+        (CommandState::Accepted,AgentPhase::WaitingInput,PURPLE),
+        (CommandState::Succeeded,AgentPhase::Succeeded,GREEN),
+        (CommandState::Failed,AgentPhase::Failed,MUTED),
+        (CommandState::Failed,AgentPhase::Interrupted,MUTED),
+    ] {
+        command.state=state;
+        command.agent_progress.as_mut().unwrap().phase=phase;
+        let (label,actual)=views::project_activity_pill(&command);
+        assert_eq!(actual,color);
+        assert_ne!(label,crate::tr!("Offen"));
+        assert_ne!(actual,AMBER);
+        assert_eq!(crate::model::session_archived_for_page(app.snapshot.as_ref().unwrap(),
+            &command,crate::model::Page::Orchestrator,0,&Default::default()),
+            matches!(state,CommandState::Succeeded|CommandState::Failed));
+    }
+}

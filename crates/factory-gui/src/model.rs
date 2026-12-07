@@ -1004,7 +1004,8 @@ pub fn session_archived_for_page(
     let page = if page == Page::Sessions { session_role_page(command) } else { page };
     match page {
         Page::Sessions => session_closed(s, command),
-        Page::Orchestrator if command.state == CommandState::Failed => {
+        Page::Orchestrator if command.state == CommandState::Failed
+            && !command.agent_spec.as_ref().is_some_and(|spec|spec.read_only) => {
             manually_archived.contains(&command.id)
                 || now_ms >= orchestrator_failure_archive_at(s, command)
         }

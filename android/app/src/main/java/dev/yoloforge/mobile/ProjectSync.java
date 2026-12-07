@@ -20,15 +20,15 @@ final class ProjectSync {
         NEEDS_INPUT("Nutzeraktion für Sync erforderlich"),
         RETRYING("Sync wird automatisch wiederholt"), RUNNING("Sync läuft"), CURRENT("Synchron"),
         OFFLINE("Offline · Sync nicht bestätigt"), QUEUED("Warte auf Sync"), UNKNOWN("Abgleich ausstehend"),
-        LOCAL_CHANGES("Lokale Änderungen einreichen");
+        LOCAL_CHANGES("Lokale Änderungen werden abgeglichen"), LOCAL_BEHIND("Lokale Kopie nicht synchron");
         final String label;
         Status(String label){this.label=label;}
         int color(){
             return switch(this){
                 case CURRENT -> GREEN;
                 case RUNNING -> BLUE;
-                case RETRYING, QUEUED, UNKNOWN -> PURPLE;
-                case LOCAL_CHANGES -> AMBER;
+                case RETRYING, QUEUED, UNKNOWN, LOCAL_BEHIND -> PURPLE;
+                case LOCAL_CHANGES -> PURPLE;
                 case NEEDS_INPUT -> RED;
                 case OFFLINE -> MUTED;
             };
@@ -105,6 +105,7 @@ final class ProjectSync {
         if(integration!=null&&integration.optLong("waiting")>0)return Status.QUEUED;
         if(rows.stream().anyMatch(row->row.connected&&row.status==Status.QUEUED))return Status.QUEUED;
         if(rows.stream().anyMatch(row->row.connected&&row.status==Status.UNKNOWN))return Status.UNKNOWN;
+        if(copies!=null&&copies.optLong("waiting")>0)return Status.LOCAL_BEHIND;
         if(flag(copies,"local_changes"))return Status.LOCAL_CHANGES;
         if((integration!=null&&integration.optLong("waiting")>0)||(copies!=null&&copies.optLong("waiting")>0))return Status.QUEUED;
         return !head.isEmpty()&&rows.stream().filter(Row::connected).allMatch(row->row.status==Status.CURRENT)
