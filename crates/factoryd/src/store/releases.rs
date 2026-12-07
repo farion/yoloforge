@@ -57,7 +57,8 @@ fn busy(db: &Connection, id: ProjectId) -> Result<bool> {
          LEFT JOIN command_results r ON r.command_id=c.id
          WHERE s.project_id=$1 AND (c.state IN ('pending','accepted') OR COALESCE(r.agent_phase,p.phase)='unknown'))
          OR EXISTS(SELECT 1 FROM draft_resets d JOIN streams s ON s.id=d.stream_id WHERE s.project_id=$1 AND d.completed=0)
-         OR EXISTS(SELECT 1 FROM runtime_terminations r JOIN streams s ON s.id=r.stream_id WHERE s.project_id=$1 AND r.state<>'stopped')",
+          OR EXISTS(SELECT 1 FROM runtime_terminations r JOIN streams s ON s.id=r.stream_id WHERE s.project_id=$1 AND r.state<>'stopped')
+          OR EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1 AND i.status<>'integrated')",
         [id.to_string()], |r| r.get(0))?)
 }
 
@@ -110,27 +111,31 @@ impl Store {
             let p = project(tx, id)?;
             super::tasks::require_no_publication_recovery(tx, id)?;
             if p.paused || busy(tx, id)? { return Err(StoreError::WorkConflict); }
+            let verified_head=tx.query_row("SELECT head FROM project_sync WHERE project_id=$1",
+                [id.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
             let mut candidates = candidates.into_iter().filter_map(|(reg, candidate)| {
                 let runner = candidate.id;
+                if verified_head.as_ref().is_some_and(|head|candidate.checks.commit!=*head) {return None;}
+                let observed_commit=valid_object(&candidate.checks.commit).then_some(candidate.checks.commit.clone());
                 let Configuration::Ready(def) = candidate.configuration else { return None; };
                 if def.script != body.script || def.manifest_blob != body.manifest_blob
                     || def.manifest.runner_selection != body.runner.is_some()
                     || body.runner.is_some_and(|r| r != runner) { return None; }
                 let bound = checkout(&p, runner)?;
                 if bound != candidate.checkout { return None; }
-                Some((runner, reg, def, bound))
+                Some((runner, reg, def, bound,observed_commit))
             }).collect::<Vec<_>>();
-            candidates.sort_by_key(|(runner, _, _, _)| (
+            candidates.sort_by_key(|(runner, _, _, _,_)| (
                 !matches!(p.runner_mapping, Some(ProjectRunnerMapping::Runner(id)) if id == *runner),
                 p.setup.as_ref().is_none_or(|s| s.runner_id != *runner), *runner,
             ));
-            for (runner, registration, definition, checkout) in candidates {
+            for (runner, registration, definition, checkout,observed_commit) in candidates {
                 let held: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_restart_holds WHERE runner_id=$1 AND expires_ms>$2)",
                     params![runner.to_string(), crate::unix_ms()], |r| r.get(0))?;
                 if held { continue; }
                 definition.manifest.validate().map_err(StoreError::Invalid)?;
                 let run = Release { id: body.request_id, project: id, runner, status: Status::Running, cancel_requested: false,
-                    started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: None,
+                    started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: observed_commit,
                     checkout_dirty: None, attributes: definition.manifest.values(body.attributes.clone()).map_err(StoreError::Invalid)? };
                 super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + LEASE_MS, &run)?;
                 event(tx, "release.started", run.id.to_string(), &run)?;
@@ -187,6 +192,10 @@ impl Store {
                 release.checkout_commit = Some(commit);
                 release.checkout_dirty = Some(dirty);
             }
+        }
+        else if let Some((commit,dirty))=update.checkout.as_ref() {
+            if release.checkout_commit.as_deref()!=Some(commit) {return Err(StoreError::WorkConflict);}
+            release.checkout_dirty=Some(*dirty);
         }
         append(&mut log, &update.log);
         if let Some(finish) = update.finish {

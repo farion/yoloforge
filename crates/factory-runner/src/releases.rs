@@ -221,6 +221,8 @@ impl Process {
 
 fn prepare(job: &Job) -> Result<(PathBuf, String, bool, tempfile::NamedTempFile)> {
     let (path, commit) = checked_checkout(&job.checkout)?;
+    ensure!(job.run.checkout_commit.as_ref().is_none_or(|expected|expected==&commit),
+        "Release checkout differs from the verified commit; refresh the release configuration");
     ensure!(
         definition(&path, &commit)? == Configuration::Ready(job.definition.clone()),
         "Release configuration changed; confirm a new release"
