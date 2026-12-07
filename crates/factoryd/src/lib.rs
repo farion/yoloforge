@@ -349,7 +349,7 @@ pub fn router_with_shutdown(
         .route("/v1/projects/{id}/validations", get(releases::validation_runs))
         .route("/v1/runners/{id}/validations/next", post(releases::next_validation))
         .route("/v1/runners/{id}/validations/{run}", post(releases::validation_update))
-        .route("/v1/runners/{id}/project-engineer/{project}", get(releases::engineer_publication).post(releases::publish_engineer))
+        .route("/v1/runners/{id}/project-engineer/{project}", get(releases::engineer_publication).put(releases::publish_engineer))
         .route("/v1/projects/{project}/releases/{id}", get(releases::detail).delete(releases::cancel))
         .route("/v1/runners/{runner}/releases/checkouts", get(releases::checkouts))
         .route("/v1/runners/{runner}/releases/listen", post(releases::listen))

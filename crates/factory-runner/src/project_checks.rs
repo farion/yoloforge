@@ -12,8 +12,7 @@ pub(crate) async fn publish_engineer(client: &FactoryClient,runner: RunnerId,reg
         let (dir,bundle)=crate::project_sync::bundle(&path,&oid,None)?;
         Ok((checkout.project,oid,dir,bundle))
     }).await??;
-    let _:()=client.submit_integration(&format!("/v1/runners/{runner}/project-engineer/{project}"),
-        Some(reg),&wire::Publish {command,oid},&bundle).await?;
+    client.publish_engineer(runner,reg,project,&wire::Publish {command,oid},&bundle).await?;
     Ok(())
 }
 

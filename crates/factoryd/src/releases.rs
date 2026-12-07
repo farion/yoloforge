@@ -1,4 +1,5 @@
 use super::*;
+use axum::body::Body;
 use factory_protocol::releases::*;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -271,27 +272,31 @@ pub(super) async fn next_validation(State(app): State<App>,Path(runner): Path<Ru
     let entry=&registry.entries[&runner];
     if !entry.input.capabilities.iter().any(|c|c==factory_protocol::project_checks::CAPABILITY) {return invalid();}
     let registration=entry.registration;
-    db_call(RequestId::new(),move ||app.store.claim_project_check(runner,registration)).await
+    let store=app.store.clone();
+    db_call(RequestId::new(),move ||store.claim_project_check(runner,registration)).await
 }
 
 pub(super) async fn validation_update(State(app): State<App>,Path((runner,id)): Path<(RunnerId,RequestId)>,
     headers: HeaderMap,Json(input): Json<factory_protocol::project_checks::Update>) -> Response {
     let registry=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
     let registration=registry.entries[&runner].registration;
-    db_call(id,move ||app.store.update_project_check(runner,registration,id,input)).await
+    let store=app.store.clone();
+    db_call(id,move ||store.update_project_check(runner,registration,id,input)).await
 }
 
 pub(super) async fn engineer_publication(State(app): State<App>,Path((runner,project)): Path<(RunnerId,ProjectId)>,
     headers: HeaderMap) -> Response {
     let _guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
-    db_call(RequestId::new(),move ||app.store.engineer_publication(runner,project)).await
+    let store=app.store.clone();
+    db_call(RequestId::new(),move ||store.engineer_publication(runner,project)).await
 }
 
 pub(super) async fn publish_engineer(State(app): State<App>,Path((runner,project)): Path<(RunnerId,ProjectId)>,
     headers: HeaderMap,Query(input): Query<factory_protocol::project_checks::Publish>,body: Body) -> Response {
     let _guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
     let bundle=match crate::project_sync_routes::integration_bundle(body).await {Ok(path)=>path,Err(e)=>return db_error(e,RequestId::new())};
-    db_call(RequestId::new(),move ||app.store.publish_engineer(runner,project,input,&bundle)).await
+    let store=app.store.clone();
+    db_call(RequestId::new(),move ||store.publish_engineer(runner,project,input,&bundle)).await
 }
 
 pub(super) async fn update(

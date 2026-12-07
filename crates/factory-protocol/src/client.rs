@@ -221,6 +221,15 @@ impl FactoryClient {
             .header(RUNNER_HEADER,registration.to_string()).send().await).await
     }
 
+    pub async fn publish_engineer(&self,runner:RunnerId,registration:RegistrationId,project:ProjectId,
+        input:&crate::project_checks::Publish,bundle:&std::path::Path) -> Result<(),ClientError> {
+        let file=tokio::fs::File::open(bundle).await.map_err(|_|ClientError::InvalidResponse)?;
+        let len=file.metadata().await.map_err(|_|ClientError::InvalidResponse)?.len();
+        Self::decode(self.bundles.put(format!("{}/v1/runners/{runner}/project-engineer/{project}",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).query(input)
+            .header(header::CONTENT_LENGTH,len).body(file).send().await).await
+    }
+
     pub async fn listen_for_release(&self, runner: RunnerId, registration: RegistrationId, observations: &[releases::Observation]) -> Result<Option<releases::Job>, ClientError> {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/releases/listen", self.base))
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(5)).json(observations).send().await).await
