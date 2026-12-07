@@ -79,7 +79,7 @@ final class IntentFlow {
             case "supervisor" -> "Supervisor";
             case "memorizer","orchestrator-memory" -> "Memorizer";
             case "direct" -> "Direct";
-            case "release-agent" -> "Release-Agent";
+            case "release-agent" -> "Projekt-Engineer";
             default -> "Implementer";
         };
     }

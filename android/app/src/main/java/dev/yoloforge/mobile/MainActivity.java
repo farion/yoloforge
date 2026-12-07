@@ -561,6 +561,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             actionAvailability(releasesMenuRow,online?null:"Keine Verbindung zur Factory.","Releases");
         }
         if(project!=null){
+            navigationRow(rows,R.drawable.ic_terminal_window,"Projekt-Merger öffnen",false,0,PURPLE,()->{
+                closeFlyout();projectMerger(project.optString("id"));
+            });
+            navigationRow(rows,R.drawable.ic_gear,"Projekt-Engineer öffnen",false,0,()->{
+                closeFlyout();openProjectEngineer(project.optString("id"));
+            });
             syncMenuRow=navigationRow(rows,R.drawable.ic_arrow_clockwise,"Synchronisierung",section==Section.SYNC,0,AMBER,this::projectSync);
             syncIndicator=new ImageView(this);
             syncIndicatorStatus=null;
@@ -2260,12 +2266,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String project=projectId;
         List<JSONObject> runners=records(data.optJSONArray("runners"));
         JSONObject existing=records(array("directs")).stream().filter(d->d.optBoolean("release_agent")&&project.equals(d.optString("project_id"))).findFirst().orElse(null);
-        if(existing!=null)button("Release-Agent",()->directSession(existing));
-        else if(online&&runners.stream().anyMatch(r->r.optBoolean("agent_ready")))button("Release-Agent",()->releaseWrite("POST","/v1/projects/"+project+"/release-agent",null));
+        button("Projekt-Engineer",()->openProjectEngineer(project));
         JSONObject definition=runners.stream().map(ProjectRelease::definition).filter(Objects::nonNull).findFirst().orElse(null);
         if(online&&definition!=null&&!data.optBoolean("busy"))button("Neues Release",()->releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition)));
         else if(data.optBoolean("busy"))text("Projekt ist pausiert oder beschäftigt. Projektstatus prüfen, bevor ein Release gestartet wird.");
-        else if(online&&definition==null)text("Kein verfügbares Release-Skript. Zielbranch auf einem Runner auschecken und .factory/release.sh einrichten.");
+        else if(online&&definition==null)text("Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner.");
         sectionLabel(page,"Release-Verlauf");
         List<JSONObject> history=records(data.optJSONArray("history"));
         if(history.isEmpty())emptyList(page,"Noch keine Releases.");
@@ -2363,6 +2368,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String log=IntentFlow.field(data,"log");
             if("failed".equals(run.optString("status"))&&log.contains("Runner connection lost."))
                 text("Runner nicht erreichbar. Das Skript kann noch laufen.");
+            if("failed".equals(run.optString("status")))button("Projekt-Engineer öffnen",()->openProjectEngineer(projectId));
             sectionLabel(page,"Release-Log");text(log);
         };
         if(observed==null)readRelease(path,render);else render.accept(observed);
@@ -2397,7 +2403,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }catch(Exception failure){toast("Direct konnte nicht geladen werden.");}
             return;
         }
-        conversationScreen(agent?"Release-Agent":"Direct",this::showSection,find("projects",direct.optString("project_id")));openDirect=id;
+        conversationScreen(agent?"Projekt-Engineer":"Direct",this::showSection,find("projects",direct.optString("project_id")));openDirect=id;
+        if(agent){
+            LinearLayout automation=new LinearLayout(this);automation.setOrientation(LinearLayout.VERTICAL);addControl(page,automation,true);
+            readRelease("/v1/projects/"+direct.optString("project_id")+"/releases",data->renderEngineerStatus(automation,data));
+        }
         LinearLayout header=(LinearLayout)surface.getChildAt(0);
         IntentFlow flow=new IntentFlow(snapshot);
         JSONObject run=directConversationRun(flow,direct);
@@ -4763,7 +4773,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if((releaseMutation||path.equals("/v1/directs"))&&result!=null){
             ui(()->{
                 if(reconcile&&generation!=started)return;
-                if(path.endsWith("/release-agent")||path.equals("/v1/directs")){
+                if(path.endsWith("/release-agent")||path.endsWith("/project-engineer")||path.equals("/v1/directs")){
                     openDirect=result.optString("id");
                     directSession(result);
                     return;
@@ -4824,6 +4834,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
         }finally{ui(()->{deliveryInFlight=false;if(connectionView!=null)renderConnectionState();});}});
     }
-    private static boolean releaseMutationPath(String path){return path.contains("/releases")||path.endsWith("/release-agent");}
+    private static boolean releaseMutationPath(String path){return path.contains("/releases")||path.endsWith("/release-agent")||path.endsWith("/project-engineer");}
     private static boolean sessionPromptPath(String path){return path.endsWith(MANUAL_PROMPT)||path.endsWith(QUEUED_PROMPT)||path.endsWith(DISCUSSION_PROMPT)||path.endsWith(IMPLEMENTATION_PROMPT)||path.startsWith("/v1/directs/")&&path.endsWith("/prompt");}
 }
