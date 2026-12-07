@@ -304,7 +304,7 @@ pub(super) async fn update(
     State(app): State<App>,
     Path((runner, id)): Path<(RunnerId, RequestId)>,
     headers: HeaderMap,
-    body: Result<Json<Update>, JsonRejection>,
+    body: Result<Json<factory_protocol::releases::Update>, JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
         return invalid();
