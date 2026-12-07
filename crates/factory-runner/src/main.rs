@@ -1324,6 +1324,14 @@ async fn run(mut args: Args) -> Result<()> {
                         Some(ClientError::Http { status, .. }) if status.is_server_error() => {
                             delay = Duration::from_secs(3);
                         }
+                        None if retryable_opencode_read(&error) => {
+                            // Reads in question delivery, compaction, pause handling
+                            // and archive preparation can fail outside agent::step.
+                            // Keep the heartbeat and native OpenCode process alive;
+                            // poll the existing journal/session again without replay.
+                            eprintln!("OpenCode read deferred; Runner remains connected and retries automatically: {error:#}");
+                            delay = Duration::from_secs(3);
+                        }
                         None if archive::adapter_failure(&error) => {
                             eprintln!("Archive import deferred; Runner remains connected: {error:#}");
                             delay = Duration::from_secs(3);
@@ -1387,6 +1395,10 @@ async fn run(mut args: Args) -> Result<()> {
         tokio::time::sleep(delay).await;
     }
 }
+fn retryable_opencode_read(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some()
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     runtime::run(move || serve(args))
@@ -1416,6 +1428,16 @@ async fn serve(args: Args) -> Result<()> {
 #[cfg(test)]
 mod startup_identity_tests {
     use super::*;
+
+    #[test]
+    fn opencode_read_failures_are_retried_without_restarting_the_runner() {
+        let error = anyhow::Error::new(factory_opencode::ObservationReadFailed(
+            "OpenCode read transport unavailable".into(),
+        )).context("Reading an existing session outside agent::step");
+        assert!(retryable_opencode_read(&error));
+        assert!(!retryable_opencode_read(&anyhow::anyhow!("OpenCode write failed")));
+        assert!(!retryable_opencode_read(&anyhow::Error::new(ClientError::Transport)));
+    }
 
     #[test]
     fn managed_runner_registration_fits_server_limit_without_losing_git_recovery() {
