@@ -75,6 +75,11 @@ final class OpenCodeTranscript {
         messageKey=key;blockOrdinal=0;
         String role=message.optString("type",message.optString("role",message.optString("kind")));
         String text=string(message,"text");
+        // The bounded excerpt has only kind/text, not the native status fields.
+        if("compaction".equals(role)&&(!message.isNull("type")||!message.isNull("role"))){
+            compaction(message);
+            return;
+        }
         if("factory_publication".equals(role)){
             String outcome=string(message.optJSONObject("publication"),"outcome");
             String status=switch(outcome){
@@ -165,6 +170,33 @@ final class OpenCodeTranscript {
             if(detail.isEmpty())detail=string(message,"error");
             line(rows,detail.isEmpty()?"OpenCode-Lauf fehlgeschlagen":detail,RED).setTag(blockKey());
         }
+    }
+
+    private void compaction(JSONObject message){
+        flushTools();
+        Object summary=message.opt("summary");
+        String status=string(message,"status");
+        int label=switch(status){
+            case "running" -> summary instanceof String?R.string.open_code_compacting:0;
+            case "completed" -> summary instanceof String?R.string.open_code_compacted:0;
+            case "failed" -> !message.isNull("error")?R.string.open_code_compaction_failed:0;
+            default -> 0;
+        };
+        int reason=switch(string(message,"reason")){
+            case "auto" -> R.string.open_code_compaction_auto;
+            case "manual" -> R.string.open_code_compaction_manual;
+            default -> 0;
+        };
+        if(label==0||reason==0){addBlock(mono(message.toString(),MUTED));return;}
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
+        line(block,context.getString(label)+" · "+context.getString(reason),"failed".equals(status)?RED:MUTED);
+        if(summary instanceof String body&&!body.trim().isEmpty())markdown(block,body);
+        if(!message.isNull("error")){
+            Object error=message.opt("error");
+            String detail=error instanceof JSONObject object?string(object,"message"):string(message,"error");
+            line(block,detail.trim().isEmpty()?String.valueOf(error):detail,TEXT);
+        }
+        addBlock(block);
     }
 
     void finish(){flushTools();}

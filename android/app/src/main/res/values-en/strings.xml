@@ -1,3 +1,8 @@
 <resources>
     <string name="open_code_thinking">Thinking …</string>
+    <string name="open_code_compacting">Compacting context …</string>
+    <string name="open_code_compacted">Context compacted</string>
+    <string name="open_code_compaction_failed">Context compaction failed</string>
+    <string name="open_code_compaction_auto">automatic</string>
+    <string name="open_code_compaction_manual">manual</string>
 </resources>

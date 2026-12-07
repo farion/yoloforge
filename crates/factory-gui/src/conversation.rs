@@ -1804,6 +1804,15 @@ fn message_content(
             if versions || !native_blocks::idle(ui,value) {json_read(ui,value);}
         }).response;
     }
+    if role == "compaction" {
+        return ui.scope(|ui| {
+            transcript_style(ui);
+            compaction(ui, app, value);
+            if versions {
+                revision_label(ui, entry);
+            }
+        }).response;
+    }
     // Reserve the background layer before text; paint background and marker
     // from the very same rect afterwards, with no differing frame margins.
     let background = user.then(|| ui.painter().add(egui::epaint::Shape::Noop));
@@ -1902,15 +1911,7 @@ fn message_content(
                 }
             }
             if versions {
-                ui.label(
-                    RichText::new(format!(
-                        "Revision {} · {}",
-                        entry.sample_revision,
-                        timestamp(entry.captured_unix_ms)
-                    ))
-                    .small()
-                    .color(MUTED),
-                );
+                revision_label(ui, entry);
             }
             if user {
                 let height = line_height(ui);
@@ -1925,6 +1926,39 @@ fn message_content(
         }
     }
     response
+}
+
+fn revision_label(ui: &mut egui::Ui, entry: &ArchivedMessage) {
+    ui.label(RichText::new(format!("Revision {} · {}",
+        entry.sample_revision, timestamp(entry.captured_unix_ms))).small().color(MUTED));
+}
+
+fn compaction(ui: &mut egui::Ui, app: &mut App, value: &Value) {
+    let summary = value["summary"].as_str();
+    let error = &value["error"];
+    let (label, color) = match value["status"].as_str() {
+        Some("running") if summary.is_some() => (crate::tr!("Kontext wird komprimiert …"), MUTED),
+        Some("completed") if summary.is_some() => (crate::tr!("Kontext komprimiert"), MUTED),
+        Some("failed") if !error.is_null() => (crate::tr!("Kontextkomprimierung fehlgeschlagen"), RED),
+        _ => return json_read(ui, value),
+    };
+    let reason = match value["reason"].as_str() {
+        Some("auto") => crate::tr!("automatisch"),
+        Some("manual") => crate::tr!("manuell"),
+        _ => return json_read(ui, value),
+    };
+    ui.label(RichText::new(format!("{label} · {reason}")).monospace().color(color));
+    if let Some(summary) = summary.filter(|text| !text.trim().is_empty()) {
+        markdown(ui, app, summary);
+    }
+    if !error.is_null() {
+        if let Some(detail) = error["message"].as_str().or_else(|| error.as_str())
+            .filter(|text| !text.trim().is_empty()) {
+            read_text(ui, detail, true);
+        } else {
+            json_read(ui, error);
+        }
+    }
 }
 
 fn design_error_line(error: &Value) -> String {
@@ -2484,6 +2518,44 @@ mod tests {
         for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
         for sequence in 1..=3 {
             assert!(text.iter().any(|text|text.contains(&format!("data-{sequence}"))));
+        }
+    }
+
+    #[test]
+    fn native_compaction_renders_status_markdown_error_and_plain_fallback() {
+        use super::*;
+        let fixtures = [
+            (json!({"type":"compaction","status":"completed","reason":"auto",
+                "metadata":{"keepID":"msg_keep"},"tokens":{"input":42},
+                "summary":"## Objective\n\n- Fix the **sync indicator**.\n\n## Next Move\n\nCheck the green mark."}),
+                vec!["Kontext komprimiert · automatisch", "Objective", "sync indicator", "Next Move", "Check the green mark."]),
+            (json!({"type":"compaction","status":"running","reason":"manual","summary":"Partial summary"}),
+                vec!["Kontext wird komprimiert … · manuell", "Partial summary"]),
+            (json!({"type":"compaction","status":"failed","reason":"manual","error":{"message":"Model timed out"}}),
+                vec!["Kontextkomprimierung fehlgeschlagen · manuell", "Model timed out"]),
+            (json!({"type":"compaction","status":"new-status","reason":"auto","summary":{"body":"Future payload"}}),
+                vec!["new-status", "Future payload"]),
+        ];
+        let mut app = crate::tests::fixture();
+        crate::i18n::set_language(crate::i18n::Language::German);
+        let ctx = app.backend.context().clone();
+        let command = CommandId::new();
+        for (value, expected) in fixtures {
+            let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+                sequence: 1, sample_revision: 1, captured_unix_ms: 1, message: value,
+            }))];
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for row in display_rows(&rows, false) {
+                        show_display_row(ui, &mut app, &row, false, false);
+                    }
+                });
+            });
+            let mut labels = Vec::new();
+            for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut labels); }
+            let text = labels.join("\n");
+            for expected in expected { assert!(text.contains(expected), "Missing {expected}: {text}"); }
+            assert!(!text.contains("keepID") && !text.contains("**sync indicator**"), "Unexpected raw JSON or Markdown: {text}");
         }
     }
 

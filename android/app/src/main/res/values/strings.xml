@@ -2,5 +2,10 @@
     <string name="page_title">YoloForge · %1$s</string>
     <string name="attached_images">%1$d Bilder angehaengt</string>
     <string name="open_code_thinking">Überlege …</string>
+    <string name="open_code_compacting">Kontext wird komprimiert …</string>
+    <string name="open_code_compacted">Kontext komprimiert</string>
+    <string name="open_code_compaction_failed">Kontextkomprimierung fehlgeschlagen</string>
+    <string name="open_code_compaction_auto">automatisch</string>
+    <string name="open_code_compaction_manual">manuell</string>
     <string name="component_log_line" translatable="false">"%1$s  [%2$s]  %3$s"</string>
 </resources>
