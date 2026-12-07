@@ -33,7 +33,8 @@ final class ProjectAutomation {
             case "running" -> "In Ausführung";
             case "succeeded" -> "Erfolgreich";
             case "interrupted" -> "Wird erneut ausgeführt";
-            default -> "Fehlgeschlagen";
+            case "failed", "script_error" -> "Fehlgeschlagen";
+            default -> state;
         };
     }
     static String action(String action) {
@@ -45,7 +46,8 @@ final class ProjectAutomation {
             case "repair_integration" -> "Merger integriert die Skriptreparatur";
             case "repair_scripts" -> "Projekt-Engineer prüft und repariert das Validierungsskript";
             case "runner_reconnect" -> "Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt";
-            default -> "Projekt-Engineer untersucht den Ausführungsfehler";
+            case "diagnosing" -> "Projekt-Engineer untersucht den Ausführungsfehler";
+            default -> action;
         };
     }
     static int color(String state) {

@@ -77,7 +77,8 @@ pub(crate) async fn execute(client:&FactoryClient,runner:RunnerId,reg:Registrati
         })
     };
     let result=tokio::select! {
-        result=run(client,runner,reg,&job,&offset,cache_root)=>result,
+        result=tokio::time::timeout(Duration::from_secs(75*60),run(client,runner,reg,&job,&offset,cache_root))=>
+            result.unwrap_or_else(|_|Err(anyhow::anyhow!("Validation exceeded 75 minutes; Project Engineer repair required"))),
         _=&mut heartbeat=>Err(anyhow::anyhow!("Runner validation lease could not be renewed; execution stopped")),
     };
     heartbeat.abort();

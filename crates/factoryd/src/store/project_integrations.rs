@@ -52,7 +52,8 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
 pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>)
     -> Result<Option<wire::MergerIntegrationProgress>> {
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
-    let item=db.query_row(&format!("SELECT {fields},i.processing_until_ms>$2,i.processing_failed,
+    let item=db.query_row(&format!("SELECT {fields},(i.processing_until_ms>$2 OR EXISTS(
+        SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.state='running')),i.processing_failed,
         EXISTS(SELECT 1 FROM project_sync s WHERE s.project_id=i.project_id AND s.head IS NOT NULL)
             AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id),
         ({PERSONAL_RETRYABLE}),p.base_branch

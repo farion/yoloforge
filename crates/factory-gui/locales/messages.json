@@ -1,4 +1,5 @@
 {
+  "Noch nicht gestartet": ["Noch nicht gestartet", "Not started yet"],
   "Merger integriert die Skriptreparatur": ["Merger integriert die Skriptreparatur", "Merger is integrating the script repair"],
   "Projekt-Engineer nicht verfügbar. Factory-Verbindung und Projekt-Runner prüfen.": ["Projekt-Engineer nicht verfügbar. Factory-Verbindung und Projekt-Runner prüfen.", "Project Engineer unavailable. Check the Factory connection and project Runner."],
   "Integrationskandidat wartet auf erfolgreiche Validierung": ["Integrationskandidat wartet auf erfolgreiche Validierung", "Integration candidate is waiting for successful validation"],

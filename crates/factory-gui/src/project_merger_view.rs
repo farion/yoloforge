@@ -289,7 +289,9 @@ impl TimelineStep {
             Self::Validation(run)=>{
                 let runner=run.runner.map(|id|id.to_string()).unwrap_or_else(||crate::tr!("Noch kein Runner").into());
                 let duration=run.finished_ms.map(|end|format!("{} ms",end.saturating_sub(run.started_ms)))
-                    .unwrap_or_else(||crate::tr!("Laufend oder wartend").into());
+                    .unwrap_or_else(||if run.state=="running" {
+                        format!("{} ms",crate::overview::now_ms().saturating_sub(run.started_ms))
+                    } else {crate::tr!("Noch nicht gestartet").into()});
                 let details=format!("$ bash .factory/validate.sh\nCommit: {}\nRunner: {}\n{} · Exit: {}\n{}\n\n{}",
                     run.commit,runner,duration,run.exit_code.map(|code|code.to_string()).unwrap_or_else(||"—".into()),
                     validation_action(&run.next_action),run.log);
@@ -351,17 +353,18 @@ impl TimelineStep {
     }
 }
 
-pub(crate) fn validation_status(state:&str) -> &'static str {
+pub(crate) fn validation_status(state:&str) -> &str {
     match state {
         "queued"=>crate::tr!("Wartet auf Runner"),
         "running"=>crate::tr!("In Ausführung"),
         "succeeded"=>crate::tr!("Erfolgreich"),
         "interrupted"=>crate::tr!("Wird erneut ausgeführt"),
-        _=>crate::tr!("Fehlgeschlagen"),
+        "failed"|"script_error"=>crate::tr!("Fehlgeschlagen"),
+        other=>other,
     }
 }
 
-pub(crate) fn validation_action(action:&str) -> &'static str {
+pub(crate) fn validation_action(action:&str) -> &str {
     match action {
         "waiting_runner"=>crate::tr!("Wartet auf geeigneten Projekt-Runner"),
         "running"=>crate::tr!("Validierung läuft"),
@@ -370,7 +373,8 @@ pub(crate) fn validation_action(action:&str) -> &'static str {
         "repair_integration"=>crate::tr!("Merger integriert die Skriptreparatur"),
         "repair_scripts"=>crate::tr!("Projekt-Engineer prüft und repariert das Validierungsskript"),
         "runner_reconnect"=>crate::tr!("Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt"),
-        _=>crate::tr!("Projekt-Engineer untersucht den Ausführungsfehler"),
+        "diagnosing"=>crate::tr!("Projekt-Engineer untersucht den Ausführungsfehler"),
+        other=>other,
     }
 }
 
