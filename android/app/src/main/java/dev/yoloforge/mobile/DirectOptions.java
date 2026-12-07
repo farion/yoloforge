@@ -34,7 +34,7 @@ final class DirectOptions {
                 JSONObject access=accesses.getJSONObject(i);
                 String id=access.getString("id");
                 JSONObject status=object(api,"/v1/model-settings/accesses/"+android.net.Uri.encode(id)+"/status");
-                if("ready".equals(status.optString("state")))options.addModels(access);
+                if(Set.of("ready","local_only").contains(status.optString("state")))options.addModels(access);
             }
         }
         JSONObject grants=object(api,"/v1/projects/"+project+"/mcp/local");

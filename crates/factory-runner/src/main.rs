@@ -51,6 +51,12 @@ enum Location {
     Local,
     Server,
 }
+
+impl Args {
+    fn allows_local_models(&self) -> bool {
+        matches!(self.location, Location::Local) && self.containment.is_none()
+    }
+}
 #[derive(Clone, Parser)]
 #[command(
     version,
@@ -1000,7 +1006,7 @@ async fn run(mut args: Args) -> Result<()> {
     }
     let mut managed_child = if let Some(settings) = &args.managed_opencode {
         Some(managed_opencode::start(settings, args.opencode_registration.as_deref()
-            .expect("managed registration configured"), &args.server).await?)
+            .expect("managed registration configured"), &args.server, args.allows_local_models()).await?)
     } else {
         None
     };
@@ -1027,7 +1033,7 @@ async fn run(mut args: Args) -> Result<()> {
             if std::time::Instant::now() >= next_model_catalog {
                 let settings = args.managed_opencode.as_deref().expect("managed settings");
                 let registration = args.opencode_registration.as_deref().expect("managed registration");
-                if managed_opencode::refresh(settings, registration, &args.server).await.is_err() {
+                if managed_opencode::refresh(settings, registration, &args.server, args.allows_local_models()).await.is_err() {
                     eprintln!("Factory-Modellkatalog nicht aktualisiert; kein lokaler Modell-Fallback");
                 }
                 next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);

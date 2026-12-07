@@ -21,6 +21,7 @@ pub(super) mod key_provider;
 mod copilot;
 mod oauth_refresh;
 pub(super) mod opencode_free;
+pub(super) mod claude_agent;
 
 const CODEX: &str = "https://chatgpt.com/backend-api/codex/responses";
 
@@ -162,6 +163,13 @@ impl Gateway {
     }
 
     pub(super) async fn access_status(&self, store: Store, alias: String) -> &'static str {
+        if alias == factory_protocol::models::CLAUDE_AGENT_ACCESS {
+            return match tokio::task::spawn_blocking(move || store.factory_models()).await {
+                Ok(Ok(settings)) if settings.accesses.iter().any(|a| a.id == alias) => "local_only",
+                Ok(Ok(_)) => "not_connected",
+                _ => "unavailable",
+            };
+        }
         if alias == OPENCODE_FREE_ACCESS {
             return opencode_free::status(self, store).await;
         }

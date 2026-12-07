@@ -754,6 +754,7 @@ impl Store {
             }
             // Publishing an approved snapshot is a Git-only runner operation.
             if !publication {
+                super::models::require_runner(tx, owner.runner_id, &project.profile.provider_id)?;
                 line(&project.profile.provider_id, 120)?;
                 line(&project.profile.model_id, 200)?;
             }

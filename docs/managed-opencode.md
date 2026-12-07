@@ -142,6 +142,42 @@ Zugriff auf OpenCode. Kein automatischer Wechsel zu kostenpflichtigen Modellen.
 Gratisangebote können sich ändern und manche behalten Eingaben zur
 Modellverbesserung; siehe [OpenCode-Datenschutzhinweise](https://opencode.ai/docs/console/models#privacy).
 
+**Claude Agent für lokale Rollen**
+
+**Claude Agent (OpenCode)** nutzt die [native OpenCode-Integration](https://opencode.ai/docs/claude-agent),
+nicht den Factory-Zugang **Anthropic (Claude)**. OpenCode startet Claude Code
+für Modellaufrufe und verwaltet weiterhin Sessions, Tools und Freigaben.
+YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
+
+1. Auf dem lokalen Runner Claude Code ab Version 2.1.248 installieren und in
+   den `PATH` des OpenCode-Dienstes aufnehmen. Unter dessen Benutzerkonto
+   selbst anmelden. Bei einem verwalteten Runner das absolute Verzeichnis der
+   Anmeldung explizit in der Runner-JSON (`--managed-opencode`) angeben,
+   z. B. `"claude_agent_config_dir": "/home/operator/.claude"`. Das Verzeichnis
+   muss dasselbe sein wie bei `claude auth login` (ggf. `CLAUDE_CONFIG_DIR` setzen).
+   Der Runner startet mit `--location local`; der verwaltete OpenCode-Dienst
+   übernimmt keine persönlichen OpenCode-Logins.
+2. Mit **genau der Loopback-Instanz des Runners** verbinden: URL und Passwort
+   stehen in ihrer privaten `registration.json`. Für die CLI `OPENCODE_PASSWORD`
+   nur im lokalen Prozess setzen und `opencode --server <url>` öffnen. Dort in
+   `/connect` **Claude Agent** verbinden und die Modelle in `/models` prüfen.
+3. Im Desktop als Factory-Admin **Factory-Einstellungen → Modell-Anbieter →
+   Claude Agent (OpenCode) → Hinzufügen** wählen. Namen und die Modell-IDs
+   aus Schritt 2 eingeben, etwa `sonnet, opus`, ohne `claude-agent/` und ohne
+   Effort-Suffix. Die Factory speichert nur Namen und Modell-IDs. „Nur lokale
+   Runner“ ist kein Anmeldestatus.
+4. Unter **Factory-Einstellungen → Default-Modelle → Agenten Overrides** oder
+   **Projekteinstellungen → Modell-Anbieter → Agenten-Overrides** das Modell
+   explizit für **Orchestrator, Implementer, Reviewer, Supervisor oder Memorizer**
+   wählen. Für einen einzelnen Intent lässt es sich auch in der Modellauswahl
+   des Aufgabendialogs setzen; bei einem neuen Direct in dessen Modellauswahl
+   einen entsprechend eingerichteten lokalen Runner wählen.
+
+Das Factory-Standardmodell und der zentral ausgeführte Merger verwenden
+weiterhin einen nicht lokalen Zugang. Ist eine Rolle auf Claude Agent festgelegt,
+wird der Intent nicht auf einem Server-Runner gestartet; ohne passenden lokalen
+Runner wartet er. Bestehende Session- und Modellbindungen werden nicht geändert.
+
 **OpenCode Console:** Separater, kostenpflichtiger Zugang. In der
 [OpenCode Console](https://opencode.ai/console) anmelden, Guthaben hinterlegen und
 den API-Schlüssel in Factory eintragen. Der Schlüssel bleibt auf dem Server.

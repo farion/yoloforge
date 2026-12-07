@@ -62,6 +62,7 @@ fn check_selection(catalog: &FactoryModelSettings, selection: &ModelSelection) -
 }
 
 fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels) -> Result<()> {
+    check_server_model(roles.merger.as_ref())?;
     for model in [&roles.orchestrator, &roles.implementer, &roles.supervisor, &roles.memorizer, &roles.merger, &roles.reviewer]
         .into_iter()
         .flatten()
@@ -69,6 +70,55 @@ fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels) -> Result<()>
         check_selection(catalog, model)?;
     }
     Ok(())
+}
+
+fn check_server_model(model: Option<&ModelSelection>) -> Result<()> {
+    if model.is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS) {
+        return Err(StoreError::Invalid("Claude Agent ist nur für lokale Rollen verfügbar, nicht für das Factory-Standardmodell oder den Merger."));
+    }
+    Ok(())
+}
+
+#[test]
+fn claude_agent_is_a_role_choice_but_not_a_server_model() {
+    let selected = ModelSelection { access_id: CLAUDE_AGENT_ACCESS.into(), model_id: "opus".into() };
+    let roles = RoleModels {
+        orchestrator: Some(selected.clone()), implementer: Some(selected.clone()),
+        reviewer: Some(selected.clone()), supervisor: Some(selected.clone()),
+        memorizer: Some(selected.clone()), merger: None,
+    };
+    let factory = FactoryModelSettings {
+        revision: Revision(0), default_model: None, roles: RoleModels::default(),
+        accesses: vec![ModelAccess { id: selected.access_id.clone(), name: "Claude Agent".into(),
+            models: vec![selected.model_id.clone()], transports: Default::default() }],
+    };
+    assert!(check_roles(&factory, &roles).is_ok());
+    for role in ["orchestrator", "orchestrator-question", "orchestrator-memory", "implementer", "reviewer", "supervisor", "memorizer"] {
+        assert_eq!(resolve(&factory, &roles, role), Some(selected.clone()));
+    }
+    assert!(check_server_model(Some(&selected)).is_err());
+    assert!(check_roles(&factory, &RoleModels { merger: Some(selected), ..roles }).is_err());
+}
+
+pub(super) fn local_runner(db: &Connection, runner: RunnerId) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=$1
+        AND server_runner=0 AND seen_ms >= $2)",
+        params![runner.to_string(), super::super::unix_ms().saturating_sub(30_000)], |r| r.get(0))?)
+}
+
+pub(super) fn require_runner(db: &Connection, runner: RunnerId, provider: &str) -> Result<()> {
+    if provider == CLAUDE_AGENT_ACCESS && !local_runner(db, runner)? {
+        return Err(StoreError::Invalid("Claude Agent benötigt einen erreichbaren lokalen Runner mit OpenCode."));
+    }
+    Ok(())
+}
+
+pub(super) fn ticket_requires_local(db: &Connection, task: &Ticket) -> Result<bool> {
+    if let Some(models) = ticket(db, task.id)? {
+        return Ok([models.orchestrator, models.implementer, models.reviewer, models.supervisor, models.memorizer]
+            .into_iter().flatten().any(|m| m.access_id == CLAUDE_AGENT_ACCESS));
+    }
+    Ok(super::relational::load_project(db, task.project_id)?.profile.provider_id == CLAUDE_AGENT_ACCESS)
 }
 
 fn clear_role_accesses(roles: &mut RoleModels, alias: &str) -> bool {
@@ -384,6 +434,11 @@ impl Store {
         self.add_model_access(access, None, None)
     }
 
+    pub(crate) fn add_claude_agent_access(&self, access: ModelAccess) -> Result<Option<ModelSelection>> {
+        debug_assert_eq!(access.id, CLAUDE_AGENT_ACCESS);
+        self.add_model_access(access, None, None)
+    }
+
     fn add_model_access(
         &self,
         access: ModelAccess,
@@ -402,7 +457,7 @@ impl Store {
         }
         let already_connected = settings.accesses.iter().any(|a| a.id == OPENCODE_FREE_ACCESS)
             || tx.query_row("SELECT EXISTS(SELECT 1 FROM model_access_bindings)", [], |r| r.get::<_, bool>(0))?;
-        let automatic_default = if !already_connected && settings.default_model.is_none() {
+        let automatic_default = if access.id != CLAUDE_AGENT_ACCESS && !already_connected && settings.default_model.is_none() {
             access.models.first().map(|model_id| ModelSelection {
                 access_id: access.id.clone(),
                 model_id: model_id.clone(),
@@ -553,9 +608,15 @@ impl Store {
             if free_access(&next) != previous.as_ref().and_then(free_access) {
                 return Err(StoreError::Invalid("Den kostenlosen OpenCode-Zugang über Modell-Anbieter verwalten."));
             }
+            let claude_access = |settings: &FactoryModelSettings| {
+                settings.accesses.iter().find(|a| a.id == CLAUDE_AGENT_ACCESS).cloned()
+            };
+            if claude_access(&next) != previous.as_ref().and_then(claude_access) {
+                return Err(StoreError::Invalid("Claude Agent über Modell-Anbieter verwalten."));
+            }
             if next.accesses.len() > 64 { return Err(StoreError::Invalid("Zu viele Modellzugänge")); }
             for access in &next.accesses {
-                if !(access.id == OPENCODE_FREE_ACCESS || access.id.strip_prefix("factory-").is_some_and(|id|
+                if !(matches!(access.id.as_str(), OPENCODE_FREE_ACCESS | CLAUDE_AGENT_ACCESS) || access.id.strip_prefix("factory-").is_some_and(|id|
                     !id.is_empty() && id.len() <= 80 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')))
                     || !ids.insert(&access.id) || !names.insert(access.name.trim().to_lowercase())
                     || !super::super::valid_text(&access.name, 120) || access.models.len() > 256
@@ -567,6 +628,7 @@ impl Store {
                     return Err(StoreError::Invalid("Ungültige oder doppelte Modell-ID"));
                 }
             }
+            check_server_model(next.default_model.as_ref())?;
             if let Some(model) = &next.default_model { check_selection(&next, model)?; }
             check_roles(&next, &next.roles)?;
             next.revision.0 = revision.0.checked_add(1).ok_or(StoreError::Internal)?;

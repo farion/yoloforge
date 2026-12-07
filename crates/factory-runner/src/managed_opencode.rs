@@ -46,6 +46,7 @@ pub(crate) struct Settings {
     port: u16,
     config: Option<PathBuf>,
     model_key_file: Option<PathBuf>,
+    claude_agent_config_dir: Option<PathBuf>,
 }
 
 pub(crate) fn registration(journal: &Path, runner: factory_core::RunnerId) -> PathBuf {
@@ -122,6 +123,7 @@ pub(crate) async fn start(
     settings: &Path,
     registration: &Path,
     factory_url: &str,
+    local: bool,
 ) -> Result<tokio::process::Child> {
     let settings: Settings = serde_json::from_slice(&fs::read(settings)?)
         .context("Invalid managed OpenCode settings")?;
@@ -151,7 +153,7 @@ pub(crate) async fn start(
     let base = owned_dir(&root.join("workspace"))?;
     no_ambient_config(&base)?;
     no_ambient_config(&root)?;
-    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url).await?;
+    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local).await?;
     let override_path = std::env::var_os("FACTORY_OPENCODE_BIN").map(PathBuf::from);
     let binary = distribution::binary(&root, settings.binary.as_deref().or(override_path.as_deref())).await?;
     let password = format!("{}{}", RequestId::new(), RequestId::new());
@@ -225,7 +227,7 @@ pub(crate) async fn start(
     bail!("Factory-OpenCode ist auf 127.0.0.1:{port} nicht erreichbar. Diagnose: {}", stderr_path.display())
 }
 
-pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &str) -> Result<()> {
+pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &str, local: bool) -> Result<()> {
     let settings: Settings = serde_json::from_slice(&fs::read(settings)?)
         .context("Invalid managed OpenCode settings")?;
     if settings.model_key_file.is_some() {
@@ -233,12 +235,46 @@ pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &
             .parent()
             .context("Missing runtime directory")?
             .join("config/opencode/opencode.jsonc");
-        write_config(&settings, &config, factory_url).await?;
+        write_config(&settings, &config, factory_url, local).await?;
     }
     Ok(())
 }
 
-async fn write_config(settings: &Settings, output: &Path, factory_url: &str) -> Result<()> {
+fn configure_claude_agent(config: &mut Value, directory: Option<&Path>, local: bool) -> Result<()> {
+    use factory_protocol::models::CLAUDE_AGENT_ACCESS;
+    ensure!(directory.is_none_or(|path| local && path.is_absolute()),
+        "Claude Agent requires an absolute config directory on a local Runner");
+    let config = config.as_object_mut().context("OpenCode config must be an object")?;
+    let rules = config.entry("policies").or_insert_with(|| serde_json::json!([]))
+        .as_array_mut().context("Runner policies must be an array")?;
+    let effect = if directory.is_some() { "allow" } else { "deny" };
+    for action in ["provider.use", "integration.connect", "integration.use"] {
+        let resource = if action == "integration.use" { "claude-agent#*" } else { CLAUDE_AGENT_ACCESS };
+        rules.push(serde_json::json!({"action":action,"resource":resource,"effect":effect}));
+    }
+    if let Some(directory) = directory {
+        config.entry("providers").or_insert_with(|| serde_json::json!({}))
+            .as_object_mut().context("Runner providers must be an object")?
+            .insert(CLAUDE_AGENT_ACCESS.into(), serde_json::json!({"settings":{"configDir":directory}}));
+    }
+    Ok(())
+}
+
+#[test]
+fn claude_agent_is_native_and_requires_local_opt_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = serde_json::json!({"policies":[{"action":"provider.use","resource":"*","effect":"deny"}]});
+    assert!(configure_claude_agent(&mut config, Some(directory.path()), false).is_err());
+    let mut disabled = config.clone();
+    configure_claude_agent(&mut disabled, None, false).unwrap();
+    assert_eq!(disabled["policies"][1]["effect"], "deny");
+    assert!(disabled.get("providers").is_none());
+    configure_claude_agent(&mut config, Some(directory.path()), true).unwrap();
+    assert_eq!(config["policies"][1]["effect"], "allow");
+    assert_eq!(config["providers"]["claude-agent"], serde_json::json!({"settings":{"configDir":directory.path()}}));
+}
+
+async fn write_config(settings: &Settings, output: &Path, factory_url: &str, local: bool) -> Result<()> {
     ensure!(
         settings
             .config
@@ -257,6 +293,7 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str) -> 
         ensure!(key_file.is_absolute(), "Model key file path must be absolute");
         add_gateway_config(factory_url, key_file, &mut content).await?;
     }
+    configure_claude_agent(&mut content, settings.claude_agent_config_dir.as_deref(), local)?;
     let plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-direct-intents"))?;
     let script = direct_intent_plugin();
     for (name, bytes) in [
@@ -908,7 +945,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let mut child = start(&settings, &registration, &factory_url).await.unwrap();
+        let mut child = start(&settings, &registration, &factory_url, true).await.unwrap();
         let descriptor: Value = serde_json::from_slice(&fs::read(&registration).unwrap()).unwrap();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         for resource in ["config", "credential"] {
