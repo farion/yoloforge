@@ -14,10 +14,10 @@ import static dev.yoloforge.mobile.IntentFlow.records;
 final class Infrastructure {
     enum Kind { SERVER, THIS_DEVICE, CLIENT, RUNNER }
     record Node(Kind kind,String title,int icon,String status,int color,int linkColor,
-                List<String> facts,long observed) {
+                List<String> facts,long observed,boolean working) {
         boolean sameDisplay(Node other){
             return kind==other.kind&&title.equals(other.title)&&icon==other.icon&&status.equals(other.status)
-                &&color==other.color&&linkColor==other.linkColor&&facts.equals(other.facts);
+                &&color==other.color&&linkColor==other.linkColor&&facts.equals(other.facts)&&working==other.working;
         }
     }
 
@@ -98,7 +98,7 @@ final class Infrastructure {
         List<Node> result=new ArrayList<>();
         result.add(new Node(Kind.SERVER,"Factory-Server",R.drawable.ic_hard_drives,connection,connectionColor,connectionColor,
             List.of(base,version(field(snapshot,"server_version"),protocol),
-                compatibility(protocol,Api.PROTOCOL_VERSION,online),total.text()),0));
+                compatibility(protocol,Api.PROTOCOL_VERSION,online),total.text()),0,false));
         JSONObject self=null;
         for(JSONObject client:clients){
             if(field(client,"id").endsWith(":"+Api.CLIENT_ID)){self=client;break;}
@@ -128,7 +128,7 @@ final class Infrastructure {
                 self||"Android".equals(name)?R.drawable.ic_device_mobile:R.drawable.ic_terminal_window,
             self?"Dieses Gerät":fresh?"Kürzlich aktiv":"Kontakt veraltet",color,link,
             List.of(address(client,fresh),version(self?BuildConfig.VERSION_NAME:field(client,"version"),protocol),
-                compatibility(serverProtocol,protocol,self?online:fresh),internet?"Über Internet verbunden":""),observed);
+                compatibility(serverProtocol,protocol,self?online:fresh),internet?"Über Internet verbunden":""),observed,false);
     }
 
     private static Node runner(JSONObject runner,Activity activity,boolean online,long now){
@@ -138,7 +138,7 @@ final class Infrastructure {
         boolean fresh=online&&"online".equals(connection)&&age<30;
         boolean unreachable="unreachable".equals(connection)||observed>0&&age>=60;
         int color=!online?MUTED:fresh?GREEN:unreachable?RED:AMBER;
-        String status=!online?"Stand veraltet":fresh?"Online":unreachable?"Nicht erreichbar":"Kontakt ungeklärt";
+        String status=!online?"Stand veraltet":fresh?"Online":unreachable?"Nicht erreichbar":"Wartet auf Runner-Rückmeldung";
         JSONObject opencode=runner.optJSONObject("opencode");
         String runtimeVersion=field(opencode,"version");
         String runtime=switch(field(opencode,"status")){
@@ -157,7 +157,7 @@ final class Infrastructure {
             fresh&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
             List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
                 "OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
-                (activity==null?new Activity():activity).text()),observed);
+                 (activity==null?new Activity():activity).text()),observed,fresh&&activity!=null&&activity.active>0);
     }
 
     private static long age(long now,long observed){return observed<=0?Long.MAX_VALUE:Math.max(0,now-observed)/1000;}

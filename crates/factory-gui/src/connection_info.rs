@@ -124,17 +124,19 @@ impl RunnerDetails<'_> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SyncBar { Unknown, Current, Syncing, Failed, Action }
 
+fn pulse_color(ctx: &egui::Context, color: Color32) -> Color32 {
+    if ctx.style().animation_time == 0.0 { return color; }
+    ctx.request_repaint_after(std::time::Duration::from_millis(32));
+    let wave = ctx.input(|i| (i.time * std::f64::consts::TAU / 1.4).cos()) as f32;
+    color.gamma_multiply(0.72 + 0.28 * wave)
+}
+
 impl SyncBar {
     fn color(self, ctx: &egui::Context) -> Color32 {
         match self {
             Self::Unknown => MUTED.gamma_multiply(0.5),
             Self::Current => GREEN,
-            Self::Syncing => {
-                if ctx.style().animation_time == 0.0 { return BLUE; }
-                ctx.request_repaint_after(std::time::Duration::from_millis(32));
-                let wave = ctx.input(|i| (i.time * std::f64::consts::TAU / 1.4).cos()) as f32;
-                BLUE.gamma_multiply(0.72 + 0.28 * wave)
-            }
+            Self::Syncing => pulse_color(ctx, BLUE),
             Self::Failed => RED,
             Self::Action => AMBER,
         }
@@ -144,6 +146,7 @@ impl SyncBar {
 pub(crate) struct HeaderItem {
     icon: &'static str,
     icon_color: Color32,
+    pulse_icon: bool,
     detail_color: Color32,
     sync: SyncBar,
     name: Arc<Galley>,
@@ -164,6 +167,7 @@ pub(crate) fn header_runners(ui: &egui::Ui, app: &App) -> Vec<(RunnerId, HeaderI
             _ => SyncBar::Unknown,
         };
         (details.runner.id, HeaderItem { icon: details.icon(), icon_color: details.icon_color(), detail_color: MUTED,
+            pulse_icon: details.online() && details.activity.running > 0,
             sync, name, detail, tooltip: details.tooltip() })
     }).collect()
 }
@@ -219,7 +223,48 @@ pub(crate) fn header_personal(ui: &egui::Ui, app: &App, width: f32) -> HeaderIte
 mod tests {
     use super::*;
     use crate::{backend::Event, persistence::LocalCopy};
+    use factory_core::AgentPhase;
     use factory_protocol::DesktopPresence;
+
+    #[test]
+    fn runner_header_icon_pulses_only_during_online_work() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let icon_at = |app: &App, time| {
+            let mut bounds = egui::Rect::NOTHING;
+            let frame = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    bounds = header_runners(ui, app)[0].1.show(ui).rect;
+                });
+            });
+            let color = frame.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == icons::DESKTOP =>
+                    Some(text.galley.job.sections[0].format.color),
+                _ => None,
+            }).expect("runner icon is painted");
+            (bounds, color)
+        };
+
+        let (bounds, waiting_color) = icon_at(&app, 0.0);
+        assert_eq!(icon_at(&app, 0.7), (bounds, waiting_color));
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        assert_eq!(icon_at(&app, 1.4), (bounds, BLUE));
+        assert_eq!(icon_at(&app, 2.1), (bounds, BLUE.gamma_multiply(0.44)));
+
+        app.online = false;
+        assert_eq!(icon_at(&app, 3.5).1, MUTED);
+        app.online = true;
+        let animation_time = ctx.style().animation_time;
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        assert_eq!(icon_at(&app, 4.9), (bounds, BLUE));
+
+        ctx.style_mut(|style| style.animation_time = animation_time);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+        assert_eq!(icon_at(&app, 6.3), (bounds, GREEN));
+    }
 
     #[test]
     fn header_sync_survives_view_snapshots_and_tracks_global_updates() {
@@ -291,7 +336,7 @@ impl HeaderItem {
     fn new(ui: &egui::Ui, icon: &'static str, icon_color: Color32, sync: SyncBar,
         name: &str, (detail, detail_color): (&str, Color32), width: f32, tooltip: String) -> Self {
         let text_width = (width - Self::MIN_WIDTH).max(0.0);
-        Self { icon, icon_color, detail_color, sync, tooltip,
+        Self { icon, icon_color, pulse_icon: false, detail_color, sync, tooltip,
             name: Self::line(ui, name.into(), 12.0, ui.visuals().text_color(), text_width),
             detail: Self::line(ui, detail.into(), 11.0, detail_color, text_width),
         }
@@ -313,9 +358,14 @@ impl HeaderItem {
         let y = rect.center().y - (self.name.size().y + self.detail.size().y) / 2.0;
         let icon_x = rect.left() + 14.0;
         let line_center = y + self.name.size().y / 2.0;
+        let icon_color = if self.pulse_icon && ui.is_rect_visible(rect) {
+            pulse_color(ui.ctx(), self.icon_color)
+        } else {
+            self.icon_color
+        };
         ui.painter().text(
             egui::pos2(icon_x, line_center), egui::Align2::CENTER_CENTER,
-            self.icon, FontId::proportional(18.0), self.icon_color,
+            self.icon, FontId::proportional(18.0), icon_color,
         );
         let bar = egui::Rect::from_center_size(egui::pos2(icon_x, rect.bottom() - 9.0), egui::vec2(16.0, 4.0));
         ui.painter().rect_filled(bar, 2, self.sync.color(ui.ctx()));
