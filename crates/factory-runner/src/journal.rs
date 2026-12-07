@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+pub(crate) const SCHEMA_VERSION: u32 = 24;
+
 mod storage;
 mod checkpoints;
 mod repositories;
