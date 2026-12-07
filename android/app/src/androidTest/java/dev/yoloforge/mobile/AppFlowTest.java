@@ -860,7 +860,8 @@ public final class AppFlowTest {
             var ripple=(android.graphics.drawable.RippleDrawable)card.getBackground();
             var layers=(android.graphics.drawable.LayerDrawable)ripple.getDrawable(0);
             var surface=(android.graphics.drawable.GradientDrawable)layers.getDrawable(0);
-            if(!overview)assertEquals("List cards have a transparent fill",android.graphics.Color.TRANSPARENT,surface.getColor().getDefaultColor());
+            assertEquals(overview?"Overview cards stay opaque":"List cards retain a slightly translucent fill",
+                overview?FactoryStyle.FLOW_CARD:0xcc20334b,surface.getColor().getDefaultColor());
             assertEquals("The status stripe remains visible",FactoryStyle.dp(activity,3),layers.getLayerWidth(1));
             ViewGroup header=(ViewGroup)card.getChildAt(0);
             assertEquals(1,header.getChildCount());

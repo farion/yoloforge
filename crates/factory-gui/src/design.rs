@@ -137,7 +137,7 @@ pub(crate) fn intent_list_card(ui: &mut egui::Ui, border: Color32, clickable: bo
     let fill = if clickable && (response.contains_pointer() || response.has_focus()) {
         HOVER_FILL
     } else {
-        Color32::TRANSPARENT
+        FLOW_TASK_FILL.gamma_multiply(0.8)
     };
     for (slot, shape) in slots.into_iter().zip(intent_card_shapes(response.rect, border, fill)) {
         ui.painter().set(slot, shape);

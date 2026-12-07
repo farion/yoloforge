@@ -6114,8 +6114,9 @@ fn check_task_list_layout(size: egui::Vec2) {
     assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
     let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
     let (_, border, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);
-    assert!(!output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-        if r.rect == card && r.fill != egui::Color32::TRANSPARENT)), "Inactive Intent cards have no fill");
+    assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect == card && r.fill == crate::design::FLOW_TASK_FILL.gamma_multiply(0.8))),
+        "Inactive Intent cards retain a slightly translucent fill");
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
         if r.rect == card && r.corner_radius == egui::CornerRadius::same(10) && r.stroke == egui::Stroke::new(1.0_f32, border))));
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
