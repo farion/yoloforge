@@ -1,5 +1,5 @@
 use super::*;
-use factory_protocol::inbox::{Badge, Entry, Kind, Page, Query};
+use factory_protocol::inbox::{Badge, Entry, Kind, Page, Query, TabCounts};
 
 const PAGE_SIZE: usize = 24;
 
@@ -57,6 +57,9 @@ mod schema_tests {
 }
 const COLUMNS: &str = "i.id,i.project_id,p.name,i.ticket_id,i.question_id,i.root_id,
     i.kind,i.summary,i.created_ms,i.seen,i.is_open,i.release_id";
+const FILTERED_ENTRIES: &str = "FROM inbox_entries i JOIN projects p ON p.id=i.project_id
+    WHERE ($1::text IS NULL OR i.project_id=$1)
+    AND ($2='' OR strpos(factory_archive_lower(i.summary||' '||p.name),factory_archive_lower($2))>0)";
 
 fn row(r: &pg::Row) -> pg::Result<Entry> {
     let kind = match r.get::<_, String>(6)?.as_str() {
@@ -245,17 +248,25 @@ impl Store {
             return Err(StoreError::Invalid("Invalid Inbox query"));
         }
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
-        let mut stmt=db.prepare(&format!("SELECT {COLUMNS} FROM inbox_entries i JOIN projects p ON p.id=i.project_id
-            WHERE i.archived=$1 AND i.id<$2 AND ($3::text IS NULL OR i.project_id=$3)
-            AND ($4='' OR strpos(factory_archive_lower(i.summary||' '||p.name),factory_archive_lower($4))>0)
+        let project=query.project.map(|p|p.to_string());
+        let search=query.q.trim();
+        let mut stmt=db.prepare(&format!("SELECT {COLUMNS} {FILTERED_ENTRIES}
+            AND i.archived=$3 AND i.id<$4
             AND ($5::text IS NULL OR (i.kind=$5 AND i.is_open))
             ORDER BY i.id DESC LIMIT {}", PAGE_SIZE+1))?;
-        let mut entries=stmt.query_map(params![query.archive,query.before.unwrap_or(i64::MAX as u64),
-            query.project.map(|p|p.to_string()),query.q.trim(),kind.map(Kind::code)],row)?.collect::<pg::Result<Vec<_>>>()?;
+        let mut entries=stmt.query_map(params![project,search,query.archive,
+            query.before.unwrap_or(i64::MAX as u64),kind.map(Kind::code)],row)?.collect::<pg::Result<Vec<_>>>()?;
         let more=entries.len()>PAGE_SIZE;
         entries.truncate(PAGE_SIZE);
         let next_before=entries.last().filter(|_|more).map(|e|e.id);
-        let page=Page {entries,next_before};
+        // The read lease pins the same snapshot for the page and both totals.
+        // Runner-only reads do not display tabs and do not need the aggregate.
+        let counts=if kind.is_none() {
+            Some(db.query_row(&format!("SELECT count(*) FILTER (WHERE NOT i.archived),
+                count(*) FILTER (WHERE i.archived) {FILTERED_ENTRIES}"),
+                params![project,search],|r|Ok(TabCounts {open:r.get(0)?,archive:r.get(1)?}))?)
+        } else {None};
+        let page=Page {entries,next_before,counts};
         if serde_json::to_vec(&page)?.len()>200_000 { return Err(StoreError::Internal); }
         Ok(page)
     }

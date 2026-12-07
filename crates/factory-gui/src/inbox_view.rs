@@ -55,8 +55,10 @@ impl State {
 
     fn request_page(&mut self,app: &App,query: Query,force: bool) {
         if self.query.as_ref()!=Some(&query) {
+            let counts=self.query.as_ref().filter(|previous|previous.same_filters(&query))
+                .and(self.page.counts);
             self.query=Some(query.clone());
-            self.page=Default::default();
+            self.page=inbox::Page {counts,..Default::default()};
             self.loading=None;
             self.page_failed=false;
             self.next_page=None;
@@ -121,7 +123,7 @@ mod tests {
     fn page_validation_enforces_cursor_order_scope_archive_and_size() {
         let app=crate::tests::fixture();
         let mut query=Query::default();
-        let mut page=inbox::Page {entries:vec![entry(&app,20),entry(&app,19)],next_before:Some(19)};
+        let mut page=inbox::Page {entries:vec![entry(&app,20),entry(&app,19)],next_before:Some(19),counts:None};
         assert!(valid_page(&query,&page));
         query.before=Some(20);
         assert!(!valid_page(&query,&page));
@@ -153,11 +155,11 @@ mod tests {
         app.inbox.query=Some(query.clone());
         app.inbox.loading=Some((2,query.clone()));
         receive(&mut app,Event::InboxPage(1,query.clone(),Ok(inbox::Page {
-            entries:vec![],next_before:None})));
+            entries:vec![],next_before:None,counts:None})));
         assert_eq!(app.inbox.loading,Some((2,query.clone())));
         let row=entry(&app,20);
         receive(&mut app,Event::InboxPage(2,query.clone(),Ok(inbox::Page {
-            entries:vec![row],next_before:Some(20)})));
+            entries:vec![row],next_before:Some(20),counts:None})));
         assert_eq!(app.inbox.page.entries[0].id,20);
         assert!(app.inbox.loading.is_none());
         assert_eq!(app.inbox.page.next_before,Some(20),"No automatic following page request");
@@ -167,6 +169,42 @@ mod tests {
         assert_eq!(app.inbox.badge,Some(7));
         receive(&mut app,Event::InboxBadge(4,Ok(Badge {count:6})));
         assert_eq!(app.inbox.badge,Some(6));
+    }
+
+    #[test]
+    fn tab_counts_render_server_totals_and_survive_paging_but_not_filter_changes() {
+        let mut app=crate::tests::fixture();
+        app.online=false;
+        let query=Query::default();
+        app.inbox.query=Some(query.clone());
+        app.inbox.page.counts=Some(inbox::TabCounts {open:151,archive:0});
+        let ctx=app.backend.context().clone();
+        let draw=|app:&mut App| {
+            let output=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui| {show(app,ui);});
+            });
+            let mut text=Vec::new();
+            for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            text
+        };
+        let open=format!("{} (151)",crate::tr!("Offen"));
+        let archive=format!("{} (0)",crate::tr!("Archiv"));
+        let text=draw(&mut app);
+        assert!(text.contains(&open)&&text.contains(&archive));
+
+        let mut state=std::mem::take(&mut app.inbox);
+        state.request_page(&app,Query {before:Some(50),..query},false);
+        app.inbox=state;
+        let text=draw(&mut app);
+        assert!(text.contains(&open)&&text.contains(&archive));
+        app.inbox.archive=true;
+        let text=draw(&mut app);
+        assert!(text.contains(&open)&&text.contains(&archive));
+
+        app.inbox.search="different search".into();
+        let text=draw(&mut app);
+        assert!(!text.contains(&open)&&!text.contains(&archive));
+        assert!(app.inbox.page.counts.is_none());
     }
 
     #[test]
@@ -328,7 +366,7 @@ mod tests {
             let mut rows = vec![row];
             rows.extend((1..20).rev().map(|id|entry(&app,id)));
             receive(&mut app,Event::InboxPage(serial,query,Ok(inbox::Page {
-                entries:rows,next_before:Some(1)})));
+                entries:rows,next_before:Some(1),counts:None})));
             let output=draw(&mut app,vec![]);
             let mut text=Vec::new();
             for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
@@ -694,14 +732,20 @@ fn show(app: &mut App,ui: &mut egui::Ui) -> bool {
         return destination.is_some() || restart;
     }
     let mut archive=state.archive;
+    if app.settings.project.is_none() {state.project_only=false;}
+    let project=state.project_only.then_some(app.settings.project).flatten();
     ui.horizontal_wrapped(|ui|{
         ui.add(design::singleline(&mut state.search).hint_text(design::input_hint(crate::tr!("Inbox durchsuchen …"))))
             .on_hover_text(crate::tr!("Inbox durchsuchen …"));
-        for (closed,label) in [(false,crate::tr!("Offen")),(true,crate::tr!("Archiv"))] {
-            if design::tab(ui,label,archive==closed,design::SECTION_TAB_WIDTH,false).0.clicked() {archive=closed;}
+        let counts=state.query.as_ref().filter(|query|query.project==project&&query.q==state.search)
+            .and(state.page.counts);
+        let labels=[(crate::tr!("Offen"),counts.map(|c|c.open)),(crate::tr!("Archiv"),counts.map(|c|c.archive))]
+            .map(|(title,count)|count.map_or_else(||title.to_owned(),|count|format!("{title} ({count})")));
+        let width=design::section_tab_width(ui,labels.iter().map(String::as_str));
+        for (closed,label) in [false,true].into_iter().zip(&labels) {
+            if design::tab(ui,label,archive==closed,width,false).0.clicked() {archive=closed;}
         }
         let blocked=app.settings.project.is_none().then_some(crate::tr!("Wähle zuerst ein Projekt aus."));
-        if blocked.is_some() {state.project_only=false;}
         let checkbox=ui.add_enabled(blocked.is_none(),
             egui::Checkbox::new(&mut state.project_only,crate::tr!("Nur dieses Projekt")));
         design::disabled_tooltip(checkbox,blocked);

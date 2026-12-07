@@ -808,6 +808,7 @@ mod event_history_tests {
     // Compile-only unless database tests are explicitly authorized.
     #[test]
     fn inbox_pages_cover_unloaded_entries_and_opening_does_not_mark_future_cases() {
+        use factory_protocol::inbox::{Query, TabCounts};
         let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
         let project=store.create_project(CreateProject {request_id:RequestId::new(),
             name:"Inbox paging".into(),key:None,logo:None,runner_mapping:None,
@@ -824,8 +825,9 @@ mod event_history_tests {
         let mut ids=Vec::new();
         let mut before=None;
         loop {
-            let page=store.inbox_page(factory_protocol::inbox::Query {before,..Default::default()}).unwrap();
+            let page=store.inbox_page(Query {before,..Default::default()}).unwrap();
             assert!(page.entries.len()<=24);
+            assert_eq!(page.counts,Some(TabCounts {open:151,archive:0}));
             ids.extend(page.entries.iter().map(|e|e.id));
             before=page.next_before;
             if before.is_none(){break;}
@@ -837,8 +839,15 @@ mod event_history_tests {
         for id in ids {store.open_inbox_entry(id).unwrap();}
         let page=store.inbox_page(Default::default()).unwrap();
         assert_eq!(page.entries.len(),1);
+        assert_eq!(page.counts,Some(TabCounts {open:1,archive:151}));
         assert!(!page.entries[0].seen);
         assert_eq!(page.entries[0].summary,"test:152");
+        let archive=store.inbox_page(Query {archive:true,project:Some(project.id),q:"TEST:15".into(),
+            before:Some(1)}).unwrap();
+        assert!(archive.entries.is_empty());
+        assert_eq!(archive.counts,Some(TabCounts {open:1,archive:3}));
+        let other=store.inbox_page(Query {project:Some(ProjectId::new()),..Default::default()}).unwrap();
+        assert_eq!(other.counts,Some(TabCounts::default()));
     }
 
     fn summary(sequence: u64) -> FactoryEvent {

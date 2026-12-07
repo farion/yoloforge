@@ -4096,10 +4096,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final LinearLayout rows=column(),footer=new LinearLayout(MainActivity.this);
         private final ScrollView scroll=new ScrollView(MainActivity.this);
         private final EditText search=new EditText(MainActivity.this);
+        private final android.widget.RadioGroup tabs=new android.widget.RadioGroup(MainActivity.this);
         private long before,serial;
         private boolean opening,loading,failed;
         private FactoryInbox.Query query;
         private FactoryInbox.Page data;
+        private FactoryInbox.TabCounts counts;
         private FactoryInbox.Entry detail;
         private final Runnable searchChanged=()->reload(true);
         GlobalInboxDialog(){
@@ -4110,11 +4112,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             title.addView(label(MainActivity.this,"Inbox",20,TEXT),new LinearLayout.LayoutParams(0,-2,1));
             iconButton(title,R.drawable.ic_x,"Inbox schließen",this::dismiss);body.addView(title);divider(body);
             FactoryStyle.input(search,"Inbox durchsuchen …");search.setSingleLine(true);search.setText(durableInboxSearch);addControl(body,search,true);
-            android.widget.RadioGroup tabs=new android.widget.RadioGroup(MainActivity.this);tabs.setOrientation(LinearLayout.HORIZONTAL);
+            tabs.setOrientation(LinearLayout.HORIZONTAL);
             for(int i=0;i<2;i++){
                 android.widget.RadioButton tab=new android.widget.RadioButton(MainActivity.this);
-                tab.setId(View.generateViewId());tab.setText(i==0?"Offen":"Archiv");tab.setTextColor(TEXT);tabs.addView(tab);
+                tab.setId(View.generateViewId());tab.setTextColor(TEXT);tabs.addView(tab);
             }
+            renderTabCounts();
             tabs.check(tabs.getChildAt(durableInboxTab).getId());body.addView(tabs);
             tabs.setOnCheckedChangeListener((group,id)->{durableInboxTab=id==tabs.getChildAt(1).getId()?1:0;resetPage();});
             CheckBox project=new CheckBox(MainActivity.this);project.setText("Nur dieses Projekt");project.setTextColor(TEXT);
@@ -4127,6 +4130,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 public void beforeTextChanged(CharSequence text,int start,int count,int after){}
                 public void onTextChanged(CharSequence text,int start,int beforeCount,int count){
                     durableInboxSearch=text.toString();before=0;serial++;loading=false;opening=false;data=null;detail=null;
+                    counts=null;renderTabCounts();
                     connectionHandler.removeCallbacks(searchChanged);connectionHandler.postDelayed(searchChanged,300);
                 }
                 public void afterTextChanged(android.text.Editable text){}
@@ -4142,6 +4146,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(globalInbox!=this||!isShowing())return;
             FactoryInbox.Query wanted=new FactoryInbox.Query(inboxProjectOnly?projectId:null,durableInboxTab==1,durableInboxSearch,before);
             if(!wanted.equals(query)){
+                if(!wanted.sameFilters(query))counts=null;
                 query=wanted;serial++;loading=false;opening=false;data=null;failed=false;scroll.scrollTo(0,0);
             }
             if(durableInboxSearch.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>512){
@@ -4153,7 +4158,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             background(()->{
                 try{
                     FactoryInbox.Page reply=FactoryInbox.Page.decode(wanted,api().request("GET",wanted.path(),null));
-                    ui(()->{if(!accept(request))return;loading=false;data=reply;render();});
+                    ui(()->{if(!accept(request))return;loading=false;data=reply;counts=reply.counts();render();});
                 }catch(Exception failure){ui(()->{if(!accept(request))return;loading=false;failed=true;render();
                     android.util.Log.w("YoloForge","Inbox page read failed",failure);toast("Inbox konnte nicht geladen werden. Bitte erneut versuchen.");});}
             });
@@ -4176,7 +4181,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     android.util.Log.w("YoloForge","Inbox receipt failed",failure);toast("Inbox-Eintrag konnte nicht geöffnet werden. Bitte erneut versuchen.");});}
             });
         }
+        private void renderTabCounts(){
+            ((android.widget.RadioButton)tabs.getChildAt(0)).setText(counts==null?"Offen":"Offen ("+counts.open()+")");
+            ((android.widget.RadioButton)tabs.getChildAt(1)).setText(counts==null?"Archiv":"Archiv ("+counts.archive()+")");
+        }
         private void render(){
+            renderTabCounts();
             rows.removeAllViews();footer.removeAllViews();
             if(detail!=null){
                 addControl(rows,label(MainActivity.this,detail.projectName(),16,TEXT),true);

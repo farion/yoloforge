@@ -4,6 +4,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import org.json.*;
 
 /** Durable Inbox contract shared with the desktop: open cases and unseen events are distinct. */
@@ -12,6 +13,9 @@ final class FactoryInbox {
     static final String PATH="/v1/inbox";
 
     record Query(String project,boolean archive,String search,long before){
+        boolean sameFilters(Query other){
+            return other!=null&&Objects.equals(project,other.project)&&search.equals(other.search);
+        }
         String path(){
             return PATH+"?archive="+archive+"&q="+encode(search)
                 +(project==null?"":"&project="+encode(project))+(before==0?"":"&before="+before);
@@ -40,7 +44,16 @@ final class FactoryInbox {
         }
         private static String value(JSONObject row,String field){return row.isNull(field)?null:row.optString(field);}
     }
-    record Page(List<Entry> entries,long next){
+    record TabCounts(long open,long archive){
+        static TabCounts decode(JSONObject response)throws JSONException{
+            if(response.isNull("counts"))return null;
+            JSONObject counts=response.getJSONObject("counts");
+            long open=counts.getLong("open"),archive=counts.getLong("archive");
+            if(open<0||archive<0)throw new JSONException("Invalid inbox tab counts");
+            return new TabCounts(open,archive);
+        }
+    }
+    record Page(List<Entry> entries,long next,TabCounts counts){
         static Page decode(Query query,JSONObject response)throws JSONException{
             JSONArray rows=response.getJSONArray("entries");
             if(rows.length()>24)throw new JSONException("Invalid inbox page size");
@@ -54,7 +67,7 @@ final class FactoryInbox {
             }
             long next=response.isNull("next_before")?0:response.getLong("next_before");
             if(next!=0&&(result.isEmpty()||next!=previous))throw new JSONException("Invalid inbox cursor");
-            return new Page(List.copyOf(result),next);
+            return new Page(List.copyOf(result),next,TabCounts.decode(response));
         }
     }
 }

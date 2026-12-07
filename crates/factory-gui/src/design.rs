@@ -462,20 +462,7 @@ pub fn section_toolbar_action<C: Copy + Into<Option<usize>>>(
         (count.map_or_else(|| title.to_owned(), |count| format!("{title} ({count})")), count)
     }).collect();
     ui.push_id(id, |ui| {
-        let tab_width = labels
-            .iter()
-            .map(|(label, _)| {
-                ui.painter()
-                    .layout_no_wrap(
-                        label.clone(),
-                        egui::FontId::proportional(16.0),
-                        Color32::WHITE,
-                    )
-                    .size()
-                    .x
-                    + 24.0
-            })
-            .fold(SECTION_TAB_WIDTH, f32::max);
+        let tab_width = section_tab_width(ui, labels.iter().map(|(label, _)| label.as_str()));
         let reserved = tabs.len() as f32 * (tab_width + ui.spacing().item_spacing.x)
             + if filter_width > 0.0 { filter_width + ui.spacing().item_spacing.x } else { 0.0 };
         let action_fits = action.is_some_and(|(label, _)| {
@@ -542,6 +529,13 @@ pub fn section_toolbar_action<C: Copy + Into<Option<usize>>>(
         clicked_above || _row.inner
     })
     .inner
+}
+
+pub(crate) fn section_tab_width<'a>(ui: &egui::Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
+    labels.into_iter().map(|label| {
+        ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(16.0), Color32::WHITE)
+            .size().x + 24.0
+    }).fold(SECTION_TAB_WIDTH, f32::max)
 }
 
 /// Shared tab appearance for list sections and the global session header.

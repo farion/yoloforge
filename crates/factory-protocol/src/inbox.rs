@@ -40,6 +40,12 @@ pub struct Query {
     pub q: String,
 }
 
+impl Query {
+    pub fn same_filters(&self, other: &Self) -> bool {
+        self.project == other.project && self.q == other.q
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
     pub id: u64,
@@ -60,6 +66,14 @@ pub struct Entry {
 pub struct Page {
     pub entries: Vec<Entry>,
     pub next_before: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts: Option<TabCounts>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabCounts {
+    pub open: u64,
+    pub archive: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
