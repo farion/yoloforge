@@ -301,7 +301,8 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                 if message["type"].as_str().or(message["role"].as_str()) == Some("assistant") {
                     let parts = parts(message);
                     let has_tail = response_footer(message, &parts).is_some()
-                        || !message["error"].is_null() || !message["_factory_turn_marker"]["error"].is_null()
+                        || !message["error"].is_null() || !message["retry"].is_null()
+                        || !message["_factory_turn_marker"]["error"].is_null()
                         || message[ARCHIVE_FILES_KEY].as_array().is_some_and(|files| !files.is_empty())
                         || !archive_inline_files(message).is_empty();
                     // Ciphertext-only parts are transient status, not activity boundaries.
@@ -1984,9 +1985,11 @@ fn message_content(
             }
             let content = parts(value);
             let log_inset = if user { 0 } else { LOG_INSET };
-            if content.is_empty() && value["error"].is_null()
+            let retry = (role == "assistant").then(|| native_blocks::retry_info(value)).flatten();
+            let literal_fallback = content.is_empty() && value["error"].is_null()
                 && archive_inline_files(value).is_empty()
-                && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty) {
+                && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty);
+            if literal_fallback && retry.is_none() {
                 log_line(ui, log_inset, |ui| json_read(ui, value));
             }
             let decision = review_reply.then(|| reviewer_decision(&content)).flatten();
@@ -2032,6 +2035,11 @@ fn message_content(
                 });
             }
             if tail {
+                if let Some((attempt, detail)) = retry {
+                    native_blocks::retry(ui, value, attempt, detail);
+                } else if role == "assistant" && !literal_fallback && !value["retry"].is_null() {
+                    log_line(ui, log_inset, |ui| json_read(ui, &value["retry"]));
+                }
                 let turn_error=&value["_factory_turn_marker"]["error"];
                 if !turn_error.is_null() && value["error"]!=*turn_error {json_read(ui,turn_error);}
                 if let Some(error) = value.get("error").filter(|v| !v.is_null()) {
