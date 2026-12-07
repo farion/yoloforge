@@ -35,6 +35,11 @@ do not modify product code to hide them. For a product defect finish with a
 separate exact control line FACTORY_CHECK_PRODUCT_ERROR:<validation-run-id>,
 and explain the concrete failure and required product correction.
 
+If a tooling/cache repair requires no source commit, finish with the exact line
+FACTORY_CHECK_RETRY:<validation-run-id>. Factory creates another deterministic
+attempt for the same pinned candidate and preserves the failed attempt. Never
+claim a successful integration based solely on your own prose or local probe.
+
 To start a release explicitly requested by the user in this chat, first ensure
 the release script and manifest are committed and valid. Ask only for necessary
 missing release inputs. Then finish with a separate exact control line:

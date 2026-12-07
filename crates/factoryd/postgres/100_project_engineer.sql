@@ -1,5 +1,6 @@
 CREATE TABLE project_validation_runs (
     id TEXT PRIMARY KEY,
+    sequence BIGSERIAL NOT NULL UNIQUE,
     integration BIGINT NOT NULL REFERENCES project_integrations(sequence),
     commit_oid TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('queued','running','succeeded','failed','script_error','interrupted')),
@@ -15,7 +16,7 @@ CREATE TABLE project_validation_runs (
     CHECK (state<>'running' OR registration IS NOT NULL)
 );
 CREATE UNIQUE INDEX project_validation_candidate ON project_validation_runs(integration,commit_oid)
-    WHERE state<>'interrupted';
+    WHERE state IN ('queued','running','succeeded');
 CREATE INDEX project_validation_queue ON project_validation_runs(state,lease_until,integration);
 CREATE TABLE project_engineer_publications (
     command_id TEXT PRIMARY KEY REFERENCES commands(id),
