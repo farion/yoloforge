@@ -19,6 +19,11 @@
   gegebenenfalls „final session archive pending“.
 - Service-/Netzwerkfehler führen nicht zu einem leeren oder vollständigen Archiv.
   Die nächste Runner-Runde versucht die Lese-/Uploadoperation erneut.
+- `websearch`-Ergebnisse behalten den vollständigen nativen Toolinhalt und
+  das optionale Textfeld `state.metadata.provider` (etwa `parallel`).
+  Fehlendes Feld, `null` und leerer Text bleiben unterscheidbar. Runner-Journal
+  und Factory verwenden dafür feste relationale Spalten. Nach einem Adapter-Update
+  übernimmt der normale Retry das vorhandene Ergebnis; die Suche wird nicht wiederholt.
 
 Ein Batch ist auf 8 MiB begrenzt. Eine größere Antwort wird **nicht gekürzt**;
 die Archivierung bleibt stattdessen unvollständig. Aktuell gibt es für diesen
