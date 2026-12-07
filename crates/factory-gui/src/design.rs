@@ -44,7 +44,6 @@ pub const FLOW_HEADER_BUSY_HIGH: Color32 = Color32::from_rgb(32, 55, 83);
 // Task identity is always blue. Status colors belong to the separate status
 // pill, never to the ticket number.
 pub const FLOW_TASK_FILL: Color32 = Color32::from_rgb(32, 51, 75);
-pub const INTENT_ACTION_FILL: Color32 = Color32::from_rgb(45, 64, 87);
 pub const FLOW_ID_FILL: Color32 = Color32::from_rgb(36, 77, 121);
 pub const FLOW_ID_TEXT: Color32 = Color32::from_rgb(173, 216, 255);
 pub const FLOW_STATUS_TEXT: Color32 = Color32::from_rgb(235, 243, 255);
@@ -75,9 +74,6 @@ pub(crate) fn intent_list_card(ui: &mut egui::Ui, border: Color32, clickable: bo
         egui::Frame::new().inner_margin(egui::Margin::same(FLOW_CARD_INSET)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
-            let inactive = &mut ui.visuals_mut().widgets.inactive;
-            inactive.bg_fill = INTENT_ACTION_FILL;
-            inactive.weak_bg_fill = INTENT_ACTION_FILL;
             content(ui);
         });
     }).response;

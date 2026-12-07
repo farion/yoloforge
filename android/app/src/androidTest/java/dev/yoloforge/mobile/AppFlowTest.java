@@ -553,8 +553,8 @@ public final class AppFlowTest {
             assertIntentPills("Testintent","DEMO-1","Eingereiht");
             click("Entwurf (1)");
             assertIntentPills("Automatischer Draft-Titel",null,"Entwurf");
-            waitView("Bearbeiten",false);
-            waitView("Einreihen",false);
+            assertFalse(controlExists("Bearbeiten"));
+            assertFalse(controlExists("Einreihen"));
         });
     }
 
@@ -2020,7 +2020,7 @@ public final class AppFlowTest {
         assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<display.widthPixels);
     }
 
-    @Test public void draftCardOpensEditorAndDetailsKeepSeparateActions()throws Exception{
+    @Test public void draftCardOpensDetailsAndEditingRequiresItsOwnAction()throws Exception{
         withDelayedFactory((factory,vault)->{
             String draftNote="Entwurf — noch nicht freigegeben";
             JSONObject fixture=new JSONObject(snapshot(false));
@@ -2034,9 +2034,12 @@ public final class AppFlowTest {
             View[] title={null};
             instrument.runOnMainSync(()->title[0]=findLabel(card.getChildAt(0),"Testintent"));
             assertNotNull(title[0]);
+            tap(center(title[0]));
+            windowControl("Entwurf bearbeiten",false);
+            assertEquals(0,factory.count("POST /v1/tasks/intent/edit"));
             String editResponse=new JSONObject().put("ticket",ticket).put("edit_token","test-edit-token").toString();
             try(var request=factory.hold("POST /v1/tasks/intent/edit",200,editResponse)){
-                tap(center(title[0]));
+                click("Entwurf bearbeiten");
                 request.await();
                 JSONObject body=new JSONObject(request.body);
                 assertEquals(ticket.getLong("revision"),body.getLong("expected_revision"));

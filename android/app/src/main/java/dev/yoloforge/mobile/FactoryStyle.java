@@ -35,7 +35,6 @@ final class FactoryStyle {
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54;
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
-    static final int INTENT_ACTION_FILL=0xff2d4057;
     static final int FLOW_TITLE_SIZE=14, FLOW_META_SIZE=12;
 
     private FactoryStyle() {}
@@ -172,9 +171,6 @@ final class FactoryStyle {
         return button(context,text,primary?PRIMARY:CONTROL);
     }
 
-    static Button intentListButton(Context context,String text) {
-        return button(context,text,INTENT_ACTION_FILL);
-    }
 
     private static Button button(Context context,String text,int color) {
         Button button=new Button(context);
