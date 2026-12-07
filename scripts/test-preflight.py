@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Offline tests of the preflight policy and push gate; no builds or services."""
+import importlib.util
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("preflight", Path(__file__).with_name("preflight.py"))
+preflight = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preflight)
+
+
+class PreflightTests(unittest.TestCase):
+    def test_scopes_partition_the_default_plan(self):
+        combined = [item for scope in preflight.SCOPES for item in preflight.checks([scope])]
+        self.assertEqual(preflight.checks(preflight.SCOPES), combined)
+
+    def test_database_credentials_are_removed(self):
+        with patch.dict(preflight.os.environ, {
+            "TEST_DATABASE_URL": "production", "DATABASE_URL": "production",
+            "PGSERVICE": "production", "PATH": "/tools",
+        }, clear=True):
+            self.assertEqual(preflight.check_environment(), {"PATH": "/tools"})
+
+    def test_all_targets_are_compiled_and_gui_tests_are_not_name_filtered(self):
+        commands = [command for _, command in preflight.checks(["native"], "native-target")]
+        self.assertIn(["cargo", "check", "--locked", "--workspace", "--all-targets",
+                       "--target", "native-target"], commands)
+        gui = next(command for command in commands if "factory-gui" in command)
+        self.assertEqual(gui[1], "test")
+        self.assertIn("--all-targets", gui)
+        self.assertNotIn("--skip", gui)
+
+    def test_postgres_tests_are_only_excluded_from_the_local_runner_partition(self):
+        commands = [command for _, command in preflight.checks(["native"])]
+        runner = next(command for command in commands if "factory-runner" in command)
+        self.assertEqual(runner.count("--skip"), 2)
+        for name in preflight.POSTGRES_RUNNER_TESTS:
+            self.assertIn(name, runner)
+        server = next(command for command in commands if "factoryd" in command)
+        self.assertEqual(server[-1], "stateless_")
+        self.assertNotIn("with-test-postgres.py", str(commands))
+
+    def test_push_checks_outgoing_tips_not_head_and_ignores_deletions(self):
+        a, b = "a" * 40, "b" * 40
+        rows = [f"refs/heads/main {a} refs/heads/main {b}\n",
+                f"refs/tags/v1 {a} refs/tags/v1 {'0' * 40}\n",
+                f"(delete) {'0' * 40} refs/heads/old {b}\n"]
+        with patch.object(preflight, "git", return_value=b) as git:
+            self.assertEqual(preflight.push_commits(rows), [b])
+            self.assertTrue(all(call.args[-1] == a + "^{commit}" for call in git.call_args_list))
+
+    def test_failure_does_not_skip_other_checks(self):
+        with patch.object(preflight, "checks", return_value=[(False, ["missing"])] * 2), \
+             patch.object(preflight.subprocess, "Popen", side_effect=FileNotFoundError("missing")) as run, \
+             patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(preflight.run_checks(Path("."), [], None, {}), 1)
+            self.assertEqual(run.call_count, 2)
+
+    def test_zero_matching_rust_tests_are_a_failure(self):
+        from unittest.mock import Mock
+        process = Mock(stdout=io.StringIO("test result: ok. 0 passed; 12 filtered out;\n"))
+        process.wait.return_value = 0
+        with patch.object(preflight, "checks", return_value=[(False, ["cargo", "test"])]), \
+             patch.object(preflight.subprocess, "Popen", return_value=process), \
+             patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(preflight.run_checks(Path("."), [], None, {}), 1)
+
+    def test_ten_passing_tests_are_not_mistaken_for_zero(self):
+        from unittest.mock import Mock
+        process = Mock(stdout=io.StringIO("test result: ok. 10 passed; 0 failed;\n"))
+        process.wait.return_value = 0
+        with patch.object(preflight, "checks", return_value=[(False, ["cargo", "test"])]), \
+             patch.object(preflight.subprocess, "Popen", return_value=process), \
+             patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(preflight.run_checks(Path("."), [], None, {}), 0)
+
+    def test_export_checks_exact_commit_and_uses_separate_source(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            import subprocess
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            (root / "tracked").write_text("committed")
+            subprocess.run(["git", "-C", str(root), "add", "tracked"], check=True)
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=Test",
+                            "-c", "user.email=test@example.com", "commit", "-qm", "fixture"], check=True)
+            (root / "tracked").write_text("uncommitted")
+
+            def verify(source, scopes, target, env):
+                self.assertEqual((source / "tracked").read_text(), "committed")
+                self.assertNotEqual(source, root)
+                return 0
+
+            with patch.object(preflight, "ROOT", root), \
+                 patch.object(preflight, "run_checks", side_effect=verify), \
+                 patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(preflight.check_commit("HEAD", ["source"], None,
+                                                       {"CARGO_TARGET_DIR": raw}), 0)
+
+    @unittest.skipIf(preflight.os.name == "nt", "POSIX hook executable fixture")
+    def test_git_push_hook_prevents_publication_when_checks_fail(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            repo, remote = root / "repo", root / "remote.git"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+            scripts = repo / "scripts"
+            scripts.mkdir()
+            # Test the real hook contract without starting the real build.
+            (scripts / "preflight.py").write_text(
+                "import sys\nassert sys.argv[1:] == ['--push']\n"
+                "assert len(sys.stdin.read().split()) == 4\nsys.exit(1)\n")
+            hooks = repo / ".githooks"
+            hooks.mkdir()
+            hook = hooks / "pre-push"
+            hook.write_bytes((Path(__file__).resolve().parents[1] / ".githooks/pre-push").read_bytes())
+            hook.chmod(0o755)
+            def git(*args, **kwargs):
+                return subprocess.run(["git", "-C", str(repo), *args], **kwargs)
+            git("add", ".", check=True)
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com",
+                "commit", "-qm", "fixture", check=True)
+            git("config", "core.hooksPath", ".githooks", check=True)
+            result = git("push", str(remote), "HEAD:refs/heads/main", capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(subprocess.check_output(
+                ["git", "--git-dir", str(remote), "for-each-ref", "--format=%(refname)"]),
+                b"")
+
+
+if __name__ == "__main__":
+    unittest.main()
