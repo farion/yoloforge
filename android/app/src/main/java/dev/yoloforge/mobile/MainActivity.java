@@ -89,6 +89,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean overviewPreview=true;
     private boolean overviewSession;
     private static final String[] OVERVIEW_STAGES={"Orchestrator","Implementer","Validierung","Warten auf Abnahme"};
+    private static final String[] OVERVIEW_COUNT_KEYS={"orchestrator","implementer","validation","acceptance"};
     private static final int[] OVERVIEW_ICONS={R.drawable.ic_robot,R.drawable.ic_robot,R.drawable.ic_shield_check,R.drawable.ic_check_circle};
     private int overviewStage;
     private int[] overviewScrollY=new int[OVERVIEW_STAGES.length];
@@ -1919,15 +1920,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         List<List<JSONObject>> lanes=new ArrayList<>();
         for(String title:OVERVIEW_STAGES)lanes.add(new ArrayList<>());
         for(JSONObject t:records(array("tickets"))){
-            if(find("projects",t.optString("project_id"))==null)continue;
             if(overviewOnlyProject&&projectId!=null&&!projectId.equals(t.optString("project_id")))continue;
             int stage=flow.stage(t);
             if(stage>=0)lanes.get(stage).add(t);
         }
+        JSONObject counts=snapshot==null?null:snapshot.optJSONObject("_overview_counts");
         for(int i=0;i<OVERVIEW_STAGES.length;i++){
             List<JSONObject> lane=lanes.get(i);
             flow.sortOverviewLane(i,lane);
-            columns[i].setCount(lane.size());
+            columns[i].setCount(counts==null?lane.size():counts.optInt(OVERVIEW_COUNT_KEYS[i],lane.size()));
             LinearLayout cards=columns[i].cards;
             cards.removeAllViews();
             for(JSONObject ticket:lane)intentCard(cards,flow,ticket,overviewPreview);

@@ -34238,6 +34238,34 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },
+      "protocol.desktop_reads.OverviewCounts": {
+        "type": "object",
+        "properties": {
+          "orchestrator": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "implementer": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "validation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "acceptance": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "orchestrator",
+          "implementer",
+          "validation",
+          "acceptance"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
       "protocol.desktop_reads.PageCursor": {
         "type": "object",
         "properties": {
@@ -34564,6 +34592,16 @@
       "protocol.desktop_reads.ViewResponse": {
         "type": "object",
         "properties": {
+          "overview_counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.desktop_reads.OverviewCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "navigation": {
             "anyOf": [
               {
@@ -35100,6 +35138,16 @@
                 "type": "null"
               }
             ]
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.inbox.TabCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -35118,6 +35166,24 @@
           "request_id"
         ],
         "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/inbox.rs"
+      },
+      "protocol.inbox.TabCounts": {
+        "type": "object",
+        "properties": {
+          "open": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "archive": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "open",
+          "archive"
+        ],
         "x-rust-source": "crates/factory-protocol/src/inbox.rs"
       },
       "protocol.input_purges.ConfirmInputPurgeScope": {

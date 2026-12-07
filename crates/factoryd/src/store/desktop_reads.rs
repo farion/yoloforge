@@ -70,6 +70,7 @@ const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::tex
         (SELECT factory_native_text(title) FROM question_form_fields WHERE question_id=q.id AND field_position=0)) AS first_question";
 
 pub struct DesktopRead {
+    pub overview_counts: Option<OverviewCounts>,
     pub navigation: Option<NavigationCounts>,
     pub inbox_order: Vec<PageCursor>,
     pub previous: Option<PageCursor>,
@@ -103,6 +104,7 @@ impl Store {
         let mut next_sequence = None;
         let mut counts = Vec::new();
         let mut list_rows=Vec::new();
+        let mut overview_counts = (query.view == "overview").then(OverviewCounts::default);
         let mut question_counts=std::collections::BTreeMap::new();
         let mut snapshot = DurableSnapshot::default();
         let navigation;
@@ -147,7 +149,7 @@ impl Store {
             {
                 let page = self.intent_list_selected(project,IntentQuery { bucket:query.bucket,q:query.q.clone(),
                     before_time:query.before_key,before_id:query.before_id.as_ref()
-                        .map(|id|id.parse().map_err(|_|StoreError::Invalid("Invalid intent cursor"))).transpose()? },limit,query.reverse)?;
+                         .map(|id|id.parse().map_err(|_|StoreError::Invalid("Invalid intent cursor"))).transpose()? },limit,query.reverse,overview_counts.as_mut())?;
                 let edge = page.next.map(|c|PageCursor {sort_key:c.created_unix_ms,id:c.id.to_string()});
                 let anchor = |row: &IntentRow| PageCursor {sort_key:row.created_unix_ms,id:row.id.to_string()};
                 if query.reverse {
@@ -169,7 +171,7 @@ impl Store {
             snapshot.token_totals.by_execution=usage::execution_totals(&db,
                 &list_rows.iter().filter_map(|row|row.execution_command).collect::<Vec<_>>())?;
             snapshot.tickets.clear();
-            return Ok(DesktopRead {navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order});
+            return Ok(DesktopRead {overview_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order});
         }
         {
             let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -347,7 +349,7 @@ impl Store {
             if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
         }
         snapshot.tickets.clear();
-        Ok(DesktopRead {navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order})
+        Ok(DesktopRead {overview_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order})
     }
 
     pub fn desktop_project_detail(&self,id: ProjectId) -> Result<Project> {
@@ -432,10 +434,11 @@ impl Store {
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {
-        self.intent_list_selected(Some(project),query,PAGE_SIZE,false)
+        self.intent_list_selected(Some(project),query,PAGE_SIZE,false,None)
     }
 
-    fn intent_list_selected(&self, project: Option<ProjectId>, query: IntentQuery,limit: usize,reverse: bool) -> Result<IntentPage> {
+    fn intent_list_selected(&self, project: Option<ProjectId>, query: IntentQuery,limit: usize,reverse: bool,
+        overview_counts: Option<&mut OverviewCounts>) -> Result<IntentPage> {
         validate_query(&query)?;
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
@@ -446,26 +449,45 @@ impl Store {
         }
         // Separate query shapes keep the keyset index usable for the common
         // no-search case; there is no OFFSET and no optional-filter OR.
-        let mut sql = format!("SELECT t.id
-            FROM tickets t JOIN active_projects p ON p.id=t.project_id
+        let mut filter = format!("FROM tickets t JOIN active_projects p ON p.id=t.project_id
              WHERE {} AND {BUCKET_SQL}=$2
             AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
              if project.is_some() {"t.project_id=$1"} else {"$1::text IS NULL"});
         use crate::database::ToValue;
         let mut values = vec![project.map(|id|id.to_string()).to_value(),query.bucket.as_str().to_value()];
         if query.bucket==Bucket::Draft {
-            sql.push_str(" AND t.draft");
+            filter.push_str(" AND t.draft");
         }
+        if !query.q.trim().is_empty() {
+            values.push(query.q.to_value());
+            filter.push_str(&format!(" AND ({SEARCH_SQL}) @@ websearch_to_tsquery('simple',${})", values.len()));
+        }
+        if let Some(counts) = overview_counts {
+            use factory_core::IntentOverviewColumn::*;
+            // Use the same membership predicate for the page and its totals.
+            let hidden = TicketState::ALL.iter().filter(|state| state.visible_overview_column().is_none())
+                .map(|state| state.code().to_owned()).collect::<Vec<_>>();
+            values.push(hidden.to_value());
+            filter.push_str(&format!(" AND t.status <> ALL(${}::text[])", values.len()));
+            let mut statement = tx.prepare(&format!("SELECT t.status,count(*) {filter} GROUP BY t.status"))?;
+            for row in statement.query_map(values.clone(), |row| Ok((row.get::<_, String>(0)?, row.get::<_, usize>(1)?)))? {
+                let (status, count) = row?;
+                match super::relational::read_status(&status)?.visible_overview_column() {
+                    Some(Orchestrator) => counts.orchestrator += count,
+                    Some(Implementer) => counts.implementer += count,
+                    Some(Validation) => counts.validation += count,
+                    Some(Completed) => counts.acceptance += count,
+                    _ => return Err(StoreError::Internal),
+                }
+            }
+        }
+        let mut sql = format!("SELECT t.id {filter}");
         if let (Some(time), Some(id)) = (query.before_time, query.before_id) {
             let first=values.len()+1;
             values.push(time.to_value());
             values.push(id.to_string().to_value());
             let op=if reverse {">"} else {"<"};
             sql.push_str(&format!(" AND (t.created_ms,t.id){op}(${first}::bigint,${})",first+1));
-        }
-        if !query.q.trim().is_empty() {
-            values.push(query.q.to_value());
-            sql.push_str(&format!(" AND ({SEARCH_SQL}) @@ websearch_to_tsquery('simple',${})", values.len()));
         }
         let order=if reverse {"ASC"} else {"DESC"};
         sql.push_str(&format!(" ORDER BY t.created_ms {order},t.id {order} LIMIT {}",limit+1));
@@ -850,11 +872,15 @@ mod tests {
         assert_eq!(first.rows[0].id,waiting.id);
         assert_eq!(first.rows[0].status,TicketState::WaitingAcceptance);
         assert_eq!(first.rows[0].state_changed_unix_ms,1);
+        assert_eq!(first.overview_counts,Some(OverviewCounts {
+            orchestrator:1,acceptance:1,..Default::default()
+        }));
         let cursor=first.next.unwrap();
         let next=store.desktop_view(&ViewQuery {before_key:Some(cursor.sort_key),before_id:Some(cursor.id),
             ..query.clone()}).unwrap();
         assert_eq!(next.rows.len(),1);
         assert_eq!(next.rows[0].id,active.id);
+        assert_eq!(next.overview_counts,first.overview_counts);
         assert!(next.next.is_none());
         let tasks=store.desktop_view(&ViewQuery {view:"tasks".into(),..query.clone()}).unwrap();
         assert_eq!(tasks.rows[0].id,waiting.id);
@@ -867,7 +893,9 @@ mod tests {
         assert_eq!(accepted.status,TicketState::Accepted);
         assert_eq!(store.run_intent_action(waiting.id,action.clone(),None).unwrap().revision,accepted.revision);
         assert!(store.run_intent_action(waiting.id,RunIntentAction {request_id:RequestId::new(),..action},None).is_err());
-        assert_eq!(store.desktop_view(&query).unwrap().rows[0].id,active.id);
+        let after=store.desktop_view(&query).unwrap();
+        assert_eq!(after.rows[0].id,active.id);
+        assert_eq!(after.overview_counts.unwrap().acceptance,0);
         let archived=store.intent_list(project.id,IntentQuery {bucket:Bucket::Archive,..Default::default()}).unwrap();
         assert_eq!(archived.rows[0].id,waiting.id);
         assert_eq!(archived.rows[0].status,TicketState::Accepted);
@@ -923,7 +951,18 @@ mod tests {
             }).unwrap();
             assert_eq!(result.navigation,Some(expected.clone()),"{view}/{search}");
             assert!(result.rows.len()<=2);
-            if view=="overview" {assert!(result.next.is_some());}
+            if view=="overview" {
+                assert!(result.next.is_some());
+                assert_eq!(result.overview_counts,Some(OverviewCounts {
+                    orchestrator:62,..Default::default()
+                }));
+                let filtered=store.desktop_view(&ViewQuery {
+                    view:view.into(),project:Some(selected.id),page_size:Some(2),..Default::default()
+                }).unwrap();
+                assert_eq!(filtered.overview_counts.unwrap().orchestrator,31);
+            } else {
+                assert!(result.overview_counts.is_none());
+            }
         }
     }
     #[test]

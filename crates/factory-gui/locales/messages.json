@@ -4106,6 +4106,10 @@
     "{} weitere Intents",
     "{} more Intents"
   ],
+  "{} weitere Intents insgesamt": ["{} weitere Intents insgesamt", "{} more Intents in total"],
+  "{} weitere Intents auf dieser Seite": ["{} weitere Intents auf dieser Seite", "{} more Intents on this page"],
+  "Keine Intents auf dieser Seite": ["Keine Intents auf dieser Seite", "No Intents on this page"],
+  "Kacheln dieser Seite aufklappen": ["Kacheln dieser Seite aufklappen", "Expand cards on this page"],
   "Aufgabenstapel zuklappen": [
     "Intent-Stapel zuklappen",
     "Collapse Intent stack"

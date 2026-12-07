@@ -8,6 +8,13 @@ include!(concat!(env!("OUT_DIR"),"/intent_states.rs"));
 
 impl TicketState {
     pub fn permits(self,action:&str)->bool {self.actions().split(',').any(|allowed|allowed==action)}
+    pub fn visible_overview_column(self) -> Option<IntentOverviewColumn> {
+        match self.overview() {
+            IntentOverviewColumn::Hidden => None,
+            IntentOverviewColumn::Completed if !self.permits("accept") => None,
+            column => Some(column),
+        }
+    }
     pub const fn is_discussion(self)->bool {
         matches!(self,Self::DiscussionQueued|Self::DiscussionPreparing|Self::DiscussionRunning
             |Self::DiscussionNeedsReply|Self::DiscussionNeedsDecision|Self::DiscussionWaitingRunner)

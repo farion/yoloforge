@@ -64,6 +64,7 @@ final class Api {
         snapshot.put("_page",response.opt("next"));
         snapshot.put("_sequence",response.opt("next_sequence"));
         snapshot.put("_counts",response.opt("counts"));
+        snapshot.put("_overview_counts",response.opt("overview_counts"));
         snapshot.put("_inbox_order",response.opt("inbox_order"));
         snapshot.put("_query",new JSONObject(query.toString()));
         JSONArray questions=snapshot.optJSONArray("questions");
