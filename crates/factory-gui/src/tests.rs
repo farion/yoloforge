@@ -11103,6 +11103,7 @@ fn opencode_keeps_answered_forms_before_the_response_even_when_tool_and_form_ids
 #[test]
 fn websearch_provider_consent_precedes_search_results_and_final_reply_after_archive_recovery() {
     use crate::conversation::{TranscriptRow,DisplayRow};
+    use std::collections::BTreeMap;
     for collection in ["content","parts"] {
         let mut app=fixture();
         let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());

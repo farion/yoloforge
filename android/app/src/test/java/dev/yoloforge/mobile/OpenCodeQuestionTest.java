@@ -24,13 +24,13 @@ public class OpenCodeQuestionTest {
                         "input":{"query":"Claude auth"},"content":[{"type":"text","text":"Search result"}]}}]
                     """));
             var rows=java.util.List.of(
-                new ConversationHistory.Message("run",1,new JSONObject().put("id","intro")),
-                new ConversationHistory.Message("run",2,search),
-                new ConversationHistory.Message("run",3,new JSONObject().put("id","final")));
+                new ConversationHistory.Message("run",new JSONObject().put("id","intro"),1,1),
+                new ConversationHistory.Message("run",search,2,2),
+                new ConversationHistory.Message("run",new JSONObject().put("id","final"),3,3));
             assertEquals(1,question.anchor(rows));
             assertEquals("Allow search",question.answerText(row.getJSONObject("answer")));
             assertEquals("Never anchor to another execution",-1,question.anchor(java.util.List.of(
-                new ConversationHistory.Message("other",1,search))));
+                new ConversationHistory.Message("other",search,1,1))));
         }
     }
 
