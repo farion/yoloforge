@@ -65,7 +65,7 @@ tool_inputs = {
 # Nested execute input is deliberately finite (method/query/url/limit/namespace), never
 # an arbitrary input map; new shapes must fail the adapter before persistence.
 tool_metadata = dict(texts("title","output","description","preview","sessionID","taskId","formID",
-    "filepath","filePath","directory","diff","contentType","name","outputPath","shellID","status"),
+    "filepath","filePath","directory","diff","contentType","name","outputPath","shellID","status","provider"),
     **nums("exit","exitCode","count","matches","total","duration","truncatedLines","pid"),
     truncated=B, answers=arr(arr(T)),
     toolCalls=arr(dict(texts("tool","status"),
@@ -258,6 +258,10 @@ outputs[ROOT/"crates/factoryd/postgres/098_archive_tool_namespace.sql"]=shell_ma
     "\n".join(sql),prefixes=("input_namespace",),description="lossless nested tool namespace extension")
 outputs[ROOT/"crates/factory-runner/src/journal/archive_tool_namespace.sql"]=shell_max_upgrade(
     runner_ddl(),sqlite=True,prefixes=("input_namespace",),description="lossless nested tool namespace extension")
+outputs[ROOT/"crates/factoryd/postgres/099_archive_search_provider.sql"]=shell_max_upgrade(
+    "\n".join(sql),prefixes=("state_metadata_provider",),description="lossless search provider metadata extension")
+outputs[ROOT/"crates/factory-runner/src/journal/archive_search_provider.sql"]=shell_max_upgrade(
+    runner_ddl(),sqlite=True,prefixes=("state_metadata_provider",),description="lossless search provider metadata extension")
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check",action="store_true",help="Read-only: fail if any shared Rust/Factory SQL/Runner SQL output is stale")
 args=parser.parse_args()

@@ -232,6 +232,24 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn completed_websearch_preserves_provider_metadata_and_full_results() {
+        for collection in ["content","parts"] {
+            for metadata in [json!({"truncated":false}),json!({"provider":null,"truncated":false}),
+                json!({"provider":"","truncated":false}),json!({"provider":"parallel","truncated":false}),
+                json!({"provider":"exa\u{0}界","truncated":false})] {
+                let mut value=json!({"id":"msg_search","type":"assistant"});
+                value[collection]=json!([{"type":"tool","id":"search","name":"websearch","executed":false,
+                    "state":{"status":"completed","input":{"query":"Claude authentication"},
+                        "content":[{"type":"text","text":"Full result\nhttps://example.invalid/docs\n\u{0}界"}],
+                        "metadata":metadata}}]);
+                let restored=NativeArchiveMessage::from_wire(&value).unwrap().into_wire();
+                assert!(crate::native_value_exact_eq(&value,&restored));
+                value[collection][0]["state"]["metadata"]["provider"]=json!({"unsupported":"object"});
+                assert!(NativeArchiveMessage::from_wire(&value).is_err());
+            }
+        }
+    }
+    #[test]
     fn observed_provider_native_attributes_use_closed_lossless_text_fields() {
         let value=json!({"id":"msg_fixture_native","type":"assistant",
             "native":{"responseId":"resp_fixture","serviceTier":"default"},

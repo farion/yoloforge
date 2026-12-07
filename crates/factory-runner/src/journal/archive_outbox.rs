@@ -63,6 +63,13 @@ pub(super) fn migrate_shell_max(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn migrate_search_provider(tx: &Transaction<'_>) -> Result<()> {
+    let present: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content')
+        WHERE name='state_metadata_provider_state')",[],|row|row.get(0))?;
+    if !present {tx.execute_batch(include_str!("archive_search_provider.sql"))?;}
+    Ok(())
+}
+
 pub(super) fn migrate_tool_namespace(tx: &Transaction<'_>) -> Result<()> {
     let present: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content_state_metadata_tool_calls')
