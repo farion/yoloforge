@@ -31328,6 +31328,19 @@
             "items": {
               "$ref": "#/components/schemas/protocol.desktop.ClientPresence"
             }
+          },
+          "project_sync": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/protocol.project_sync.HeaderProject"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -35839,6 +35852,32 @@
           "unknown",
           "host",
           "container"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.HeaderProject": {
+        "type": "object",
+        "properties": {
+          "head": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conflicted": {
+            "type": "boolean"
+          },
+          "integration": {
+            "$ref": "#/components/schemas/protocol.project_sync.IntegrationActivity"
+          }
+        },
+        "required": [
+          "conflicted",
+          "integration"
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },

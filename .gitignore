@@ -10,3 +10,4 @@ __pycache__/
 *.token
 *.enrollment
 /dist/
+/.test-toolchain/

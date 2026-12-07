@@ -550,6 +550,14 @@ pub(crate) struct Overview {
 }
 
 impl Overview {
+    pub(crate) fn header_projects(&self) -> BTreeMap<ProjectId, wire::HeaderProject> {
+        self.states.iter().map(|(&id, state)| (id, wire::HeaderProject {
+            head: state.head.clone(),
+            conflicted: !state.conflict.is_empty(),
+            integration: state.integration.clone(),
+        })).collect()
+    }
+
     pub(super) fn load(db: &Connection, states: BTreeMap<ProjectId, wire::State>, now: u64) -> Result<Self> {
         Self::load_receipts(db, states, now, None)
     }

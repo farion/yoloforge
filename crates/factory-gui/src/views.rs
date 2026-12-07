@@ -824,7 +824,9 @@ impl App {
         } else if connection.clicked() {
             self.dialog = Some(Dialog::ConnectionInfo);
         } else if let Some((id, metadata)) = runner_clicked {
-            if let Some(name) = self.snapshot.as_ref().and_then(|s| s.runners.iter().find(|r| r.id == id)).map(|r| r.name.clone()) {
+            let runners = self.header_presence.as_ref().map(|presence| &presence.runners)
+                .or_else(|| self.snapshot.as_ref().map(|snapshot| &snapshot.runners));
+            if let Some(name) = runners.and_then(|runners| runners.iter().find(|r| r.id == id)).map(|r| r.name.clone()) {
                 crate::dialogs::RunnerEditor::open(self, id, name, metadata.to_owned());
             }
         } else if local.clicked() {

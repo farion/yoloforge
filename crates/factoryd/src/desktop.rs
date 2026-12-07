@@ -262,6 +262,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
         clients: registry.clients.values().filter(|client|
             now.saturating_sub(client.observed_unix_ms) < 300_000)
             .cloned().collect(),
+        project_sync: overview.as_ref().map(store::project_sync::Overview::header_projects),
     }).into_response()
 }
 

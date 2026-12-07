@@ -169,6 +169,7 @@
   "Lokale Kopie": ["Lokale Kopie", "Local copy"],
   "Kein Projekt ausgewählt": ["Kein Projekt ausgewählt", "No project selected"],
   "Keine lokale Kopie registriert": ["Keine lokale Kopie registriert", "No local copy registered"],
+  "Projektübergreifend": ["Projektübergreifend", "Across projects"],
   "Commits können eingereicht werden": ["Commits können eingereicht werden", "Commits are ready to submit"],
   "Lokale Kopie weicht vom Factory-Stand ab": ["Lokale Kopie weicht vom Factory-Stand ab", "Local copy differs from Factory"],
   "Factory-Stand bestätigt": ["Factory-Stand bestätigt", "Factory revision confirmed"],
@@ -3410,10 +3411,6 @@
   "Nicht erreichbar": [
     "Nicht erreichbar",
     "Unreachable"
-  ],
-  "Kontakt ungeklärt": [
-    "Kontakt ungeklärt",
-    "Contact uncertain"
   ],
   "OpenCode: Stand veraltet": [
     "OpenCode: Stand veraltet",

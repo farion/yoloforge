@@ -7,8 +7,9 @@ use crate::{
 };
 use egui::{Color32, FontId, Galley};
 use egui_phosphor::regular as icons;
-use factory_core::{CommandState, ConnectionState, OpenCodeStatus, RunnerId, RunnerLocation};
-use factory_protocol::RunnerView;
+use factory_core::{CommandState, ConnectionState, OpenCodeStatus, ProjectId, RunnerId, RunnerLocation};
+use factory_protocol::{project_sync, RunnerView};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 pub(crate) use factory_protocol::network::public_peer;
 
@@ -28,11 +29,21 @@ pub(crate) fn connecting_label() -> &'static str {
     crate::tr!("Verbindung wird aufgebaut...")
 }
 
+pub(crate) struct HeaderPresence {
+    pub runners: Vec<RunnerView>,
+    pub projects: Option<BTreeMap<ProjectId, project_sync::HeaderProject>>,
+}
+
 fn runners(app: &App) -> impl Iterator<Item = RunnerDetails<'_>> {
-    app.snapshot.iter().flat_map(|snapshot| {
-        snapshot.runners.iter().filter(|runner| !app.runner_removed(runner.id)).map(|runner| {
+    app.snapshot.iter().flat_map(move |snapshot| {
+        let observed = app.header_presence.as_ref();
+        let runners = observed.map_or(&snapshot.runners, |presence| &presence.runners);
+        let global = observed.is_some() || !snapshot.server_capabilities.iter()
+            .any(|capability| capability == factory_protocol::desktop_reads::CAPABILITY);
+        runners.iter().filter(move |runner| !app.runner_removed(runner.id)).map(move |runner| {
             RunnerDetails {
                 runner,
+                sync: if global { runner.project_sync } else { None },
                 connection: if app.online { runner.connection } else { ConnectionState::Unreachable },
                 activity: Activity::from_commands(snapshot, snapshot.commands.iter().filter(|c|
                     c.runner_id == runner.id && matches!(c.state, CommandState::Pending | CommandState::Accepted))),
@@ -43,6 +54,7 @@ fn runners(app: &App) -> impl Iterator<Item = RunnerDetails<'_>> {
 
 struct RunnerDetails<'a> {
     runner: &'a RunnerView,
+    sync: Option<project_sync::RunnerStatus>,
     connection: ConnectionState,
     activity: Activity,
 }
@@ -63,10 +75,10 @@ impl RunnerDetails<'_> {
         let version = version_text(Some(&self.runner.version), None);
         let connection = match self.connection {
             ConnectionState::Online => "Online",
-            ConnectionState::Suspect => crate::tr!("Kontakt ungeklärt"),
+            ConnectionState::Suspect => crate::tr!("Wartet auf Runner-Rückmeldung"),
             ConnectionState::Unreachable => crate::tr!("Offline"),
         };
-        let sync = runner_sync(self.runner.project_sync, self.online()).0;
+        let sync = runner_sync(self.sync, self.online()).0;
         let activity = self.activity.text();
         let activity = if self.online() { activity } else {
             crate::tr!("{activity} (letzter Stand)", activity = activity)
@@ -94,7 +106,7 @@ impl RunnerDetails<'_> {
             ConnectionState::Suspect => return AMBER,
             ConnectionState::Online => {}
         }
-        let sync = self.runner.project_sync.unwrap_or_default();
+        let sync = self.sync.unwrap_or_default();
         if sync.blocked > 0 || matches!(self.runner.opencode,
             OpenCodeStatus::Unavailable | OpenCodeStatus::Unsupported { .. })
         {
@@ -145,8 +157,8 @@ pub(crate) fn header_runners(ui: &egui::Ui, app: &App) -> Vec<(RunnerId, HeaderI
         let name = design::faded_single_line(ui, design::single_line_title(&details.runner.name),
             FontId::proportional(12.0), color, 120.0);
         let detail = HeaderItem::line(ui, version_text(Some(&details.runner.version), None), 11.0, MUTED, 120.0);
-        let sync = match details.runner.project_sync {
-            Some(status) if status.blocked > 0 => SyncBar::Failed,
+        let sync = match details.sync {
+            Some(status) if details.online() && status.blocked > 0 => SyncBar::Failed,
             Some(status) if details.online() && status.syncing => SyncBar::Syncing,
             Some(status) if details.online() && status.projects > 0 && status.behind == 0 => SyncBar::Current,
             _ => SyncBar::Unknown,
@@ -156,24 +168,31 @@ pub(crate) fn header_runners(ui: &egui::Ui, app: &App) -> Vec<(RunnerId, HeaderI
     }).collect()
 }
 
+fn factory_sync(app: &App) -> SyncBar {
+    let Some(presence) = app.header_presence.as_ref().filter(|_| app.online) else {
+        return SyncBar::Unknown;
+    };
+    let Some(projects) = &presence.projects else { return SyncBar::Unknown; };
+    if projects.values().any(|state| state.conflicted || state.integration.blocked) {
+        SyncBar::Failed
+    } else if projects.values().any(|state| state.integration.working) {
+        SyncBar::Syncing
+    } else if projects.values().any(|state| state.integration.waiting > 0) {
+        SyncBar::Action
+    } else if presence.runners.iter().any(|runner| !app.runner_removed(runner.id)
+        && runner.connection == ConnectionState::Online && runner.project_sync.is_some_and(|sync| sync.syncing)) {
+        SyncBar::Syncing
+    } else if !projects.is_empty() && projects.values().all(|state| state.head.is_some()) {
+        SyncBar::Current
+    } else {
+        SyncBar::Unknown
+    }
+}
+
 pub(crate) fn header_factory(ui: &egui::Ui, app: &App, status: &str, color: Color32, width: f32) -> HeaderItem {
     let detail = app.snapshot.as_ref().filter(|_| app.online).map_or_else(|| status.to_owned(),
         |snapshot| version_text(Some(&snapshot.server_version), None));
-    let sync = if let Some(snapshot) = app.snapshot.as_ref().filter(|_| app.online) {
-        let state = app.settings.project.and_then(|id| crate::project_sync_view::state(app, id));
-        if state.is_some_and(|state| !state.conflict.is_empty() || state.integration.blocked) {
-            SyncBar::Failed
-        } else if state.is_some_and(|state| state.integration.working) {
-            SyncBar::Syncing
-        } else if state.is_some_and(|state| state.integration.waiting>0) {
-            SyncBar::Action
-        } else if snapshot.runners.iter().any(|runner| !app.runner_removed(runner.id)
-            && runner.connection == ConnectionState::Online && runner.project_sync.is_some_and(|sync| sync.syncing)) {
-            SyncBar::Syncing
-        } else if state.is_some_and(|state| state.head.is_some()) {
-            SyncBar::Current
-        } else { SyncBar::Unknown }
-    } else { SyncBar::Unknown };
+    let sync = factory_sync(app);
     let sync_text = match sync {
         SyncBar::Current => crate::tr!("Factory-Stand bestätigt"),
         SyncBar::Failed => crate::tr!("Sync fehlgeschlagen"),
@@ -191,9 +210,74 @@ pub(crate) fn header_factory(ui: &egui::Ui, app: &App, status: &str, color: Colo
 pub(crate) fn header_personal(ui: &egui::Ui, app: &App, width: f32) -> HeaderItem {
     let name = crate::tr!("Lokale Kopie");
     let (sync, status) = crate::project_sync_view::personal_status(app);
-    let project = app.project().map(|project| project.name.as_str()).unwrap_or(crate::tr!("Kein Projekt ausgewählt"));
-    HeaderItem::new(ui, icons::HARD_DRIVE, MUTED, sync, name, (project, MUTED), width,
-        format!("{name}\n{project}\n{status}"))
+    let scope = crate::tr!("Projektübergreifend");
+    HeaderItem::new(ui, icons::HARD_DRIVE, MUTED, sync, name, (scope, MUTED), width,
+        format!("{name}\n{scope}\n{status}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{backend::Event, persistence::LocalCopy};
+    use factory_protocol::DesktopPresence;
+
+    #[test]
+    fn header_sync_survives_view_snapshots_and_tracks_global_updates() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let other = ProjectId::new();
+        let head = "a".repeat(40);
+        let mut overview = (**app.snapshot.as_ref().unwrap()).clone();
+        overview.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
+        overview.project_sync.insert(project, project_sync::State { head: Some(head.clone()), ..Default::default() });
+        let mut intent = overview.clone();
+        intent.project_sync.clear();
+        intent.runners[0].project_sync = None;
+        let mut runners = overview.runners.clone();
+        runners[0].project_sync = Some(project_sync::RunnerStatus { projects: 2, behind: 1, syncing: true, blocked: 0 });
+        let mut presence = DesktopPresence {
+            server_resources: None, instances: vec![], clients: vec![], runners,
+            project_sync: Some([
+                (project, project_sync::HeaderProject { head: Some(head.clone()), ..Default::default() }),
+                (other, project_sync::HeaderProject { head: Some(head.clone()), conflicted: true, ..Default::default() }),
+            ].into()),
+        };
+        for id in [project, other] {
+            app.settings.local_copies.push(LocalCopy { server: app.server.clone(), project: id, path: id.to_string() });
+            app.local_copy_status.insert(id, project_sync::TargetReport {
+                name: "Local".into(), path: id.to_string(), commit: Some(head.clone()), phase: project_sync::TargetPhase::Current,
+            });
+        }
+        app.backend.emit_for_test(Event::Presence(presence.clone()));
+        for (in_intent, snapshot) in [(false, overview.clone()), (true, intent), (false, overview)] {
+            if in_intent {
+                app.view_intent_question(&snapshot, &snapshot.tickets[0], &snapshot.commands[0]);
+                assert!(app.active_tab > 0);
+            } else {
+                app.active_tab = 0;
+            }
+            app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+            app.receive();
+            assert_eq!(factory_sync(&app), SyncBar::Failed);
+            assert_eq!(crate::project_sync_view::personal_status(&app).0, SyncBar::Action);
+            assert_eq!(super::runners(&app).next().unwrap().sync, presence.runners[0].project_sync);
+        }
+
+        presence.project_sync.as_mut().unwrap().get_mut(&other).unwrap().conflicted = false;
+        app.backend.emit_for_test(Event::Presence(presence.clone()));
+        app.receive();
+        assert_eq!(factory_sync(&app), SyncBar::Syncing);
+        assert_eq!(crate::project_sync_view::personal_status(&app).0, SyncBar::Current);
+
+        presence.runners[0].project_sync.as_mut().unwrap().syncing = false;
+        app.backend.emit_for_test(Event::Presence(presence));
+        app.receive();
+        assert_eq!(factory_sync(&app), SyncBar::Current);
+        assert_eq!(crate::project_sync_view::personal_status(&app).0, SyncBar::Current);
+        app.online = false;
+        assert_eq!(factory_sync(&app), SyncBar::Unknown);
+        assert_eq!(crate::project_sync_view::personal_status(&app).0, SyncBar::Unknown);
+    }
 }
 
 impl HeaderItem {

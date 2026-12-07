@@ -157,6 +157,13 @@ impl IntegrationActivity {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeaderProject {
+    pub head: Option<String>,
+    pub conflicted: bool,
+    pub integration: IntegrationActivity,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 /// Activity of local checkouts with a recent desktop report.
 pub struct LocalTargetActivity {
     pub waiting: u64,
