@@ -124,6 +124,9 @@ public final class InfrastructureTest {
                 for(View card:cards){
                     assertEquals(0,card.getLeft());assertEquals(cardRight,card.getRight());
                     assertTrue(containsText(card,"OpenCode: bereit · 1.0.0"));
+                    var ripple=(android.graphics.drawable.RippleDrawable)card.getBackground();
+                    var surface=(android.graphics.drawable.GradientDrawable)ripple.getDrawable(0);
+                    assertEquals(0xcc1b1f27,surface.getColor().getDefaultColor());
                 }
                 assertTrue(cards.get(2).performClick());assertEquals(nodes.get(2),clicked.get());
 

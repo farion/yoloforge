@@ -747,6 +747,9 @@ mod tests {
             let (tile,color)=ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(egui::Id::new(("test-sync-tile","Factory")))).unwrap();
             assert!(action.bottom()<tile.top());
             assert_eq!(color,GREEN,"Personal checkout state must not change Factory status");
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r)
+                if tile.contains_rect(r.rect) && r.fill == design::FLOW_TASK_FILL.lerp_to_gamma(color,0.07).gamma_multiply(0.8))),
+                "Sync tiles must retain their status tint at 80% opacity");
             assert_eq!(occurrences(&output,crate::tr!("Zielbranch wird abgeglichen")),0);
             let width=ctx.data(|d|d.get_temp::<f32>(egui::Id::new(("test-sync-tile-width","Factory")))).unwrap();
             assert!((tile.width()-width).abs()<1.0,"Tile must occupy the content width: {tile:?}, {width}");

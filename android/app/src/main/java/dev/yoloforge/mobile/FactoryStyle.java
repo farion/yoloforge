@@ -35,7 +35,6 @@ final class FactoryStyle {
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54, PURPLE=0xffb48feb;
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
-    private static final int INTENT_LIST_CARD=0xcc20334b;
     static final int FLOW_TITLE_SIZE=14, FLOW_META_SIZE=12;
 
     private FactoryStyle() {}
@@ -147,9 +146,13 @@ final class FactoryStyle {
         return shape;
     }
 
-    static Drawable intentCardBackground(Context context,int border,boolean overview) {
+    static int tileFill(int opaqueColor) {
+        return (opaqueColor&0x00ffffff)|0xcc000000;
+    }
+
+    static Drawable intentCardBackground(Context context,int border) {
         LayerDrawable layers=new LayerDrawable(new Drawable[]{
-            outlined(context,overview?FLOW_CARD:INTENT_LIST_CARD,10,border),fill(context,border,2)});
+            outlined(context,tileFill(FLOW_CARD),10,border),fill(context,border,2)});
         layers.setLayerWidth(1,dp(context,3));
         layers.setLayerGravity(1,Gravity.LEFT|Gravity.FILL_VERTICAL);
         layers.setLayerInset(1,0,dp(context,12),0,dp(context,12));

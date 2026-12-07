@@ -1992,7 +1992,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(profile==null)profile=IntentFlow.child(flow.find("projects",ticket.optString("project_id")),"profile");
         String model=intentModel(profile,"provider_id");
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(intentCardBackground(this,statusColor,overview));
+        card.setBackground(intentCardBackground(this,statusColor));
         card.setPadding(dp(12),dp(12),dp(12),dp(12));
         FrameLayout header=new FrameLayout(this);
         card.addView(header,new LinearLayout.LayoutParams(-1,-2));

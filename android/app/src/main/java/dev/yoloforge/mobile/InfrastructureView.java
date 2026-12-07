@@ -62,7 +62,7 @@ final class InfrastructureView extends LinearLayout {
             }
             LinearLayout card=new LinearLayout(context);
             card.setOrientation(VERTICAL);card.setLayoutDirection(LAYOUT_DIRECTION_LOCALE);
-            card.setBackground(interactive(context,CELL,8));
+            card.setBackground(interactive(context,tileFill(CELL),8));
             int inset=dp(context,12);
             card.setPadding(inset,inset,inset,inset);
             int index=cards.size();

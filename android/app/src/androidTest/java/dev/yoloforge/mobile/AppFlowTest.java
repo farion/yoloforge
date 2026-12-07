@@ -551,15 +551,15 @@ public final class AppFlowTest {
             tickets.put(new JSONObject("{\"id\":\"archive\",\"key\":\"DEMO-2\",\"project_id\":\"demo\",\"status\":\"cancelled\",\"intent_title\":\"Testarchiv\"}"));
             factory.reply(SNAPSHOT,200,sample.toString());
             selectDemo();click("Overview");
-            assertIntentPill("Testintent","DEMO-1: Eingereiht",FactoryStyle.PURPLE,true);
+            assertIntentPill("Testintent","DEMO-1: Eingereiht",FactoryStyle.PURPLE);
             click("Navigation öffnen");click("Intents");
-            assertIntentPill("Testintent","DEMO-1: Eingereiht",FactoryStyle.PURPLE,false);
+            assertIntentPill("Testintent","DEMO-1: Eingereiht",FactoryStyle.PURPLE);
             click("Entwurf (1)");
-            assertIntentPill("Automatischer Draft-Titel","Entwurf",FactoryStyle.MUTED,false);
+            assertIntentPill("Automatischer Draft-Titel","Entwurf",FactoryStyle.MUTED);
             assertFalse(controlExists("Bearbeiten"));
             assertFalse(controlExists("Einreihen"));
             click("Archiv (1)");
-            assertIntentPill("Testarchiv","DEMO-2: Abgebrochen",FactoryStyle.MUTED,false);
+            assertIntentPill("Testarchiv","DEMO-2: Abgebrochen",FactoryStyle.MUTED);
         });
     }
 
@@ -854,14 +854,14 @@ public final class AppFlowTest {
             """);
     }
 
-    private void assertIntentPill(String title,String label,int color,boolean overview) throws Exception {
+    private void assertIntentPill(String title,String label,int color) throws Exception {
         ViewGroup card=(ViewGroup)windowControl(title,false);
         instrument.runOnMainSync(()->{
             var ripple=(android.graphics.drawable.RippleDrawable)card.getBackground();
             var layers=(android.graphics.drawable.LayerDrawable)ripple.getDrawable(0);
             var surface=(android.graphics.drawable.GradientDrawable)layers.getDrawable(0);
-            assertEquals(overview?"Overview cards stay opaque":"List cards retain a slightly translucent fill",
-                overview?FactoryStyle.FLOW_CARD:0xcc20334b,surface.getColor().getDefaultColor());
+            assertEquals("Intent cards have a slightly translucent fill",
+                0xcc20334b,surface.getColor().getDefaultColor());
             assertEquals("The status stripe remains visible",FactoryStyle.dp(activity,3),layers.getLayerWidth(1));
             ViewGroup header=(ViewGroup)card.getChildAt(0);
             assertEquals(1,header.getChildCount());
