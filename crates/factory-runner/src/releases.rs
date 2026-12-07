@@ -286,6 +286,13 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
     }
 }
 
+#[cfg(test)]
+async fn execute_inner<F,Fut>(job:&Job,report:F) -> Result<()>
+where F:Fn(Update)->Fut,
+    Fut:std::future::Future<Output=Result<Directive,factory_protocol::client::ClientError>> {
+    execute_inner_in(job,report,None).await
+}
+
 async fn execute_inner_in<F, Fut>(job: &Job, report: F,cache:Option<&Path>) -> Result<()>
 where
     F: Fn(Update) -> Fut,
