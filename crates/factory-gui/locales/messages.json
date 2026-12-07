@@ -6,6 +6,8 @@
   "Factory hat Übergabe zurückgestellt": ["Factory hat Übergabe zurückgestellt", "Factory deferred the handoff"],
   "Factory bestätigt die Übergabe an OpenCode": ["Factory bestätigt die Übergabe an OpenCode", "Factory is confirming the handoff to OpenCode"],
   "Übergabe an Factory angefordert": ["Übergabe an Factory angefordert", "Handoff to Factory requested"],
+  "OpenCode-Anfrage": ["OpenCode-Anfrage", "OpenCode request"],
+  "Factory-Entscheidung": ["Factory-Entscheidung", "Factory decision"],
   "Factory-Übergabe wird erneut zugestellt": ["Factory-Übergabe wird erneut zugestellt", "Retrying Factory handoff delivery"],
   "Factory-Übergabe wird verarbeitet": ["Factory-Übergabe wird verarbeitet", "Processing Factory handoff"],
   "Auf anderem Runner neu starten": ["Auf anderem Runner neu starten", "Restart on another runner"],
