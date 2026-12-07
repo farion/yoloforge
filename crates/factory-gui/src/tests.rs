@@ -11101,6 +11101,49 @@ fn opencode_keeps_answered_forms_before_the_response_even_when_tool_and_form_ids
 }
 
 #[test]
+fn websearch_provider_consent_precedes_search_results_and_final_reply_after_archive_recovery() {
+    use crate::conversation::{TranscriptRow,DisplayRow};
+    for collection in ["content","parts"] {
+        let mut app=fixture();
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let command=snapshot.commands[0].clone();let root=command.session_root();
+        snapshot.questions.truncate(1);
+        let q=&mut snapshot.questions[0];
+        q.command_id=command.id;q.session_id=command.session_id();
+        q.state=QuestionState::Answered;q.external.kind=QuestionKind::Form;
+        q.external.external_id="frm_provider_without_tool_id".into();
+        q.external.payload=json!({"title":"Web Search","metadata":{"kind":"websearch.provider"},
+            "fields":[{"key":"choice","type":"string","description":"Allow web search?",
+                "options":[{"value":"allow","label":"Allow search"}]}]});
+        q.answer=Some(json!({"choice":"allow"}));
+        let question=q.clone();
+        let entry=|sequence,message|(command.id,Arc::new(ArchivedMessage {
+            sequence,sample_revision:1,captured_unix_ms:sequence,message,
+        }));
+        let search=json!({"id":"msg_search","type":"assistant",(collection):[
+            {"id":"call_search","type":"tool","name":"websearch","state":{"status":"completed",
+                "input":{"query":"Claude auth"},"metadata":{"provider":"parallel"},
+                "content":[{"type":"text","text":"Original search result"}]}}]});
+        let entries=vec![entry(1,json!({"id":"intro","type":"assistant","text":"I will check the docs."})),
+            entry(2,search.clone()),entry(3,json!({"id":"final","type":"assistant","text":"Final answer"}))];
+        for cached in [false,true] {
+            let history=if cached {snapshot.questions.clear();BTreeMap::from([(question.id,question.clone())])}
+                else {BTreeMap::new()};
+            let rows=crate::conversation::transcript_rows_with_history(entries.clone(),Some(snapshot),root,None,&history);
+            assert!(matches!(rows.as_slice(),[TranscriptRow::Message(_,intro),TranscriptRow::Question(q),
+                TranscriptRow::Message(_,tool),TranscriptRow::Message(_,reply)]
+                if intro.message["id"]=="intro" && q.id==question.id && tool.message==search && reply.message["id"]=="final"));
+            let display=crate::conversation::display_rows(&rows,false);
+            let consent=display.iter().position(|row|matches!(row,DisplayRow::Original(TranscriptRow::Question(_)))).unwrap();
+            let tool=display.iter().position(|row|matches!(row,DisplayRow::Activity(_))).unwrap();
+            let reply=display.iter().position(|row|matches!(row,DisplayRow::Original(TranscriptRow::Message(_,m))
+                if m.message["id"]=="final")).unwrap();
+            assert!(consent<tool && tool<reply);
+        }
+    }
+}
+
+#[test]
 fn discussion_followup_archives_keep_answered_questions_before_the_agent_reply() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());

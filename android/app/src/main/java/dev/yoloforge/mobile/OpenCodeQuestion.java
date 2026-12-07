@@ -119,6 +119,7 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
                 if(matchesPrompts(part)){ambiguous|=matched>=0&&matched!=i;matched=i;}
             }
         }
+        if(beforeSource())return matched>=0&&!ambiguous?matched:-1;
         return matched>=0&&!ambiguous?matched:lastQuestion>=0?lastQuestion:fallback;
     }
 

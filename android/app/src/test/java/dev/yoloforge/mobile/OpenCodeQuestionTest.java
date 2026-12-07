@@ -6,6 +6,34 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class OpenCodeQuestionTest {
+    @Test public void searchProviderConsentAnchorsBeforeItsSearchInsteadOfTheFinalAnswer() throws Exception {
+        JSONObject row=new JSONObject("""
+            {"id":"provider","command_id":"run","state":"answered","answer":{"choice":"allow"},
+             "external":{"kind":"form","external_id":"frm_provider","payload":{
+               "title":"Web Search","metadata":{"kind":"websearch.provider"},
+               "fields":[{"key":"choice","type":"string","description":"Allow web search?",
+                 "options":[{"value":"allow","label":"Allow search"}]}]}}}
+            """);
+        OpenCodeQuestion question=OpenCodeQuestion.from(row);
+        assertNotNull(question);assertTrue(question.beforeSource());
+        for(String collection:new String[]{"content","parts"}){
+            var search=new JSONObject().put("id","msg_search").put("type","assistant")
+                .put(collection,new org.json.JSONArray("""
+                    [{"type":"tool","id":"call_search","name":"websearch",
+                      "state":{"status":"completed","metadata":{"provider":"parallel"},
+                        "input":{"query":"Claude auth"},"content":[{"type":"text","text":"Search result"}]}}]
+                    """));
+            var rows=java.util.List.of(
+                new ConversationHistory.Message("run",1,new JSONObject().put("id","intro")),
+                new ConversationHistory.Message("run",2,search),
+                new ConversationHistory.Message("run",3,new JSONObject().put("id","final")));
+            assertEquals(1,question.anchor(rows));
+            assertEquals("Allow search",question.answerText(row.getJSONObject("answer")));
+            assertEquals(-1,question.anchor(java.util.List.of(
+                new ConversationHistory.Message("other",1,search))),"Never anchor to another execution");
+        }
+    }
+
     private OpenCodeQuestion question() throws Exception {
         return OpenCodeQuestion.from(new JSONObject("""
             {"id":"question","revision":1,"external":{"kind":"form","payload":{
