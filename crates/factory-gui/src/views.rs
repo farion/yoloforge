@@ -665,6 +665,9 @@ impl App {
                     .inner_margin(if session_index.is_some() && self.online { 0 } else { 24 }),
             )
             .show(ctx, |ui| {
+                if self.active_tab != 0 || !self.online || self.page() != Page::Overview || self.snapshot.is_none() {
+                    self.factory_flow.reset_card_positions();
+                }
                 if self.active_tab == 0 {
                     crate::view_background::paint(ui, self.page());
                 }

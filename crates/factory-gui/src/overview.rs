@@ -87,6 +87,7 @@ impl Default for FlowState {
 
 #[derive(Clone)]
 struct Motion {
+    stage: Stage,
     from: Vec2,
     to: Vec2,
     since: u64,
@@ -140,19 +141,25 @@ impl FlowState {
         self.positions.retain(|id, _| present.contains(id));
     }
 
-    fn position(&mut self, id: TicketId, target: Vec2) -> Vec2 {
+    pub(crate) fn reset_card_positions(&mut self) {
+        self.positions.clear();
+    }
+
+    fn position(&mut self, id: TicketId, stage: Stage, target: Vec2) -> Vec2 {
         let entry = self.positions.entry(id).or_insert(Motion {
+            stage,
             from: target,
             to: target,
             since: self.clock,
         });
-        if !self.motion {
-            entry.from = target;
-            entry.to = target;
+        if !self.motion || entry.stage != stage {
+            let from = if self.motion { entry.at(self.clock) } else { target };
+            *entry = Motion { stage, from, to: target, since: self.clock };
         } else if entry.to != target {
-            entry.from = entry.at(self.clock);
+            // Reflow within a lane is layout, not a workflow transition.
+            // Keep any current lane transition relative to the new slot.
+            entry.from = target + (entry.from - entry.to);
             entry.to = target;
-            entry.since = self.clock;
         }
         entry.at(self.clock)
     }
@@ -574,7 +581,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             if activity.changed() {
                 app.settings.hide_overview_session_activity = !show_activity;
                 app.settings_dirty = true;
-                app.factory_flow.positions.clear();
+                app.factory_flow.reset_card_positions();
             }
             let _filter = ui.add_enabled(
                 app.settings.project.is_some(),
@@ -665,7 +672,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 .collect();
             let layout = (project, width.round() as u32);
             if app.factory_flow.layout != Some(layout) {
-                app.factory_flow.positions.clear();
+                app.factory_flow.reset_card_positions();
                 app.factory_flow.layout = Some(layout);
             }
             let lane_height = |lane: &Lane<'_>| {
@@ -775,7 +782,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                             0.0,
                             74.0 + preceding_height,
                         );
-                    let position = app.factory_flow.position(c.ticket.id, target);
+                    let position = app.factory_flow.position(c.ticket.id, lane.stage, target);
                     let rect = Rect::from_min_size(
                         canvas.min + position,
                         egui::vec2(card_width, card_heights[&c.ticket.id]),
@@ -2177,18 +2184,18 @@ mod tests {
         s.tickets[0].state_changed_unix_ms = 302_000;
         state.observe("test", &s, true, 302_000);
         let id = s.tickets[0].id;
-        assert_eq!(state.position(id, Vec2::ZERO), Vec2::ZERO);
-        state.position(id, egui::vec2(100.0, 0.0));
+        assert_eq!(state.position(id, Stage::Routing, Vec2::ZERO), Vec2::ZERO);
+        state.position(id, Stage::Execution, egui::vec2(100.0, 0.0));
         state.observe("test", &s, true, 302_200);
-        let position = state.position(id, egui::vec2(100.0, 0.0));
+        let position = state.position(id, Stage::Execution, egui::vec2(100.0, 0.0));
         assert!(position.x > 0.0 && position.x < 100.0);
         state.observe("test", &s, false, 400_000);
         state.observe("test", &s, false, 900_000);
-        assert_eq!(state.position(id, egui::vec2(100.0, 0.0)), position);
+        assert_eq!(state.position(id, Stage::Execution, egui::vec2(100.0, 0.0)), position);
         assert_eq!(flow_cards(&s, None).count(), 0);
         state.motion = false;
         assert_eq!(
-            state.position(id, egui::vec2(400.0, 20.0)),
+            state.position(id, Stage::Result, egui::vec2(400.0, 20.0)),
             egui::vec2(400.0, 20.0)
         );
     }
@@ -2257,6 +2264,47 @@ mod tests {
             },
             |ctx| app.draw_shell(ctx),
         )
+    }
+
+    #[test]
+    fn overview_cards_are_in_place_on_reflow_and_on_return() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.commands.clear();
+        snapshot.questions.clear();
+        let ticket = &mut snapshot.tickets[0];
+        ticket.status = TicketState::Backlog;
+        ticket.execution_command = None;
+        let id = ticket.id;
+        let mut preceding = ticket.clone();
+        preceding.id = TicketId::new();
+        preceding.priority += 1;
+
+        let size = egui::vec2(1800.0, 1000.0);
+        let ctx = app.backend.context().clone();
+        let card_rect = |id| -> Rect {
+            ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap()
+        };
+        frame(&mut app, size, vec![]);
+        let first = card_rect(id);
+
+        let preceding_id = preceding.id;
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets.push(preceding);
+        frame(&mut app, size, vec![]);
+        let second = card_rect(id);
+        assert!(second.top() > first.top());
+        assert!((second.top() - card_rect(preceding_id).bottom() - design::FLOW_CARD_GAP).abs() < 0.1);
+
+        app.settings.page = Page::Tasks;
+        frame(&mut app, size, vec![]);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Validating;
+        app.settings.page = Page::Overview;
+        frame(&mut app, size, vec![]);
+        let validation: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-lane", "validation")))).unwrap();
+        let returned = card_rect(id);
+        assert!((returned.left() - validation.left()).abs() < 0.1);
+        assert!((returned.top() - validation.top() - 74.0).abs() < 0.1);
     }
 
     #[test]
