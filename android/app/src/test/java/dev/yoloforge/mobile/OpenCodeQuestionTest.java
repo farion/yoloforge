@@ -29,8 +29,8 @@ public class OpenCodeQuestionTest {
                 new ConversationHistory.Message("run",3,new JSONObject().put("id","final")));
             assertEquals(1,question.anchor(rows));
             assertEquals("Allow search",question.answerText(row.getJSONObject("answer")));
-            assertEquals(-1,question.anchor(java.util.List.of(
-                new ConversationHistory.Message("other",1,search))),"Never anchor to another execution");
+            assertEquals("Never anchor to another execution",-1,question.anchor(java.util.List.of(
+                new ConversationHistory.Message("other",1,search))));
         }
     }
 
