@@ -37,6 +37,7 @@ final class FactoryStyle {
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
     private static final int INTENT_LIST_CARD=0xcc20334b;
     static final int FLOW_TITLE_SIZE=14, FLOW_META_SIZE=12;
+    static final int INTENT_LIST_TITLE_SIZE=16, INTENT_LIST_PREVIEW_SIZE=14;
 
     private FactoryStyle() {}
 

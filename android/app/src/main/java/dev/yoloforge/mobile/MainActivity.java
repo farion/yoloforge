@@ -2008,7 +2008,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         header.addView(badge,badgeParams);
         badge.setOnClickListener(v->card.performClick());
         badge.setFocusable(false);
-        TextView body=label(this,"",FLOW_TITLE_SIZE,TEXT);truncate(body);
+        TextView body=label(this,"",overview?FLOW_TITLE_SIZE:INTENT_LIST_TITLE_SIZE,TEXT);truncate(body);
         var bodyParams=new LinearLayout.LayoutParams(-1,-2);
         bodyParams.topMargin=dp(4);
         card.addView(body,bodyParams);
@@ -2067,7 +2067,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void intentListMetadata(LinearLayout card,JSONObject ticket){
         String prompt=IntentFlow.listPreview(intentPrompt(ticket));
         if(!prompt.isEmpty()){
-            TextView preview=label(this,prompt,FLOW_META_SIZE,TEXT);
+            TextView preview=label(this,prompt,INTENT_LIST_PREVIEW_SIZE,TEXT);
             preview.setMaxLines(3);preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
             card.addView(preview);
         }
