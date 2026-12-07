@@ -21,6 +21,7 @@ class PreflightTests(unittest.TestCase):
         with patch.dict(preflight.os.environ, {
             "TEST_DATABASE_URL": "production", "DATABASE_URL": "production",
             "PGSERVICE": "production", "PATH": "/tools",
+            "GIT_DIR": "/user/repository/.git", "GIT_INDEX_FILE": "/user/index",
         }, clear=True):
             self.assertEqual(preflight.check_environment(), {"PATH": "/tools"})
 
