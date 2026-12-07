@@ -130,6 +130,30 @@ final class ProjectSync {
         return head.isEmpty()?Status.UNKNOWN:Status.CURRENT;
     }
 
+    String validationDetail(){
+        JSONObject check=child(child(state,"integration"),"check");
+        if(check==null)return "";
+        String phase=field(check,"state");
+        String status=switch(phase){
+            case "running" -> "Projektprüfung läuft";
+            case "queued","interrupted" -> "Projektprüfung wartet auf Runner";
+            case "failed","script_error" -> "Projektprüfung fehlgeschlagen";
+            case "succeeded" -> "Projektprüfung erfolgreich";
+            default -> "Projektprüfung wartet auf Status";
+        };
+        String role=field(check,"repair_role"),repair=field(check,"repair_state");
+        String action=switch(repair){
+            case "accepted" -> role.equals("merger")?"Merger repariert den Fehler":"Project Engineer untersucht den Fehler";
+            case "pending" -> role.equals("merger")?"Merger-Reparatur ist eingereiht":"Project Engineer ist eingereiht";
+            case "failed" -> "Reparatur fehlgeschlagen; automatischer Neustart ausstehend";
+            case "succeeded" -> "Reparatur beendet; erneute Projektprüfung ausstehend";
+            default -> phase.equals("failed")||phase.equals("script_error")?
+                "Automatische Fehlerbehebung wartet auf Start":"Vollständiges Protokoll im Merger";
+        };
+        return "#"+check.optLong("integration")+" · "+status+
+            (check.has("exit_code")&&!check.isNull("exit_code")?" · Exit "+check.optInt("exit_code"):"")+" · "+action;
+    }
+
     String distance(String commit,JSONObject comparison){
         if(commit.isEmpty())return "Kein Stand zum Vergleichen";
         if(head.isEmpty()||conflict)return "Kein Factory-Referenzstand";

@@ -242,7 +242,9 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working,
         clickable: false, commit: state.head.as_deref(), distance: Some(crate::tr!("Referenzstand")),
     }, |ui| {
-        if waiting && !working { ui.colored_label(color, status); }
+        if let Some(check)=&state.integration.check {
+            ui.add(egui::Label::new(RichText::new(check_message(check)).color(color)).wrap());
+        } else if waiting && !working { ui.colored_label(color, status); }
         if supports_integration && !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."));
         }
@@ -568,12 +570,15 @@ fn local_copy_warning(ui: &mut egui::Ui, app: &mut App) {
 
 pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::Response {
     let status = summary(app);
+    let hint=app.settings.project.and_then(|project|state(app,project))
+        .and_then(|state|state.integration.check.as_ref()).map(check_message)
+        .unwrap_or_else(||status.label().to_owned());
     if status == Status::Syncing {
         return design::navigation_row_with_activity(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
-            selected, app.factory_flow.motion, status.color(), status.label());
+            selected, app.factory_flow.motion, status.color(), &hint);
     }
     design::navigation_row_with_status_icon(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
-        selected, status.icon(), status.color(), status.label())
+        selected, status.icon(), status.color(), &hint)
 }
 
 fn short_commit(oid: Option<&str>) -> String {

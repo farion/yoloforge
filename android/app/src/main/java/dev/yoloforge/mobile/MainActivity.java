@@ -1303,7 +1303,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ?"Nicht alle betroffenen Runner unterstützen sichere Sync-Reparaturen. Bitte aktualisiere die betroffenen Runner."
             :targets.isEmpty()&&!sync.conflict?"Keine weiteren Syncprobleme behebbar.":null,null);
         all.setOnClickListener(v->confirmSyncRepair(project,sync,targets,true));
-        syncCard("Factory","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
+        LinearLayout factoryCard=syncCard("Factory","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
+        if(!sync.validationDetail().isEmpty())
+            factoryCard.addView(label(this,sync.validationDetail(),13,AMBER));
         if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
             if(sync.copiesReadFailed)text("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
             else if(sync.copies==null)text(online?"Lokale Kopien werden geladen.":"Keine Verbindung zur Factory.");
