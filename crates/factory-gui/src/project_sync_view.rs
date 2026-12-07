@@ -827,7 +827,7 @@ mod tests {
         let mut app=fixture();
         let project=app.settings.project.unwrap();
         let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
-        state.integration=wire::IntegrationActivity {waiting:1,working:true,blocked:false};
+        state.integration=wire::IntegrationActivity {waiting:1,working:true,blocked:false,..Default::default()};
         assert_eq!(summary(&app),Status::Syncing);
         let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
         state.integration.working=false;
@@ -1330,7 +1330,7 @@ mod tests {
         snapshot.server_capabilities.extend([
             wire::INTEGRATION_CAPABILITY.into(),wire::FACTORY_MERGER_CAPABILITY.into(),wire::MAIN_DELIVERY_CAPABILITY.into()]);
         snapshot.project_sync.get_mut(&project).unwrap().integration=
-            wire::IntegrationActivity {waiting:1,working:false,blocked:true};
+            wire::IntegrationActivity {waiting:1,working:false,blocked:true,..Default::default()};
         let output=frame(&mut app,egui::vec2(1100.0,760.0),vec![]);
         let (_,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(
             egui::Id::new(("test-sync-tile","Factory")))).unwrap();

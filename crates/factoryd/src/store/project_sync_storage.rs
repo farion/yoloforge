@@ -114,8 +114,28 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
             LEFT JOIN factory_merger_executions pe ON pe.command_id=p.id
             WHERE i.project_id=ANY($1::text[]) AND i.status<>'integrated' GROUP BY i.project_id")?;
         for row in statement.query_map(params![keys.clone(),now],|r|Ok((r.get::<_,String>(0)?,
-            wire::IntegrationActivity {waiting:r.get(1)?,working:r.get::<_,Option<bool>>(2)?.unwrap_or(false),blocked:r.get(3)?})))? {
+            wire::IntegrationActivity {waiting:r.get(1)?,working:r.get::<_,Option<bool>>(2)?.unwrap_or(false),blocked:r.get(3)?,..Default::default()})))? {
             let (id,activity)=row?;selected(states,&id)?.integration=activity;
+        }
+        // A validation or its automatic repair is real integration work too.
+        // Read only the newest candidate's scalar state, never its potentially large log.
+        let mut statement=db.prepare("SELECT DISTINCT ON (i.project_id) i.project_id,i.sequence,v.state,v.exit_code,
+            c.id,c.state,CASE WHEN v.repair_command IS NOT NULL THEN 'merger' ELSE 'engineer' END
+            FROM project_integrations i JOIN project_validation_runs v ON v.integration=i.sequence
+            LEFT JOIN project_engineer_requests q ON q.project_id=i.project_id AND q.validation_run=v.id
+            LEFT JOIN commands c ON c.id=COALESCE(v.repair_command,q.command_id)
+            WHERE i.project_id=ANY($1::text[]) AND i.status='proposed'
+            ORDER BY i.project_id,i.sequence,v.sequence DESC")?;
+        for row in statement.query_map([keys.clone()],|r|Ok((r.get::<_,String>(0)?,wire::IntegrationCheck {
+            integration:r.get(1)?,state:r.get(2)?,exit_code:r.get(3)?,
+            repair_command:r.get::<_,Option<String>>(4)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
+            repair_state:r.get(5)?,repair_role:r.get(6)?,
+        })))? {
+            let (id,check)=row?;
+            let activity=&mut selected(states,&id)?.integration;
+            activity.working|=check.state=="running" || check.repair_state.as_deref()==Some("accepted");
+            activity.blocked|=matches!(check.state.as_str(),"failed"|"script_error");
+            activity.check=Some(check);
         }
         let mut statement=db.prepare("SELECT m.project_id,
             ((c.state='accepted' AND ce.command_id IS NOT NULL AND ce.blocker IS NULL)

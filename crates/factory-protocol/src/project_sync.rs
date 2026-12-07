@@ -169,9 +169,23 @@ pub struct IntegrationActivity {
     pub waiting: u64,
     pub working: bool,
     pub blocked: bool,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub check: Option<IntegrationCheck>,
 }
+
+/// Bounded progress metadata. The complete validation log remains in its run history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntegrationCheck {
+    pub integration: u64,
+    pub state: String,
+    pub exit_code: Option<i32>,
+    pub repair_command: Option<CommandId>,
+    pub repair_role: Option<String>,
+    pub repair_state: Option<String>,
+}
+
 impl IntegrationActivity {
-    pub fn is_empty(&self) -> bool {self.waiting==0 && !self.working && !self.blocked}
+    pub fn is_empty(&self) -> bool {self.waiting==0 && !self.working && !self.blocked && self.check.is_none()}
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -577,7 +591,7 @@ mod tests {
         let empty=serde_json::to_value(State::default()).unwrap();
         assert!(empty.get("integration").is_none());
         assert!(empty.get("local_targets").is_none());
-        let state=State {integration:IntegrationActivity {waiting:100_000,working:true,blocked:true},..Default::default()};
+        let state=State {integration:IntegrationActivity {waiting:100_000,working:true,blocked:true,..Default::default()},..Default::default()};
         let bytes=serde_json::to_vec(&state).unwrap();
         assert!(bytes.len()<1000);
         assert_eq!(serde_json::from_slice::<State>(&bytes).unwrap(),state);

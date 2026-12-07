@@ -313,7 +313,7 @@ mod resource_compatibility_tests {
         assert_eq!(serde_json::to_value(&presence).unwrap()["project_sync"], serde_json::json!({}));
         presence.project_sync.as_mut().unwrap().insert(project, project_sync::HeaderProject {
             head: Some("a".repeat(40)), conflicted: false,
-            integration: project_sync::IntegrationActivity { waiting: 1, working: true, blocked: false },
+            integration: project_sync::IntegrationActivity { waiting: 1, working: true, blocked: false, ..Default::default() },
         });
         let decoded: DesktopPresence = serde_json::from_value(serde_json::to_value(&presence).unwrap()).unwrap();
         assert_eq!(decoded.project_sync, presence.project_sync);
