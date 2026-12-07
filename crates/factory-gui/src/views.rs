@@ -3373,12 +3373,14 @@ impl App {
             self.snapshot.as_ref()?.directs.iter().find(|d| d.id == id)).cloned();
         let active_questions = self.snapshot.as_ref().map(|s| s.questions.iter().filter(|q|
             question_blocks_prompt(q) && self.tabs[index].has_question(s, q)
-        ).cloned().collect::<Vec<_>>()).unwrap_or_default();
+        ).map(|q| self.tabs[index].question_details.get(&q.id)
+            .filter(|full| full.update_seq == q.update_seq && full.state == q.state)
+            .unwrap_or(q).clone()).collect::<Vec<_>>()).unwrap_or_default();
         // The single composer answers one question at a time; don't let a queued
         // answer prevent the user from answering the next open question.
-        let radio_answer = active_questions.iter()
-            .filter_map(|q| crate::dialogs::session_radio_schema(q).map(|schema| (q, schema)))
-            .min_by_key(|(q, _)| (!needs_answer(q), q.id));
+        let composer_question = active_questions.iter()
+            .filter(|q| crate::dialogs::session_question_fields(q).is_some())
+            .min_by_key(|q| (!needs_answer(q), q.id));
         let prompt_blocked = !active_questions.is_empty();
         let awaiting_session = self.tabs[index].awaiting_session;
         let implementation_wait=self.tabs[index].implementation_after.is_some();
@@ -3417,7 +3419,7 @@ impl App {
             .or_else(||self.discussion_ticket(root).and_then(|ticket|design::pending(
                 self.settings.pending.iter().any(|r|r.server==self.server
                     && r.path==format!("/v1/tasks/{ticket}/discussion")))));
-        if finishing_factory_turn && radio_answer.is_none() {
+        if finishing_factory_turn && composer_question.is_none() {
             ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
         }
         let selected = self.tabs[index].selected_execution;
@@ -3475,8 +3477,8 @@ impl App {
                 .show_inside(ui, |ui| {
                     let direct_prompt = direct.as_ref().and_then(|direct|
                         crate::directs::tab_controls(ui, self, index, direct, prompt_blocked, &mut footer));
-                      if let Some((question, schema)) = radio_answer {
-                          ui.push_id(root, |ui| crate::dialogs::session_radio_prompt(ui, self, root, question, schema, &mut footer));
+                       if let Some(question) = composer_question {
+                           ui.push_id(root, |ui| crate::dialogs::session_question_prompt(ui, self, root, question, &mut footer));
                       } else if merger_tab {
                           return crate::project_merger_view::composer(ui,self,index,&mut footer);
                       } else if awaiting_session && !show_composer {
@@ -3682,9 +3684,9 @@ impl App {
                         .filter(|_| needs_answer(question)) {
                         crate::directs::intent_approval(ui, self, question, &intent);
                     } else {
-                        let choice_blocked = radio_answer.filter(|(active, _)| active.id != question.id)
-                            .map(|_| crate::tr!("Beantworte zuerst die andere offene Auswahlfrage."));
-                        conversation::question_with_choice_blocker(ui, question, Some(self), choice_blocked);
+                        let composer = composer_question.map(|active| (root, (active.id != question.id)
+                            .then_some(crate::tr!("Beantworte zuerst die andere offene Rückfrage."))));
+                        conversation::question_with_composer(ui, question, Some(self), composer);
                     }
                 });
             }

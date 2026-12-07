@@ -1522,7 +1522,7 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
         let mut app = fixture();
         app.online = true;
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        // Exercise the deferred manual-prompt fallback, not the native queue.
+        // Exercise the deferred manual-prompt fallback and its receipt, not the native queue.
         s.server_capabilities.extend([MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into()]);
         s.questions.clear();
         let first = &mut s.commands[0];
@@ -10667,7 +10667,7 @@ fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() 
 
         let own = crate::tr!("Eigene Antwort");
         choose(&mut app, own);
-        assert_eq!(enabled(), (true, true));
+        assert_eq!(enabled(), (true, false));
         assert_eq!(app.settings.question_drafts[0].values["response"], "");
         render(&mut app, click_events(rect(editor_rect).center()));
         // A custom answer equal to an option value must still be editable after switching back.
@@ -10763,8 +10763,9 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     question.external.payload = json!({"title":"Questions","fields":[
         {"key":"color","title":"Pick a color","type":"string","required":true,
             "options":[{"value":"blue","label":"Blue option"}]},
-        {"key":"size","title":"Pick a size","type":"string","required":true,
-            "options":[{"value":"small","label":"Small option"}]}
+        {"key":"size","title":"Pick a size","type":"multiselect","required":true,"custom":true,
+            "options":[{"value":"small","label":"Small option"}]},
+        {"key":"note","title":"Add a note","type":"string","required":true}
     ]});
     snapshot.questions[0] = question.clone();
     let project = app.settings.project.unwrap();
@@ -10773,7 +10774,10 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     app.session_prompts.insert(root, composer);
     app.navigate(Target::Questions(project, question.session_id.clone()));
     let ctx = app.backend.context().clone();
-    let submit_id = egui::Id::new(("test-inline-question-submit", question.id));
+    let submit_id = egui::Id::new(("test-session-prompt-submit", root));
+    let inline_id = egui::Id::new(("test-inline-question-submit", question.id));
+    let editor_id = egui::Id::new(("test-session-radio-editor", root));
+    let enabled_id = egui::Id::new(("test-session-prompt-enabled", root));
     let prompt_id = egui::Id::new(("test-session-prompt-panel", root));
     let frame = |app: &mut App, events| {
         ctx.data_mut(|d| {
@@ -10790,28 +10794,52 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     assert!(app.dialog.is_none());
     assert!(!opencode_indicator(&ctx).1);
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_some());
-    assert!(rect(submit_id).height() >= 30.0);
+    assert!(rect(prompt_id).contains_rect(rect(submit_id)));
+    assert!(rect(prompt_id).contains_rect(rect(editor_id)));
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(inline_id)).is_none());
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-question-text-editor"))).is_none());
     assert!(app.clipboard_image_target().is_none());
     assert!(app.settings.question_drafts.is_empty(), "Reading must not create an empty draft");
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
-    assert!(app.settings.pending.is_empty(), "Required answers must be validated");
+    let output = frame(&mut app, vec![]);
+    let mut text = vec![];
+    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|line| line.contains(crate::tr!("Antwort fehlt"))));
+    assert!(app.settings.pending.is_empty(), "Opening the summary must not send");
+    assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(false));
 
+    let tab = |index: usize| rect(egui::Id::new(("test-inline-question-tab", question.id, index)));
+    let _ = frame(&mut app, click_events(tab(0).center()));
     let option = rect(egui::Id::new(("test-question-option", "Blue option")));
     let _ = frame(&mut app, click_events(option.left_center() + egui::vec2(6.0, 0.0)));
     assert_eq!(app.settings.question_drafts[0].values["color"], "blue");
-    let tab = |index: usize| rect(egui::Id::new(("test-inline-question-tab", question.id, index)));
     let _ = frame(&mut app, click_events(tab(1).center()));
     assert!(app.settings.pending.is_empty(), "Tab changes must not send a partial reply");
     let option = rect(egui::Id::new(("test-question-option", "Small option")));
     let _ = frame(&mut app, click_events(option.left_center() + egui::vec2(6.0, 0.0)));
+    let own = rect(egui::Id::new(("test-question-option", crate::tr!("Eigene Antwort"))));
+    let _ = frame(&mut app, click_events(own.left_center() + egui::vec2(6.0, 0.0)));
+    let _ = frame(&mut app, vec![]);
+    let _ = frame(&mut app, click_events(rect(editor_id).center()));
+    let _ = frame(&mut app, vec![egui::Event::Text("Medium".into())]);
+    let _ = frame(&mut app, click_events(tab(2).center()));
+    let _ = frame(&mut app, vec![]);
+    let _ = frame(&mut app, click_events(rect(editor_id).center()));
+    let _ = frame(&mut app, vec![egui::Event::Text("Third answer".into())]);
     let _ = frame(&mut app, click_events(tab(0).center()));
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
+    let output = frame(&mut app, vec![]);
+    let mut text = vec![];
+    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|line| line.contains("Add a note: Third answer")), "{text:?}");
+    assert!(app.settings.pending.is_empty());
+    let _ = frame(&mut app, click_events(rect(submit_id).center()));
     assert!(app.dialog.is_none(), "Submitting must not open a separate dialog");
-    assert!(opencode_indicator(&ctx).1, "The transcript's answer button starts the animation in the same frame");
+    assert!(opencode_indicator(&ctx).1, "The shared action starts the animation in the same frame");
     let [pending] = app.settings.pending.as_slice() else { panic!("Expected one answer request"); };
     let pending = pending.clone();
     assert_eq!(pending.path, format!("/v1/questions/{}/answer", question.id));
-    assert_eq!(pending.body["answer"], json!({"color":"blue","size":"small"}));
+    assert_eq!(pending.body["answer"], json!({"color":"blue","size":["small","Medium"],"note":"Third answer"}));
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
     assert_eq!(app.settings.pending.len(), 1, "Do not submit twice while awaiting confirmation");
 
@@ -10825,7 +10853,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     assert!(!opencode_indicator(&ctx).1, "A rejected request returns to waiting for the user");
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
     let [pending] = app.settings.pending.as_slice() else { panic!("Expected one retried answer"); };
-    assert_eq!(pending.body["answer"], json!({"color":"blue","size":"small"}));
+    assert_eq!(pending.body["answer"], json!({"color":"blue","size":["small","Medium"],"note":"Third answer"}));
 
     question.state = QuestionState::AnswerQueued;
     question.update_seq.0 += 1;
@@ -10839,7 +10867,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|line| line == "Blue option"));
     assert!(text.iter().any(|line| line == question_status(QuestionState::AnswerQueued)));
-    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(submit_id)).is_none());
+    assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(false));
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_some());
     assert!(inbox_question(&app.snapshot.as_ref().unwrap().questions[0]));
     assert_eq!(app.settings.question_drafts.len(), 1);

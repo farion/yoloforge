@@ -176,7 +176,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(editTicket!=null)draft.put("ticket",editTicket).put("edit_token",editToken);
         vault.put(draftKey(),draft);
     }
-    @Override public void onPause(){try{saveDraft();inlineDrafts.forEach(Runnable::run);}catch(Exception e){message("Entwurf konnte nicht gespeichert werden");}super.onPause();}
+    @Override public void onPause(){try{saveDraft();inlineDrafts.forEach(Runnable::run);if(liveConversation!=null)liveConversation.saveReplyDraft();}catch(Exception e){message("Entwurf konnte nicht gespeichert werden");}super.onPause();}
     @Override public void onSaveInstanceState(Bundle state) {
         try {
             saveDraft();
@@ -2840,11 +2840,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         OverflowMenu.bind(actions,menu->{
             menu.action("Aktualisieren",()->live.request(true));
             SessionEditor editor=live.editor;
-            if(editor!=null&&editor.input.isEnabled()&&editor.container.getVisibility()==View.VISIBLE)
+            if(editor!=null&&editor.answerAction==null&&editor.input.isEnabled()&&editor.container.getVisibility()==View.VISIBLE)
                 addAttachmentActions(menu,14,editor.images,editor.files,()->{editor.update.run();editor.persist.run();});
-            if(live.replyEditor!=null)menu.action("Antwortoptionen anzeigen",()->{
-                live.closeReplyEditor();live.showQuestionDialog();
-            });
             if((overviewSession||live.entry!=null)&&live.ticket!=null)
                 menu.action("Intent-Details",()->{
                     if(live.entry!=null)selectProject(live.ticket.optString("project_id"));
@@ -2913,15 +2910,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private JSONObject reopeningPrompt;
         private SessionEditor editor;
         private Button extraAction,decisionCloseAction;
-        private String infoKey,questionKey,provisionalKey,renderedQuestions,reopenKey="";
-        private final LinearLayout questionActions=conversationControls();
-        private final Map<String,OpenCodeQuestion.Reply> dismissedQuestions=new HashMap<>();
+        private String infoKey,questionKey,provisionalKey,renderedQuestions,replyControlsKey="";
+        private final LinearLayout replyControls=conversationControls();
+        private final List<Button> replyTabs=new ArrayList<>();
         private final Map<String,JSONObject> submittedAnswers=new HashMap<>();
         private List<OpenCodeQuestion> toolQuestions=List.of();
         private OpenCodeQuestion.Reply reply;
-        private OpenCodeQuestionDialog questionDialog;
-        private SessionEditor replyEditor;
         private boolean showNormalEditor;
+        private String normalEditorBlocker;
         private boolean renderedEmpty;
         private List<ConversationHistory.Message> renderedMessages=List.of();
         private boolean inFlight,forceNext,snapshotNext,failed;
@@ -2950,7 +2946,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             thinking.setVisibility(View.GONE);
         }
         void stop(){connectionHandler.removeCallbacks(poll);connectionHandler.removeCallbacks(animateOlder);}
-        void close(){stop();if(pendingRead!=null)pendingRead.cancel(true);dismissQuestionDialog();}
+        void close(){stop();if(pendingRead!=null)pendingRead.cancel(true);saveReplyDraft();}
         void requestSnapshot(){snapshotNext=true;request(false);}
         void request(boolean force){request(force,false);}
         void request(boolean force,boolean cachedFirst){
@@ -3262,91 +3258,151 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         submittedAnswers.put(q.version(),body.optJSONObject("answer"));
                 }
             }
-            List<OpenCodeQuestion> available=open.stream().filter(MainActivity::questionOpen).map(OpenCodeQuestion::from)
-                .filter(Objects::nonNull).filter(q->!submittedAnswers.containsKey(q.version())).collect(java.util.stream.Collectors.toList());
-            if(reply!=null&&available.stream().noneMatch(q->q.version().equals(reply.question.version()))){
-                dismissQuestionDialog();closeReplyEditor();reply=null;
-            }
+            List<OpenCodeQuestion> available=open.stream().map(OpenCodeQuestion::from).filter(Objects::nonNull)
+                .filter(q->!IntentFlow.factoryHandoff(q.row())&&(questionOpen(q.row())||IntentFlow.answerQueued(q.row())
+                    ||"unknown".equals(q.row().optString("state"))&&q.row().optJSONObject("answer")!=null))
+                .sorted(java.util.Comparator.comparing((OpenCodeQuestion q)->!questionOpen(q.row())||submittedAnswers.containsKey(q.version()))
+                    .thenComparing(OpenCodeQuestion::id)).collect(java.util.stream.Collectors.toList());
             String preferred=entry==null?null:entry.question();
-            if(reply==null){
-                OpenCodeQuestion next=available.stream().filter(q->!dismissedQuestions.containsKey(q.version())&&q.id().equals(preferred)).findFirst()
-                    .orElseGet(()->available.stream().filter(q->!dismissedQuestions.containsKey(q.version())).findFirst().orElse(null));
-                if(next!=null){reply=new OpenCodeQuestion.Reply(next);showQuestionDialog();}
+            OpenCodeQuestion next=available.stream().filter(q->questionOpen(q.row())&&!submittedAnswers.containsKey(q.version())&&q.id().equals(preferred)).findFirst()
+                .orElse(available.isEmpty()?null:available.get(0));
+            boolean changed=reply==null?next!=null:next==null||!next.version().equals(reply.question.version());
+            if(changed){
+                OpenCodeQuestion.Reply previous=reply;
+                saveReplyDraft();reply=null;
+                if(next!=null){
+                    JSONObject draft=null;
+                    try{if(questionOpen(next.row()))draft=vault.get(replyDraftKey(next));}catch(Exception e){android.util.Log.w("YoloForge","Could not read question draft",e);}
+                    reply=new OpenCodeQuestion.Reply(next,draft);
+                    if(previous!=null&&previous.question.id().equals(next.id()))reply.index=Math.min(previous.index,reply.choices.size());
+                    if(reply.multi()&&!questionOpen(next.row()))reply.index=reply.choices.size();
+                }else if(previous!=null&&toolQuestions.stream().anyMatch(q->q.id().equals(previous.question.id())&&"answered".equals(q.row().optString("state")))){
+                    try{vault.put(replyDraftKey(previous.question),null);}catch(Exception e){android.util.Log.w("YoloForge","Could not clear question draft",e);}
+                }
             }
-            updateQuestionActions(reply==null?available:List.of());
-            if(questionDialog!=null)questionDialog.availability(questionBlocked());
-            if(replyEditor!=null){
-                replyEditor.availability(questionBlocked());
-            }
+            renderReplyControls();
+            updateReplyComposer();
             renderMessages();
         }
-        private void updateQuestionActions(List<OpenCodeQuestion> available){
-            String key=available.stream().map(OpenCodeQuestion::version).collect(java.util.stream.Collectors.joining("\n"));
-            if(key.equals(reopenKey))return;
-            reopenKey=key;questionActions.removeAllViews();
-            for(OpenCodeQuestion question:available){
-                Button reopen=FactoryStyle.button(MainActivity.this,"Rückfrage öffnen",false);addControl(questionActions,reopen,false);
-                reopen.setOnClickListener(v->{
-                    reply=dismissedQuestions.remove(question.version());if(reply==null)reply=new OpenCodeQuestion.Reply(question);
-                    updateQuestionActions(List.of());showQuestionDialog();
-                });
+        private String replyDraftKey(OpenCodeQuestion question)throws Exception{
+            return "opencode-reply:"+api().base+":"+question.id();
+        }
+        private void saveReplyDraft(){
+            if(reply==null||!questionOpen(reply.question.row()))return;
+            try{vault.put(replyDraftKey(reply.question),reply.draft());}catch(Exception e){android.util.Log.w("YoloForge","Could not save question draft",e);}
+        }
+        private boolean replyLocked(){return reply!=null&&(!questionOpen(reply.question.row())||submittedAnswers.containsKey(reply.question.version()));}
+        private void selectReplyTab(int index){
+            if(reply==null||reply.index==index)return;
+            saveReplyDraft();reply.index=index;renderReplyControls();updateReplyComposer();
+        }
+        private void updateReplyTabs(){
+            if(reply==null)return;
+            for(int i=0;i<replyTabs.size();i++){
+                OpenCodeQuestion.Choice c=reply.choices.get(i);
+                replyTabs.get(i).setText((c.valid()?"Bereit":c.required()||c.started()?"Offen":"Optional")+" · "+c.title());
             }
+        }
+        private void renderReplyControls(){
+            String key=reply==null?"":reply.question.version()+":"+reply.index+":"+replyLocked();
+            if(key.equals(replyControlsKey))return;
+            replyControlsKey=key;replyControls.removeAllViews();replyTabs.clear();
+            if(reply==null)return;
+            OpenCodeQuestion.Reply current=reply;
+            if(current.multi()){
+                var scrollTabs=new android.widget.HorizontalScrollView(MainActivity.this);
+                LinearLayout tabs=new LinearLayout(MainActivity.this);scrollTabs.addView(tabs);replyControls.addView(scrollTabs);
+                for(int i=0;i<current.choices.size();i++){
+                    int index=i;
+                    Button tab=FactoryStyle.button(MainActivity.this,"",current.index==index);
+                    tab.setOnClickListener(v->selectReplyTab(index));tabs.addView(tab);replyTabs.add(tab);
+                    if(current.index==index)tab.post(()->scrollTabs.scrollTo(tab.getLeft(),0));
+                }
+                Button review=FactoryStyle.button(MainActivity.this,"Übersicht",current.review());
+                review.setOnClickListener(v->selectReplyTab(current.choices.size()));tabs.addView(review);
+                if(current.review())review.post(()->scrollTabs.scrollTo(review.getLeft(),0));
+                updateReplyTabs();
+            }
+            if(current.review()){
+                for(OpenCodeQuestion.Choice c:current.choices){
+                    String preview=c.preview();
+                    replyControls.addView(label(MainActivity.this,c.title()+": "+(preview.isBlank()?(c.required()?"Antwort fehlt":"Keine Antwort"):preview),14,TEXT));
+                }
+                return;
+            }
+            OpenCodeQuestion.Choice c=current.active();
+            replyControls.addView(label(MainActivity.this,OpenCodeQuestion.questionText(c.schema),14,TEXT));
+            List<android.widget.CompoundButton> options=new ArrayList<>();
+            Runnable sync=()->{
+                boolean multi=OpenCodeQuestion.multiple(c.schema);
+                for(int i=0;i<options.size();i++)options.get(i).setChecked(i==c.options.size()?c.own:
+                    (multi||!c.own)&&c.selected.contains(c.options.get(i).optString("value")));
+                updateReplyTabs();updateReplyComposer();
+            };
+            for(JSONObject option:c.options){
+                String value=option.optString("value");
+                var view=replyOption(OpenCodeQuestion.optionText(option),OpenCodeQuestion.multiple(c.schema));
+                view.setOnClickListener(v->{c.select(value);sync.run();saveReplyDraft();});options.add(view);
+            }
+            if(c.schema.optBoolean("custom")&&(!c.options.isEmpty()||OpenCodeQuestion.multiple(c.schema))){
+                var own=replyOption("Eigene Antwort",OpenCodeQuestion.multiple(c.schema));options.add(own);
+                own.setOnClickListener(v->{c.own=!OpenCodeQuestion.multiple(c.schema)||!c.own;sync.run();saveReplyDraft();});
+            }
+            sync.run();
+        }
+        private android.widget.CompoundButton replyOption(String text,boolean multiple){
+            android.widget.CompoundButton option=multiple?new android.widget.CheckBox(MainActivity.this):new android.widget.RadioButton(MainActivity.this);
+            option.setText(text);option.setTextColor(TEXT);option.setMinHeight(dp(44));option.setEnabled(!replyLocked());
+            replyControls.addView(option,new LinearLayout.LayoutParams(-1,-2));return option;
         }
         private String questionBlocked(){
             if(intentStateIncompatible)return new IntentFlow.IncompatibleServer().getMessage();
             if(!online)return "Keine Verbindung zur Factory.";
-            if(deliveryInFlight)return "Der vorherige Auftrag wird gerade übermittelt.";
+            String delivery=sessionWriteBlocker();if(delivery!=null)return delivery;
             if(ticket!=null&&!IntentFlow.permits(ticket,"answer"))return "Der Intent-Zustand erlaubt derzeit keine Antwort.";
             return null;
         }
-        private void showQuestionDialog(){
-            if(reply==null||liveConversation!=this)return;
-            dismissQuestionDialog();
+        private void updateReplyComposer(){
+            if(reply==null){
+                if(editor!=null){editor.leaveAnswerMode();showNormalPrompt();}
+                return;
+            }
+            if(editor==null){
+                String root=IntentFlow.root(run),path=directId==null?"/v1/commands/"+root+MANUAL_PROMPT:"/v1/directs/"+directId+"/prompt";
+                editor=sessionComposer(path,path,null,normalEditorBlocker);if(editor==null)return;
+            }
+            OpenCodeQuestion.Choice choice=reply.active();
+            boolean locked=replyLocked();
+            editor.answerMode(choice==null?"":choice.editorText(),choice!=null&&choice.editable()&&!locked,
+                ()->{if(replyLocked())return;if(reply.multi()&&!reply.review())selectReplyTab(reply.choices.size());else submitReply();},
+                choice==null?null:text->{choice.text=text;updateReplyTabs();updateReplyAction();});
+            updateReplyAction();
+        }
+        private void updateReplyAction(){
+            boolean navigation=reply.multi()&&!reply.review();
+            String label=navigation?"Prüfen & absenden":reply.multi()?"Antworten absenden":"Antwort abgeben";
+            String blocked=replyLocked()?"Antwort wartet auf OpenCode.":navigation?null:questionBlocked();
+            if(!navigation&&blocked==null&&!reply.ready())blocked="Ergänze die fehlenden oder ungültigen Antworten.";
+            editor.action(label,blocked,true);
+        }
+        private void submitReply(){
             OpenCodeQuestion.Reply current=reply;
-            questionDialog=new OpenCodeQuestionDialog(MainActivity.this,current,
-                value->submitReply(current,value),()->openReplyEditor(current),()->{
-                    dismissedQuestions.put(current.question.version(),current);reply=null;dismissQuestionDialog();
-                    update(new IntentFlow(snapshot),run,ticket,direct);scrollToEnd();
-                });
-            questionDialog.availability(questionBlocked());questionDialog.show();
-        }
-        private void dismissQuestionDialog(){if(questionDialog!=null){questionDialog.dismiss();questionDialog=null;}}
-        private void openReplyEditor(OpenCodeQuestion.Reply current){
-            if(reply!=current)return;
-            String draft=answerPath(current.question)+"#"+current.field().optString("key");
-            replyEditor=sessionComposer(draft,answerPath(current.question),null,questionBlocked(),text->{
-                submitReply(current,OpenCodeQuestion.multiple(current.field())?new JSONArray().put(text):text);
-            });
-            if(replyEditor==null)return;
-            dismissQuestionDialog();
-            if(editor!=null)editor.container.setVisibility(View.GONE);
-            scrollToEnd();replyEditor.input.requestFocus();
-        }
-        private void closeReplyEditor(){
-            if(replyEditor==null)return;
-            replyEditor.persist.run();inlineDrafts.remove(replyEditor.persist);surface.removeView(replyEditor.container);replyEditor=null;
-            if(editor!=null)editor.container.setVisibility(showNormalEditor?View.VISIBLE:View.GONE);
-        }
-        private void submitReply(OpenCodeQuestion.Reply current,Object value){
-            if(reply!=current||questionBlocked()!=null)return;
+            if(current==null||replyLocked()||questionBlocked()!=null||!current.ready()||current.multi()&&!current.review())return;
             try{
-                if(!current.last()){
-                    current.advance(value);closeReplyEditor();showQuestionDialog();return;
-                }
                 if(vault.get("pending")!=null){deliveryNotice();return;}
-                JSONObject answer=current.answer(value);
+                JSONObject answer=current.answer();
                 if(!compatibleIntentSnapshot(true))return;
                 JSONObject body=answerRequest(current.question.row(),answer);
+                saveReplyDraft();
                 new Outbox(vault).prepare(api(),"POST",answerPath(current.question),body);
                 submittedAnswers.put(current.question.version(),answer);
-                dismissQuestionDialog();closeReplyEditor();reply=null;
                 retry(null);
                 update(new IntentFlow(snapshot),run,ticket,direct);scrollToEnd();
             }catch(Exception e){android.util.Log.w("YoloForge","Could not prepare question reply",e);toast("Antwort konnte nicht gesendet werden.");}
         }
         private void answerRejected(String path){
             for(OpenCodeQuestion q:toolQuestions)if(path.equals(answerPath(q)))submittedAnswers.remove(q.version());
-            request(true);
+            renderReplyControls();updateReplyComposer();request(true);
         }
         private void updateDirect(IntentFlow flow){
             boolean open="open".equals(direct.optString("state"));
@@ -3370,13 +3426,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         private void updateEditor(String draftPath,String path,String blocked,boolean readOnly){
             showNormalEditor=path!=null||readOnly;
+            normalEditorBlocker=blocked;
             if(showNormalEditor&&editor!=null&&!editor.draftPath.equals(draftPath)){
                 editor.persist.run();inlineDrafts.remove(editor.persist);surface.removeView(editor.container);editor=null;
             }
             if(showNormalEditor&&editor==null)editor=sessionComposer(draftPath,path,null,blocked);
             if(editor==null)return;
-            editor.container.setVisibility(showNormalEditor&&replyEditor==null?View.VISIBLE:View.GONE);
-            if(showNormalEditor){editor.path=path;editor.availability(blocked==null?sessionWriteBlocker():blocked);}
+            editor.path=path;
+            if(editor.answerAction==null)showNormalPrompt();
+        }
+        private void showNormalPrompt(){
+            editor.container.setVisibility(showNormalEditor?View.VISIBLE:View.GONE);
+            editor.action("Prompt senden",normalEditorBlocker==null?sessionWriteBlocker():normalEditorBlocker,false);
         }
         private void extraAction(String title,String blocked,Runnable action){
             if(extraAction==null){extraAction=FactoryStyle.button(MainActivity.this,title,false);addControl(extra,extraAction,false);}
@@ -3567,42 +3628,79 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static String sessionDraftKey(String base,String path){return "session-prompt:"+base+":"+path;}
     private static String queuedPromptPath(String root){return "/v1/commands/"+root+QUEUED_PROMPT;}
     private interface Selection {JSONObject get()throws JSONException;}
-    private void saveSessionDraft(String key,EditText input,List<JSONObject> images,List<JSONObject> files){
+    private void saveSessionDraft(String key,String text,List<JSONObject> images,List<JSONObject> files){
         try{
-            vault.put(key,input.length()==0&&images.isEmpty()&&files.isEmpty()?null:
-                new JSONObject().put("prompt",input.getText().toString()).put("images",new JSONArray(images)).put("files",new JSONArray(files)));
+            vault.put(key,text.isEmpty()&&images.isEmpty()&&files.isEmpty()?null:
+                new JSONObject().put("prompt",text).put("images",new JSONArray(images)).put("files",new JSONArray(files)));
         }catch(Exception e){android.util.Log.w("YoloForge","Session draft save failed",e);}
     }
-    private static final class SessionEditor {
+    private final class SessionEditor {
         final LinearLayout container;
         final EditText input;
-        final ImageButton send;
+        final Button send;
+        final TextView attachmentsLabel;
+        final CharSequence normalHint,answerHint;
         final String key,draftPath;
         final List<JSONObject> images,files;
         final Runnable update,persist;
         String path;
-        SessionEditor(LinearLayout container,EditText input,ImageButton send,String key,String draftPath,String path,List<JSONObject> images,List<JSONObject> files,Runnable update,Runnable persist){
-            this.container=container;this.input=input;this.send=send;this.key=key;this.draftPath=draftPath;this.path=path;this.images=images;this.files=files;this.update=update;this.persist=persist;
+        String suspendedPrompt;
+        int suspendedStart,suspendedEnd;
+        Runnable answerAction;
+        java.util.function.Consumer<String> editAnswer;
+        SessionEditor(LinearLayout container,EditText input,Button send,TextView attachmentsLabel,String key,String draftPath,String path,List<JSONObject> images,List<JSONObject> files,Runnable update){
+            this.container=container;this.input=input;this.send=send;this.attachmentsLabel=attachmentsLabel;
+            normalHint=input.getHint();
+            var hint=new android.text.SpannableString("Antwort eingeben …");
+            hint.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.ITALIC),0,hint.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            answerHint=hint;
+            this.key=key;this.draftPath=draftPath;this.path=path;this.images=images;this.files=files;this.update=update;
+            this.persist=()->saveSessionDraft(key,normalText(),images,files);
         }
-        void availability(String blocked){
-            actionAvailability(input,blocked,null);
-            input.setAlpha(blocked==null?1f:0.6f);
-            if(blocked!=null)input.clearFocus();
-            actionAvailability(send,blocked,send.getContentDescription());
+        String normalText(){return suspendedPrompt!=null?suspendedPrompt:input.getText().toString();}
+        void answerMode(String text,boolean editable,Runnable action,java.util.function.Consumer<String> change){
+            if(answerAction==null){
+                suspendedPrompt=input.getText().toString();suspendedStart=input.getSelectionStart();suspendedEnd=input.getSelectionEnd();
+                attachmentsLabel.setVisibility(View.GONE);input.setError(null);
+                actionAvailability(input,null,null);input.setAlpha(1f);
+            }
+            answerAction=action;editAnswer=null;
+            input.setHint(editable?answerHint:"");
+            if(!text.contentEquals(input.getText())){input.setText(text);input.setSelection(input.length());}
+            input.setEnabled(editable);
+            if(!editable&&input.hasFocus()){
+                input.clearFocus();getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);
+            }
+            editAnswer=editable?change:null;
+            container.setVisibility(View.VISIBLE);
+        }
+        void leaveAnswerMode(){
+            if(answerAction==null)return;
+            answerAction=null;editAnswer=null;input.setEnabled(true);input.setHint(normalHint);input.setText(suspendedPrompt);suspendedPrompt=null;
+            if(suspendedStart>=0&&suspendedEnd>=0)input.setSelection(Math.min(suspendedStart,input.length()),Math.min(suspendedEnd,input.length()));
+            update.run();
+        }
+        void action(String label,String blocked,boolean answering){
+            send.setText(answering?label:"");send.setContentDescription(label);
+            send.setCompoundDrawablesWithIntrinsicBounds(answering?0:R.drawable.ic_arrow_right,0,0,0);
+            if(!answering){
+                actionAvailability(input,blocked,null);
+                input.setAlpha(blocked==null?1f:0.6f);
+                if(blocked!=null)input.clearFocus();
+            }
+            actionAvailability(send,blocked,label);
         }
         void delivered(String draftKey,JSONObject sent){
             if(!key.equals(draftKey))return;
-            if(sent.optString("prompt").contentEquals(input.getText())&&new JSONArray(images).toString().equals(String.valueOf(sent.optJSONArray("images")))
+            if(sent.optString("prompt").equals(normalText())&&new JSONArray(images).toString().equals(String.valueOf(sent.optJSONArray("images")))
                     &&new JSONArray(files).toString().equals(String.valueOf(sent.optJSONArray("files")))){
-                input.setText("");images.clear();files.clear();update.run();
+                if(suspendedPrompt==null)input.setText("");else suspendedPrompt="";
+                images.clear();files.clear();if(answerAction==null)update.run();
             }
             persist.run();
         }
     }
     private SessionEditor sessionComposer(String draftPath,String path,Selection selection,String blocked){
-        return sessionComposer(draftPath,path,selection,blocked,null);
-    }
-    private SessionEditor sessionComposer(String draftPath,String path,Selection selection,String blocked,java.util.function.Consumer<String> answer){
         try{
             String key=sessionDraftKey(api().base,draftPath);
             JSONObject saved=vault.get(key);
@@ -3617,27 +3715,31 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             input.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
             input.setMinimumHeight(dp(46));
             row.addView(input,new LinearLayout.LayoutParams(0,-2,1));
-            Runnable persist=()->saveSessionDraft(key,input,attachments,files);
-            inlineDrafts.add(persist);
             Runnable update=()->updateAttachmentLabel(count,attachments,files);
             update.run();
-            if(answer==null)sessionAttachment=uri->{
-                if(!input.isEnabled()||editor.getVisibility()!=View.VISIBLE)return;
-                try{appendAttachment(uri,attachments,files);update.run();persist.run();input.requestFocus();}catch(Exception e){toast("Datei konnte nicht angehängt werden.");}
+            Button send=FactoryStyle.button(this,"",true);send.setMinWidth(dp(46));
+            LinearLayout.LayoutParams actionSpace=new LinearLayout.LayoutParams(-2,-2);actionSpace.setMarginStart(dp(6));row.addView(send,actionSpace);
+            SessionEditor state=new SessionEditor(editor,input,send,count,key,draftPath,path,attachments,files,update);
+            state.action("Prompt senden",blocked==null?sessionWriteBlocker():blocked,false);
+            inlineDrafts.add(state.persist);
+            sessionAttachment=uri->{
+                if(state.answerAction!=null||!input.isEnabled()||editor.getVisibility()!=View.VISIBLE)return;
+                try{appendAttachment(uri,attachments,files);update.run();state.persist.run();input.requestFocus();}catch(Exception e){toast("Datei konnte nicht angehängt werden.");}
             };
-            ImageButton send=iconButton(row,R.drawable.ic_arrow_right,"Prompt senden",null);
-            ((LinearLayout.LayoutParams)send.getLayoutParams()).setMarginStart(dp(6));
-            send.setBackground(interactive(this,PRIMARY,4));
-            SessionEditor state=new SessionEditor(editor,input,send,key,draftPath,path,attachments,files,update,persist);
-            state.availability(blocked==null?sessionWriteBlocker():blocked);
+            input.addTextChangedListener(new android.text.TextWatcher(){
+                @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                @Override public void onTextChanged(CharSequence s,int start,int before,int count){if(state.editAnswer!=null)state.editAnswer.accept(s.toString());}
+                @Override public void afterTextChanged(android.text.Editable s){}
+            });
             send.setOnClickListener(v->{
-                if(!send.isEnabled()||state.path==null)return;
+                if(!send.isEnabled())return;
+                if(state.answerAction!=null){state.answerAction.run();return;}
+                if(state.path==null)return;
                 String value=input.getText().toString();
-                if(value.trim().isEmpty()&&attachments.isEmpty()&&files.isEmpty()){input.setError(answer==null?"Text oder Anhang erforderlich":"Antwort eingeben");return;}
-                if(answer!=null){persist.run();answer.accept(value);return;}
+                if(value.trim().isEmpty()&&attachments.isEmpty()&&files.isEmpty()){input.setError("Text oder Anhang erforderlich");return;}
                 try{
                     if(vault.get("pending")!=null){deliveryNotice();return;}
-                    persist.run();
+                    state.persist.run();
                     JSONObject body=newRequest().put("prompt",value).put("images",new JSONArray(attachments)).put("files",new JSONArray(files));
                     if(state.path.startsWith("/v1/directs/"))body.put("selection",selection==null?JSONObject.NULL:selection.get());
                     write("POST",state.path,body,draftPath);
@@ -4486,7 +4588,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     LiveConversation live=liveConversation;
                     boolean sameDiscussion=live!=null&&live.controls!=null&&
                         id.equals(IntentFlow.field(live.controls.discussion(),"id"));
-                    if(generation!=started||(!id.equals(openTicket)&&!sameDiscussion)||live!=null&&live.replyEditor!=null){
+                    if(generation!=started||(!id.equals(openTicket)&&!sameDiscussion)||live!=null&&live.reply!=null){
                         if(generation==started&&reason!=null)loading(false);
                         markSnapshotDirty();return;
                     }
@@ -4552,7 +4654,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     openTicket=result.optString("id");
                     live.reopeningRevision=result.optLong("revision");live.reopeningPrompt=sent;
                     live.editor.delivered(key,sent);
-                     live.editor.availability("Warte, bis die Diskussion gestartet ist.");
+                    live.normalEditorBlocker="Warte, bis die Diskussion gestartet ist.";
+                    if(live.editor.answerAction==null)live.showNormalPrompt();
                     live.renderMessages();live.request(true);return;
                 }
                 if(path.startsWith("/v1/directs/")&&result.isNull("root_command_id"))preparingDirectPrompts.put(result.optString("id"),sent);

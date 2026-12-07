@@ -18,7 +18,7 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
         for(int i=0;i<fields.size();i++){
             JSONObject field=fields.get(i);
             if(!("string".equals(field.optString("type"))||multiple(field))||field.optBoolean("hidden")
-                    ||field.has("when")||field.optString("key").isEmpty()||!identified&&!field.optString("key").equals("q"+i))return null;
+                    ||!records(field.optJSONArray("when")).isEmpty()||field.optString("key").isEmpty()||!identified&&!field.optString("key").equals("q"+i))return null;
         }
         return new OpenCodeQuestion(row,payload,fields);
     }
@@ -119,17 +119,88 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
 
     static final class Reply {
         final OpenCodeQuestion question;
-        final JSONObject answers=new JSONObject();
+        final List<Choice> choices=new ArrayList<>();
         int index;
+        Reply(OpenCodeQuestion question,JSONObject draft){
+            this.question=question;
+            JSONObject saved=question.row().optJSONObject("answer");
+            for(JSONObject field:question.fields){
+                String key=field.optString("key");
+                Object value=saved!=null&&saved.has(key)?saved.opt(key):field.opt("default");
+                choices.add(new Choice(field,value,child(draft,key)));
+            }
+        }
+        boolean multi(){return choices.size()>1;}
+        boolean review(){return index==choices.size();}
+        Choice active(){return review()?null:choices.get(index);}
+        boolean ready(){return choices.stream().allMatch(c->c.valid()||multi()&&!c.required()&&!c.started());}
+        JSONObject answer()throws JSONException{
+            JSONObject answer=new JSONObject();
+            for(Choice choice:choices)if(choice.valid())answer.put(choice.key(),choice.value());
+            return answer;
+        }
+        JSONObject draft()throws JSONException{
+            JSONObject draft=new JSONObject();
+            for(Choice c:choices)draft.put(c.key(),new JSONObject().put("selected",new JSONArray(c.selected))
+                .put("own",c.own).put("text",c.text));
+            return draft;
+        }
+    }
+
+    static final class Choice {
+        final JSONObject schema;
+        final List<JSONObject> options;
         final java.util.LinkedHashSet<String> selected=new java.util.LinkedHashSet<>();
-        Reply(OpenCodeQuestion question){this.question=question;}
-        JSONObject field(){return question.fields.get(index);}
-        boolean last(){return index+1==question.fields.size();}
-        JSONObject answer(Object value)throws JSONException{
-            return new JSONObject(answers.toString()).put(field().getString("key"),value);
+        boolean own;
+        String text="";
+        Choice(JSONObject schema,Object value,JSONObject draft){
+            this.schema=schema;options=records(schema.optJSONArray("options"));
+            if(draft!=null){
+                JSONArray values=draft.optJSONArray("selected");
+                if(values!=null)for(int i=0;i<values.length();i++)selected.add(values.optString(i));
+                own=draft.optBoolean("own");text=draft.optString("text");
+            }else if(value instanceof String s){
+                if(options.isEmpty()||schema.optBoolean("custom")&&!offered(s)){own=!options.isEmpty();text=s;}
+                else selected.add(s);
+            }else if(value instanceof JSONArray values){
+                for(int i=0;i<values.length();i++){
+                    String s=values.optString(i);
+                    if(offered(s))selected.add(s);
+                    else if(schema.optBoolean("custom")){own=true;text=s;}
+                }
+            }
         }
-        void advance(Object value)throws JSONException{
-            answers.put(field().getString("key"),value);index++;selected.clear();
+        String key(){return schema.optString("key");}
+        String title(){return schema.optString("title",key());}
+        boolean required(){return schema.optBoolean("required");}
+        boolean editable(){return own||!multiple(schema)&&options.isEmpty();}
+        boolean started(){return own||!selected.isEmpty()||!text.isBlank()&&options.isEmpty();}
+        boolean offered(String s){return options.stream().anyMatch(o->s.equals(o.optString("value")));}
+        void select(String s){
+            if(multiple(schema)){if(!selected.remove(s))selected.add(s);}
+            else{selected.clear();selected.add(s);own=false;}
         }
+        Object value(){
+            if(!multiple(schema))return editable()?text:selected.stream().findFirst().orElse("");
+            var values=new java.util.LinkedHashSet<>(selected);
+            if(own&&!text.isBlank())values.add(text);
+            return new JSONArray(values);
+        }
+        boolean valid(){
+            if(value() instanceof JSONArray values){
+                return values.length()>0&&values.length()>=schema.optLong("minItems",0)
+                    &&values.length()<=schema.optLong("maxItems",Long.MAX_VALUE);
+            }
+            String s=(String)value();int length=s.codePointCount(0,s.length());
+            return !s.isBlank()&&length>=schema.optLong("minLength",0)&&length<=schema.optLong("maxLength",Long.MAX_VALUE);
+        }
+        String preview(){
+            Object value=value();
+            if(value instanceof String s)return editable()?s:optionLabel(schema,s);
+            JSONArray values=(JSONArray)value;List<String> labels=new ArrayList<>();
+            for(int i=0;i<values.length();i++)labels.add(optionLabel(schema,values.optString(i)));
+            return String.join(", ",labels);
+        }
+        String editorText(){return editable()?text:preview();}
     }
 }

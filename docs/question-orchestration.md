@@ -21,6 +21,38 @@ muss eine angebotene Option sein. Bei widersprüchlichen Antworten, geändertem
 Formular, abweichendem Branch oder ohne Freigabe bleibt die Frage offen.
 Die Einreihung der Antwort nennt die Notiz-ID und Revision im Verlauf.
 
+## Bedienvertrag für das OpenCode-Fragetool
+
+Desktop und Android verwenden in einer Session dieselbe Promptbox und dieselbe
+Sendeaktion wie beim normalen Chat. Eine offene Fragetool-Anfrage schaltet den
+Composer in den Antwortmodus: keine zweite Promptbox, kein zusätzlicher
+Sende-Button im Verlauf und kein normaler Chat-Prompt parallel zur Rückfrage.
+Der bisherige Chat-Entwurf samt Anhängen bleibt erhalten und kehrt zurück,
+sobald keine Fragetool-Anfrage mehr auf Eingabe oder Zustellung wartet.
+
+- **Eine Frage:** Frage und Optionen stehen im Verlauf. Die vorhandene Aktion
+  heißt **Antwort abgeben**. Eine Wahl allein sendet nichts.
+- **Mehrere Fragen in einem Tool-Aufruf:** Jede Frage hat einen Tab mit Status
+  **Offen**, **Bereit** oder **Optional**. Die Tabs können in beliebiger Reihenfolge
+  geöffnet werden; beim Wechsel bleiben alle Antworten erhalten. Die Aktion
+  **Prüfen & absenden** öffnet den letzten Tab **Übersicht**.
+  Das sendet noch nichts. Die Übersicht zeigt alle Antworten und fehlende
+  Pflichtantworten. Nur dort sendet **Antworten absenden** alle Antworten des
+  Aufrufs gemeinsam in einem Request. Ohne gültige Pflichtantworten ist diese
+  Aktion gesperrt; nicht beantwortete optionale Fragen dürfen offen bleiben.
+- **Promptbox:** Vorgegebene Antworten erscheinen mit ihren sichtbaren Labels
+  in der deaktivierten Promptbox. Nur bei **Eigene Antwort** oder einer reinen
+  Freitextfrage ist sie editierbar. Ein Wechsel zu einer Vorgabe und zurück
+  verwirft den eigenen Text nicht. In der Übersicht ist die Box nicht editierbar.
+- **Zustellung:** Doppelklick oder erneutes Senden während der Zustellung erzeugt
+  keinen zweiten Auftrag. Bei Ablehnung bleibt der Antwortentwurf korrigierbar.
+  Frage und abgeschickte Antwort bleiben im Verlauf sichtbar. Mehrere getrennte
+  Tool-Aufrufe werden nacheinander bearbeitet, nicht als ein Formular vermischt.
+
+Diese Regeln gelten für das OpenCode-Fragetool, nicht für Berechtigungsdialoge
+oder andere Factory-spezifische Formulararten. Änderungen am Ablauf müssen hier
+und in den Interaktionstests beider Oberflächen nachvollzogen werden.
+
 ## Berechtigungen
 
 Der Scheduler kann Berechtigungsanfragen einmalig und schreibgeschützt auswerten.
