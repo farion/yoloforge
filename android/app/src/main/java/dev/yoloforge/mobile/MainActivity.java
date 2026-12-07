@@ -3677,7 +3677,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         picker.setOnClickListener(v->{
             PopupMenu menu=new PopupMenu(this,picker);
             for(IntentFlow.RunChoice run:runs){
-                menu.getMenu().add(run.label()).setCheckable(true).setChecked(run.matches(latest))
+                String label=run.label();
+                if(runs.stream().filter(other->other.label().equals(run.label())).count()>1){
+                    String when=date(run.run().optLong("created_unix_ms"));
+                    if(!when.isEmpty())label+=" · "+when;
+                }
+                menu.getMenu().add(label).setCheckable(true).setChecked(run.matches(latest))
                     .setOnMenuItemClickListener(item->{session(run.run(),ticket,back,entry);return true;});
             }menu.show();
         });

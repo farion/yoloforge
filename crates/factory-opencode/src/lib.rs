@@ -635,17 +635,20 @@ impl OpenCodeClient {
     }
     /// Archive without deleting history. Repeating this update is a native no-op.
     pub async fn archive_session(&self, session: &str) -> Result<()> {
+        self.set_session_archived(session, true).await
+    }
+    pub async fn set_session_archived(&self, session: &str, archived: bool) -> Result<()> {
         safe_id(session)?;
         let updated = self
             .request(
                 Method::PATCH,
                 &format!("/api/session/{session}"),
-                Some(serde_json::json!({"archived": true})),
+                Some(serde_json::json!({"archived": archived})),
             )
             .await?;
         ensure!(
             updated.is_some(),
-            "Decision session disappeared during archival"
+            "OpenCode session disappeared while changing archive state"
         );
         Ok(())
     }

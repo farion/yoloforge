@@ -612,7 +612,7 @@ fn tab_control(
     let action_button = action.map(|action| {
         let (id, icon, label) = match action {
             TabAction::Close => ("close", egui_phosphor::regular::X, crate::tr!("Tab schließen — Session läuft weiter")),
-            TabAction::Attempts => ("attempts", egui_phosphor::regular::CARET_DOWN, crate::tr!("Versuch auswählen")),
+            TabAction::Attempts => ("attempts", egui_phosphor::regular::CARET_DOWN, crate::tr!("Session auswählen")),
         };
         let button = action_tooltip(ui, ui.interact(close_rect, response.id.with(id), egui::Sense::click()), blocked)
             .on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);

@@ -1396,10 +1396,10 @@ public final class AppFlowTest {
             }
             assertFalse(controlExists("Ältere Einträge laden..."));
 
-            click("Implementierung – Versuch 1 · Lauf wechseln");
+            click("Implementierung · Lauf wechseln");
             try(var excerpt=factory.hold("GET /v1/commands/review/excerpt",200,
                 "{\"messages\":[{\"id\":\"review-msg\",\"kind\":\"assistant\",\"text\":\"Review abgeschlossen\"}]}")){
-                tapRunChoice("Reviewer · Versuch 1");
+                tapRunChoice("Reviewer");
                 excerpt.await();
                 instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),
                     "Noch keine OpenCode-Nachrichten verfügbar.")));

@@ -1758,7 +1758,7 @@ impl App {
     pub(crate) fn switch_intent_run(&mut self, index: usize, snapshot: &Snapshot, intent: TicketId, run: &RunnerCommand) {
         let project = self.tabs[index].project;
         self.activate_intent_tab(project, intent, run.session_root(), session_title(snapshot, run),
-            Some(run.id), false, Some(index));
+            (intent_run_stage(run) != "Reviewer").then_some(run.id), false, Some(index));
     }
 
     pub(crate) fn view_intent_question(&mut self, snapshot: &Snapshot, ticket: &Ticket, run: &RunnerCommand) {
@@ -1783,7 +1783,7 @@ impl App {
             let session = command.map(|command| {
                 // The default view of a completed Intent is the whole session.
                 // A link from the history still points to a specific execution.
-                let selected = (execution.is_some() || !ticket.status.completed())
+                let selected = (execution.is_some() || !ticket.status.completed() && intent_run_stage(command) != "Reviewer")
                     .then_some(command.id);
                 (command.session_root(), selected, session_title(snapshot, command))
             });
