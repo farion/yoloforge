@@ -478,9 +478,17 @@ impl Store {
                 db.execute("UPDATE project_integrations SET status='queued',merger_prepare=NULL,retry_after_ms=0 WHERE sequence=$1", [sequence])?;
                 continue;
             }
+            let validation=db.query_row("SELECT log_utf8 FROM project_validation_runs WHERE integration=$1
+                AND repair_command IS NOT NULL AND state IN ('failed','script_error')
+                ORDER BY started_ms DESC LIMIT 1",[sequence],|r|r.get::<_,Vec<u8>>(0)).optional()?
+                .map(|bytes|format!("\n\nThe Project Engineer diagnosed a PRODUCT DEFECT in this integration candidate. \
+                    Fix the concrete product failure, not merely Git conflicts. Preserve the validation script and \
+                    test coverage; do not skip or weaken tests. Factory will execute validation on your resulting \
+                    candidate before it becomes the project base.\nValidation output:\n{}",
+                    String::from_utf8_lossy(&bytes))).unwrap_or_default();
             db.execute_batch("SAVEPOINT start_project_merger")?;
             match super::project_merger::enqueue(&db,id,format!("{PERSONAL_MERGER_PREFIX}{sequence} {pinned} {oid}\n\n{}",
-                embedded_prompt!("merger/project-integration.md",base=pinned,source=oid))) {
+                format!("{}{validation}",embedded_prompt!("merger/project-integration.md",base=pinned,source=oid)))) {
                 Ok(command)=>{
                     db.execute("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),
                         merger_command=$2 WHERE sequence=$3",
