@@ -1043,6 +1043,102 @@
         }
       }
     },
+    "/v1/desktop/tab-status": {
+      "post": {
+        "operationId": "post_v1_desktop_tab_status",
+        "tags": [
+          "desktop"
+        ],
+        "summary": "Tab status",
+        "description": "Implemented by `tab_status` in `crates/factoryd/src/lib.rs`.",
+        "x-rust-handler": "tab_status",
+        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "parameters": [
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/protocol.desktop_reads.TabStatus"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.desktop_reads.TabStatusQuery"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/android-push/settings": {
       "get": {
         "operationId": "get_v1_android_push_settings",
@@ -34552,6 +34648,91 @@
           "roots"
         ],
         "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.TabSessionStatus": {
+        "type": "string",
+        "enum": [
+          "idle",
+          "queued",
+          "working",
+          "needs_answer",
+          "paused",
+          "closed",
+          "stopped",
+          "stopping",
+          "waiting_runner",
+          "done",
+          "failed"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.TabStatus": {
+        "type": "object",
+        "properties": {
+          "intent_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.TicketState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "awaiting_title": {
+            "type": "boolean"
+          },
+          "session": {
+            "$ref": "#/components/schemas/protocol.desktop_reads.TabSessionStatus"
+          }
+        },
+        "required": [
+          "awaiting_title",
+          "session"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.TabStatusQuery": {
+        "type": "object",
+        "properties": {
+          "tabs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.desktop_reads.TabStatusTarget"
+            }
+          }
+        },
+        "required": [
+          "tabs"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.TabStatusTarget": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "$ref": "#/components/schemas/core.ProjectId"
+          },
+          "root": {
+            "$ref": "#/components/schemas/core.CommandId"
+          },
+          "intent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "project",
+          "root"
+        ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },
       "protocol.desktop_reads.ViewQuery": {

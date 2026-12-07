@@ -311,12 +311,20 @@ pub(crate) fn visible_routing_note(t: &Ticket) -> Option<&str> {
 }
 
 pub fn task_status(_s: &Snapshot, t: &Ticket) -> &'static str {
-    if crate::i18n::is_german() { t.status.label_de() } else { t.status.label_en() }
+    intent_status_label(t.status)
+}
+
+pub(crate) fn intent_status_label(status: TicketState) -> &'static str {
+    if crate::i18n::is_german() { status.label_de() } else { status.label_en() }
 }
 
 /// Submitted prompts need a generated title; drafts and explicit blockers keep their own status.
 pub(crate) fn intent_analyzing(t: &Ticket) -> bool {
-    t.prompt.is_some() && t.intent_title.is_none() && matches!(t.status,
+    t.prompt.is_some() && t.intent_title.is_none() && intent_analyzing_state(t.status)
+}
+
+pub(crate) fn intent_analyzing_state(status: TicketState) -> bool {
+    matches!(status,
         TicketState::Backlog | TicketState::Ready | TicketState::DispatchPreparing | TicketState::Dispatching)
 }
 

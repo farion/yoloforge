@@ -1,92 +1,173 @@
 //! Status for open tabs, independent of the currently displayed transcript.
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
-use factory_core::{BootId, CommandId};
-use factory_protocol::desktop_reads::TAB_ACTIVITY_CAPABILITY;
+use factory_core::BootId;
+use factory_protocol::desktop_reads::{TabSessionStatus, TabStatus, TabStatusTarget, TAB_STATUS_CAPABILITY};
 
-use crate::{app::App, model::server_supports};
+use crate::{app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED}, design::SessionTabStatus, model::server_supports};
 
 #[derive(Default)]
 pub(crate) struct Read {
     server: Option<(u64, BootId)>,
-    roots: Vec<CommandId>,
+    tabs: Vec<TabStatusTarget>,
     request: u64,
     loading: bool,
     polled: Option<Instant>,
-    activity: BTreeMap<CommandId, bool>,
+    statuses: BTreeMap<TabStatusTarget, TabStatus>,
 }
 
 fn server(app: &App) -> Option<(u64, BootId)> {
     let snapshot = app.snapshot.as_deref()?;
-    server_supports(snapshot, TAB_ACTIVITY_CAPABILITY).then_some((app.backend.generation, snapshot.boot_id))
+    server_supports(snapshot, TAB_STATUS_CAPABILITY).then_some((app.backend.generation, snapshot.boot_id))
+}
+
+fn target(tab: &crate::app::SessionTab) -> TabStatusTarget {
+    TabStatusTarget { project: tab.project, root: tab.root, intent: tab.intent }
 }
 
 pub(crate) fn poll(app: &mut App, ctx: &egui::Context) {
     let server = server(app);
-    let mut roots = app.tabs.iter().map(|tab| tab.root).collect::<Vec<_>>();
-    roots.sort_unstable();
-    roots.dedup();
+    let mut tabs = app.tabs.iter().map(target).collect::<Vec<_>>();
+    tabs.sort_unstable();
+    tabs.dedup();
     let read = &mut app.tab_activity;
-    if read.server != server || read.roots != roots {
-        if read.server != server { read.activity.clear(); }
-        read.activity.retain(|root, _| roots.binary_search(root).is_ok());
+    if read.server != server || read.tabs != tabs {
+        if read.server != server { read.statuses.clear(); }
+        read.statuses.retain(|tab, _| tabs.binary_search(tab).is_ok());
         read.server = server;
-        read.roots = roots;
+        read.tabs = tabs;
         read.request = read.request.wrapping_add(1);
         read.loading = false;
         read.polled = None;
     }
-    if server.is_none() || read.roots.is_empty() || !app.online || !app.backend.is_connected() || read.loading { return; }
+    if server.is_none() || read.tabs.is_empty() || !app.online || !app.backend.is_connected() || read.loading { return; }
     let remaining = read.polled.map_or(Duration::ZERO, |t| Duration::from_secs(3).saturating_sub(t.elapsed()));
     if remaining.is_zero() {
         read.request = read.request.wrapping_add(1);
         read.loading = true;
-        app.backend.tab_activity(read.roots.clone(), read.request);
+        app.backend.tab_status(read.tabs.clone(), read.request);
     } else {
         ctx.request_repaint_after(remaining);
     }
 }
 
-pub(crate) fn receive(app: &mut App, request: u64, activity: BTreeMap<CommandId, bool>) {
+pub(crate) fn receive(app: &mut App, request: u64, statuses: Vec<(TabStatusTarget, TabStatus)>) {
     let server = server(app);
     let read = &mut app.tab_activity;
     if read.server.is_none() || read.server != server || read.request != request { return; }
     read.loading = false;
     read.polled = Some(Instant::now());
-    read.activity = activity;
+    read.statuses.extend(statuses.into_iter().filter(|(tab, _)| read.tabs.binary_search(tab).is_ok()));
 }
 
-pub(crate) fn working(app: &App, root: CommandId) -> Option<bool> {
+/// None means this server predates the status contract, not that a read is pending.
+pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
+    use egui_phosphor::regular::{CHECK, CLOCK, QUESTION, TERMINAL_WINDOW, WARNING};
+    use TabSessionStatus::*;
+
+    let server = server(app)?;
     let read = &app.tab_activity;
-    if read.server != server(app) { return None; }
-    read.activity.get(&root).map(|working| app.online && *working)
+    let summary = read.statuses.get(&target(&app.tabs[index])).filter(|_| read.server == Some(server));
+    let session = summary.map_or(Idle, |summary| summary.session);
+    let pending = app.online && app.tab_prompt_pending(index);
+    if let Some(intent) = summary.and_then(|summary| summary.intent_status) {
+        let color = crate::views::intent_pill_color(intent);
+        let label = if summary.is_some_and(|summary| summary.awaiting_title)
+            && crate::model::intent_analyzing_state(intent) && intent.pill_status() == "working" {
+            crate::tr!("Analysiere Intent")
+        } else { crate::model::intent_status_label(intent) };
+        return Some(SessionTabStatus { label: Some(label), glyph: crate::design::status_icon(color), color,
+            working: app.online && intent.pill_status() == "working" && (session == Working || pending) });
+    }
+    let (label, glyph, color) = match session {
+        _ if pending => (Some(crate::tr!("In Bearbeitung")), TERMINAL_WINDOW, BLUE),
+        Idle => (None, TERMINAL_WINDOW, MUTED),
+        Queued => (Some(crate::tr!("Eingereiht")), CLOCK, PURPLE),
+        Working => (Some(crate::tr!("In Bearbeitung")), crate::design::status_icon(BLUE), BLUE),
+        NeedsAnswer => (Some(crate::tr!("Braucht Antwort")), QUESTION, AMBER),
+        Paused => (Some(crate::tr!("Pausiert")), WARNING, PURPLE),
+        Closed => (Some(crate::tr!("Session geschlossen")), TERMINAL_WINDOW, MUTED),
+        Stopped => (Some(crate::tr!("Runtime beendet")), TERMINAL_WINDOW, MUTED),
+        Stopping => (Some(crate::tr!("Beendigung angefordert")), WARNING, PURPLE),
+        WaitingRunner => (Some(crate::tr!("Wartet auf Runner-Rückmeldung")), CLOCK, PURPLE),
+        Done => (Some(crate::tr!("Abgeschlossen")), CHECK, GREEN),
+        Failed => (Some(crate::tr!("Fehlgeschlagen")), WARNING, RED),
+    };
+    Some(SessionTabStatus { label, glyph, color, working: app.online && (pending || session == Working) })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use factory_core::{CommandId, TicketState};
+
+    fn ready_read(app: &mut App) -> u64 {
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+            .server_capabilities.push(TAB_STATUS_CAPABILITY.into());
+        let ctx = app.backend.context().clone();
+        poll(app, &ctx);
+        app.tab_activity.request
+    }
+
+    fn icon(app: &App, index: usize) -> (&'static str, egui::Color32, bool, Option<&'static str>) {
+        let status = app.top_tab_status(index);
+        (status.glyph, status.color, status.working, status.label)
+    }
 
     #[test]
-    fn background_tab_works_without_its_execution_in_the_current_view() {
+    fn foreground_and_background_tabs_keep_the_same_complete_status() {
         let mut app = crate::tests::fixture();
         let project = app.settings.project.unwrap();
         let first = app.snapshot.as_ref().unwrap().commands[0].id;
         app.open_session(project, first);
-        let second = CommandId::new();
-        app.push_session_tab(project, second, "Second".into(), None);
+        app.push_session_tab(project, CommandId::new(), "Queued".into(), None);
+        app.tabs[1].intent = Some(app.snapshot.as_ref().unwrap().tickets[0].id);
+        let request = ready_read(&mut app);
+        let active = target(&app.tabs[0]);
+        let queued = target(&app.tabs[1]);
+        let running = TabStatus { intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
+        let waiting = TabStatus { intent_status: Some(TicketState::Backlog), awaiting_title: true, session: TabSessionStatus::Idle };
+        receive(&mut app, request, vec![(active, running), (queued, waiting)]);
+        let before = [icon(&app, 0), icon(&app, 1)];
+        assert!(before[0].2);
+        assert_eq!(before[1].0, egui_phosphor::regular::CLOCK);
+        assert!(!before[1].2);
+
+        // The indexed view can replace both its command and Intent lists when switching tabs.
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.commands.clear();
-        snapshot.server_capabilities.push(TAB_ACTIVITY_CAPABILITY.into());
+        snapshot.tickets.clear();
+        app.active_tab = 1;
+        app.tabs[0].selected_execution = Some(CommandId::new());
+        let ctx = app.backend.context().clone();
+        poll(&mut app, &ctx);
+        assert_eq!(app.tab_activity.request, request);
+        assert_eq!([icon(&app, 0), icon(&app, 1)], before);
+
+        receive(&mut app, request, Vec::new());
+        assert_eq!([icon(&app, 0), icon(&app, 1)], before, "failed read preserves the last status");
+        let done = TabStatus { session: TabSessionStatus::Done, ..running };
+        receive(&mut app, request, vec![(active, done)]);
+        assert_eq!(icon(&app, 0).0, egui_phosphor::regular::CHECK);
+        assert!(!icon(&app, 0).2);
+    }
+
+    #[test]
+    fn a_replaced_tab_does_not_inherit_stale_status() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        app.push_session_tab(project, CommandId::new(), "Session".into(), None);
+        let old_request = ready_read(&mut app);
+        let old = target(&app.tabs[0]);
+        app.tabs[0].root = CommandId::new();
+        let current = target(&app.tabs[0]);
         let ctx = app.backend.context().clone();
         poll(&mut app, &ctx);
         let request = app.tab_activity.request;
-        receive(&mut app, request, BTreeMap::from([(first, true), (second, false)]));
-        assert!(app.top_tab_status(0).working);
-        assert!(!app.top_tab_status(1).working);
-        app.active_tab = 1;
-        poll(&mut app, &ctx);
-        assert!(app.top_tab_status(0).working);
-        receive(&mut app, request, BTreeMap::from([(first, false)]));
-        assert!(!app.top_tab_status(0).working);
+        let working = TabStatus { intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
+        receive(&mut app, old_request, vec![(old, working)]);
+        assert!(app.tab_activity.statuses.is_empty());
+        receive(&mut app, request, vec![(current, working)]);
+        assert!(icon(&app, 0).2);
     }
 }

@@ -7,11 +7,49 @@ pub const RESPONSE_LIMIT: usize = 200_000;
 pub const CAPABILITY: &str = "indexed-desktop-reads-v1";
 pub const SCROLL_CAPABILITY: &str = "bidirectional-desktop-scroll-v1";
 pub const TAB_ACTIVITY_CAPABILITY: &str = "desktop-tab-activity-v1";
+pub const TAB_STATUS_CAPABILITY: &str = "desktop-tab-status-v1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TabActivityQuery {
     pub roots: Vec<CommandId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct TabStatusTarget {
+    pub project: ProjectId,
+    pub root: CommandId,
+    pub intent: Option<TicketId>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TabStatusQuery {
+    pub tabs: Vec<TabStatusTarget>,
+}
+
+/// A compact status summary, returned in the order of the requested tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabStatus {
+    pub intent_status: Option<TicketState>,
+    pub awaiting_title: bool,
+    pub session: TabSessionStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TabSessionStatus {
+    Idle,
+    Queued,
+    Working,
+    NeedsAnswer,
+    Paused,
+    Closed,
+    Stopped,
+    Stopping,
+    WaitingRunner,
+    Done,
+    Failed,
 }
 
 /// Bounded CLI metadata. Original inputs and execution results use detail routes.
