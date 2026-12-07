@@ -247,6 +247,18 @@ impl Store {
 
     pub(crate) fn engineer_observe(&self, project: ProjectId, candidate: releases::AvailableRunner,
         observation: &wire::Observation) -> Result<()> {
+        {
+            let db=self.0.get().map_err(|_|StoreError::Internal)?;
+            // The first prompt initially points at PrepareWorkspace. Follow
+            // its actual RunAgent turn so failed setup is automatically resumed.
+            db.execute("UPDATE project_engineer_requests q SET command_id=d.current_command_id
+                FROM release_agents a JOIN directs d ON d.id=a.direct_id
+                JOIN commands old ON old.stream_id=d.stream_id
+                WHERE q.project_id=$1 AND a.project_id=q.project_id AND old.id=q.command_id
+                AND old.kind='prepare_workspace' AND old.state='succeeded'
+                AND d.current_command_id IS NOT NULL AND d.current_command_id<>old.id",
+                [project.to_string()])?;
+        }
         let reason={
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
             let missing=observation.validation.is_none() || !matches!(candidate.configuration,releases::Configuration::Ready(_));
