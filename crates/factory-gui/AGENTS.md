@@ -60,6 +60,9 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Ausnahme: Schmale OpenCode-Tabs und Runner-Namen im globalen Header blenden
   bei Kürzung die letzten fünf sichtbaren Zeichen ohne Ellipse aus. Der
   vollständige Titel bzw. Name bleibt im Tooltip; den Status zeigen Icons.
+  Die OpenCode-Vorschau in der Overview zeigt unter dem Agentennamen die
+  letzten drei nicht leeren Verlaufszeilen und schneidet sie rechts ohne
+  Umbruch oder Ellipse ab.
 - **Dialoge:** ausreichend Abstand zum Fensterrand (32 pt Zielabstand) und
   umlaufender Innenabstand (24 pt). Gemeinsame Kopfzeile mit Titel und gut
   erreichbarem Schließen-X oben rechts: Die sichtbare Glyphe (nicht ihre

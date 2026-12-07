@@ -4,10 +4,11 @@ use crate::{
     design,
     model::{
         command_project, needs_answer, session_status,
-        current_intent_run, task_command, task_display_status, task_intent_source, task_intent_text,
+        current_intent_run, intent_run_role, task_command, task_display_status, task_intent_source, task_intent_text,
     },
 };
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::text::LayoutJob;
 use egui_phosphor::regular as icons;
 use factory_core::*;
 use factory_protocol::models::ModelAccess;
@@ -70,12 +71,11 @@ struct CompletionDeadline {
 
 #[derive(Default)]
 struct ActivityPreview {
-    commands: Vec<CommandId>,
     request: Option<u64>,
     next_poll: Option<Instant>,
     complete: bool,
-    revisions: Vec<u64>,
-    text: String,
+    revisions: Vec<(CommandId, u64)>,
+    lines: Vec<LayoutJob>,
 }
 
 impl Default for FlowState {
@@ -125,14 +125,8 @@ impl FlowState {
         self.activity.clear();
     }
 
-    fn activity_text(&self, root: Option<CommandId>) -> Option<&str> {
-        self.activity.get(&root?).map(|preview| preview.text.as_str()).filter(|text| !text.is_empty())
-    }
-
-    fn card_activity<'a>(&'a self,snapshot: &'a Snapshot,ticket: TicketId,root: Option<CommandId>) -> Option<&'a str> {
-        if snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {
-            snapshot.intent_session_activity.get(&ticket).map(String::as_str).filter(|text|!text.is_empty())
-        } else {self.activity_text(root)}
+    fn activity_lines(&self, execution: Option<CommandId>) -> Option<&[LayoutJob]> {
+        self.activity.get(&execution?).map(|preview| preview.lines.as_slice()).filter(|lines| !lines.is_empty())
     }
 
     /// Called on every shell frame, not just while Overview is selected.
@@ -223,66 +217,67 @@ impl FlowState {
 
 pub(crate) fn receive_activity(
     app: &mut App,
-    root: CommandId,
+    execution: CommandId,
     request: u64,
     result: Result<Vec<(CommandId, factory_protocol::ArchiveWindow)>, String>,
 ) {
-    let Some(preview) = app.factory_flow.activity.get_mut(&root).filter(|p| p.request == Some(request)) else { return; };
+    let Some(preview) = app.factory_flow.activity.get_mut(&execution).filter(|p| p.request == Some(request)) else { return; };
     preview.request = None;
     let Ok(windows) = result else { return; };
     preview.complete = windows.iter().all(|(_, window)| window.status.as_ref().is_some_and(|s| s.final_scan_complete));
-    let revisions: Vec<_> = windows.iter().map(|(_, window)| window.latest_sequence).collect();
+    let revisions: Vec<_> = windows.iter().map(|(id, window)| (*id, window.latest_sequence)).collect();
     if preview.revisions == revisions { return; }
     preview.revisions = revisions;
-    let entries = crate::conversation::ordered_messages(windows.into_iter().flat_map(|(id, window)|
-        window.entries.into_iter().map(move |entry| (id, std::sync::Arc::new(entry)))), false, None);
-    let text = crate::conversation::preview_text(app, root, entries, TOOLTIP_ROWS);
-    app.factory_flow.activity.get_mut(&root).unwrap().text = text;
-}
-
-fn poll_activity(ui: &egui::Ui, app: &mut App, s: &Snapshot, roots: BTreeSet<CommandId>) {
-    // The overview uses the bounded activity caption from the list response.
-    // Native messages/tool output are fetched only after opening the intent.
-    if s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) { return; }
-    if !app.online || roots.is_empty() { return; }
-    let now = Instant::now();
-    let mut slots = 4usize.saturating_sub(app.factory_flow.activity.values().filter(|p| p.request.is_some()).count());
-    let mut commands = BTreeMap::<_, (Vec<_>, bool)>::new();
-    for command in s.commands.iter().rev().filter(|c| c.kind == CommandKind::RunAgent && c.state != CommandState::Pending) {
-        let root = command.session_root();
-        if roots.contains(&root) {
-            let (recent, running) = commands.entry(root).or_default();
-            // The latest few executions cover the tail across session continuations.
-            if recent.len() < 3 {
-                recent.push(command.id);
-                *running |= command.state == CommandState::Accepted;
+    let root = app.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c| c.id == execution))
+        .map_or(execution, RunnerCommand::session_root);
+    let mut positions = BTreeMap::new();
+    for (_, window) in &windows {
+        for entry in &window.entries {
+            if let Some(id) = entry.message["id"].as_str() {
+                let position = window.positions.get(&entry.sequence).copied().unwrap_or(entry.sequence);
+                positions.entry(id.to_owned()).and_modify(|prior: &mut u64| *prior = (*prior).min(position)).or_insert(position);
             }
         }
     }
-    let mut commands: Vec<_> = commands.into_iter().collect();
-    commands.sort_by_key(|(root, _)| app.factory_flow.activity.get(root).and_then(|p| p.next_poll));
-    for (root, (commands, running)) in commands {
-        let preview = app.factory_flow.activity.entry(root).or_default();
+    let entries = crate::conversation::ordered_messages(windows.into_iter().flat_map(|(id, window)|
+        window.entries.into_iter().map(move |entry| (id, std::sync::Arc::new(entry)))), false, Some(&positions));
+    let lines = crate::conversation::preview_lines(app, root, entries, TOOLTIP_ROWS);
+    app.factory_flow.activity.get_mut(&execution).unwrap().lines = lines;
+}
+
+fn activity_sources(s: &Snapshot, run: &RunnerCommand) -> Vec<CommandId> {
+    let mut sources = Vec::new();
+    let mut next = Some(run.id);
+    for _ in 0..3 {
+        let Some(id) = next.filter(|id| !sources.contains(id)) else { break; };
+        sources.push(id);
+        next = s.commands.iter().find(|c| c.id == id).and_then(|c|
+            c.agent_spec.as_ref()?.continuation.as_ref().map(|link| link.previous_command_id));
+    }
+    sources
+}
+
+fn poll_activity(ui: &egui::Ui, app: &mut App, s: &Snapshot, runs: BTreeSet<CommandId>) {
+    if !app.online || runs.is_empty() { return; }
+    let now = Instant::now();
+    let mut slots = 4usize.saturating_sub(app.factory_flow.activity.values().filter(|p| p.request.is_some()).count());
+    let mut commands: Vec<_> = s.commands.iter().filter(|c| runs.contains(&c.id)).collect();
+    commands.sort_by_key(|c| app.factory_flow.activity.get(&c.id).and_then(|p| p.next_poll));
+    for command in commands {
+        let preview = app.factory_flow.activity.entry(command.id).or_default();
         if preview.request.is_some() { continue; }
-        if preview.commands == commands {
-            if preview.complete { continue; }
-            if let Some(next) = preview.next_poll.filter(|next| *next > now) {
-                ui.ctx().request_repaint_after(next - now);
-                continue;
-            }
+        if preview.complete { continue; }
+        if let Some(next) = preview.next_poll.filter(|next| *next > now) {
+            ui.ctx().request_repaint_after(next - now);
+            continue;
         }
         if slots == 0 { continue; }
         let request = app.next_request;
-        if app.backend.overview_archive(root, request, commands.clone()) {
+        if app.backend.overview_archive(command.id, request, activity_sources(s, command), preview.revisions.clone()) {
             app.next_request += 1;
             slots -= 1;
-            if preview.commands != commands {
-                preview.commands = commands;
-                preview.revisions.clear();
-            }
             preview.request = Some(request);
-            preview.complete = false;
-            preview.next_poll = Some(now + Duration::from_secs(if running { 2 } else { 10 }));
+            preview.next_poll = Some(now + Duration::from_secs(if matches!(command.state, CommandState::Pending | CommandState::Accepted) { 2 } else { 10 }));
         }
     }
 }
@@ -667,23 +662,21 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Noch kein Factory-Stand empfangen. Nach dem Verbinden erscheint hier der Aufgabenfluss."));
         return;
     };
-    let indexed=s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY);
     let project = app.factory_flow.project_filter(app.settings.project);
     if let Some(project) = project.and_then(|id| s.projects.iter().find(|p| p.id == id)) {
         ui.label(crate::tr!("Projekt: {}", project.name));
     }
     let lanes = lanes(&s, &app.factory_flow, project);
-    let roots: BTreeMap<_, _> = lanes.iter()
+    let runs: BTreeMap<_, _> = lanes.iter()
         .flat_map(|lane| lane.cards.iter().take(lane.shown_count(&app.factory_flow)))
-        .filter_map(|card| {
-            let ticket = card.ticket;
-            overview_question_command(&s, ticket).or_else(|| current_intent_run(&s, ticket))
-                .map(|run| (ticket.id, run.session_root()))
-        }).collect();
-    let mut activity_roots = BTreeSet::new();
+        .filter_map(|card| overview_activity_run(&s, card.ticket).map(|run| (card.ticket.id, run)))
+        .collect();
+    let mut activity_runs = BTreeSet::new();
     if show_activity {
-        activity_roots.extend(roots.values().copied());
+        activity_runs.extend(runs.values().map(|run| run.id));
     }
+    let visible_runs: BTreeSet<_> = runs.values().map(|run| run.id).collect();
+    app.factory_flow.activity.retain(|id, _| visible_runs.contains(id));
     let orchestrating = orchestration_active(&s, project);
     let gaps = (lanes.len() - 1) as f32;
     let columns = lanes.len() as f32;
@@ -694,7 +687,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         .id_salt("factory-flow")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let activity_root = |id| roots.get(&id).copied();
+            let inline_activity = |state: &FlowState, run: &RunnerCommand| {
+                show_activity && state.activity_lines(Some(run.id)).is_some()
+            };
             let reserved_width = 2.0 * CANVAS_SIDE_INSET + design::FLOW_COLUMN_GAP * gaps;
             let width = ui
                 .available_width()
@@ -705,9 +700,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let card_heights: BTreeMap<_, _> = lanes.iter()
                 .flat_map(|lane| lane.cards.iter())
                 .map(|card| (card.ticket.id, card_height(ui, card, card_width)
-                     + if show_activity && (app.factory_flow.card_activity(&s,card.ticket.id,activity_root(card.ticket.id)).is_some()
-                          || current_intent_run(&s, card.ticket).is_some_and(|run|
-                              run.state==CommandState::Pending||indexed&&run.state==CommandState::Accepted))
+                     + if runs.get(&card.ticket.id).is_some_and(|run| inline_activity(&app.factory_flow, run))
                     { preview_height } else { 0.0 }))
                 .collect();
             let layout = (project, width.round() as u32);
@@ -822,17 +815,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         egui::vec2(card_width, card_heights[&c.ticket.id]),
                     );
                     let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
-                    let root = activity_root(c.ticket.id);
-                    let activity = app.factory_flow.card_activity(&s,c.ticket.id,root);
-                    let inline_activity = if show_activity {
-                        activity.map(|text| last_lines(text, ACTIVITY_ROWS)).or_else(||
-                            current_intent_run(&s, c.ticket).is_some_and(|run|
-                                run.state==CommandState::Pending||indexed&&run.state==CommandState::Accepted)
-                                .then(|| crate::tr!("Noch keine Ausgabe")))
-                    } else { None };
-                    let response = draw_card(ui, &s, c, accesses, rect, card_width, inline_activity, activity, animate, clock);
+                    let run = runs.get(&c.ticket.id).copied();
+                    let activity = app.factory_flow.activity_lines(run.map(|r| r.id));
+                    let inline = run.filter(|run| inline_activity(&app.factory_flow, run)).map(|run|
+                        (intent_run_role(run), last_lines(activity.unwrap_or_default(), ACTIVITY_ROWS)));
+                    let response = draw_card(ui, &s, c, accesses, rect, card_width, inline, activity, animate, clock);
                     if response.hovered() {
-                        activity_roots.extend(root);
+                        activity_runs.extend(run.map(|r| r.id));
                     }
                     if c.ticket.status == TicketState::IntegrationQueued {
                         response.context_menu(|ui| {
@@ -911,7 +900,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 }
             }
         });
-    poll_activity(ui, app, &s, activity_roots);
+    poll_activity(ui, app, &s, activity_runs);
     if let Some(project) = sync_project {
         app.set_project(Some(project));
         app.set_page(crate::model::Page::Synchronization);
@@ -950,6 +939,15 @@ fn overview_question_command<'a>(s: &'a Snapshot, ticket: &Ticket) -> Option<&'a
         && (command.is_some_and(|c| c.id == q.command_id)
             || crate::model::question_intent(s, q).is_some_and(|intent| intent.id == ticket.id)))
         .and_then(|q| s.commands.iter().find(|c| c.id == q.command_id))
+}
+
+fn overview_activity_run<'a>(s: &'a Snapshot, ticket: &Ticket) -> Option<&'a RunnerCommand> {
+    current_intent_run(s, ticket).or_else(|| {
+        // A newly assigned Implementer may not yet have reported OpenCode progress.
+        let id = ticket.execution_command?;
+        s.commands.iter().find(|c| c.id == id && c.kind == CommandKind::RunAgent
+            && matches!(c.state, CommandState::Pending | CommandState::Accepted))
+    })
 }
 
 fn text(ui: &egui::Ui, position: Pos2, value: &str, size: f32, color: Color32, width: f32) {
@@ -1060,6 +1058,7 @@ fn card_border_color(
 const ACTIVITY_ROWS: usize = 3;
 const TOOLTIP_ROWS: usize = 5;
 const ACTIVITY_PADDING: f32 = 6.0;
+const ACTIVITY_HEADER_HEIGHT: f32 = 16.0;
 const ACTIVITY_BOTTOM_MARGIN: f32 = 12.0;
 
 fn activity_font() -> FontId {
@@ -1068,28 +1067,37 @@ fn activity_font() -> FontId {
 
 fn activity_height(ui: &egui::Ui) -> f32 {
     let row_height = ui.fonts_mut(|fonts| fonts.row_height(&activity_font()));
-    ACTIVITY_ROWS as f32 * row_height + 2.0 * ACTIVITY_PADDING + ACTIVITY_BOTTOM_MARGIN
+    ACTIVITY_HEADER_HEIGHT + ACTIVITY_ROWS as f32 * row_height + 2.0 * ACTIVITY_PADDING + ACTIVITY_BOTTOM_MARGIN
 }
 
-fn last_lines(text: &str, count: usize) -> &str {
-    text.rmatch_indices('\n').nth(count - 1).map_or(text, |(index, _)| &text[index + 1..])
+fn last_lines(lines: &[LayoutJob], count: usize) -> &[LayoutJob] {
+    &lines[lines.len().saturating_sub(count)..]
 }
 
-fn tooltip_log(ui: &mut egui::Ui, activity: &str) {
+fn paint_activity_lines(ui: &egui::Ui, panel: Rect, lines: &[LayoutJob], font: FontId) {
+    let inner = panel.shrink(ACTIVITY_PADDING);
+    let painter = ui.painter().with_clip_rect(inner);
+    let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    for (row, line) in lines.iter().enumerate() {
+        let mut job = line.clone();
+        for section in &mut job.sections {
+            section.format.font_id.size = font.size;
+            section.format.line_height = Some(row_height);
+        }
+        let galley = painter.layout_job(job);
+        painter.galley(inner.min + egui::vec2(0.0, row as f32 * row_height), galley, Color32::LIGHT_GRAY);
+    }
+}
+
+fn tooltip_log(ui: &mut egui::Ui, lines: &[LayoutJob]) {
     let font = FontId::monospace(crate::conversation::CLI_FONT_SIZE);
     let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
-    let lines = last_lines(activity, TOOLTIP_ROWS);
     let (panel, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), lines.lines().count() as f32 * row_height + 2.0 * ACTIVITY_PADDING),
+        egui::vec2(ui.available_width(), lines.len() as f32 * row_height + 2.0 * ACTIVITY_PADDING),
         Sense::hover(),
     );
     ui.painter().rect_filled(panel, 5, Color32::BLACK);
-    let inner = panel.shrink(ACTIVITY_PADDING);
-    let painter = ui.painter().with_clip_rect(inner);
-    for (row, line) in lines.lines().enumerate() {
-        painter.text(inner.min + egui::vec2(0.0, row as f32 * row_height), egui::Align2::LEFT_TOP,
-            line, font.clone(), Color32::LIGHT_GRAY);
-    }
+    paint_activity_lines(ui, panel, lines, font);
 }
 
 fn draw_card(
@@ -1099,8 +1107,8 @@ fn draw_card(
     accesses: &[ModelAccess],
     layout_rect: Rect,
     card_width:f32,
-    activity: Option<&str>,
-    tooltip_activity: Option<&str>,
+    activity: Option<(&str, &[LayoutJob])>,
+    tooltip_activity: Option<&[LayoutJob]>,
     animate: bool,
     clock: u64,
 ) -> egui::Response {
@@ -1182,19 +1190,12 @@ fn draw_card(
         MUTED,
         content_width,
     );
-    if let Some(activity) = activity {
-        let panel = Rect::from_min_size(at(CARD_INSET,body_height),
-            egui::vec2(content_width,activity_height-ACTIVITY_BOTTOM_MARGIN));
+    if let Some((agent, activity)) = activity {
+        text(ui, at(CARD_INSET, body_height), agent, 11.0, MUTED, content_width);
+        let panel = Rect::from_min_size(at(CARD_INSET, body_height + ACTIVITY_HEADER_HEIGHT),
+            egui::vec2(content_width, activity_height - ACTIVITY_HEADER_HEIGHT - ACTIVITY_BOTTOM_MARGIN));
         ui.painter().rect_filled(panel, 5, Color32::BLACK);
-        let inner = panel.shrink(ACTIVITY_PADDING);
-        let painter = ui.painter().with_clip_rect(inner);
-        let row_height = ui.fonts_mut(|fonts| fonts.row_height(&activity_font()));
-        for (row, line) in activity.lines().take(ACTIVITY_ROWS).enumerate() {
-            let galley = painter.layout_job(design::elided_text_job(
-                line.to_owned(), activity_font(), Color32::LIGHT_GRAY, content_width-2.0*ACTIVITY_PADDING, 1,
-            ));
-            painter.galley(inner.min + egui::vec2(0.0, row as f32 * row_height), galley, Color32::LIGHT_GRAY);
-        }
+        paint_activity_lines(ui, panel, activity, activity_font());
     }
     let response = response.on_hover_ui(|ui| {
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
@@ -2501,7 +2502,8 @@ mod tests {
         };
         // Let the shell observe the initial snapshot before populating the preview cache.
         let _ = frame(&mut app, size, vec![]);
-        app.factory_flow.activity.entry(run.session_root()).or_default().text = preview.into();
+        app.factory_flow.activity.entry(run.id).or_default().lines = vec![
+            LayoutJob::simple(preview.into(), activity_font(), Color32::LIGHT_GRAY, f32::INFINITY)];
         let output = frame(&mut app, size, vec![]);
         assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
             egui::Shape::Text(t) if t.galley.job.text == preview)));
@@ -3047,7 +3049,7 @@ mod tests {
                 for shape in &output.shapes {
                     crate::tests::shape_text(&shape.shape, &mut text);
                 }
-                panic!("hover should show logs even with inline activity disabled; tile={tile:?}, activity={:?}, text={text:?}", app.factory_flow.activity_text(Some(root)));
+                panic!("hover should show logs even with inline activity disabled; tile={tile:?}, activity={:?}, text={text:?}", app.factory_flow.activity_lines(Some(root)));
             });
             assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(panel));
             let text: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
@@ -3089,7 +3091,6 @@ mod tests {
         snapshot.questions.clear();
         let ticket = snapshot.tickets[0].id;
         let root = snapshot.commands[0].id;
-        snapshot.intent_session_activity.insert(ticket, "Nicht die echte Vorschau".into());
         let archive = |app: &mut App, revision, messages: Vec<serde_json::Value>| {
             app.factory_flow.activity.entry(root).or_default().request = Some(revision);
             receive_activity(app, root, revision, Ok(vec![(root, factory_protocol::ArchiveWindow {
@@ -3122,13 +3123,13 @@ mod tests {
             let panel = read(&visible).expect("Black activity panel inside the card");
             assert!(card().height() > compact.height());
             let lines: Vec<_> = visible.shapes.iter().filter_map(|s| match &s.shape {
-                egui::Shape::Text(t) if panel.contains_rect(t.galley.rect.translate(t.pos.to_vec2())) =>
+                egui::Shape::Text(t) if panel.contains(t.pos) =>
                     Some((t.galley.rows[0].text(), t.galley.rows.len())),
                 _ => None,
             }).collect();
-            assert_eq!(lines.len(), 3, "{lines:?}; preview {:?}", app.factory_flow.activity_text(Some(root)));
+            assert_eq!(lines.len(), 3, "{lines:?}");
             assert_eq!(lines[0], (tool_group.clone(), 1));
-            assert!(lines[1].0.starts_with("Letzte Ausgabe") && lines[1].0.ends_with('…') && lines[1].1 == 1, "{lines:?}");
+            assert_eq!(lines[1], (long.trim_end().into(), 1));
             assert_eq!(lines[2], ("Neue Zeile".into(), 1));
             archive(&mut app, 2, vec![serde_json::json!({"id":"response", "type":"assistant", "text":"Neue Tool-Aktivität"})]);
             let live = frame(&mut app, size, vec![]);
@@ -3137,11 +3138,15 @@ mod tests {
             archive(&mut app, 3, vec![serde_json::json!({"id":"response", "type":"assistant", "text":long})]);
             let single = frame(&mut app, size, vec![]);
             let line = single.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(t) if t.galley.job.text.starts_with("Letzte Ausgabe") => Some(&t.galley),
+                egui::Shape::Text(t) if t.galley.job.text.starts_with("Letzte Ausgabe") => Some((t, shape.clip_rect)),
                 _ => None,
             }).unwrap();
-            assert_eq!(line.rows.len(), 1);
-            assert!(line.rows[0].text().ends_with('…'));
+            assert_eq!(line.0.galley.rows.len(), 1);
+            assert!(line.0.pos.x + line.0.galley.size().x > line.1.right());
+            assert!(line.1.right() < panel.right());
+            assert!(single.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t)
+                if t.galley.job.text == "Implementer" && (t.pos.x-panel.left()).abs()<1.0
+                    && t.pos.y < panel.top() && t.pos.y > panel.top()-ACTIVITY_HEADER_HEIGHT-1.0)));
             let checkbox = ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new("test-flow-session-activity")).unwrap());
             click(&mut app, size, checkbox);
             let hidden = frame(&mut app, size, vec![]);
@@ -3155,7 +3160,7 @@ mod tests {
     }
 
     #[test]
-    fn indexed_overview_shows_current_native_activity_caption_without_fetching_archive_pages() {
+    fn indexed_overview_follows_the_active_agent_and_ignores_server_captions() {
         let mut app=crate::tests::fixture();
         app.settings.page=Page::Overview;
         app.settings.hide_overview_session_activity=false;
@@ -3166,26 +3171,37 @@ mod tests {
         snapshot.commands[0].state=CommandState::Accepted;
         snapshot.commands[0].agent_progress.as_mut().unwrap().phase=AgentPhase::Running;
         let ticket=snapshot.tickets[0].id;
-        let root=snapshot.commands[0].session_root();
+        let implementer=snapshot.commands[0].id;
+        let mut review=snapshot.commands[0].clone();
+        review.id=CommandId::new();
+        review.agent_spec.as_mut().unwrap().role="reviewer".into();
+        review.agent_spec.as_mut().unwrap().review_of=Some(ticket);
+        let reviewer=review.id;
+        snapshot.commands.push(review);
         let caption="$ read crates/factory-gui/src/app.rs";
         snapshot.intent_session_activity.insert(ticket,caption.into());
-        let request=app.next_request;
-        for size in [egui::vec2(1100.0,720.0),egui::vec2(1800.0,1000.0)] {
-            frame(&mut app,size,vec![]);
-            app.factory_flow.activity.entry(root).or_default().text="Stale discussion activity".into();
-            let output=frame(&mut app,size,vec![]);
+        let size=egui::vec2(1800.0,1000.0);
+        let texts=|app: &mut App| {
             let mut text=Vec::new();
-            for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
-            assert!(text.iter().any(|text|text==caption),"{text:?}");
-            assert!(!text.iter().any(|text|text=="Stale discussion activity"));
-            assert_eq!(app.next_request,request,"Overview must not read complete native archive pages");
-        }
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).intent_session_activity.clear();
-        let output=frame(&mut app,egui::vec2(1100.0,720.0),vec![]);
-        let mut text=Vec::new();
-        for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
-        assert!(text.iter().any(|text|text==crate::tr!("Noch keine Ausgabe")),
-            "An accepted run keeps its OpenCode panel while the first caption is pending");
+            for shape in frame(app,size,vec![]).shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            text
+        };
+        let seed=|app: &mut App, id, text: &str| {
+            app.factory_flow.activity.entry(id).or_default().lines=vec![
+                LayoutJob::simple(text.into(), activity_font(), Color32::LIGHT_GRAY, f32::INFINITY)];
+        };
+        texts(&mut app);
+        seed(&mut app, implementer, "Implementation output");
+        let text=texts(&mut app);
+        assert!(text.iter().any(|t|t=="Implementation output"));
+        assert!(!text.iter().any(|t|t==caption));
+
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status=TicketState::Validating;
+        assert!(!texts(&mut app).iter().any(|t|t=="Implementation output"));
+        seed(&mut app, reviewer, "Review output");
+        let text=texts(&mut app);
+        assert!(text.iter().any(|t|t=="Reviewer") && text.iter().any(|t|t=="Review output"));
+        assert!(!text.iter().any(|t|t==caption));
     }
 
     #[test]
@@ -3200,7 +3216,7 @@ mod tests {
 
         app.factory_flow.activity.insert(root, ActivityPreview {
             request: Some(42),
-            text: "Before rollback".into(),
+            lines: vec![LayoutJob::simple("Before rollback".into(), activity_font(), Color32::LIGHT_GRAY, f32::INFINITY)],
             ..Default::default()
         });
         app.backend.emit_for_test(Event::Snapshot(Ok(rolled_back)));

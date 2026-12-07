@@ -1048,18 +1048,29 @@ impl Backend {
             s.send(Event::Archive(id, request, mode, result.map(Box::new)));
         });
     }
-    pub fn overview_archive(&self, root: CommandId, request: u64, commands: Vec<CommandId>) -> bool {
+    pub fn overview_archive(&self, execution: CommandId, request: u64, commands: Vec<CommandId>, known: Vec<(CommandId, u64)>) -> bool {
         let Some(client) = self.client.clone() else { return false; };
         let sender = self.sender();
         self.runtime.spawn(async move {
             let result = async {
+                if commands.iter().copied().eq(known.iter().map(|(id, _)| *id)) {
+                    // Idle turns often have nothing new. Check the cursors before
+                    // reading and projecting another full transcript window.
+                    let mut unchanged = Vec::new();
+                    for (id, sequence) in known {
+                        let window = client.conversation_window(id, Some(sequence), None).await?;
+                        if window.latest_sequence != sequence { break; }
+                        unchanged.push((id, window));
+                    }
+                    if unchanged.len() == commands.len() { return Ok(unchanged); }
+                }
                 let mut windows = Vec::new();
                 for command in commands {
                     windows.push((command, client.conversation_window(command, None, None).await?));
                 }
                 Ok(windows)
             }.await;
-            sender.send(Event::OverviewArchive(root, request, result.map_err(|e: ClientError| e.to_string())));
+            sender.send(Event::OverviewArchive(execution, request, result.map_err(|e: ClientError| e.to_string())));
         });
         true
     }

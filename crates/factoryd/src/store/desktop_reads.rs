@@ -224,6 +224,31 @@ impl Store {
                 let ids=rows.into_iter().rev().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
                     .collect::<Result<Vec<_>>>()?;
                 snapshot.commands=super::command_storage::list_for_ids(&tx,&ids)?;
+            } else if query.view == "overview" {
+                let ticket_ids = snapshot.tickets.iter().map(|t| t.id.to_string()).collect::<Vec<_>>();
+                let mut routes = tx.prepare("SELECT r.ticket_id,r.command_id
+                    FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
+                    WHERE t.id=ANY($1::text[]) AND NOT r.resolved AND r.input NOT LIKE 'title-only:%'
+                    AND t.status IN ('backlog','ready') AND t.execution_command IS NULL")?;
+                snapshot.intent_routing_commands = routes.query_map([ticket_ids.clone()], |row|
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?.map(|row| {
+                    let (ticket, command) = row?;
+                    Ok((ticket.parse().map_err(|_| StoreError::Internal)?,
+                        command.parse().map_err(|_| StoreError::Internal)?))
+                }).collect::<Result<_>>()?;
+                let ids = ids.into_iter().chain(snapshot.intent_routing_commands.values().map(ToString::to_string))
+                    .chain(snapshot.tickets.iter().filter_map(|t| t.requested_session).map(|id| id.to_string()))
+                    .collect::<Vec<_>>();
+                // Include the current agent even when it runs on a separate controller,
+                // plus the preceding turn for continuations that have not written output yet.
+                snapshot.commands = super::command_storage::list_select(&tx,"WITH selected AS (
+                        SELECT unnest($1::text[]) AS id UNION
+                        SELECT v.reviewer_id FROM validations v JOIN tickets t ON t.id=v.ticket_id
+                        WHERE t.id=ANY($2::text[]) AND v.retired=0 AND v.source_id=t.execution_command
+                        AND factory_intent_lifecycle(t.status)='validating')
+                    SELECT c.id FROM commands c WHERE c.id IN (SELECT id FROM selected)
+                        OR c.id IN (SELECT a.continuation_previous FROM command_agents a
+                            JOIN selected s ON s.id=a.command_id) ORDER BY c.rowid",params![ids,ticket_ids])?;
             } else if let Some(intent) = query.intent.filter(|_| query.view == "intent") {
                 // Reviews run on a separate controller even while the selected
                 // transcript is still the Implementer's. Poll only the latest

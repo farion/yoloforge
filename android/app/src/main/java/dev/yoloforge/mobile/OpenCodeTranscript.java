@@ -523,27 +523,28 @@ final class OpenCodeTranscript {
         target.addView(block);
     }
 
-    static String preview(JSONArray entries){
-        List<JSONObject> sorted=IntentFlow.records(entries);
-        sorted.sort(java.util.Comparator.comparingLong(entry->entry.optLong("sequence")));
-        java.util.ArrayDeque<String> lines=new java.util.ArrayDeque<>();
-        for(JSONObject entry:sorted){
-            JSONObject message=entry.optJSONObject("message");if(message==null)continue;
-            String role=message.optString("type",message.optString("role"));
-            if(!"assistant".equals(role)&&!"user".equals(role))continue;
-            String top=string(message,"text"),content=string(message,"content");
-            previewLines(lines,top);
-            if(!content.equals(top))previewLines(lines,content);
-            JSONArray parts=message.optJSONArray("content");if(parts==null)parts=message.optJSONArray("parts");
-            for(JSONObject part:IntentFlow.records(parts))if("text".equals(part.optString("type"))){
-                String text=string(part,"text");if(!text.equals(top))previewLines(lines,text);
-            }
-        }
-        return String.join("\n",lines);
+    record PreviewLine(CharSequence text,int color){}
+
+    static List<PreviewLine> previewLines(LinearLayout transcript){
+        java.util.ArrayDeque<PreviewLine> lines=new java.util.ArrayDeque<>();
+        collectPreviewLines(transcript,lines);
+        return List.copyOf(lines);
     }
-    private static void previewLines(java.util.ArrayDeque<String> lines,String text){
-        for(String line:text.split("\\r\\n|\\n|\\r"))if(!line.trim().isEmpty()){
-            if(lines.size()==3)lines.removeFirst();lines.addLast(line.trim());
+
+    private static void collectPreviewLines(View view,java.util.ArrayDeque<PreviewLine> lines){
+        if(view.getVisibility()!=View.VISIBLE)return;
+        if(view instanceof android.view.ViewGroup group){
+            for(int i=group.getChildCount()-1;i>=0&&lines.size()<3;i--)
+                collectPreviewLines(group.getChildAt(i),lines);
+        }else if(view instanceof TextView row){
+            CharSequence text=row.getText();
+            for(int end=text.length();end>0&&lines.size()<3;){
+                int start=end;
+                while(start>0&&text.charAt(start-1)!='\n'&&text.charAt(start-1)!='\r')start--;
+                CharSequence line=text.subSequence(start,end);
+                if(!line.toString().isBlank())lines.addFirst(new PreviewLine(line,row.getCurrentTextColor()));
+                end=start-1;
+            }
         }
     }
 
