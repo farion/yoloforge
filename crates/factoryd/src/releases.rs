@@ -166,7 +166,7 @@ pub(super) async fn listen(
     State(app): State<App>,
     Path(runner): Path<RunnerId>,
     headers: HeaderMap,
-    body: Result<Json<Vec<Observation>>, JsonRejection>,
+    body: Result<Json<Vec<factory_protocol::releases::Observation>>, JsonRejection>,
 ) -> Response {
     let Ok(Json(observations)) = body else {
         return invalid();
