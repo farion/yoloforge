@@ -764,8 +764,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     let response = draw_card(ui, &s, c, accesses, rect, card_width, inline, activity, animate, clock);
                     if c.ticket.status.permits("accept") {
                         let button_rect = Rect::from_min_size(
-                            rect.right_top() + egui::vec2(-CARD_INSET - design::ICON_BUTTON_SIZE, 8.0),
-                            egui::Vec2::splat(design::ICON_BUTTON_SIZE),
+                            rect.right_top() + egui::vec2(-CARD_INSET - design::FLOW_PILL_ACTION_SIZE.x, CARD_PILL_TOP),
+                            design::FLOW_PILL_ACTION_SIZE,
                         );
                         let mut action_ui = ui.new_child(egui::UiBuilder::new()
                             .id_salt(("flow-accept", c.ticket.id)).max_rect(button_rect));
@@ -972,6 +972,7 @@ fn edge(ui: &egui::Ui, from: Pos2, to: Pos2, color: Color32, active: bool, clock
 }
 
 const CARD_INSET:f32=design::FLOW_CARD_INSET as f32;
+const CARD_PILL_TOP: f32 = 8.0;
 
 fn card_title(ui:&egui::Ui,title:String,width:f32)->std::sync::Arc<egui::Galley> {
     ui.painter().layout_job(design::elided_text_job(
@@ -1092,11 +1093,12 @@ fn draw_card(
     draw_card_pills(
         ui,
         rect,
-        card_width - if c.ticket.status.permits("accept") { design::ICON_BUTTON_SIZE + 4.0 } else { 0.0 },
+        card_width,
         &reference,
         &status,
         status_pill_color.gamma_multiply(0.45),
         c.status_gear_angle(animate, clock),
+        c.ticket.status.permits("accept"),
     );
     let title = task_intent_text(c.ticket);
     ui.painter().galley(at(CARD_INSET,48.0),card_title(ui,title.clone(),card_width),
@@ -1223,35 +1225,43 @@ fn draw_card_pills(
     status: &str,
     status_fill: Color32,
     gear_angle: Option<f32>,
+    has_action: bool,
 ) {
-    const INSET: f32 = 12.0;
     const PADDING: f32 = 6.0;
-    const HEIGHT: f32 = 18.0;
+    const HEIGHT: f32 = design::FLOW_PILL_HEIGHT;
     const FONT_SIZE: f32 = design::FLOW_CARD_META_SIZE;
     let status = design::flow_status_text(status);
-    let available = card_width - 2.0 * INSET;
+    let available = card_width - 2.0 * CARD_INSET;
     let icon_space = if gear_angle.is_some() { 15.0 } else { 0.0 };
-    let layout = |value: &str, color, space: f32| {
+    let layout = |value: &str, color, space: f32, available: f32| {
         let mut size = FONT_SIZE;
         loop {
             let galley = ui.painter().layout_no_wrap(value.to_owned(), FontId::proportional(size), color);
             let width = galley.size().x.ceil() + 2.0 * PADDING + space;
-            if width <= available || size <= 6.0 {
+            if width <= available {
+                break (galley, width);
+            }
+            if size <= 6.0 {
+                let galley = ui.painter().layout_job(design::elided_text_job(
+                    value.to_owned(), FontId::proportional(size), color, available - 2.0 * PADDING - space, 1,
+                ));
+                let width = galley.size().x.ceil() + 2.0 * PADDING + space;
                 break (galley, width);
             }
             size -= 0.5;
         }
     };
-    let (reference, reference_width) = layout(reference, design::FLOW_ID_TEXT, 0.0);
-    let (status, status_width) = layout(status, design::FLOW_STATUS_TEXT, icon_space);
+    let reference_space = available - if has_action { design::FLOW_PILL_ACTION_SIZE.x + 4.0 } else { 0.0 };
+    let (reference, reference_width) = layout(reference, design::FLOW_ID_TEXT, 0.0, reference_space);
+    let (status, status_width) = layout(status, design::FLOW_STATUS_TEXT, icon_space, available);
     let reference_rect = Rect::from_min_size(
-        card.left_top() + egui::vec2(INSET, 8.0), egui::vec2(reference_width, HEIGHT),
+        card.left_top() + egui::vec2(CARD_INSET, CARD_PILL_TOP), egui::vec2(reference_width, HEIGHT),
     );
     let status_rect = Rect::from_min_size(
-        card.left_top() + egui::vec2(INSET, 28.0), egui::vec2(status_width, HEIGHT),
+        card.left_top() + egui::vec2(CARD_INSET, CARD_PILL_TOP + HEIGHT + 2.0), egui::vec2(status_width, HEIGHT),
     );
     let paint = |rect: Rect, galley: std::sync::Arc<egui::Galley>, fill, color, space| {
-        ui.painter().rect_filled(rect, 6, fill);
+        ui.painter().rect_filled(rect, design::FLOW_PILL_RADIUS, fill);
         ui.painter().galley(
             egui::pos2(rect.left() + PADDING + space, rect.center().y - galley.size().y * 0.5),
             galley,
@@ -1374,7 +1384,7 @@ mod tests {
                     let output = ctx.run(egui::RawInput::default(), |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
                             tile = Rect::from_min_size(ui.cursor().min, egui::vec2(width, 92.0));
-                            draw_card_pills(ui, tile, width, reference, status, status_fill, gear);
+                            draw_card_pills(ui, tile, width, reference, status, status_fill, gear, false);
                         });
                     });
                     let pill = |fill| output.shapes.iter().find_map(|shape| match &shape.shape {
@@ -2230,17 +2240,41 @@ mod tests {
             let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
             s.server_capabilities.push(factory_protocol::INTENT_ACTION_CAPABILITY.into());
             s.tickets[0].status = TicketState::WaitingAcceptance;
+            s.tickets[0].key = "YOLO-226".into();
+            let title = task_intent_text(&s.tickets[0]);
             let id = s.tickets[0].id;
             let revision = s.tickets[0].revision;
             let size = egui::vec2(1360.0, 900.0);
-            for _ in 0..3 { frame(&mut app, size, vec![]); }
+            for _ in 0..2 { frame(&mut app, size, vec![]); }
+            let output = frame(&mut app, size, vec![]);
             let ctx = app.backend.context().clone();
-            let button: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-icon-button",
-                crate::tr!("Intent abnehmen"))))).unwrap();
+            let button: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-intent-accept", id)))).unwrap();
+            let blue_pills: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == design::FLOW_ID_FILL => Some(rect.rect),
+                _ => None,
+            }).collect();
+            assert!(blue_pills.contains(&button));
+            let reference = blue_pills.into_iter().find(|r| r.top() == button.top() && r.right() < button.left()).unwrap();
+            assert_eq!(button.height(), reference.height());
+            assert_eq!(button.size(), design::FLOW_PILL_ACTION_SIZE);
             if page == Page::Overview {
                 let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap();
                 assert!(card.contains_rect(button));
-                assert!(button.left() > card.center().x && button.bottom() < card.center().y);
+                assert!(card.contains_rect(reference));
+                let status_fill = crate::views::intent_pill_color(TicketState::WaitingAcceptance).gamma_multiply(0.45);
+                let status = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == status_fill && card.contains_rect(rect.rect) => Some(rect.rect),
+                    _ => None,
+                }).unwrap();
+                assert!(button.bottom() < status.top());
+                let title = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == title && card.contains(text.pos) => Some(text.pos),
+                    _ => None,
+                }).unwrap();
+                assert!(button.bottom() < title.y);
+            } else {
+                let title: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-title", id)))).unwrap();
+                assert!(title.right() < button.left());
             }
             click(&mut app, size, button);
             click(&mut app, size, button);

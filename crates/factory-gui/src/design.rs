@@ -50,6 +50,9 @@ pub const FLOW_STATUS_TEXT: Color32 = Color32::from_rgb(235, 243, 255);
 pub const FLOW_CARD_TITLE_SIZE: f32 = 12.0;
 pub const FLOW_CARD_META_SIZE: f32 = 10.5;
 pub const FLOW_CARD_INSET: i8 = 12;
+pub(crate) const FLOW_PILL_HEIGHT: f32 = 18.0;
+pub(crate) const FLOW_PILL_RADIUS: u8 = 6;
+pub(crate) const FLOW_PILL_ACTION_SIZE: egui::Vec2 = egui::vec2(26.0, FLOW_PILL_HEIGHT);
 
 pub(crate) fn intent_card_shapes(rect: egui::Rect, border: Color32, hovered: bool) -> [egui::Shape; 3] {
     [
@@ -85,7 +88,7 @@ pub(crate) fn intent_list_card(ui: &mut egui::Ui, border: Color32, clickable: bo
 }
 
 pub(crate) fn intent_list_title(ui: &mut egui::Ui, title: &str, width: f32) -> egui::Response {
-    let size = egui::vec2(width.max(1.0), 18.0);
+    let size = egui::vec2(width.max(1.0), FLOW_PILL_HEIGHT);
     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_size(size);
         ui.add(egui::Label::new(RichText::new(title).size(FLOW_CARD_TITLE_SIZE))
@@ -112,12 +115,29 @@ pub(crate) fn intent_card_pill(ui: &mut egui::Ui, text: &str, status: Option<Col
     let icon_space = if gear_angle.is_some() { 15.0 } else { 0.0 };
     let galley = ui.painter().layout_job(elided_text_job(text.to_owned(), egui::FontId::proportional(FLOW_CARD_META_SIZE),
         color, (ui.available_width() - 12.0 - icon_space).max(1.0), 1));
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x.ceil() + 12.0 + icon_space, 18.0), egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x.ceil() + 12.0 + icon_space, FLOW_PILL_HEIGHT), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
     if galley.elided { response.on_hover_text(text); }
-    ui.painter().rect_filled(rect, 6, fill);
+    ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, fill);
     if let Some(angle) = gear_angle { paint_gear(ui, rect.left_center() + egui::vec2(12.0, 0.0), 12.0, color, angle); }
     ui.painter().galley(egui::pos2(rect.left() + 6.0 + icon_space, rect.center().y - galley.size().y * 0.5), galley, color);
+}
+
+pub(crate) fn intent_card_pill_action(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
+    let response = action_widget(ui, |ui: &mut egui::Ui| {
+        let (rect, response) = ui.allocate_exact_size(FLOW_PILL_ACTION_SIZE, egui::Sense::click());
+        let fill = if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
+            HOVER_FILL
+        } else {
+            FLOW_ID_FILL
+        };
+        ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, fill);
+        let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(14.0), FLOW_ID_TEXT);
+        ui.painter().galley(rect.center() - glyph.mesh_bounds.center().to_vec2(), glyph, FLOW_ID_TEXT);
+        response
+    }, blocked);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
 }
 
 /// egui 0.33 exposes interact_cursor but does not apply it to all controls.

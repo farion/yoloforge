@@ -1315,7 +1315,7 @@ impl App {
                                       + tokens.as_deref().map_or(0.0, |label| design::badge_width(ui, label))
                                      + if gear_angle.is_some() { 15.0 } else { 0.0 };
                                   let action_width = if t.status.permits("accept") {
-                                      design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.x
+                                       design::FLOW_PILL_ACTION_SIZE.x + ui.spacing().item_spacing.x
                                   } else { 0.0 };
                                   let width = (ui.available_width() - pills_width - action_width).max(1.0);
                                  let summary = task_intent_text(t);
@@ -3218,8 +3218,12 @@ impl App {
     }
 
     pub(crate) fn intent_accept_button(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket) {
-        if ticket.status.permits("accept") && design::flat_icon_button(ui, egui_phosphor::regular::CHECK,
-            intent_action_label(IntentAction::Accept), self.intent_accept_blocker(snapshot, ticket)).clicked() {
+        if !ticket.status.permits("accept") { return; }
+        let response = design::intent_card_pill_action(ui, egui_phosphor::regular::CHECK,
+            intent_action_label(IntentAction::Accept), self.intent_accept_blocker(snapshot, ticket));
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-intent-accept", ticket.id)), response.rect));
+        if response.clicked() {
             self.accept_intent(ticket);
         }
     }

@@ -21,6 +21,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -237,12 +238,28 @@ final class FactoryStyle {
 
     static TextView pill(Context context,String text,int color) {
         TextView view=label(context,text,12,color);
-        int tinted=0xff000000 | (((color>>16&255)*28+27*72)/100<<16)
-            | (((color>>8&255)*28+31*72)/100<<8) | ((color&255)*28+39*72)/100;
-        view.setBackground(fill(context,tinted,6));
+        view.setBackground(fill(context,pillFill(color),6));
         view.setPaddingRelative(dp(context,9),dp(context,4),dp(context,9),dp(context,4));
         view.setMaxLines(1);
         view.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return view;
+    }
+
+    static ImageButton intentCardPillAction(Context context,int resource,String label) {
+        ImageButton button=new ImageButton(context);
+        button.setImageResource(resource);button.setColorFilter(MUTED);
+        button.setContentDescription(label);button.setTooltipText(label);
+        // Draw a compact pill inside a separate, finger-sized touch target.
+        int insetX=dp(context,6),insetY=dp(context,10);
+        button.setBackground(new InsetDrawable(interactive(context,pillFill(MUTED),6),insetX,insetY,insetX,insetY));
+        button.setPadding(dp(context,14),dp(context,14),dp(context,14),dp(context,14));
+        button.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(context,44),dp(context,44)));
+        return button;
+    }
+
+    private static int pillFill(int color) {
+        return 0xff000000 | (((color>>16&255)*28+27*72)/100<<16)
+            | (((color>>8&255)*28+31*72)/100<<8) | ((color&255)*28+39*72)/100;
     }
 }
