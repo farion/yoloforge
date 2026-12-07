@@ -706,6 +706,7 @@ fn extract_event_meta<'a>(kind: &str, value: &'a serde_json::Value) -> EventMeta
     let action = value.get("action").and_then(|v| v.as_str());
     let outcome = value.get("outcome").and_then(|v| v.as_str());
     let reason = match kind {
+        "publication.recovery_failed" => value.as_str(),
         "task.routing" => value.get("routing_note").and_then(|v| v.as_str()),
         "command.created" | "command.updated" => value
             .pointer("/result/workspace_error")

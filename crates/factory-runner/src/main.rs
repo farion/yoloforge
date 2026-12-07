@@ -1221,13 +1221,15 @@ async fn run(mut args: Args) -> Result<()> {
                             Ok(Ok(true)) => eprintln!("Review snapshot recovery confirmed for {candidate}"),
                             Ok(Ok(false)) => {}
                             outcome => {
-                                match outcome {
-                                    Ok(Err(error)) => eprintln!("Review snapshot recovery deferred for {candidate}: {error:#}"),
-                                    Err(_) => eprintln!("Review snapshot recovery timed out for {candidate}"),
+                                let error = match outcome {
+                                    Ok(Err(error)) => format!("Review-Snapshot fehlgeschlagen; automatischer Wiederholungsversuch folgt: {error:#}"),
+                                    Err(_) => "Review-Snapshot: Wiederherstellung hat das Zeitlimit überschritten; automatischer Wiederholungsversuch folgt".into(),
                                     _ => unreachable!(),
-                                }
+                                };
+                                eprintln!("Review snapshot recovery deferred for {candidate}: {error}");
                                 let _ = tokio::time::timeout(Duration::from_secs(4),
-                                    client.release_publication_recovery(args.id, registration, candidate, grant)).await;
+                                    client.release_failed_publication_recovery(args.id, registration, candidate, grant,
+                                        Some(error.chars().take(2048).collect()))).await;
                             }
                         }
                     }

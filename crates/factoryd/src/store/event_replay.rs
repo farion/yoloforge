@@ -453,6 +453,7 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
             &["LegacyWorkspaceContinuation"],
         "task.session_worktree" => &["LegacySessionWorktree"],
         "publication.recovered" => &["ReportRecoveredPublication"],
+        "publication.recovery_failed" => &["String"],
         "validation.snapshot_recovered" => &["ReportRecoveredReviewSnapshot"],
         "publication.reconciled" => &["ReconcilePublication"],
         "task.session_recovered"|"task.retried" => &["TaskRetryEvidence"],

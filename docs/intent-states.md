@@ -54,7 +54,7 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `dispatch_retry` | Wartet auf Wiederholung | Waiting to retry | Orchestrator |
 | `dispatch_blocked` | Dispatching blockiert | Dispatching blocked | Orchestrator |
 | `waiting_runner` | Wartet auf Runner | Waiting for Runner | Orchestrator |
-| `waiting_source` | Wartet auf Projektquelle | Waiting for project source | Orchestrator |
+| `waiting_source` | Warte auf freien Runner | Waiting for an available Runner | Orchestrator |
 | `waiting_session` | Wartet auf Session | Waiting for session | Orchestrator |
 | `discussion_queued` | Diskussion eingereiht | Discussion queued | Orchestrator |
 | `discussion_preparing` | Diskussion wird vorbereitet | Preparing discussion | Implementer |

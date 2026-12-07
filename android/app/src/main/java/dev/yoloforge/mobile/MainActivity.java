@@ -573,27 +573,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         syncIndicator.clearAnimation();
             int image=switch(status){
                 case CURRENT -> R.drawable.ic_check_circle;
-                case RUNNING -> R.drawable.ic_gear_six;
-                case RETRYING, LOCAL_CHANGES -> R.drawable.ic_warning_circle;
+                case RUNNING -> R.drawable.ic_clock;
+                case NEEDS_INPUT, RETRYING -> R.drawable.ic_warning_circle;
+                case LOCAL_CHANGES -> R.drawable.ic_box_arrow_up;
                 default -> R.drawable.ic_clock;
             };
             int color=switch(status){
-                case CURRENT, RUNNING -> GREEN;
-                case RETRYING, LOCAL_CHANGES, QUEUED -> AMBER;
+                case CURRENT -> GREEN;
+                case NEEDS_INPUT -> RED;
+                case RUNNING, RETRYING, LOCAL_CHANGES, QUEUED, UNKNOWN -> AMBER;
                 default -> MUTED;
             };
             syncIndicator.setImageResource(image);
             syncIndicator.setColorFilter(color);
             syncIndicator.setTooltipText(status.label);
             syncMenuRow.setContentDescription("Synchronisierung · "+status.label);
-            if(status==ProjectSync.Status.RUNNING){
-                var spin=new android.view.animation.RotateAnimation(0,360,
-                    android.view.animation.Animation.RELATIVE_TO_SELF,.5f,android.view.animation.Animation.RELATIVE_TO_SELF,.5f);
-                spin.setDuration(2000);
-                spin.setRepeatCount(android.view.animation.Animation.INFINITE);
-                spin.setInterpolator(new android.view.animation.LinearInterpolator());
-                syncIndicator.startAnimation(spin);
-            }
     }
     private void addConnectionMenuRow(LinearLayout rows){
         connectionMenuRow=navigationRow(rows,R.drawable.ic_plugs_connected,connectionStatus(),false,0,AMBER,this::connectionDetails);

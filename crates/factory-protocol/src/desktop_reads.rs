@@ -194,6 +194,10 @@ pub struct IntentCounts {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ViewQuery {
+    /// Only clients that actively read /sync-status may omit legacy snapshot
+    /// synchronization metadata. A server capability is not client consent.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub independent_sync_status: bool,
     /// Sidebar selection, independent of the content's project filter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub navigation_project: Option<ProjectId>,
@@ -282,6 +286,14 @@ pub fn encode_view_response(response: &ViewResponse) -> Result<Vec<u8>, Response
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_desktop_queries_keep_snapshot_sync_metadata() {
+        let query: ViewQuery = serde_json::from_str("{}").unwrap();
+        assert!(!query.independent_sync_status);
+        assert!(serde_json::to_value(&query).unwrap().get("independent_sync_status").is_none());
+        let query = ViewQuery { independent_sync_status: true, ..query };
+        assert_eq!(serde_json::to_value(query).unwrap()["independent_sync_status"], true);
+    }
     #[test]
     fn intent_context_is_metadata_only_even_when_original_prompt_and_files_are_large() {
         let prompt = "original private input ".repeat(20_000);

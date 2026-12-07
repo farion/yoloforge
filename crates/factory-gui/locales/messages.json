@@ -218,6 +218,7 @@
   "Abgleich ausstehend": ["Abgleich ausstehend", "Sync pending"],
   "Sync-Reparatur einreihen": ["Sync-Reparatur einreihen", "Queue sync repair"],
   "Noch keine Sync-Daten vorhanden.": ["Noch keine Sync-Daten vorhanden.", "No sync data available yet."],
+  "Nutzeraktion für Sync erforderlich": ["Nutzeraktion für Sync erforderlich", "User action required for sync"],
   "Factory-Stand: {commit}": ["Factory-Stand: {commit}", "Factory revision: {commit}"],
   "Die Factory ist maßgeblich. Lokale Abweichungen werden vor dem Überschreiben automatisch wiederherstellbar gesichert.": ["Die Factory ist maßgeblich. Lokale Abweichungen werden vor dem Überschreiben automatisch wiederherstellbar gesichert.", "The Factory is authoritative. Local differences are automatically backed up for recovery before being overwritten."],
   "Server für sichere Sync-Reparaturen aktualisieren.": ["Server für sichere Sync-Reparaturen aktualisieren.", "Update the server to support safe sync repairs."],

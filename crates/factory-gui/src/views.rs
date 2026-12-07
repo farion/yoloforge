@@ -602,6 +602,8 @@ impl App {
             use factory_protocol::desktop_reads::{Bucket,ViewQuery};
             self.retain_indexed_contexts();
             let mut query=ViewQuery { project:self.settings.project,navigation_project:self.settings.project,
+                independent_sync_status:self.snapshot.as_ref().is_some_and(|snapshot|
+                    crate::model::server_supports(snapshot,factory_protocol::project_sync::STATUS_CAPABILITY)),
                 overview_project:self.factory_flow.project_filter(self.settings.project),..Default::default() };
             if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i)) {
                 if tab.merger && tab.awaiting_session {

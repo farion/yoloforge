@@ -332,9 +332,31 @@ impl Store {
     }
 
     pub fn release_publication_recovery(&self, runner: RunnerId, id: CommandId, grant: RequestId) -> Result<()> {
-        let db = self.0.get().map_err(|_| StoreError::Internal)?;
-        db.execute("DELETE FROM publication_recovery_holds WHERE command_id=$1 AND runner_id=$2 AND grant_id=$3",
-            params![id.to_string(), runner.to_string(), grant.to_string()])?;
+        self.release_failed_publication_recovery(runner, id, grant, None)
+    }
+
+    pub fn release_failed_publication_recovery(
+        &self, runner: RunnerId, id: CommandId, grant: RequestId, error: Option<&str>,
+    ) -> Result<()> {
+        if error.is_some_and(|reason| reason.is_empty() || reason.chars().count() > 2048) {
+            return Err(StoreError::Invalid("Invalid recovery error"));
+        }
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let released = tx.execute("DELETE FROM publication_recovery_holds WHERE command_id=$1 AND runner_id=$2 AND grant_id=$3",
+             params![id.to_string(), runner.to_string(), grant.to_string()])?;
+        if let Some(reason) = error.filter(|_| released == 1) {
+            // Persist each distinct failure, but do not flood both clients'
+            // intent history with the same error every thirty seconds.
+            let previous: Option<Vec<u8>> = tx.query_row(
+                "SELECT reason FROM events WHERE aggregate_id=$1 AND kind='publication.recovery_failed'
+                 ORDER BY sequence DESC LIMIT 1", [id.to_string()], |row| row.get(0),
+            ).optional()?.flatten();
+            if previous.as_deref() != Some(reason.as_bytes()) {
+                event(&tx, "publication.recovery_failed", id.to_string(), &reason)?;
+            }
+        }
+        tx.commit()?;
         self.wake_scheduler();
         Ok(())
     }

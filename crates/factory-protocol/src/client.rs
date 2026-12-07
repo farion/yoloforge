@@ -1708,8 +1708,15 @@ impl FactoryClient {
     pub async fn release_publication_recovery(
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId, grant_id: RequestId,
     ) -> Result<(), ClientError> {
+        self.release_failed_publication_recovery(runner, registration, id, grant_id, None).await
+    }
+
+    pub async fn release_failed_publication_recovery(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId, grant_id: RequestId,
+        error: Option<String>,
+    ) -> Result<(), ClientError> {
         Self::decode(self.http.delete(format!("{}/v1/runners/{runner}/commands/{id}/publication-recovery", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(&PublicationRecoveryClaim { grant_id }).send().await).await
+            .header(RUNNER_HEADER, registration.to_string()).json(&PublicationRecoveryRelease { grant_id, error }).send().await).await
     }
 
     pub async fn report_recovered_publication(

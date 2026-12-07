@@ -16,6 +16,7 @@ final class ProjectSync {
     static final String CAPABILITY="project-sync-repair-v1";
     static final String STATUS_CAPABILITY="project-sync-status-v1";
     enum Status {
+        NEEDS_INPUT("Nutzeraktion für Sync erforderlich"),
         RETRYING("Sync wird automatisch wiederholt"), RUNNING("Sync läuft"), CURRENT("Synchron"),
         OFFLINE("Offline · Sync nicht bestätigt"), QUEUED("Warte auf Sync"), UNKNOWN("Abgleich ausstehend"),
         LOCAL_CHANGES("Lokale Änderungen einreichen");
@@ -28,16 +29,19 @@ final class ProjectSync {
     final boolean conflict;
     final List<Row> rows;
     final Status summary;
+    final boolean requiresInput;
 
     ProjectSync(JSONObject snapshot,String project,boolean online){
-        this(child(child(snapshot,"project_sync"),project),new IntentFlow(snapshot).list("runners"),project,online);
+        this(child(child(snapshot,"project_sync"),project),new IntentFlow(snapshot).list("runners"),project,online,false);
     }
 
     static ProjectSync fromStatus(JSONObject response,String project,boolean online){
-        return new ProjectSync(child(response,"state"),new IntentFlow(response).list("runners"),project,online);
+        return new ProjectSync(child(response,"state"),new IntentFlow(response).list("runners"),project,online,
+            response!=null&&response.optBoolean("requires_input"));
     }
 
-    private ProjectSync(JSONObject reported,List<JSONObject> runners,String project,boolean online){
+    private ProjectSync(JSONObject reported,List<JSONObject> runners,String project,boolean online,boolean requiresInput){
+        this.requiresInput=requiresInput;
         state=reported;
         head=field(state,"head");
         conflict=state!=null&&state.optJSONArray("conflict")!=null&&state.optJSONArray("conflict").length()>0;
@@ -82,10 +86,13 @@ final class ProjectSync {
     private Status summarize(boolean online){
         if(!online)return Status.OFFLINE;
         JSONObject integration=child(state,"integration"),copies=child(state,"local_targets");
+        if(requiresInput||conflict||flag(copies,"blocked"))return Status.NEEDS_INPUT;
+        if(flag(integration,"blocked")||rows.stream().anyMatch(row->row.status==Status.RETRYING))return Status.RETRYING;
         if(repairInProgress()||flag(integration,"working")||flag(copies,"working")
             ||rows.stream().anyMatch(row->row.status==Status.RUNNING))return Status.RUNNING;
-        if(conflict||flag(integration,"blocked")||flag(copies,"blocked")
-            ||rows.stream().anyMatch(row->row.status==Status.RETRYING))return Status.RETRYING;
+        if(integration!=null&&integration.optLong("waiting")>0)return Status.QUEUED;
+        if(rows.stream().anyMatch(row->row.connected&&row.status==Status.QUEUED))return Status.QUEUED;
+        if(rows.stream().anyMatch(row->row.connected&&row.status==Status.UNKNOWN))return Status.UNKNOWN;
         if(flag(copies,"local_changes"))return Status.LOCAL_CHANGES;
         if((integration!=null&&integration.optLong("waiting")>0)||(copies!=null&&copies.optLong("waiting")>0))return Status.QUEUED;
         return !head.isEmpty()&&rows.stream().filter(Row::connected).allMatch(row->row.status==Status.CURRENT)

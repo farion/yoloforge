@@ -2072,6 +2072,18 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     assert!(!s.claim_publication_recovery(runner, run.id, grant_id).unwrap());
     assert!(!s.claim_review_snapshot_recovery(RunnerId::new(), run.id, grant_id).unwrap());
     assert!(s.claim_review_snapshot_recovery(runner, run.id, grant_id).unwrap());
+    let recovery_error = "Review-Snapshot fehlgeschlagen: Git add timed out after 5s in /workspace; automatic retry follows";
+    s.release_failed_publication_recovery(RunnerId::new(), run.id, grant_id, Some("wrong runner")).unwrap();
+    assert!(!s.task_history(intent.id, None).unwrap().entries.iter().any(|e| e.message == "wrong runner"));
+    for _ in 0..2 {
+        s.release_failed_publication_recovery(runner, run.id, grant_id, Some(recovery_error)).unwrap();
+        assert!(s.claim_review_snapshot_recovery(runner, run.id, grant_id).unwrap());
+    }
+    let history = s.task_history(intent.id, None).unwrap();
+    let failures = history.entries.iter().filter(|e| e.message == recovery_error).collect::<Vec<_>>();
+    assert_eq!(failures.len(), 1, "Identical retries must not flood intent history");
+    assert_eq!(failures[0].command_id, Some(run.id));
+    assert_eq!(failures[0].level, factory_protocol::TaskHistoryLevel::Error);
     assert!(s.report_recovered_publication(runner, run.id, ReportRecoveredPublication {
         request_id: RequestId::new(), grant_id, ownership_epoch: run.ownership_epoch,
         base_branch: "main".into(), snapshot_commit: "a".repeat(40), target_commit: "b".repeat(40),
