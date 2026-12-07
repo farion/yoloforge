@@ -1652,10 +1652,11 @@ pub fn show_display_row(
 
 /// Project painted transcript text instead of maintaining a second set of
 /// Markdown, tool, and message formatting rules for the Overview.
-pub fn preview_text(app: &mut App, root: CommandId, mut entries: Vec<(CommandId, Arc<ArchivedMessage>)>, count: usize) -> String {
+pub fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId, Arc<ArchivedMessage>)>, count: usize) -> Vec<egui::text::LayoutJob> {
     fold_turn_outcomes(&mut entries);
     fold_publication_into_footer(&mut entries, app.snapshot.as_deref());
-    let rows = transcript_rows(entries, app.snapshot.as_deref(), root, None);
+    let mut rows = transcript_rows(entries, app.snapshot.as_deref(), root, None);
+    rows.retain(|row| !matches!(row, TranscriptRow::Question(q) if crate::model::question_blocks_prompt(q)));
     let rows = display_rows(&rows, false);
     let ctx = egui::Context::default();
     crate::app::configure_style(&ctx);
@@ -1676,16 +1677,33 @@ pub fn preview_text(app: &mut App, root: CommandId, mut entries: Vec<(CommandId,
         let mut fragments = Vec::new();
         for shape in output.shapes {
             if let egui::Shape::Text(text) = shape.shape {
+                let mut offset = 0;
                 for row in &text.galley.rows {
                     let content = row.text();
+                    let end = offset + content.len();
                     if !content.trim().is_empty() && !content.chars().all(|c| ('\u{e000}'..='\u{f8ff}').contains(&c)) {
-                        fragments.push((row.rect().translate(text.pos.to_vec2()), content));
+                        let source = &text.galley.job;
+                        let mut job = egui::text::LayoutJob::default();
+                        if source.text.get(offset..end) == Some(content.as_str()) {
+                            for section in &source.sections {
+                                let start = section.byte_range.start.max(offset);
+                                let stop = section.byte_range.end.min(end);
+                                if start >= stop { continue; }
+                                let mut format = section.format.clone();
+                                if format.color == Color32::PLACEHOLDER { format.color = text.fallback_color; }
+                                job.append(&source.text[start..stop], 0.0, format);
+                            }
+                        } else {
+                            job.append(&content, 0.0, egui::TextFormat::simple(FontId::monospace(CLI_FONT_SIZE), text.fallback_color));
+                        }
+                        fragments.push((row.rect().translate(text.pos.to_vec2()), job));
                     }
+                    offset = end + usize::from(row.ends_with_newline);
                 }
             }
         }
         fragments.sort_by(|(a, _), (b, _)| a.center().y.total_cmp(&b.center().y));
-        let mut rendered: Vec<Vec<(egui::Rect, String)>> = Vec::new();
+        let mut rendered: Vec<Vec<(egui::Rect, egui::text::LayoutJob)>> = Vec::new();
         for (rect, content) in fragments {
             if let Some(line) = rendered.last_mut().filter(|line| (rect.center().y - line[0].0.center().y).abs() <= 2.0) {
                 line.push((rect, content));
@@ -1695,13 +1713,15 @@ pub fn preview_text(app: &mut App, root: CommandId, mut entries: Vec<(CommandId,
         }
         lines.extend(rendered.into_iter().rev().take(count - lines.len()).map(|mut parts| {
             parts.sort_by(|(a, _), (b, _)| a.left().total_cmp(&b.left()));
-            let mut line = String::new();
+            let mut line = egui::text::LayoutJob::default();
             let mut right = f32::INFINITY;
-            for (rect, text) in parts {
-                if rect.left() > right + 1.0 && !line.ends_with(char::is_whitespace) && !text.starts_with(char::is_whitespace) {
-                    line.push(' ');
+            for (rect, job) in parts {
+                if rect.left() > right + 1.0 && !line.text.ends_with(char::is_whitespace) && !job.text.starts_with(char::is_whitespace) {
+                    line.append(" ", 0.0, egui::TextFormat::simple(FontId::monospace(CLI_FONT_SIZE), TEXT));
                 }
-                line.push_str(&text);
+                for section in job.sections {
+                    line.append(&job.text[section.byte_range], 0.0, section.format);
+                }
                 right = rect.right();
             }
             line
@@ -1710,7 +1730,7 @@ pub fn preview_text(app: &mut App, root: CommandId, mut entries: Vec<(CommandId,
     }
     app.markdown_cache = session_markdown_cache;
     lines.reverse();
-    lines.join("\n")
+    lines
 }
 
 fn reviewer_decision(parts: &[Part<'_>]) -> Option<(usize, ReviewerDecision)> {

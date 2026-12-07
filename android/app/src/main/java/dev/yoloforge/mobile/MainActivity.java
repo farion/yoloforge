@@ -94,9 +94,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int[] overviewScrollY=new int[OVERVIEW_STAGES.length];
     private ScrollView[] overviewScrolls;
     private final java.util.concurrent.ExecutorService previewWorker=Executors.newFixedThreadPool(2);
-    private final Map<String,String> overviewText=new HashMap<>();
+    private final Map<String,List<OpenCodeTranscript.PreviewLine>> overviewText=new HashMap<>();
     private final Set<String> overviewReading=new HashSet<>();
-    private final Map<String,List<TextView>> overviewTargets=new HashMap<>();
+    private final Map<String,List<OverviewTarget>> overviewTargets=new HashMap<>();
     private Runnable detailBack;
     private LinearLayout headerProject;
     private String openTicket,openRun;
@@ -2040,12 +2040,23 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         card.addView(meta);
         if(!overview)intentListExtras(card,flow,ticket,command);
         if(preview&&run!=null){
-            TextView trail=label(this,"Noch keine Ausgabe",12,MUTED);
-            trail.setTypeface(android.graphics.Typeface.MONOSPACE);trail.setLines(3);trail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout previewPanel=new LinearLayout(this);previewPanel.setOrientation(LinearLayout.VERTICAL);
+            previewPanel.setVisibility(View.GONE);
+            LinearLayout.LayoutParams previewParams=new LinearLayout.LayoutParams(-1,-2);
+            previewParams.topMargin=dp(8);card.addView(previewPanel,previewParams);
+            TextView agent=label(this,IntentFlow.runRole(run),12,MUTED);
+            previewPanel.addView(agent,new LinearLayout.LayoutParams(-1,-2));
+            LinearLayout trail=new LinearLayout(this);trail.setOrientation(LinearLayout.VERTICAL);
             trail.setPadding(dp(6),dp(6),dp(6),dp(6));trail.setBackground(fill(this,android.graphics.Color.BLACK,5));
-            LinearLayout.LayoutParams trailParams=new LinearLayout.LayoutParams(-1,-2);
-            trailParams.topMargin=dp(8);card.addView(trail,trailParams);
-            loadOverviewText(run,trail);
+            previewPanel.addView(trail,new LinearLayout.LayoutParams(-1,-2));
+            List<TextView> lines=new ArrayList<>();
+            for(int i=0;i<3;i++){
+                TextView line=label(this,"",12,TEXT);
+                line.setTypeface(android.graphics.Typeface.MONOSPACE);line.setIncludeFontPadding(false);
+                line.setLines(1);line.setHorizontallyScrolling(true);line.setEllipsize(null);
+                trail.addView(line,new LinearLayout.LayoutParams(-1,-2));lines.add(line);
+            }
+            loadOverviewText(flow,run,new OverviewTarget(previewPanel,lines));
         }
         card.setFocusable(true);card.setOnClickListener(v->{
             if(!overview){openIntentCard(ticket);return;}
@@ -2099,25 +2110,50 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Button button=FactoryStyle.button(this,text,false);
         button.setEnabled(enabled);button.setOnClickListener(v->action.run());actions.addView(button);
     }
-    private void loadOverviewText(JSONObject run,TextView view){
-        String id=run.optString("id"),cached=overviewText.get(id);
-        if(cached!=null){view.setText(cached);return;}
+    private record OverviewTarget(View panel,List<TextView> rows){
+        void show(List<OpenCodeTranscript.PreviewLine> lines){
+            panel.setVisibility(lines.isEmpty()?View.GONE:View.VISIBLE);
+            for(int i=0;i<lines.size();i++){
+                rows.get(i).setText(lines.get(i).text());rows.get(i).setTextColor(lines.get(i).color());
+            }
+        }
+    }
+    private void loadOverviewText(IntentFlow flow,JSONObject run,OverviewTarget target){
+        String id=run.optString("id");
+        List<OpenCodeTranscript.PreviewLine> cached=overviewText.get(id);
+        if(cached!=null){target.show(cached);return;}
         if(!online)return;
-        overviewTargets.computeIfAbsent(id,key->new ArrayList<>()).add(view);
+        overviewTargets.computeIfAbsent(id,key->new ArrayList<>()).add(target);
         if(!overviewReading.add(id))return;
         JSONObject source=snapshot;
+        List<String> sources=ConversationHistory.sources(flow,run);
         previewWorker.execute(()->{
-            String value=null;
+            ConversationHistory.Page page=null;
             try{
-                JSONObject window=api().optionalObject("/v1/commands/"+id+"/archive/window?conversation=true");
-                value=OpenCodeTranscript.preview(window==null?null:window.optJSONArray("entries"));
+                page=new ConversationHistory.Reader().read(api(),sources,false,IntentFlow.live(run)?id:"");
             }catch(Exception e){android.util.Log.w("YoloForge","Overview preview read failed",e);}
-            String result=value;
+            ConversationHistory.Page result=page;
             ui(()->{
-                overviewReading.remove(id);List<TextView> targets=overviewTargets.remove(id);
-                if(source!=snapshot){if(targets!=null)for(TextView target:targets)loadOverviewText(run,target);return;}
-                if(result==null||result.trim().isEmpty())return;
-                overviewText.put(id,result);if(targets!=null)for(TextView target:targets)target.setText(result);
+                overviewReading.remove(id);List<OverviewTarget> targets=overviewTargets.remove(id);
+                if(targets==null)return;
+                if(source!=snapshot){
+                    IntentFlow current=new IntentFlow(snapshot);JSONObject currentRun=current.find("commands",id);
+                    if(currentRun!=null)for(OverviewTarget waiting:targets)loadOverviewText(current,currentRun,waiting);
+                    return;
+                }
+                if(result==null)return;
+                LinearLayout transcript=new LinearLayout(this);
+                OpenCodeTranscript renderer=null;String execution=null;
+                for(var row:result.messages()){
+                    if(!row.source().equals(execution)){
+                        if(renderer!=null)renderer.finish();execution=row.source();
+                        renderer=new OpenCodeTranscript(transcript,IntentFlow.spec(flow.find("commands",execution)),new HashSet<>(),file->{});
+                    }
+                    renderer.append(row.value(),row.value().optString("id",execution+"/"+row.sequence()));
+                }
+                if(renderer!=null)renderer.finish();
+                List<OpenCodeTranscript.PreviewLine> lines=OpenCodeTranscript.previewLines(transcript);
+                overviewText.put(id,lines);for(OverviewTarget waiting:targets)waiting.show(lines);
             });
         });
     }

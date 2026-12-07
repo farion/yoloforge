@@ -73,6 +73,8 @@ final class IntentFlow {
             case "reviewer" -> "Reviewer";
             case "merger" -> field(spec(command),"prompt").startsWith("factory_direct_merge=")?"Git Merge":"Merger";
             case "approved-publication" -> "Git Merge";
+            case "supervisor" -> "Supervisor";
+            case "memorizer","orchestrator-memory" -> "Memorizer";
             case "direct" -> "Direct";
             case "release-agent" -> "Release-Agent";
             default -> "Implementer";
