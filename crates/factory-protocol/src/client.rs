@@ -1853,6 +1853,10 @@ impl FactoryClient {
         let response = response.map_err(|_| ClientError::Transport)?;
         let status = response.status();
         if !status.is_success() {
+            if status == reqwest::StatusCode::FORBIDDEN {
+                // Paths identify the denied operation without exposing credentials or payloads.
+                eprintln!("Factory access denied: {} (HTTP 403)", response.url().path());
+            }
             let error = response.json::<ApiError>().await.ok();
             let current_revision = error.as_ref().and_then(|e| e.current_revision);
             let code = error.map(|e| e.code);
