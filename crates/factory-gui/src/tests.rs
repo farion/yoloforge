@@ -9767,7 +9767,7 @@ fn orchestrator_settings_live_in_project_settings_not_above_the_list() {
             assert!(!text.iter().any(|t| t.contains(removed)), "{removed}");
         }
         assert!(text.iter().any(|t| t == "Aktiv (0)"));
-        assert!(text.iter().any(|t| t == "Archiv (0)"));
+        assert!(text.iter().any(|t| t == "Verlauf (0)"));
 
         let mut dialog = Dialog::project_settings(project);
         for (section, method, suffix) in [
