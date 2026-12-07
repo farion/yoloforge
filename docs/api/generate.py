@@ -149,6 +149,9 @@ def resolve(name, path):
     # Project Engineer validation has its own protocol and must retain it.
     wire_alias = re.search(r"\b(\w+)\s+as\s+wire\b", path.read_text())
     wire_module = wire_alias[1] if wire_alias else "project_sync"
+    if wire_module == "self":
+        parent = re.search(r"factory_protocol::(\w+)::\{\s*self\s+as\s+wire\b", path.read_text())
+        wire_module = parent[1] if parent else "project_sync"
     name = name.replace("wire::", f"protocol.{wire_module}.").replace("::", ".")
     if name in DEFS or name in SCHEMAS or name in ALIASES:
         return name
