@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloForge Model Gateway",
-    "version": "0.2.48",
+    "version": "0.2.49",
     "description": "Provider-compatible model proxy hosted by factoryd. Requires a model key or authorized runner credential, not an operator token. No x-factory-protocol header."
   },
   "servers": [

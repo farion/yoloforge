@@ -499,13 +499,13 @@ impl App {
                                               Some(crate::overview::FactoryAttention::Blocked) =>
                                                   design::navigation_row_with_status_icon(
                                                       ui, page.icon(), page.title(), selected,
-                                                      egui_phosphor::regular::WARNING, RED,
+                                                       egui_phosphor::regular::WARNING_CIRCLE, RED,
                                                        crate::tr!("Blockierte oder fehlgeschlagene Intents"),
                                                   ),
                                               Some(crate::overview::FactoryAttention::Waiting) =>
                                                   design::navigation_row_with_status_icon(
                                                       ui, page.icon(), page.title(), selected,
-                                                       egui_phosphor::regular::CLOCK, status_color(crate::tr!("Wartend")),
+                                                        egui_phosphor::regular::CLOCK, crate::app::PURPLE,
                                                       crate::tr!("Wartende Intents"),
                                                   ),
                                                Some(crate::overview::FactoryAttention::Questions) =>
@@ -517,7 +517,7 @@ impl App {
                                                Some(crate::overview::FactoryAttention::Completed) =>
                                                    design::navigation_row_with_status_icon(
                                                        ui, page.icon(), page.title(), selected,
-                                                       egui_phosphor::regular::CHECK, GREEN,
+                                                        egui_phosphor::regular::CHECK_CIRCLE, GREEN,
                                                        crate::tr!("Nur erledigte Intents"),
                                                    ),
                                                None => design::navigation_row_with_icon(
@@ -985,7 +985,7 @@ impl App {
             if working || self.online && self.session_prompt_pending(index) {
                 if !status.working {
                     status = design::SessionTabStatus {
-                        label: Some(crate::tr!("In Bearbeitung")), glyph: TERMINAL_WINDOW, color: GREEN, working: true,
+                        label: Some(crate::tr!("In Bearbeitung")), glyph: TERMINAL_WINDOW, color: BLUE, working: true,
                     };
                 }
             } else if status.working {
@@ -1009,20 +1009,12 @@ impl App {
         let label = tab.title_intent(s).map(|ticket| task_display_status(s, ticket)).or(execution_status);
         status.label = label;
         status.color = tab.title_intent(s).map_or_else(
-            || label.map_or(MUTED, |label| if [crate::tr!("Abgeschlossen"), crate::tr!("Abgebrochen")].contains(&label) {
-                MUTED
-            } else { status_color(label) }), |ticket| intent_pill_color(ticket.status));
+            || label.map_or(MUTED, pill_status_color), |ticket| intent_pill_color(ticket.status));
         status.working = self.online && execution.is_some_and(|command| crate::overview::agent_running(s, command))
             && self.session_working(index, s.questions.iter().filter(|q| question_blocks_prompt(q) && tab.has_question(s, q)));
         if let Some(ticket) = tab.title_intent(s) {
-            let state = ticket.status;
-            status.working &= !state.requires_attention();
-            status.glyph = if state.permits("answer") { QUESTION }
-                else if state.permits("implement") { ARROW_RIGHT }
-                else if state.requires_attention() { WARNING }
-                else if state.completed() { CHECK }
-                else if !status.working { CLOCK }
-                else { TERMINAL_WINDOW };
+            status.working &= ticket.status.pill_status() == "working";
+            status.glyph = design::status_icon(status.color);
             return status;
         }
         let question = [crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Antwort benötigt")];
@@ -1811,7 +1803,7 @@ impl App {
                             ui.set_width(ui.available_width());
                             design::ticket_title(ui,design::ListEntryKind::Problem,&ticket.key,&ticket.title,
                                 egui::FontId::proportional(18.0),ui.available_width()).on_hover_text(&ticket.title);
-                            badge(ui,task_display_status(&s,ticket),intent_pill_color(ticket.status));
+                             crate::app::status_badge(ui,task_display_status(&s,ticket),intent_pill_color(ticket.status));
                             ui.label(crate::tr!("Original-Runner verbinden und fehlende Projekt- oder Modellkonfiguration korrigieren. Bei ungeklärtem Altzustand den Originalverlauf prüfen; erst nach bestätigtem Ausführungsende ausdrücklich neu einreihen oder abbrechen. Keine automatische Wiederholung."));
                             if ui.button(crate::tr!("Intent anzeigen")).clicked(){self.view_intent(ticket.id);}
                         });
@@ -1837,7 +1829,7 @@ impl App {
                              if entry.open {
                                 let status = entry.ticket.map(|t| task_display_status(&s, t))
                                     .unwrap_or(crate::tr!("Diskussion: Antwort benötigt"));
-                                badge(ui, status, AMBER);
+                                 crate::app::status_badge(ui, status, AMBER);
                                 if status == crate::tr!("Diskussion: Antwort benötigt") {
                                     ui.label(crate::tr!("Antworte in der Session, um die Diskussion fortzusetzen. Eine Umsetzung braucht deine ausdrückliche Freigabe."));
                                 } else if status == crate::tr!("Diskussion: Entscheidung benötigt") {
@@ -1887,7 +1879,7 @@ impl App {
                                         egui::FontId::proportional(18.0),width).on_hover_text(full);
                                 }).response;
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    let pill = ui.scope(|ui| badge(ui,status,color)).response;
+                                    let pill = ui.scope(|ui| crate::app::status_badge(ui,status,color)).response;
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-question-heading",command.id)),(title.rect,pill.rect)));
                                     #[cfg(not(test))]
@@ -2287,7 +2279,7 @@ impl App {
                                     self.navigate(Target::Task(project, ticket.id));
                                 }
                                 let status = crate::tr!("Wartend");
-                                badge(ui, status, status_color(status));
+                                 crate::app::status_badge(ui, status, pill_status_color(status));
                             });
                         });
                     });
@@ -2327,7 +2319,7 @@ impl App {
                                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row-title",c.session_root())),_title.rect));
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min),|ui| {
-                                     ui.scope(|ui|badge(ui,status,color)).response.on_hover_text(session_status(&s,&c));
+                                     ui.scope(|ui|crate::app::status_badge(ui,status,color)).response.on_hover_text(session_status(&s,&c));
                                      design::token_pill(ui, tokens);
                                       if let Some(role) = role {
                                           badge(ui, role, MUTED);
@@ -2421,7 +2413,7 @@ impl App {
                         egui::FontId::proportional(18.0), width).on_hover_text(title);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    badge(ui, status, color);
+                    crate::app::status_badge(ui, status, color);
                     design::token_pill(ui, tokens);
                     badge(ui, role, MUTED);
                 });
@@ -4092,8 +4084,8 @@ fn indexed_navigation_badges(n: &factory_protocol::desktop_reads::NavigationCoun
         Page::Questions=>vec![(n.questions,AMBER,crate::tr!("Fragen")),
             (n.problems,AMBER,crate::tr!("Probleme")),(n.discussions,AMBER,crate::tr!("Diskussion")),
             (usize::from(n.sync_attention),AMBER,crate::tr!("Projektstand nicht synchronisiert"))],
-        Page::Sessions=>vec![(n.working_sessions,GREEN,crate::tr!("Arbeitende Sessions"))],
-        Page::ProjectActivity=>vec![(n.activity_working,GREEN,"Working"),(n.activity_open,BLUE,crate::tr!("Offen"))],
+        Page::Sessions=>vec![(n.working_sessions,BLUE,crate::tr!("Arbeitende Sessions"))],
+        Page::ProjectActivity=>vec![(n.activity_working,BLUE,"Working"),(n.activity_open,AMBER,crate::tr!("Offen"))],
         _=>vec![],
     };
     let hint=rows.iter().filter(|(count,_,_)|*count>0)
@@ -4112,7 +4104,7 @@ fn project_navigation_badges_with_archive(
     archived_intents: &std::collections::BTreeSet<TicketId>,
 ) -> (Vec<(usize, egui::Color32)>, String) {
     let now = crate::overview::now_ms();
-    let mut badges = [GREEN, BLUE, AMBER, RED, MUTED].map(|color| (0, color));
+    let mut badges = [GREEN, BLUE, crate::app::PURPLE, AMBER, RED, MUTED].map(|color| (0, color));
     let mut statuses = BTreeMap::new();
     let mut count = |(status, color)| {
         if let Some((n, _)) = badges.iter_mut().find(|(_, badge_color)| *badge_color == color) {
@@ -4150,14 +4142,14 @@ fn project_navigation_badges_with_archive(
             for _ in sessions_for_page(s, project, page).iter()
                 .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived) && working(c))
             {
-                count((crate::tr!("Arbeitende Sessions"), GREEN));
+                count((crate::tr!("Arbeitende Sessions"), BLUE));
             }
             for _ in s.directs.iter()
                 .filter(|d| d.project_id == project && !d.release_agent && d.state != factory_protocol::directs::DirectState::Archived)
                 .filter(|d| d.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
                     .is_some_and(working))
             {
-                count((crate::tr!("Arbeitende Sessions"), GREEN));
+                count((crate::tr!("Arbeitende Sessions"), BLUE));
             }
         }
         Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
@@ -4181,8 +4173,8 @@ fn question_group_progress(group: &QuestionTaskGroup<'_>) -> (usize, usize) {
 }
 
 fn question_group_pill(total: usize, answered: usize) -> (&'static str, egui::Color32) {
-    if answered == total { (crate::tr!("Beantwortet"), MUTED) }
-    else if answered > 0 { (crate::tr!("Teilweise beantwortet"), BLUE) }
+    if answered == total { (crate::tr!("Beantwortet"), GREEN) }
+    else if answered > 0 { (crate::tr!("Teilweise beantwortet"), AMBER) }
     else { (crate::tr!("Unbeantwortet"), AMBER) }
 }
 
@@ -4195,7 +4187,7 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand, last_task: Opt
         }
     }
     if let Some(status) = merger_pending_status(s, c) {
-        return (status, status_color(status));
+        return (status, pill_status_color(status));
     }
     if page == Page::Merger && command_publication_blocked(c) {
         return (crate::tr!("Übernahme blockiert"), RED);
@@ -4209,8 +4201,7 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand, last_task: Opt
         return (crate::tr!("Fehlgeschlagen"), RED);
     }
     let status = session_row_status(s, c);
-    let color = if status == "Working" { GREEN }
-        else if status == crate::tr!("Offen") { BLUE } else { MUTED };
+    let color = if status == "Working" { BLUE } else { pill_status_color(status) };
     (status, color)
 }
 
@@ -4224,28 +4215,58 @@ fn analysis_gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
 fn intent_status_badge(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket, animate: bool) {
     let status = task_display_status(snapshot, ticket);
     let color = intent_pill_color(ticket.status);
-    if !intent_analyzing(ticket) {
-        badge(ui, status, color);
-        return;
-    }
-    let angle = analysis_gear_angle(ui, animate);
+    let angle = analysis_gear_angle(ui, animate && color == BLUE);
     design::badge_frame(color.gamma_multiply(0.15)).show(ui, |ui| {
+        ui.spacing_mut().interact_size.y = 0.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let (_, rect) = ui.allocate_space(egui::vec2(12.0, 12.0));
-            design::paint_gear(ui, rect.center(), 12.0, color, angle);
+            design::paint_status_icon(ui, rect.center(), 12.0, color, Some(angle));
             ui.label(RichText::new(status).color(color).strong());
         });
     });
 }
 
 pub(crate) fn intent_pill_color(state: TicketState) -> egui::Color32 {
-    match state.tone() {
-        "neutral" => MUTED,
-        "warning" => AMBER,
+    match state.pill_status() {
+        "ready" => GREEN,
+        "working" => BLUE,
+        "technical" => crate::app::PURPLE,
+        "user" => AMBER,
         "error" => RED,
-        _ => BLUE,
+        "inactive" => MUTED,
+        status => unreachable!("Invalid pill status: {status}"),
     }
+}
+
+/// Status pills are independent of log levels and native OpenCode content.
+pub(crate) fn pill_status_color(status: &str) -> egui::Color32 {
+    if let Some(state) = TicketState::ALL.iter().find(|state|
+        state.label_de() == status || state.label_en() == status) {
+        return intent_pill_color(*state);
+    }
+    if [crate::tr!("Runner offline"),crate::tr!("Abgebrochen"),crate::tr!("Archiviert"),
+        crate::tr!("Entwurf"),crate::tr!("Geschlossen"),crate::tr!("Session geschlossen"),
+        crate::tr!("Runtime beendet"),crate::tr!("Projekt pausiert"),crate::tr!("Verteilung pausiert")].contains(&status) { MUTED }
+    else if [crate::tr!("Fehlgeschlagen"),crate::tr!("Git Merge fehlgeschlagen"),
+        crate::tr!("Blockiert"),crate::tr!("Übernahme blockiert"),crate::tr!("Abgelehnt"),
+        crate::tr!("OpenCode-Modell prüfen"),crate::tr!("Runner unterstützt Merger nicht"),
+        crate::tr!("Runner unterstützt Git Merge nicht"),
+        crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner")].contains(&status) { RED }
+    else if [crate::tr!("Wartend"),crate::tr!("Eingereiht"),crate::tr!("Wartet auf Wiederholung"),
+        crate::tr!("Orchestrator wartet"),crate::tr!("Wartet auf Runner"),crate::tr!("Wartet auf Session"),
+        crate::tr!("Warten auf Session"),crate::tr!("Wartet auf Start"),crate::tr!("Wartet auf OpenCode"),
+        crate::tr!("Antwort gespeichert – wartet auf OpenCode"),crate::tr!("Merger eingereiht"),
+        crate::tr!("Git Merge eingereiht"),crate::tr!("Merger wartet auf Runner"),
+        crate::tr!("Git Merge wartet auf Runner"),crate::tr!("Warten auf Merger"),
+        crate::tr!("Wartet auf Ausführungsumgebung")].contains(&status) { crate::app::PURPLE }
+    else if [crate::tr!("Offen"),crate::tr!("Braucht Antwort"),
+        crate::tr!("Antwort erforderlich"),crate::tr!("Unbeantwortet"),crate::tr!("Teilweise beantwortet"),
+        crate::tr!("Diskussion: Antwort benötigt"),crate::tr!("Diskussion: Entscheidung benötigt"),
+        crate::tr!("Diskussion: Umsetzung einreihen"),crate::tr!("Warten auf Abnahme")].contains(&status) { AMBER }
+    else if [crate::tr!("Bereit"),crate::tr!("Fertig"),crate::tr!("Abgeschlossen"),
+        crate::tr!("Beantwortet"),crate::tr!("Synchron"),crate::tr!("Verbunden")].contains(&status) { GREEN }
+    else { BLUE }
 }
 
 pub(crate) fn status_color(status: &str) -> egui::Color32 {

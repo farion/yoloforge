@@ -297,16 +297,12 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
 
 impl Card<'_> {
     fn attention(&self) -> FactoryAttention {
-        if self.failure.is_some() {
-            FactoryAttention::Blocked
-        } else if self.waiting {
-            FactoryAttention::Questions
-        } else if self.working {
-            FactoryAttention::Working
-        } else if self.success {
-            FactoryAttention::Completed
-        } else {
-            FactoryAttention::Waiting
+        match self.ticket.status.pill_status() {
+            "error" => FactoryAttention::Blocked,
+            "user" => FactoryAttention::Questions,
+            "working" => FactoryAttention::Working,
+            "ready" => FactoryAttention::Completed,
+            _ => FactoryAttention::Waiting,
         }
     }
 
@@ -329,11 +325,11 @@ impl Card<'_> {
         }
     }
     fn motion(&self) -> CardMotion {
-        if self.failure.is_some() && self.ticket.status.tone() == "error" {
+        if self.ticket.status.pill_status() == "error" {
             CardMotion::Error
-        } else if self.waiting || self.failure.is_some() {
+        } else if self.ticket.status.pill_status() == "user" {
             CardMotion::Attention
-        } else if self.working {
+        } else if self.working && self.ticket.status.pill_status() == "working" {
             CardMotion::Working
         } else {
             CardMotion::Still
@@ -350,7 +346,7 @@ impl Card<'_> {
     }
 
     fn status_gear_angle(&self, animate: bool, clock: u64) -> Option<f32> {
-        self.working.then(|| {
+        (self.ticket.status.pill_status() == "working").then(|| {
             if animate {
                 (clock % 2400) as f32 / 2400.0 * std::f32::consts::TAU
             } else {
@@ -1133,7 +1129,7 @@ fn draw_card(
         card_width,
         &reference,
         &status,
-        status_pill_color.gamma_multiply(0.45),
+        status_pill_color,
         c.status_gear_angle(animate, clock),
         c.ticket.status.permits("accept"),
     );
@@ -1260,7 +1256,7 @@ fn draw_card_pills(
     card_width:f32,
     reference: &str,
     status: &str,
-    status_fill: Color32,
+    status_color: Color32,
     gear_angle: Option<f32>,
     has_action: bool,
 ) {
@@ -1269,7 +1265,7 @@ fn draw_card_pills(
     const FONT_SIZE: f32 = design::FLOW_CARD_META_SIZE;
     let status = design::flow_status_text(status);
     let available = card_width - 2.0 * CARD_INSET;
-    let icon_space = if gear_angle.is_some() { 15.0 } else { 0.0 };
+    let icon_space = 15.0;
     let layout = |value: &str, color, space: f32, available: f32| {
         let mut size = FONT_SIZE;
         loop {
@@ -1306,10 +1302,8 @@ fn draw_card_pills(
         );
     };
     paint(reference_rect, reference, design::FLOW_ID_FILL, design::FLOW_ID_TEXT, 0.0);
-    paint(status_rect, status, status_fill, design::FLOW_STATUS_TEXT, icon_space);
-    if let Some(angle) = gear_angle {
-        design::paint_gear(ui, status_rect.left_center() + egui::vec2(12.0, 0.0), 12.0, design::FLOW_STATUS_TEXT, angle);
-    }
+    paint(status_rect, status, status_color.gamma_multiply(0.45), design::FLOW_STATUS_TEXT, icon_space);
+    design::paint_status_icon(ui, status_rect.left_center() + egui::vec2(12.0, 0.0), 12.0, status_color, gear_angle);
 }
 
 #[cfg(test)]
@@ -1421,7 +1415,7 @@ mod tests {
                     let output = ctx.run(egui::RawInput::default(), |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
                             tile = Rect::from_min_size(ui.cursor().min, egui::vec2(width, 92.0));
-                            draw_card_pills(ui, tile, width, reference, status, status_fill, gear, false);
+                            draw_card_pills(ui, tile, width, reference, status, GREEN, gear, false);
                         });
                     });
                     let pill = |fill| output.shapes.iter().find_map(|shape| match &shape.shape {
@@ -1484,8 +1478,9 @@ mod tests {
                         assert_eq!(tile.status(&s), label, "{}", status.code());
                         assert_eq!(tile.status_label(&s), label);
                         assert_eq!(intent_status_label(&s, &s.tickets[0]), label);
-                        let tone_color = match status.tone() {
-                            "neutral" => MUTED, "info" => BLUE, "warning" => AMBER, "error" => RED,
+                        let tone_color = match status.pill_status() {
+                            "inactive" => MUTED, "working" => BLUE, "user" => AMBER, "error" => RED,
+                            "ready" => GREEN, "technical" => crate::app::PURPLE,
                             tone => panic!("Unknown canonical tone {tone}"),
                         };
                         assert_eq!(tile.color(&s), tone_color, "{} {language:?}", status.code());
@@ -1814,10 +1809,10 @@ mod tests {
         s.runners[0].capabilities.push(MERGER_CAPABILITY.into());
         let queued = card(&s, &s.tickets[0]);
         assert_eq!(queued.status_label(&s), TicketState::IntegrationQueued.label_de());
-        assert_eq!(queued.color(&s), BLUE);
-        for page in [Page::Tasks, Page::Merger] {
+        assert_eq!(queued.color(&s), crate::app::PURPLE);
+        for (page,color) in [(Page::Tasks,BLUE),(Page::Merger,crate::app::PURPLE)] {
             assert_eq!(crate::views::project_navigation_badges(&s, s.tickets[0].project_id, page).0,
-                [(1, BLUE)], "{page:?}");
+                [(1, color)], "{page:?}");
         }
     }
 
@@ -1850,7 +1845,7 @@ mod tests {
         let result = card(&s, &s.tickets[0]);
         assert_eq!(result.stage, Stage::Result);
         assert!(result.success && result.failure.is_none() && !result.waiting && !result.active);
-        assert_eq!(result.color(&s), BLUE);
+        assert_eq!(result.color(&s), AMBER);
         let archived = Default::default();
         assert!(crate::model::session_archived_for_page(&s, &s.commands[0], Page::Merger, 0, &archived));
         assert_eq!(s.commands[0].state, CommandState::Failed);
@@ -1916,7 +1911,7 @@ mod tests {
         s.tickets[0].status = TicketState::ImplementationWaitingRunner;
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.status(&s), TicketState::ImplementationWaitingRunner.label_de());
-        assert_eq!(tile.color(&s), AMBER);
+        assert_eq!(tile.color(&s), crate::app::PURPLE);
 
         complete(&mut s);
         let tile = card(&s, &s.tickets[0]);
@@ -2010,7 +2005,7 @@ mod tests {
     }
 
     #[test]
-    fn session_wait_is_green_in_intent_details_and_blue_in_overview() {
+    fn session_wait_is_purple_in_intent_details_and_overview() {
         let mut app = crate::tests::fixture();
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.commands.clear();
@@ -2023,8 +2018,8 @@ mod tests {
 
         let label = TicketState::WaitingSession.label_de();
         let size = egui::vec2(1800.0, 1000.0);
-        for (page, fill) in [(Page::Tasks, AMBER.gamma_multiply(0.15)),
-            (Page::Overview, AMBER.gamma_multiply(0.45))] {
+        for (page, fill) in [(Page::Tasks, crate::app::PURPLE.gamma_multiply(0.15)),
+            (Page::Overview, crate::app::PURPLE.gamma_multiply(0.45))] {
             app.set_page(page);
             if page == Page::Tasks {
                 app.detail = Some(id);
@@ -2078,13 +2073,16 @@ mod tests {
             assert_eq!(tile.status_gear_angle(true, 300), Some(std::f32::consts::FRAC_PI_4));
             assert_eq!(tile.status_gear_angle(false, 300), Some(0.0));
         }
-        for phase in [AgentPhase::WaitingInput, AgentPhase::Unknown, AgentPhase::Succeeded] {
+        for (phase,state) in [(AgentPhase::WaitingInput,TicketState::ImplementationNeedsReply),
+            (AgentPhase::Unknown,TicketState::ImplementationWaitingRunner),
+            (AgentPhase::Succeeded,TicketState::WaitingAcceptance)] {
             s.commands[0].agent_progress.as_mut().unwrap().phase = phase;
+            s.tickets[0].status = state;
             assert_eq!(card(&s, &s.tickets[0]).status_gear_angle(true, 300), None);
         }
 
         s.commands[0].agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
-        s.tickets[0].status = TicketState::IntegrationQueued;
+        s.tickets[0].status = TicketState::IntegrationRetry;
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.stage, Stage::Validation);
@@ -2092,12 +2090,12 @@ mod tests {
     }
 
     #[test]
-    fn untitled_submitted_intent_animates_before_a_command_starts() {
+    fn untitled_submitted_intent_animates_only_when_the_factory_starts_work() {
         let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
         s.commands.clear();
         s.tickets[0].execution_command = None;
         s.tickets[0].prompt = Some("Test prompt".into());
-        for state in [TicketState::Backlog, TicketState::Ready, TicketState::DispatchPreparing, TicketState::Dispatching] {
+        for state in [TicketState::DispatchPreparing, TicketState::Dispatching] {
             s.tickets[0].status = state;
             let tile = card(&s, &s.tickets[0]);
             assert_eq!(tile.status(&s), crate::tr!("Analysiere Intent"));
@@ -2105,7 +2103,7 @@ mod tests {
             assert_eq!(tile.status_gear_angle(true, 300), Some(std::f32::consts::FRAC_PI_4));
             assert_ne!(tile.status_gear_angle(true, 600), tile.status_gear_angle(true, 300));
         }
-        for state in [TicketState::Draft, TicketState::WaitingRunner, TicketState::DispatchBlocked] {
+        for state in [TicketState::Backlog, TicketState::Ready, TicketState::Draft, TicketState::WaitingRunner, TicketState::DispatchBlocked] {
             s.tickets[0].status = state;
             let tile = card(&s, &s.tickets[0]);
             assert_eq!(tile.status(&s), crate::model::task_status(&s, &s.tickets[0]));
@@ -2119,7 +2117,7 @@ mod tests {
     }
 
     #[test]
-    fn queued_intents_are_blue_but_only_the_current_orchestration_gets_a_gear() {
+    fn queued_intents_are_purple_and_active_orchestration_gets_a_gear() {
         let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
         s.questions.clear();
         s.streams[0].ticket_ids.clear();
@@ -2146,6 +2144,7 @@ mod tests {
         assert_eq!(tile.status(&s), crate::tr!("Dispatching"));
         assert!(tile.status_gear_angle(true, 300).is_some());
         s.commands[0].state = CommandState::Pending;
+        s.tickets[0].status = TicketState::DispatchWaiting;
         assert!(card(&s, &s.tickets[0]).status_gear_angle(true, 300).is_none());
     }
 
@@ -2355,12 +2354,12 @@ mod tests {
         }
 
         let text = sidebar_icons(&mut app);
-        assert!(text.iter().any(|s| s == icons::CLOCK), "{text:?}");
-        assert!(!text.iter().any(|s| s == icons::CHECK));
+        assert!(text.iter().any(|s| s == icons::QUESTION), "{text:?}");
+        assert!(!text.iter().any(|s| s == icons::CHECK_CIRCLE));
 
         Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::WaitingAcceptance;
         let text = sidebar_icons(&mut app);
-        assert!(text.iter().any(|s| s == icons::CHECK), "{text:?}");
+        assert!(text.iter().any(|s| s == icons::QUESTION), "{text:?}");
         assert!(!text.iter().any(|s| s == icons::CLOCK));
 
         // After the last card is accepted, neither badge remains.
@@ -2450,7 +2449,7 @@ mod tests {
         s.commands[1].state = CommandState::Failed;
         s.tickets.iter_mut().find(|t| t.id == running.id).unwrap().status = TicketState::Blocked;
         let output = frame(&mut app, size, vec![]);
-        assert!(has_icon(&output, icons::WARNING, RED));
+        assert!(has_icon(&output, icons::WARNING_CIRCLE, RED));
         let failed_card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", running.id)))).unwrap();
         assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
             egui::Shape::Text(t) if failed_card.contains(t.pos) && t.galley.job.text == TicketState::Blocked.label_de())));
@@ -2934,9 +2933,9 @@ mod tests {
         assert_eq!(tile.status(&s), TicketState::Validating.label_de());
         assert_eq!(tile.color(&s), BLUE);
         s.tickets[0].status = TicketState::Ready;
-        assert_eq!(card(&s, &s.tickets[0]).color(&s), BLUE);
+        assert_eq!(card(&s, &s.tickets[0]).color(&s), GREEN);
         s.tickets[0].routing_note = "Orchestrator kann noch nicht starten".into();
-        assert_eq!(card(&s, &s.tickets[0]).color(&s), BLUE);
+        assert_eq!(card(&s, &s.tickets[0]).color(&s), GREEN);
 
         fn luminance(color: Color32) -> f32 {
             let linear = |value: u8| {
@@ -2957,6 +2956,7 @@ mod tests {
             AMBER,
             RED,
             GREEN,
+            crate::app::PURPLE,
         ] {
             assert!(
                 contrast(design::FLOW_STATUS_TEXT, color.gamma_multiply(0.45)) >= 4.5,
@@ -3247,6 +3247,9 @@ mod tests {
         assert_eq!(tile.motion(), CardMotion::Working);
         assert_eq!(tile.motion().rect(base, 700, 0).top(), base.top());
         tile.waiting = true;
+        let mut input_ticket = snapshot.tickets[0].clone();
+        input_ticket.status = TicketState::ImplementationNeedsReply;
+        tile.ticket = &input_ticket;
         assert_eq!(tile.motion(), CardMotion::Attention);
         let hop = tile.motion().rect(base, 320, 0);
         assert!(hop.top() < base.top() && hop.size() == base.size());
@@ -3255,7 +3258,7 @@ mod tests {
         warning_ticket.status = TicketState::ImplementationWaitingRunner;
         tile.ticket = &warning_ticket;
         tile.failure = Some("Fehlgeschlagen");
-        assert_eq!(tile.motion(), CardMotion::Attention);
+        assert_eq!(tile.motion(), CardMotion::Still);
         let mut error_ticket = warning_ticket.clone();
         error_ticket.status = TicketState::Blocked;
         tile.ticket = &error_ticket;

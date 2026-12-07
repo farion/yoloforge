@@ -10,6 +10,7 @@ import java.util.UUID;
 
 import static dev.yoloforge.mobile.IntentFlow.child;
 import static dev.yoloforge.mobile.IntentFlow.field;
+import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Projects the Factory's verification receipts, not an inferred Git checkout state. */
 final class ProjectSync {
@@ -22,6 +23,17 @@ final class ProjectSync {
         LOCAL_CHANGES("Lokale Änderungen einreichen");
         final String label;
         Status(String label){this.label=label;}
+        int color(){
+            return switch(this){
+                case CURRENT -> GREEN;
+                case RUNNING -> BLUE;
+                case RETRYING, QUEUED, UNKNOWN -> PURPLE;
+                case LOCAL_CHANGES -> AMBER;
+                case NEEDS_INPUT -> RED;
+                case OFFLINE -> MUTED;
+            };
+        }
+        int icon(){return this==LOCAL_CHANGES?R.drawable.ic_box_arrow_up:statusIcon(color());}
     }
     record Row(String id,String name,Status status,String applied,boolean supported,boolean pending,boolean connected){}
     final JSONObject state;

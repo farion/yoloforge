@@ -10,6 +10,12 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void removedStateAliasesAreRejected() {
+        for(String removed:new String[]{"target_main_blocked","discussion_uncertain","implementation_uncertain"}){
+            assertThrows(IllegalArgumentException.class,()->IntentState.parse(removed));
+        }
+    }
+
     @Test public void overviewAcceptanceKeepsOrderWhenTheServerPageRefills() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject first=new JSONObject().put("id","b").put("status","waiting_acceptance").put("created_unix_ms",20);
@@ -39,11 +45,9 @@ public final class IntentFlowTest {
         ticket.put("status","recovery_needs_reply");
         assertEquals(1,new IntentFlow(snapshot).inboxStateBlockers().size());
         // Waiting for a Runner update needs no user action, even with a stale Inbox entry.
-        for(String status:new String[]{"implementation_waiting_runner","implementation_uncertain"}){
-            ticket.put("status",status);
-            assertEquals(IntentState.ImplementationWaitingRunner,IntentFlow.state(ticket));
-            assertTrue(status,new IntentFlow(snapshot).inboxStateBlockers().isEmpty());
-        }
+        ticket.put("status","implementation_waiting_runner");
+        assertEquals(IntentState.ImplementationWaitingRunner,IntentFlow.state(ticket));
+        assertTrue(new IntentFlow(snapshot).inboxStateBlockers().isEmpty());
         ticket.put("status","in_progress").put("routing_note","Reviewer: Validierung blockiert");
         assertTrue(new IntentFlow(snapshot).inboxStateBlockers().isEmpty());
         ticket.put("status","state_unresolved");
@@ -196,14 +200,14 @@ public final class IntentFlowTest {
                 assertEquals(state.code,relevant,flow.problemOpen(problem));
                 assertEquals(state.code,state.requiresAttention(),flow.attention(ticket)<2);
             }
-            String[] statuses={"target_main_blocked","target_main_pending","integration_queued","snapshot_retry","in_progress","blocked"};
-            boolean[] expected={false,false,false,false,false,true};
+            String[] statuses={"target_main_pending","integration_queued","snapshot_retry","in_progress","blocked"};
+            boolean[] expected={false,false,false,false,true};
             for(int i=0;i<statuses.length;i++){
                 ticket.put("status",statuses[i]);
                 assertEquals(statuses[i],expected[i],flow.problemOpen(problem));
             }
         }
-        ticket.put("status","target_main_blocked");
+        ticket.put("status","target_main_pending");
         problem.put("command_id","old-run");
         assertFalse(flow.problemOpen(problem));
         problem.put("command_id","run");
@@ -220,14 +224,18 @@ public final class IntentFlowTest {
         IntentFlow flow=new IntentFlow(new JSONObject());
         for(IntentState state:IntentState.values()){
             JSONObject ticket=new JSONObject().put("status",state.code);
-            int expected=switch(state.tone()){
-                case "neutral" -> MUTED;
-                case "info" -> BLUE;
-                case "warning" -> AMBER;
+            int expected=switch(state.pillStatus()){
+                case "inactive" -> MUTED;
+                case "ready" -> GREEN;
+                case "working" -> BLUE;
+                case "technical" -> PURPLE;
+                case "user" -> AMBER;
                 case "error" -> RED;
                 default -> throw new AssertionError("Unsupported shared tone: "+state.tone());
             };
             assertEquals(state.code,expected,IntentFlow.intentColor(ticket));
+            assertEquals(state.code,expected,IntentFlow.pillColor(state.de));
+            assertEquals(state.code,expected,IntentFlow.pillColor(state.en));
             assertEquals(state.code,expected,flow.conversationColor(null,ticket));
             // Neither explanation nor either generated translation controls the color.
             ticket.put("routing_note","Fehlgeschlagen Antwort blockiert");
@@ -236,10 +244,33 @@ public final class IntentFlowTest {
             assertEquals(state.code,expected,flow.conversationColor(null,ticket));
         }
         assertEquals(AMBER,IntentFlow.intentColor(new JSONObject().put("status","implementation_needs_reply")));
-        assertEquals(MUTED,IntentFlow.intentColor(new JSONObject().put("status","discussion_closed")));
+        assertEquals(GREEN,IntentFlow.intentColor(new JSONObject().put("status","discussion_closed")));
         // Historical executions retain their separate technical status palette.
         JSONObject completedRun=new JSONObject().put("id","historical").put("state","succeeded");
         assertEquals(IntentFlow.pillColor("Fertig"),flow.conversationColor(completedRun,null));
+    }
+
+    @Test public void sixPillMeaningsAndIconsAreIndependentOfNativeContent() throws Exception {
+        assertEquals(GREEN,IntentFlow.pillColor("Bereit"));
+        assertEquals(GREEN,IntentFlow.pillColor("Abgeschlossen"));
+        assertEquals(BLUE,IntentFlow.pillColor("In Bearbeitung"));
+        assertEquals(PURPLE,IntentFlow.pillColor("Wartet auf Runner"));
+        assertEquals(AMBER,IntentFlow.pillColor("Warten auf Abnahme"));
+        assertEquals(RED,IntentFlow.pillColor("Fehlgeschlagen"));
+        assertEquals(MUTED,IntentFlow.pillColor("Runner offline"));
+        assertEquals(MUTED,IntentFlow.pillColor("Abgebrochen"));
+        assertEquals(AMBER,IntentFlow.color("Runner offline"));
+        int[] colors={GREEN,BLUE,PURPLE,AMBER,RED,MUTED};
+        int[] icons={R.drawable.ic_check_circle,R.drawable.ic_gear_six,R.drawable.ic_clock,
+            R.drawable.ic_question,R.drawable.ic_warning_circle,R.drawable.ic_minus};
+        for(int i=0;i<colors.length;i++)assertEquals(icons[i],statusIcon(colors[i]));
+        JSONObject ticket=new JSONObject().put("status","waiting_runner");
+        IntentFlow flow=new IntentFlow(new JSONObject().put("tickets",new JSONArray().put(ticket)));
+        assertEquals(PURPLE,flow.overviewColor());
+        ticket.put("status","waiting_acceptance");
+        assertEquals(AMBER,flow.overviewColor());
+        ticket.put("status","blocked");
+        assertEquals(RED,flow.overviewColor());
     }
 
     private static void assertIncompatible(JSONObject snapshot){

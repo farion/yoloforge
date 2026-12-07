@@ -139,7 +139,7 @@ pub(crate) fn personal_status(app: &App) -> (crate::connection_info::SyncBar, &'
         .max_by_key(|(status, _)| match status {
             SyncBar::Failed | SyncBar::Action => 3,
             SyncBar::Syncing => 2,
-            SyncBar::Unknown => 1,
+            SyncBar::Unknown | SyncBar::Technical => 1,
             SyncBar::Current => 0,
         })
         .unwrap_or((SyncBar::Unknown, crate::tr!("Keine lokale Kopie registriert")))
@@ -153,17 +153,17 @@ fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (cra
         return (SyncBar::Action,crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Inbox klären."));
     }
     let Some(report)=app.local_copy_status.get(&copy.project).filter(|report|report.path==copy.path) else {
-        return (SyncBar::Unknown,crate::tr!("Abgleich ausstehend"));
+        return (SyncBar::Technical,crate::tr!("Abgleich ausstehend"));
     };
     match report.phase {
-        wire::TargetPhase::Unavailable=>(SyncBar::Action,crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")),
+        wire::TargetPhase::Unavailable=>(SyncBar::Failed,crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")),
         wire::TargetPhase::Syncing=>(SyncBar::Syncing,crate::tr!("Sync läuft")),
         wire::TargetPhase::LocalChanges=>(SyncBar::Action,crate::tr!("Lokale Änderungen einreichen")),
         wire::TargetPhase::Current if report.commit.is_some()
             && report.commit.as_ref()==state.and_then(|state|state.head.as_ref())=>(SyncBar::Current,crate::tr!("Synchron")),
         wire::TargetPhase::Current if state.and_then(|state|state.head.as_ref()).is_none() =>
-            (SyncBar::Unknown, crate::tr!("Abgleich ausstehend")),
-        _=>(SyncBar::Unknown,crate::tr!("Lokale Kopie weicht vom Factory-Stand ab")),
+            (SyncBar::Technical, crate::tr!("Abgleich ausstehend")),
+        _=>(SyncBar::Technical,crate::tr!("Lokale Kopie weicht vom Factory-Stand ab")),
     }
 }
 
@@ -192,7 +192,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
     let waiting=state.integration.waiting>0 || state.integration.blocked
         || !state.conflict.is_empty() || active.is_some();
     let color=if state.integration.working || active.as_ref().is_some_and(|r|r.working) {BLUE}
-        else if waiting {AMBER}
+        else if waiting {crate::app::PURPLE}
         else if state.head.is_some() {GREEN} else {MUTED};
     let status=active.as_ref().map_or_else(|| {
         if state.integration.working {crate::tr!("Projekt-Merger synchronisiert.")}
@@ -272,7 +272,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<=wire::LOCAL_TARGET_FRESHNESS_MS;
             let color=if !connected {MUTED} else {match target.phase {
                 wire::TargetPhase::Syncing=>BLUE,wire::TargetPhase::LocalChanges=>crate::app::AMBER,
-                wire::TargetPhase::Unavailable=>AMBER,_ if current=>GREEN,_=>MUTED,
+                wire::TargetPhase::Unavailable=>crate::app::PURPLE,_ if current=>GREEN,_=>crate::app::PURPLE,
             }};
             design::sync_status_tile(ui,&target.name,target_label(target.phase,current,connected),color,|ui| {
             ui.add(egui::Label::new(&target.path).wrap());
@@ -340,14 +340,17 @@ impl Status {
     fn color(self) -> Color32 {
         match self {
             Self::NeedsInput => RED,
-            Self::Retrying | Self::LocalChanges | Self::Queued | Self::Syncing | Self::Unknown => AMBER,
+            Self::LocalChanges => AMBER,
+            Self::Syncing => BLUE,
+            Self::Retrying | Self::Queued | Self::Unknown => crate::app::PURPLE,
             Self::Current => GREEN, Self::Offline => MUTED,
         }
     }
     fn icon(self) -> &'static str {
         use egui_phosphor::regular as icons;
         match self {
-            Self::NeedsInput | Self::Retrying => icons::WARNING, Self::Current => icons::CHECK,
+            Self::NeedsInput => icons::WARNING_CIRCLE, Self::Current => icons::CHECK_CIRCLE,
+            Self::Syncing => icons::GEAR_SIX,
             Self::LocalChanges => icons::BOX_ARROW_UP,
             Self::Offline => icons::CLOUD_SLASH,
             _ => icons::CLOCK,
@@ -822,7 +825,7 @@ mod tests {
         app.settings.local_copies.push(crate::persistence::LocalCopy {
             server:app.server.clone(),project,path:"/checkout".into(),
         });
-        assert_eq!(personal_status(&app).0, SyncBar::Unknown);
+        assert_eq!(personal_status(&app).0, SyncBar::Technical);
         let head=app.snapshot.as_ref().unwrap().project_sync[&project].head.clone();
         app.header_presence = Some(crate::connection_info::HeaderPresence {
             runners: vec![],
@@ -834,14 +837,14 @@ mod tests {
         app.local_copy_status.insert(project,report.clone());
         assert_eq!(personal_status(&app).0, SyncBar::Current);
         for (phase,expected) in [(wire::TargetPhase::LocalChanges,SyncBar::Action),
-            (wire::TargetPhase::Syncing,SyncBar::Syncing),(wire::TargetPhase::Unavailable,SyncBar::Action)] {
+            (wire::TargetPhase::Syncing,SyncBar::Syncing),(wire::TargetPhase::Unavailable,SyncBar::Failed)] {
             app.local_copy_status.get_mut(&project).unwrap().phase=phase;
             assert_eq!(personal_status(&app).0,expected);
         }
         app.local_copy_status.insert(project,wire::TargetReport {path:"/stale".into(),..report.clone()});
-        assert_eq!(personal_status(&app).0, SyncBar::Unknown);
+        assert_eq!(personal_status(&app).0, SyncBar::Technical);
         app.local_copy_status.insert(project,wire::TargetReport {commit:Some("f".repeat(40)),..report});
-        assert_eq!(personal_status(&app).0, SyncBar::Unknown);
+        assert_eq!(personal_status(&app).0, SyncBar::Technical);
     }
 
     #[test]
@@ -1074,7 +1077,7 @@ mod tests {
             let menu = app.backend.context().data(|d| d.get_temp::<egui::Rect>(
                 egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();
             assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
-                if t.galley.job.text == egui_phosphor::regular::CHECK && t.fallback_color == GREEN
+                if t.galley.job.text == egui_phosphor::regular::CHECK_CIRCLE && t.fallback_color == GREEN
                     && menu.contains(t.pos))), "{page:?}, filter {filter}");
         }
 
@@ -1103,8 +1106,8 @@ mod tests {
         });
         let contains = |output: &egui::FullOutput, icon: &str, color| output.shapes.iter().any(|s|
             matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == icon && t.fallback_color == color));
-        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK, GREEN));
-        let warning = egui_phosphor::regular::WARNING;
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
+        let warning = egui_phosphor::regular::WARNING_CIRCLE;
         app.local_copy_status.insert(project, wire::TargetReport {
             name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
             phase: wire::TargetPhase::LocalChanges,
@@ -1116,9 +1119,9 @@ mod tests {
 
         let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
         *targets = wire::LocalTargetActivity {waiting: 1, ..Default::default()};
-        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, AMBER));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, crate::app::PURPLE));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
-        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK, GREEN));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
 
         let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
         *targets = wire::LocalTargetActivity {waiting: 1, local_changes: true, ..Default::default()};
@@ -1131,8 +1134,8 @@ mod tests {
         evidence.confirmed = false;
         evidence.syncing = true;
         let first = draw(&app, 0.0);
-        assert!(contains(&first, egui_phosphor::regular::CLOCK, AMBER));
-        assert!(!contains(&first, egui_phosphor::regular::GEAR, BLUE));
+        assert!(contains(&first, egui_phosphor::regular::GEAR_SIX, BLUE));
+        assert!(!contains(&first, egui_phosphor::regular::CLOCK, AMBER));
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(), "conflict".into());
         assert_eq!(summary(&app),Status::Syncing,"Live automatic work takes priority over an old retry diagnostic");
@@ -1158,8 +1161,8 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
         assert_eq!(summary(&app), Status::NeedsInput);
         assert_eq!(Status::NeedsInput.color(), RED);
-        assert_eq!(Status::Retrying.color(), AMBER);
-        assert_eq!(Status::Syncing.color(), AMBER);
+        assert_eq!(Status::Retrying.color(), crate::app::PURPLE);
+        assert_eq!(Status::Syncing.color(), BLUE);
         assert_eq!(Status::LocalChanges.icon(), egui_phosphor::regular::BOX_ARROW_UP);
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.project_sync.get_mut(&project).unwrap().local_targets.blocked = false;
@@ -1180,10 +1183,10 @@ mod tests {
         let output=frame(&mut app,egui::vec2(1100.0,760.0),vec![]);
         let (_,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(
             egui::Id::new(("test-sync-tile","Factory")))).unwrap();
-        assert_eq!(color,AMBER);
+        assert_eq!(color,crate::app::PURPLE);
         assert!(shows(&output,crate::tr!("Wartet auf Integration")));
-        assert_eq!(Status::Retrying.color(),AMBER);
-        assert_eq!(Status::Queued.color(),AMBER);
+        assert_eq!(Status::Retrying.color(),crate::app::PURPLE);
+        assert_eq!(Status::Queued.color(),crate::app::PURPLE);
         let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
         let runner=snapshot.runners[0].id;
         snapshot.project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(),"Earlier Git attempt".into());

@@ -532,7 +532,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         intentShortcut(rows,project);
         navigationRow(rows,R.drawable.ic_list_checks,"Intents",section==Section.INTENTS,0,this::project);
         IntentFlow flow=new IntentFlow(snapshot);
-        LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",section==Section.SESSIONS,0,GREEN,()->sessionList(false));
+        LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",section==Section.SESSIONS,0,BLUE,()->sessionList(false));
         ImageButton quickDirect=iconButton(directsRow,R.drawable.ic_plus,"Neues Direct",()->{
             closeFlyout();createDirect();
         });
@@ -570,21 +570,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(status==syncIndicatorStatus)return;
         syncIndicatorStatus=status;
         syncIndicator.clearAnimation();
-            int image=switch(status){
-                case CURRENT -> R.drawable.ic_check_circle;
-                case RUNNING -> R.drawable.ic_clock;
-                case NEEDS_INPUT, RETRYING -> R.drawable.ic_warning_circle;
-                case LOCAL_CHANGES -> R.drawable.ic_box_arrow_up;
-                default -> R.drawable.ic_clock;
-            };
-            int color=switch(status){
-                case CURRENT -> GREEN;
-                case NEEDS_INPUT -> RED;
-                case RUNNING, RETRYING, LOCAL_CHANGES, QUEUED, UNKNOWN -> AMBER;
-                default -> MUTED;
-            };
-            syncIndicator.setImageResource(image);
-            syncIndicator.setColorFilter(color);
+            syncIndicator.setImageResource(status.icon());
+            syncIndicator.setColorFilter(status.color());
             syncIndicator.setTooltipText(status.label);
             syncMenuRow.setContentDescription("Synchronisierung · "+status.label);
     }
@@ -1264,8 +1251,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(sync.rows.isEmpty())text("Noch kein Runner für dieses Projekt bekannt.");
         for(ProjectSync.Row row:sync.rows){
             sectionLabel(page,row.name());
-            int color=switch(row.status()){case RETRYING,QUEUED->AMBER;case RUNNING->BLUE;case CURRENT->GREEN;default->MUTED;};
-            page.addView(pill(this,row.status().label,color),new LinearLayout.LayoutParams(-2,-2));
+            int color=row.status().color();
+            page.addView(statusPill(this,row.status().label,color),new LinearLayout.LayoutParams(-2,-2));
             text("Bestätigter Stand: "+(row.applied().isEmpty()?"Nicht bestätigt":row.applied()));
             if(row.pending()&&!row.connected())text("Reparatur gespeichert. Sie startet nach Wiederverbindung des Runners.");
             if(row.status()==ProjectSync.Status.RETRYING)text("Der Sync wird automatisch wiederholt. Details stehen im Log.");
@@ -1955,26 +1942,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){
         if(!online)return;
-        boolean acceptance=false,waiting=false,blocked=false,handoff=false,analyzing=false;
-        boolean question=flow.list("questions").stream().anyMatch(MainActivity::questionOpen);
-        for(JSONObject ticket:flow.list("tickets")){
-            int stage=flow.stage(ticket);
-            if(stage<0)continue;
-            if(stage==IntentFlow.RESULT)acceptance=true;
-            else if(IntentFlow.permits(ticket,"implement"))handoff=true;
-            else if(flow.attention(ticket)==0)question=true;
-            else if(flow.attention(ticket)==1)blocked=true;
-            else if(IntentFlow.analyzing(ticket))analyzing=true;
-            else waiting=true;
-        }
-        blocked|=flow.list("intent_problems").stream().anyMatch(this::problemOpen);
-        boolean working=analyzing||flow.list("commands").stream().anyMatch(c->!"check_open_code".equals(c.optString("kind"))&&flow.working(c));
-        int image=question?R.drawable.ic_question:handoff?R.drawable.ic_chat_circle_text:working?R.drawable.ic_gear:
-            blocked?R.drawable.ic_warning_circle:waiting?R.drawable.ic_clock:acceptance?R.drawable.ic_check_circle:0;
-        if(image==0)return;
-        String hint=question?"Offene Fragen":handoff?"Diskussionsübergabe ausstehend":working?"Arbeit läuft":
-            blocked?"Aktion erforderlich":waiting?"Intents warten":"Warten auf Abnahme";
-        ImageView status=icon(image,question||handoff?AMBER:working?BLUE:blocked?RED:waiting?MUTED:GREEN);
+        int color=flow.overviewColor();
+        if(color==0)return;
+        String hint=color==RED?"Fehler beheben":color==AMBER?"Antwort oder Entscheidung erforderlich":
+            color==BLUE?"Factory arbeitet":color==PURPLE?"Intents warten auf Technik":"Bereit";
+        ImageView status=icon(statusIcon(color),color);
         status.setTooltipText(hint);row.setContentDescription("Overview · "+hint);
         row.addView(status,new LinearLayout.LayoutParams(dp(18),dp(18)));
     }
@@ -1982,34 +1954,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return IntentFlow.field(ticket,"key");
     }
     private View intentStatusBadge(IntentFlow flow,JSONObject ticket,boolean working){
-        int color=IntentFlow.intentColor(ticket);
-        TextView badge=pill(this,flow.status(ticket),color);
-        if(IntentFlow.analyzing(ticket)){
-            LinearLayout row=new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            var background=badge.getBackground();
-            row.setPaddingRelative(badge.getPaddingStart(),badge.getPaddingTop(),badge.getPaddingEnd(),badge.getPaddingBottom());
-            badge.setBackground(null);badge.setPadding(0,0,0,0);
-            row.setBackground(background);
-            ImageView gear=icon(R.drawable.ic_gear_six,color);
-            LinearLayout.LayoutParams gearParams=new LinearLayout.LayoutParams(dp(14),dp(14));
-            gearParams.setMarginEnd(dp(4));
-            row.addView(gear,gearParams);row.addView(badge,new LinearLayout.LayoutParams(-2,-2));
-            if(online){
-                var spin=new android.view.animation.RotateAnimation(0,360,
-                    android.view.animation.Animation.RELATIVE_TO_SELF,.5f,android.view.animation.Animation.RELATIVE_TO_SELF,.5f);
-                spin.setDuration(2400);
-                spin.setRepeatCount(android.view.animation.Animation.INFINITE);
-                spin.setInterpolator(new android.view.animation.LinearInterpolator());
-                gear.startAnimation(spin);
-            }
-            return row;
-        }
-        if(working){
-            var gear=getDrawable(R.drawable.ic_gear_six);if(gear!=null){gear=gear.mutate();gear.setTint(color);gear.setBounds(0,0,dp(14),dp(14));}
-            badge.setCompoundDrawablesRelative(gear,null,null,null);badge.setCompoundDrawablePadding(dp(4));
-        }
-        return badge;
+        return statusPill(this,flow.status(ticket),IntentFlow.intentColor(ticket));
     }
     private void intentCard(LinearLayout list,IntentFlow flow,JSONObject ticket,boolean preview){
         int statusColor=IntentFlow.intentColor(ticket);
@@ -2302,7 +2247,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(history.isEmpty())emptyList(page,"Noch keine Releases.");
         for(JSONObject release:history){
             String status=ProjectRelease.status(release);
-            inboxEntry(page,R.drawable.ic_play,"",date(release.optLong("started_unix_ms")),IntentFlow.field(release,"script"),status,IntentFlow.color(status),()->releaseDetail(release.optString("id")));
+            inboxEntry(page,R.drawable.ic_play,"",date(release.optLong("started_unix_ms")),IntentFlow.field(release,"script"),status,IntentFlow.pillColor(status),()->releaseDetail(release.optString("id")));
         }
     }
     private void releaseEditor(String project,JSONObject definition,List<JSONObject> runners){
@@ -2382,7 +2327,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         java.util.function.Consumer<JSONObject> render=data->{
             JSONObject run=data.optJSONObject("release");if(run==null)return;
             String status=ProjectRelease.status(run);
-            addControl(page,pill(this,status,IntentFlow.color(status)),false);
+            addControl(page,statusPill(this,status,IntentFlow.pillColor(status)),false);
             text(date(run.optLong("started_unix_ms")));
             JSONObject runner=find("runners",run.optString("runner"));text("Runner: "+(runner==null?run.optString("runner"):runner.optString("name")));
             text("Skriptversion: "+run.optString("script"));
@@ -2832,7 +2777,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         info.setPadding(dp(14),dp(14),dp(14),dp(8));info.setBackgroundColor(PANEL);
         LiveConversation live=new LiveConversation(id,null,back,transcript,
             id.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id")));
-        live.titleStatus=pill(this,"",MUTED);
+        live.titleStatus=statusPill(this,"",MUTED);
         live.titleStatus.setMaxWidth(dp(104));
         truncate(live.titleStatus);
         LinearLayout.LayoutParams statusSpace=new LinearLayout.LayoutParams(-2,-2);
@@ -3260,13 +3205,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     titleStatus.setVisibility(namedIntent==null?View.GONE:View.VISIBLE);
                     if(namedIntent!=null){
                         bindIntentTitle(screenHeading,namedIntent,true);
-                        TextView style=pill(MainActivity.this,status,flow.conversationColor(run,ticket));
-                        titleStatus.setText(status);titleStatus.setTextColor(style.getCurrentTextColor());
-                        titleStatus.setBackground(style.getBackground());titleStatus.setTooltipText(status);
+                        updateStatusPill(titleStatus,status,flow.conversationColor(run,ticket));
                     }else{
                         screenHeading.setTag(null);screenHeading.setText("OpenCode");screenHeading.setTooltipText(null);
                         TextView name=label(MainActivity.this,title,17,TEXT);truncate(name);info.addView(name);
-                        TextView badge=pill(MainActivity.this,status,flow.conversationColor(run,ticket));
+                        TextView badge=statusPill(MainActivity.this,status,flow.conversationColor(run,ticket));
                         LinearLayout.LayoutParams badgeSpace=new LinearLayout.LayoutParams(-2,-2);
                         badgeSpace.setMargins(0,dp(8),0,dp(6));info.addView(badge,badgeSpace);
                     }
@@ -4436,7 +4379,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         top.addView(titleView,new LinearLayout.LayoutParams(0,-2,1));
         if(ticket!=null)bindIntentTitle(titleView,ticket,false,card);
         LinearLayout.LayoutParams pillParams=new LinearLayout.LayoutParams(-2,-2);pillParams.setMarginStart(dp(6));
-        TextView badge=pill(this,status,color);badge.setMaxWidth(dp(115));top.addView(badge,pillParams);
+        TextView badge=statusPill(this,status,color);badge.setMaxWidth(dp(115));top.addView(badge,pillParams);
         if(!details.isEmpty()){
             TextView metadata=label(this,inboxPreview(details),13,MUTED);
             truncate(metadata);metadata.setPaddingRelative(dp(28),dp(5),0,0);card.addView(metadata);

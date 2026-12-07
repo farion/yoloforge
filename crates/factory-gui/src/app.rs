@@ -17,6 +17,7 @@ use std::{
 
 pub const BLUE: Color32 = Color32::from_rgb(54, 139, 231);
 pub const GREEN: Color32 = Color32::from_rgb(93, 203, 137);
+pub const PURPLE: Color32 = Color32::from_rgb(180, 143, 235);
 pub const RED: Color32 = Color32::from_rgb(248, 116, 107);
 pub const MUTED: Color32 = Color32::from_rgb(173, 180, 192);
 pub(crate) const WINDOW_TITLE: &str = "YoloForge";
@@ -4342,6 +4343,21 @@ pub(crate) fn configure_style(ctx: &egui::Context) {
 pub fn badge(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
     crate::design::badge_frame(color.gamma_multiply(0.15)).show(ui, |ui| {
         ui.label(RichText::new(text.into()).color(color).strong());
+    });
+}
+pub fn status_badge(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
+    crate::design::badge_frame(color.gamma_multiply(0.15)).show(ui, |ui| {
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let (_, rect) = ui.allocate_space(egui::vec2(12.0,12.0));
+            let angle = if color == BLUE {
+                ui.ctx().request_repaint_after(Duration::from_millis(33));
+                Some((ui.input(|i|i.time).rem_euclid(2.4)/2.4) as f32 * std::f32::consts::TAU)
+            } else { None };
+            crate::design::paint_status_icon(ui,rect.center(),12.0,color,angle);
+            ui.label(RichText::new(text.into()).color(color).strong());
+        });
     });
 }
 pub fn card() -> egui::Frame {

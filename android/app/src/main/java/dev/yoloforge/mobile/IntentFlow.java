@@ -536,16 +536,31 @@ final class IntentFlow {
         };
     }
     String status(JSONObject ticket){
-        return analyzing(ticket)?"Analysiere Intent":state(ticket).label(true);
+        return analyzing(ticket)&&"working".equals(state(ticket).pillStatus())?"Analysiere Intent":state(ticket).label(true);
     }
     static int intentColor(JSONObject ticket){
-        return switch(state(ticket).tone()){
-            case "neutral" -> MUTED;
-            case "info" -> BLUE;
-            case "warning" -> AMBER;
+        return stateColor(state(ticket));
+    }
+    private static int stateColor(IntentState state){
+        return switch(state.pillStatus()){
+            case "ready" -> GREEN;
+            case "working" -> BLUE;
+            case "technical" -> PURPLE;
+            case "user" -> AMBER;
             case "error" -> RED;
+            case "inactive" -> MUTED;
             default -> throw new IncompatibleServer();
         };
+    }
+    int overviewColor(){
+        int color=0,priority=-1;
+        for(JSONObject ticket:list("tickets")){
+            if(stage(ticket)<0)continue;
+            int candidate=intentColor(ticket);
+            int rank=candidate==RED?5:candidate==AMBER?4:candidate==BLUE?3:candidate==PURPLE?2:candidate==GREEN?1:0;
+            if(rank>priority){priority=rank;color=candidate;}
+        }
+        return color;
     }
     // Technical execution/history/question labels are not canonical Intent state labels.
     static int color(String status){
@@ -556,9 +571,23 @@ final class IntentFlow {
         return BLUE;
     }
     static int pillColor(String status){
+        for(IntentState state:IntentState.values())
+            if(state.de.equals(status)||state.en.equals(status))return stateColor(state);
+        String value=status.toLowerCase(java.util.Locale.ROOT);
+        if(value.contains("offline")||value.contains("deaktiviert")||value.contains("pausiert")||
+            Set.of("Entwurf","Abgebrochen","Archiv","Archiviert","Geschlossen","Session geschlossen","Runtime beendet").contains(status))return MUTED;
+        if(value.contains("fehlgeschlagen")||value.contains("blockiert")||value.contains("abgelehnt"))return RED;
+        if(value.contains("wartet auf opencode")||value.contains("antwort gespeichert")||
+            value.contains("wiederholung")||value.contains("eingereiht")||value.contains("wartet auf runner")||
+            value.contains("wartet auf session")||value.contains("wartet auf start")||
+            value.contains("orchestrator wartet")||value.contains("wartet auf laufzeit")||
+            value.contains("wartet auf ausführungsumgebung")||value.contains("warte auf")||
+            value.equals("wartend"))return PURPLE;
+        if(value.contains("antwort")||value.contains("entscheidung")||value.contains("abnahme")||
+            value.contains("einreichen")||value.equals("offen"))return AMBER;
         return switch(status){
-            case "Abgeschlossen", "Abgebrochen", "Beantwortet", "Archiv", "Geschlossen", "Session geschlossen", "Runtime beendet" -> MUTED;
-            default -> color(status);
+            case "Abgeschlossen", "Fertig", "Beantwortet", "Bereit", "Synchron", "Verbunden" -> GREEN;
+            default -> BLUE;
         };
     }
     int attention(JSONObject t){

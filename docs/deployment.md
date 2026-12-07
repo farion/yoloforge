@@ -72,8 +72,7 @@ Der lokale Tracking-Abgleich bleibt ein separater Vorgang.
 
 Die Migration schließt vorhandene wartende Intents ausschließlich dann ab,
 wenn ihre zugehörige Factory-Integration bereits einen gespeicherten
-Ergebnis-Commit enthält. Der Status `target_main_blocked` entfällt; alte
-Nachrichten werden lesekompatibel auf `target_main_pending` normalisiert.
+Ergebnis-Commit enthält. Alte Status-Aliase werden nicht mehr akzeptiert.
 Der technische Kompatibilitätsname `target_main_confirmed` bezeichnet jetzt
 den Abschluss im Factory-Stand, nicht eine lokale Checkout-Quittung.
 

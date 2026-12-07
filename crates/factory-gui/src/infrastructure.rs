@@ -95,20 +95,20 @@ pub(crate) fn runner_sync(status: Option<factory_protocol::project_sync::RunnerS
     let Some(status) = status else { return (crate::tr!("Sync-Status unbekannt").into(), MUTED); };
     if status.projects == 0 { return (crate::tr!("Keine Sync-Projekte").into(), MUTED); }
     if status.behind == 0 {
-        return if online { (crate::tr!("Sync aktuell").into(), BLUE) }
+        return if online { (crate::tr!("Sync aktuell").into(), GREEN) }
             else { (crate::tr!("Sync zuletzt aktuell").into(), MUTED) };
     }
     let behind = if status.behind == 1 { crate::tr!("1 Projekt hinterher").into() }
         else { crate::tr!("{} Projekte hinterher", status.behind) };
     if !online { return (behind, MUTED); }
     if status.blocked > 0 && status.syncing {
-        (crate::tr!("{} · Sync blockiert · Andere Syncs laufen", behind), AMBER)
+        (crate::tr!("{} · Sync blockiert · Andere Syncs laufen", behind), BLUE)
     } else if status.syncing {
         (crate::tr!("{} · Sync läuft", behind), BLUE)
     } else if status.blocked > 0 {
-        (crate::tr!("{} · Sync blockiert", behind), AMBER)
+        (crate::tr!("{} · Sync blockiert", behind), crate::app::PURPLE)
     } else {
-        (behind, MUTED)
+        (behind, crate::app::PURPLE)
     }
 }
 
@@ -200,7 +200,7 @@ impl Activity {
         } else if self.running > 0 {
             BLUE
         } else if self.queued > 0 {
-            AMBER
+            crate::app::PURPLE
         } else {
             GREEN
         }
@@ -301,7 +301,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
         status:if app.online {crate::tr!("Verbunden")} else {"Offline"}.into(),activity:activity.text(),
         sync:None,
         detail:crate::tr!("{}\nVersion: {}\nBoot: {}\nNur der aktuell verbundene Factory-Server ist bekannt.", app.server,app.snapshot.as_ref().map_or(crate::tr!("unbekannt"),|s|s.server_version.as_str()),app.snapshot.as_ref().map_or_else(||crate::tr!("unbekannt").into(),|s|s.boot_id.to_string())),
-        color:if app.online {GREEN} else {AMBER}};
+        color:if app.online {GREEN} else {MUTED}};
     let edges = clients
         .iter()
         .map(|c| {

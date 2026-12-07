@@ -31,15 +31,7 @@ fn main() {
     let mut code=String::from(
         "#[derive(Clone,Copy,Debug,Eq,PartialEq,serde::Serialize,serde::Deserialize)]\n\
          pub enum TicketState {\n");
-    let aliases=setting("aliases").split(',').map(|alias|
-        alias.split_once(':').expect("Invalid legacy state alias")).collect::<Vec<_>>();
-    for (old,variant) in &aliases {
-        assert!(!codes.contains(old) && variants.contains(variant),"Invalid legacy state alias");
-    }
     for row in &rows {
-        for (old,variant) in &aliases {
-            if *variant==row[1] {code.push_str(&format!("#[serde(alias={old:?})]\n"));}
-        }
         code.push_str(&format!("#[serde(rename={:?})] {},\n",row[0],row[1]));
     }
     code.push_str("}\nimpl TicketState {\npub const ALL:&'static [Self]=&[");
@@ -69,9 +61,15 @@ fn main() {
         assert!(tones.len()<=1,"Conflicting intent presentation tone");
         code.push_str(&format!("Self::{}=>{:?},",row[1],tones.first().copied().unwrap_or("info")));
     }
+    code.push_str("}}\npub const fn pill_status(self)->&'static str {match self {");
+    for row in &rows {
+        let statuses=["ready","working","technical","user","error","inactive"].into_iter().filter(|status|
+            setting(&format!("pill_{status}")).split(',').any(|v|v==row[1])).collect::<Vec<_>>();
+        assert_eq!(statuses.len(),1,"Every Intent needs exactly one pill status: {}",row[0]);
+        code.push_str(&format!("Self::{}=>{:?},",row[1],statuses[0]));
+    }
     code.push_str("}}\npub fn parse(raw:&str)->Option<Self> {match raw {");
     for row in &rows {code.push_str(&format!("{:?}=>Some(Self::{}),",row[0],row[1]));}
-    for (old,variant) in &aliases {code.push_str(&format!("{old:?}=>Some(Self::{variant}),"));}
     code.push_str("_=>None}}\n}\n");
     code.push_str(&format!("pub const INTENT_STATE_CAPABILITY:&str={:?};\n",
         setting("capability")));

@@ -192,7 +192,7 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         WHERE t.project_id=$1 AND COALESCE(a.merge_source,parent.merge_source,
             a.approved_publication_source,c.id)=$2
         AND t.status IN ('integration_queued','integration_retry','integration_checkout_blocked',
-          'integration_checkout_resume','target_main_pending','target_main_blocked',
+           'integration_checkout_resume','target_main_pending',
           'target_main_confirmed','legacy_factory_confirmed')
         AND NOT t.draft
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
@@ -244,10 +244,6 @@ pub(super) fn install_contract(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(&format!("
         SET CONSTRAINTS ALL IMMEDIATE;
         ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_status_check;
-        UPDATE tickets SET status=CASE status
-            WHEN 'discussion_uncertain' THEN 'discussion_waiting_runner'
-            WHEN 'implementation_uncertain' THEN 'implementation_waiting_runner' ELSE status END
-            WHERE status IN ('discussion_uncertain','implementation_uncertain');
         ALTER TABLE tickets ADD CONSTRAINT tickets_status_check CHECK(status IN ({codes}));
         CREATE INDEX IF NOT EXISTS tickets_project_lifecycle ON tickets
             (project_id,factory_intent_lifecycle(status),created_ms,id);
@@ -333,7 +329,7 @@ mod tests {
         for state in [TicketState::StateUnresolved,TicketState::DiscussionNeedsDecision,
             TicketState::DiscussionNeedsReply] {assert!(state.requires_attention());}
         assert!(!TicketState::TargetMainPending.requires_attention());
-        assert_eq!(TicketState::parse("target_main_blocked"),Some(TicketState::TargetMainPending));
+        assert_eq!(TicketState::parse("target_main_blocked"),None);
     }
 
     #[test]
