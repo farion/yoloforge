@@ -1,4 +1,4 @@
-use crate::{app::App, dialogs::Dialog, model::*};
+use crate::{app::App, design, dialogs::Dialog, model::*};
 use factory_core::*;
 use factory_protocol::*;
 use serde_json::json;

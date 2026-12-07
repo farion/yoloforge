@@ -186,8 +186,10 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
 }
 
 fn prepare(root:&Path,bundle:&Path,oid:&str) -> Result<()> {
+    ensure!(valid_git_oid(oid),"Invalid validation commit");
     std::fs::create_dir(root)?;
-    crate::workspace::git(root,&["init","--quiet"])?;
+    crate::workspace::git(root,&["init","--quiet",
+        if oid.len()==64 {"--object-format=sha256"} else {"--object-format=sha1"}])?;
     crate::project_sync::import(root,oid,bundle)?;
     crate::workspace::git(root,&["-c","core.hooksPath=/dev/null","checkout","--detach",oid])?;
     ensure!(crate::workspace::git(root,&["rev-parse","HEAD"])?==oid,"Validation checkout differs from candidate");
@@ -207,7 +209,10 @@ mod tests {
         git(&["add","."]);git(&["commit","-qm","fixture"]);
         let oid=git(&["rev-parse","HEAD"]);
         std::fs::write(repo.join("value"),"uncommitted").unwrap();
-        let (_bundle_dir,bundle)=crate::project_sync::bundle(&repo,&oid,None).unwrap();
+        let bundle=directory.path().join("candidate.bundle");
+        let reference=format!("refs/factory/commits/{oid}");
+        git(&["update-ref",&reference,&oid]);
+        git(&["bundle","create",crate::workspace::git_path(&bundle).unwrap().as_ref(),&reference]);
         let source=directory.path().join("validation");
         prepare(&source,&bundle,&oid).unwrap();
         assert_eq!(std::fs::read_to_string(source.join("value")).unwrap(),"committed");
