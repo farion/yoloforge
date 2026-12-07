@@ -70,6 +70,13 @@ pub(super) fn migrate_search_provider(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn migrate_grep_ignore_case(tx: &Transaction<'_>) -> Result<()> {
+    let present: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content')
+        WHERE name='state_input_ignore_case_state')",[],|row|row.get(0))?;
+    if !present {tx.execute_batch(include_str!("archive_grep_ignore_case.sql"))?;}
+    Ok(())
+}
+
 pub(super) fn migrate_tool_namespace(tx: &Transaction<'_>) -> Result<()> {
     let present: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content_state_metadata_tool_calls')

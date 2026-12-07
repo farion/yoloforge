@@ -134,7 +134,7 @@ impl Journal {
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
         let tx = db.transaction()?;
         let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 23, "runner journal schema is too new");
+        ensure!(version <= SCHEMA_VERSION, "runner journal schema is too new");
         if version == 0 {
             tx.execute_batch(storage::SCHEMA_DDL)?;
             tx.execute_batch(harnesses::DDL)?;
@@ -183,6 +183,10 @@ impl Journal {
         if version < 23 {
             archive_outbox::migrate_search_provider(&tx)?;
             tx.execute_batch("PRAGMA user_version=23")?;
+        }
+        if version < 24 {
+            archive_outbox::migrate_grep_ignore_case(&tx)?;
+            tx.execute_batch("PRAGMA user_version=24")?;
         }
         let json_artifacts: i64 = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",

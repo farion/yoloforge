@@ -37,7 +37,7 @@ tool_input = dict(texts("command","workdir","description","filePath","path","pat
     "language","prompt","subagent_type","session_id","task_id","skill","name","topic",
     "recipient_name","model","start","end","aspect","resolution","id","title","glob"),
     **nums("offset","limit","timeout","duration","max"), replaceAll=B, recursive=B,
-    caseSensitive=B, literal=B, hidden=B, background=B, sound=B, enqueue=B,
+    caseSensitive=B, ignoreCase=B, literal=B, hidden=B, background=B, sound=B, enqueue=B,
     paths=arr(T), images=arr(T), references=arr(T),
     questions=arr(dict(texts("header","question"), multiple=B,custom=B,
         options=arr(texts("label","description")))),
@@ -50,7 +50,7 @@ tool_inputs = {
     "shell":["command","workdir","description","timeout","background","max"],
     "bash":["command","workdir","description","timeout","background","max"],
     "glob":["pattern","path","hidden","limit"],
-    "grep":["pattern","path","include","literal","caseSensitive","limit","glob","hidden"],
+    "grep":["pattern","path","include","literal","caseSensitive","ignoreCase","limit","glob","hidden"],
     "webfetch":["url","format","timeout"], "websearch":["query"],
     "execute":["code"],
     "task":["description","prompt","subagent_type","session_id","task_id","model"],
@@ -262,6 +262,10 @@ outputs[ROOT/"crates/factoryd/postgres/099_archive_search_provider.sql"]=shell_m
     "\n".join(sql),prefixes=("state_metadata_provider",),description="lossless search provider metadata extension")
 outputs[ROOT/"crates/factory-runner/src/journal/archive_search_provider.sql"]=shell_max_upgrade(
     runner_ddl(),sqlite=True,prefixes=("state_metadata_provider",),description="lossless search provider metadata extension")
+outputs[ROOT/"crates/factoryd/postgres/102_archive_grep_ignore_case.sql"]=shell_max_upgrade(
+    "\n".join(sql),prefixes=("state_input_ignore_case","input_ignore_case"),description="lossless grep ignoreCase extension")
+outputs[ROOT/"crates/factory-runner/src/journal/archive_grep_ignore_case.sql"]=shell_max_upgrade(
+    runner_ddl(),sqlite=True,prefixes=("state_input_ignore_case","input_ignore_case"),description="lossless grep ignoreCase extension")
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check",action="store_true",help="Read-only: fail if any shared Rust/Factory SQL/Runner SQL output is stale")
 args=parser.parse_args()
