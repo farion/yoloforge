@@ -143,7 +143,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   mit Handlungsbedarf orange, Fehler rot und Informationen blau. Bei zugehörigem
   Projekt mit Logo steht dieses links im Toast; globale Toasts haben kein Logo.
 - **Hover und Linien:** Buttons (auch farbige Hauptaktionen), Tabs und Menüs
-  verwenden dieselbe Hoverfarbe aus `design::HOVER_FILL`. Buttons haben keine
+  verwenden dieselbe Hoverfarbe aus `design::HOVER_FILL`. Der Plus-Button im
+  Directs-Menü hebt sich bei direktem Hover heller von der Zeile ab. Buttons haben keine
   Rahmenlinie. Horizontale/vertikale Trennlinien und neutrale Flächenrahmen
   verwenden `design::SEPARATOR_COLOR`: hellerer Ton der Hintergrundfarbe,
   kein neutrales Framework-Grau. Statusfarben und Fokusakzente bleiben erhalten.

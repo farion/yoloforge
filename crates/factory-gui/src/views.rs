@@ -428,7 +428,7 @@ impl App {
                                            let reason = blocked.or(snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s)))
                                                .or(self.settings.project.is_none().then_some(crate::tr!("Kein Projekt ausgewählt")));
                                            let add = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui|
-                                               design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Neue manuelle Session"), reason)).inner;
+                                                design::navigation_icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Neue manuelle Session"), reason)).inner;
                                            if add.clicked() {
                                                if let Some(project) = self.settings.project { crate::directs::create(self, project); }
                                            }
