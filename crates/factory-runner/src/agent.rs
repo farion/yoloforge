@@ -329,7 +329,7 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
                 std::path::Path::new(&workspace.path)).await?;
         }
         if command.agent_spec.as_ref().is_some_and(|spec|spec.role==factory_protocol::releases::AGENT_ROLE) {
-            if let (Some((factory,registration)),Some(spec))=(factory,command.workspace_spec.as_ref()) {
+            if let Some((factory,registration))=factory {
                 if let Some(run)=factory.runner_project_check_runs(command.runner_id,registration,command.id).await?.into_iter()
                     .find(|run|matches!(run.state.as_str(),"failed"|"script_error")) {
                     // Import only Git objects. The user's live checkout and
