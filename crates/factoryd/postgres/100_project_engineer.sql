@@ -23,9 +23,12 @@ CREATE TABLE project_engineer_publications (
 );
 CREATE TABLE project_engineer_requests (
     project_id TEXT PRIMARY KEY REFERENCES projects(id),
-    reason_utf8 BYTEA NOT NULL,
+    reason_utf8 BYTEA,
+    validation_run TEXT REFERENCES project_validation_runs(id),
+    release_id TEXT REFERENCES project_releases(id),
     requested_ms BIGINT NOT NULL,
-    command_id TEXT REFERENCES commands(id)
+    command_id TEXT REFERENCES commands(id),
+    CHECK (num_nonnulls(reason_utf8,validation_run,release_id)=1)
 );
 CREATE TABLE project_engineer_release_requests (
     command_id TEXT PRIMARY KEY REFERENCES commands(id),

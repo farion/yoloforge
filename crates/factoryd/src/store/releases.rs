@@ -206,11 +206,7 @@ impl Store {
         }
         save(&tx, &release, &log)?;
         if release.status==Status::Failed {
-            super::project_checks::request_engineer(&tx,release.project,&format!(
-                "Release {} failed. Diagnose and repair technical script/tooling errors without weakening checks. \
-                Preserve the run history. Inspect tags, uploads and deployment receipts before any retry; never \
-                repeat external effects blindly. Product errors belong to the Merger. Previous attributes: {}\nOutput:\n{}",
-                release.id,serde_json::to_string(&release.attributes)?,log))?;
+            super::project_checks::request_release_repair(&tx,release.project,release.id)?;
         }
         tx.commit()?;
         if release.status != Status::Running {

@@ -60,11 +60,28 @@ pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>
 }
 
 pub(super) fn request_engineer(db: &Transaction<'_>, project: ProjectId, reason: &str) -> Result<()> {
-    db.execute("INSERT INTO project_engineer_requests(project_id,reason_utf8,requested_ms)
-        VALUES($1,$2,$3) ON CONFLICT(project_id) DO UPDATE SET reason_utf8=excluded.reason_utf8,
+    request_source(db,project,Some(reason.as_bytes()),None,None)
+}
+
+pub(super) fn request_release_repair(db:&Transaction<'_>,project:ProjectId,release:RequestId) -> Result<()> {
+    request_source(db,project,None,None,Some(release))
+}
+
+fn request_source(db:&Transaction<'_>,project:ProjectId,reason:Option<&[u8]>,
+    validation:Option<RequestId>,release:Option<RequestId>) -> Result<()> {
+    db.execute("INSERT INTO project_engineer_requests(project_id,reason_utf8,validation_run,release_id,requested_ms)
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT(project_id) DO UPDATE SET reason_utf8=excluded.reason_utf8,
+        validation_run=excluded.validation_run,release_id=excluded.release_id,
         requested_ms=excluded.requested_ms,command_id=NULL",
-        params![project.to_string(),reason.as_bytes(),crate::unix_ms()])?;
+        params![project.to_string(),reason,validation.map(|id|id.to_string()),release.map(|id|id.to_string()),crate::unix_ms()])?;
     Ok(())
+}
+
+fn excerpt(bytes:&[u8]) -> String {
+    let mut start=bytes.len().saturating_sub(32*1024);
+    while start<bytes.len() && bytes[start]&0xc0==0x80 {start+=1;}
+    format!("{}{}",if start>0 {"[Output tail; the complete log remains in the run history]\n"} else {""},
+        String::from_utf8_lossy(&bytes[start..]))
 }
 
 impl Store {
@@ -287,11 +304,7 @@ impl Store {
             params![state,log,input.exit_code,input.exit_code.map(|_|crate::unix_ms()),crate::unix_ms()+LEASE,id.to_string()])?;
         let project:ProjectId=project.parse().map_err(|_|StoreError::Internal)?;
         if matches!(state,"failed"|"script_error") {
-            request_engineer(&db,project,&format!("Validation of integration #{integration}, commit {commit}, failed.\n\
-                Inspect the exact candidate and diagnose the failure. Repair script/tooling problems only. \
-                Do not weaken tests. For a product defect do not change product code; finish with the exact line \
-                FACTORY_CHECK_PRODUCT_ERROR:{id}\nRunner output:\n{}",
-                String::from_utf8_lossy(&log)))?;
+            request_source(&db,project,None,Some(id),None)?;
         }
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
@@ -316,10 +329,33 @@ impl Store {
         let reason={
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
             let missing=observation.validation.is_none() || !matches!(candidate.configuration,releases::Configuration::Ready(_));
-            let requested=db.query_row("SELECT reason_utf8 FROM project_engineer_requests WHERE project_id=$1
+            let requested=db.query_row("SELECT reason_utf8,validation_run,release_id FROM project_engineer_requests WHERE project_id=$1
                 AND (command_id IS NULL OR EXISTS(SELECT 1 FROM commands c WHERE c.id=command_id AND c.state='failed'))",
-                [project.to_string()],|r|r.get::<_,Vec<u8>>(0)).optional()?;
-            requested.map(|b|String::from_utf8_lossy(&b).into_owned()).or_else(||missing.then(||
+                [project.to_string()],|r|Ok((r.get::<_,Option<Vec<u8>>>(0)?,r.get::<_,Option<String>>(1)?,
+                    r.get::<_,Option<String>>(2)?))).optional()?;
+            let requested=match requested {
+                Some((Some(reason),_,_))=>Some(String::from_utf8_lossy(&reason).into_owned()),
+                Some((_,Some(id),_))=>{
+                    let (integration,commit,log)=db.query_row("SELECT integration,commit_oid,log_utf8
+                        FROM project_validation_runs WHERE id=$1",[&id],
+                        |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Vec<u8>>(2)?)))?;
+                    Some(format!("Validation of integration #{integration}, commit {commit}, failed.\n\
+                        Inspect the exact candidate (git show {commit}) and diagnose the failure. Repair script/tooling \
+                        problems only. Do not weaken tests. For a product defect do not change product code; finish with \
+                        the exact line FACTORY_CHECK_PRODUCT_ERROR:{id}\nRunner output:\n{}",excerpt(&log)))
+                },
+                Some((_,_,Some(id)))=>{
+                    let (release,log,_)=super::catalog_storage::query_releases(&db,
+                        "WHERE project_id=$1 AND id=$2",params![project.to_string(),id])?
+                        .pop().ok_or(StoreError::NotFound)?;
+                    Some(format!("Release {} failed. Diagnose and repair technical script/tooling errors without \
+                        weakening checks. Preserve the run history. Inspect tags, uploads and deployment receipts \
+                        before any retry; never repeat external effects blindly. Product errors belong to the Merger. \
+                        Previous attributes: {}\nOutput:\n{}",release.id,serde_json::to_string(&release.attributes)?,excerpt(log.as_bytes())))
+                },
+                _=>None,
+            };
+            requested.or_else(||missing.then(||
                 "Set up .factory/release.sh and .factory/validate.sh for this project. Inspect its actual language, \
                 build system and existing CI. Run the validation without test services, repair tooling problems, \
                 commit the scripts and report the result. Never weaken or remove tests.".into()))
