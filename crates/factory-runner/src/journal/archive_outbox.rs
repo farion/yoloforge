@@ -51,6 +51,18 @@ pub(super) const DDL: &str = concat!(
     include_str!("archive_native.sql")
 );
 
+pub(super) fn migrate_shell_max(tx: &Transaction<'_>) -> Result<()> {
+    // Older migrations create the latest native tables directly. Only an
+    // existing v19/v20 archive needs the additive columns.
+    let present: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content')
+         WHERE name='state_input_max_state')", [], |row| row.get(0))?;
+    if !present {
+        tx.execute_batch(include_str!("archive_shell_max.sql"))?;
+    }
+    Ok(())
+}
+
 // ============================================================================
 // u64 text
 // ============================================================================
@@ -1415,6 +1427,61 @@ mod tests {
             "files": [],
             "exit": "Infinity"
         })
+    }
+
+    #[test]
+    fn shell_max_upgrade_retains_existing_messages_and_roundtrips_all_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("archive.db");
+        let mut db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
+        let old_ddl = DDL.lines().filter(|line| !line.contains("_max_")).collect::<Vec<_>>().join("\n");
+        db.execute_batch(&old_ddl).unwrap();
+        let id = CommandId::new();
+        insert_command(&db, id);
+        // A pre-upgrade message must survive the additive migration.
+        let tx = db.transaction().unwrap();
+        save(&tx, &record(id)).unwrap();
+        tx.commit().unwrap();
+        db.execute("UPDATE archive_outbox SET batch_present=1,session_id='ses',
+                    revision='1',captured_ms='1',final_scan_complete=0 WHERE command_id=?1",
+                    [id.to_string()]).unwrap();
+        db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id)
+                    VALUES(?1,0,1,'existing')", [id.to_string()]).unwrap();
+        let tx = db.transaction().unwrap();
+        migrate_shell_max(&tx).unwrap();
+        migrate_shell_max(&tx).unwrap();
+        assert_eq!(tx.query_row("SELECT message_id FROM archive_native", [], |r| r.get::<_,String>(0)).unwrap(),"existing");
+        tx.commit().unwrap();
+        let id = CommandId::new();
+        insert_command(&db, id);
+        let mut original = record(id);
+        let mut messages = Vec::new();
+        for collection in ["content","parts"] {
+            for nested in [false,true] {
+                for max in [json!(4096),json!(u64::MAX),json!(-0.0),Value::Null] {
+                    let input = json!({"command":"printf test","max":max});
+                    let part = if nested {
+                        json!({"type":"tool","name":"shell","state":{"status":"completed","input":input}})
+                    } else {json!({"type":"tool","name":"shell","input":input})};
+                    messages.push(json!({"id":format!("msg_{}",messages.len()),(collection):[part]}));
+                }
+            }
+        }
+        original.archive.pending = Some(ArchiveBatch {
+            session_id:"ses".into(), revision:1, captured_unix_ms:1,
+            final_scan_complete:false, messages,
+        });
+        let tx = db.transaction().unwrap();
+        save(&tx, &original).unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        let db = Connection::open(&path).unwrap();
+        let restored = load(&db,id).unwrap();
+        assert_eq!(serde_json::to_vec(&restored.pending).unwrap(),
+            serde_json::to_vec(&original.archive.pending).unwrap());
+        assert!(db.execute("UPDATE archive_native_content SET state_input_max_state=2,
+            state_input_max_signed=1,state_input_max_real=2.0", []).is_err());
     }
 
     #[test]

@@ -39,7 +39,7 @@ fn legacy_fingerprint_v1_v11_preserves_absent_null_and_digest_through_disk_reope
                 let journal=Journal::open(&path,"http://test",runner).unwrap();
                 let record=journal.record(id).unwrap().unwrap();
                 assert_eq!(serde_json::to_value(&record.agent).unwrap(),value["agent"]);
-                assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),20);
+                assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),21);
                 assert_eq!(journal.db.query_row("SELECT legacy_idle_result_fingerprint_present FROM agent_executions WHERE command_id=?1",
                     [id.to_string()],|r|r.get::<_,bool>(0)).unwrap(),present);
                 let mut changed=record.clone();
@@ -96,7 +96,7 @@ fn legacy_fingerprint_v19_upgrade_defaults_to_absent_without_changing_records() 
         let journal=Journal::open(&path,"http://test",runner).unwrap();
         let restored=journal.record(record.command.id).unwrap().unwrap();
         assert_eq!(serde_json::to_value(restored).unwrap(),serde_json::to_value(&record).unwrap());
-        assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),20);
+        assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),21);
         assert!(journal.db.execute("UPDATE agent_executions SET legacy_idle_result_fingerprint_present=2",[]).is_err());
         assert!(journal.db.execute("UPDATE agent_executions SET legacy_idle_result_fingerprint_value=?1",["A".repeat(64)]).is_err());
         for invalid in ["short".into(),"g".repeat(64),format!("{}\0","a".repeat(64))] {
@@ -142,7 +142,7 @@ fn execution(stream:StreamId)->Execution {
 fn schema_has_no_record_tree_or_independent_header_projection() {
     let dir=tempfile::tempdir().unwrap();
     let journal=Journal::open(&dir.path().join("journal.db"),"http://test",RunnerId::new()).unwrap();
-    assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),20);
+    assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),21);
     assert_eq!(journal.db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='command_nodes'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     let mut statement=journal.db.prepare("PRAGMA table_info(commands)").unwrap();
     let columns=statement.query_map([],|r|r.get::<_,String>(1)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();

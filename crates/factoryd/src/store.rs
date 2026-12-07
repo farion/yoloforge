@@ -23,7 +23,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 92;
+pub const SCHEMA_VERSION: u32 = 93;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -306,6 +306,11 @@ impl Store {
                 .map_err(|error|anyhow::anyhow!("Reviewer state migration failed: {error:?}"))?;
             tx.execute_batch("UPDATE factory_schema SET version=92")?;
             version=92;
+        }
+        if version == 92 {
+            tx.execute_batch(include_str!("../postgres/093_archive_shell_max.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=93")?;
+            version=93;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

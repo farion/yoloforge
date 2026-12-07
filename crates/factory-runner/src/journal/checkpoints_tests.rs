@@ -165,7 +165,7 @@ fn v12_checkpoint_migration_preserves_exact_inputs_and_has_one_authority() {
                 .db
                 .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
                 .unwrap(),
-            20
+            21
         );
         let violations: i64 = journal
             .db
@@ -477,7 +477,7 @@ fn v1_upgrade_preserves_checkpoint_and_refuses_unmodeled_record_attributes() {
                     .db
                     .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
                     .unwrap(),
-                20
+                21
             );
         }
     }
