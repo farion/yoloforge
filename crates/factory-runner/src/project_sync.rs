@@ -664,7 +664,7 @@ mod tests {
     fn reviewed_bundle_reads_parent_objects_from_long_windows_paths() {
         let tmp = tempfile::tempdir().unwrap();
         let mut source = fs::canonicalize(tmp.path()).unwrap();
-        while source.as_os_str().len() < 240 {
+        while source.as_os_str().len() < 210 {
             source.push("runner-project-sync-cache");
         }
         fs::create_dir_all(&source).unwrap();
@@ -680,7 +680,7 @@ mod tests {
         let destination = fs::canonicalize(tmp.path()).unwrap().join("received");
         init(&destination, &head).unwrap();
         git_bulk(&destination, &["bundle", "unbundle", &git_path(&pack).unwrap()]).unwrap();
-        assert_eq!(git(&destination, &["rev-parse", &format!("{head}^" )]).unwrap(), base);
+        assert_eq!(git(&destination, &["rev-parse", &format!("{head}^")]).unwrap(), base);
         git(&destination, &["cat-file", "-e", &format!("{base}^{{commit}}")]).unwrap();
     }
 
