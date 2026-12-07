@@ -939,8 +939,10 @@ mod tests {
         for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
             frame(&mut app,size,vec![]);
             let output=frame(&mut app,size,vec![]);
-            assert!(shows(&output,crate::tr!("Projektprüfung fehlgeschlagen")));
-            assert!(shows(&output,&check_message(&check)));
+            let mut labels=Vec::new();
+            for shape in &output.shapes {crate::tests::shape_text(&shape.shape,&mut labels);}
+            assert!(labels.iter().any(|label|label.contains(crate::tr!("Projektprüfung fehlgeschlagen"))),"{labels:?}");
+            assert!(shows(&output,&check_message(&check)),"{labels:?}");
         }
         let mut finished=check;
         finished.repair_state=Some("succeeded".into());
