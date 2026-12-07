@@ -2275,8 +2275,15 @@ fn tool_row(ui: &mut egui::Ui, part: &Value) {
             ui.add_space(height);
             let source=matches!(name,"read"|"read_file").then(||input["filePath"].as_str()
                 .or(input["path"].as_str()).or(input["file_path"].as_str())).flatten();
-            if !native_blocks::source(ui,&output,source) {
-                read_activity_output(ui, &output, matches!(name, "shell" | "bash"));
+            let show_output = |ui: &mut egui::Ui| {
+                if !native_blocks::source(ui, &output, source) {
+                    read_activity_output(ui, &output, matches!(name, "shell" | "bash"));
+                }
+            };
+            if patches.is_empty() && native_blocks::file_read(name, &output) {
+                native_blocks::file_read_block(ui, show_output);
+            } else {
+                show_output(ui);
             }
         }
         if let Some(error) = error {

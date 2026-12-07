@@ -780,6 +780,10 @@
     "Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln.",
     "The captured tool output is truncated; do not treat it as complete."
   ],
+  "Dateiinhalt · nur gelesen": [
+    "Dateiinhalt · nur gelesen",
+    "File contents · read only"
+  ],
   "Toolfehler": [
     "Toolfehler",
     "Tool error"
