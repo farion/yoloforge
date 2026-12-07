@@ -199,7 +199,8 @@ impl Store {
         let row=db.query_row("SELECT v.id,i.project_id,v.commit_oid,p.base_branch FROM project_validation_runs v
             JOIN project_integrations i ON i.sequence=v.integration JOIN active_projects p ON p.id=i.project_id
             WHERE v.state='queued' AND NOT p.paused AND i.status='proposed' AND i.resolution_oid=v.commit_oid
-            AND EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
+            AND (EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
+                OR EXISTS(SELECT 1 FROM project_mirrors m WHERE m.project_id=p.id AND m.runner_id=$1))
             AND (p.mapping_kind IS DISTINCT FROM 'runner' OR p.mapping_runner=$1)
             AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.project_id=p.id AND r.active=1)
             ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED",

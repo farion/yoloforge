@@ -216,6 +216,23 @@ mod tests {
         assert_eq!(merge_tips(dir.path(), &left, &[right]).unwrap(), Some(merge));
     }
 
+    fn validate_fixture_candidate(store:&Store,project:ProjectId,runner:RunnerId) {
+        store.observe_automatic_runner_location(runner,true,false,false,false).unwrap();
+        store.0.get().unwrap().execute("INSERT INTO project_runner_bindings(project_id,runner_id,repository_path,service_registration)
+            VALUES($1,$2,'/fixture','fixture') ON CONFLICT(project_id,runner_id) DO NOTHING",
+            params![project.to_string(),runner.to_string()]).unwrap();
+        let registration=RegistrationId::new();
+        let job=store.claim_project_check(runner,registration).unwrap().expect("pending validation");
+        assert_eq!(job.project,project);
+        assert!(!store.update_project_check(runner,RegistrationId::new(),job.id,
+            factory_protocol::project_checks::Update {exit_code:Some(0),..Default::default()}).unwrap(),
+            "A different registration cannot authorize integration");
+        let update=factory_protocol::project_checks::Update {exit_code:Some(0),..Default::default()};
+        assert!(store.update_project_check(runner,registration,job.id,update.clone()).unwrap());
+        assert!(store.update_project_check(runner,registration,job.id,update).unwrap(),"Lost acknowledgements replay safely");
+        store.integration_tick().unwrap();
+    }
+
     #[test]
     fn stale_proposal_approval_requeues_original_commit_after_an_unrelated_entry_advances_head() {
         use wire::IntegrationStatus::*;
@@ -266,6 +283,9 @@ mod tests {
         assert!(stale.resolution.is_none());
         assert_eq!(state(&store.0.get().unwrap(), project).unwrap().unwrap().head.as_deref(), Some(later.as_str()));
         store.integration_tick().unwrap();
+        assert_eq!(state(&store.0.get().unwrap(),project).unwrap().unwrap().head.as_deref(),Some(later.as_str()),
+            "The merged candidate cannot advance the base before validation");
+        validate_fixture_candidate(&store,project,runner);
         let page = store.integrations(project, wire::IntegrationQuery::default()).unwrap();
         let entry = page.entries.iter().find(|row| row.sequence == original.sequence).unwrap();
         assert_eq!(entry.status, Integrated);
@@ -325,6 +345,9 @@ mod tests {
         assert_eq!(submission.status, wire::IntegrationStatus::Queued);
         assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap().head.as_deref(), Some(root.as_str()));
         store.integration_tick().unwrap();
+        assert_eq!(state(&store.0.get().unwrap(),project.id).unwrap().unwrap().head.as_deref(),Some(root.as_str()),
+            "An unvalidated candidate is not the Factory base");
+        validate_fixture_candidate(&store,project.id,a);
         assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap().head.as_deref(), Some(left.as_str()));
         assert!(store.sync_ack(b, project.id, &root).is_err());
         assert!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap().is_empty());

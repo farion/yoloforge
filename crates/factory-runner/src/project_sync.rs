@@ -679,7 +679,8 @@ mod tests {
         let registration = |name: &str| RegisterRunner {
             id: RunnerId::new(), instance_id: InstanceId::new(), name: name.into(),
             location: RunnerLocation::Local, version: env!("CARGO_PKG_VERSION").into(),
-            capabilities: crate::registration_capabilities(false),
+            capabilities: crate::registration_capabilities(false).into_iter()
+                .chain([factory_protocol::project_checks::CAPABILITY.into()]).collect(),
             opencode: OpenCodeStatus::Ready { version: "test".into() },
         };
         let a = registration("Runner A");
@@ -754,6 +755,10 @@ mod tests {
         client.submit_integration(&format!("/v1/projects/{}/integrations",p.id),None,
             &wire::PersonalSubmission {oid:published.clone(),runner:Some(a.id),desktop:None},
             &bundle_path).await.unwrap();
+        store.integration_tick().unwrap();
+        let validation=client.next_project_check(a.id,a_reg).await.unwrap().expect("integration validation job");
+        assert!(client.update_project_check(a.id,a_reg,validation.id,
+            &factory_protocol::project_checks::Update {exit_code:Some(0),..Default::default()}).await.unwrap());
         store.integration_tick().unwrap();
         confirm_commit(&client,a.id,&a_root,a_reg,p.id,&published,None,&a_root.join("runner.db")).await.unwrap();
         let behind = wire::RunnerStatus { behind: 1, ..current };
