@@ -1298,7 +1298,10 @@ impl App {
                          let gear_angle = working.then(|| if intent_analyzing(t) {
                              analysis_gear_angle(ui, self.online && self.factory_flow.motion)
                          } else { 0.0 });
-                          let clickable = current_intent_run(&s, t).is_some();
+                           let draft = t.status == TicketState::Draft;
+                           let editable = t.status.permits("edit")
+                               && (draft || s.editable_tasks.contains_key(&t.id));
+                           let clickable = if draft { editable && self.online } else { current_intent_run(&s, t).is_some() };
                           let mut disabled_delete = None;
                           let card = design::intent_list_card(ui, border, clickable, |ui| {
                              let prompt = task_intent_source(t);
@@ -1334,10 +1337,10 @@ impl App {
                                 );
                                 job.wrap.break_anywhere = false;
                                 let galley = ui.painter().layout_job(job);
-                                 ui.add(egui::Label::new(galley).selectable(false).show_tooltip_when_elided(false)).on_hover_text(prompt);
-                            }
-                                    let editable = t.status.permits("edit")
-                                        && (t.status == TicketState::Draft || s.editable_tasks.contains_key(&t.id));
+                                  let _preview = ui.add(egui::Label::new(galley).selectable(false).show_tooltip_when_elided(false)).on_hover_text(prompt);
+                                  #[cfg(test)]
+                                  ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-prompt", t.id)), _preview.rect));
+                             }
                                   let retryable = retryable_task(&s, t);
                                   let cancellable = t.status.permits("cancel")
                                       && server_supports(&s, CANCEL_INTENT_CAPABILITY);
@@ -1384,7 +1387,7 @@ impl App {
                                                 self.edit_task(t.id);
                                             }
                                          }
-                                           if t.status == TicketState::Draft {
+                                            if draft {
                                               if self.settings.task_drafts.iter().any(|d| d.server == self.server
                                                   && d.ticket == Some(t.id) && d.queue_resolution == Some(crate::persistence::DraftQueueResolution::Conflict))
                                               {
@@ -1477,7 +1480,9 @@ impl App {
                           // Clicking the trash icon must never open the Intent instead.
                           let clicked_disabled_delete = card.interact_pointer_pos().is_some_and(|pos|
                               disabled_delete.is_some_and(|rect| rect.contains(pos)));
-                          if clickable && card.clicked() && !clicked_disabled_delete { self.view_intent(t.id); }
+                           if clickable && card.clicked() && !clicked_disabled_delete {
+                               if draft { self.edit_task(t.id); } else { self.view_intent(t.id); }
+                           }
                     });
                     scroll.record(&t.id.to_string(),start,ui.next_widget_position().y-start);
                     1

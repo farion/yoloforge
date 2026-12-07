@@ -2015,7 +2015,7 @@ public final class AppFlowTest {
         assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<display.widthPixels);
     }
 
-    @Test public void draftDetailsPutEditInHeaderAndOtherActionsInMenu()throws Exception{
+    @Test public void draftCardOpensEditorAndDetailsKeepSeparateActions()throws Exception{
         withDelayedFactory((factory,vault)->{
             String draftNote="Entwurf — noch nicht freigegeben";
             JSONObject fixture=new JSONObject(snapshot(false));
@@ -2024,7 +2024,23 @@ public final class AppFlowTest {
             ticket.put("draft",true).put("status","draft").put("key","DEMO-1").put("revision",7).put("routing_note",draftNote);
             factory.reply(SNAPSHOT,200,fixture.toString());
             vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
-            click("Anmelden");click("Navigation öffnen");click("Intents");click("Entwurf");click("Testintent");
+            click("Anmelden");click("Navigation öffnen");click("Intents");click("Entwurf");
+            ViewGroup card=(ViewGroup)waitView("Testintent",false);
+            View[] title={null};
+            instrument.runOnMainSync(()->title[0]=findLabel(card.getChildAt(0),"Testintent"));
+            assertNotNull(title[0]);
+            String editResponse=new JSONObject().put("ticket",ticket).put("edit_token","test-edit-token").toString();
+            try(var request=factory.hold("POST /v1/tasks/intent/edit",200,editResponse)){
+                tap(center(title[0]));
+                request.await();
+                JSONObject body=new JSONObject(request.body);
+                assertEquals(ticket.getLong("revision"),body.getLong("expected_revision"));
+                assertFalse(body.optBoolean("keep_queued"));
+                request.assertSingleRequest();
+            }
+            waitView("Was soll bearbeitet werden?",true);
+            assertEquals(0,factory.count("POST /v1/tasks/submit"));
+            click("Zurück");
             View edit=windowControl("Entwurf bearbeiten",false);
             View more=windowControl("Weitere Intent-Aktionen",false);
             View back=windowControl("Zurück",false);
@@ -2052,16 +2068,6 @@ public final class AppFlowTest {
             });
             openAndDismissCompactIntentDeleteDialog();
             assertEquals(0,factory.count("DELETE /v1/tasks/intent/intent"));
-            String editResponse=new JSONObject().put("ticket",ticket).put("edit_token","test-edit-token").toString();
-            try(var request=factory.hold("POST /v1/tasks/intent/edit",200,editResponse)){
-                click("Entwurf bearbeiten");
-                request.await();
-                JSONObject body=new JSONObject(request.body);
-                assertEquals(ticket.getLong("revision"),body.getLong("expected_revision"));
-                assertFalse(body.optBoolean("keep_queued"));
-                request.assertSingleRequest();
-            }
-            waitView("Was soll bearbeitet werden?",true);
         });
     }
     @Test public void projectOverlayAndManagementAgainstRustServer()throws Exception{
@@ -2099,7 +2105,7 @@ public final class AppFlowTest {
             click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Android draft parity");
             View composer=waitView("Was soll bearbeitet werden?",true);
             selectIntentMode("Entwurf");click("Senden");waitForDetach(composer);
-            click("Entwurf");click("Android draft parity");click("Entwurf bearbeiten");
+            click("Entwurf");click("Android draft parity");
             EditText edited=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{
                 assertEquals("Android draft parity",edited.getText().toString());
@@ -2126,7 +2132,7 @@ public final class AppFlowTest {
             String project=api.view(new JSONObject().put("view","metadata")).getJSONArray("projects").getJSONObject(0).getString("id");
             String releasePath="/v1/projects/"+project+"/releases",taskPath="/v1/tasks/"+id;
             long initial=api.request("GET",taskPath,null).getLong("revision");
-            click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");click("Entwurf bearbeiten");
+            click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");
             long deadline=System.nanoTime()+10_000_000_000L;
             while(vault.get("pending")!=null&&System.nanoTime()<deadline)Thread.sleep(50);
             assertNull("Definitive lock rejection must clear outbox",vault.get("pending"));
@@ -2134,7 +2140,7 @@ public final class AppFlowTest {
             assertEquals(initial,api.request("GET",taskPath,null).getLong("revision"));
             instrument.runOnMainSync(()->assertNull(find(activity.getWindow().getDecorView(),"Was soll bearbeitet werden?",true)));
 
-            click("Zurück");waitLabel("Intents");
+            waitLabel("Intents");
             click("Navigation öffnen");click("Releases");click("Neues Release");
             fill("Anzahl","0");fill("Testnotiz","Android confirmation fixture");click("Release starten");
             var back=dialogNode("Zurück");
@@ -2152,7 +2158,7 @@ public final class AppFlowTest {
 
             Thread.sleep(Math.max(0,Long.parseLong(expires)-System.currentTimeMillis()+200));
             click("Zurück");
-            click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");click("Entwurf bearbeiten");
+            click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");
             EditText reopened=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{assertEquals("Draft lock fixture",reopened.getText().toString());reopened.setText("Android after lock expiry");});
             click("Speichern");waitView("Android after lock expiry",false);

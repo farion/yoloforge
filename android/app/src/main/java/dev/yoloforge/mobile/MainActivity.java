@@ -2058,10 +2058,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(!overview){openIntentCard(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);
         });
+        if(!overview&&IntentFlow.state(ticket)==IntentState.Draft){
+            // The title's tooltip makes it handle touch events itself.
+            body.setOnClickListener(v->card.performClick());
+            body.setFocusable(false);
+            body.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
         params.bottomMargin=dp(10);list.addView(card,params);
     }
     private void openIntentCard(JSONObject ticket){
+        if(IntentFlow.state(ticket)==IntentState.Draft){
+            if(online)beginDraftEdit(ticket);else intentDetails(ticket);
+            return;
+        }
         String id=ticket.optString("id");
         IntentFlow flow=new IntentFlow(snapshot);
         JSONObject run=flow.currentRun(ticket);

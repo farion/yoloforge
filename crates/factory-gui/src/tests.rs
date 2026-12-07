@@ -8747,6 +8747,12 @@ fn pages_keep_the_breadcrumb_without_repeating_the_page_heading() {
 
 #[test]
 fn drafts_offer_editing_without_optional_editable_task_metadata() {
+    for target in ["edit button", "test-task-row-title", "test-task-row-prompt", "test-task-card"] {
+        assert_draft_click_opens_editor(target);
+    }
+}
+
+fn assert_draft_click_opens_editor(target: &str) {
     let mut app = fixture();
     app.online = true;
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -8758,6 +8764,7 @@ fn drafts_offer_editing_without_optional_editable_task_metadata() {
     ticket.draft = true;
     ticket.status = TicketState::Draft;
     ticket.execution_command = None;
+    ticket.prompt = Some("This is the draft prompt".into());
     let id = ticket.id;
     app.task_filter = TaskBucket::Draft.index();
     let ctx = app.backend.context().clone();
@@ -8783,26 +8790,15 @@ fn drafts_offer_editing_without_optional_editable_task_metadata() {
         })
         .unwrap();
     assert_eq!(label, "Bearbeiten");
-    let pos = rect.center();
-    let _ = draw(
-        &mut app,
-        vec![
-            egui::Event::PointerMoved(pos),
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
-    assert!(matches!(app.dialog,Some(Dialog::TaskEditing {id:target,..}) if target==id));
+    let pos = if target == "edit button" {
+        rect.center()
+    } else {
+        let rect: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new((target, id)))).unwrap();
+        if target == "test-task-card" { rect.left_center() + egui::vec2(6.0, 0.0) } else { rect.center() }
+    };
+    let _ = draw(&mut app, click_events(pos));
+    assert!(matches!(app.dialog,Some(Dialog::TaskEditing {id:edited,..}) if edited==id), "{target}");
+    assert!(app.tabs.is_empty());
     assert_eq!(app.settings.pending.len(), 1);
     assert_eq!(app.settings.pending[0].path, format!("/v1/tasks/{id}/edit"));
     assert!(
