@@ -42,7 +42,7 @@ final class ProjectAutomation {
             case "waiting_runner" -> "Wartet auf geeigneten Projekt-Runner";
             case "running" -> "Validierung läuft";
             case "validated" -> "Validierung erfolgreich";
-            case "rechecked" -> "Nach Reparatur erneut geprüft";
+            case "rechecked" -> "Durch neueren Validierungslauf ersetzt";
             case "repair_product" -> "Merger repariert den Produktfehler";
             case "repair_integration" -> "Merger integriert die Skriptreparatur";
             case "repair_scripts" -> "Projekt-Engineer prüft und repariert das Validierungsskript";

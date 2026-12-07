@@ -1,5 +1,5 @@
 {
-  "Nach Reparatur erneut geprüft": ["Nach Reparatur erneut geprüft", "Rechecked after repair"],
+  "Durch neueren Validierungslauf ersetzt": ["Durch neueren Validierungslauf ersetzt", "Superseded by a newer validation run"],
   "Noch nicht gestartet": ["Noch nicht gestartet", "Not started yet"],
   "Merger integriert die Skriptreparatur": ["Merger integriert die Skriptreparatur", "Merger is integrating the script repair"],
   "Projekt-Engineer nicht verfügbar. Factory-Verbindung und Projekt-Runner prüfen.": ["Projekt-Engineer nicht verfügbar. Factory-Verbindung und Projekt-Runner prüfen.", "Project Engineer unavailable. Check the Factory connection and project Runner."],
