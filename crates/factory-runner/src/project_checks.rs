@@ -124,7 +124,7 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     #[cfg(unix)]
     command.process_group(0);
     let mut child=command.spawn().context("Cannot start validation Bash interpreter")?;
-    let _group=ProcessGroup(child.id());
+    let group=ProcessGroup(child.id());
     let (sender,mut receiver)=mpsc::channel(16);
     let stdout=tokio::spawn(pipe(child.stdout.take().context("Missing stdout")?,sender.clone()));
     let stderr=tokio::spawn(pipe(child.stderr.take().context("Missing stderr")?,sender));
@@ -138,6 +138,7 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
         stdout.await?;
         stderr.await?;
         let status=child.wait().await?;
+        drop(group);
         if status.success() {
             let source=root.clone();let oid=job.commit.clone();
             tokio::task::spawn_blocking(move || -> Result<()> {
