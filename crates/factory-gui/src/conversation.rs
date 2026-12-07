@@ -365,7 +365,7 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
         crate::tr!("Aktivität aufklappen")
     };
     let width = ui.available_width();
-    let inset = 22.0;
+    let inset = f32::from(LOG_INSET);
     let galley = ui.painter().layout(
         format!("{marker} {summary}"),
         FontId::monospace(CLI_FONT_SIZE),
@@ -1123,7 +1123,11 @@ pub(crate) fn fold_publication_into_footer(
             Ok(PublicationNotice { outcome: PublicationOutcome::Blocked, .. })));
 }
 
-pub(crate) const REPLY_INSET: i8 = 22;
+const LOG_INSET: i8 = 22;
+
+fn log_line(ui: &mut egui::Ui, inset: i8, contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0)).show(ui, contents);
+}
 
 pub(crate) fn transcript_surface(ui: &mut egui::Ui, viewport: egui::Rect, retained: Option<egui::Rangef>, contents: impl FnOnce(&mut egui::Ui)) {
     // Keep egui's extra scroll clip margin from leaking text into the header.
@@ -1800,7 +1804,7 @@ fn message_content(
         return publication_notice(ui, app, command, value);
     }
     if role == "idle" {
-        return ui.scope(|ui| {
+        return egui::Frame::new().inner_margin(egui::Margin::symmetric(LOG_INSET, 0)).show(ui, |ui| {
             if versions || !native_blocks::idle(ui,value) {json_read(ui,value);}
         }).response;
     }
@@ -1823,10 +1827,11 @@ fn message_content(
                 }
             }
             let content = parts(value);
+            let log_inset = if user { 0 } else { LOG_INSET };
             if content.is_empty() && value["error"].is_null()
                 && archive_inline_files(value).is_empty()
                 && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty) {
-                json_read(ui,value);
+                log_line(ui, log_inset, |ui| json_read(ui, value));
             }
             let decision = review_reply.then(|| reviewer_decision(&content)).flatten();
             for index in range.unwrap_or(0..content.len()) {
@@ -1836,27 +1841,25 @@ fn message_content(
                         if user {
                             native_blocks::prompt(ui,text,agent_spec,owner.is_some());
                         } else {
-                            egui::Frame::new()
-                                .inner_margin(egui::Margin::symmetric(REPLY_INSET, 0))
-                                .show(ui, |ui| {
-                                    if let Some((first,decision))=&decision {
-                                        if index==*first {show_reviewer_decision(ui,decision);}
-                                    }
-                                    markdown(ui, app, text);
-                                });
+                            log_line(ui, LOG_INSET, |ui| {
+                                if let Some((first,decision))=&decision {
+                                    if index==*first {show_reviewer_decision(ui,decision);}
+                                }
+                                markdown(ui, app, text);
+                            });
                         }
                     }
                     Part::Text(_) => {}
-                    Part::Reasoning(text) => {
+                    Part::Reasoning(text) => log_line(ui, log_inset, |ui| {
                         egui::CollapsingHeader::new(RichText::new(crate::tr!("Überlegungen")).color(MUTED))
                             .show(ui, |ui| markdown(ui, app, text));
-                    }
-                    Part::EncryptedReasoning => {
+                    }),
+                    Part::EncryptedReasoning => log_line(ui, log_inset, |ui| {
                         let label = RichText::new(crate::tr!("Überlege …")).monospace().color(MUTED);
                         ui.add(egui::Label::new(label).selectable(false));
-                    }
+                    }),
                     Part::Tool(tool) => tool_row(ui, tool),
-                    Part::Other(other) => {
+                    Part::Other(other) => log_line(ui, log_inset, |ui| {
                         if other["type"] == "file" {
                             ui.colored_label(
                                 MUTED,
@@ -1867,7 +1870,7 @@ fn message_content(
                             // literally instead of hiding it behind a disclosure.
                             json_read(ui, other);
                         }
-                    }
+                    }),
                 });
             }
             if tail {
@@ -1890,14 +1893,13 @@ fn message_content(
                         }
                         let height = line_height(ui);
                         ui.add_space(height);
-                        egui::Frame::new().inner_margin(egui::Margin::symmetric(REPLY_INSET, 0))
-                            .show(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    native_blocks::turn_icon(ui,&value["_factory_turn_marker"]);
-                                    ui.add(egui::Label::new(RichText::new(&footer).monospace().color(MUTED))
-                                        .truncate()).on_hover_text(footer);
-                                });
+                        log_line(ui, LOG_INSET, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                native_blocks::turn_icon(ui,&value["_factory_turn_marker"]);
+                                ui.add(egui::Label::new(RichText::new(&footer).monospace().color(MUTED))
+                                    .truncate()).on_hover_text(footer);
                             });
+                        });
                     }
                 }
             }
@@ -2354,6 +2356,38 @@ mod tests {
             }
             assert_eq!(entry.message, native);
         }
+    }
+
+    #[test]
+    fn thinking_and_reply_start_at_the_activity_marker() {
+        use super::*;
+        let mut app = crate::tests::fixture();
+        let command = app.snapshot.as_ref().unwrap().commands[0].id;
+        let entry = Arc::new(ArchivedMessage {
+            sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"id":"mixed-log", "type":"assistant", "content":[
+                {"type":"reasoning", "text":"", "native":{"reasoningEncryptedContent":"synthetic"}},
+                {"type":"tool", "name":"read"},
+                {"type":"text", "text":"Antwort im Verlauf"}
+            ]}),
+        });
+        let rows = [TranscriptRow::Message(command, entry)];
+        let ctx = app.backend.context().clone();
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                transcript_style(ui);
+                for row in display_rows(&rows, false) {
+                    show_display_row(ui, &mut app, &row, false, false);
+                }
+            });
+        });
+        let x = |matches: &dyn Fn(&str) -> bool| frame.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(text) if matches(&text.galley.job.text) => Some(text.pos.x),
+            _ => None,
+        }).expect("Expected visible log text");
+        let marker = x(&|text| text.starts_with("+ "));
+        assert_eq!(x(&|text| text == crate::tr!("Überlege …")), marker);
+        assert_eq!(x(&|text| text == "Antwort im Verlauf"), marker);
     }
 
     #[test]

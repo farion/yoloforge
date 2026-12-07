@@ -361,6 +361,34 @@ public final class ContractTest {
         }catch(Throwable error){failure[0]=error;}});
         if(failure[0]!=null)throw new AssertionError(failure[0]);
     }
+    @Test public void thinkingAndReplyStartAtTheActivityMarker()throws Exception {
+        var message=new JSONObject("""
+            {"type":"assistant","content":[
+              {"type":"reasoning","text":"","native":{"reasoningEncryptedContent":"synthetic"}},
+              {"type":"tool","name":"read"},
+              {"type":"text","text":"Antwort im Verlauf"}]}
+            """);
+        Throwable[] failure={null};
+        getInstrumentation().runOnMainSync(()->{try{
+            var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
+            rows.setOrientation(android.widget.LinearLayout.VERTICAL);
+            var renderer=new OpenCodeTranscript(rows);
+            renderer.append(message);renderer.finish();
+            rows.measure(android.view.View.MeasureSpec.makeMeasureSpec(640,android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.UNSPECIFIED);
+            rows.layout(0,0,640,rows.getMeasuredHeight());
+            var status=(android.widget.TextView)rows.getChildAt(0);
+            var group=(android.widget.LinearLayout)rows.getChildAt(2);
+            var toggle=(android.widget.Button)group.getChildAt(0);
+            var reply=(android.widget.LinearLayout)rows.getChildAt(4);
+            var text=(android.widget.TextView)reply.getChildAt(0);
+            int marker=group.getLeft()+toggle.getLeft()+toggle.getPaddingLeft();
+            assertTrue(marker>0);
+            assertEquals(marker,status.getLeft()+status.getTotalPaddingLeft());
+            assertEquals(marker,reply.getLeft()+text.getLeft()+text.getTotalPaddingLeft());
+        }catch(Throwable error){failure[0]=error;}});
+        if(failure[0]!=null)throw new AssertionError(failure[0]);
+    }
     @Test public void intentDetailsPreserveOriginalPromptAndFormatModel()throws Exception {
         JSONObject intent=new JSONObject().put("title","Kurztitel").put("description","Alter Prompt")
             .put("prompt","Erste Zeile\n\n  Zweite Zeile");

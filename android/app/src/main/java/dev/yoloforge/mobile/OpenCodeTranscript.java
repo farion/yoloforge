@@ -20,6 +20,7 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Native, read-only rendering. Archive strings are never executed or loaded as URLs. */
 final class OpenCodeTranscript {
+    private static final int LOG_INSET_DP=14;
     private static final Pattern CODE_TOKEN=Pattern.compile(
         "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|//[^\\n]*|\\b(?:fn|let|mut|pub|struct|impl|class|new|return|const|function|if|else|import|def|true|false|null|self|this)\\b|\\b\\d+(?:\\.\\d+)?\\b");
     private static final Pattern SCRIPT_TOKEN=Pattern.compile(
@@ -86,7 +87,7 @@ final class OpenCodeTranscript {
             if(!status.isEmpty()){
                 flushTools();
                 if(answerFooter!=null&&!"blocked".equals(outcome))answerFooter.append(" · "+status);
-                else addBlock(mono(status,"blocked".equals(outcome)?AMBER:MUTED));
+                else addLogBlock(mono(status,"blocked".equals(outcome)?AMBER:MUTED));
             }
             return;
         }
@@ -128,7 +129,7 @@ final class OpenCodeTranscript {
         if(!content.trim().isEmpty()&&!content.equals(text)){flushTools();markdown(content);answered=true;}
         if(parts!=null)for(int i=0;i<parts.length();i++){
             JSONObject part=parts.optJSONObject(i);
-            if(part==null){flushTools();addBlock(mono(String.valueOf(parts.opt(i)),MUTED));continue;}
+            if(part==null){flushTools();addLogBlock(mono(String.valueOf(parts.opt(i)),MUTED));continue;}
             switch(part.optString("type")){
                 case "tool","tool-call","tool_call","tool-result","tool_result" -> {
                     activities.add(new Activity(java.util.Arrays.asList("bash","shell").contains(part.optString("tool",part.optString("name")))
@@ -145,25 +146,26 @@ final class OpenCodeTranscript {
                     if("".equals(part.opt("text"))&&!string(part.optJSONObject("native"),"reasoningEncryptedContent").isEmpty()){
                         TextView status=mono(context.getString(R.string.open_code_thinking),MUTED);
                         status.setTextIsSelectable(false);
-                        addBlock(status);
-                    }else addBlock(mono(part.toString(),MUTED));
+                        addLogBlock(status);
+                    }else addLogBlock(mono(part.toString(),MUTED));
                 }
-                default -> {flushTools();addBlock(mono(part.toString(),MUTED));}
+                default -> {flushTools();addLogBlock(mono(part.toString(),MUTED));}
             }
         }
         if(!answered&&(parts==null||parts.length()==0)&&message.isNull("error")){
-            flushTools();addBlock(mono(message.toString(),MUTED));
+            flushTools();addLogBlock(mono(message.toString(),MUTED));
         }
         if(answered&&"assistant".equals(role)&&message.isNull("error")){
             String footer=footer(message);
-            if(!footer.isEmpty()){flushTools();answerFooter=line(rows,footer,MUTED);answerFooter.setTag(blockKey());}
+            if(!footer.isEmpty()){flushTools();answerFooter=line(rows,footer,MUTED);insetLog(answerFooter);answerFooter.setTag(blockKey());}
         }
         if(!message.isNull("error")){
             flushTools();JSONObject error=message.optJSONObject("error");
             String detail=string(error,"message");
             if(detail.isEmpty())detail=string(IntentFlow.child(error,"data"),"message");
             if(detail.isEmpty())detail=string(message,"error");
-            line(rows,detail.isEmpty()?"OpenCode-Lauf fehlgeschlagen":detail,RED).setTag(blockKey());
+            TextView failure=line(rows,detail.isEmpty()?"OpenCode-Lauf fehlgeschlagen":detail,RED);
+            insetLog(failure);failure.setTag(blockKey());
         }
     }
 
@@ -240,7 +242,7 @@ final class OpenCodeTranscript {
 
     private void markdown(String body){
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
-        markdown(block,body);addBlock(block);
+        markdown(block,body);addLogBlock(block);
     }
     private void markdown(LinearLayout block,String body){
         String fence=null,language="";StringBuilder chunk=new StringBuilder();
@@ -387,6 +389,7 @@ final class OpenCodeTranscript {
             toggle.setPaddingRelative(0,0,0,0);
             toggle.setTextColor(MUTED);
         }
+        if(group!=null)insetLog(toggle);
         if(group!=null)toggle.setTooltipText(group.stream().limit(8).map(activity->{
             if(!activity.command().isBlank()){
                 String command=activity.command();int end=command.indexOf('\n');
@@ -394,7 +397,7 @@ final class OpenCodeTranscript {
             }
             return activity.value().optString("tool",activity.value().optString("name","Anweisung"));
         }).map(value->value.substring(0,Math.min(100,value.length()))).collect(java.util.stream.Collectors.joining(" · ")));
-        activityButton(toggle,caption,initiallyOpen,factory);
+        activityButton(toggle,caption,initiallyOpen,factory||group!=null);
         toggle.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
         block.addView(toggle,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout details=new LinearLayout(context);details.setOrientation(LinearLayout.VERTICAL);
@@ -404,15 +407,15 @@ final class OpenCodeTranscript {
             boolean open=details.getVisibility()==View.VISIBLE;
             if(!open&&details.getChildCount()==0)fill.accept(details);
             details.setVisibility(open?View.GONE:View.VISIBLE);
-            activityButton(toggle,caption,!open,factory);
+            activityButton(toggle,caption,!open,factory||group!=null);
             List<String> keys=group==null?List.of(key):group.stream().map(a->"activity/"+a.key()).collect(java.util.stream.Collectors.toList());
             if(open)expanded.removeAll(keys);else expanded.addAll(keys);
         });
         return block;
     }
-    private void activityButton(Button toggle,String caption,boolean open,boolean factory){
+    private void activityButton(Button toggle,String caption,boolean open,boolean plusMinus){
         toggle.setText(caption);toggle.setContentDescription(caption+(open?" · einklappen":" · ausklappen"));
-        var caret=context.getDrawable(factory?(open?R.drawable.ic_minus:R.drawable.ic_plus):R.drawable.ic_caret_down);
+        var caret=context.getDrawable(plusMinus?(open?R.drawable.ic_minus:R.drawable.ic_plus):R.drawable.ic_caret_down);
         if(caret!=null){caret=caret.mutate();caret.setTint(MUTED);caret.setBounds(0,0,dp(16),dp(16));}
         toggle.setCompoundDrawablesRelative(caret,null,null,null);toggle.setCompoundDrawablePadding(dp(8));
     }
@@ -493,6 +496,11 @@ final class OpenCodeTranscript {
         return elapsed>0&&output>0?result+String.format(Locale.ROOT," · %.1f tok/s",output*1000/elapsed):result;
     }
 
+    private void insetLog(View view){
+        int inset=dp(LOG_INSET_DP);
+        view.setPaddingRelative(inset,view.getPaddingTop(),inset,view.getPaddingBottom());
+    }
+    private void addLogBlock(View view){insetLog(view);addBlock(view);}
     private void addBlock(View view){
         if(view.getTag()==null)view.setTag(blockKey());
         if(rows.getChildCount()>0)line(rows," ",TEXT);
