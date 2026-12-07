@@ -32,7 +32,13 @@ public final class ApiIntentStateTest {
             assertFalse(MainActivity.questionOpen(q));
             assertFalse(IntentFlow.answerQueued(q));
             assertNull(flow.promptQuestionBlocker(run));
-            assertFalse(IntentFlow.factoryHandoffStatus(q).contains("Antwort"));
+            int expected=switch(state){
+                case "answer_queued" -> R.string.open_code_handoff_confirming;
+                case "answered" -> R.string.open_code_handoff_requested;
+                case "rejected" -> R.string.open_code_handoff_retrying;
+                default -> R.string.open_code_handoff_processing;
+            };
+            assertEquals(expected,IntentFlow.factoryHandoffStatus(q));
             assertEquals("once",q.getJSONObject("answer").getString("decision"));
         }
     }
