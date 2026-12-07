@@ -91,7 +91,8 @@ fn excerpt(bytes:&[u8]) -> String {
 }
 
 impl Store {
-    pub(crate) fn engineer_repair_commits(&self,project:ProjectId,integration:u64) -> Result<Vec<String>> {
+    #[doc(hidden)]
+    pub fn engineer_repair_commits(&self,project:ProjectId,integration:u64) -> Result<Vec<String>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         Ok(db.prepare("SELECT DISTINCT p.commit_oid FROM project_validation_runs v
             JOIN project_integrations i ON i.sequence=v.integration
