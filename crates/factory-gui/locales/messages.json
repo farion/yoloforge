@@ -239,6 +239,7 @@
   "Runner für sichere Sync-Reparaturen aktualisieren.": ["Runner für sichere Sync-Reparaturen aktualisieren.", "Update the runner to support safe sync repairs."],
   "Für diesen Runner ist bereits eine Reparatur eingereiht.": ["Für diesen Runner ist bereits eine Reparatur eingereiht.", "A repair is already queued for this runner."],
   "Factory-Stand übernehmen": ["Factory-Stand übernehmen", "Use Factory revision"],
+  "Analysiere Intent": ["Analysiere Intent", "Analyzing intent"],
   "Intent wird bearbeitet...": ["Intent wird bearbeitet...", "Processing intent..."],
   "Lokale Factory läuft, aber der Runner-Zugang wird abgelehnt. Unter Settings die Geräte/Zugänge prüfen.": ["Lokale Factory läuft, aber der Runner-Zugang wird abgelehnt. Unter Settings die Geräte/Zugänge prüfen.", "The local Factory is running, but runner access was rejected. Check Devices/Access in Settings."],
   "Lokale Factory läuft, aber der OpenCode-Port des Runners ist belegt. Details im Log; prüfen unter Infrastruktur.": ["Lokale Factory läuft, aber der OpenCode-Port des Runners ist belegt. Details im Log; prüfen unter Infrastruktur.", "The local Factory is running, but the runner's OpenCode port is occupied. See the Log and check Infrastructure."],

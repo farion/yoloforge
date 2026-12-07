@@ -4,7 +4,7 @@ use crate::{
     design,
     model::{
         command_project, needs_answer, session_status,
-        current_intent_run, task_command, task_display_status, task_intent_source, task_intent_text,
+        current_intent_run, intent_analyzing, task_command, task_display_status, task_intent_source, task_intent_text,
     },
 };
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -307,7 +307,6 @@ struct Card<'a> {
     failure: Option<&'static str>,
     active: bool,
     working: bool,
-    agent_running: bool,
     success: bool,
 }
 
@@ -332,7 +331,6 @@ fn completed_card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         failure: None,
         active: false,
         working: false,
-        agent_running: false,
         success: true,
     }
 }
@@ -350,12 +348,13 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
     let failure = (!waiting && ticket.status.requires_attention()
         && matches!(ticket.status.tone(), "warning" | "error"))
         .then(|| task_display_status(s, ticket));
-    let active = ticket.status.overview() != IntentOverviewColumn::Hidden
+    let command_active = ticket.status.overview() != IntentOverviewColumn::Hidden
         && !waiting && failure.is_none() && command.is_some_and(|c|
         c.state == CommandState::Accepted);
-    let running = active && command.is_some_and(|c| agent_running(s, c));
-    Card { ticket, command, stage, waiting, failure, active,
-        working: running, agent_running: running, success: false }
+    let running = command_active && command.is_some_and(|c| agent_running(s, c));
+    let analyzing = intent_analyzing(ticket);
+    Card { ticket, command, stage, waiting, failure, active: command_active || analyzing,
+        working: running || analyzing, success: false }
 }
 
 impl Card<'_> {
@@ -396,7 +395,7 @@ impl Card<'_> {
             CardMotion::Error
         } else if self.waiting || self.failure.is_some() {
             CardMotion::Attention
-        } else if self.agent_running {
+        } else if self.working {
             CardMotion::Working
         } else {
             CardMotion::Still
@@ -413,7 +412,7 @@ impl Card<'_> {
     }
 
     fn status_gear_angle(&self, animate: bool, clock: u64) -> Option<f32> {
-        self.agent_running.then(|| {
+        self.working.then(|| {
             if animate {
                 (clock % 2400) as f32 / 2400.0 * std::f32::consts::TAU
             } else {
@@ -602,7 +601,7 @@ fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> 
     for lane in &mut result {
         lane.cards.sort_by_key(|c| {
             (
-                !(c.agent_running || c.waiting),
+                !(c.working || c.waiting),
                 if c.waiting {
                     0
                 } else if c.failure.is_some() {
@@ -1810,7 +1809,7 @@ mod tests {
         let tile = card(&snapshot, &snapshot.tickets[0]);
         assert_eq!(tile.stage, Stage::Validation);
         assert!(tile.failure.is_none());
-        assert!(!tile.agent_running);
+        assert!(!tile.working);
         assert_eq!(tile.status(&snapshot), TicketState::SnapshotRetry.label_de());
         snapshot.tickets[0].status = TicketState::Blocked;
         assert_eq!(card(&snapshot, &snapshot.tickets[0]).stage, Stage::Execution);
@@ -2229,6 +2228,33 @@ mod tests {
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.stage, Stage::Validation);
         assert_eq!(tile.status_gear_angle(true, 300), Some(std::f32::consts::FRAC_PI_4));
+    }
+
+    #[test]
+    fn untitled_submitted_intent_animates_before_a_command_starts() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.commands.clear();
+        s.tickets[0].execution_command = None;
+        s.tickets[0].prompt = Some("Test prompt".into());
+        for state in [TicketState::Backlog, TicketState::Ready, TicketState::DispatchPreparing, TicketState::Dispatching] {
+            s.tickets[0].status = state;
+            let tile = card(&s, &s.tickets[0]);
+            assert_eq!(tile.status(&s), crate::tr!("Analysiere Intent"));
+            assert!(tile.active && tile.working);
+            assert_eq!(tile.status_gear_angle(true, 300), Some(std::f32::consts::FRAC_PI_4));
+            assert_ne!(tile.status_gear_angle(true, 600), tile.status_gear_angle(true, 300));
+        }
+        for state in [TicketState::Draft, TicketState::WaitingRunner, TicketState::DispatchBlocked] {
+            s.tickets[0].status = state;
+            let tile = card(&s, &s.tickets[0]);
+            assert_eq!(tile.status(&s), crate::model::task_status(&s, &s.tickets[0]));
+            assert_eq!(tile.status_gear_angle(true, 300), None);
+        }
+        s.tickets[0].status = TicketState::Backlog;
+        s.tickets[0].intent_title = Some("Generated title".into());
+        let tile = card(&s, &s.tickets[0]);
+        assert_eq!(tile.status(&s), crate::model::task_status(&s, &s.tickets[0]));
+        assert_eq!(tile.status_gear_angle(true, 300), None);
     }
 
     #[test]
@@ -2700,7 +2726,7 @@ mod tests {
         assert_eq!(execution.len(), 1);
         assert_eq!(execution[0].key, "implementation");
         assert!(execution[0].cards[0].waiting);
-        assert!(execution[0].cards[1..].iter().all(|card| card.agent_running));
+        assert!(execution[0].cards[1..].iter().all(|card| card.working));
         assert_eq!(
             execution[0].cards.iter().map(|c| c.ticket.id).collect::<BTreeSet<_>>(),
             BTreeSet::from([ticket, second_ticket, third_ticket])
@@ -3215,14 +3241,14 @@ mod tests {
         let base = Rect::from_min_size(Pos2::ZERO, design::FLOW_CARD_SIZE);
         let snapshot = crate::tests::fixture().snapshot.unwrap();
         let mut tile = card(&snapshot, &snapshot.tickets[0]);
-        tile.agent_running = false;
+        tile.working = false;
         tile.waiting = false;
         tile.failure = None;
         for stage in [Stage::Routing, Stage::Execution, Stage::Validation, Stage::Result] {
             tile.stage = stage;
             assert_eq!(tile.motion().rect(base, 320, 0), base);
         }
-        tile.agent_running = true;
+        tile.working = true;
         tile.stage = Stage::Validation;
         assert_eq!(tile.motion(), CardMotion::Working);
         assert_eq!(tile.motion().rect(base, 700, 0).top(), base.top());

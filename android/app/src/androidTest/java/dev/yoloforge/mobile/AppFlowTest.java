@@ -50,6 +50,26 @@ public final class AppFlowTest {
         assertEquals("Originalauftrag zusammenfassen",MainActivity.intentTitle(task));
     }
 
+    @Test public void untitledSubmittedIntentShowsAnalysisUntilNamed() throws Exception {
+        IntentFlow flow=new IntentFlow(null);
+        JSONObject ticket=new JSONObject().put("prompt","Original prompt");
+        for(String state:new String[]{"backlog","ready","dispatch_preparing","dispatching"}){
+            ticket.put("status",state);
+            assertTrue(IntentFlow.analyzing(ticket));
+            assertEquals("Analysiere Intent",flow.status(ticket));
+        }
+        for(String state:new String[]{"draft","waiting_runner","dispatch_blocked"}){
+            ticket.put("status",state);
+            assertFalse(IntentFlow.analyzing(ticket));
+            assertEquals(IntentFlow.state(ticket).label(true),flow.status(ticket));
+        }
+        ticket.put("status","backlog").put("intent_title","Generierter Name");
+        assertFalse(IntentFlow.analyzing(ticket));
+        assertEquals(IntentState.Backlog.label(true),flow.status(ticket));
+        ticket.remove("intent_title");ticket.remove("prompt");
+        assertFalse(IntentFlow.analyzing(ticket));
+    }
+
     @Test public void nativePushOnlyDisplaysForTheCurrentFactoryLogin() throws Exception {
         var context=instrument.getTargetContext();
         assumeTrue(InboxPush.permitted(context));

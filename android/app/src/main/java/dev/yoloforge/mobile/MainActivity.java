@@ -1459,8 +1459,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         bindIntentTitle(screenHeading,ticket,true);
         openTicket=ticket.optString("id");
         intentDetailActions(header,flow,ticket,command,run);
-        String status=flow.status(ticket);
-        page.addView(pill(this,status,IntentFlow.intentColor(ticket)),new LinearLayout.LayoutParams(-2,-2));
+        page.addView(intentStatusBadge(flow,ticket,false,false),new LinearLayout.LayoutParams(-2,-2));
         int tabsAt=page.getChildCount();
         sectionLabel(page,"Prompt");
         String original=intentPrompt(ticket);
@@ -1946,7 +1945,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){
         if(!online)return;
-        boolean completed=false,waiting=false,blocked=false,handoff=false;
+        boolean completed=false,waiting=false,blocked=false,handoff=false,analyzing=false;
         boolean question=flow.list("questions").stream().anyMatch(MainActivity::questionOpen);
         for(JSONObject ticket:flow.list("tickets")){
             int stage=flow.stage(ticket,System.currentTimeMillis());
@@ -1955,10 +1954,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             else if(IntentFlow.permits(ticket,"implement"))handoff=true;
             else if(flow.attention(ticket)==0)question=true;
             else if(flow.attention(ticket)==1)blocked=true;
+            else if(IntentFlow.analyzing(ticket))analyzing=true;
             else waiting=true;
         }
         blocked|=flow.list("intent_problems").stream().anyMatch(this::problemOpen);
-        boolean working=flow.list("commands").stream().anyMatch(c->!"check_open_code".equals(c.optString("kind"))&&flow.working(c));
+        boolean working=analyzing||flow.list("commands").stream().anyMatch(c->!"check_open_code".equals(c.optString("kind"))&&flow.working(c));
         int image=question?R.drawable.ic_question:handoff?R.drawable.ic_chat_circle_text:working?R.drawable.ic_gear:
             blocked?R.drawable.ic_warning_circle:waiting?R.drawable.ic_clock:completed?R.drawable.ic_check_circle:0;
         if(image==0)return;
@@ -1971,8 +1971,37 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static String ticketReference(JSONObject ticket){
         return IntentFlow.field(ticket,"key");
     }
+    private View intentStatusBadge(IntentFlow flow,JSONObject ticket,boolean working,boolean overview){
+        int color=IntentFlow.intentColor(ticket);
+        TextView badge=pill(this,flow.status(ticket),color);
+        if(IntentFlow.analyzing(ticket)){
+            LinearLayout row=new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            var background=badge.getBackground();
+            row.setPaddingRelative(badge.getPaddingStart(),badge.getPaddingTop(),badge.getPaddingEnd(),badge.getPaddingBottom());
+            badge.setBackground(null);badge.setPadding(0,0,0,0);
+            row.setBackground(background);
+            ImageView gear=icon(R.drawable.ic_gear_six,color);
+            LinearLayout.LayoutParams gearParams=new LinearLayout.LayoutParams(dp(14),dp(14));
+            gearParams.setMarginEnd(dp(4));
+            row.addView(gear,gearParams);row.addView(badge,new LinearLayout.LayoutParams(-2,-2));
+            if(online){
+                var spin=new android.view.animation.RotateAnimation(0,360,
+                    android.view.animation.Animation.RELATIVE_TO_SELF,.5f,android.view.animation.Animation.RELATIVE_TO_SELF,.5f);
+                spin.setDuration(2400);
+                spin.setRepeatCount(android.view.animation.Animation.INFINITE);
+                spin.setInterpolator(new android.view.animation.LinearInterpolator());
+                gear.startAnimation(spin);
+            }
+            return row;
+        }
+        if(working){
+            var gear=getDrawable(overview?R.drawable.ic_gear_six:R.drawable.ic_gear);if(gear!=null){gear=gear.mutate();gear.setTint(color);gear.setBounds(0,0,dp(14),dp(14));}
+            badge.setCompoundDrawablesRelative(gear,null,null,null);badge.setCompoundDrawablePadding(dp(4));
+        }
+        return badge;
+    }
     private void intentCard(LinearLayout list,IntentFlow flow,JSONObject ticket,boolean preview){
-        String status=flow.status(ticket);
         int statusColor=IntentFlow.intentColor(ticket);
         boolean overview=section==Section.OVERVIEW;
         JSONObject run=flow.currentRun(ticket), command=flow.command(ticket);
@@ -1999,11 +2028,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         TextView body=label(this,"",14,TEXT);truncate(body);
         header.addView(body,new LinearLayout.LayoutParams(0,-2,1));
         bindIntentTitle(body,ticket,false,card);
-        TextView badge=pill(this,status,IntentFlow.intentColor(ticket));
-        if(flow.working(assigned)){
-            var gear=getDrawable(overview?R.drawable.ic_gear_six:R.drawable.ic_gear);if(gear!=null){gear=gear.mutate();gear.setTint(statusColor);gear.setBounds(0,0,dp(14),dp(14));}
-            badge.setCompoundDrawablesRelative(gear,null,null,null);badge.setCompoundDrawablePadding(dp(4));
-        }
+        View badge=intentStatusBadge(flow,ticket,flow.working(assigned),overview);
         if(!overview)header.addView(badge,new LinearLayout.LayoutParams(-2,-2));
         if(overview)card.addView(badge,new LinearLayout.LayoutParams(-2,-2));
         card.setTooltipText(inboxPreview(intentPrompt(ticket)));

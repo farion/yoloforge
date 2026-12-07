@@ -1296,8 +1296,9 @@ impl App {
                             ui.horizontal_top(|ui| {
                                 let status = task_display_status(&s, t);
                                 let tokens = task_tokens(&s, t);
-                                let pills_width = design::badge_width(ui, status)
-                                    + design::badge_width(ui, &design::token_label(tokens));
+                                 let pills_width = design::badge_width(ui, status)
+                                     + if intent_analyzing(t) { 16.0 } else { 0.0 }
+                                     + design::badge_width(ui, &design::token_label(tokens));
                                 let width = (ui.available_width() - pills_width.max(185.0)).max(1.0);
                                 let summary = task_intent_text(t);
                                 let _title = design::ticket_title(ui, design::ListEntryKind::Intent, &t.key,
@@ -1306,7 +1307,7 @@ impl App {
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
                                 let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    badge(ui, status, intent_pill_color(t.status));
+                                     intent_status_badge(ui, &s, t, self.online && self.factory_flow.motion);
                                     design::token_pill(ui, tokens);
                                 });
                                 #[cfg(test)]
@@ -1675,8 +1676,7 @@ impl App {
             }
         }
         ui.horizontal_wrapped(|ui| {
-            let status = task_display_status(&s, t);
-            badge(ui, status, intent_pill_color(t.status));
+            intent_status_badge(ui, &s, t, self.online && self.factory_flow.motion);
             design::token_pill(ui, task_tokens(&s, t));
             if t.status.permits("edit") && (t.status == TicketState::Draft || s.editable_tasks.contains_key(&t.id))
                 && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
@@ -4185,6 +4185,27 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand, last_task: Opt
     let color = if status == "Working" { GREEN }
         else if status == crate::tr!("Offen") { BLUE } else { MUTED };
     (status, color)
+}
+
+fn intent_status_badge(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket, animate: bool) {
+    let status = task_display_status(snapshot, ticket);
+    let color = intent_pill_color(ticket.status);
+    if !intent_analyzing(ticket) {
+        badge(ui, status, color);
+        return;
+    }
+    let angle = if animate {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        (ui.input(|i| i.time).rem_euclid(2.4) / 2.4) as f32 * std::f32::consts::TAU
+    } else { 0.0 };
+    design::badge_frame(color.gamma_multiply(0.15)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let (_, rect) = ui.allocate_space(egui::vec2(12.0, 12.0));
+            design::paint_gear(ui, rect.center(), 12.0, color, angle);
+            ui.label(RichText::new(status).color(color).strong());
+        });
+    });
 }
 
 pub(crate) fn intent_pill_color(state: TicketState) -> egui::Color32 {
