@@ -180,6 +180,8 @@ pub struct TaskDraft {
     pub images: Vec<PromptImage>,
     pub files: Vec<PromptFile>,
     pub requested_session: Option<CommandId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_runner: Option<factory_core::RunnerId>,
     #[serde(default)]
     pub include_project_knowledge: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -211,6 +213,10 @@ impl TaskDraft {
         )).expect("draft content is serializable");
         if self.include_project_knowledge {
             hash.update(b"include-project-knowledge");
+        }
+        if let Some(runner) = self.requested_runner {
+            hash.update(b"requested-runner");
+            hash.update(runner.to_string());
         }
         format!("{:x}", hash.finalize())
     }

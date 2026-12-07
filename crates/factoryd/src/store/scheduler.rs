@@ -1127,6 +1127,56 @@ mod automatic_runner_tests {
     }
 
     #[test]
+    fn requested_runner_survives_draft_and_waits_instead_of_using_project_default() {
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
+        let project = store.create_project(CreateProject {
+            request_id: RequestId::new(), key: None, logo: None, name: "Runner selection".into(),
+            repository: "https://example.invalid/repository.git".into(),
+            base_branch: "main".into(), runner_mapping: None,
+        }).unwrap();
+        let default = RunnerId::new();
+        let chosen = RunnerId::new();
+        store.identify_runner(chosen, "Chosen", None).unwrap();
+        store.autostart_runner(default).unwrap();
+        {
+            let mut db=store.0.get().unwrap();
+            let tx=db.transaction().unwrap();
+            let mut project=super::super::relational::load_project(&tx,project.id).unwrap();
+            bind_project_runner(&mut project,chosen);
+            super::super::relational::save_project(&tx,&project).unwrap();
+            tx.commit().unwrap();
+        }
+        let mut submit = SubmitTask {
+            runner_selection: Some(IntentRunnerSelection { runner_id: Some(chosen) }),
+            include_project_knowledge: false, edit_token: None, draft: true, files: vec![],
+            task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+                project_id: project.id, requested_session: None, prompt: "Pinned intent".into(), images: vec![] },
+        };
+        let draft = store.submit_task(submit.clone()).unwrap();
+        assert_eq!(store.submit_task(submit.clone()).unwrap().requested_runner, Some(chosen));
+        submit.draft = false;
+        submit.runner_selection = None; // Older clients must not erase a saved choice.
+        submit.task.request_id = RequestId::new();
+        submit.task.id = Some(draft.id);
+        submit.task.expected_revision = draft.revision;
+        let queued = store.submit_task(submit).unwrap();
+        assert_eq!(queued.requested_runner, Some(chosen));
+        store.scheduler_tick().unwrap();
+        let waiting = store.snapshot().unwrap().tickets.into_iter().find(|t| t.id == queued.id).unwrap();
+        assert_eq!(waiting.status, TicketState::WaitingRunner);
+        assert!(store.pending(default).unwrap().is_empty());
+
+        // The title protocol is independent of runner selection; feed a ready title.
+        store.0.get().unwrap().execute("UPDATE tickets SET intent_title='Pinned intent' WHERE id=$1",
+            [queued.id.to_string()]).unwrap();
+        store.observe_automatic_runner(chosen, true, false, false).unwrap();
+        store.scheduler_tick().unwrap();
+        assert!(store.pending(chosen).unwrap().iter().any(|c| c.kind == CommandKind::PrepareWorkspace));
+        assert!(store.pending(default).unwrap().is_empty());
+        assert_eq!(store.scheduler_policy(project.id).unwrap().unwrap().runner_ids, vec![default]);
+    }
+
+    #[test]
     fn auto_replaces_a_stale_local_runner_without_changing_manual_assignments() {
         for repository in ["/project", "C:/project", r"C:\project", r"\\host\share\project"] {
             assert_automatic_runner_replacement(repository);
@@ -1511,7 +1561,7 @@ impl Store {
             let priority = super::intent_actions::priority_implementations(&tx, p.project_id)?;
             if sync.is_none() {
                 let ticket:Option<String>=tx.query_row(&format!("SELECT t.id FROM tickets t
-                    WHERE t.project_id=$1 AND NOT t.draft AND t.requested_session IS NULL
+                     WHERE t.project_id=$1 AND NOT t.draft AND t.requested_session IS NULL AND t.requested_runner IS NULL
                         AND factory_intent_lifecycle(t.status) IN ('backlog','ready') AND {DEPENDENCIES_READY_SQL}
                     ORDER BY NOT (t.id=ANY($2::text[])),t.priority DESC,t.created_ms,t.id LIMIT 1"),
                     params![p.project_id.to_string(),priority.iter().map(ToString::to_string).collect::<Vec<_>>()],
@@ -1599,7 +1649,7 @@ impl Store {
                     }
                 }
                 // Remapping controls new assignments, not work already pinned to a runner.
-                if !mapped && !p.runner_ids.contains(&owner.runner_id) {
+                if !mapped && !p.runner_ids.contains(&owner.runner_id) && t.requested_runner != Some(owner.runner_id) {
                     continue;
                 }
                 let target_git = super::routing::assigned_git(&tx, tid)?;
@@ -1761,8 +1811,53 @@ impl Store {
                     continue;
                 }
                 let conversion_seed = super::directs::conversion_seed(&tx, t.id)?;
-                let portable = if automatic && conversion_seed.is_none() { portable_source(&tx, p.project_id, since)? } else { None };
-                let (runner, seed) = if let Some((project, source, offline)) = portable {
+                 let portable = if sync.is_none() && conversion_seed.is_none() && (automatic || t.requested_runner.is_some()) {
+                     portable_source(&tx, p.project_id, since)?
+                 } else { None };
+                 let (runner, seed) = if let Some(runner) = t.requested_runner {
+                     let ready: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners r
+                         JOIN runner_identities i ON i.id=r.runner_id AND NOT i.removed
+                         WHERE r.runner_id=$1 AND r.seen_ms>=$2 AND NOT EXISTS(
+                             SELECT 1 FROM runner_restart_holds h WHERE h.runner_id=r.runner_id AND h.expires_ms>$3))",
+                         params![runner.to_string(),since,super::super::unix_ms()],|r|r.get(0))?;
+                     if !ready || !super::mcp::runner_ready(&tx, runner, &local_mcps)? {
+                         t.status=TicketState::WaitingRunner;
+                         super::routing::note(&tx,&mut t,"Wartet auf den gewählten Runner. Runner starten, OpenCode und MCP-Freigaben prüfen oder den Intent mit einer anderen Zuordnung speichern.")?;
+                         continue;
+                     }
+                     let project=super::relational::load_project(&tx,p.project_id)?;
+                     let seed = if sync.is_some() {
+                         if !p.runner_ids.contains(&runner) {
+                             t.status=TicketState::WaitingSource;
+                             super::routing::note(&tx,&mut t,"Der gewählte Runner hat den bestätigten Projektstand noch nicht. Git-Synchronisation des Runners prüfen.")?;
+                             continue;
+                         }
+                         conversion_seed
+                     } else if conversion_seed.is_some() {
+                         conversion_seed
+                     } else if let Some((project,source,_)) = portable {
+                         let Some(seed) = super::checkpoints::offline_project_seed(&tx,&project,&source)? else {
+                             t.status=TicketState::WaitingSource;
+                             super::routing::note(&tx,&mut t,"Aktueller Projekt-Checkpoint fehlt. Quell-Runner verbinden und den aktuellen Projektstand sichern.")?;
+                             continue;
+                         };
+                         Some(seed)
+                     } else {
+                         if (project.setup.is_some() && !project.runner_bindings.contains_key(&runner))
+                             || !has_runner_repository_source(&tx,&project,runner)? {
+                             t.status=TicketState::WaitingSource;
+                             super::routing::note(&tx,&mut t,"Projektquelle für den gewählten Runner fehlt. Runner in den Projekteinstellungen anbinden oder eine andere Zuordnung wählen.")?;
+                             continue;
+                         }
+                         None
+                     };
+                     if seed.is_some() && !checkpoint_runner_ready(&tx,runner,since)? {
+                         t.status=TicketState::WaitingRunner;
+                         super::routing::note(&tx,&mut t,"Der gewählte Runner kann den Projekt-Checkpoint noch nicht laden. Runner aktualisieren oder eine andere Zuordnung wählen.")?;
+                         continue;
+                     }
+                     (runner, seed)
+                 } else if let Some((project, source, offline)) = portable {
                     let Some(seed) = super::checkpoints::offline_project_seed(&tx, &project, &source)? else {
                         t.status=TicketState::WaitingSource;
                         super::routing::note(&tx, &mut t, "Aktueller Projekt-Checkpoint fehlt. Quell-Runner verbinden und die registrierte Projektquelle in Synchronisation prüfen oder einen aktuellen Checkpoint sichern.")?;

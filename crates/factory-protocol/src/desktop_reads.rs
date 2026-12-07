@@ -1,5 +1,5 @@
 //! List contracts deliberately cannot carry execution bodies or attachment bytes.
-use factory_core::{CommandId, ProjectId, Revision, TicketId, TicketState};
+use factory_core::{CommandId, ProjectId, Revision, RunnerId, TicketId, TicketState};
 use serde::{Deserialize, Serialize};
 
 pub const PAGE_SIZE: usize = 25;
@@ -74,6 +74,8 @@ pub struct IntentRow {
     pub draft: bool,
     pub execution_command: Option<CommandId>,
     pub requested_session: Option<CommandId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_runner: Option<RunnerId>,
     /// Display-only explanation; never a status, permission or routing signal.
     pub routing_note: String,
     pub priority: u8,
@@ -109,6 +111,7 @@ impl IntentRow {
             draft: ticket.draft,
             execution_command: ticket.execution_command,
             requested_session: ticket.requested_session,
+            requested_runner: ticket.requested_runner,
             routing_note: preview(&ticket.routing_note, 320),
             priority: ticket.priority,
             created_unix_ms: ticket.created_unix_ms,
@@ -138,6 +141,7 @@ impl IntentRow {
             depends_on: vec![],
             execution_command: self.execution_command,
             requested_session: self.requested_session,
+            requested_runner: self.requested_runner,
             session_prompt_request: None,
             routing_note: self.routing_note.clone(),
             intent_title_requested_unix_ms: None,
@@ -345,6 +349,7 @@ mod tests {
                 execution_command: Some(CommandId::new()),
                 created_unix_ms: i as u64,
                 requested_session: None,
+                requested_runner: None,
                 routing_note: "🔧".repeat(320),
                 priority: 1,
                 updated_unix_ms: i as u64,

@@ -1,11 +1,28 @@
 use crate::desktop_reads::IntentRow;
 use factory_core::*;
 
+#[test]
+fn intent_runner_selection_distinguishes_legacy_auto_and_fixed() {
+    use crate::{IntentRunnerSelection, SubmitTask};
+    let mut body = serde_json::json!({"task":{
+        "request_id":RequestId::new(), "expected_revision":0, "project_id":ProjectId::new(),
+        "prompt":"Intent", "images":[]},"draft":true});
+    let legacy: SubmitTask = serde_json::from_value(body.clone()).unwrap();
+    assert!(legacy.runner_selection.is_none());
+    assert!(serde_json::to_value(legacy).unwrap().get("runner_selection").is_none());
+    for runner in [None, Some(RunnerId::new())] {
+        body["runner_selection"] = serde_json::json!({"runner_id":runner});
+        let submit: SubmitTask = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(submit.runner_selection, Some(IntentRunnerSelection { runner_id: runner }));
+        assert_eq!(serde_json::to_value(submit).unwrap()["runner_selection"], body["runner_selection"]);
+    }
+}
+
 fn row(state:TicketState)->IntentRow {
     IntentRow {id:TicketId::new(),project_id:ProjectId::new(),revision:Revision(1),
         key:"STATE-1".into(),title:"One canonical state".into(),intent_title:None,
         has_prompt:false,preview:String::new(),status:state,draft:state==TicketState::Draft,
-        execution_command:None,requested_session:None,routing_note:String::new(),priority:1,
+        execution_command:None,requested_session:None,requested_runner:None,routing_note:String::new(),priority:1,
         created_unix_ms:1,updated_unix_ms:2,state_changed_unix_ms:2,attachment_count:0}
 }
 

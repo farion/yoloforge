@@ -342,6 +342,7 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
     }).unwrap();
     configure_models(&s);
     let submit = |prompt: &str| SubmitTask {
+        runner_selection: None,
         include_project_knowledge: false,
         task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
             project_id: project.id, requested_session: None, prompt: prompt.into(), images: vec![] },
@@ -478,6 +479,7 @@ async fn long_http_prompt_reaches_its_own_worker_without_truncation_or_routing()
     let prompt = format!("Implement changes\n{}Do not push.", "Details: ä, ö, ü.\n".repeat(3_000));
     let ticket = post_prompt(&store, "/v1/tasks/submit-with-model", &models::SubmitTaskWithModel {
         submission: SubmitTask {
+            runner_selection: None,
             include_project_knowledge: false,
             task: SaveTask {
                 request_id: RequestId::new(), id: None, expected_revision: Revision(0),
@@ -2711,6 +2713,7 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_intents_not_assig
         project_id: project.id, requested_session: None, prompt: prompt.into(), images: vec![],
     };
     store.submit_task(SubmitTask {
+        runner_selection: None,
         include_project_knowledge: false,
         task: submission("Draft only"), draft: true, files: vec![], edit_token: None,
     }).unwrap();

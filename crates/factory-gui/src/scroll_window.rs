@@ -132,7 +132,7 @@ pub(crate) mod tests {
         let rows=(high-24..=high).rev().map(|n|IntentRow {
             id:id(n),project_id:project,revision:Revision(1),key:format!("TEST-{n}"),
             title:format!("Intent {n}"),intent_title:None,has_prompt:false,preview:"Preview".into(),
-            status:TicketState::Done,draft:false,execution_command:None,requested_session:None,
+             status:TicketState::Done,draft:false,execution_command:None,requested_session:None,requested_runner:None,
             routing_note:String::new(),priority:1,created_unix_ms:n,updated_unix_ms:n,state_changed_unix_ms:n,attachment_count:0,
         }).collect::<Vec<_>>();
         ViewResponse {

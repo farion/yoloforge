@@ -235,6 +235,7 @@ mod tests {
         );
         let ticket = store
             .submit_task(SubmitTask {
+                runner_selection: None,
                 include_project_knowledge: false,
                 task: SaveTask {
                     request_id: RequestId::new(),

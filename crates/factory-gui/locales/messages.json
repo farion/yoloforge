@@ -1943,6 +1943,13 @@
     "Automatisch",
     "Automatic"
   ],
+  "Runner wählen: {}": ["Runner wählen: {}", "Choose runner: {}"],
+  "Wartet auf den gewählten Runner. Runner starten, OpenCode und MCP-Freigaben prüfen oder den Intent mit einer anderen Zuordnung speichern.": ["Wartet auf den gewählten Runner. Runner starten, OpenCode und MCP-Freigaben prüfen oder den Intent mit einer anderen Zuordnung speichern.", "Waiting for the selected runner. Start it, check OpenCode and MCP permissions, or save the intent with a different assignment."],
+  "Der gewählte Runner hat den bestätigten Projektstand noch nicht. Git-Synchronisation des Runners prüfen.": ["Der gewählte Runner hat den bestätigten Projektstand noch nicht. Git-Synchronisation des Runners prüfen.", "The selected runner does not have the confirmed project revision yet. Check Git synchronization for that runner."],
+  "Der gewählte Runner kann den Projekt-Checkpoint noch nicht laden. Runner aktualisieren oder eine andere Zuordnung wählen.": ["Der gewählte Runner kann den Projekt-Checkpoint noch nicht laden. Runner aktualisieren oder eine andere Zuordnung wählen.", "The selected runner cannot load the project checkpoint yet. Update the runner or choose a different assignment."],
+  "Projektquelle für den gewählten Runner fehlt. Runner in den Projekteinstellungen anbinden oder eine andere Zuordnung wählen.": ["Projektquelle für den gewählten Runner fehlt. Runner in den Projekteinstellungen anbinden oder eine andere Zuordnung wählen.", "The selected runner has no project source. Configure it in the project settings or choose a different assignment."],
+  "Aktueller Projekt-Checkpoint fehlt. Quell-Runner verbinden und den aktuellen Projektstand sichern.": ["Aktueller Projekt-Checkpoint fehlt. Quell-Runner verbinden und den aktuellen Projektstand sichern.", "The current project checkpoint is missing. Connect the source runner and save the current project revision."],
+  "Diese Factory unterstützt keine Runner-Auswahl für Intents. Factory aktualisieren oder Auto Runner wählen.": ["Diese Factory unterstützt keine Runner-Auswahl für Intents. Factory aktualisieren oder Auto Runner wählen.", "This Factory does not support runner selection for intents. Update the Factory or choose Auto Runner."],
   "Runner nicht verfügbar": [
     "Runner nicht verfügbar",
     "Runner unavailable"

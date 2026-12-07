@@ -69,6 +69,7 @@ mod tests {
         grant(0, v1.reference.clone());
         let ticket = store
             .submit_task(SubmitTask {
+                runner_selection: None,
                 include_project_knowledge: false,
                 edit_token: None,
                 draft: false,

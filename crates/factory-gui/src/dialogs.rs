@@ -371,6 +371,7 @@ impl Dialog {
                 images: ticket.map_or_else(Vec::new, |t| t.images.clone()),
                 files: ticket.map_or_else(Vec::new, |t| t.files.clone()),
                 requested_session: ticket.and_then(|t| t.requested_session),
+                requested_runner: ticket.and_then(|t| t.requested_runner),
                 include_project_knowledge: false,
                 local_mcps: None,
                 implementer: None,
@@ -1656,8 +1657,8 @@ impl TaskDialog {
             let root = ticket?.requested_session?;
             snapshot?.commands.iter().find(|c| c.id == root)
         });
-        let runner = assigned.map_or("Auto Runner", |c| {
-            snapshot.and_then(|s| s.runners.iter().find(|r| r.id == c.runner_id))
+        let runner = assigned.map(|c| c.runner_id).or_else(|| ticket?.requested_runner).map_or("Auto Runner", |id| {
+            snapshot.and_then(|s| s.runners.iter().find(|r| r.id == id))
                 .map_or(crate::tr!("Runner nicht verfügbar"), |r| r.name.as_str())
         });
         let text = crate::tr!("Zuordnung: {title}", title = runner);
@@ -1752,6 +1753,7 @@ impl TaskDialog {
             || !self.draft.files.is_empty()
              || self.draft.implementer.is_some()
              || self.draft.local_mcps.is_some()
+             || self.draft.requested_runner.is_some()
             || (self.draft.edit_token.is_some()
                 && !self
                     .request
@@ -1930,6 +1932,38 @@ impl TaskDialog {
         });
     }
 
+    fn show_runner(&mut self, ui: &mut egui::Ui, app: &App, editable: bool) {
+        let supports = app.snapshot.as_deref().is_some_and(|s| server_supports(s, INTENT_RUNNER_CAPABILITY));
+        if !supports && self.draft.requested_runner.is_none() { return; }
+        let mut runners = app.snapshot.iter().flat_map(|s| &s.runners)
+            .filter(|r| !app.runner_removed(r.id) && !r.capabilities.iter().any(|c|
+                c == factory_protocol::project_sync::MERGER_WORKER_CAPABILITY)).collect::<Vec<_>>();
+        runners.sort_by(|a,b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+        let selected = self.draft.requested_runner;
+        let text = selected.map_or("Auto Runner", |id| runners.iter().find(|r| r.id == id)
+            .map_or(crate::tr!("Runner nicht verfügbar"), |r| r.name.as_str()));
+        ui.add_enabled_ui(editable, |ui| {
+            let response = egui::ComboBox::from_id_salt(("intent-runner", self.id))
+                .width(110.0).truncate().selected_text(text).show_ui(ui, |ui| {
+                    ui.set_min_width(180.0);
+                    egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                        for (id, name) in std::iter::once((None, "Auto Runner"))
+                            .chain(runners.iter().map(|r| (Some(r.id),r.name.as_str()))) {
+                            if design::navigation_row(ui, name, selected == id, None).clicked() {
+                                self.draft.requested_runner = id;
+                                self.dirty = true;
+                                ui.close();
+                            }
+                        }
+                    });
+                }).response.on_hover_text(crate::tr!("Runner wählen: {}", text))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-runner", self.id)), response.rect));
+            design::disabled_tooltip(response, design::pending(!editable));
+        });
+    }
+
     fn submit(&mut self, app: &mut App, action: TaskSubmitAction) {
         if !app.online || self.local_task.is_some() {
             self.prepare_offline(app, action);
@@ -1937,6 +1971,11 @@ impl TaskDialog {
         }
         if app.models.managed() && self.draft.ticket.is_some() && !self.draft.model_loaded {
             self.error = Some(crate::tr!("Bitte die gespeicherte Modellauswahl abwarten.").into());
+            return;
+        }
+        let supports_runner = app.snapshot.as_deref().is_some_and(|s| server_supports(s, INTENT_RUNNER_CAPABILITY));
+        if !supports_runner && self.draft.requested_runner.is_some() {
+            self.error = Some(crate::tr!("Diese Factory unterstützt keine Runner-Auswahl für Intents. Factory aktualisieren oder Auto Runner wählen.").into());
             return;
         }
         let save_draft = matches!(action, TaskSubmitAction::SaveDraft | TaskSubmitAction::SaveDraftAndNew);
@@ -1964,6 +2003,8 @@ impl TaskDialog {
         self.submit_action = action;
         self.draft.requested_session = None;
         let body = SubmitTask {
+            runner_selection: (supports_runner && (self.draft.ticket.is_some() || self.draft.requested_runner.is_some()))
+                .then_some(IntentRunnerSelection { runner_id: self.draft.requested_runner }),
             include_project_knowledge: self.draft.include_project_knowledge,
             edit_token: self.draft.edit_token,
             task: SaveTask {
@@ -2120,7 +2161,9 @@ impl TaskDialog {
         ui.horizontal(|ui| {
             let editable=self.request.is_none();
             if app.online && app.models.managed() {
-                let model_width = (ui.available_width() - 292.0).clamp(220.0, 420.0);
+                 let runner_width = if self.draft.requested_runner.is_some() || app.snapshot.as_deref()
+                     .is_some_and(|s| server_supports(s, INTENT_RUNNER_CAPABILITY)) { 134.0 } else { 0.0 };
+                 let model_width = (ui.available_width() - 292.0 - runner_width).clamp(120.0, 420.0);
                 design::action_scope(ui, design::pending(!editable), |ui| {
                     let _model_control = ui.scope(|ui| {
                         ui.set_width(model_width);
@@ -2129,8 +2172,9 @@ impl TaskDialog {
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-model", self.id)), _model_control.response.rect));
                 });
-            }
-            let knowledge = design::action_widget(ui, egui::Checkbox::new(&mut self.draft.include_project_knowledge,
+             }
+             self.show_runner(ui, app, editable);
+             let knowledge = design::action_widget(ui, egui::Checkbox::new(&mut self.draft.include_project_knowledge,
                 crate::tr!("Projektwissen hinzufügen")), design::pending(!editable));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-knowledge", self.id)), knowledge.rect));

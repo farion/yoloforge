@@ -996,6 +996,9 @@ pub struct SaveTask {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitTask {
+    /// Omit to keep the current assignment; an explicit null runner selects Auto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner_selection: Option<IntentRunnerSelection>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_project_knowledge: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1004,6 +1007,13 @@ pub struct SubmitTask {
     pub draft: bool,
     #[serde(default)]
     pub files: Vec<PromptFile>,
+}
+
+pub const INTENT_RUNNER_CAPABILITY: &str = "intent-runner-selection-v1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntentRunnerSelection {
+    pub runner_id: Option<RunnerId>,
 }
 pub mod models;
 pub mod input_purges;

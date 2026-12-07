@@ -383,7 +383,7 @@ pub(super) fn prepare_title(
 pub(super) fn backfill_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     let now = super::super::unix_ms();
     let candidates=super::relational::select_tickets(tx,"SELECT t.id FROM tickets t WHERE t.project_id=$1
-        AND t.prompt IS NOT NULL AND NOT t.draft AND t.intent_title IS NULL
+         AND t.prompt IS NOT NULL AND NOT t.draft AND t.intent_title IS NULL AND t.requested_runner IS NULL
         AND (NOT $3 OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id))
         AND (t.requested_session IS NOT NULL OR COALESCE(t.intent_title_requested_ms,t.created_ms)<=$4)
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)

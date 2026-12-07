@@ -426,6 +426,7 @@ fn completion_notifications_use_the_ticket_key_instead_of_the_project_name() {
 #[test]
 fn task_advanced_toggle_hides_choices_and_second_divider_by_default() {
     let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());
     let project = app.settings.project.unwrap();
     let mut dialog = Dialog::task(app.server.clone(), project, None);
     let Dialog::Task(task) = &mut dialog else { unreachable!() };
@@ -444,6 +445,7 @@ fn task_advanced_toggle_hides_choices_and_second_divider_by_default() {
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
         assert_eq!(text.iter().any(|t| t == "Projektwissen hinzufügen"), expanded);
         assert_eq!(text.iter().any(|t| t == "MCPs"), expanded);
+        assert_eq!(text.iter().any(|t| t == "Auto Runner"), expanded);
         let advanced: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-task-advanced", id)))).unwrap();
         let submit: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-task-action", id, false)))).unwrap();
         assert!(advanced.right() < submit.left());
@@ -5644,6 +5646,9 @@ fn task_composer_has_attachments_above_prompt_and_two_footer_rows() {
 fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
     for (action, draft, stays_open) in [("queue", false, false), ("new", false, true), ("draft", true, false), ("draft-new", true, true)] {
         let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());
+        let selected = draft.then_some(snapshot.runners[0].id);
         app.online = true;
         app.settings.task_as_draft = draft;
         app.settings.task_keep_open = stays_open;
@@ -5653,6 +5658,7 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
         let Dialog::Task(task) = &mut dialog else { unreachable!() };
         let task_id = task.id;
         task.draft.prompt = "Erste Aufgabe".into();
+        task.draft.requested_runner = selected;
         task.draft.files.push(PromptFile::from_bytes("notiz.txt".into(), b"Anhang").unwrap());
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0));
         let draw = |dialog: &mut Dialog, app: &mut App, events| {
@@ -5683,6 +5689,11 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
         let request = &app.settings.pending[0];
         assert_eq!(request.body["draft"], draft);
         assert_eq!(request.body["task"]["prompt"], "Erste Aufgabe\n");
+        if let Some(runner) = selected {
+            assert_eq!(request.body["runner_selection"]["runner_id"], json!(runner));
+        } else {
+            assert!(request.body.get("runner_selection").is_none());
+        }
         let request_id = request.id;
         for _ in 0..2 {
             assert!(!draw(&mut dialog, &mut app, vec![]).0);
@@ -8431,6 +8442,7 @@ fn reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_ed
     let ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();
     let file = PromptFile::from_bytes("original.txt".into(), "Originalinhalt".as_bytes()).unwrap();
     let body = SubmitTask {
+        runner_selection: None,
         include_project_knowledge: false,
         edit_token: Some(RequestId::new()),
         task: SaveTask {

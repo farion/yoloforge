@@ -1649,6 +1649,7 @@ impl App {
                             images: submitted.task.images,
                             files: submitted.files,
                             requested_session: submitted.task.requested_session,
+                            requested_runner: submitted.runner_selection.and_then(|selection| selection.runner_id),
                             include_project_knowledge: submitted.include_project_knowledge,
                             implementer,
                             local_mcps,
@@ -3392,6 +3393,7 @@ impl App {
                                         && d.ticket == submitted.task.id
                                         && d.revision == submitted.task.expected_revision
                                         && d.requested_session == submitted.task.requested_session
+                                        && d.requested_runner == submitted.runner_selection.and_then(|selection| selection.runner_id)
                                         && d.prompt == submitted.task.prompt
                                         && d.images == submitted.task.images
                                         && d.files == submitted.files

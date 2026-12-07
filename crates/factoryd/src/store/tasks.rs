@@ -672,6 +672,7 @@ impl Store {
     pub fn save_task(&self, b: SaveTask) -> Result<Ticket> {
         self.submit_task_in(
             SubmitTask {
+                runner_selection: None,
                 include_project_knowledge: false,
                 edit_token: None,
                 task: b,
@@ -715,6 +716,7 @@ impl Store {
                 .parse().map_err(|_| StoreError::Internal)?
         };
         Ok(SubmitTask {
+            runner_selection: None,
             include_project_knowledge: false,
             task: SaveTask {
                 request_id: body.request_id, id: None, expected_revision: Revision(0),
@@ -763,7 +765,17 @@ impl Store {
                 let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=$1 AND expires_ms>$2",params![id.to_string(),now],|r|r.get(0)).optional()?;
                 if held.is_some() && held!=submission.edit_token.map(|id|id.to_string()) {return Err(StoreError::Invalid("Bearbeitung gehört zu einem anderen Entwurf"));}
                 t
-            }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{state_changed_unix_ms:now,key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,session_prompt_request:None,routing_note:String::new(),intent_title:None,intent_title_requested_unix_ms:None,id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};
+             }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{state_changed_unix_ms:now,key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,requested_runner:None,session_prompt_request:None,routing_note:String::new(),intent_title:None,intent_title_requested_unix_ms:None,id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};
+             if let Some(selection) = submission.runner_selection {
+                 if let Some(runner) = selection.runner_id {
+                     let registered: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_identities WHERE id=$1 AND NOT removed)",
+                         [runner.to_string()], |r| r.get(0))?;
+                     if !registered && t.requested_runner != Some(runner) {
+                         return Err(StoreError::Invalid("Gewählter Runner ist nicht mehr registriert. Einen anderen Runner oder Auto Runner wählen."));
+                     }
+                 }
+                 t.requested_runner = selection.runner_id;
+             }
              if t.prompt.as_deref() != Some(b.prompt.as_str()) || t.files != submission.files || t.images != b.images {
                  // A still-streaming title for the previous input must not release the edited intent.
                  if b.id.is_some() {

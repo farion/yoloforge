@@ -52,6 +52,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int generation;
     private boolean composing;
     private boolean composeProjectKnowledge;
+    private static final String INTENT_RUNNER_CAPABILITY="intent-runner-selection-v1";
+    private String composeRunner="";
     private JSONObject editTicket;
     private String editToken;
     private String convertingDirect, convertingSource;
@@ -170,6 +172,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void saveDraft()throws Exception {
         if(!composing || prompt==null)return;
         JSONObject draft=new JSONObject().put("prompt",prompt.getText().toString()).put("images",new JSONArray(images)).put("files",new JSONArray(promptFiles)).put("include_project_knowledge",composeProjectKnowledge);
+        draft.put("requested_runner",composeRunner.isEmpty()?JSONObject.NULL:composeRunner);
         if(editTicket!=null)draft.put("ticket",editTicket).put("edit_token",editToken);
         vault.put(draftKey(),draft);
     }
@@ -1469,8 +1472,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject spec=assigned==null?null:assigned.optJSONObject("agent_spec");
         String model=intentModel(spec==null?null:spec.optJSONObject("profile"),"provider_id");
         TextView modelLabel=intentMetadata("Modell: "+(model.isEmpty()?"Default":model));
-        JSONObject runner=assigned==null?null:find("runners",assigned.optString("runner_id"));
-        intentMetadata("Runner: "+(assigned==null?"Auto Runner":runner==null?"Nicht verfügbar":runner.optString("name","Runner")));
+        intentMetadata("Runner: "+intentRunnerLabel(assigned==null?IntentFlow.field(ticket,"requested_runner"):IntentFlow.field(assigned,"runner_id")));
         String routingNote=IntentFlow.visibleRoutingNote(ticket);
         if(!routingNote.isEmpty())text(routingNote);
         Set<String> linked=new HashSet<>();
@@ -2526,6 +2528,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(draft!=null && draft.optJSONArray("images")!=null){JSONArray saved=draft.optJSONArray("images");for(int i=0;i<saved.length();i++)images.add(saved.optJSONObject(i));}
         composeProjectKnowledge=draft!=null?draft.optBoolean("include_project_knowledge"):
             getPreferences(MODE_PRIVATE).getBoolean("intent-project-knowledge",false);
+        composeRunner=IntentFlow.field(draft!=null&&draft.has("requested_runner")?draft:ticket,"requested_runner");
         imageLabel=label(this,"",13,MUTED);truncate(imageLabel);page.addView(imageLabel);
         intentComposerMenu(header);
         updateIntentAttachments();
@@ -2569,6 +2572,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void submitDraft(IntentSubmitMode mode){try{
         saveDraft();
         if(!compatibleIntentSnapshot(false)){toast(new IntentFlow.IncompatibleServer().getMessage());return;}
+        boolean runnerSelection=new IntentFlow(snapshot).supports(INTENT_RUNNER_CAPABILITY);
+        if(!runnerSelection&&!composeRunner.isEmpty()){
+            toast("Diese Factory unterstützt keine Runner-Auswahl für Intents. Factory aktualisieren oder Auto Runner wählen.");return;
+        }
         String value=prompt.getText().toString();
         if(value.trim().isEmpty()&&images.isEmpty()&&promptFiles.isEmpty()){prompt.setError("Text oder Anhang erforderlich");return;}
         if(vault.get("pending")!=null){deliveryNotice();return;}
@@ -2578,6 +2585,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             .put("project_id",editTicket==null?projectId:editTicket.getString("project_id"))
             .put("prompt",value).put("images",new JSONArray(images));
         JSONObject body=new JSONObject().put("request_id",task.getString("request_id")).put("task",task).put("draft",mode.draft);
+        if(runnerSelection&&(editTicket!=null||!composeRunner.isEmpty()))body.put("runner_selection",
+            new JSONObject().put("runner_id",composeRunner.isEmpty()?JSONObject.NULL:composeRunner));
         if(composeProjectKnowledge)body.put("include_project_knowledge",true);
         if(!promptFiles.isEmpty())body.put("files",new JSONArray(promptFiles));
         if(editToken!=null&&!editToken.isEmpty())body.put("edit_token",editToken);
@@ -2617,12 +2626,35 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             images.clear();promptFiles.clear();updateIntentAttachments();persistIntentDraft();return true;
         });
         var advanced=menu.addSubMenu("Erweitert");
+        if(new IntentFlow(snapshot).supports(INTENT_RUNNER_CAPABILITY)||!composeRunner.isEmpty())
+            advanced.add("Runner: "+intentRunnerLabel(composeRunner)).setOnMenuItemClickListener(item->{
+                chooseIntentRunner(item);return true;
+            });
         advanced.add("Projektwissen hinzufügen").setCheckable(true).setChecked(composeProjectKnowledge)
             .setOnMenuItemClickListener(item->{
                 composeProjectKnowledge=!item.isChecked();item.setChecked(composeProjectKnowledge);
                 getPreferences(MODE_PRIVATE).edit().putBoolean("intent-project-knowledge",composeProjectKnowledge).apply();
                 persistIntentDraft();return true;
             });
+    }
+    private String intentRunnerLabel(String id){
+        if(id.isEmpty())return "Auto Runner";
+        JSONObject runner=find("runners",id);
+        return runner==null?"Nicht verfügbar":runner.optString("name","Runner");
+    }
+    private void chooseIntentRunner(MenuItem item){
+        List<JSONObject> runners=records(snapshot==null?null:snapshot.optJSONArray("runners"));
+        runners.sort(Comparator.comparing(r->r.optString("name","Runner"),String.CASE_INSENSITIVE_ORDER));
+        List<String> ids=new ArrayList<>(List.of("")), labels=new ArrayList<>(List.of("Auto Runner"));
+        for(JSONObject runner:runners){
+            String id=IntentFlow.field(runner,"id");
+            if(id.isEmpty()||runner.optBoolean("removed")||IntentFlow.contains(runner.optJSONArray("capabilities"),"factory-merger-worker-v1"))continue;
+            ids.add(id);labels.add(runner.optString("name","Runner"));
+        }
+        new AlertDialog.Builder(this).setTitle("Runner wählen")
+            .setSingleChoiceItems(labels.toArray(new String[0]),ids.indexOf(composeRunner),(dialog,which)->{
+                composeRunner=ids.get(which);item.setTitle("Runner: "+labels.get(which));persistIntentDraft();dialog.dismiss();
+            }).setNegativeButton("Abbrechen",null).show();
     }
     private void updateIntentAttachments(){
         updateAttachmentLabel(imageLabel,images,promptFiles);

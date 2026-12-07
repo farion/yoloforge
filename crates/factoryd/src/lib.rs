@@ -1235,6 +1235,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::project_sync::MERGER_TIMELINE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_core::INTENT_STATE_CAPABILITY.into());
+    snapshot.server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::inbox::CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::inbox::OFFLINE_RESTART_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
