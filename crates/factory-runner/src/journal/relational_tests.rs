@@ -121,7 +121,7 @@ fn command(runner:RunnerId)->RunnerCommand {
         })).unwrap())}
 }
 fn execution(stream:StreamId)->Execution {
-    Execution{model:Some(("provider\0λ".into(),"model".into())),runtime:Some(Identity{
+    Execution{recovery:None,model:Some(("provider\0λ".into(),"model".into())),runtime:Some(Identity{
         daemon_id:Some("daemon\0λ".into()),config:Config{stream_id:stream,container_id:"container".into(),docker_socket:"/socket".into()},
         started_at:"start\0λ".into(),endpoint:"endpoint".into(),workspace:"/workspace".into(),
     }),workspace:Workspace{path:"/workspace".into(),branch:"branch\0λ".into(),base_commit:"base".into()},

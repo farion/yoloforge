@@ -24,7 +24,7 @@ impl Store {
                 let (command, owner, _) = super::manual_sessions::context(tx, root)?;
                 // A takeover prompt already waiting behind this turn must not
                 // be overtaken by prompts sent through the native queue.
-                if !super::manual_sessions::held(tx, owner.id)? || super::manual_sessions::has_deferred(tx, root)? {
+                if super::manual_sessions::has_deferred(tx, root)? {
                     return Err(StoreError::WorkConflict);
                 }
                 (command, owner)
@@ -44,6 +44,11 @@ impl Store {
                 || sealed(tx, command.id)?
             {
                 return Err(StoreError::WorkConflict);
+            }
+            if super::workflow_storage::direct_by_root(tx, root)?.is_none()
+                && !super::manual_sessions::held(tx,owner.id)? {
+                let (_,_,mut ticket)=super::manual_sessions::context(tx,root)?;
+                super::manual_sessions::take_over(tx,&command,&owner,&mut ticket)?;
             }
             // Text never authorizes a handoff. The explicit typed discussion
             // action remains available after the current turn has settled.

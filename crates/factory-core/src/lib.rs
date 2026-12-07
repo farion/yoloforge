@@ -350,6 +350,15 @@ pub struct Question {
     pub answer_request: Option<RequestId>,
 }
 
+impl Question {
+    /// Runner/Factory control exchange, never a request for a human answer.
+    /// Keep the native payload and delivery receipt available in the transcript.
+    pub fn is_factory_handoff(&self) -> bool {
+        self.external.kind == QuestionKind::Permission
+            && self.external.payload["action"].as_str() == Some(FACTORY_HANDOFF_ACTION)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Workstream {
     #[serde(default, skip_serializing_if = "Option::is_none")]

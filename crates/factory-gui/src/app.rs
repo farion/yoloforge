@@ -1072,28 +1072,6 @@ impl App {
                     && runner.capabilities.iter().any(|cap| cap == SESSION_PROMPT_QUEUE_CAPABILITY))))
     }
 
-    pub(crate) fn prompt_steering_action(&self, root: CommandId, command: CommandId, prompt: RequestId)
-        -> Option<Option<&'static str>>
-    {
-        let s = self.snapshot.as_ref()?;
-        let active = s.commands.iter().find(|c| c.id == command && c.session_root() == root
-            && c.state == CommandState::Accepted
-            && c.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput)))?;
-        if !server_supports(s, SESSION_PROMPT_STEERING_CAPABILITY) || !s.runners.iter().any(|r|
-            r.id == active.runner_id && r.capabilities.iter().any(|cap| cap == SESSION_PROMPT_STEERING_CAPABILITY)) {
-            return None;
-        }
-        let path = format!("/v1/commands/{root}/steer-prompt");
-        Some(design::offline(self.online).or_else(|| design::pending(self.settings.pending.iter().any(|r|
-            r.server == self.server && r.path == path && r.body["prompt_request_id"] == serde_json::json!(prompt)))))
-    }
-
-    pub(crate) fn steer_prompt(&mut self, root: CommandId, command_id: CommandId, prompt_request_id: RequestId) {
-        if self.prompt_steering_action(root, command_id, prompt_request_id) != Some(None) { return; }
-        self.write(crate::tr!("Jetzt senden"), "POST", format!("/v1/commands/{root}/steer-prompt"),
-            serde_json::json!(SteerSessionPrompt { request_id: RequestId::new(), command_id, prompt_request_id }));
-    }
-
     pub(crate) fn session_chat_blocker(&self, root: CommandId) -> Option<&'static str> {
         design::pending(self.settings.pending.iter().any(|r| r.server == self.server
             && (r.path == format!("/v1/commands/{root}/manual") || r.path == format!("/v1/commands/{root}/manual-prompt")

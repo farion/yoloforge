@@ -7,6 +7,35 @@ import static org.junit.Assert.*;
 
 /** Admission validation runs before a delivery may be acknowledged or rendered. */
 public final class ApiIntentStateTest {
+    @Test public void concreteExecutionActionIsAlsoUsedInTheSessionHeader() throws Exception {
+        JSONObject run=new JSONObject().put("id","run").put("kind","run_agent").put("state","accepted")
+            .put("agent_spec",new JSONObject()).put("agent_progress",new JSONObject().put("phase","unknown"));
+        JSONObject ticket=new JSONObject().put("execution_command","run");
+        IntentFlow flow=new IntentFlow(new JSONObject().put("tickets",new JSONArray().put(ticket)));
+        for(IntentState action:new IntentState[]{IntentState.ExecutionReconnecting,IntentState.ExecutionRestoringSession,
+            IntentState.ExecutionDeliveringPrompt,IntentState.ExecutionDeliveringFollowup,
+            IntentState.ExecutionModelMissing,IntentState.ExecutionModelMismatch,IntentState.ExecutionWaitingSession,
+            IntentState.ExecutionWaitingPromptReceipt,IntentState.ExecutionWaitingRuntime}){
+            ticket.put("status",action.code);
+            assertEquals(action.label(true),flow.sessionStatus(run));
+        }
+    }
+    @Test public void factoryHandoffIsControlTrafficAndNeverAHumanReply() throws Exception {
+        JSONObject q=new JSONObject().put("command_id","run").put("external",new JSONObject()
+            .put("kind","permission").put("payload",new JSONObject().put("action","factory_handoff")))
+            .put("answer",new JSONObject().put("decision","once"));
+        JSONObject run=new JSONObject().put("id","run").put("state","accepted");
+        IntentFlow flow=new IntentFlow(new JSONObject().put("questions",new JSONArray().put(q)));
+        for(String state:new String[]{"pending","answer_queued","answered","rejected","unknown"}){
+            q.put("state",state);
+            assertTrue(IntentFlow.factoryHandoff(q));
+            assertFalse(MainActivity.questionOpen(q));
+            assertFalse(IntentFlow.answerQueued(q));
+            assertNull(flow.promptQuestionBlocker(run));
+            assertFalse(IntentFlow.factoryHandoffStatus(q).contains("Antwort"));
+            assertEquals("once",q.getJSONObject("answer").getString("decision"));
+        }
+    }
     @Test public void reviewQueueAndRecoveryAreNotRenderedAsRunningValidationOrRedErrors() throws Exception {
         IntentState[] states={IntentState.ValidationQueued,IntentState.ValidationStarting,
             IntentState.ValidationRecovering,IntentState.ValidationFinalizing};

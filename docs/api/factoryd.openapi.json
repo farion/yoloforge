@@ -24518,7 +24518,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/protocol.ObserveAgent"
+                "$ref": "#/components/schemas/protocol.ObserveAgentReport"
               }
             }
           }
@@ -29013,13 +29013,22 @@
           "discussion_running",
           "discussion_needs_reply",
           "discussion_needs_decision",
-          "discussion_uncertain",
+          "discussion_waiting_runner",
           "discussion_closed",
           "implementation_queued",
           "implementation_preparing",
           "implementation_starting",
           "implementation_needs_reply",
-          "implementation_uncertain",
+          "implementation_waiting_runner",
+          "execution_reconnecting",
+          "execution_restoring_session",
+          "execution_delivering_prompt",
+          "execution_delivering_followup",
+          "execution_model_missing",
+          "execution_model_mismatch",
+          "execution_waiting_session",
+          "execution_waiting_prompt_receipt",
+          "execution_waiting_runtime",
           "manual_held",
           "handoff_pending",
           "handoff_blocked",
@@ -29385,14 +29394,13 @@
             ]
           },
           {
-            "code": "discussion_uncertain",
+            "code": "discussion_waiting_runner",
             "overview": "Implementer",
             "labels": {
-              "de": "Diskussion: Ausführungsnachweis fehlt",
-              "en": "Discussion: execution proof missing"
+              "de": "Wartet auf Runner-Rückmeldung",
+              "en": "Waiting for Runner update"
             },
             "actions": [
-              "reconcile",
               "cancel"
             ]
           },
@@ -29455,14 +29463,113 @@
             ]
           },
           {
-            "code": "implementation_uncertain",
+            "code": "implementation_waiting_runner",
             "overview": "Implementer",
             "labels": {
-              "de": "Ausführungsnachweis fehlt",
-              "en": "Execution proof missing"
+              "de": "Wartet auf Runner-Rückmeldung",
+              "en": "Waiting for Runner update"
             },
             "actions": [
-              "reconcile",
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_reconnecting",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Runner verbindet sich mit OpenCode",
+              "en": "Runner reconnecting to OpenCode"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_restoring_session",
+            "overview": "Implementer",
+            "labels": {
+              "de": "OpenCode-Session wird neu angelegt",
+              "en": "Recreating OpenCode session"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_delivering_prompt",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Runner übermittelt Prompt an OpenCode",
+              "en": "Runner delivering prompt to OpenCode"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_delivering_followup",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Runner übermittelt Zwischenprompt",
+              "en": "Runner delivering follow-up"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_model_missing",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Modellzugang ist nicht vollständig konfiguriert",
+              "en": "Model access configuration is incomplete"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_model_mismatch",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Gespeicherte Modellzuordnung weicht vom Auftrag ab",
+              "en": "Saved model assignment differs from command"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_waiting_session",
+            "overview": "Implementer",
+            "labels": {
+              "de": "OpenCode-Session fehlt",
+              "en": "OpenCode session missing"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_waiting_prompt_receipt",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Wartet auf Prompt-Annahme durch OpenCode",
+              "en": "Waiting for OpenCode prompt admission"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_waiting_runtime",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Wartet auf OpenCode-Laufzeitumgebung",
+              "en": "Waiting for OpenCode runtime"
+            },
+            "actions": [
               "cancel"
             ]
           },
@@ -29488,6 +29595,8 @@
               "en": "Handing over to Factory"
             },
             "actions": [
+              "prompt",
+              "manual",
               "cancel"
             ]
           },
@@ -30472,6 +30581,21 @@
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
+      "protocol.AgentRecoveryAction": {
+        "type": "string",
+        "enum": [
+          "ReconnectOpenCode",
+          "RestoreSession",
+          "DeliverPrompt",
+          "DeliverFollowup",
+          "ModelMissing",
+          "ModelMismatch",
+          "WaitForSession",
+          "WaitForPromptReceipt",
+          "WaitForRuntime"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
       "protocol.AnswerDelivery": {
         "type": "object",
         "properties": {
@@ -31440,7 +31564,7 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
-      "protocol.ObserveAgent": {
+      "protocol.ObserveAgentReport": {
         "type": "object",
         "properties": {
           "ownership_epoch": {
@@ -31449,6 +31573,16 @@
           },
           "progress": {
             "$ref": "#/components/schemas/core.AgentProgress"
+          },
+          "recovery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.AgentRecoveryAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

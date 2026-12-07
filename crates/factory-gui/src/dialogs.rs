@@ -1273,8 +1273,7 @@ impl TaskDialog {
             Some(root)
         };
         let native_path = native_root.map(|id| format!("/v1/commands/{id}/queued-prompt"));
-        let native_queue = reopen.is_none() && native_root.is_some_and(|id| app.native_prompt_queue(id)
-            && (direct.is_some() || app.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&id))));
+        let native_queue = reopen.is_none() && native_root.is_some_and(|id| app.native_prompt_queue(id));
         let normal_path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{root}/manual-prompt") };
         let reopen_path = reopen.map(|ticket| format!("/v1/tasks/{ticket}/discussion-prompt"));
         let path = reopen_path.as_ref().unwrap_or_else(|| if native_queue { native_path.as_ref().unwrap_or(&normal_path) } else { &normal_path });

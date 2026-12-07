@@ -605,7 +605,7 @@ pub struct PromptSession {
 }
 
 pub const SESSION_PROMPT_QUEUE_CAPABILITY: &str = "session-prompt-queue-v1";
-pub const SESSION_PROMPT_STEERING_CAPABILITY: &str = "session-prompt-interrupt-v2";
+pub const SESSION_PROMPT_STEERING_CAPABILITY: &str = "session-prompt-steering-v3";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -843,6 +843,23 @@ pub struct UpdateProfile {
 pub struct ObserveAgent {
     pub ownership_epoch: u64,
     pub progress: AgentProgress,
+}
+/// Concrete operation attempted by the Runner, independent of the last native
+/// execution phase. Never inferred from diagnostic prose by clients.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum AgentRecoveryAction {
+    ReconnectOpenCode, RestoreSession, DeliverPrompt, DeliverFollowup,
+    ModelMissing, ModelMismatch, WaitForSession, WaitForPromptReceipt, WaitForRuntime,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObserveAgentReport {
+    pub ownership_epoch: u64,
+    pub progress: AgentProgress,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub recovery: Option<AgentRecoveryAction>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

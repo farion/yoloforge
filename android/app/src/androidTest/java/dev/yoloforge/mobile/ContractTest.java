@@ -88,7 +88,7 @@ public final class ContractTest {
         assertNotNull(flow.discussionQuestionBlocker(turn));
         question.put("state","unknown");
         ticket.put("status","discussion_uncertain");
-        assertEquals(IntentState.DiscussionUncertain.label(true),flow.status(ticket));
+        assertEquals(IntentState.DiscussionWaitingRunner.label(true),flow.status(ticket));
         assertNotNull(flow.discussionQuestionBlocker(turn));
         questions.remove(1);
         turn.getJSONObject("agent_progress").put("phase","running");

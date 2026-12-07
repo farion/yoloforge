@@ -128,6 +128,7 @@ pub(super) fn load(db:&Connection,command:CommandId)->Result<Option<Execution>> 
     let input_request:Option<String>=r.get(15)?;
     let input_text:Option<String>=r.get(16)?;
     let mut a=Execution {
+        recovery:None,
         model:provider.zip(model),
         workspace:Workspace{path:r.get(2)?,branch:r.get(3)?,base_commit:r.get(4)?},
         endpoint:r.get(5)?,session_attempted:r.get(6)?,prompt_attempted:r.get(7)?,interrupt_attempted:r.get(8)?,

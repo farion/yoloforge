@@ -285,14 +285,7 @@ pub fn command_status(c: &RunnerCommand) -> &'static str {
             AgentPhase::Running => crate::tr!("In Bearbeitung"),
             AgentPhase::WaitingInput => crate::tr!("Braucht Antwort"),
             AgentPhase::Finalizing => crate::tr!("Wird abgeschlossen"),
-            AgentPhase::Unknown if p.summary.starts_with(EXECUTION_JOURNAL_MISSING) =>
-                crate::tr!("Blockiert"),
-            AgentPhase::Unknown if p.summary.contains("model") || p.summary.contains("provider") =>
-                crate::tr!("OpenCode-Modell prüfen"),
-            AgentPhase::Unknown if p.summary.contains("registration") || p.summary.contains("service unavailable") =>
-                crate::tr!("Wartet auf OpenCode"),
-            AgentPhase::Unknown if p.summary.contains("runtime") => crate::tr!("Wartet auf Ausführungsumgebung"),
-            AgentPhase::Unknown => crate::tr!("Factory prüft den OpenCode-Lauf"),
+            AgentPhase::Unknown => crate::tr!("Wartet auf Runner-Rückmeldung"),
             AgentPhase::Succeeded => crate::tr!("Fertig"),
             AgentPhase::Failed => crate::tr!("Fehlgeschlagen"),
             AgentPhase::Interrupted => crate::tr!("Unterbrochen"),
@@ -418,7 +411,7 @@ pub fn task_bucket(_snapshot: &Snapshot, ticket: &Ticket) -> TaskBucket {
 }
 
 pub fn needs_answer(q: &Question) -> bool {
-    matches!(q.state, QuestionState::Pending | QuestionState::Rejected)
+    !q.is_factory_handoff() && matches!(q.state, QuestionState::Pending | QuestionState::Rejected)
 }
 pub(crate) fn question_metadata_only(q: &Question) -> bool {
     q.external.payload["_factory_metadata_only"]==true
@@ -433,11 +426,24 @@ pub fn question_under_automation(q: &Question) -> bool {
 }
 
 pub fn inbox_question(q: &Question) -> bool {
-    (needs_answer(q) || q.state == QuestionState::AnswerQueued) && !question_under_automation(q)
+    !q.is_factory_handoff() && (needs_answer(q) || q.state == QuestionState::AnswerQueued) && !question_under_automation(q)
 }
 
 pub fn question_blocks_prompt(q: &Question) -> bool {
-    needs_answer(q) || q.state == QuestionState::AnswerQueued
+    !q.is_factory_handoff() && (needs_answer(q) || q.state == QuestionState::AnswerQueued)
+}
+
+pub(crate) fn factory_handoff_status(q: &Question) -> &'static str {
+    if q.answer.as_ref().is_some_and(|a| a["decision"] == "reject") {
+        crate::tr!("Factory hat Übergabe zurückgestellt")
+    } else {
+        match q.state {
+            QuestionState::AnswerQueued => crate::tr!("Factory bestätigt die Übergabe an OpenCode"),
+            QuestionState::Answered => crate::tr!("Übergabe an Factory angefordert"),
+            QuestionState::Rejected => crate::tr!("Factory-Übergabe wird erneut zugestellt"),
+            _ => crate::tr!("Factory-Übergabe wird verarbeitet"),
+        }
+    }
 }
 
 pub(crate) fn has_saved_answer(q: &Question) -> bool {
@@ -545,7 +551,7 @@ pub fn question_status(state: QuestionState) -> &'static str {
         QuestionState::AnswerQueued => crate::tr!("Antwort gespeichert – wartet auf OpenCode"),
         QuestionState::Answered => crate::tr!("Beantwortet"),
         QuestionState::Rejected => crate::tr!("Antwort abgelehnt · erneut prüfen"),
-        QuestionState::Unknown => crate::tr!("Zustellung ungeklärt"),
+        QuestionState::Unknown => crate::tr!("Wartet auf OpenCode-Rückmeldung zur Antwort"),
     }
 }
 
@@ -554,6 +560,11 @@ pub(crate) fn command_waits_for_answer(s: &Snapshot, c: &RunnerCommand) -> bool 
 }
 
 fn waits_for_answer(s: &Snapshot, c: &RunnerCommand, use_phase_hint: bool) -> bool {
+    if s.tickets.iter().any(|t|t.execution_command==Some(c.id)
+        && (t.status.is_execution_recovery() || matches!(t.status,
+            TicketState::DiscussionWaitingRunner|TicketState::ImplementationWaitingRunner))) {
+        return false;
+    }
     if c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Finalizing) {
         return false;
     }
@@ -578,7 +589,7 @@ fn session_status_with_answer_hint(s: &Snapshot, c: &RunnerCommand, use_phase_hi
         return match v.state {
             TerminationState::Stopped => crate::tr!("Runtime beendet"),
             TerminationState::Requested => crate::tr!("Beendigung angefordert"),
-            TerminationState::Unknown => crate::tr!("Beendigung ungeklärt"),
+            TerminationState::Unknown => crate::tr!("Wartet auf Runner-Stopp"),
         };
     }
     if let Some(v) = s.controls.iter().find(|v| v.stream_id == c.stream_id) {
@@ -586,10 +597,16 @@ fn session_status_with_answer_hint(s: &Snapshot, c: &RunnerCommand, use_phase_hi
             PauseState::HeldBeforeExecution
             | PauseState::Frozen => return crate::tr!("Pausiert"),
             PauseState::Requested => return crate::tr!("Pause angefordert – wartet auf Runner"),
-            PauseState::InterruptUnverified | PauseState::SessionInterrupted => return crate::tr!("Stopp nicht nachgewiesen – Runner-Verbindung prüfen"),
+            PauseState::InterruptUnverified => return crate::tr!("Wartet auf Runner-Stopp"),
+            PauseState::SessionInterrupted => return crate::tr!("OpenCode-Turn pausiert"),
             PauseState::ResumeRequested => return crate::tr!("Fortsetzung angefordert"),
             PauseState::Released => {}
         }
+    }
+    if let Some(ticket)=s.tickets.iter().find(|t|t.execution_command==Some(c.id)
+        && (t.status.is_execution_recovery() || matches!(t.status,
+            TicketState::DiscussionWaitingRunner|TicketState::ImplementationWaitingRunner))) {
+        return task_display_status(s,ticket);
     }
     if waits_for_answer(s, c, use_phase_hint) {
         return crate::tr!("Braucht Antwort");
@@ -598,6 +615,9 @@ fn session_status_with_answer_hint(s: &Snapshot, c: &RunnerCommand, use_phase_hi
         && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::WaitingInput)
     {
         let questions = || s.questions.iter().filter(|q| q.command_id == c.id);
+        if questions().all(|q|q.is_factory_handoff()) {
+            if let Some(q)=questions().next() {return factory_handoff_status(q);}
+        }
         if questions().any(question_under_automation) {
             return crate::tr!("In Bearbeitung");
         }

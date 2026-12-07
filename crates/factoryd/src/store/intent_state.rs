@@ -6,8 +6,10 @@ use super::*;
 pub(super) fn observe(tx: &Transaction<'_>, command: CommandId) -> Result<()> {
     let rows=tx.prepare("SELECT t.id FROM tickets t WHERE t.execution_command=$1
         AND t.status IN ('discussion_preparing','discussion_running','discussion_needs_reply',
-            'discussion_needs_decision','discussion_uncertain','implementation_preparing',
-            'implementation_starting','implementation_needs_reply','implementation_uncertain','manual_held','in_progress')
+            'discussion_needs_decision','discussion_waiting_runner','implementation_preparing',
+            'implementation_starting','implementation_needs_reply','implementation_waiting_runner','manual_held','in_progress','handoff_pending',
+            'execution_reconnecting','execution_restoring_session','execution_delivering_prompt','execution_delivering_followup',
+            'execution_model_missing','execution_model_mismatch','execution_waiting_session','execution_waiting_prompt_receipt','execution_waiting_runtime')
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
         .query_map([command.to_string()],|r|r.get::<_,String>(0))?
         .collect::<pg::Result<Vec<_>>>()?;
@@ -65,26 +67,40 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         return Ok(());
     }
     let Some(command)=ticket.execution_command else {return Ok(());};
-    let eligible=ticket.status.is_discussion() || matches!(ticket.status,
+    let eligible=ticket.status.is_discussion() || ticket.status.is_execution_recovery() || matches!(ticket.status,
         TicketState::InProgress|TicketState::ImplementationPreparing|TicketState::ImplementationStarting
-        |TicketState::ImplementationNeedsReply|TicketState::ImplementationUncertain|TicketState::ManualHeld);
+        |TicketState::ImplementationNeedsReply|TicketState::ImplementationWaitingRunner|TicketState::ManualHeld|TicketState::HandoffPending);
     if !eligible {return Ok(());}
     let command=command_storage::load(tx,command)?;
     let discussion=command.agent_spec.as_ref().is_some_and(|s|s.discussion)
         || ticket.status.is_discussion();
-    let open:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
-        AND state IN ('pending','rejected','answer_queued'))",[command.id.to_string()],|r|r.get(0))?;
+    let open:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM questions q WHERE command_id=$1
+        AND state IN ('pending','rejected','answer_queued')
+        AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
+            AND n.permission_action=convert_to($2,'UTF8')))",
+        params![command.id.to_string(),FACTORY_HANDOFF_ACTION],|r|r.get(0))?;
     let phase=command.agent_progress.as_ref().map(|progress|progress.phase)
         .or_else(||match &command.result {Some(CommandOutput::Agent {agent})=>Some(agent.phase),_=>None});
-    let uncertain=command.state==CommandState::Accepted
+    let awaiting_runner=command.state==CommandState::Accepted
         && matches!(phase,Some(AgentPhase::Unknown|AgentPhase::Interrupted));
+    let action:Option<String>=tx.query_row("SELECT action FROM command_recovery_actions WHERE command_id=$1",
+        [command.id.to_string()],|r|r.get(0)).optional()?;
+    let recovery=action.map(|a|serde_json::from_value::<AgentRecoveryAction>(serde_json::Value::String(a))
+        .map_err(|_|StoreError::Internal)).transpose()?;
     let manually_held:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM manual_sessions
         WHERE stream_id=$1 AND ticket_id=$2 AND held=1 AND review_source IS NULL)",
-        params![command.stream_id.to_string(),ticket.id.to_string()],|r|r.get(0))?;
+         params![command.stream_id.to_string(),ticket.id.to_string()],|r|r.get(0))?;
+    let handoff_pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM manual_sessions
+        WHERE stream_id=$1 AND ticket_id=$2 AND held=1 AND review_source=$3)",
+        params![command.stream_id.to_string(),ticket.id.to_string(),command.id.to_string()],|r|r.get(0))?;
     ticket.status=if open {
         if discussion {TicketState::DiscussionNeedsReply} else {TicketState::ImplementationNeedsReply}
-    } else if uncertain {
-        if discussion {TicketState::DiscussionUncertain} else {TicketState::ImplementationUncertain}
+    } else if command.state==CommandState::Accepted && recovery.is_some() {
+        recovery_state(recovery.unwrap())
+    } else if awaiting_runner {
+        if discussion {TicketState::DiscussionWaitingRunner} else {TicketState::ImplementationWaitingRunner}
+    } else if handoff_pending {
+        TicketState::HandoffPending
     } else if discussion && command.kind==CommandKind::PrepareWorkspace {
         // A prepared checkout is not a completed native discussion turn.
         if command.state==CommandState::Failed {TicketState::Blocked}
@@ -103,7 +119,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
                     WHERE result.command_id=$1 AND previous.state='succeeded'
                       AND (result.unsent_continuation OR result.workspace_identity_failed))",
                     [command.id.to_string()],|r|r.get(0))?;
-                if unsent {TicketState::DiscussionNeedsDecision} else {TicketState::DiscussionUncertain}
+                if unsent {TicketState::DiscussionNeedsDecision} else {TicketState::DiscussionWaitingRunner}
             },
         }
     } else if manually_held && command.state!=CommandState::Failed {
@@ -117,6 +133,20 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         }
     };
     Ok(())
+}
+
+fn recovery_state(action:AgentRecoveryAction)->TicketState {
+    match action {
+        AgentRecoveryAction::ReconnectOpenCode=>TicketState::ExecutionReconnecting,
+        AgentRecoveryAction::RestoreSession=>TicketState::ExecutionRestoringSession,
+        AgentRecoveryAction::DeliverPrompt=>TicketState::ExecutionDeliveringPrompt,
+        AgentRecoveryAction::DeliverFollowup=>TicketState::ExecutionDeliveringFollowup,
+        AgentRecoveryAction::ModelMissing=>TicketState::ExecutionModelMissing,
+        AgentRecoveryAction::ModelMismatch=>TicketState::ExecutionModelMismatch,
+        AgentRecoveryAction::WaitForSession=>TicketState::ExecutionWaitingSession,
+        AgentRecoveryAction::WaitForPromptReceipt=>TicketState::ExecutionWaitingPromptReceipt,
+        AgentRecoveryAction::WaitForRuntime=>TicketState::ExecutionWaitingRuntime,
+    }
 }
 
 fn review_state(command: Option<&RunnerCommand>) -> TicketState {
@@ -204,12 +234,20 @@ pub(super) fn lifecycle_sql() -> String {
 }
 
 pub(super) fn install_contract(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS command_recovery_actions(
+        command_id text PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE,
+        action text NOT NULL CHECK(action IN ('reconnect_open_code','restore_session','deliver_prompt',
+            'deliver_followup','model_missing','model_mismatch','wait_for_session','wait_for_prompt_receipt','wait_for_runtime')))")?;
     let codes=TicketState::ALL.iter().map(|state|format!("'{}'",state.code()))
         .collect::<Vec<_>>().join(",");
     tx.execute_batch(&lifecycle_sql())?;
     tx.execute_batch(&format!("
         SET CONSTRAINTS ALL IMMEDIATE;
         ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_status_check;
+        UPDATE tickets SET status=CASE status
+            WHEN 'discussion_uncertain' THEN 'discussion_waiting_runner'
+            WHEN 'implementation_uncertain' THEN 'implementation_waiting_runner' ELSE status END
+            WHERE status IN ('discussion_uncertain','implementation_uncertain');
         ALTER TABLE tickets ADD CONSTRAINT tickets_status_check CHECK(status IN ({codes}));
         CREATE INDEX IF NOT EXISTS tickets_project_lifecycle ON tickets
             (project_id,factory_intent_lifecycle(status),created_ms,id);
@@ -234,6 +272,26 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_execution_recovery_reports_the_operation_not_diagnostic_prose() {
+        for action in [AgentRecoveryAction::ReconnectOpenCode,AgentRecoveryAction::RestoreSession,
+            AgentRecoveryAction::DeliverPrompt,AgentRecoveryAction::DeliverFollowup,
+            AgentRecoveryAction::ModelMissing,AgentRecoveryAction::ModelMismatch,AgentRecoveryAction::WaitForSession,
+            AgentRecoveryAction::WaitForPromptReceipt,AgentRecoveryAction::WaitForRuntime] {
+            let state=recovery_state(action);
+            assert!(state.is_execution_recovery());
+            assert_eq!(state.overview(),IntentOverviewColumn::Implementer);
+            assert!(!state.label_de().contains("prüf"));
+            assert!(!state.label_de().contains("Nachweis"));
+            assert!(!state.permits("reconcile"));
+            assert_eq!(state.requires_attention(),matches!(action,
+                AgentRecoveryAction::ModelMissing|AgentRecoveryAction::ModelMismatch|AgentRecoveryAction::WaitForSession));
+        }
+        let report:ObserveAgentReport=serde_json::from_value(serde_json::json!({
+            "ownership_epoch":1,"progress":{"session_id":"s","message_id":"m","phase":"unknown","summary":"raw native detail"}
+        })).unwrap();
+        assert_eq!(report.recovery,None,"Legacy observations do not invent an operation");
+    }
     #[test]
     fn stateless_review_status_requires_a_running_reviewer_not_just_a_validation_request() {
         assert_eq!(review_state(None),TicketState::ValidationQueued);
@@ -365,11 +423,22 @@ mod tests {
             phase:AgentPhase::Interrupted,summary:"This prose is not state evidence.".into(),
         });
         command_storage::save_observation(&tx,&command).unwrap();
-        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionUncertain);
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionWaitingRunner);
         questions::request_clarification(&tx,&original,&command,"Review","An actual typed form").unwrap();
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionNeedsReply);
         questions::close(&tx,command.id).unwrap();
-        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionUncertain);
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionWaitingRunner);
+        for action in [AgentRecoveryAction::ReconnectOpenCode,AgentRecoveryAction::DeliverPrompt,
+            AgentRecoveryAction::DeliverFollowup,AgentRecoveryAction::ModelMissing,AgentRecoveryAction::ModelMismatch,
+            AgentRecoveryAction::WaitForSession] {
+            let code=serde_json::to_value(action).unwrap().as_str().unwrap().to_owned();
+            tx.execute("INSERT INTO command_recovery_actions(command_id,action) VALUES($1,$2)
+                ON CONFLICT(command_id) DO UPDATE SET action=excluded.action",
+                params![command.id.to_string(),code]).unwrap();
+            observe(&tx,command.id).unwrap();
+            assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,recovery_state(action));
+        }
+        tx.execute("DELETE FROM command_recovery_actions WHERE command_id=$1",[command.id.to_string()]).unwrap();
         command.state=CommandState::Succeeded;
         command_storage::save_observation(&tx,&command).unwrap();
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionNeedsDecision);
@@ -385,7 +454,7 @@ mod tests {
         scheduler::save_ticket(&tx,&mut original).unwrap();
         command.state=CommandState::Accepted;
         command_storage::save_observation(&tx,&command).unwrap();
-        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::ImplementationUncertain);
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::ImplementationWaitingRunner);
         command.agent_progress.as_mut().unwrap().phase=AgentPhase::Running;
         command_storage::save_observation(&tx,&command).unwrap();
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::InProgress);

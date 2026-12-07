@@ -1565,6 +1565,12 @@ impl FactoryClient {
         )
         .await
     }
+    pub async fn observe_agent_report(&self,runner:RunnerId,registration:RegistrationId,id:CommandId,
+        body:&ObserveAgentReport) -> Result<RunnerCommand,ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/commands/{id}/observe",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).json(body).send().await).await
+    }
+
     pub async fn create_stream(&self, body: &CreateStream) -> Result<Workstream, ClientError> {
         Self::decode(
             self.http

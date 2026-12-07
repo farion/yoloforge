@@ -1186,11 +1186,11 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
     assert_eq!(status(&app), TicketState::InProgress.label_de());
 
     original.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
-    original.tickets[0].status = TicketState::ImplementationUncertain;
+    original.tickets[0].status = TicketState::ImplementationWaitingRunner;
     original.event_cursor += 1;
     app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(original)));
     app.receive();
-    assert_eq!(status(&app), TicketState::ImplementationUncertain.label_de());
+    assert_eq!(status(&app), TicketState::ImplementationWaitingRunner.label_de());
 }
 
 #[test]
@@ -1235,8 +1235,8 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     s.tickets[0].status = TicketState::DiscussionRunning;
     assert_status(s, running); // No saved answer means there is no delivery to confirm.
     s.questions[0].answer = Some(json!({"value":"saved"}));
-    s.tickets[0].status = TicketState::DiscussionUncertain;
-    assert_status(s, TicketState::DiscussionUncertain.label_de());
+    s.tickets[0].status = TicketState::DiscussionWaitingRunner;
+    assert_status(s, TicketState::DiscussionWaitingRunner.label_de());
     let mut open = s.questions[0].clone();
     open.id = QuestionId::new();
     open.state = QuestionState::Pending;
@@ -1688,7 +1688,7 @@ fn discussion_footer_exits_require_a_finished_turn_without_questions_and_preserv
         s.tickets[0].status = match case {
             "draft" => TicketState::DiscussionNeedsDecision,
             "running" => TicketState::DiscussionRunning,
-            "unknown" | "empty-summary" => TicketState::DiscussionUncertain,
+            "unknown" | "empty-summary" => TicketState::DiscussionWaitingRunner,
             _ => TicketState::DiscussionNeedsReply,
         };
         let ticket=s.tickets[0].id;
@@ -2192,15 +2192,74 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
 }
 
 #[test]
+fn concrete_execution_action_is_also_used_in_the_session_header() {
+    let app=fixture();
+    let mut snapshot=(*app.snapshot.unwrap()).clone();
+    snapshot.questions.clear();
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase=AgentPhase::WaitingInput;
+    for state in [TicketState::ExecutionReconnecting,TicketState::ExecutionRestoringSession,
+        TicketState::ExecutionDeliveringPrompt,TicketState::ExecutionDeliveringFollowup,
+        TicketState::ExecutionModelMissing,TicketState::ExecutionModelMismatch,
+        TicketState::ExecutionWaitingSession,TicketState::ExecutionWaitingPromptReceipt,
+        TicketState::ExecutionWaitingRuntime] {
+        snapshot.tickets[0].status=state;
+        assert!(!command_waits_for_answer(&snapshot,&snapshot.commands[0]));
+        assert_eq!(session_status(&snapshot,&snapshot.commands[0]),state.label_de());
+        assert_eq!(task_display_status(&snapshot,&snapshot.tickets[0]),state.label_de());
+    }
+}
+
+#[test]
+fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click() {
+    let app=fixture();
+    let mut snapshot=(*app.snapshot.unwrap()).clone();
+    let mut question=snapshot.questions[0].clone();
+    question.external.kind=QuestionKind::Permission;
+    question.external.payload=json!({"action":FACTORY_HANDOFF_ACTION,"resources":["call_native"],
+        "source":{"id":"call_native","type":"tool"},"metadata":{"factory_handoff":{}}});
+    for state in [QuestionState::Pending,QuestionState::AnswerQueued,QuestionState::Answered,
+        QuestionState::Rejected,QuestionState::Unknown] {
+        question.state=state;
+        question.answer=Some(json!({"decision":"once"}));
+        snapshot.questions=vec![question.clone()];
+        let command=snapshot.commands.iter_mut().find(|c|c.id==question.command_id).unwrap();
+        command.agent_progress.as_mut().unwrap().phase=AgentPhase::WaitingInput;
+        assert!(question.is_factory_handoff());
+        assert!(!needs_answer(&question));
+        assert!(!inbox_question(&question));
+        assert!(!question_blocks_prompt(&question));
+        let command=snapshot.commands.iter().find(|c|c.id==question.command_id).unwrap();
+        assert!(!command_waits_for_answer(&snapshot,command));
+        assert!(!session_status(&snapshot,command).contains("Antwort"));
+        let ctx=egui::Context::default();
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|crate::conversation::question(ui,&question,None));
+        });
+        let text=output.shapes.iter().filter_map(|s|match &s.shape {
+            egui::Shape::Text(t)=>Some(t.galley.job.text.as_str()),_=>None,
+        }).collect::<Vec<_>>().join("\n");
+        assert!(text.contains(factory_handoff_status(&question)));
+        assert!(!text.contains("Berechtigung"));
+        assert!(!text.contains("Antwort gespeichert"));
+    }
+}
+
+#[test]
 fn running_session_accepts_multiple_native_followups_without_creating_intents() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let project=snapshot.projects[0].id;
     let command = &mut snapshot.commands[0];
+    command.workspace_spec=Some(WorkspaceSpec {project_id:project,branch:"factory/test".into(),
+        base_branch:"main".into(),target_git:None,checkpoint:None,setup:Some(ProjectSetup {
+            repository_source:"factory:managed".into(),repository_path:String::new(),
+            runner_id:command.runner_id,service_registration:String::new(),harness:None,
+        })});
     let root = command.session_root();
-    command.agent_spec.as_mut().unwrap().manual_turn = true;
+    command.agent_spec.as_mut().unwrap().manual_turn = false;
+    command.agent_spec.as_mut().unwrap().factory_handoff = true;
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     snapshot.questions.clear();
-    snapshot.manual_sessions.push(root);
     snapshot.server_capabilities.extend([SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), SESSION_PROMPT_STEERING_CAPABILITY.into()]);
     snapshot.runners[0].capabilities.extend([SESSION_PROMPT_QUEUE_CAPABILITY.into(), SESSION_PROMPT_STEERING_CAPABILITY.into()]);
     let project = app.settings.project.unwrap();
@@ -2213,12 +2272,17 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
     let mut messages = Vec::new();
     let mut requests = Vec::new();
     let tab = app.active_tab - 1;
-    for text in ["First follow-up", "Second follow-up"] {
+    for (index,text) in ["First follow-up", "Second follow-up"].into_iter().enumerate() {
+        if index==1 {
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status=TicketState::HandoffPending;
+        }
         let _ = draw(&mut app, vec![]);
         app.session_prompts.get_mut(&root).unwrap().draft.prompt = text.into();
         let _ = draw(&mut app, vec![]);
-        let submit: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
-        let _ = draw(&mut app, click_events(submit.center()));
+        let editor:egui::Rect=ctx.data(|d|d.get_temp(egui::Id::new("test-task-prompt"))).unwrap();
+        let panel:egui::Rect=ctx.data(|d|d.get_temp(egui::Id::new(("test-session-prompt-panel",root)))).unwrap();
+        let _=draw(&mut app,click_events(editor.intersect(panel).center()));
+        let _=draw(&mut app,enter_events(egui::Modifiers::NONE));
         let pending = app.settings.pending.last().unwrap().clone();
         assert_eq!(pending.path, format!("/v1/commands/{root}/queued-prompt"));
         assert_eq!(pending.body["prompt"], text);
@@ -2232,21 +2296,9 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
         let _ = draw(&mut app, vec![]);
     }
     assert_eq!(app.submitted_session_prompts(tab).len(), 2);
-    let _ = draw(&mut app, vec![]);
-    let link: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-session-steer-link", requests[1])))).unwrap();
-    let _ = draw(&mut app, click_events(link.center()));
-    let pending = app.settings.pending.last().unwrap().clone();
-    assert_eq!(pending.path, format!("/v1/commands/{root}/steer-prompt"));
-    assert_eq!(pending.body["prompt_request_id"], json!(requests[1]));
-    assert_eq!(pending.body["command_id"], json!(root));
-    assert!(matches!(app.prompt_steering_action(root, root, requests[1]), Some(Some(_))));
-    let _ = draw(&mut app, click_events(link.center()));
-    assert_eq!(app.settings.pending.len(), 1, "A second click must not send a duplicate request");
-    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(pending.body)));
-    app.receive();
-    let submitted = app.submitted_session_prompts(tab);
-    assert_eq!(submitted.values().filter(|(p, _)| p.steering == Some((root, requests[0]))).count(), 1);
-    assert_eq!(submitted.values().filter(|(p, _)| p.steering.is_none()).count(), 1);
+    let output = draw(&mut app, vec![]);
+    assert!(!output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text=="Sofort")));
+    assert!(app.settings.pending.is_empty(),"Sending needs no second click or steering request");
     app.tabs[tab].message_positions.insert(messages[0].clone(), 1);
     assert_eq!(app.submitted_session_prompts(tab).len(), 2,
         "Knowing a native message's position is not the same as loading its archive row");
@@ -11766,7 +11818,7 @@ fn automatic_progress_resolves_stale_intent_attention_without_reading_the_note()
 
 #[test]
 fn inbox_renders_paged_state_blockers_without_inventing_a_command_or_event() {
-    for state in [TicketState::StateUnresolved,TicketState::DispatchBlocked,TicketState::ImplementationUncertain] {
+    for state in [TicketState::StateUnresolved,TicketState::DispatchBlocked,TicketState::ExecutionModelMissing] {
         let mut app=fixture();
         app.set_page(Page::Questions);
         let s=Arc::make_mut(app.snapshot.as_mut().unwrap());

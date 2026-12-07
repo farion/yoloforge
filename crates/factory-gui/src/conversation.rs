@@ -75,15 +75,8 @@ impl SubmittedPrompt {
     }
 
     pub(crate) fn show(&self, ui: &mut egui::Ui, marker: Color32) -> egui::Response {
-        self.show_with_steering(ui, marker, None).0
-    }
-
-    pub(crate) fn show_with_steering(&self, ui: &mut egui::Ui, marker: Color32,
-        // The outer option controls visibility; the inner one explains a disabled link.
-        action: Option<Option<&str>>,
-    ) -> (egui::Response, bool) {
         if self.text.trim().is_empty() && self.attachments.is_empty() {
-            return (ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover()), false);
+            return ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover());
         }
         let width = ui.available_width();
         let background = ui.painter().add(egui::epaint::Shape::Noop);
@@ -98,25 +91,13 @@ impl SubmittedPrompt {
             for name in &self.attachments {
                 ui.colored_label(MUTED, crate::tr!("Anhang: {}", name));
             }
-            if let Some(blocked) = action {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let link = design::action_widget(ui, egui::Link::new(crate::tr!("Sofort")), blocked);
-                    #[cfg(test)]
-                    if let Some((_, request)) = self.steering {
-                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-steer-link", request)), link.rect));
-                    }
-                    link.on_hover_text(crate::tr!("Im laufenden Turn berücksichtigen, ohne ihn abzubrechen.")).clicked()
-                }).inner
-            } else {
-                ui.add_space(height);
-                false
-            }
+            ui.add_space(height);
         });
         paint_marked_background(ui, background, frame.response.rect, USER_BACKGROUND, marker, USER_MARKER_WIDTH);
         if !self.text.is_empty() {
             copy_block(ui, &frame.response, || self.text.clone());
         }
-        (frame.response, frame.inner)
+        frame.response
     }
 }
 
@@ -594,6 +575,22 @@ pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Questio
         } else {
             ui.horizontal(|ui|{ui.spinner();ui.label(crate::tr!("Frage wird geladen …"));});
         }
+        return;
+    }
+    if question.is_factory_handoff() {
+        transcript_style(ui);
+        egui::CollapsingHeader::new(crate::model::factory_handoff_status(question))
+            .id_salt(("factory-handoff",question.id)).show(ui, |ui| {
+                if !question.orchestration_note.is_empty() {
+                    read_text(ui,&question.orchestration_note,true);
+                }
+                // Native control traffic stays inspectable, but is never
+                // presented as a permission question or an answer by the user.
+                read_text(ui,&serde_json::to_string_pretty(&question.external.payload).unwrap_or_default(),true);
+                if let Some(answer)=&question.answer {
+                    read_text(ui,&serde_json::to_string_pretty(answer).unwrap_or_default(),true);
+                }
+            });
         return;
     }
     let editing = app.is_some() && crate::model::needs_answer(question);

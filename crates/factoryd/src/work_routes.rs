@@ -234,7 +234,7 @@ pub(super) async fn observe_agent(
     State(app): State<App>,
     Path((runner, id)): Path<(RunnerId, CommandId)>,
     headers: HeaderMap,
-    body: Result<Json<ObserveAgent>, JsonRejection>,
+    body: Result<Json<ObserveAgentReport>, JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
         return error(
@@ -249,7 +249,7 @@ pub(super) async fn observe_agent(
     };
     let store = app.store.clone();
     db_call(RequestId::new(), move || {
-        store.observe_agent(runner, id, body)
+        store.observe_agent_report(runner, id, body)
     })
     .await
 }

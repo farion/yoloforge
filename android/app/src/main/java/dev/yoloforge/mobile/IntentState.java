@@ -30,15 +30,24 @@ enum IntentState {
     DiscussionRunning("discussion_running","in_progress","Implementer","Diskussion läuft","Discussion running","prompt,cancel",false,"info"),
     DiscussionNeedsReply("discussion_needs_reply","in_progress","Implementer","Diskussion: Antwort benötigt","Discussion: reply needed","answer,cancel",true,"warning"),
     DiscussionNeedsDecision("discussion_needs_decision","in_progress","Implementer","Diskussion: Entscheidung benötigt","Discussion: decision needed","prompt,implement,close,cancel",true,"warning"),
-    DiscussionUncertain("discussion_uncertain","in_progress","Implementer","Diskussion: Ausführungsnachweis fehlt","Discussion: execution proof missing","reconcile,cancel",true,"warning"),
+    DiscussionWaitingRunner("discussion_waiting_runner","in_progress","Implementer","Wartet auf Runner-Rückmeldung","Waiting for Runner update","cancel",false,"warning"),
     DiscussionClosed("discussion_closed","done","Completed","Diskussion abgeschlossen","Discussion closed","reopen",false,"neutral"),
     ImplementationQueued("implementation_queued","backlog","Orchestrator","Umsetzung eingereiht","Implementation queued","cancel",false,"info"),
     ImplementationPreparing("implementation_preparing","in_progress","Implementer","Wird vorbereitet","Preparing","manual,cancel",false,"info"),
     ImplementationStarting("implementation_starting","in_progress","Implementer","Wird gestartet","Starting","manual,cancel",false,"info"),
     ImplementationNeedsReply("implementation_needs_reply","in_progress","Implementer","Antwort benötigt","Reply needed","answer,cancel",true,"warning"),
-    ImplementationUncertain("implementation_uncertain","in_progress","Implementer","Ausführungsnachweis fehlt","Execution proof missing","reconcile,cancel",true,"warning"),
+    ImplementationWaitingRunner("implementation_waiting_runner","in_progress","Implementer","Wartet auf Runner-Rückmeldung","Waiting for Runner update","cancel",false,"warning"),
+    ExecutionReconnecting("execution_reconnecting","in_progress","Implementer","Runner verbindet sich mit OpenCode","Runner reconnecting to OpenCode","cancel",false,"warning"),
+    ExecutionRestoringSession("execution_restoring_session","in_progress","Implementer","OpenCode-Session wird neu angelegt","Recreating OpenCode session","cancel",false,"info"),
+    ExecutionDeliveringPrompt("execution_delivering_prompt","in_progress","Implementer","Runner übermittelt Prompt an OpenCode","Runner delivering prompt to OpenCode","cancel",false,"info"),
+    ExecutionDeliveringFollowup("execution_delivering_followup","in_progress","Implementer","Runner übermittelt Zwischenprompt","Runner delivering follow-up","cancel",false,"info"),
+    ExecutionModelMissing("execution_model_missing","in_progress","Implementer","Modellzugang ist nicht vollständig konfiguriert","Model access configuration is incomplete","cancel",true,"error"),
+    ExecutionModelMismatch("execution_model_mismatch","in_progress","Implementer","Gespeicherte Modellzuordnung weicht vom Auftrag ab","Saved model assignment differs from command","cancel",true,"error"),
+    ExecutionWaitingSession("execution_waiting_session","in_progress","Implementer","OpenCode-Session fehlt","OpenCode session missing","manual,cancel",true,"error"),
+    ExecutionWaitingPromptReceipt("execution_waiting_prompt_receipt","in_progress","Implementer","Wartet auf Prompt-Annahme durch OpenCode","Waiting for OpenCode prompt admission","cancel",false,"warning"),
+    ExecutionWaitingRuntime("execution_waiting_runtime","in_progress","Implementer","Wartet auf OpenCode-Laufzeitumgebung","Waiting for OpenCode runtime","cancel",false,"warning"),
     ManualHeld("manual_held","in_progress","Implementer","Session wird manuell geführt","Session under manual control","prompt,manual,handoff,cancel",false,"info"),
-    HandoffPending("handoff_pending","in_progress","Implementer","Übergabe an Factory läuft","Handing over to Factory","cancel",false,"info"),
+    HandoffPending("handoff_pending","in_progress","Implementer","Übergabe an Factory läuft","Handing over to Factory","prompt,manual,cancel",false,"info"),
     HandoffBlocked("handoff_blocked","blocked","Implementer","Übergabe blockiert","Handoff blocked","prompt,manual,retry,cancel",true,"error"),
     SnapshotRetry("snapshot_retry","in_progress","Validation","Review-Snapshot wird erneut gesichert","Retrying review snapshot","manual,cancel",false,"info"),
     ValidationManualQueued("validation_manual_queued","validating","Validation","Wartet auf Reviewer","Waiting for Reviewer","manual,cancel",false,"warning"),
@@ -74,6 +83,8 @@ enum IntentState {
     }
     static IntentState parse(String code) {
         if("target_main_blocked".equals(code)) return TargetMainPending;
+        if("discussion_uncertain".equals(code)) return DiscussionWaitingRunner;
+        if("implementation_uncertain".equals(code)) return ImplementationWaitingRunner;
         for(IntentState state:values()) if(state.code.equals(code)) return state;
         throw new IllegalArgumentException("Unsupported Intent state: "+code);
     }
