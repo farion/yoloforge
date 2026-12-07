@@ -145,7 +145,11 @@ def resolve(name, path):
         prefix = "core." if "factory-core" in str(path) else "protocol." if "factory-protocol" in str(path) else "http."
         name = prefix + name[7:].replace("::", ".")
     name = name.replace("factory_core::", "core.").replace("factory_protocol::", "protocol.")
-    name = name.replace("wire::", "protocol.project_sync.").replace("::", ".")
+    # `wire` is a local Rust alias, not a global alias for project_sync.
+    # Project Engineer validation has its own protocol and must retain it.
+    wire_alias = re.search(r"\b(\w+)\s+as\s+wire\b", path.read_text())
+    wire_module = wire_alias[1] if wire_alias else "project_sync"
+    name = name.replace("wire::", f"protocol.{wire_module}.").replace("::", ".")
     if name in DEFS or name in SCHEMAS or name in ALIASES:
         return name
     local = module(path) + name
