@@ -347,7 +347,7 @@ where
     command
         .env("FACTORY_RELEASE_ID", job.run.id.to_string())
         .env("FACTORY_RELEASE_RUNNER_ID", job.run.runner.to_string());
-    if let Some(cache)=cache {command.env("FACTORY_PROJECT_CACHE",cache);}
+    if let Some(cache)=cache {command.env("FACTORY_PROJECT_CACHE",git_path(cache)?.as_ref());}
     for (key, value) in &job.run.attributes {
         command.env(
             format!("FACTORY_RELEASE_{key}"),

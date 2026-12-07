@@ -131,10 +131,11 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
             command.env_remove(name);
         }
     }
+    let cache=cache(cache_root,job.project)?;
     command.env("FACTORY_VALIDATION_COMMIT",&job.commit)
         .env("FACTORY_VALIDATION_RUNNER_ID",runner.to_string())
         .env("FACTORY_VALIDATION_ID",job.id.to_string())
-        .env("FACTORY_PROJECT_CACHE",cache(cache_root,job.project)?);
+        .env("FACTORY_PROJECT_CACHE",crate::workspace::git_path(&cache)?.as_ref());
     #[cfg(unix)]
     command.process_group(0);
     let mut child=command.spawn().context("Cannot start validation Bash interpreter")?;
