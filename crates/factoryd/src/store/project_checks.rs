@@ -271,6 +271,8 @@ impl Store {
             AND (EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
                 OR EXISTS(SELECT 1 FROM project_mirrors m WHERE m.project_id=p.id AND m.runner_id=$1))
             AND (p.mapping_kind IS DISTINCT FROM 'runner' OR p.mapping_runner=$1)
+            AND NOT EXISTS(SELECT 1 FROM release_agents a JOIN directs d ON d.id=a.direct_id
+                WHERE a.project_id=p.id AND d.selection_runner IS NOT NULL AND d.selection_runner<>$1)
             AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.project_id=p.id AND r.active=1)
             ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED",
             [runner.to_string()],|r|Ok(wire::Job {
@@ -337,6 +339,13 @@ impl Store {
 
     pub(crate) fn engineer_observe(&self, project: ProjectId, candidate: releases::AvailableRunner,
         observation: &wire::Observation) -> Result<()> {
+        {
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let project=super::relational::load_project(&db,project)?;
+            if matches!(project.runner_mapping,Some(ProjectRunnerMapping::Runner(runner)) if runner!=candidate.id) {
+                return Ok(());
+            }
+        }
         {
             let db=self.0.get().map_err(|_|StoreError::Internal)?;
             // The first prompt initially points at PrepareWorkspace. Follow
