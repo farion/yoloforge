@@ -3,6 +3,26 @@ use factory_protocol::{project_checks as wire, releases};
 
 const LEASE: u64=30_000;
 
+#[derive(Debug,PartialEq,Eq)]
+enum DiagnosisAction {Retry,Engineer,Merger}
+
+fn diagnosis_action(product:bool,retry:bool,failed_checks:u64,previous_diagnosis:bool) -> DiagnosisAction {
+    // A completed diagnosis is not a repair. Bound unchanged retries and
+    // escalate to the existing code-repair Merger instead of repeating analysis.
+    if product || failed_checks>=2 || previous_diagnosis {DiagnosisAction::Merger}
+    else if retry {DiagnosisAction::Retry}
+    else {DiagnosisAction::Engineer}
+}
+
+#[test]
+fn stateless_unsuccessful_engineer_diagnoses_escalate_without_bypassing_validation() {
+    assert_eq!(diagnosis_action(false,true,1,false),DiagnosisAction::Retry);
+    assert_eq!(diagnosis_action(false,false,1,false),DiagnosisAction::Engineer);
+    assert_eq!(diagnosis_action(true,false,1,false),DiagnosisAction::Merger);
+    assert_eq!(diagnosis_action(false,true,2,false),DiagnosisAction::Merger);
+    assert_eq!(diagnosis_action(false,false,1,true),DiagnosisAction::Merger);
+}
+
 fn engineer_validation_reader(runner:RunnerId,command:&RunnerCommand,owner:&Workstream) -> bool {
     command.runner_id==runner && owner.runner_id==runner && command.stream_id==owner.id
         && command.ownership_epoch==owner.ownership_epoch && command.state==CommandState::Accepted
@@ -253,13 +273,22 @@ impl Store {
                         AND integration=$2 AND commit_oid=$3 AND state IN ('failed','script_error'))",
                         params![id.to_string(),sequence,candidate],|r|r.get::<_,bool>(0))?
                 } else {false};
-                if tooling_retry {
+                let failed_checks:u64=db.query_row("SELECT COUNT(*) FROM project_validation_runs
+                    WHERE integration=$1 AND state IN ('failed','script_error')",[sequence],|r|r.get(0))?;
+                let previous_diagnosis:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications p
+                    JOIN commands c ON c.id=p.command_id JOIN streams s ON s.id=c.stream_id
+                    WHERE s.project_id=$1 AND p.command_id<>$2 AND c.created_ms>=
+                        (SELECT MIN(finished_ms) FROM project_validation_runs
+                         WHERE integration=$3 AND state IN ('failed','script_error')))",
+                    params![project.to_string(),input.command.to_string(),sequence],|r|r.get(0))?;
+                let action=diagnosis_action(product,tooling_retry,failed_checks,previous_diagnosis);
+                if action==DiagnosisAction::Retry {
                     db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms)
                         SELECT $1,$2,$3,'queued',$4 WHERE NOT EXISTS(SELECT 1 FROM project_validation_runs
                             WHERE integration=$2 AND commit_oid=$3 AND state IN ('queued','running','succeeded'))
                         ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
                         params![RequestId::new().to_string(),sequence,candidate,crate::unix_ms()])?;
-                } else if product {
+                } else if action==DiagnosisAction::Merger {
                     db.execute("UPDATE project_integrations SET status='conflict',oid=resolution_oid,
                         resolution_oid=NULL,merger_command=NULL,merger_prepare=NULL,retry_after_ms=0 WHERE sequence=$1",[sequence])?;
                     db.execute("UPDATE project_validation_runs SET repair_command=$1 WHERE integration=$2
