@@ -196,6 +196,26 @@ pub(super) async fn listen(
         return invalid();
     }
     let registration = entry.registration;
+    let supports_checks=entry.input.capabilities.iter().any(|c|c==factory_protocol::project_checks::CAPABILITY);
+    if supports_checks {
+        let observations=observations.clone();
+        let choices=observations.iter().map(|o|AvailableRunner {id:runner,name:entry.input.name.clone(),
+            agent_ready:matches!(entry.input.opencode,OpenCodeStatus::Ready {..}),
+            checkout:o.checkout.clone(),configuration:o.configuration.clone()}).collect::<Vec<_>>();
+        let store=app.store.clone();
+        // Never hold the registry/listener locks while admitting agent work.
+        drop(registry);
+        drop(listeners);
+        let _=tokio::task::spawn_blocking(move || -> store::Result<()> {
+            for (observation,choice) in observations.into_iter().zip(choices) {
+                store.engineer_observe(observation.checkout.project,choice,&observation.checks)?;
+            }
+            Ok(())
+        }).await;
+        listeners=app.releases.lock().await;
+        let registry=app.registry.read().await;
+        if registry.entries.get(&runner).is_none_or(|entry|entry.registration!=registration) {return invalid();}
+    } else {drop(registry);}
     let (sender, mut receiver) = oneshot::channel();
     listeners.retain(|_, slot| !slot.sender.is_closed());
     listeners.insert(
@@ -206,7 +226,6 @@ pub(super) async fn listen(
             sender,
         },
     );
-    drop(registry);
     drop(listeners);
     // A release is handed only to a runner already waiting for it. Close
     // the receiver under the same lock as dispatch to exclude timeout races.
@@ -218,6 +237,38 @@ pub(super) async fn listen(
             Json(receiver.try_recv().ok()).into_response()
         }
     }
+}
+
+pub(super) async fn validation_runs(State(app): State<App>,Path(project): Path<ProjectId>) -> Response {
+    db_call(RequestId::new(),move ||app.store.project_check_runs(project)).await
+}
+
+pub(super) async fn next_validation(State(app): State<App>,Path(runner): Path<RunnerId>,headers: HeaderMap) -> Response {
+    let registry=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let entry=&registry.entries[&runner];
+    if !entry.input.capabilities.iter().any(|c|c==factory_protocol::project_checks::CAPABILITY) {return invalid();}
+    let registration=entry.registration;
+    db_call(RequestId::new(),move ||app.store.claim_project_check(runner,registration)).await
+}
+
+pub(super) async fn validation_update(State(app): State<App>,Path((runner,id)): Path<(RunnerId,RequestId)>,
+    headers: HeaderMap,Json(input): Json<factory_protocol::project_checks::Update>) -> Response {
+    let registry=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let registration=registry.entries[&runner].registration;
+    db_call(id,move ||app.store.update_project_check(runner,registration,id,input)).await
+}
+
+pub(super) async fn engineer_publication(State(app): State<App>,Path((runner,project)): Path<(RunnerId,ProjectId)>,
+    headers: HeaderMap) -> Response {
+    let _guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    db_call(RequestId::new(),move ||app.store.engineer_publication(runner,project)).await
+}
+
+pub(super) async fn publish_engineer(State(app): State<App>,Path((runner,project)): Path<(RunnerId,ProjectId)>,
+    headers: HeaderMap,Query(input): Query<factory_protocol::project_checks::Publish>,body: Body) -> Response {
+    let _guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let bundle=match crate::project_sync_routes::integration_bundle(body).await {Ok(path)=>path,Err(e)=>return db_error(e,RequestId::new())};
+    db_call(RequestId::new(),move ||app.store.publish_engineer(runner,project,input,&bundle)).await
 }
 
 pub(super) async fn update(

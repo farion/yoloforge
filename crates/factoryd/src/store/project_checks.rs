@@ -54,6 +54,81 @@ pub(super) fn request_engineer(db: &Transaction<'_>, project: ProjectId, reason:
 }
 
 impl Store {
+    pub(crate) fn engineer_publication(&self, runner: RunnerId, project: ProjectId) -> Result<Option<CommandId>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        Ok(db.query_row("SELECT c.id FROM release_agents a JOIN directs d ON d.id=a.direct_id
+            JOIN commands c ON c.id=d.current_command_id
+            WHERE a.project_id=$1 AND c.runner_id=$2 AND c.state='succeeded'
+            AND NOT EXISTS(SELECT 1 FROM project_engineer_publications p WHERE p.command_id=c.id)",
+            params![project.to_string(),runner.to_string()],|r|r.get::<_,String>(0)).optional()?
+            .map(|s|s.parse().map_err(|_|StoreError::Internal)).transpose()?)
+    }
+
+    pub(crate) fn publish_engineer(&self, runner: RunnerId, project: ProjectId, input: wire::Publish,
+        bundle: &Path) -> Result<()> {
+        if self.engineer_publication(runner,project)?!=Some(input.command) {return Err(StoreError::WorkConflict);}
+        let repo=self.import_integration(project,&input.oid,bundle)?;
+        // Build replacement candidates outside the database writer lock.
+        let pending={
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            db.query_row("SELECT sequence,resolution_oid FROM project_integrations
+                WHERE project_id=$1 AND status='proposed' ORDER BY sequence LIMIT 1",
+                [project.to_string()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?))).optional()?
+        };
+        let replacement=if let Some((_,candidate))=&pending {
+            super::project_sync::merge_tips(&repo,candidate,std::slice::from_ref(&input.oid))?
+        } else {None};
+        if let Some(oid)=&replacement {super::project_sync::keep(&repo,oid)?;}
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        let current:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM release_agents a JOIN directs d ON d.id=a.direct_id
+            JOIN commands c ON c.id=d.current_command_id WHERE a.project_id=$1 AND c.id=$2
+            AND c.runner_id=$3 AND c.state='succeeded')",
+            params![project.to_string(),input.command.to_string(),runner.to_string()],|r|r.get(0))?;
+        if !current {return Err(StoreError::WorkConflict);}
+        if db.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications WHERE command_id=$1)",
+            [input.command.to_string()],|r|r.get::<_,bool>(0))? {return Ok(());}
+        if let Some((sequence,candidate))=pending {
+            let Some(replacement)=replacement else {
+                return Err(StoreError::Invalid("Engineer script changes conflict with the integration candidate; Merger repair required"));
+            };
+            if replacement!=candidate {
+                if db.execute("UPDATE project_integrations SET resolution_oid=$1
+                    WHERE sequence=$2 AND status='proposed' AND resolution_oid=$3",
+                    params![replacement,sequence,candidate])?!=1 {return Err(StoreError::WorkConflict);}
+                queue(&db,sequence,&replacement)?;
+            } else {
+                // A diagnosis without changes must trigger the appropriate repair,
+                // not falsely revalidate the same failing tree.
+                let command=super::command_storage::load(&db,input.command)?;
+                let product=matches!(&command.result,Some(CommandOutput::Agent{agent})
+                    if agent.summary.lines().any(|line|line.starts_with("FACTORY_CHECK_PRODUCT_ERROR:")));
+                if product {
+                    db.execute("UPDATE project_integrations SET status='conflict',oid=resolution_oid,
+                        resolution_oid=NULL,merger_command=NULL,merger_prepare=NULL,retry_after_ms=0 WHERE sequence=$1",[sequence])?;
+                    db.execute("UPDATE project_validation_runs SET repair_command=$1 WHERE integration=$2
+                        AND commit_oid=$3 AND state IN ('failed','script_error')",
+                        params![input.command.to_string(),sequence,candidate])?;
+                } else {
+                    request_engineer(&db,project,"The validation still fails and the last Engineer turn made no script change. \
+                        Inspect the failing candidate, repair tooling or identify a product defect with FACTORY_CHECK_PRODUCT_ERROR:<run-id>. \
+                        Do not report completion without the correction or diagnosis.")?;
+                }
+            }
+        } else {
+            let head=db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
+                [project.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
+            if head.as_deref()!=Some(&input.oid) {
+                Self::queue_integration(&db,project,&format!("engineer/{}",input.command),None,&input.oid)?;
+            }
+        }
+        db.execute("INSERT INTO project_engineer_publications(command_id,commit_oid) VALUES($1,$2)",
+            params![input.command.to_string(),input.oid])?;
+        db.commit()?;
+        self.wake_scheduler();
+        Ok(())
+    }
+
     pub(crate) fn project_check_runs(&self, project: ProjectId) -> Result<Vec<wire::Run>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         super::relational::load_project(&db,project)?;
