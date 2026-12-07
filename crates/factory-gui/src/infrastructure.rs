@@ -276,7 +276,10 @@ fn infrastructure(app: &App, now: u64) -> Graph {
                 "Android"=>icons::DEVICE_MOBILE,
                 _=>icons::TERMINAL_WINDOW,
             },
-            title:client.name.clone(),status:if fresh {crate::tr!("Kürzlich aktiv")} else {crate::tr!("Kontakt veraltet")}.into(),
+            title:if client.name == "Desktop" {
+                client.operating_system.as_deref().filter(|os| !os.trim().is_empty())
+                    .map_or_else(|| client.name.clone(), |os| format!("{} ({os})", client.name))
+            } else { client.name.clone() },status:if fresh {crate::tr!("Kürzlich aktiv")} else {crate::tr!("Kontakt veraltet")}.into(),
             activity:String::new(),
             sync:None,
             detail:crate::tr!("Client: {}\nGerät: {}\nLetzter authentifizierter Kontakt: {}\nKeine dauerhafte Verbindungsgarantie. Clients ohne Präsenzheader sind nicht einzeln erkennbar.", client.id,client.device_id.map_or_else(||crate::tr!("Gemeinsamer Serverzugang").into(),|id|id.to_string()),timestamp(client.observed_unix_ms)),
@@ -285,7 +288,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
     let clients = if clients.is_empty() {
         vec![Node {resources:None,version:version_text(Some(env!("CARGO_PKG_VERSION")),Some(factory_protocol::PROTOCOL_VERSION)),
             compatibility:Some(compatibility::server(app.snapshot.as_deref(),app.online)),
-            service:None,address:Some(crate::tr!("IP unbekannt").into()),id:"this-desktop".into(),icon:icons::DESKTOP,title:crate::tr!("Dieser Desktop").into(),status:crate::tr!("Lokal geöffnet").into(),activity:crate::tr!("Weitere Clients unbekannt").into(),sync:None,detail:crate::tr!("Dieser Desktop ist lokal geöffnet. Es liegen noch keine bestätigten Client-Beobachtungen vor. Ältere Server/Clients benötigen ein Update für die Client-Präsenz.").into(),color:BLUE}]
+            service:None,address:Some(crate::tr!("IP unbekannt").into()),id:"this-desktop".into(),icon:icons::DESKTOP,title:format!("{} ({})",crate::tr!("Dieser Desktop"),factory_protocol::client_operating_system()),status:crate::tr!("Lokal geöffnet").into(),activity:crate::tr!("Weitere Clients unbekannt").into(),sync:None,detail:crate::tr!("Dieser Desktop ist lokal geöffnet. Es liegen noch keine bestätigten Client-Beobachtungen vor. Ältere Server/Clients benötigen ein Update für die Client-Präsenz.").into(),color:BLUE}]
     } else {
         clients
     };
@@ -1082,6 +1085,7 @@ mod tests {
         }];
         app.clients = vec![ClientPresence {
             ping_ms: None,
+            operating_system: None,
             version:Some(env!("CARGO_PKG_VERSION").into()),
             protocol_version:Some(factory_protocol::PROTOCOL_VERSION),
             ip: Some("192.0.2.10".parse().unwrap()),

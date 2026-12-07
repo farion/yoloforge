@@ -60,7 +60,7 @@ public final class InfrastructureTest {
             .put("observed_unix_ms",100000).put("ping_ms",27);
         JSONObject desktop=new JSONObject("""
             {"name":"Desktop","id":"desktop:other","version":"1.1.0","ip":"192.0.2.5",
-             "protocol_version":2,"observed_unix_ms":100000}
+              "protocol_version":2,"observed_unix_ms":100000,"operating_system":"Windows"}
             """);
         List<JSONObject> clients=List.of(own,desktop);
         String url="https://factory.example";
@@ -71,6 +71,8 @@ public final class InfrastructureTest {
         assertTrue(nodes.get(1).facts().contains("198.51.100.3 · Ping 27 ms"));
         assertTrue(nodes.get(1).facts().contains("Über Internet verbunden"));
         assertTrue(nodes.get(2).facts().contains("Protokoll inkompatibel"));
+        assertEquals("Desktop (Windows)",nodes.get(2).title());
+        assertEquals(R.drawable.ic_desktop,nodes.get(2).icon());
         assertEquals(RED,nodes.get(2).linkColor());
         assertEquals(List.of("192.0.2.4 · Ping 13 ms","Auf dem Factory-Server","v1.2.1","OpenCode: bereit · 1.0.0",
             "1 aktiv · 1 wartet auf Antwort · 1 eingereiht"),nodes.get(3).facts());

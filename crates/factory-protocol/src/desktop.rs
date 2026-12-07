@@ -7,6 +7,9 @@ pub struct ClientPresence {
     pub ping_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// Operating system reported by this client, not the Factory host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operating_system: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<u16>,
     /// Address observed by the Factory; may be private or belong to a proxy.
@@ -19,6 +22,18 @@ pub struct ClientPresence {
     pub name: String,
     pub device_id: Option<DeviceId>,
     pub observed_unix_ms: u64,
+}
+
+pub fn client_operating_system() -> &'static str {
+    match std::env::consts::OS {
+        "linux" => "Linux",
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "freebsd" => "FreeBSD",
+        "openbsd" => "OpenBSD",
+        "netbsd" => "NetBSD",
+        os => os,
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ArchiveWindow {

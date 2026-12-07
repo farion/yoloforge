@@ -120,10 +120,12 @@ final class Infrastructure {
         boolean fresh=online&&age(now,observed)<30;
         int protocol=self?Api.PROTOCOL_VERSION:client.optInt("protocol_version",-1);
         String name=self?"YoloForge Android":client.optString("name","Client");
+        String os=field(client,"operating_system");
+        String title="Desktop".equals(name)&&!os.isBlank()?name+" ("+os+")":name;
         int color=self?(online?GREEN:BLUE):fresh?GREEN:MUTED;
         int link=!online||!self&&!fresh?MUTED:
             (serverProtocol>=0&&protocol>=0&&serverProtocol!=protocol?RED:color);
-        return new Node(self?Kind.THIS_DEVICE:Kind.CLIENT,name,
+        return new Node(self?Kind.THIS_DEVICE:Kind.CLIENT,title,
             internet?R.drawable.ic_globe:"Desktop".equals(name)?R.drawable.ic_desktop:
                 self||"Android".equals(name)?R.drawable.ic_device_mobile:R.drawable.ic_terminal_window,
             self?"Dieses Gerät":fresh?"Kürzlich aktiv":"Kontakt veraltet",color,link,

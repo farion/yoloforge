@@ -1829,6 +1829,8 @@ impl FactoryClient {
             header::HeaderValue::from_static(kind),
         );
         if matches!(kind, "desktop" | "cli" | "runner") {
+            headers.insert("x-factory-client-os",
+                header::HeaderValue::from_static(client_operating_system()));
             headers.insert("x-factory-client-version",
                 header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")));
         }

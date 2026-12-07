@@ -217,6 +217,10 @@ pub(super) async fn observe_client(app: &App, principal: &Principal, headers: &H
         key.clone(),
         ClientPresence {
             ping_ms: reported_ping(headers),
+            operating_system: headers.get("x-factory-client-os").and_then(|v| v.to_str().ok())
+                .filter(|v| !v.trim().is_empty() && v.len() <= 80
+                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || b" ._+-".contains(&b)))
+                .map(str::to_string),
             version: headers.get("x-factory-client-version").and_then(|v| v.to_str().ok())
                 .filter(|v| !v.is_empty() && v.len() <= 80
                     && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))).map(str::to_string),
