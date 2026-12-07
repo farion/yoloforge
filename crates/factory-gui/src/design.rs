@@ -1525,12 +1525,17 @@ fn icon_button_impl(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<
             if flat {
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
             }
-            button(
-                ui,
-                egui::Button::new(RichText::new(icon).size(20.0))
-                    .min_size(egui::Vec2::splat(ICON_BUTTON_SIZE)),
-                blocked,
-            )
+            action_widget(ui, |ui: &mut egui::Ui| {
+                let response = ui.add(egui::Button::new(()).min_size(egui::Vec2::splat(ICON_BUTTON_SIZE)));
+                if ui.is_rect_visible(response.rect) {
+                    let color = ui.style().interact(&response).text_color();
+                    let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(20.0), color);
+                    // Font advance and line height don't describe the visible icon's center.
+                    let pos = response.rect.center() - glyph.mesh_bounds.center().to_vec2();
+                    ui.painter().galley(pos, glyph, color);
+                }
+                response
+            }, blocked)
         })
         .inner;
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
@@ -1789,6 +1794,25 @@ pub fn content_header<const N: usize>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn icon_button_centers_the_visible_plus() {
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let icon = egui_phosphor::regular::PLUS;
+        let rect = std::cell::Cell::new(egui::Rect::NOTHING);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                rect.set(super::icon_button(ui, icon, "New Direct", None).rect);
+            });
+        });
+        let glyph = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == icon => Some(text),
+            _ => None,
+        }).expect("visible plus glyph");
+        let ink = glyph.galley.mesh_bounds.translate(glyph.pos.to_vec2());
+        assert!(ink.center().distance(rect.get().center()) < 0.01);
+    }
+
     #[test]
     fn content_header_keeps_optional_close_and_explains_inherited_blockers() {
         for (with_close, probe_close) in [(true, true), (true, false), (false, false)] {
