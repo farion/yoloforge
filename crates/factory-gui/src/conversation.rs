@@ -1897,7 +1897,7 @@ fn message_content(
     // Reserve the background layer before text; paint background and marker
     // from the very same rect afterwards, with no differing frame margins.
     let background = user.then(|| ui.painter().add(egui::epaint::Shape::Noop));
-    let inset = if user { 22 } else { 0 };
+    let inset = if user { LOG_INSET } else { 0 };
     let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0));
     let response = frame
         .show(ui, |ui| {
@@ -1972,7 +1972,7 @@ fn message_content(
                         json_read(ui,error);
                     });
                 }
-                attachments(ui, app, command, entry, preview);
+                attachments(ui, app, command, entry, preview, log_inset);
                 if !versions {
                     if let Some(mut footer) = response_footer(value, &content) {
                         if value["_factory_footer_integrated"].as_bool() == Some(true) {
@@ -2350,7 +2350,7 @@ fn tool_row(ui: &mut egui::Ui, part: &Value) {
     });
 }
 
-fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &ArchivedMessage, preview: bool) {
+fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &ArchivedMessage, preview: bool, inset: i8) {
     let mut files = archive_inline_files(&entry.message);
     if let Some(value) = entry.message.get(ARCHIVE_FILES_KEY) {
         if let Ok(captured) = serde_json::from_value::<Vec<ArchiveFile>>(value.clone()) {
@@ -2358,7 +2358,7 @@ fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc
         }
     }
     for (index, file) in files.iter().enumerate() {
-        ui.push_id(("attachment", index), |ui| {
+        ui.push_id(("attachment", index), |ui| log_line(ui, inset, |ui| {
             if file.status == "captured" {
                 if let Some(data) = &file.data {
                     if !preview && file.mime.starts_with("image/") {
@@ -2391,7 +2391,7 @@ fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc
                     crate::tr!("{} · nicht verfügbar ({})", file.name, file.status),
                 );
             }
-        });
+        }));
     }
 }
 
@@ -2802,6 +2802,46 @@ mod tests {
     }
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn transcript_images_and_save_links_align_with_the_activity_marker() {
+        for role in ["assistant", "user"] {
+            let mut app = crate::tests::fixture();
+            let ctx = app.backend.context().clone();
+            let command = CommandId::new();
+            let image = ArchivedMessage {
+                sequence: 2, sample_revision: 1, captured_unix_ms: 2,
+                message: json!({"id":"image", "type":role, "parts":[
+                    {"type":"file", "name":"example.png", "mime":"image/png", "data":"AA=="}
+                ]}),
+            };
+            let key = format!("archive/{command}/2/0");
+            let texture = ctx.load_texture("test-transcript-image",
+                egui::ColorImage::filled([240, 180], Color32::BLUE), Default::default());
+            app.previews.insert(key.clone(), Some(Ok(texture)));
+            let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+                sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                message: json!({"id":"tools", "type":"assistant", "content":[{"type":"tool","name":"read"}]}),
+            })), TranscriptRow::Message(command, Arc::new(image))];
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    for row in display_rows(&rows, false) {
+                        show_display_row(ui, &mut app, &row, false, false);
+                    }
+                });
+            });
+            let text_x = |prefix: &str| output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with(prefix) => Some(text.pos.x),
+                _ => None,
+            }).unwrap();
+            let thumbnail = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface", &key)))).unwrap();
+            let marker_x = text_x("+ ");
+            assert_eq!(thumbnail.left(), marker_x, "{role} image");
+            assert_eq!(text_x("example.png"), marker_x, "{role} save link");
+        }
+    }
+
     #[test]
     fn tool_input_and_factory_failure_share_left_edge_and_width() {
         let mut app = crate::tests::fixture();

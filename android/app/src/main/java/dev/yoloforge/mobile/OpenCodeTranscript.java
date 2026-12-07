@@ -73,7 +73,7 @@ final class OpenCodeTranscript {
                 flushTools();
                 Button image=button(context,"Bild öffnen: "+file.optString("name","Anhang"),false);
                 image.setOnClickListener(v->preview.accept(file));
-                addBlock(image);
+                addBlock(image,LOG_INSET_DP);
             }
         }catch(Exception ignored){
             // A malformed attachment does not hide the rest of the message.
@@ -631,11 +631,14 @@ final class OpenCodeTranscript {
         view.setPaddingRelative(inset,view.getPaddingTop(),inset,view.getPaddingBottom());
     }
     private void addLogBlock(View view){insetLog(view);addBlock(view);}
-    private void addBlock(View view){
+    private void addBlock(View view){addBlock(view,0);}
+    private void addBlock(View view,int insetDp){
         thinking=false;
         if(view.getTag()==null)view.setTag(blockKey());
         if(rows.getChildCount()>0)line(rows," ",TEXT);
-        rows.addView(view,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        if(insetDp!=0){params.setMarginStart(dp(insetDp));params.setMarginEnd(dp(insetDp));}
+        rows.addView(view,params);
     }
     private String blockKey(){return "message/"+messageKey+"/"+blockOrdinal++;}
     private TextView line(LinearLayout parent,String value,int color){
