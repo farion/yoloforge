@@ -29497,8 +29497,8 @@
             "code": "waiting_source",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Wartet auf Projektquelle",
-              "en": "Waiting for project source"
+              "de": "Warte auf freien Runner",
+              "en": "Waiting for an available Runner"
             },
             "actions": [
               "edit",

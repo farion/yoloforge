@@ -1,5 +1,5 @@
 //! Project-scoped synchronization and explicit, recoverable Factory-wins repair.
-use crate::{app::{App, ToastKind, AMBER, BLUE, GREEN, MUTED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
+use crate::{app::{App, ToastKind, AMBER, BLUE, GREEN, MUTED, RED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
 use egui::{Color32, RichText};
 use factory_core::*;
 use factory_protocol::{project_sync as wire, RunnerView, Snapshot};
@@ -308,11 +308,12 @@ fn filesystem_label(scope: wire::FilesystemScope) -> &'static str {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status { Retrying, LocalChanges, Syncing, Current, Offline, Queued, Unknown }
+enum Status { NeedsInput, Retrying, LocalChanges, Syncing, Current, Offline, Queued, Unknown }
 
 impl Status {
     fn label(self) -> &'static str {
         match self {
+            Self::NeedsInput => crate::tr!("Nutzeraktion für Sync erforderlich"),
             Self::Retrying => crate::tr!("Sync wird automatisch wiederholt"),
             Self::LocalChanges => crate::tr!("Lokale Änderungen einreichen"),
             Self::Syncing => crate::tr!("Synchronisieren"),
@@ -323,13 +324,18 @@ impl Status {
         }
     }
     fn color(self) -> Color32 {
-        match self { Self::Retrying | Self::LocalChanges | Self::Queued => AMBER, Self::Current => GREEN, Self::Syncing => BLUE, _ => MUTED }
+        match self {
+            Self::NeedsInput => RED,
+            Self::Retrying | Self::LocalChanges | Self::Queued | Self::Syncing | Self::Unknown => AMBER,
+            Self::Current => GREEN, Self::Offline => MUTED,
+        }
     }
     fn icon(self) -> &'static str {
         use egui_phosphor::regular as icons;
         match self {
-            Self::Retrying | Self::LocalChanges => icons::WARNING, Self::Current => icons::CHECK,
-            Self::Syncing => icons::GEAR, Self::Offline => icons::CLOUD_SLASH,
+            Self::NeedsInput | Self::Retrying => icons::WARNING, Self::Current => icons::CHECK,
+            Self::LocalChanges => icons::BOX_ARROW_UP,
+            Self::Offline => icons::CLOUD_SLASH,
             _ => icons::CLOCK,
         }
     }
@@ -431,20 +437,31 @@ fn progress(app: &App, project: ProjectId, rows: &[Row]) -> Option<Progress> {
 fn summary(app: &App) -> Status {
     let Some(project) = app.settings.project else { return Status::Unknown; };
     let rows = rows(app, project);
-    if app.online && progress(app, project, &rows).is_some() { return Status::Syncing; }
     if !app.online { return Status::Offline; }
     let state = state(app, project);
     let local_phase = app.local_copy_status.get(&project).map(|copy| copy.phase);
+    if current_view(app, project).is_some_and(|view| view.requires_input)
+        || state.is_some_and(|s| !s.conflict.is_empty() || s.local_targets.blocked)
+        || local_phase == Some(wire::TargetPhase::Unavailable)
+        || state.is_some_and(|s| s.integration.waiting > 0) && app.project().is_some_and(|p| p.paused) {
+        return Status::NeedsInput;
+    }
+    if state.is_some_and(|s| s.integration.blocked)
+        || rows.iter().any(|r| r.status == Status::Retrying) { return Status::Retrying; }
+    if progress(app, project, &rows).is_some() { return Status::Syncing; }
     if state.is_some_and(|s| s.integration.working || s.local_targets.working)
         || local_phase == Some(wire::TargetPhase::Syncing)
         || rows.iter().any(|r|r.status==Status::Syncing) { return Status::Syncing; }
-    if state.is_some_and(|s| !s.conflict.is_empty()
-        || s.integration.blocked || s.local_targets.blocked)
-        || rows.iter().any(|r| r.status == Status::Retrying)
-        || local_phase == Some(wire::TargetPhase::Unavailable) { return Status::Retrying; }
+    if state.is_some_and(|s| s.integration.waiting > 0) { return Status::Queued; }
+    if rows.iter().any(|row| row.connected && row.status == Status::Queued) { return Status::Queued; }
+    if rows.iter().any(|row| row.connected && row.status == Status::Unknown) { return Status::Unknown; }
     if state.is_some_and(|s| s.local_targets.local_changes)
         || local_phase == Some(wire::TargetPhase::LocalChanges) { return Status::LocalChanges; }
-    if state.is_some_and(|s| s.integration.waiting > 0 || s.local_targets.waiting > 0) { return Status::Queued; }
+    if state.is_some_and(|s| s.local_targets.waiting > 0) { return Status::Queued; }
+    if local_phase == Some(wire::TargetPhase::Current)
+        && app.local_copy_status.get(&project).and_then(|copy| copy.commit.as_ref()) != state.and_then(|s| s.head.as_ref()) {
+        return Status::Unknown;
+    }
     if local_phase == Some(wire::TargetPhase::Waiting) { return Status::Unknown; }
     // Historical offline rows (including queued repairs) belong in the detail
     // view, not in the health of the checkouts that can currently sync.
@@ -456,14 +473,8 @@ fn summary(app: &App) -> Status {
 
 pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::Response {
     let status = summary(app);
-    if status == Status::Syncing {
-        let label=Status::Syncing.label();
-        design::navigation_row_with_activity(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
-            selected, true, label)
-    } else {
-        design::navigation_row_with_status_icon(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
-            selected, status.icon(), status.color(), status.label())
-    }
+    design::navigation_row_with_status_icon(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
+        selected, status.icon(), status.color(), status.label())
 }
 
 fn short_commit(oid: Option<&str>) -> String {
@@ -609,14 +620,8 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                 design::sync_status_tile(ui,&row.name,row.status.label(),row.status.color(),|ui| {
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-                    if row.status == Status::Syncing {
-                        let angle = (ui.input(|i| i.time) % 2.4 / 2.4) as f32 * std::f32::consts::TAU;
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-                        design::paint_gear(ui, rect.center(), 18.0, BLUE, angle);
-                    } else {
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, row.status.icon(),
-                            egui::FontId::proportional(19.0), row.status.color());
-                    }
+                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, row.status.icon(),
+                        egui::FontId::proportional(19.0), row.status.color());
                 });
                 if let Some(error) = &row.error { ui.label(error); }
                 if row.pending && row.status != Status::Syncing {
@@ -713,7 +718,7 @@ mod tests {
         let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
         state.integration=Default::default();
         state.local_targets=wire::LocalTargetActivity {waiting:1,blocked:true,..Default::default()};
-        assert_eq!(summary(&app),Status::Retrying);
+        assert_eq!(summary(&app),Status::NeedsInput);
         assert!(app.sync_details.page.is_none(),"Navigation does not fetch integration history");
     }
 
@@ -1037,7 +1042,7 @@ mod tests {
         let mut state = snapshot.project_sync.remove(&project).unwrap();
         state.blocked.insert(offline.to_string(), "Earlier Git attempt".into());
         state.repairs.insert(offline.to_string(), RequestId::new());
-        let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone() };
+        let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(), requires_input: false };
         for runner in &mut snapshot.runners { runner.project_sync_status.clear(); }
         app.sync_status.scope = scope(&app);
         receive_status(&mut app, project, 0, Some(view.clone()));
@@ -1058,6 +1063,12 @@ mod tests {
         view.runners[0].project_sync_status.get_mut(&project).unwrap().confirmed = false;
         receive_status(&mut app, project, 0, Some(view.clone()));
         assert_eq!(summary(&app), Status::Unknown, "Online runners need a current receipt");
+        view.requires_input = true;
+        view.state.as_mut().unwrap().integration.working = true;
+        receive_status(&mut app, project, 0, Some(view.clone()));
+        assert_eq!(summary(&app), Status::NeedsInput, "A user blocker outranks other live sync activity");
+        view.requires_input = false;
+        view.state.as_mut().unwrap().integration.working = false;
         view.runners.clear();
         view.state.as_mut().unwrap().head = None;
         receive_status(&mut app, project, 0, Some(view));
@@ -1065,7 +1076,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_uses_warning_check_and_rotating_gear_for_the_actual_project_status() {
+    fn menu_uses_check_clock_warning_and_upload_for_the_actual_project_status() {
         let mut app = fixture();
         let project = app.settings.project.unwrap();
         let ctx = app.backend.context().clone();
@@ -1080,9 +1091,9 @@ mod tests {
             name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
             phase: wire::TargetPhase::LocalChanges,
         });
-        assert!(contains(&draw(&app, 0.0), warning, AMBER));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::BOX_ARROW_UP, AMBER));
         app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Unavailable;
-        assert!(contains(&draw(&app, 0.0), warning, AMBER));
+        assert!(contains(&draw(&app, 0.0), warning, RED));
         app.local_copy_status.remove(&project);
 
         let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
@@ -1093,21 +1104,50 @@ mod tests {
 
         let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
         *targets = wire::LocalTargetActivity {waiting: 1, local_changes: true, ..Default::default()};
-        assert!(contains(&draw(&app, 0.0), warning, AMBER));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::BOX_ARROW_UP, AMBER));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
-        assert!(contains(&draw(&app, 0.0), warning, AMBER));
+        assert!(contains(&draw(&app, 0.0), warning, RED));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
 
         let evidence = Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync_status.get_mut(&project).unwrap();
         evidence.confirmed = false;
         evidence.syncing = true;
         let first = draw(&app, 0.0);
-        let second = draw(&app, 0.6);
-        assert_ne!(format!("{:?}", first.shapes), format!("{:?}", second.shapes), "The gear must rotate during activity");
+        assert!(contains(&first, egui_phosphor::regular::CLOCK, AMBER));
+        assert!(!contains(&first, egui_phosphor::regular::GEAR, BLUE));
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(), "conflict".into());
         assert_eq!(summary(&app),Status::Syncing,"Live automatic work takes priority over an old retry diagnostic");
         assert!(!contains(&draw(&app, 0.6), egui_phosphor::regular::WARNING, RED));
+    }
+
+    #[test]
+    fn user_blockers_and_automatic_retries_take_priority_over_sync_and_upload() {
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        app.local_copy_status.insert(project, wire::TargetReport {
+            name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
+            phase: wire::TargetPhase::LocalChanges,
+        });
+        assert_eq!(summary(&app), Status::LocalChanges);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.waiting = 1;
+        assert_eq!(summary(&app), Status::Queued);
+        let state = Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
+        state.integration.working = true;
+        assert_eq!(summary(&app), Status::Syncing);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.blocked = true;
+        assert_eq!(summary(&app), Status::Retrying);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
+        assert_eq!(summary(&app), Status::NeedsInput);
+        assert_eq!(Status::NeedsInput.color(), RED);
+        assert_eq!(Status::Retrying.color(), AMBER);
+        assert_eq!(Status::Syncing.color(), AMBER);
+        assert_eq!(Status::LocalChanges.icon(), egui_phosphor::regular::BOX_ARROW_UP);
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.project_sync.get_mut(&project).unwrap().local_targets.blocked = false;
+        snapshot.project_sync.get_mut(&project).unwrap().integration = Default::default();
+        snapshot.runners[0].project_sync_status.get_mut(&project).unwrap().confirmed = false;
+        assert_eq!(summary(&app), Status::Unknown, "A waiting Runner outranks a pending local upload");
     }
 
     #[test]

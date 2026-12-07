@@ -31,7 +31,9 @@ impl Store {
                 UNION SELECT id FROM questions WHERE command_id IN (SELECT id FROM assigned_commands)
                 UNION SELECT $1
              )
-              SELECT sequence, kind, created_unix_ms, command_id, retry_of_command_id,
+               SELECT sequence, kind, created_unix_ms,
+                      CASE WHEN kind='publication.recovery_failed' THEN aggregate_id ELSE command_id END,
+                      retry_of_command_id,
                      entity_state, command_kind, agent_role, agent_phase, direct_merge,
                      action, outcome, reason, bool_flag
                FROM events
@@ -46,7 +48,7 @@ impl Store {
                     'task.routing','task.retried','task.session_recovered','task.merger_recovered','scheduler.blocked','command.created','command.updated',
                       'question.created','question.updated','validation.snapshot_recovered','validation.rework_queued','validation.approved',
                       'validation.failed','validation.uncertain','validation.limit','validation.retry_queued',
-                       'publication.recovered','publication.retry_queued','intent.action','publication.manually_approved',
+                        'publication.recovered','publication.retry_queued','publication.recovery_failed','intent.action','publication.manually_approved',
                       'supervisor.evaluation','memory.evaluation','intent.draft_reset_requested','intent.returned_to_draft')
              ORDER BY sequence DESC NULLS LAST LIMIT 101",
         )?;
@@ -82,7 +84,7 @@ impl Store {
                     "supervisor.evaluation" | "memory.evaluation" |
                     "validation.rework_queued" | "validation.approved" | "validation.failed" |
                      "validation.uncertain" | "validation.limit" | "validation.retry_queued" |
-                     "publication.retry_queued" => row.command_id.as_deref(),
+                      "publication.retry_queued" | "publication.recovery_failed" => row.command_id.as_deref(),
                     _ => None,
                 }.and_then(|id| id.parse().ok());
                 let dedup = command_id.map(|id| (id, message.clone(), level));
@@ -133,6 +135,7 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         "task.session_recovered" => line("Factory setzt die gestoppte Session fort", Info),
         "task.merger_recovered" => line("Factory reiht den Merger mit demselben Snapshot erneut ein", Info),
         "publication.recovered" => line("Gesichertes Ergebnis auf dem Zielbranch bestätigt", Success),
+        "publication.recovery_failed" => line(row.reason.as_deref()?, Error),
         "publication.retry_queued" if row.bool_flag == Some(true) =>
             line("Factory reiht den Merger gegen den aktuellen Zielstand ein", Info),
         "publication.retry_queued" => line("Factory versucht die Integration des geprüften Snapshots erneut", Info),
@@ -223,9 +226,8 @@ fn git_merge_labels() -> (&'static str, &'static str, &'static str, &'static str
 mod tests {
     use super::*;
 
-    #[test]
-    fn git_merge_history_distinguishes_git_and_agent() {
-        let mut row = HistoryRow {
+    fn history_row() -> HistoryRow {
+        HistoryRow {
             sequence: 1,
             kind: "command.updated".into(),
             created_unix_ms: 1,
@@ -240,7 +242,22 @@ mod tests {
             outcome: None,
             reason: None,
             bool_flag: None,
-        };
+        }
+    }
+
+    #[test]
+    fn recovery_failure_history_preserves_concrete_error() {
+        let mut row = history_row();
+        row.kind = "publication.recovery_failed".into();
+        row.reason = Some("Git add timed out after 5s in /workspace; automatic retry follows".into());
+        let (message, level) = summarize(&row).unwrap();
+        assert_eq!(message, row.reason.unwrap());
+        assert_eq!(level, TaskHistoryLevel::Error);
+    }
+
+    #[test]
+    fn git_merge_history_distinguishes_git_and_agent() {
+        let mut row = history_row();
         assert_eq!(summarize(&row).unwrap().0, "Git Merge fehlgeschlagen");
         row.direct_merge = Some(false);
         assert_eq!(summarize(&row).unwrap().0, "Merger-Lauf fehlgeschlagen");

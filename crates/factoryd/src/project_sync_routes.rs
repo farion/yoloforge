@@ -57,10 +57,10 @@ pub(super) async fn local_sync_state(State(app): State<App>, Path(project): Path
 
 pub(super) async fn status(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
     db_call(RequestId::new(), move || {
-        let (state, overview) = app.store.project_sync_status(project)?;
+        let (state, overview, requires_input) = app.store.project_sync_status(project)?;
         let runners = app.registry.blocking_read().entries.iter()
             .map(|(id, entry)| entry.view(*id, Some(&overview))).collect();
-        Ok(wire::StatusView { boot_id: app.boot_id, state, runners })
+        Ok(wire::StatusView { boot_id: app.boot_id, state, runners, requires_input })
     }).await
 }
 

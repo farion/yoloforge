@@ -23,7 +23,7 @@ enum IntentState {
     DispatchRetry("dispatch_retry","backlog","Orchestrator","Wartet auf Wiederholung","Waiting to retry","retry,cancel",false,"warning"),
     DispatchBlocked("dispatch_blocked","backlog","Orchestrator","Dispatching blockiert","Dispatching blocked","edit,retry,cancel",true,"error"),
     WaitingRunner("waiting_runner","backlog","Orchestrator","Wartet auf Runner","Waiting for Runner","edit,cancel",true,"warning"),
-    WaitingSource("waiting_source","backlog","Orchestrator","Wartet auf Projektquelle","Waiting for project source","edit,cancel",true,"warning"),
+    WaitingSource("waiting_source","backlog","Orchestrator","Warte auf freien Runner","Waiting for an available Runner","edit,cancel",true,"warning"),
     WaitingSession("waiting_session","backlog","Orchestrator","Wartet auf Session","Waiting for session","edit,cancel",true,"warning"),
     DiscussionQueued("discussion_queued","backlog","Orchestrator","Diskussion eingereiht","Discussion queued","edit,cancel",false,"info"),
     DiscussionPreparing("discussion_preparing","in_progress","Implementer","Diskussion wird vorbereitet","Preparing discussion","cancel",false,"info"),

@@ -249,6 +249,31 @@ fn git_status(
     git_status_with_input(repository, args, env, timeout, allow_conflict, Stdio::null())
 }
 
+fn git_timeout_message(repository: &Path, args: &[&str], timeout: Duration) -> String {
+    // Include the operation and local path, never arguments such as remote
+    // URLs, credentials, configuration values or commit messages.
+    let mut args = args.iter().copied();
+    let operation = loop {
+        match args.next() {
+            Some("-c") => { args.next(); }
+            Some(arg) if arg.starts_with('-') => {}
+            Some(arg) if arg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => break arg,
+            _ => break "operation",
+        }
+    };
+    format!("Git {operation} timed out after {}s in {}; automatic retry follows",
+        timeout.as_secs(), repository.display())
+}
+
+#[test]
+fn git_timeout_identifies_operation_without_exposing_arguments() {
+    let message = git_timeout_message(Path::new("/workspace"), &[
+        "-c", "http.extraHeader=Authorization: secret", "fetch", "https://secret@host/repo",
+    ], Duration::from_secs(60));
+    assert!(message.contains("Git fetch timed out after 60s in /workspace"));
+    assert!(!message.contains("secret"));
+}
+
 fn git_status_with_input(
     repository: &Path, args: &[&str], env: &[(&str, &str)], timeout: Duration,
     allow_conflict: bool, input: Stdio,
@@ -363,7 +388,7 @@ fn git_status_with_input(
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("Git operation timed out; inspect repository/worktree before retrying");
+            bail!("{}", git_timeout_message(repository, args, timeout));
         }
         std::thread::sleep(Duration::from_millis(10));
     };

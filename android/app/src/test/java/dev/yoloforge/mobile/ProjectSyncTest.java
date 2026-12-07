@@ -6,6 +6,28 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectSyncTest {
+    @Test public void manualErrorsRetryAndSyncAllTakePriorityOverUpload() throws Exception {
+        JSONObject copies=new JSONObject().put("local_changes",true);
+        JSONObject integration=new JSONObject();
+        JSONObject state=new JSONObject().put("head","a".repeat(40))
+            .put("local_targets",copies).put("integration",integration);
+        JSONObject response=new JSONObject().put("state",state).put("runners",new JSONArray());
+        assertEquals(ProjectSync.Status.LOCAL_CHANGES,ProjectSync.fromStatus(response,"p",true).summary);
+        integration.put("waiting",1);
+        assertEquals(ProjectSync.Status.QUEUED,ProjectSync.fromStatus(response,"p",true).summary);
+        integration.put("working",true);
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
+        integration.put("blocked",true);
+        assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).summary);
+        response.put("requires_input",true);
+        assertEquals(ProjectSync.Status.NEEDS_INPUT,ProjectSync.fromStatus(response,"p",true).summary);
+        response.put("requires_input",false);
+        copies.put("blocked",true);
+        assertEquals(ProjectSync.Status.NEEDS_INPUT,ProjectSync.fromStatus(response,"p",true).summary);
+        copies.remove("blocked");
+        state.put("conflict",new JSONArray().put("b".repeat(40)));
+        assertEquals(ProjectSync.Status.NEEDS_INPUT,ProjectSync.fromStatus(response,"p",true).summary);
+    }
     @Test public void menuChecksTheConfirmedHeadAndActiveCheckouts() throws Exception {
         String head="a".repeat(40), offline=java.util.UUID.randomUUID().toString();
         JSONObject evidence=new JSONObject().put("confirmed",true).put("applied",head);
@@ -25,6 +47,9 @@ public class ProjectSyncTest {
         copies.remove("waiting");
         evidence.put("applied","b".repeat(40));
         assertEquals(ProjectSync.Status.UNKNOWN,ProjectSync.fromStatus(status,"p",true).summary);
+        copies.put("local_changes",true);
+        assertEquals(ProjectSync.Status.UNKNOWN,ProjectSync.fromStatus(status,"p",true).summary);
+        copies.remove("local_changes");
         state.remove("head");
         runner.put("connection","unreachable");
         assertEquals(ProjectSync.Status.UNKNOWN,ProjectSync.fromStatus(status,"p",true).summary);

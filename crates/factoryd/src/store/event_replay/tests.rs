@@ -421,6 +421,7 @@ fn legacy_enrollment_and_workspace_events_migrate_exactly_and_reopen() {
             "command_id":CommandId::new(),"source_command_id":CommandId::new(),"merger":false,
             "checkout_recovery_source":null})),
         ("validation.pending",json!(CommandId::new())),
+        ("publication.recovery_failed",json!("Git add timed out; automatic retry follows")),
         ("validation.approved",json!(CommandId::new())),
         ("validation.approved",V::Null),
         ("question.created",native_question.clone()),

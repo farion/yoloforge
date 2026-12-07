@@ -29,7 +29,7 @@ dispatch_waiting	DispatchWaiting	Backlog	Orchestrator	Orchestrator wartet	Orches
 dispatch_retry	DispatchRetry	Backlog	Orchestrator	Wartet auf Wiederholung	Waiting to retry	retry,cancel
 dispatch_blocked	DispatchBlocked	Backlog	Orchestrator	Dispatching blockiert	Dispatching blocked	edit,retry,cancel
 waiting_runner	WaitingRunner	Backlog	Orchestrator	Wartet auf Runner	Waiting for Runner	edit,cancel
-waiting_source	WaitingSource	Backlog	Orchestrator	Wartet auf Projektquelle	Waiting for project source	edit,cancel
+waiting_source	WaitingSource	Backlog	Orchestrator	Warte auf freien Runner	Waiting for an available Runner	edit,cancel
 waiting_session	WaitingSession	Backlog	Orchestrator	Wartet auf Session	Waiting for session	edit,cancel
 discussion_queued	DiscussionQueued	Backlog	Orchestrator	Diskussion eingereiht	Discussion queued	edit,cancel
 discussion_preparing	DiscussionPreparing	InProgress	Implementer	Diskussion wird vorbereitet	Preparing discussion	cancel

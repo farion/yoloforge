@@ -906,13 +906,14 @@ impl Store {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         Overview::load(&db, states(&db)?, super::super::unix_ms())
     }
-    pub(crate) fn project_sync_status(&self, project: ProjectId) -> Result<(Option<wire::State>, Overview)> {
+    pub(crate) fn project_sync_status(&self, project: ProjectId) -> Result<(Option<wire::State>, Overview, bool)> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         let state = state(&tx, project)?;
         let overview = Overview::load_receipts(&tx, state.clone().map(|state| (project, state)).into_iter().collect(), crate::unix_ms(), Some(project))?;
+        let requires_input = super::project_sync_storage::requires_input(&tx, project)?;
         tx.commit()?;
-        Ok((state, overview))
+        Ok((state, overview, requires_input))
     }
     pub(super) fn sync_repo(&self, id: ProjectId, oid: &str) -> Result<PathBuf> {
         let repo = self.3.join(id.to_string());

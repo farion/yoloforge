@@ -1149,6 +1149,21 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
             Ok(value) => value, Err(error) => return db_error(error,RequestId::new()),
         };
         let mut snapshot = snapshot_value(&app,read.snapshot,true);
+        // Existing desktop/Android clients still consume snapshot.project_sync.
+        // Advertising the new endpoint cannot silently retire their read path.
+        if !query.independent_sync_status {
+            if let Some(project) = query.navigation_project.or(query.project)
+                .or_else(|| snapshot.projects.first().map(|project| project.id)) {
+                let (state, overview, _) = match app.store.project_sync_status(project) {
+                    Ok(value) => value, Err(error) => return db_error(error,RequestId::new()),
+                };
+                if let Some(state) = state {
+                    snapshot.project_sync.insert(project, state);
+                }
+                snapshot.runners = app.registry.blocking_read().entries.iter()
+                    .map(|(id, entry)| entry.view(*id, Some(&overview))).collect();
+            }
+        }
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::SCROLL_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::TAB_ACTIVITY_CAPABILITY.into());

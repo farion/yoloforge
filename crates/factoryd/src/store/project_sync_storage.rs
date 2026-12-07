@@ -59,6 +59,45 @@ fn query_base(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<BT
     Ok(states)
 }
 
+pub(super) fn requires_input(db: &Connection, project: ProjectId) -> Result<bool> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT COALESCE(e.blocker,CASE WHEN c.state='failed' THEN 'agent_failed' END)
+         FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
+         WHERE e.project_id=$1 AND (
+             EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1 AND i.status<>'integrated'
+                 AND (i.merger_command=c.id OR i.merger_prepare=c.id))
+             OR EXISTS(SELECT 1 FROM project_mergers m WHERE m.project_id=$1
+                 AND (m.command_id=c.id OR m.prepare_id=c.id)))
+         UNION SELECT blocker FROM project_merger_prompts
+             WHERE project_id=$1 AND command_id IS NULL AND blocker IS NOT NULL
+         UNION SELECT 'paused' WHERE EXISTS(SELECT 1 FROM projects p WHERE p.id=$1 AND p.paused
+             AND (EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1 AND i.status<>'integrated')
+                 OR EXISTS(SELECT 1 FROM project_merger_prompts q WHERE q.project_id=$1 AND q.command_id IS NULL)))
+         UNION SELECT 'question' FROM questions q JOIN project_mergers m
+             ON q.command_id=m.command_id OR q.command_id=m.prepare_id
+             WHERE m.project_id=$1 AND q.state IN ('pending','rejected') AND q.orchestration_note<>$2")?;
+    let blockers = statement.query_map(params![project.to_string(), QUESTION_AUTOMATION_PENDING], |row| row.get::<_,Option<String>>(0))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    if blockers.iter().flatten().any(|code| super::factory_merger::blocker_requires_input(code)) {
+        return Ok(true);
+    }
+    let needs_merger: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM project_integrations WHERE project_id=$1 AND status='conflict')",
+        [project.to_string()], |row| row.get(0))?;
+    if needs_merger {
+        let available = super::models::role_selection(db, project, MERGER_ROLE).and_then(|selection| {
+            if let Some(model) = &selection { super::models::require_available(db, model)?; }
+            Ok(selection.is_some())
+        });
+        return match available {
+            Ok(available) => Ok(!available),
+            Err(StoreError::Invalid(_)) => Ok(true),
+            Err(error) => Err(error),
+        };
+    }
+    Ok(false)
+}
+
 fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Result<()> {
         let keys=states.keys().map(ToString::to_string).collect::<Vec<_>>();
         let now=super::super::unix_ms();

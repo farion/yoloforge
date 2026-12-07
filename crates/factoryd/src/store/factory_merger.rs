@@ -7,6 +7,20 @@ pub fn actor() -> RunnerId {
     FACTORY_EXECUTOR_ID.parse().expect("Factory actor ID")
 }
 
+pub(super) fn blocker_requires_input(code: &str) -> bool {
+    !matches!(code, "opencode_unavailable" | "prompt_unconfirmed" | "workspace_failed" | "archive_failed" | "busy")
+}
+
+#[test]
+fn automatic_merger_retries_are_distinct_from_user_blockers() {
+    for code in ["opencode_unavailable", "prompt_unconfirmed", "workspace_failed", "archive_failed", "busy"] {
+        assert!(!blocker_requires_input(code), "{code}");
+    }
+    for code in ["execution_idle", "git_failed", "agent_failed", "model_missing", "unknown"] {
+        assert!(blocker_requires_input(code), "{code}");
+    }
+}
+
 pub(super) fn blocker_reason(code: &str) -> &'static str {
     match code {
         "opencode_unavailable" => "Die Factory kann ihren OpenCode-Dienst nicht erreichen. Der Zugriff auf dieselbe Session wird automatisch erneut versucht; bei anhaltendem Ausfall den Factory-Dienst und dessen Ressourcenbudget prüfen.",

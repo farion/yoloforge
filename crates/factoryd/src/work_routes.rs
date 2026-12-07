@@ -658,14 +658,14 @@ pub(super) async fn release_publication_recovery(
     State(app): State<App>,
     Path((runner, id)): Path<(RunnerId, CommandId)>,
     headers: HeaderMap,
-    Json(body): Json<PublicationRecoveryClaim>,
+    Json(body): Json<factory_protocol::PublicationRecoveryRelease>,
 ) -> Response {
     let _guard = match runner_access(&app, runner, &headers).await {
         Ok(g) => g,
         Err(e) => return *e,
     };
     let store = app.store.clone();
-    db_call(body.grant_id, move || store.release_publication_recovery(runner, id, body.grant_id)).await
+    db_call(body.grant_id, move || store.release_failed_publication_recovery(runner, id, body.grant_id, body.error.as_deref())).await
 }
 
 pub(super) async fn report_recovered_publication(

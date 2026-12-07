@@ -141,6 +141,9 @@ pub struct StatusView {
     pub boot_id: factory_core::BootId,
     pub state: Option<State>,
     pub runners: Vec<crate::RunnerView>,
+    /// Derived from current Merger blockers, not from historical failures.
+    #[serde(default)]
+    pub requires_input: bool,
 }
 pub const TARGET_PAGE_SIZE: usize = 16;
 /// A desktop checkout without a recent report is only shown as offline history.
