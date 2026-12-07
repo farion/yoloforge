@@ -3609,7 +3609,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(rows==null)return;
             for(OpenCodeQuestion q:rows){
                 if(IntentFlow.factoryHandoff(q.row())){
-                    renderer.factoryControl(q.id(),IntentFlow.factoryHandoffStatus(q.row()),q.row());
+                    renderer.factoryControl(q.id(),q.row());
                     continue;
                 }
                 JSONObject saved=q.row().optJSONObject("answer"),pending=submittedAnswers.get(q.version());

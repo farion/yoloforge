@@ -2225,10 +2225,17 @@ fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click()
     question.external.kind=QuestionKind::Permission;
     question.external.payload=json!({"action":FACTORY_HANDOFF_ACTION,"resources":["call_native"],
         "source":{"id":"call_native","type":"tool"},"metadata":{"factory_handoff":{}}});
-    for state in [QuestionState::Pending,QuestionState::AnswerQueued,QuestionState::Answered,
-        QuestionState::Rejected,QuestionState::Unknown] {
+    for (state, decision, note) in [
+        (QuestionState::Pending, None, ""),
+        (QuestionState::AnswerQueued, Some("once"), "Runner sichert nach Turn-Ende den Review-Snapshot."),
+        (QuestionState::Answered, Some("once"), "Runner sichert nach Turn-Ende den Review-Snapshot."),
+        (QuestionState::Rejected, Some("once"), "Runner sichert nach Turn-Ende den Review-Snapshot."),
+        (QuestionState::Unknown, Some("once"), "Runner sichert nach Turn-Ende den Review-Snapshot."),
+        (QuestionState::Answered, Some("reject"), "Session ist nicht mehr aktuell."),
+    ] {
         question.state=state;
-        question.answer=Some(json!({"decision":"once"}));
+        question.answer=decision.map(|decision| json!({"decision":decision}));
+        question.orchestration_note=note.into();
         snapshot.questions=vec![question.clone()];
         let command=snapshot.commands.iter_mut().find(|c|c.id==question.command_id).unwrap();
         command.agent_progress.as_mut().unwrap().phase=AgentPhase::WaitingInput;
@@ -2247,6 +2254,16 @@ fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click()
             egui::Shape::Text(t)=>Some(t.galley.job.text.as_str()),_=>None,
         }).collect::<Vec<_>>().join("\n");
         assert!(text.contains(factory_handoff_status(&question)));
+        if !note.is_empty() { assert!(text.contains(note)); }
+        assert!(text.contains("action: factory_handoff"));
+        assert!(text.contains("id: call_native"));
+        assert!(text.contains("1: call_native"));
+        if let Some(decision)=decision {
+            assert!(text.contains(&format!("decision: {decision}")));
+        } else {
+            assert!(!text.contains("decision:"));
+        }
+        assert!(!text.contains("\"action\":"));
         assert!(!text.contains("Berechtigung"));
         assert!(!text.contains("Antwort gespeichert"));
     }

@@ -415,14 +415,14 @@ final class IntentFlow {
         return external!=null&&"permission".equals(external.optString("kind"))
             &&payload!=null&&"factory_handoff".equals(payload.optString("action"));
     }
-    static String factoryHandoffStatus(JSONObject q){
+    static int factoryHandoffStatus(JSONObject q){
         JSONObject answer=q.optJSONObject("answer");
-        if(answer!=null&&"reject".equals(answer.optString("decision")))return "Factory hat Übergabe zurückgestellt";
+        if(answer!=null&&"reject".equals(answer.optString("decision")))return R.string.open_code_handoff_postponed;
         return switch(field(q,"state")){
-            case "answer_queued" -> "Factory bestätigt die Übergabe an OpenCode";
-            case "answered" -> "Übergabe an Factory angefordert";
-            case "rejected" -> "Factory-Übergabe wird erneut zugestellt";
-            default -> "Factory-Übergabe wird verarbeitet";
+            case "answer_queued" -> R.string.open_code_handoff_confirming;
+            case "answered" -> R.string.open_code_handoff_requested;
+            case "rejected" -> R.string.open_code_handoff_retrying;
+            default -> R.string.open_code_handoff_processing;
         };
     }
     static boolean answerQueued(JSONObject q){return !factoryHandoff(q)&&"answer_queued".equals(field(q,"state"));}

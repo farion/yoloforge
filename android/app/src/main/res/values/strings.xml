@@ -4,6 +4,13 @@
     <string name="open_code_thinking">Überlege …</string>
     <string name="open_code_compacting">Kontext wird komprimiert …</string>
     <string name="open_code_compacted">Kontext komprimiert</string>
+    <string name="open_code_handoff_requested">Übergabe an Factory angefordert</string>
+    <string name="open_code_handoff_confirming">Factory bestätigt die Übergabe an OpenCode</string>
+    <string name="open_code_handoff_retrying">Factory-Übergabe wird erneut zugestellt</string>
+    <string name="open_code_handoff_processing">Factory-Übergabe wird verarbeitet</string>
+    <string name="open_code_handoff_postponed">Factory hat Übergabe zurückgestellt</string>
+    <string name="open_code_handoff_request">OpenCode-Anfrage</string>
+    <string name="open_code_handoff_decision">Factory-Entscheidung</string>
     <string name="open_code_file_read">Dateiinhalt · nur gelesen</string>
     <string name="open_code_compaction_failed">Kontextkomprimierung fehlgeschlagen</string>
     <string name="open_code_compaction_auto">automatisch</string>

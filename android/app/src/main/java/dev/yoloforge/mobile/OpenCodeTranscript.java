@@ -240,11 +240,37 @@ final class OpenCodeTranscript {
         return text.toString().trim();
     }
 
-    void factoryControl(String id,String status,JSONObject nativeRow){
+    void factoryControl(String id,JSONObject row){
         flushTools();
         messageKey="factory-control/"+id;blockOrdinal=0;
-        addBlock(collapsible(status,false,blockKey(),null,details->
-            code(details,nativeRow.toString(),MUTED,false)));
+        LinearLayout block=new LinearLayout(context);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setBackgroundColor(CELL);
+        line(block,context.getString(IntentFlow.factoryHandoffStatus(row)),TEXT);
+        String note=string(row,"orchestration_note");
+        if(!note.isEmpty())line(block,note,MUTED);
+        StringBuilder details=new StringBuilder();
+        JSONObject external=row.optJSONObject("external");
+        if(external!=null)handoffFields(details,context.getString(R.string.open_code_handoff_request),external.opt("payload"),0);
+        if(!row.isNull("answer"))handoffFields(details,context.getString(R.string.open_code_handoff_decision),row.opt("answer"),0);
+        if(details.length()>0)line(block,details.toString(),MUTED);
+        addLogBlock(block);
+    }
+
+    private static void handoffFields(StringBuilder text,String label,Object value,int depth){
+        if(text.length()>0)text.append('\n');
+        for(int i=0;i<depth;i++)text.append("  ");
+        text.append(label).append(':');
+        if(value instanceof JSONObject fields && fields.length()>0){
+            var keys=new ArrayList<String>();
+            fields.keys().forEachRemaining(keys::add);
+            keys.sort(String::compareTo);
+            for(String key:keys)handoffFields(text,key,fields.opt(key),depth+1);
+        }else if(value instanceof JSONArray values && values.length()>0){
+            for(int i=0;i<values.length();i++)handoffFields(text,Integer.toString(i+1),values.opt(i),depth+1);
+        }else{
+            text.append(' ').append(value instanceof JSONObject || value instanceof JSONArray ? "—" : String.valueOf(value));
+        }
     }
 
     void question(String id,String text,String answer,String status){

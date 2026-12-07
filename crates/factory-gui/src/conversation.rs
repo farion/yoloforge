@@ -566,6 +566,31 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
     question_with_composer(ui, question, app, None);
 }
 
+fn handoff_fields(text: &mut String, label: &str, value: &Value, depth: usize) {
+    use std::fmt::Write as _;
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    let _ = write!(text, "{:width$}{label}", "", width = 2 * depth);
+    match value {
+        Value::Object(fields) if !fields.is_empty() => {
+            text.push(':');
+            for (key, value) in fields {
+                handoff_fields(text, key, value, depth + 1);
+            }
+        }
+        Value::Array(values) if !values.is_empty() => {
+            text.push(':');
+            for (index, value) in values.iter().enumerate() {
+                handoff_fields(text, &(index + 1).to_string(), value, depth + 1);
+            }
+        }
+        Value::String(value) => { let _ = write!(text, ": {value}"); }
+        Value::Object(_) | Value::Array(_) => text.push_str(": —"),
+        _ => { let _ = write!(text, ": {value}"); }
+    }
+}
+
 pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>, composer: Option<(CommandId, Option<&'static str>)>) {
     if crate::model::question_metadata_only(question) {
         if let Some(app)=app {
@@ -593,18 +618,20 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
     }
     if question.is_factory_handoff() {
         transcript_style(ui);
-        egui::CollapsingHeader::new(crate::model::factory_handoff_status(question))
-            .id_salt(("factory-handoff",question.id)).show(ui, |ui| {
-                if !question.orchestration_note.is_empty() {
-                    read_text(ui,&question.orchestration_note,true);
-                }
-                // Native control traffic stays inspectable, but is never
-                // presented as a permission question or an answer by the user.
-                read_text(ui,&serde_json::to_string_pretty(&question.external.payload).unwrap_or_default(),true);
-                if let Some(answer)=&question.answer {
-                    read_text(ui,&serde_json::to_string_pretty(answer).unwrap_or_default(),true);
-                }
-            });
+        let status = crate::model::factory_handoff_status(question);
+        let mut details = String::new();
+        handoff_fields(&mut details, crate::tr!("OpenCode-Anfrage"), &question.external.payload, 0);
+        if let Some(answer) = &question.answer {
+            handoff_fields(&mut details, crate::tr!("Factory-Entscheidung"), answer, 0);
+        }
+        let block = activity_block(ui, status, |ui| {
+            if !question.orchestration_note.is_empty() {
+                read_text(ui, &question.orchestration_note, true);
+            }
+            read_text(ui, &details, true);
+        });
+        copy_block(ui, &block, || [status, &question.orchestration_note, &details]
+            .into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n"));
         return;
     }
     let editing = app.is_some() && crate::model::needs_answer(question);
