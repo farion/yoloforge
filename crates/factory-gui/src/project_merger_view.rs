@@ -367,6 +367,7 @@ pub(crate) fn validation_action(action:&str) -> &'static str {
         "running"=>crate::tr!("Validierung läuft"),
         "validated"=>crate::tr!("Validierung erfolgreich"),
         "repair_product"=>crate::tr!("Merger repariert den Produktfehler"),
+        "repair_integration"=>crate::tr!("Merger integriert die Skriptreparatur"),
         "repair_scripts"=>crate::tr!("Projekt-Engineer prüft und repariert das Validierungsskript"),
         "runner_reconnect"=>crate::tr!("Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt"),
         _=>crate::tr!("Projekt-Engineer untersucht den Ausführungsfehler"),

@@ -30,7 +30,7 @@ pub(super) fn succeeded(db: &Connection, integration: u64, commit: &str) -> Resu
 
 pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>> {
     let rows=db.prepare("SELECT v.id,v.integration,v.commit_oid,v.state,v.runner_id,v.started_ms,
-        v.finished_ms,v.exit_code,v.log_utf8,d.direct_id,v.repair_command
+        v.finished_ms,v.exit_code,v.log_utf8,d.direct_id,v.repair_command,v.engineer_command
         FROM project_validation_runs v JOIN project_integrations i ON i.sequence=v.integration
         LEFT JOIN release_agents d ON d.project_id=i.project_id
         WHERE i.project_id=$1 ORDER BY v.started_ms DESC,v.id DESC LIMIT 32")?
@@ -38,11 +38,13 @@ pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>
             let state:String=r.get(3)?;
             let engineer:Option<String>=r.get(9)?;
             let repair:Option<String>=r.get(10)?;
+            let script_repair:Option<String>=r.get(11)?;
             let next_action=match state.as_str() {
                 "queued"=>"waiting_runner",
                 "running"=>"running",
                 "succeeded"=>"validated",
-                "failed" if repair.is_some()=>"repair_product",
+                "failed"|"script_error" if repair.is_some() && script_repair.is_some()=>"repair_integration",
+                "failed"|"script_error" if repair.is_some()=>"repair_product",
                 "failed"|"script_error" if engineer.is_some()=>"repair_scripts",
                 "interrupted"=>"runner_reconnect",
                 _=>"diagnosing",
@@ -153,12 +155,13 @@ impl Store {
         if db.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications WHERE command_id=$1)",
             [input.command.to_string()],|r|r.get::<_,bool>(0))? {return Ok(());}
         if let Some((sequence,candidate))=pending {
+            let merge_conflict=replacement.is_none();
             if let Some(replacement)=replacement.filter(|replacement|*replacement!=candidate) {
                 if db.execute("UPDATE project_integrations SET resolution_oid=$1
                     WHERE sequence=$2 AND status='proposed' AND resolution_oid=$3",
                     params![replacement,sequence,candidate])?!=1 {return Err(StoreError::WorkConflict);}
                 queue(&db,sequence,&replacement)?;
-            } else if replacement.is_none() {
+            } else if merge_conflict {
                 // Preserve both tips. The Merger receives the Engineer's script
                 // commit as an additional mandatory parent, never a user task.
                 if db.execute("UPDATE project_integrations SET status='conflict',oid=resolution_oid,

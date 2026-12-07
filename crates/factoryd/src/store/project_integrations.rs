@@ -496,8 +496,8 @@ impl Store {
             let validation=db.query_row("SELECT log_utf8 FROM project_validation_runs WHERE integration=$1
                 AND repair_command IS NOT NULL AND state IN ('failed','script_error')
                 ORDER BY started_ms DESC LIMIT 1",[sequence],|r|r.get::<_,Vec<u8>>(0)).optional()?
-                .map(|bytes|format!("\n\nThe Project Engineer diagnosed a PRODUCT DEFECT in this integration candidate. \
-                    Fix the concrete product failure, not merely Git conflicts. Preserve the validation script and \
+                .map(|bytes|format!("\n\nValidation failed for this integration candidate. \
+                    Fix diagnosed product defects, not merely Git conflicts; incorporate Engineer script repairs when supplied. Preserve the validation script and \
                     test coverage; do not skip or weaken tests. Factory will execute validation on your resulting \
                     candidate before it becomes the project base.\nValidation output:\n{}",
                     String::from_utf8_lossy(&bytes))).unwrap_or_default();

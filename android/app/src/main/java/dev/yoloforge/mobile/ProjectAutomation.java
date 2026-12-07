@@ -42,6 +42,7 @@ final class ProjectAutomation {
             case "running" -> "Validierung läuft";
             case "validated" -> "Validierung erfolgreich";
             case "repair_product" -> "Merger repariert den Produktfehler";
+            case "repair_integration" -> "Merger integriert die Skriptreparatur";
             case "repair_scripts" -> "Projekt-Engineer prüft und repariert das Validierungsskript";
             case "runner_reconnect" -> "Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt";
             default -> "Projekt-Engineer untersucht den Ausführungsfehler";
