@@ -74,16 +74,23 @@ public final class InfrastructureTest {
         assertEquals(RED,nodes.get(2).linkColor());
         assertEquals(List.of("192.0.2.4 · Ping 13 ms","Auf dem Factory-Server","v1.2.1","OpenCode: bereit · 1.0.0",
             "1 aktiv · 1 wartet auf Antwort · 1 eingereiht"),nodes.get(3).facts());
+        assertTrue(nodes.get(3).working());
 
         var stale=Infrastructure.nodes(snapshot,clients,url,"Online",GREEN,true,false,131000);
         assertEquals("Kontakt veraltet",stale.get(2).status());
-        assertEquals("Kontakt ungeklärt",stale.get(3).status());
+        assertEquals("Wartet auf Runner-Rückmeldung",stale.get(3).status());
+        assertFalse(stale.get(3).working());
         var offline=Infrastructure.nodes(snapshot,clients,url,"Offline",MUTED,false,false,100100);
         assertEquals("Offline",offline.get(0).status());
         assertEquals("Kontakt veraltet",offline.get(2).status());
         assertEquals("Stand veraltet",offline.get(3).status());
         assertTrue(offline.get(3).facts().contains("192.0.2.4 · Ping unbekannt"));
         assertTrue(offline.stream().allMatch(node->node.linkColor()==MUTED));
+        assertFalse(offline.get(3).working());
+
+        snapshot.getJSONArray("commands").getJSONObject(0).put("state","succeeded");
+        var waiting=Infrastructure.nodes(snapshot,clients,url,"Online",GREEN,true,true,100100);
+        assertFalse(waiting.get(3).working()); // An open question and a queued command are not work.
     }
 
     @Test public void livePresenceReplacesOnlyRunners()throws Exception{
@@ -139,7 +146,7 @@ public final class InfrastructureTest {
 
     private static Infrastructure.Node node(Infrastructure.Kind kind,String title,int color){
         return new Infrastructure.Node(kind,title,R.drawable.ic_cpu,"Online",color,color,
-            List.of("2001:db8::5","OpenCode: bereit · 1.0.0","1 aktiv · 1 warten · 1 eingereiht"),100000);
+            List.of("2001:db8::5","OpenCode: bereit · 1.0.0","1 aktiv · 1 warten · 1 eingereiht"),100000,false);
     }
 
     private static boolean containsText(View view,String text){

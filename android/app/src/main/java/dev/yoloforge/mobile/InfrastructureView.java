@@ -1,11 +1,14 @@
 package dev.yoloforge.mobile;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.Gravity;
+import android.view.animation.AlphaAnimation;
+import android.view.animation.Animation;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -69,10 +72,17 @@ final class InfrastructureView extends LinearLayout {
             addView(card,params);cards.add(card);
 
             LinearLayout header=new LinearLayout(context);header.setGravity(Gravity.CENTER_VERTICAL);
-            ImageView icon=new ImageView(context);icon.setImageResource(node.icon());icon.setColorFilter(node.color());
+            ImageView icon=new ImageView(context);icon.setImageResource(node.icon());icon.setColorFilter(node.working()?BLUE:node.color());
             icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             LayoutParams iconParams=new LayoutParams(dp(context,20),dp(context,20));iconParams.setMarginEnd(dp(context,8));
             header.addView(icon,iconParams);
+            if(node.working()&&ValueAnimator.areAnimatorsEnabled()){
+                AlphaAnimation pulse=new AlphaAnimation(1f,.44f);
+                pulse.setDuration(700);
+                pulse.setRepeatMode(Animation.REVERSE);
+                pulse.setRepeatCount(Animation.INFINITE);
+                icon.startAnimation(pulse);
+            }
             TextView title=label(context,node.title(),16,TEXT);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
             header.addView(title,new LayoutParams(0,-2,1));
             card.addView(header,new LayoutParams(-1,-2));
