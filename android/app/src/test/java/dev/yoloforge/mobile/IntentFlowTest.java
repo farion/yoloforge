@@ -8,6 +8,11 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void intentListPreviewDropsOnlyBlankLines(){
+        assertEquals("Erste Zeile\n  Zweite Zeile\nDritte Zeile",
+            IntentFlow.listPreview("\r\nErste Zeile\r\n \t\r\n  Zweite Zeile\n\u00a0\nDritte Zeile\n"));
+        assertEquals("",IntentFlow.listPreview("\n \t\r\n"));
+    }
     @Test public void pagedStateBlockersNeedNoSyntheticCommandOrHistoricalEvent() throws Exception {
         JSONObject ticket=new JSONObject().put("id","intent").put("status","state_unresolved");
         JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket))

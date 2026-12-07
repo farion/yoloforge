@@ -43,6 +43,7 @@ pub const FLOW_HEADER_BUSY_HIGH: Color32 = Color32::from_rgb(32, 55, 83);
 // Task identity is always blue. Status colors belong to the separate status
 // pill, never to the ticket number.
 pub const FLOW_TASK_FILL: Color32 = Color32::from_rgb(32, 51, 75);
+pub const INTENT_ACTION_FILL: Color32 = Color32::from_rgb(45, 64, 87);
 pub const FLOW_ID_FILL: Color32 = Color32::from_rgb(36, 77, 121);
 pub const FLOW_ID_TEXT: Color32 = Color32::from_rgb(173, 216, 255);
 pub const FLOW_STATUS_TEXT: Color32 = Color32::from_rgb(235, 243, 255);
@@ -70,6 +71,9 @@ pub(crate) fn intent_list_card(ui: &mut egui::Ui, border: Color32, clickable: bo
         egui::Frame::new().inner_margin(egui::Margin::same(FLOW_CARD_INSET)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
+            let inactive = &mut ui.visuals_mut().widgets.inactive;
+            inactive.bg_fill = INTENT_ACTION_FILL;
+            inactive.weak_bg_fill = INTENT_ACTION_FILL;
             content(ui);
         });
     }).response;
@@ -78,6 +82,25 @@ pub(crate) fn intent_list_card(ui: &mut egui::Ui, border: Color32, clickable: bo
         ui.painter().set(slot, shape);
     }
     if clickable { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+pub(crate) fn intent_list_title(ui: &mut egui::Ui, title: &str, width: f32) -> egui::Response {
+    let size = egui::vec2(width.max(1.0), 18.0);
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_size(size);
+        ui.add(egui::Label::new(RichText::new(title).size(FLOW_CARD_TITLE_SIZE))
+            .truncate().selectable(false).show_tooltip_when_elided(false)).on_hover_text(title)
+    }).inner
+}
+
+pub(crate) fn intent_list_preview(ui: &mut egui::Ui, prompt: &str, rows: usize) -> Option<egui::Response> {
+    let preview = prompt.lines().filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n");
+    if preview.is_empty() { return None; }
+    let mut job = elided_text_job(preview, egui::FontId::proportional(11.5),
+        ui.visuals().text_color(), ui.available_width(), rows);
+    job.wrap.break_anywhere = false;
+    let galley = ui.painter().layout_job(job);
+    Some(ui.add(egui::Label::new(galley).selectable(false).show_tooltip_when_elided(false)).on_hover_text(prompt))
 }
 
 pub(crate) fn flow_status_text(status: &str) -> &str {

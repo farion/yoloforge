@@ -356,6 +356,14 @@
             }
           },
           {
+            "name": "independent_sync_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "navigation_project",
             "in": "query",
             "required": false,
@@ -26065,7 +26073,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/protocol.PublicationRecoveryClaim"
+                "$ref": "#/components/schemas/protocol.PublicationRecoveryRelease"
               }
             }
           }
@@ -29237,6 +29245,8 @@
           "integration_checkout_resume",
           "target_main_pending",
           "target_main_confirmed",
+          "waiting_acceptance",
+          "accepted",
           "legacy_factory_confirmed",
           "merger_exhausted",
           "recovery_queued",
@@ -29921,6 +29931,28 @@
           },
           {
             "code": "target_main_confirmed",
+            "overview": "Completed",
+            "labels": {
+              "de": "Warten auf Abnahme",
+              "en": "Waiting for acceptance"
+            },
+            "actions": [
+              "accept"
+            ]
+          },
+          {
+            "code": "waiting_acceptance",
+            "overview": "Completed",
+            "labels": {
+              "de": "Warten auf Abnahme",
+              "en": "Waiting for acceptance"
+            },
+            "actions": [
+              "accept"
+            ]
+          },
+          {
+            "code": "accepted",
             "overview": "Completed",
             "labels": {
               "de": "Abgeschlossen",
@@ -31561,7 +31593,8 @@
           "requeue",
           "implement",
           "validate",
-          "merge"
+          "merge",
+          "accept"
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
@@ -31957,6 +31990,29 @@
         "properties": {
           "grant_id": {
             "$ref": "#/components/schemas/core.RequestId"
+          }
+        },
+        "required": [
+          "grant_id"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.PublicationRecoveryRelease": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -34368,6 +34424,9 @@
       "protocol.desktop_reads.ViewQuery": {
         "type": "object",
         "properties": {
+          "independent_sync_status": {
+            "type": "boolean"
+          },
           "navigation_project": {
             "anyOf": [
               {
