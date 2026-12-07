@@ -34,7 +34,14 @@ pub(crate) fn tip(path: &Path, reference: &str) -> Option<String> {
 }
 
 pub(crate) fn fetch(path: &Path, source: &Path, spec: &str) -> Result<()> {
-    git_bulk(path, &["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-write-fetch-head", "--", &git_path(source)?, spec])?;
+    let mut args = vec!["-c", "protocol.file.allow=always", "fetch"];
+    // Local transport does not propagate command-line config to upload-pack.
+    // Its pack-objects child must also be able to read long Windows object paths.
+    #[cfg(windows)]
+    args.push("--upload-pack=git -c core.longpaths=true upload-pack");
+    let source = git_path(source)?;
+    args.extend(["--no-tags", "--no-write-fetch-head", "--", source.as_ref(), spec]);
+    git_bulk(path, &args)?;
     Ok(())
 }
 
@@ -650,6 +657,31 @@ mod tests {
         assert_eq!(tip(&cache, APPLIED).unwrap(), base);
         align_cache(&cache, "main", &head, Some(&head), Some(&base), None).unwrap();
         assert_eq!(tip(&cache, APPLIED).unwrap(), head);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reviewed_bundle_reads_parent_objects_from_long_windows_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut source = fs::canonicalize(tmp.path()).unwrap();
+        while source.as_os_str().len() < 240 {
+            source.push("runner-project-sync-cache");
+        }
+        fs::create_dir_all(&source).unwrap();
+        let source = fs::canonicalize(source).unwrap();
+        let base = seed(&source).unwrap();
+        let tree = git(&source, &["rev-parse", &format!("{base}^{{tree}}")]).unwrap();
+        let head = git_env(&source, &["commit-tree", &tree, "-p", &base, "-m", "Reviewed snapshot"], &[
+            ("GIT_AUTHOR_NAME", "Test"), ("GIT_AUTHOR_EMAIL", "test@example.com"),
+            ("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.com"),
+        ]).unwrap();
+        git(&source, &["update-ref", "refs/heads/main", &head]).unwrap();
+        let (_bundle_dir, pack) = bundle(&source, &head, None).unwrap();
+        let destination = fs::canonicalize(tmp.path()).unwrap().join("received");
+        init(&destination, &head).unwrap();
+        git_bulk(&destination, &["bundle", "unbundle", &git_path(&pack).unwrap()]).unwrap();
+        assert_eq!(git(&destination, &["rev-parse", &format!("{head}^" )]).unwrap(), base);
+        git(&destination, &["cat-file", "-e", &format!("{base}^{{commit}}")]).unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
