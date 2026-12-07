@@ -1159,3 +1159,4 @@ pub mod project_sync;
 #[cfg(test)]
 mod intent_state_contract_tests;
 pub mod inbox;
+pub mod project_checks;

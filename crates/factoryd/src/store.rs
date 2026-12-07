@@ -4,6 +4,7 @@ use factory_protocol::*;
 use crate::database::{self as pg, params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{de::DeserializeOwned, Serialize};
 pub(crate) mod releases;
+pub(crate) mod project_checks;
 use sha2::{Digest, Sha256};
 mod termination_storage;
 mod checkpoint_storage;
@@ -24,7 +25,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 99;
+pub const SCHEMA_VERSION: u32 = 100;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -363,6 +364,11 @@ impl Store {
             if !present {tx.execute_batch(include_str!("../postgres/099_archive_search_provider.sql"))?;}
             tx.execute_batch("UPDATE factory_schema SET version=99")?;
             version=99;
+        }
+        if version == 99 {
+            tx.execute_batch(include_str!("../postgres/100_project_engineer.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=100")?;
+            version=100;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

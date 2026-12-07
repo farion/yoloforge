@@ -332,13 +332,17 @@ impl Store {
             db.commit()?;
             return entry(&*self.0.read().map_err(|_|StoreError::Internal)?,project,sequence);
         }
-        if let Some(commit) = &merged { advance(&db, project, &head, commit)?; }
-        super::git_journal::milestone(&db,project,sequence,if merged.is_some() {MergerIntegrationStep::FactoryMerged}
-            else {MergerIntegrationStep::Conflict},merged.as_deref().unwrap_or(&row.oid),None,None)?;
+        // A merge candidate is not yet a new project base. Only the exact
+        // candidate's successful Runner validation can authorize advance().
+        if merged.is_none() {
+            super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::Conflict,&row.oid,None,None)?;
+        }
         let row = db.query_row(&format!("UPDATE project_integrations SET status=$1,base_oid=$2,result_oid=$3,
+            resolution_oid=$5,
             processing_token=NULL,processing_until_ms=0,processing_failed=false
             WHERE sequence=$4 RETURNING {FIELDS}"),
-            params![if merged.is_some() { "integrated" } else { "conflict" },head,merged,sequence], decode)?;
+            params![if merged.is_some() { "proposed" } else { "conflict" },head,None::<String>,sequence,merged], decode)?;
+        if let Some(commit)=row.resolution.as_deref() {super::project_checks::queue(&db,sequence,commit)?;}
         super::intent_state::integration_transition(&db,project,sequence)?;
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
@@ -361,7 +365,7 @@ impl Store {
             AND EXISTS(SELECT 1 FROM project_sync s WHERE s.project_id=i.project_id AND s.head IS NOT NULL)
             AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id)
             AND NOT EXISTS(SELECT 1 FROM project_integrations earlier WHERE earlier.project_id=i.project_id
-                AND earlier.sequence<i.sequence AND earlier.status='queued')
+                 AND earlier.sequence<i.sequence AND earlier.status<>'integrated')
             ORDER BY i.sequence LIMIT 16")?.query_map([now], |r| Ok((r.get::<_, String>(0)?,r.get::<_, u64>(1)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         drop(db);
@@ -417,6 +421,11 @@ impl Store {
             [project.to_string()], |r| r.get(0))?;
         if paused { return Err(StoreError::Invalid("Projekt ist pausiert; vor der Freigabe fortsetzen")); }
         if base(&db, project)? == input.base {
+            super::project_checks::queue(&db,sequence,&input.resolution)?;
+            if !super::project_checks::succeeded(&db,sequence,&input.resolution)? {
+                db.commit()?;
+                return entry(&*self.0.read().map_err(|_|StoreError::Internal)?,project,sequence);
+            }
             advance(&db, project, &input.base, &input.resolution)?;
             db.execute("UPDATE project_integrations SET status='integrated',result_oid=resolution_oid,resolution_oid=NULL WHERE sequence=$1", [sequence])?;
             super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::FactoryMerged,&input.resolution,None,None)?;

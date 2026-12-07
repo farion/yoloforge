@@ -220,6 +220,8 @@ pub struct CheckoutState {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MergerView {
+    #[serde(default)]
+    pub validations: Vec<crate::project_checks::Run>,
     pub root: Option<CommandId>,
     pub preparing: bool,
     pub blocker: Option<String>,
