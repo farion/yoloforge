@@ -22,7 +22,8 @@ fn main() {
         let mut actions=BTreeSet::new();
         for action in row[6].split(',') {
             assert!(matches!(action,"edit"|"cancel"|"prompt"|"retry"|"validate"|"reopen"|"enqueue"
-                |"answer"|"implement"|"close"|"reconcile"|"handoff"|"approve"|"accept"|"manual"),
+                |"answer"|"implement"|"close"|"reconcile"|"handoff"|"approve"|"accept"|"manual"
+                |"implementation_prompt"),
                 "Unknown action {action:?} in intent state {:?}", row[0]);
             assert!(actions.insert(action),"Duplicate state action");
         }

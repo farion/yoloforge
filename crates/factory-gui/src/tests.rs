@@ -6365,6 +6365,56 @@ fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
 }
 
 #[test]
+fn acceptance_checkmark_sits_between_status_and_menu_in_opencode() {
+    for width in [820.0, 1440.0] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(INTENT_ACTION_CAPABILITY.into());
+        snapshot.questions.clear();
+        snapshot.commands[0].state = CommandState::Succeeded;
+        snapshot.tickets[0].status = TicketState::WaitingAcceptance;
+        let id = snapshot.tickets[0].id;
+        let revision = snapshot.tickets[0].revision;
+        app.view_intent(id);
+
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(id)).unwrap();
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let pill = rect(egui::Id::new("test-intent-title-pill"));
+        let more = rect(egui::Id::new("test-session-more"));
+        let accept_id = egui::Id::new(("test-intent-accept", id));
+        let accept = rect(accept_id);
+        assert!(pill.right() < accept.left() && accept.right() < more.left());
+        assert!((pill.center().y - accept.center().y).abs() <= 1.0);
+        assert_eq!(accept.size(), crate::design::FLOW_PILL_ACTION_SIZE);
+
+        let _ = draw(&mut app, click_events(more.center()));
+        let menu = draw(&mut app, vec![]);
+        let mut text = vec![];
+        for shape in &menu.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|label| label == crate::tr!("Verlauf")));
+        assert!(!text.iter().any(|label| label == crate::tr!("Intent abnehmen")));
+        let _ = draw(&mut app, click_events(more.center()));
+        let _ = draw(&mut app, vec![egui::Event::PointerMoved(accept.center())]);
+        for _ in 0..2 { let _ = draw(&mut app, click_events(accept.center())); }
+        let [request] = app.settings.pending.as_slice() else { panic!("expected one acceptance") };
+        assert_eq!(request.path, format!("/v1/tasks/{id}/action"));
+        let body: RunIntentAction = serde_json::from_value(request.body.clone()).unwrap();
+        assert_eq!(body.action, IntentAction::Accept);
+        assert_eq!(body.expected_revision, revision);
+
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Accepted;
+        ctx.data_mut(|data| data.remove::<egui::Rect>(accept_id));
+        let _ = draw(&mut app, vec![]);
+        assert!(ctx.data(|data| data.get_temp::<egui::Rect>(accept_id)).is_none());
+    }
+}
+
+#[test]
 fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
