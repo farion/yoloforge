@@ -45,6 +45,11 @@ impl Window {
     }
 
     pub fn receive(&mut self, query: &ViewQuery, response: ViewResponse) -> ViewResponse {
+        // Overview displays one explicit page, not a merged scroll window.
+        if query.view == "overview" {
+            self.pages.clear();
+            return response;
+        }
         if self.pages.front().is_some_and(|(old,page)|scope(old.clone())!=scope(query.clone())
             || page.snapshot.boot_id!=response.snapshot.boot_id) {
             self.pages.clear();
@@ -137,6 +142,7 @@ pub(crate) mod tests {
             routing_note:String::new(),priority:1,created_unix_ms:n,updated_unix_ms:n,state_changed_unix_ms:n,attachment_count:0,
         }).collect::<Vec<_>>();
         ViewResponse {
+            overview_counts: None,
             navigation: None,
             inbox_order: Vec::new(),
             snapshot:snapshot.clone(),previous:Some(PageCursor {sort_key:high,id:id(high).to_string()}),

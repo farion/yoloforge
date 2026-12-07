@@ -318,9 +318,12 @@ Titel und farbig gefüllte Status-Pill. Das Projekt ergibt sich aus der Ticket-I
 sein vollständiger Name bleibt im Tooltip verfügbar. Die ID-Farbe kennzeichnet die
 Aufgabe, nicht ihren Status: Entwürfe sind violett markiert, eingereihte/aktive
 Aufgaben blau, Rückfragen und Wartezustände gelb, Fehler rot und Erfolge grün.
-Pro Station bzw. Session sind zunächst drei Karten sichtbar;
-weitere Aufgaben bilden einen aufklappbaren Stapel. Rückfragen, Fehler und aktive
-Aufgaben stehen dabei vor gewöhnlichen Warteschlangeneinträgen.
+Der Spaltenkopf zählt alle Intents dieser Station im gewählten Projektfilter,
+unabhängig von der gerade geladenen Seite. Auf dem Desktop sind pro Station
+zunächst bis zu fünf Karten sichtbar; der Stapel klappt die restlichen Karten
+der aktuellen Seite auf. „Nächste Seite“ lädt ältere Intents, „Erste Seite“
+kehrt zu den neuesten zurück. Rückfragen, Fehler und aktive Intents stehen
+auf der Seite vor gewöhnlichen Warteschlangeneinträgen.
 
 Rückfragen bleiben an ihrer Ausführungsstation mit gelbem Rückfrage-Icon und
 pulsierendem Rand; Fehler bleiben sichtbar. Technisch abgeschlossene Intents

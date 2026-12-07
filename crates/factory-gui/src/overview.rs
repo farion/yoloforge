@@ -491,10 +491,9 @@ fn flow_cards<'a>(
     project: Option<ProjectId>,
 ) -> impl Iterator<Item = Card<'a>> + use<'a> {
     s.tickets.iter().filter_map(move |ticket| {
-        if ticket.status.overview() == IntentOverviewColumn::Hidden
+        if ticket.status.visible_overview_column().is_none()
             || project.is_some_and(|p| p != ticket.project_id)
             || s.projects.iter().any(|p| p.id == ticket.project_id && p.deleted)
-            || (ticket.status.completed() && !ticket.status.permits("accept"))
         {
             return None;
         }
@@ -605,6 +604,23 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         return;
     };
     let project = app.factory_flow.project_filter(app.settings.project);
+    let page = app.desktop_window.as_ref().filter(|(query, _, _, _, _)|
+        query.view == "overview" && query.project == project);
+    let counts = page.and(app.overview_counts);
+    let paged = page.is_some_and(|(query, next, _, _, _)| query.before_id.is_some() || next.is_some());
+    let page_anchor = page.and_then(|(query, _, _, _, _)| query.before_id.clone());
+    if let Some((query, next, _, _, _)) = page.cloned().filter(|_| paged) {
+        ui.horizontal(|ui| {
+            if query.before_id.is_some() && design::button(ui, egui::Button::new(crate::tr!("Erste Seite")), None).clicked() {
+                app.backend.revisit_desktop_page(crate::scroll_window::scope(query));
+            }
+            if let Some(next) = next {
+                if design::button(ui, egui::Button::new(crate::tr!("Nächste Seite")), None).clicked() {
+                    app.backend.next_desktop_page(Some(next), None);
+                }
+            }
+        });
+    }
     if let Some(project) = project.and_then(|id| s.projects.iter().find(|p| p.id == id)) {
         ui.label(crate::tr!("Projekt: {}", project.name));
     }
@@ -626,7 +642,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let mut task = None;
     let mut sync_project = None;
     egui::ScrollArea::both()
-        .id_salt("factory-flow")
+        .id_salt(("factory-flow", page_anchor))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let inline_activity = |state: &FlowState, run: &RunnerCommand| {
@@ -709,7 +725,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     Stroke::new(1.0_f32, design::SEPARATOR_COLOR),
                     egui::StrokeKind::Inside,
                 );
-                let title = format!("{} ({})", lane.title, lane.cards.len());
+                let total = counts.map(|counts| match lane.stage {
+                    Stage::Routing => counts.orchestrator,
+                    Stage::Execution => counts.implementer,
+                    Stage::Validation => counts.validation,
+                    Stage::Result => counts.acceptance,
+                });
+                let title = format!("{} ({})", lane.title, total.unwrap_or(lane.cards.len()));
                 text(
                     ui,
                     header.min + egui::vec2(12.0, 17.0),
@@ -736,7 +758,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     text(
                         ui,
                         origin + egui::vec2(12.0, 92.0),
-                        crate::tr!("Keine Aufgaben"),
+                        if paged { crate::tr!("Keine Intents auf dieser Seite") } else { crate::tr!("Keine Aufgaben") },
                         13.0,
                         MUTED,
                         card_width - 24.0,
@@ -798,7 +820,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                             ui.id().with(("flow-stack", &lane.key)),
                             Sense::click(),
                         )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(if expanded { crate::tr!("Aufgabenstapel zuklappen") }
+                            else if paged { crate::tr!("Kacheln dieser Seite aufklappen") }
+                            else { crate::tr!("Aufgabenstapel aufklappen") });
                     for inset in [0.0, 4.0, 8.0] {
                         let r = rect
                             .translate(egui::vec2(0.0, inset))
@@ -818,6 +843,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         rect.min + egui::vec2(12.0, 10.0),
                         &if expanded {
                             crate::tr!("Weniger anzeigen").into()
+                        } else if let Some(total) = total.filter(|&total| total > lane.cards.len()) {
+                            crate::tr!("{} weitere Intents insgesamt", total.saturating_sub(shown))
+                        } else if counts.is_none() && paged {
+                            crate::tr!("{} weitere Intents auf dieser Seite", lane.cards.len() - shown)
                         } else {
                             crate::tr!("{} weitere Aufgaben", lane.cards.len() - shown)
                         },
@@ -831,6 +860,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                             true,
                             if expanded {
                                 crate::tr!("Aufgabenstapel zuklappen")
+                            } else if paged {
+                                crate::tr!("Kacheln dieser Seite aufklappen")
                             } else {
                                 crate::tr!("Aufgabenstapel aufklappen")
                             },
@@ -2421,6 +2452,46 @@ mod tests {
         click(&mut app, size, filter);
         assert!(app.factory_flow.project_only);
         assert!(has_icon(&frame(&mut app, size, vec![]), icons::QUESTION, AMBER));
+    }
+
+    #[test]
+    fn overview_acceptance_count_falls_even_when_the_page_refills() {
+        crate::i18n::set_language(crate::i18n::Language::German);
+        use factory_protocol::desktop_reads::{OverviewCounts, PageCursor, ViewQuery, PAGE_SIZE};
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        let query = ViewQuery { view: "overview".into(), navigation_project: app.settings.project, ..Default::default() };
+        app.backend.set_desktop_scope(query.clone());
+        let snapshot = (**app.snapshot.as_ref().unwrap()).clone();
+        let publish = |app: &mut App, high, acceptance| {
+            let mut page = crate::scroll_window::tests::page(&snapshot, high);
+            page.overview_counts = Some(OverviewCounts { acceptance, ..Default::default() });
+            for row in &mut page.rows { row.status = TicketState::WaitingAcceptance; }
+            page.snapshot.tickets = page.rows.iter().map(|row| row.list_ticket()).collect();
+            app.backend.emit_for_test(crate::backend::Event::DesktopView(query.clone(), page, vec![]));
+            app.receive();
+        };
+        let size = egui::vec2(1680.0, 1700.0);
+        for (high, acceptance) in [(100, 54), (99, 53)] {
+            publish(&mut app, high, acceptance);
+            assert_eq!(app.snapshot.as_ref().unwrap().tickets.len(), PAGE_SIZE);
+            let output = frame(&mut app, size, vec![]);
+            for expected in [format!("Warten auf Abnahme ({acceptance})"),
+                format!("{} weitere Intents insgesamt", acceptance - design::FLOW_VISIBLE_CARDS)] {
+                assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
+                    egui::Shape::Text(t) if t.galley.job.text == expected)), "missing {expected}");
+            }
+        }
+        let next: PageCursor = app.desktop_window.as_ref().unwrap().1.clone().unwrap();
+        let output = frame(&mut app, size, vec![]);
+        let button = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.job.text == "Nächste Seite" => Some(t.visual_bounding_rect()),
+            _ => None,
+        }).unwrap();
+        click(&mut app, size, button);
+        assert!(app.backend.desktop_query_is_current(&ViewQuery {
+            before_key:Some(next.sort_key),before_id:Some(next.id),..query
+        }));
     }
 
     #[test]

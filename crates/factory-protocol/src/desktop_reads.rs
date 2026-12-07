@@ -230,6 +230,9 @@ pub struct PageCursor {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ViewResponse {
+    /// Full Overview scope, independent of the current cursor and page size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overview_counts: Option<OverviewCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navigation: Option<NavigationCounts>,
     /// Stable order for heterogeneous inbox rows (question/problem/discussion).
@@ -243,6 +246,13 @@ pub struct ViewResponse {
     pub next_sequence: Option<u64>,
     pub counts: Vec<IntentCounts>,
     pub question_counts: std::collections::BTreeMap<CommandId, QuestionCounts>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewCounts {
+    pub orchestrator: usize,
+    pub implementer: usize,
+    pub validation: usize,
+    pub acceptance: usize,
 }
 /// Project-wide navigation totals, never counts of the current list page.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,6 +407,7 @@ mod tests {
         }))
         .unwrap();
         let mut response = ViewResponse {
+            overview_counts: Some(OverviewCounts { acceptance: 1_000_000, ..Default::default() }),
             navigation: Some(NavigationCounts {
                 overview_attention: Some(OverviewAttention::Blocked),
                 project_id:ProjectId::new(),intents:1_000_000,drafts:100_000,
