@@ -106,6 +106,8 @@ fn paint_status_contents(
 
 pub const FLOW_CARD_TITLE_SIZE: f32 = 12.0;
 pub const FLOW_CARD_META_SIZE: f32 = 10.5;
+const INTENT_LIST_TITLE_SIZE: f32 = 14.0;
+const INTENT_LIST_PREVIEW_SIZE: f32 = 13.0;
 pub const FLOW_CARD_INSET: i8 = 12;
 pub(crate) const FLOW_PILL_HEIGHT: f32 = 18.0;
 pub(crate) const FLOW_PILL_RADIUS: u8 = 6;
@@ -149,7 +151,7 @@ pub(crate) fn intent_list_title(ui: &mut egui::Ui, title: &str, width: f32) -> e
     let size = egui::vec2(width.max(1.0), FLOW_PILL_HEIGHT);
     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_size(size);
-        ui.add(egui::Label::new(RichText::new(title).size(FLOW_CARD_TITLE_SIZE))
+        ui.add(egui::Label::new(RichText::new(title).size(INTENT_LIST_TITLE_SIZE))
             .truncate().selectable(false).show_tooltip_when_elided(false)).on_hover_text(title)
     }).inner
 }
@@ -157,7 +159,7 @@ pub(crate) fn intent_list_title(ui: &mut egui::Ui, title: &str, width: f32) -> e
 pub(crate) fn intent_list_preview(ui: &mut egui::Ui, prompt: &str, rows: usize) -> Option<egui::Response> {
     let preview = prompt.lines().filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n");
     if preview.is_empty() { return None; }
-    let mut job = elided_text_job(preview, egui::FontId::proportional(11.5),
+    let mut job = elided_text_job(preview, egui::FontId::proportional(INTENT_LIST_PREVIEW_SIZE),
         ui.visuals().text_color(), ui.available_width(), rows);
     job.wrap.break_anywhere = false;
     let galley = ui.painter().layout_job(job);

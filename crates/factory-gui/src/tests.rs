@@ -6156,8 +6156,8 @@ fn check_task_list_layout(size: egui::Vec2) {
     let metadata = painted_text(&footer).visual_bounding_rect();
     assert_eq!(preview.galley.rows.len(), 3);
     assert_eq!(preview.galley.rows[2].glyphs.last().unwrap().chr, '…');
-    assert!(preview.galley.job.sections[0].format.font_id.size
-        < painted_text("Aufgabe Grüße").galley.job.sections[0].format.font_id.size);
+    assert_eq!(preview.galley.job.sections[0].format.font_id.size, 13.0);
+    assert_eq!(painted_text("Aufgabe Grüße").galley.job.sections[0].format.font_id.size, 14.0);
     assert!(title.bottom() < preview.pos.y && preview.visual_bounding_rect().bottom() < metadata.top());
     assert!(preview.pos.x < reference.left());
     assert!((preview.pos.x + preview.galley.job.wrap.max_width - pills.right()).abs() < 1.0);
@@ -6171,7 +6171,6 @@ fn check_task_list_layout(size: egui::Vec2) {
         if r.rect == card && r.corner_radius == egui::CornerRadius::same(10) && r.stroke == egui::Stroke::new(1.0_f32, border))));
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
         if r.rect.left() == card.left() && r.rect.top() == card.top() + 12.0 && r.rect.width() == 3.0 && r.fill == border)));
-    assert_eq!(painted_text("Aufgabe Grüße").galley.job.sections[0].format.font_id.size, crate::design::FLOW_CARD_TITLE_SIZE);
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.commands.clear();
     s.streams.clear();
