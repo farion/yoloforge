@@ -26,13 +26,18 @@ pub(crate) fn create(app: &mut App, project: ProjectId) {
 }
 
 pub(crate) fn title(s: &Snapshot, direct: &Direct) -> String {
-    if direct.release_agent { return crate::tr!("Projekt-Engineer").into(); }
-    let title = direct.root_command_id.and_then(|root| {
+    let title = card_title(s, direct);
+    if direct.release_agent { return title.to_owned(); }
+    direct.reference.as_ref().map_or_else(|| title.to_owned(), |reference| format!("{reference} · {title}"))
+}
+
+pub(crate) fn card_title<'a>(s: &'a Snapshot, direct: &Direct) -> &'a str {
+    if direct.release_agent { return crate::tr!("Projekt-Engineer"); }
+    direct.root_command_id.and_then(|root| {
         s.session_titles.get(&agent_session_id(root))
             .map(|title| title.trim())
             .filter(|title| !title.is_empty() && *title != format!("Factory {root}"))
-    }).unwrap_or(crate::tr!("Manuelle Session"));
-    direct.reference.as_ref().map_or_else(|| title.to_owned(), |reference| format!("{reference} · {title}"))
+    }).unwrap_or(crate::tr!("Manuelle Session"))
 }
 
 pub(crate) fn status(s: &Snapshot, direct: &Direct) -> (&'static str, egui::Color32) {
@@ -219,8 +224,8 @@ mod tests {
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
         let rect = |name, id| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new((name, id))));
         assert!(rect("test-session-row-open", worker).is_none());
-        assert!(rect("test-manual-session-open", manual.id).is_some());
-        assert!(rect("test-manual-session-open", archived.id).is_none());
+        assert!(rect("test-manual-session-card", manual.id).is_some());
+        assert!(rect("test-manual-session-card", archived.id).is_none());
         let add = || ctx.data_mut(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-session-add-manual"))).unwrap();
         assert!(add().1);
         let _ = draw(&mut app, crate::tests::click_events(add().0.center()));
@@ -236,7 +241,7 @@ mod tests {
         app.active_tab = 0;
         app.sessions_closed = true;
         let _ = draw(&mut app, vec![]);
-        assert!(rect("test-manual-session-open", archived.id).is_some());
+        assert!(rect("test-manual-session-card", archived.id).is_some());
     }
 
     #[test]

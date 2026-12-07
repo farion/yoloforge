@@ -1170,6 +1170,10 @@ impl<'a> SessionListIndex<'a> {
         index
     }
 
+    pub(crate) fn command(&self, id: CommandId) -> Option<&'a RunnerCommand> {
+        self.commands.get(&id).copied()
+    }
+
     pub(crate) fn activity(&self, command: &RunnerCommand) -> u64 {
         let root = command.session_root();
         self.created.get(&root).copied().unwrap_or(command.created_unix_ms)

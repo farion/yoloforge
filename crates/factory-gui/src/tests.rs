@@ -3849,11 +3849,12 @@ fn project_activity_filter_only_shows_the_selected_background_role() {
         let spec = run.agent_spec.as_mut().unwrap();
         spec.read_only = true;
         spec.role = role.into();
+        let id = run.session_root();
         snapshot.commands.push(run);
+        id
     };
-    for role in ["supervisor", "memorizer", "reviewer", "orchestrator"] {
-        add(role);
-    }
+    let [supervisor, memorizer, reviewer, orchestrator] =
+        ["supervisor", "memorizer", "reviewer", "orchestrator"].map(&mut add);
     app.set_page(Page::ProjectActivity);
     let ctx = app.backend.context().clone();
     let mut render = |events| ctx.run(egui::RawInput {
@@ -3865,7 +3866,16 @@ fn project_activity_filter_only_shows_the_selected_background_role() {
         matches!(&s.shape, egui::epaint::Shape::Text(t) if t.galley.job.text == label)).count();
     let _ = render(vec![]);
     let initial = render(vec![]);
-    assert_eq!(count(&initial, "OpenCode anzeigen"), 3);
+    assert_eq!(count(&initial, "Wartet auf Start"), 3);
+    let row = |name, root| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new((name, root))));
+    let card = row("test-session-row", memorizer).unwrap();
+    let title = row("test-session-row-title", memorizer).unwrap();
+    for root in [supervisor, orchestrator] {
+        let other = row("test-session-row", root).unwrap();
+        assert_eq!((card.left(), card.right()), (other.left(), other.right()));
+    }
+    assert!(row("test-session-row", reviewer).is_none());
+    assert!(card.contains_rect(title) && title.left() > card.left() + f32::from(design::FLOW_CARD_INSET));
     let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
     let search = rect("test-project-activity-search");
     let filter = rect("test-project-activity-filter");
@@ -3883,8 +3893,11 @@ fn project_activity_filter_only_shows_the_selected_background_role() {
         egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
     ]);
     let filtered = render(vec![]);
-    assert_eq!(count(&filtered, "OpenCode anzeigen"), 1);
+    assert_eq!(count(&filtered, "Wartet auf Start"), 1);
     assert_eq!(count(&filtered, "Supervisor"), 0, "Supervisor must not appear after the popup closes");
+    let card = row("test-session-row", memorizer).unwrap();
+    let _ = render(click_events(card.left_center() + egui::vec2(6.0, 0.0)));
+    assert_eq!(app.tabs[app.active_tab - 1].root, memorizer);
 }
 
 #[test]
@@ -8236,7 +8249,7 @@ fn direct_list_large_snapshot_only_renders_visible_rows() {
         let mut text = vec![];
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
         assert!(!text.is_empty());
-        let row = |root| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-manual-session-open", root))));
+        let row = |root| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-manual-session-card", root))));
         assert!(row(newest).is_some(), "Latest activity remains first");
         assert!(row(oldest).is_none(), "Offscreen rows must not be rendered");
         let range = ctx.data(|data| data.get_temp::<std::ops::Range<usize>>(
@@ -8256,7 +8269,7 @@ fn direct_row_opens_its_session_without_legacy_intent_actions() {
     let command = s.commands[0].clone();
     let root = command.session_root();
     s.directs.push(factory_protocol::directs::Direct {
-        id: root, reference: None, release_agent: false, project_id: s.projects[0].id,
+        id: root, reference: Some("DEMO-17".into()), release_agent: false, project_id: s.projects[0].id,
         state: factory_protocol::directs::DirectState::Open, created_unix_ms: 10,
         stream_id: Some(command.stream_id), selection: None, root_command_id: Some(root),
         current_command_id: Some(command.id), preparation_failed: false,
@@ -8291,10 +8304,11 @@ fn direct_row_opens_its_session_without_legacy_intent_actions() {
             shape_text(&shape.shape, &mut text);
         }
         assert!(text.iter().any(|t| t == "Titel aus OpenCode"));
+        assert!(text.iter().any(|t| t.starts_with("DEMO-17: ")));
         assert!(!text.iter().any(|t| t.starts_with("Letzter Intent:")));
         assert!(text
             .iter()
-            .any(|t| t == &format!("Zuletzt aktiv {}", timestamp(activity))));
+            .any(|t| t == &format!("Manuell · Zuletzt aktiv {}", timestamp(activity))));
         for removed in [
             "Verwaltung …",
             "Rolle:",
@@ -8308,12 +8322,13 @@ fn direct_row_opens_its_session_without_legacy_intent_actions() {
                 "{removed} must not clutter the row"
             );
         }
-        let open = rect("test-manual-session-open");
-        assert!(open.center().x > size.x * 0.65);
+        let card = rect("test-manual-session-card");
+        let title = rect("test-manual-session-title");
+        assert!(card.contains_rect(title) && title.left() > card.left() + f32::from(design::FLOW_CARD_INSET));
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-row-close", root)))).is_none());
-        assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::epaint::Shape::Text(t) if t.galley.job.text=="Titel aus OpenCode" && t.galley.job.sections.iter().all(|s|s.format.font_id.size==18.0))));
+        assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::epaint::Shape::Text(t) if t.galley.job.text=="Titel aus OpenCode" && t.galley.job.sections.iter().all(|s|s.format.font_id.size==14.0))));
     }
-    let _ = draw(&mut app, egui::vec2(1360.0, 900.0), click_events(rect("test-manual-session-open").center()));
+    let _ = draw(&mut app, egui::vec2(1360.0, 900.0), click_events(rect("test-manual-session-title").center()));
     assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(root));
     assert!(app.settings.pending.is_empty());
 }

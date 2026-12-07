@@ -40,7 +40,7 @@ pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
 fn intent_list_metadata(ui: &mut egui::Ui, attachments: usize, created_unix_ms: u64) {
     let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
     let text = format!("{attachments} {unit} · {}", timestamp(created_unix_ms));
-    ui.add(egui::Label::new(RichText::new(text).size(design::FLOW_CARD_META_SIZE).color(MUTED)).truncate().selectable(false));
+    design::intent_list_metadata(ui, text);
 }
 
 fn session_menu_item(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> egui::Response {
@@ -1296,30 +1296,18 @@ impl App {
                         let draft = t.status == TicketState::Draft;
                         let card = design::intent_list_card(ui, border, true, |ui| {
                             let status = task_display_status(&s, t);
-                            let tokens = if draft { None } else { design::IntentCardPill::tokens(ui, task_tokens(&s, t)) };
-                            ui.horizontal_top(|ui| {
-                                let spacing = ui.spacing().item_spacing.x;
-                                let pills_width = tokens.as_ref().map_or(0.0, |pill| pill.width() + spacing);
-                                let action_width = if t.status.permits("accept") {
-                                    design::FLOW_PILL_ACTION_SIZE.x + spacing
-                                } else { 0.0 };
-                                let max_width = ((ui.available_width() - pills_width - action_width) * 0.5).max(0.0);
-                                design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, max_width).show(ui);
-                                let width = (ui.available_width() - pills_width - action_width).max(1.0);
-                                let _title = design::intent_list_title(ui, &task_intent_text(t), width);
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
-                                if tokens.is_some() || action_width > 0.0 {
-                                    let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                        self.intent_accept_button(ui, &s, t);
-                                        if let Some(tokens) = tokens {
-                                            tokens.show(ui);
-                                        }
-                                    });
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
-                                }
-                            });
+                             let tokens = if draft { None } else { task_tokens(&s, t) };
+                             let (_title, _pills) = design::intent_list_header(ui, &task_intent_text(t), tokens,
+                                 t.status.permits("accept"),
+                                 |ui, width| design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, width),
+                                 |ui| self.intent_accept_button(ui, &s, t));
+                             #[cfg(test)]
+                             ui.ctx().data_mut(|d| {
+                                 d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect);
+                                 if let Some(pills) = _pills {
+                                     d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), pills.rect);
+                                 }
+                             });
                             let _preview = design::intent_list_preview(ui, task_intent_source(t), 3);
                             #[cfg(test)]
                             if let Some(preview) = _preview {
@@ -2285,13 +2273,17 @@ impl App {
                       let c = match &rows[row] {
                           Row::Work(c) => c,
                           Row::Manual(d) => {
-                               self.manual_session_row(ui, &s, d, &session_index);
+                                self.direct_list_card(ui, &s, d, &session_index);
                                scroll.record(&d.id.to_string(),start,ui.next_widget_position().y-start);
                               return 1;
                          }
                      };
-                    ui.push_id(c.session_root(), |ui| {
-                        let _row=design::task_row_frame().show(ui, |ui| {
+                     ui.push_id(c.session_root(), |ui| {
+                         if page == Page::ProjectActivity {
+                             self.project_activity_card(ui, &s, project, c, &session_index);
+                             return;
+                         }
+                         let _row=design::task_row_frame().show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y=4.0;
                             ui.horizontal_top(|ui| {
@@ -2329,9 +2321,7 @@ impl App {
                                     ui.spacing_mut().item_spacing.y=design::TASK_METADATA_LINE_GAP;
                                      if let Some(CommandOutput::WorkspaceError { workspace_error }) = &c.result {
                                          ui.add(egui::Label::new(egui::RichText::new(workspace_error).color(RED)).wrap());
-                                     } else if page == Page::ProjectActivity {
-                                         ui.colored_label(MUTED, intent_run_role(&c));
-                                     } else {
+                                      } else {
                                           let ticket = session_index.last_task(c);
                                          let task = ticket.map(|t| task_summary(&s, t)).unwrap_or_else(||crate::tr!("Keine zugeordnete Aufgabe").into());
                                          let label = ui.add(egui::Label::new(egui::RichText::new(crate::tr!("Letzte Aufgabe: {task}", task = task)).color(MUTED)).wrap());
@@ -2392,45 +2382,60 @@ impl App {
         let edge=scroll.finish(ui,&output);
         self.load_scroll_edge(edge);
     }
-    fn manual_session_row(&mut self, ui: &mut egui::Ui, s: &Snapshot, direct: &factory_protocol::directs::Direct,
+    fn project_activity_card(&mut self, ui: &mut egui::Ui, s: &Snapshot, project: ProjectId,
+        command: &RunnerCommand, index: &SessionListIndex<'_>) {
+        let root = command.session_root();
+        let (status, color) = project_activity_pill(command);
+        let can_open = command.kind != CommandKind::PrepareWorkspace;
+        let has_questions = can_open && s.questions.iter().any(|q| q.session_id == command.session_id() && needs_answer(q));
+        let card = design::intent_list_card(ui, color.gamma_multiply(0.8), can_open, |ui| {
+            let (_title, _) = design::intent_list_header(ui, &session_title(s, command),
+                s.token_totals.by_session.get(&root).copied(), has_questions,
+                |ui, width| design::IntentCardPill::status(ui, "", status, color, None, width),
+                |ui| {
+                    let questions = design::intent_card_pill_action(ui, egui_phosphor::regular::QUESTION,
+                        crate::tr!("Zu den Fragen"), design::offline(self.online));
+                    if questions.clicked() { self.navigate(Target::Questions(project, command.session_id())); }
+                });
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-row-title", root)), _title.rect));
+            if let Some(CommandOutput::WorkspaceError { workspace_error }) = &command.result {
+                ui.add(egui::Label::new(egui::RichText::new(workspace_error).color(RED)).wrap());
+            } else if let Some(progress) = &command.agent_progress {
+                design::intent_list_preview(ui, &progress.summary, 3);
+            }
+            design::intent_list_metadata(ui, format!("{} · {}", intent_run_role(command),
+                crate::tr!("Zuletzt aktiv {}", timestamp(index.activity(command)))))
+                .on_hover_text(crate::tr!("Letzte bekannte Änderung an Ausführung, Fragen oder zugeordneter Aufgabe; kein Verbindungs-Heartbeat."));
+        });
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-row", root)), card.rect));
+        if card.clicked() { self.open_session(project, root); }
+    }
+
+    fn direct_list_card(&mut self, ui: &mut egui::Ui, s: &Snapshot, direct: &factory_protocol::directs::Direct,
         session_index: &SessionListIndex<'_>) {
-        ui.push_id(("manual-session", direct.id), |ui| design::task_row_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 4.0;
+        ui.push_id(("manual-session", direct.id), |ui| {
             let (status, color) = crate::directs::status(s, direct);
-            let tokens = design::token_label(direct.root_command_id.and_then(|id| s.token_totals.by_session.get(&id).copied()));
-            ui.horizontal_top(|ui| {
-                let role = crate::tr!("Manuell");
-                let badges = design::badge_width(ui, status)
-                    + tokens.as_deref().map_or(0.0, |label| design::badge_width(ui, label))
-                    + design::badge_width(ui, role) + ui.spacing().item_spacing.x;
-                let width = (ui.available_width() - badges.max(185.0)).max(1.0);
-                let title = crate::directs::title(s, direct);
-                ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                    design::ticket_title(ui, design::ListEntryKind::Session, "", &title,
-                        egui::FontId::proportional(18.0), width).on_hover_text(title);
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    crate::app::status_badge(ui, status, color);
-                    design::token_pill(ui, tokens.as_deref());
-                    badge(ui, role, MUTED);
-                });
+            let reference = direct.reference.as_deref().unwrap_or_default();
+            let card = design::intent_list_card(ui, color.gamma_multiply(0.8), true, |ui| {
+                let (_title, _) = design::intent_list_header(ui, crate::directs::card_title(s, direct),
+                    direct.root_command_id.and_then(|id| s.token_totals.by_session.get(&id).copied()), false,
+                    |ui, width| design::IntentCardPill::status(ui, reference, status, color, None, width), |_| {});
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-manual-session-title", direct.id)), _title.rect));
+                if let Some(prompt) = direct.current_command_id.and_then(|id| session_index.command(id))
+                    .and_then(|command| command.agent_spec.as_ref())
+                    .map(|spec| spec.user_prompt.as_deref().unwrap_or(&spec.prompt)) {
+                    design::intent_list_preview(ui, prompt, 3);
+                }
+                design::intent_list_metadata(ui, format!("{} · {}", crate::tr!("Manuell"),
+                    crate::tr!("Zuletzt aktiv {}", timestamp(session_index.direct_activity(direct)))));
             });
-            ui.horizontal_top(|ui| {
-                let width = (ui.available_width() - 230.0).max(100.0);
-                let details = ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                    ui.spacing_mut().item_spacing.y = design::TASK_METADATA_LINE_GAP;
-                    ui.colored_label(MUTED, crate::tr!("Zuletzt aktiv {}", timestamp(session_index.direct_activity(direct))));
-                });
-                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), details.response.rect.height()),
-                    egui::Layout::right_to_left(egui::Align::Max), |ui| {
-                        let open = ui.button(crate::tr!("OpenCode anzeigen"));
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-manual-session-open", direct.id)), open.rect));
-                        if open.clicked() { self.open_direct(direct); }
-                    });
-            });
-        }));
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-manual-session-card", direct.id)), card.rect));
+            if card.clicked() { self.open_direct(direct); }
+        });
     }
     fn diagnostics(&mut self, ui: &mut egui::Ui) {
         self.log_contents(ui);
