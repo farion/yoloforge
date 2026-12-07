@@ -1926,9 +1926,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         for(int i=0;i<OVERVIEW_STAGES.length;i++){
             List<JSONObject> lane=lanes.get(i);
-            lane.sort(Comparator.comparingInt(flow::attention)
-                .thenComparing(Comparator.comparingInt((JSONObject t)->t.optInt("priority")).reversed())
-                .thenComparingLong(t->t.optLong("created_unix_ms")).thenComparing(t->t.optString("id")));
+            flow.sortOverviewLane(i,lane);
             columns[i].setCount(lane.size());
             LinearLayout cards=columns[i].cards;
             cards.removeAllViews();

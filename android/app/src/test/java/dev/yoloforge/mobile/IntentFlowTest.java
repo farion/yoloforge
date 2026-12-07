@@ -3,11 +3,29 @@ package dev.yoloforge.mobile;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
+import java.util.ArrayList;
+import java.util.List;
 import static org.junit.Assert.*;
 import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void overviewAcceptanceKeepsOrderWhenTheServerPageRefills() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject());
+        JSONObject first=new JSONObject().put("id","b").put("status","waiting_acceptance").put("created_unix_ms",20);
+        JSONObject second=new JSONObject().put("id","a").put("status","waiting_acceptance").put("created_unix_ms",20);
+        JSONObject older=new JSONObject().put("id","c").put("status","waiting_acceptance").put("created_unix_ms",10)
+            .put("priority",255);
+        List<JSONObject> lane=new ArrayList<>(List.of(second,first));
+        flow.sortOverviewLane(IntentFlow.RESULT,lane);
+        assertEquals(List.of(first,second),lane);
+
+        lane.remove(first);
+        lane.add(0,older);
+        flow.sortOverviewLane(IntentFlow.RESULT,lane);
+        assertEquals(List.of(second,older),lane);
+    }
+
     @Test public void intentListPreviewDropsOnlyBlankLines(){
         assertEquals("Erste Zeile\n  Zweite Zeile\nDritte Zeile",
             IntentFlow.listPreview("\r\nErste Zeile\r\n \t\r\n  Zweite Zeile\n\u00a0\nDritte Zeile\n"));

@@ -438,6 +438,15 @@ final class IntentFlow {
             default -> -1;
         };
     }
+    void sortOverviewLane(int stage,List<JSONObject> tickets){
+        Comparator<JSONObject> createdOrder=Comparator.comparingLong((JSONObject t)->t.optLong("created_unix_ms"))
+            .thenComparing(t->t.optString("id"));
+        // Match the server page order so older results cannot jump ahead on refill.
+        if(stage==RESULT)tickets.sort(createdOrder.reversed());
+        else tickets.sort(Comparator.comparingInt(this::attention)
+            .thenComparing(Comparator.comparingInt((JSONObject t)->t.optInt("priority")).reversed())
+            .thenComparing(createdOrder));
+    }
     boolean working(JSONObject c){return "accepted".equals(field(c,"state"))&&"online".equals(field(runner(c),"connection"))
         && (phase(c).isEmpty()||Arrays.asList("starting","running","finalizing").contains(phase(c)))
         &&Arrays.asList("In Bearbeitung","Wird gestartet","Wird abgeschlossen").contains(sessionStatus(c));}
