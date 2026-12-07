@@ -2277,31 +2277,45 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
         button("Projekt-Engineer öffnen",()->openProjectEngineer(project));
         Set<String> expanded=new HashSet<>();
+        long[] before={0};
         Runnable poll=new Runnable(){
             @Override public void run(){
                 if(generation!=started||!foreground)return;
                 if(!online){connectionHandler.postDelayed(this,2000);return;}
                 background(()->{try{
                     JSONObject body=new JSONObject().put("timeline",true);
+                    if(before[0]>0)body.put("git_before",before[0]);
                     JSONObject view=api().request("POST","/v1/projects/"+project+"/merger/open",body);
                     ui(()->{if(generation!=started)return;
                         timeline.removeAllViews();
-                        for(JSONObject operation:records(view.optJSONArray("git_operations"))){
+                        for(ProjectAutomation.TimelineEntry entry:ProjectAutomation.timeline(view)){
+                            JSONObject operation=entry.value;
+                            if("git_operations".equals(entry.kind)){
                             automationBlock(timeline,"git/"+operation.optLong("sequence"),
                                 "Factory · Git · "+(operation.optInt("exit_code",-1)==0?"Erfolgreich":"Exit "+operation.optInt("exit_code",-1)),
                                 "$ git "+operation.optJSONArray("arguments")+"\n"+operation.optString("directory"),
                                 operation.optInt("exit_code",-1)==0?GREEN:RED,expanded);
-                        }
-                        for(JSONObject run:ProjectAutomation.orderedValidations(view.optJSONArray("validations"))){
+                            }else if("validations".equals(entry.kind)){
+                            JSONObject run=entry.value;
                             automationBlock(timeline,"validation/"+run.optString("id"),
                                 "Factory · Integrationsvalidierung · "+ProjectAutomation.status(run.optString("state")),
                                 ProjectAutomation.details(run),ProjectAutomation.color(run.optString("state")),expanded);
-                        }
-                        for(JSONObject event:records(view.optJSONArray("integration_events"))){
+                            }else{
+                            JSONObject event=entry.value;
                             String step=event.optString("step");
                             automationBlock(timeline,"integration/"+event.optLong("sequence"),
                                 "Factory · "+("factory_merged".equals(step)?"Geprüften Commit übernommen":step),
                                 event.optString("commit")+"\n"+IntentFlow.field(event,"blocker"),PURPLE,expanded);
+                            }
+                        }
+                        if(before[0]>0){
+                            TextView latest=label(MainActivity.this,"Neueste Schritte",14,BLUE);
+                            latest.setOnClickListener(v->before[0]=0);timeline.addView(latest);
+                        }
+                        long next=view.optLong("git_next_before");
+                        if(next>0){
+                            TextView older=label(MainActivity.this,"Ältere Schritte",14,BLUE);
+                            older.setOnClickListener(v->before[0]=next);timeline.addView(older);
                         }
                         String root=IntentFlow.field(view,"root");
                         if(!root.isEmpty()){

@@ -28,4 +28,13 @@ public class ProjectAutomationTest {
         assertEquals("earlier",ProjectAutomation.orderedValidations(runs).get(0).getString("id"));
         assertEquals("later",ProjectAutomation.orderedValidations(runs).get(1).getString("id"));
     }
+    @Test public void gitValidationAndAdoptionAreInterleavedChronologically() throws Exception {
+        JSONObject view=new JSONObject()
+            .put("git_operations",new JSONArray().put(new JSONObject().put("started_ms",10)))
+            .put("validations",new JSONArray().put(new JSONObject().put("started_ms",20)))
+            .put("integration_events",new JSONArray().put(new JSONObject().put("at_ms",30)));
+        assertEquals("git_operations",ProjectAutomation.timeline(view).get(0).kind);
+        assertEquals("validations",ProjectAutomation.timeline(view).get(1).kind);
+        assertEquals("integration_events",ProjectAutomation.timeline(view).get(2).kind);
+    }
 }

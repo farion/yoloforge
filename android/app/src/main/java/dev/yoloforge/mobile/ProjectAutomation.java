@@ -8,6 +8,25 @@ import java.util.List;
 
 /** Presentation of server-owned automation facts; never infers success from prose. */
 final class ProjectAutomation {
+    static final class TimelineEntry {
+        final String kind;
+        final JSONObject value;
+        final long time;
+        TimelineEntry(String kind,JSONObject value,long time){this.kind=kind;this.value=value;this.time=time;}
+    }
+    static List<TimelineEntry> timeline(JSONObject view) {
+        List<TimelineEntry> entries=new ArrayList<>();
+        for(String kind:new String[]{"git_operations","validations","integration_events"}){
+            JSONArray values=view.optJSONArray(kind);
+            if(values==null)continue;
+            for(int i=0;i<values.length();i++){
+                JSONObject value=values.optJSONObject(i);if(value==null)continue;
+                entries.add(new TimelineEntry(kind,value,value.optLong("integration_events".equals(kind)?"at_ms":"started_ms")));
+            }
+        }
+        entries.sort(Comparator.comparingLong((TimelineEntry entry)->entry.time).thenComparing(entry->entry.kind));
+        return entries;
+    }
     static String status(String state) {
         return switch(state) {
             case "queued" -> "Wartet auf Runner";
@@ -39,7 +58,8 @@ final class ProjectAutomation {
     static String details(JSONObject run) {
         return "$ bash .factory/validate.sh\nCommit: "+run.optString("commit")+
             "\nRunner: "+IntentFlow.field(run,"runner")+
-            "\nExit: "+(run.isNull("exit_code")?"—":run.optInt("exit_code"))+
+            "\n"+(run.isNull("finished_ms")?"Laufend oder wartend":(run.optLong("finished_ms")-run.optLong("started_ms"))+" ms")+
+            " · Exit: "+(run.isNull("exit_code")?"—":run.optInt("exit_code"))+
             "\n"+action(run.optString("next_action"))+"\n\n"+run.optString("log");
     }
     static List<JSONObject> orderedValidations(JSONArray values) {
