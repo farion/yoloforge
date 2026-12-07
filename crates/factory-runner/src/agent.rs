@@ -236,6 +236,7 @@ fn pristine_worker(spec: &AgentSpec, execution: &Execution, session: &serde_json
         && !spec.discussion && !spec.manual_turn && spec.continuation.is_none()
         && execution.previous_assistant.is_none() && execution.queued_prompt.is_none()
         && execution.queued_input_prompt.is_none() && !execution.interrupt_attempted
+        && !execution.inputs_cleaned && execution.legacy_idle_result_fingerprint.digest().is_none()
         && ["/cost", "/tokens/input", "/tokens/output", "/tokens/reasoning",
             "/tokens/cache/read", "/tokens/cache/write"].iter()
             .all(|path| session.pointer(path).and_then(serde_json::Value::as_f64) == Some(0.0))
@@ -1821,7 +1822,7 @@ mod tests {
                     "Never retry a nonempty log/history, failed read, queued prompt or active session: {mode_value}");
             }
             mode.store(18, Ordering::SeqCst);
-            for forbidden in ["discussion", "manual", "continuation", "previous", "queued", "interrupted", "used"] {
+            for forbidden in ["discussion", "manual", "continuation", "previous", "queued", "interrupted", "used", "cleaned", "fingerprint"] {
                 let mut spec=record.command.agent_spec.clone().unwrap();
                 let mut execution=record.agent.clone().unwrap();
                 let mut session=json!({"cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}});
@@ -1833,6 +1834,8 @@ mod tests {
                     "queued" => execution.queued_input_prompt=Some((RequestId::new(),"followup".into())),
                     "interrupted" => execution.interrupt_attempted=true,
                     "used" => session["tokens"]["input"]=json!(1),
+                    "cleaned" => execution.inputs_cleaned=true,
+                    "fingerprint" => execution.legacy_idle_result_fingerprint=LegacyIdleResultFingerprint::Digest("a".repeat(64)),
                     _ => unreachable!(),
                 }
                 assert!(!pristine_worker(&spec, &execution, &session), "{forbidden}");
