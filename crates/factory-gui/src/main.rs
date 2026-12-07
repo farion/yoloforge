@@ -19,6 +19,7 @@ mod project_merger_view;
 mod i18n;
 pub(crate) use i18n::tr;
 mod local_runners;
+mod runner_logs;
 mod model;
 mod model_settings;
 mod mcp_settings;

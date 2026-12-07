@@ -1,0 +1,3 @@
+[resolver]
+# Keep dependency updates compatible with the Rust toolchain running Cargo.
+incompatible-rust-versions = "fallback"

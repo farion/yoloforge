@@ -34,6 +34,7 @@ mod publication;
 mod project_sync;
 mod questions;
 mod recovery;
+mod runtime;
 mod releases;
 mod setup;
 mod termination;
@@ -1383,9 +1384,12 @@ async fn run(mut args: Args) -> Result<()> {
         tokio::time::sleep(delay).await;
     }
 }
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     let args = Args::parse();
+    runtime::run(move || serve(args))
+}
+
+async fn serve(args: Args) -> Result<()> {
     let (gui_closed, gui_shutdown) = tokio::sync::oneshot::channel();
     factory_platform::watch_gui_lifetime(move || { let _ = gui_closed.send(()); })?;
     let control = control::listen(&args).await?;
@@ -1398,7 +1402,7 @@ async fn main() -> Result<()> {
         std::future::pending::<()>().await;
     };
     tokio::select! {
-        result = run(args) => result,
+        result = Box::pin(run(args)) => result,
         _ = tokio::signal::ctrl_c() => Ok(()),
         _ = terminate => Ok(()),
         Ok(()) = gui_shutdown => Ok(()),
