@@ -944,7 +944,7 @@ mod tests {
         }
         let mut finished=check;
         finished.repair_state=Some("succeeded".into());
-        assert!(check_message(&finished).contains(crate::tr!("erneute Projektprüfung ausstehend")));
+        assert!(check_message(&finished).contains(crate::tr!("Reparatur beendet; erneute Projektprüfung ausstehend")));
         finished.state="running".into();finished.exit_code=None;finished.repair_state=None;
         assert_eq!(check_status(&finished),crate::tr!("Projektprüfung läuft"));
         assert!(!check_message(&finished).contains("Exit"));
