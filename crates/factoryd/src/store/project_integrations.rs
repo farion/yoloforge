@@ -411,6 +411,17 @@ impl Store {
     }
 
     pub(crate) fn approve_resolution(&self, project: ProjectId, sequence: u64, input: wire::ApproveResolution) -> Result<wire::Integration> {
+        // Script repair merges must retain both the original candidate and the
+        // Engineer's commit. Run ancestry checks before acquiring a DB writer.
+        let repair_commits=self.engineer_repair_commits(project,sequence)?;
+        if !repair_commits.is_empty() {
+            let repo=self.sync_repo(project,&input.resolution)?;
+            for commit in repair_commits {
+                if !git::ancestor(&repo,&commit,&input.resolution)? {
+                    return Err(StoreError::Invalid("Merger result must contain the Engineer's script repair commit"));
+                }
+            }
+        }
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = conn.transaction()?;
         let row = entry(&db, project, sequence)?;
@@ -458,6 +469,10 @@ impl Store {
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
         let now = super::super::unix_ms();
+        db.execute("UPDATE project_integrations i SET merger_command=NULL,merger_prepare=NULL,retry_after_ms=$1
+            WHERE i.status='conflict' AND EXISTS(SELECT 1 FROM commands c WHERE c.id=i.merger_command AND c.state='failed')
+            AND EXISTS(SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.repair_command IS NOT NULL)",
+            [now.saturating_add(10_000)])?;
         let rows = db.prepare("SELECT i.project_id,i.sequence,i.oid,i.base_oid
             FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
             WHERE i.status='conflict' AND i.merger_command IS NULL AND NOT p.paused
@@ -486,9 +501,17 @@ impl Store {
                     test coverage; do not skip or weaken tests. Factory will execute validation on your resulting \
                     candidate before it becomes the project base.\nValidation output:\n{}",
                     String::from_utf8_lossy(&bytes))).unwrap_or_default();
+            let repairs=db.prepare("SELECT DISTINCT p.commit_oid FROM project_validation_runs v
+                JOIN project_engineer_publications p ON p.command_id=v.engineer_command
+                WHERE v.integration=$1")?.query_map([sequence],|r|r.get::<_,String>(0))?
+                .collect::<pg::Result<Vec<_>>>()?;
+            let script_repairs=if repairs.is_empty(){String::new()}else{format!(
+                "\nAlso merge these Project Engineer script-repair commits and preserve them as ancestors of \
+                your result: {}. Resolve the script integration conflict without weakening validation or tests.",
+                repairs.join(", "))};
             db.execute_batch("SAVEPOINT start_project_merger")?;
             match super::project_merger::enqueue(&db,id,format!("{PERSONAL_MERGER_PREFIX}{sequence} {pinned} {oid}\n\n{}",
-                format!("{}{validation}",embedded_prompt!("merger/project-integration.md",base=pinned,source=oid)))) {
+                format!("{}{validation}{script_repairs}",embedded_prompt!("merger/project-integration.md",base=pinned,source=oid)))) {
                 Ok(command)=>{
                     db.execute("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),
                         merger_command=$2 WHERE sequence=$3",

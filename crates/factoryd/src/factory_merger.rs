@@ -174,7 +174,10 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         }
         tokio::task::block_in_place(|| -> Result<()> {
             let mut commits=Vec::new();
-            if let Some((_,base,source))=personal_merger(command) {commits.extend([base,source]);}
+            let repairs=if let Some((sequence,_,_))=personal_merger(command) {
+                store.engineer_repair_commits(project,sequence).map_err(store_error)?
+            } else {vec![]};
+            if let Some((_,base,source))=personal_merger(command) {commits.extend([base,source]);commits.extend(repairs.iter().map(String::as_str));}
             else if let Some(base)=project_merger_base(command) {commits.push(base);}
             for oid in commits {
                 git(store,project,&execution.directory,&["fetch","--no-tags","--no-write-fetch-head","--",
@@ -282,9 +285,12 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 "Merger left uncommitted changes; preserve work and continue in the Merger tab");
             let oid=git(store,project,&execution.directory,&["rev-parse","HEAD"])?;
             ensure!(valid_git_oid(&oid),"Invalid Merger commit");
-            if let Some((_,base,source))=personal_merger(command) {
+            if let Some((sequence,base,source))=personal_merger(command) {
                 git(store,project,&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
                 git(store,project,&execution.directory,&["merge-base","--is-ancestor",source,&oid])?;
+                for repair in store.engineer_repair_commits(project,sequence).map_err(store_error)? {
+                    git(store,project,&execution.directory,&["merge-base","--is-ancestor",&repair,&oid])?;
+                }
             } else if let Some(base)=project_merger_base(command) {
                 git(store,project,&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
             }

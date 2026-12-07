@@ -66,6 +66,15 @@ pub(super) fn request_engineer(db: &Transaction<'_>, project: ProjectId, reason:
 }
 
 impl Store {
+    pub(crate) fn engineer_repair_commits(&self,project:ProjectId,integration:u64) -> Result<Vec<String>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        Ok(db.prepare("SELECT DISTINCT p.commit_oid FROM project_validation_runs v
+            JOIN project_integrations i ON i.sequence=v.integration
+            JOIN project_engineer_publications p ON p.command_id=v.engineer_command
+            WHERE i.project_id=$1 AND i.sequence=$2")?
+            .query_map(params![project.to_string(),integration],|r|r.get(0))?.collect::<pg::Result<Vec<_>>>()?)
+    }
+
     pub(crate) fn engineer_release_request(&self,project: ProjectId,definition: &releases::Definition)
         -> Result<Option<releases::Start>> {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
@@ -111,6 +120,16 @@ impl Store {
 
     pub(crate) fn publish_engineer(&self, runner: RunnerId, project: ProjectId, input: wire::Publish,
         bundle: &Path) -> Result<()> {
+        {
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let previous=db.query_row("SELECT p.commit_oid FROM project_engineer_publications p
+                JOIN commands c ON c.id=p.command_id JOIN streams s ON s.id=c.stream_id
+                WHERE p.command_id=$1 AND c.runner_id=$2 AND s.project_id=$3",
+                params![input.command.to_string(),runner.to_string(),project.to_string()],|r|r.get::<_,String>(0)).optional()?;
+            if let Some(previous)=previous {
+                return if previous==input.oid {Ok(())} else {Err(StoreError::WorkConflict)};
+            }
+        }
         if self.engineer_publication(runner,project)?!=Some(input.command) {return Err(StoreError::WorkConflict);}
         let repo=self.import_integration(project,&input.oid,bundle)?;
         // Build replacement candidates outside the database writer lock.
@@ -134,14 +153,21 @@ impl Store {
         if db.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications WHERE command_id=$1)",
             [input.command.to_string()],|r|r.get::<_,bool>(0))? {return Ok(());}
         if let Some((sequence,candidate))=pending {
-            let Some(replacement)=replacement else {
-                return Err(StoreError::Invalid("Engineer script changes conflict with the integration candidate; Merger repair required"));
-            };
-            if replacement!=candidate {
+            if let Some(replacement)=replacement.filter(|replacement|*replacement!=candidate) {
                 if db.execute("UPDATE project_integrations SET resolution_oid=$1
                     WHERE sequence=$2 AND status='proposed' AND resolution_oid=$3",
                     params![replacement,sequence,candidate])?!=1 {return Err(StoreError::WorkConflict);}
                 queue(&db,sequence,&replacement)?;
+            } else if replacement.is_none() {
+                // Preserve both tips. The Merger receives the Engineer's script
+                // commit as an additional mandatory parent, never a user task.
+                if db.execute("UPDATE project_integrations SET status='conflict',oid=resolution_oid,
+                    resolution_oid=NULL,merger_command=NULL,merger_prepare=NULL,retry_after_ms=0
+                    WHERE sequence=$1 AND status='proposed' AND resolution_oid=$2",
+                    params![sequence,candidate])?!=1 {return Err(StoreError::WorkConflict);}
+                db.execute("UPDATE project_validation_runs SET engineer_command=$1,repair_command=$1
+                    WHERE integration=$2 AND commit_oid=$3",
+                    params![input.command.to_string(),sequence,candidate])?;
             } else {
                 // A diagnosis without changes must trigger the appropriate repair,
                 // not falsely revalidate the same failing tree.
