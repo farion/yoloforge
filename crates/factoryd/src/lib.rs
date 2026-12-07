@@ -347,6 +347,7 @@ pub fn router_with_shutdown(
         .route("/v1/projects/{id}/release-agent", post(releases::agent))
         .route("/v1/projects/{id}/project-engineer", post(releases::agent))
         .route("/v1/projects/{id}/validations", get(releases::validation_runs))
+        .route("/v1/runners/{runner}/commands/{command}/validations", get(releases::runner_validation_runs))
         .route("/v1/runners/{id}/validations/next", post(releases::next_validation))
         .route("/v1/runners/{id}/validations/{run}", post(releases::validation_update))
         .route("/v1/runners/{id}/project-engineer/{project}", get(releases::engineer_publication).put(releases::publish_engineer))

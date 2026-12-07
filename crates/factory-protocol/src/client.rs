@@ -214,6 +214,12 @@ impl FactoryClient {
         Self::decode(self.http.get(format!("{}/v1/projects/{project}/validations",self.base)).send().await).await
     }
 
+    pub async fn runner_project_check_runs(&self,runner:RunnerId,registration:RegistrationId,command:CommandId)
+        -> Result<Vec<crate::project_checks::Run>,ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/commands/{command}/validations",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+    }
+
     pub async fn update_project_check(&self, runner: RunnerId, registration: RegistrationId,id: RequestId,
         input: &crate::project_checks::Update) -> Result<bool,ClientError> {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/validations/{id}",self.base))

@@ -268,6 +268,13 @@ pub(super) async fn validation_runs(State(app): State<App>,Path(project): Path<P
     db_call(RequestId::new(),move ||app.store.project_check_runs(project)).await
 }
 
+pub(super) async fn runner_validation_runs(State(app): State<App>,
+    Path((runner,command)): Path<(RunnerId,CommandId)>,headers: HeaderMap) -> Response {
+    let _guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let store=app.store.clone();
+    db_call(RequestId::new(),move ||store.runner_project_check_runs(runner,command)).await
+}
+
 pub(super) async fn next_validation(State(app): State<App>,Path(runner): Path<RunnerId>,headers: HeaderMap) -> Response {
     let registry=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
     let entry=&registry.entries[&runner];

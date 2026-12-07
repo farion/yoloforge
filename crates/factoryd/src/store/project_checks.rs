@@ -260,6 +260,17 @@ impl Store {
         runs(&db,project)
     }
 
+    pub(crate) fn runner_project_check_runs(&self, runner: RunnerId, id: CommandId) -> Result<Vec<wire::Run>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let command=super::command_storage::load(&db,id)?;
+        let owner=super::work::stream(&db,command.stream_id)?;
+        if command.runner_id!=runner || owner.runner_id!=runner
+            || command.ownership_epoch!=owner.ownership_epoch || command.state!=CommandState::Accepted
+            || command.agent_spec.as_ref().is_none_or(|spec|spec.role!=factory_protocol::releases::AGENT_ROLE)
+        { return Err(StoreError::WorkConflict); }
+        runs(&db,owner.project_id)
+    }
+
     pub(crate) fn claim_project_check(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<wire::Job>> {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
