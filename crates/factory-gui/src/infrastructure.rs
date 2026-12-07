@@ -1100,13 +1100,14 @@ mod tests {
 
     #[test]
     fn runner_sync_labels_and_header_color_follow_confirmed_project_state() {
-        use factory_protocol::project_sync::RunnerStatus;
+        use factory_protocol::project_sync::{ProjectStatus, RunnerStatus};
         let mut app = live_fixture();
         app.settings.page = crate::model::Page::Infrastructure;
         let ctx = app.backend.context().clone();
         let mut slot = None;
         use egui_phosphor::regular::DESKTOP;
         let id = app.snapshot.as_ref().unwrap().runners[0].id;
+        let project = app.settings.project.unwrap();
         for (frame, (behind, blocked, syncing, color, label)) in [
             (3, 0, false, AMBER, "3 Projekte hinterher"),
             (3, 1, false, RED, "3 Projekte hinterher · Sync blockiert"),
@@ -1114,8 +1115,12 @@ mod tests {
             (3, 0, true, BLUE, "3 Projekte hinterher · Sync läuft"),
             (0, 0, false, GREEN, "Sync aktuell"),
         ].into_iter().enumerate() {
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync = Some(RunnerStatus {
+            let runner = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0];
+            runner.project_sync = Some(RunnerStatus {
                 projects: 3, behind, blocked, syncing,
+            });
+            runner.project_sync_status.insert(project, ProjectStatus {
+                confirmed: behind == 0, repair_pending: blocked > 0, syncing, ..Default::default()
             });
             let output = ctx.run(egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1360.0, 900.0))),

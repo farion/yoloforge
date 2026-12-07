@@ -1029,7 +1029,7 @@ fn show_local_copy(ui: &mut egui::Ui, app: &mut App, project: ProjectId, confirm
                 ui.label(crate::tr!("Entfernt nur die Zuordnung. Dateien bleiben erhalten."));
                 return;
             }
-            if let Some(project) = app.snapshot.as_ref().and_then(|s| s.projects.iter().find(|p| p.id == project)) {
+            if let Some(project) = app.available_projects().iter().find(|p| p.id == project) {
                 ui.label(egui::RichText::new(crate::tr!("Projekt: {}", project.name)).strong());
                 ui.add_space(8.0);
             }
@@ -1077,7 +1077,7 @@ fn show_local_copy(ui: &mut egui::Ui, app: &mut App, project: ProjectId, confirm
                 crate::tr!("Ordner ändern …")
             } else {
                 crate::tr!("Ordner auswählen …")
-            }), picking.or(unsupported.then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))), BLUE.gamma_multiply(0.7));
+            }), picking.or(design::offline(app.online)).or(unsupported.then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))), BLUE.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-local-copy-choose"), (choose.rect, choose.enabled())));
             if choose.clicked() {

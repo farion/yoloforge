@@ -211,7 +211,6 @@
   "Lokale Kopie": ["Lokale Kopie", "Local copy"],
   "Kein Projekt ausgewählt": ["Kein Projekt ausgewählt", "No project selected"],
   "Keine lokale Kopie registriert": ["Keine lokale Kopie registriert", "No local copy registered"],
-  "Projektübergreifend": ["Projektübergreifend", "Across projects"],
   "Commits können eingereicht werden": ["Commits können eingereicht werden", "Commits are ready to submit"],
   "Lokale Kopie weicht vom Factory-Stand ab": ["Lokale Kopie weicht vom Factory-Stand ab", "Local copy differs from Factory"],
   "Factory-Stand bestätigt": ["Factory-Stand bestätigt", "Factory revision confirmed"],
@@ -321,6 +320,7 @@
   "Sync-Status unbekannt": ["Sync-Status unbekannt", "Sync status unknown"],
   "Sync nicht bestätigt": ["Sync nicht bestätigt", "Sync not confirmed"],
   "Sync läuft": ["Sync läuft", "Syncing"],
+  "Sync blockiert": ["Sync blockiert", "Sync blocked"],
   "Keine Sync-Projekte": ["Keine Sync-Projekte", "No sync projects"],
   "1 Projekt hinterher": ["1 Projekt hinterher", "1 project behind"],
   "{} Projekte hinterher": ["{} Projekte hinterher", "{} projects behind"],
@@ -1206,6 +1206,7 @@
     "Connecting..."
   ],
   "Sync: {sync}\nAktivität: {activity}": ["Sync: {sync}\nAktivität: {activity}", "Sync: {sync}\nActivity: {activity}"],
+  "Aktivität: {}": ["Aktivität: {}", "Activity: {}"],
   "{activity} (letzter Stand)": ["{activity} (letzter Stand)", "{activity} (last known)"],
   "Verbinde ... {host}": [
     "Verbinde ... {host}",

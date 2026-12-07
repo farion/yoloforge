@@ -456,7 +456,9 @@ solange das Projekt noch keine Arbeitsbereiche hat.
 Unter **Projektmenü → Lokale Kopie** erhält jedes GUI-Gerät pro Projekt einen
 eigenen Ordner, unabhängig von einem Runner. Ein leerer Ordner wird aus dem
 Factory-Stand initialisiert; ein vorhandenes Repository wird nicht ersetzt.
-Entfernen löst nur die Zuordnung und löscht keine Dateien.
+Entfernen löst nur die Zuordnung und löscht keine Dateien. Auf dem Desktop
+öffnet **Lokale Kopie** oben rechts denselben Dialog für das gerade angezeigte
+Projekt. Die Sync-Anzeigen in der Kopfzeile beziehen sich nur auf dieses Projekt.
 
 **Synchronisation** zeigt Runner und die registrierten Kopien aller GUIs mit
 Name, Pfad und Commit. Der Abgleich vom Factory-Stand erfolgt automatisch, auch
