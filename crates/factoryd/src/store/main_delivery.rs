@@ -388,7 +388,7 @@ mod database_tests {
                     [source_id.to_string()],|r|r.get::<_,u64>(0)).unwrap();
                 super::super::intent_state::integration_transition(&db,project.id,sequence).unwrap();
             }
-            assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+            assert!(!db.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
                 [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
             db.commit().unwrap();
         }
@@ -420,7 +420,7 @@ mod database_tests {
         assert_eq!(completed.routing_note,INTEGRATION_CONFIRMED_NOTE);
         assert!(store.integrations(project.id,wire::IntegrationQuery {pending_only:true,..Default::default()}).unwrap().entries.is_empty());
         let db=store.0.read().unwrap();
-        assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+        assert!(!db.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
             [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
         assert_eq!(super::super::project_sync::state(&db,project.id).unwrap().unwrap().integration.waiting,0);
     }

@@ -1,10 +1,9 @@
-# capability=typed-intent-state-v1
-# completion_visible_ms=120000
+# capability=typed-intent-state-v2
 # aliases=target_main_blocked:TargetMainPending,discussion_uncertain:DiscussionWaitingRunner,implementation_uncertain:ImplementationWaitingRunner
 # attention_actions=answer,reconcile
 # attention_lifecycles=Blocked
 # attention_states=DispatchBlocked,WaitingRunner,WaitingSource,WaitingSession,DiscussionNeedsDecision,ExecutionModelMissing,ExecutionModelMismatch,ExecutionWaitingSession
-# tone_neutral=Draft,Done,Cancelled,DiscussionClosed,TargetMainConfirmed
+# tone_neutral=Draft,Done,Accepted,Cancelled,DiscussionClosed
 # tone_warning=DispatchWaiting,DispatchRetry,WaitingRunner,WaitingSource,WaitingSession,DiscussionNeedsReply,DiscussionNeedsDecision,DiscussionWaitingRunner,ImplementationNeedsReply,ImplementationWaitingRunner,TargetMainPending,IntegrationCheckoutBlocked,LegacyFactoryConfirmed,RecoveryNeedsReply,ValidationQueued,ValidationRecovering,ValidationNeedsReply,ValidationManualQueued,ExecutionReconnecting,ExecutionWaitingPromptReceipt,ExecutionWaitingRuntime
 # tone_error=Blocked,DispatchBlocked,HandoffBlocked,ValidationBlocked,ValidationExhausted,MergerExhausted,StateUnresolved,ExecutionModelMissing,ExecutionModelMismatch,ExecutionWaitingSession
 # code	Rust variant	lifecycle	Overview	Deutsch	English	actions
@@ -64,7 +63,9 @@ integration_retry	IntegrationRetry	InProgress	Validation	Integration wird erneut
 integration_checkout_blocked	IntegrationCheckoutBlocked	InProgress	Validation	Merger wird fortgesetzt	Resuming Merger	cancel
 integration_checkout_resume	IntegrationCheckoutResume	InProgress	Validation	Git-Übernahme wird fortgesetzt	Resuming Git delivery	cancel
 target_main_pending	TargetMainPending	InProgress	Validation	Factory-Integration läuft	Factory integration in progress	cancel
-target_main_confirmed	TargetMainConfirmed	Done	Completed	Abgeschlossen	Completed	reopen
+target_main_confirmed	TargetMainConfirmed	Done	Completed	Warten auf Abnahme	Waiting for acceptance	accept
+waiting_acceptance	WaitingAcceptance	Done	Completed	Warten auf Abnahme	Waiting for acceptance	accept
+accepted	Accepted	Done	Completed	Abgeschlossen	Completed	reopen
 legacy_factory_confirmed	LegacyFactoryConfirmed	InProgress	Validation	Factory-Stand wird geprüft	Checking Factory state	reconcile,cancel
 merger_exhausted	MergerExhausted	Blocked	Validation	Merger benötigt Entscheidung	Merger needs a decision	validate,approve,cancel
 recovery_queued	RecoveryQueued	Backlog	Orchestrator	Recovery eingereiht	Recovery queued	cancel

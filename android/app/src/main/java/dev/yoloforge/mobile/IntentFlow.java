@@ -8,16 +8,13 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 final class IntentFlow {
     static final int ROUTING=0, EXECUTION=1, VALIDATION=2, RESULT=3;
     static final int CURRENT=0, DRAFT=1, ARCHIVE=2;
-    static final long COMPLETED_MS=IntentState.COMPLETION_VISIBLE_MS;
     private static final String PUBLICATION_PREPARED="[yoloforge:publication-prepared]";
     static final String DISCUSSION_OPEN_NOTE="Diskussion offen";
     private final JSONObject snapshot;
-    private final IntentCompletionVisibility completionVisibility;
     private final Map<String,Map<String,JSONObject>> indexes=new HashMap<>();
 
-    IntentFlow(JSONObject snapshot){this(snapshot,new IntentCompletionVisibility());}
-    IntentFlow(JSONObject snapshot,IntentCompletionVisibility completionVisibility){
-        this.snapshot=snapshot==null?new JSONObject():snapshot;this.completionVisibility=completionVisibility;
+    IntentFlow(JSONObject snapshot){
+        this.snapshot=snapshot==null?new JSONObject():snapshot;
     }
     static IntentState state(JSONObject ticket){
         try{return IntentState.parse(field(ticket,"status"));}
@@ -27,7 +24,7 @@ final class IntentFlow {
     static boolean discussionIntent(JSONObject ticket){return ticket!=null&&state(ticket).code.startsWith("discussion_")&&state(ticket)!=IntentState.DiscussionClosed;}
     static String lifecycle(JSONObject ticket){return state(ticket).lifecycle;}
     static final class IncompatibleServer extends IllegalArgumentException {
-        IncompatibleServer(){super("Factory und Android-App aktualisieren: typisierte Intent-Zustände (typed-intent-state-v1) erforderlich.");}
+        IncompatibleServer(){super("Factory und Android-App aktualisieren: typisierte Intent-Zustände ("+IntentState.CAPABILITY+") erforderlich.");}
     }
     static void validate(JSONObject snapshot){
         if(snapshot==null||!contains(snapshot.optJSONArray("server_capabilities"),IntentState.CAPABILITY))throw new IncompatibleServer();
@@ -120,6 +117,7 @@ final class IntentFlow {
     String actionBlocker(JSONObject ticket,IntentAction action){
         if(!supports(IntentState.CAPABILITY))return new IncompatibleServer().getMessage();
         if(!action.permittedBy(state(ticket)))return "Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.";
+        if(action==IntentAction.Accept)return null;
         if(state(ticket)==IntentState.Draft)return "Gib den Entwurf zuerst frei.";
         JSONObject execution=find("commands",field(ticket,"execution_command"));
         if(execution!=null){
@@ -422,14 +420,15 @@ final class IntentFlow {
     int bucket(JSONObject ticket){
         IntentState state=state(ticket);
         if(state==IntentState.Draft)return DRAFT;
+        if(state.permits("accept"))return CURRENT;
         return "done".equals(state.lifecycle)||"cancelled".equals(state.lifecycle)?ARCHIVE:CURRENT;
     }
-    int stage(JSONObject ticket,long now){
+    int stage(JSONObject ticket){
         return switch(state(ticket).column){
             case "Orchestrator" -> ROUTING;
             case "Implementer" -> EXECUTION;
             case "Validation" -> VALIDATION;
-            case "Completed" -> completionVisibility.visible(ticket,now)?RESULT:-1;
+            case "Completed" -> permits(ticket,"accept")?RESULT:-1;
             default -> -1;
         };
     }

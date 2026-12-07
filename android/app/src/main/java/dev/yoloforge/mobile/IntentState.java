@@ -58,14 +58,15 @@ enum IntentState {
     IntegrationCheckoutBlocked("integration_checkout_blocked","in_progress","Validation","Merger wird fortgesetzt","Resuming Merger","cancel",false,"warning"),
     IntegrationCheckoutResume("integration_checkout_resume","in_progress","Validation","Git-Übernahme wird fortgesetzt","Resuming Git delivery","cancel",false,"info"),
     TargetMainPending("target_main_pending","in_progress","Validation","Factory-Integration läuft","Factory integration in progress","cancel",false,"warning"),
-    TargetMainConfirmed("target_main_confirmed","done","Completed","Abgeschlossen","Completed","reopen",false,"neutral"),
+    TargetMainConfirmed("target_main_confirmed","done","Completed","Warten auf Abnahme","Waiting for acceptance","accept",false,"info"),
+    WaitingAcceptance("waiting_acceptance","done","Completed","Warten auf Abnahme","Waiting for acceptance","accept",false,"info"),
+    Accepted("accepted","done","Completed","Abgeschlossen","Completed","reopen",false,"neutral"),
     LegacyFactoryConfirmed("legacy_factory_confirmed","in_progress","Validation","Factory-Stand wird geprüft","Checking Factory state","reconcile,cancel",true,"warning"),
     MergerExhausted("merger_exhausted","blocked","Validation","Merger benötigt Entscheidung","Merger needs a decision","validate,approve,cancel",true,"error"),
     RecoveryQueued("recovery_queued","backlog","Orchestrator","Recovery eingereiht","Recovery queued","cancel",false,"info"),
     RecoveryNeedsReply("recovery_needs_reply","blocked","Orchestrator","Recovery: Antwort benötigt","Recovery: reply needed","answer,cancel",true,"warning"),
     StateUnresolved("state_unresolved","blocked","Orchestrator","Altabschluss prüfen","Check legacy completion","reconcile,enqueue,cancel",true,"error");
-    static final String CAPABILITY="typed-intent-state-v1";
-    static final long COMPLETION_VISIBLE_MS=120000L;
+    static final String CAPABILITY="typed-intent-state-v2";
     final String code,lifecycle,column,de,en,actions,tone;
     final boolean attention;
     IntentState(String code,String lifecycle,String column,String de,String en,String actions,boolean attention,String tone) {

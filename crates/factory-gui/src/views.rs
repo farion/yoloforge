@@ -33,6 +33,7 @@ pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
         IntentAction::Implement => crate::tr!("Jetzt implementieren"),
         IntentAction::Validate => crate::tr!("Jetzt validieren"),
         IntentAction::Merge => crate::tr!("Jetzt mergen"),
+        IntentAction::Accept => crate::tr!("Intent abnehmen"),
     }
 }
 
@@ -271,10 +272,7 @@ impl App {
             }
         }
         if let Some(snapshot) = &self.snapshot {
-            self.factory_flow.observe_paged(&self.server, snapshot, self.online, crate::overview::now_ms(), &self.intent_archive_refs);
-            if let Some(delay) = self.factory_flow.next_expiry_in() {
-                ctx.request_repaint_after(delay);
-            }
+            self.factory_flow.observe(&self.server, snapshot, self.online, crate::overview::now_ms());
         }
         // Migrate the former settings page from saved desktop navigation.
         if self.settings.page == Page::Settings {
@@ -1298,8 +1296,9 @@ impl App {
                          let gear_angle = working.then(|| if intent_analyzing(t) {
                              analysis_gear_angle(ui, self.online && self.factory_flow.motion)
                          } else { 0.0 });
-                         let clickable = current_intent_run(&s, t).is_some();
-                         let card = design::intent_list_card(ui, border, clickable, |ui| {
+                          let clickable = current_intent_run(&s, t).is_some();
+                          let mut disabled_delete = None;
+                          let card = design::intent_list_card(ui, border, clickable, |ui| {
                              let prompt = task_intent_source(t);
                              let status = task_display_status(&s, t);
                              let tokens = task_tokens(&s, t);
@@ -1308,7 +1307,10 @@ impl App {
                                  let status = design::flow_status_text(status);
                                  let pills_width = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens))
                                      + if gear_angle.is_some() { 15.0 } else { 0.0 };
-                                 let width = (ui.available_width() - pills_width).max(1.0);
+                                  let action_width = if t.status.permits("accept") {
+                                      design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.x
+                                  } else { 0.0 };
+                                  let width = (ui.available_width() - pills_width - action_width).max(1.0);
                                  let summary = task_intent_text(t);
                                  let _title = ui.add_sized([width, 18.0], egui::Label::new(RichText::new(&summary)
                                      .size(design::FLOW_CARD_TITLE_SIZE)).truncate().selectable(false)
@@ -1316,6 +1318,7 @@ impl App {
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
                                  let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                     self.intent_accept_button(ui, &s, t);
                                      design::intent_card_pill(ui, status, Some(color), gear_angle);
                                      design::intent_card_pill(ui, &design::token_label(tokens), Some(MUTED), None);
                                 });
@@ -1425,8 +1428,9 @@ impl App {
                                               let delete = design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Intent löschen"),
                                                   design::offline(self.online).or(design::incompatible(!deletable)).or(design::pending(busy)))
                                                       .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                             #[cfg(test)]
-                                             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-delete", t.id)), delete.rect));
+                                              #[cfg(test)]
+                                              ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-delete", t.id)), delete.rect));
+                                              disabled_delete = (!delete.enabled()).then_some(delete.interact_rect);
                                              if delete.clicked() {
                                                  let request_id = RequestId::new();
                                                  let body = if full_delete {
@@ -1467,7 +1471,11 @@ impl App {
                          });
                          #[cfg(test)]
                          ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-card", t.id)), card.rect));
-                         if clickable && card.clicked() { self.view_intent(t.id); }
+                          // egui passes clicks on a disabled button through to the card.
+                          // Clicking the trash icon must never open the Intent instead.
+                          let clicked_disabled_delete = card.interact_pointer_pos().is_some_and(|pos|
+                              disabled_delete.is_some_and(|rect| rect.contains(pos)));
+                          if clickable && card.clicked() && !clicked_disabled_delete { self.view_intent(t.id); }
                     });
                     scroll.record(&t.id.to_string(),start,ui.next_widget_position().y-start);
                     1
@@ -1698,6 +1706,9 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             intent_status_badge(ui, &s, t, self.online && self.factory_flow.motion);
             design::token_pill(ui, task_tokens(&s, t));
+            if t.status.permits("accept") {
+                ui.menu_button(crate::tr!("Weitere Intent-Aktionen"), |ui| self.intent_accept_menu(ui, &s, t));
+            }
             if t.status.permits("edit") && (t.status == TicketState::Draft || s.editable_tasks.contains_key(&t.id))
                 && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
             if t.status != TicketState::Draft && t.status.permits("enqueue") && s.editable_tasks.contains_key(&t.id)
@@ -3193,6 +3204,34 @@ impl App {
         });
     }
 
+    fn intent_accept_blocker(&self, snapshot: &Snapshot, ticket: &Ticket) -> Option<&'static str> {
+        let path = format!("/v1/tasks/{}/action", ticket.id);
+        design::offline(self.online)
+            .or(design::incompatible(!server_supports(snapshot, INTENT_ACTION_CAPABILITY)))
+            .or(design::pending(self.settings.pending.iter().any(|r| r.server == self.server && r.path == path)))
+    }
+
+    fn accept_intent(&mut self, ticket: &Ticket) {
+        self.write(intent_action_label(IntentAction::Accept), "POST", format!("/v1/tasks/{}/action", ticket.id),
+            json!(RunIntentAction { request_id: RequestId::new(), expected_revision: ticket.revision,
+                action: IntentAction::Accept }));
+    }
+
+    pub(crate) fn intent_accept_button(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket) {
+        if ticket.status.permits("accept") && design::flat_icon_button(ui, egui_phosphor::regular::CHECK,
+            intent_action_label(IntentAction::Accept), self.intent_accept_blocker(snapshot, ticket)).clicked() {
+            self.accept_intent(ticket);
+        }
+    }
+
+    fn intent_accept_menu(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket) {
+        if ticket.status.permits("accept") && session_menu_item(ui, intent_action_label(IntentAction::Accept),
+            self.intent_accept_blocker(snapshot, ticket)).clicked() {
+            self.accept_intent(ticket);
+            ui.close();
+        }
+    }
+
     fn session_more_menu(&mut self, ui: &mut egui::Ui, index: usize, intent: Option<(&Snapshot, &Ticket)>) -> bool {
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
@@ -3231,6 +3270,7 @@ impl App {
             let supported = server_supports(s, INTENT_ACTION_CAPABILITY);
             let base = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending));
             ui.separator();
+            self.intent_accept_menu(ui, s, ticket);
             for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {
                 // Use the dedicated discussion handoff to preserve discussion history.
                 if action == IntentAction::Implement && ticket.status.is_discussion()
@@ -3246,6 +3286,7 @@ impl App {
                         IntentAction::Implement => crate::tr!("Der Implementer erhält einen neuen Auftrag mit Vorrang, ohne erneute Orchestrierung. Bisherige Arbeitsstände bleiben erhalten; Runner und Projektvorgaben gelten weiterhin."),
                         IntentAction::Validate => crate::tr!("Der Reviewer prüft den gespeicherten Arbeitsstand erneut. Ein früheres Review wird dafür nicht übernommen."),
                         IntentAction::Merge => crate::tr!("Deine Bestätigung ersetzt die Reviewer-Freigabe für diesen Git-Snapshot. Der Merger übernimmt ihn in den Zielbranch, sobald die Git-Prüfungen erfolgreich sind."),
+                        IntentAction::Accept => unreachable!("handled as a separate menu item"),
                     };
                     let title = if action != IntentAction::Merge || ticket.key.is_empty() {
                         intent_action_label(action).to_owned()

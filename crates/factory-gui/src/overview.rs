@@ -51,22 +51,12 @@ pub struct FlowState {
     pub motion: bool,
     expanded: BTreeSet<String>,
     source: Option<(String, BootId)>,
-    deadlines: BTreeMap<(String, BootId, TicketId, u64), CompletionDeadline>,
     positions: BTreeMap<TicketId, Motion>,
     layout: Option<(Option<ProjectId>, u32)>,
     clock: u64,
     last_wall: Option<u64>,
     was_online: bool,
     activity: BTreeMap<CommandId, ActivityPreview>,
-}
-
-// Keep first-observation clamps across list pagination and source switches,
-// without retaining an unbounded history of completed Intents.
-const COMPLETION_DEADLINE_CACHE_LIMIT: usize = 2048;
-
-struct CompletionDeadline {
-    expires: u64,
-    last_seen: u64,
 }
 
 #[derive(Default)]
@@ -85,7 +75,6 @@ impl Default for FlowState {
             motion: true,
             expanded: BTreeSet::new(),
             source: None,
-            deadlines: BTreeMap::new(),
             positions: BTreeMap::new(),
             layout: None,
             clock: 0,
@@ -130,14 +119,7 @@ impl FlowState {
     }
 
     /// Called on every shell frame, not just while Overview is selected.
-    #[cfg(test)]
     pub fn observe(&mut self, server: &str, s: &Snapshot, online: bool, wall: u64) {
-        self.observe_paged(server, s, online, wall, &BTreeSet::new());
-    }
-
-    pub fn observe_paged(&mut self, server: &str, s: &Snapshot, online: bool, wall: u64,
-        _archived: &BTreeSet<TicketId>,
-    ) {
         let source = (server.to_owned(), s.boot_id);
         if self.source.as_ref() != Some(&source) {
             let project_only = self.project_only;
@@ -146,7 +128,6 @@ impl FlowState {
                 project_only,
                 motion,
                 source: Some(source),
-                deadlines: std::mem::take(&mut self.deadlines),
                 ..Self::default()
             };
         }
@@ -157,44 +138,6 @@ impl FlowState {
         self.was_online = online;
         let present: BTreeSet<_> = s.tickets.iter().map(|t| t.id).collect();
         self.positions.retain(|id, _| present.contains(id));
-        for ticket in &s.tickets {
-            let transition = ticket.state_changed_unix_ms;
-            if ticket.status.completed() && transition > 0 {
-                let key = (server.to_owned(), s.boot_id, ticket.id, transition);
-                if !self.deadlines.contains_key(&key)
-                    && self.deadlines.len() >= COMPLETION_DEADLINE_CACHE_LIMIT
-                {
-                    if let Some(oldest) = self.deadlines.iter().min_by_key(|(_, entry)| entry.last_seen)
-                        .map(|(key, _)| key.clone())
-                    {
-                        self.deadlines.remove(&oldest);
-                    }
-                }
-                self.deadlines.entry(key).and_modify(|entry| entry.last_seen = wall)
-                    .or_insert(CompletionDeadline {
-                        expires: transition.min(wall).saturating_add(design::FLOW_SUCCESS_MS),
-                        last_seen: wall,
-                    });
-            }
-        }
-    }
-
-    fn visible(&self, ticket: &Ticket) -> bool {
-        if !ticket.status.completed() { return true; }
-        let Some((server, boot)) = self.source.as_ref() else { return false; };
-        let key = (server.clone(), *boot, ticket.id, ticket.state_changed_unix_ms);
-        self.deadlines.get(&key).is_some_and(|entry|
-            self.last_wall.unwrap_or_default() < entry.expires)
-    }
-
-    pub(crate) fn next_expiry_in(&self) -> Option<Duration> {
-        let now = self.last_wall?;
-        self.deadlines.iter().filter(|((server, boot, _, _), _)|
-            self.source.as_ref().is_some_and(|source| source.0 == *server && source.1 == *boot))
-            .map(|(_, entry)| entry.expires)
-            .filter(|&deadline| deadline > now)
-            .min()
-            .map(|deadline| Duration::from_millis(deadline - now))
     }
 
     fn position(&mut self, id: TicketId, target: Vec2) -> Vec2 {
@@ -543,28 +486,23 @@ fn orchestration_active(s: &Snapshot, project: Option<ProjectId>) -> bool {
     })
 }
 
-fn flow_cards<'a, 'state>(
+fn flow_cards<'a>(
     s: &'a Snapshot,
-    state: &'state FlowState,
     project: Option<ProjectId>,
-) -> impl Iterator<Item = Card<'a>> + use<'a, 'state> {
+) -> impl Iterator<Item = Card<'a>> + use<'a> {
     s.tickets.iter().filter_map(move |ticket| {
         if ticket.status.overview() == IntentOverviewColumn::Hidden
             || project.is_some_and(|p| p != ticket.project_id)
             || s.projects.iter().any(|p| p.id == ticket.project_id && p.deleted)
-            || !state.visible(ticket)
+            || (ticket.status.completed() && !ticket.status.permits("accept"))
         {
             return None;
         }
-        // The server's archive classification starts the expiry timer. Use
-        // that same evidence for the lane, even if an older command summary
-        // or a changed routing-note spelling still looks unpublished.
-        let card = card(s, ticket);
-        (card.stage != Stage::Result || card.success).then_some(card)
+        Some(card(s, ticket))
     })
 }
 
-fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> [Lane<'a>; 4] {
+fn lanes<'a>(s: &'a Snapshot, _state: &FlowState, project: Option<ProjectId>) -> [Lane<'a>; 4] {
     let mut result = [
         Lane {
             key: "routing".into(),
@@ -590,12 +528,12 @@ fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> 
         Lane {
             key: "completed".into(),
             icon: icons::CHECK_CIRCLE,
-            title: crate::tr!("Erledigt").into(),
+            title: crate::tr!("Warten auf Abnahme").into(),
             stage: Stage::Result,
             cards: vec![],
         },
     ];
-    for card in flow_cards(s, state, project) {
+    for card in flow_cards(s, project) {
         result[card.stage as usize].cards.push(card);
     }
     for lane in &mut result {
@@ -824,6 +762,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     let inline = run.filter(|run| inline_activity(&app.factory_flow, run)).map(|run|
                         (intent_run_role(run), last_lines(activity.unwrap_or_default(), ACTIVITY_ROWS)));
                     let response = draw_card(ui, &s, c, accesses, rect, card_width, inline, activity, animate, clock);
+                    if c.ticket.status.permits("accept") {
+                        let button_rect = Rect::from_min_size(
+                            rect.right_top() + egui::vec2(-CARD_INSET - design::ICON_BUTTON_SIZE, 8.0),
+                            egui::Vec2::splat(design::ICON_BUTTON_SIZE),
+                        );
+                        let mut action_ui = ui.new_child(egui::UiBuilder::new()
+                            .id_salt(("flow-accept", c.ticket.id)).max_rect(button_rect));
+                        app.intent_accept_button(&mut action_ui, &s, c.ticket);
+                    }
                     if response.hovered() {
                         activity_runs.extend(run.map(|r| r.id));
                     }
@@ -1145,7 +1092,7 @@ fn draw_card(
     draw_card_pills(
         ui,
         rect,
-        card_width,
+        card_width - if c.ticket.status.permits("accept") { design::ICON_BUTTON_SIZE + 4.0 } else { 0.0 },
         &reference,
         &status,
         status_pill_color.gamma_multiply(0.45),
@@ -1466,7 +1413,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_contract_controls_every_label_lane_archive_and_two_minute_expiry() {
+    fn canonical_contract_controls_every_label_lane_and_archive() {
         use crate::i18n::{Language, set_language};
         for language in [Language::German, Language::English] {
             set_language(language);
@@ -1502,29 +1449,22 @@ mod tests {
                         assert_eq!(tile.failure.is_some(), !waiting && status.requires_attention()
                             && matches!(status.tone(), "warning" | "error"));
                         assert_eq!(task_bucket(&s, &s.tickets[0]),
-                            if status.completed() || status == TicketState::Cancelled { TaskBucket::Archive }
+                            if status.permits("accept") { TaskBucket::Current }
+                            else if status.completed() || status == TicketState::Cancelled { TaskBucket::Archive }
                             else if status == TicketState::Draft { TaskBucket::Draft }
                             else { TaskBucket::Current });
-                        let mut flow = FlowState::default();
-                        // Even a contradictory archive hint cannot complete work.
-                        flow.observe_paged("server", &s, true, 1_000_000,
-                            &BTreeSet::from([s.tickets[0].id]));
+                        let flow = FlowState::default();
                         let columns = lanes(&s, &flow, None);
                         let expected = match status.overview() {
                             IntentOverviewColumn::Orchestrator => Some(Stage::Routing),
                             IntentOverviewColumn::Implementer => Some(Stage::Execution),
                             IntentOverviewColumn::Validation => Some(Stage::Validation),
-                            IntentOverviewColumn::Completed => Some(Stage::Result),
-                            IntentOverviewColumn::Hidden => None,
+                            IntentOverviewColumn::Completed if status.permits("accept") => Some(Stage::Result),
+                            IntentOverviewColumn::Completed | IntentOverviewColumn::Hidden => None,
                         };
                         for column in columns {
                             assert_eq!(column.cards.len(), usize::from(expected == Some(column.stage)),
                                 "{} / {:?}", status.code(), column.stage);
-                        }
-                        for elapsed in [119_999, 120_000] {
-                            flow.observe("server", &s, true, 1_000_000 + elapsed);
-                            assert_eq!(flow_cards(&s, &flow, None).count(),
-                                usize::from(expected.is_some() && (!status.completed() || elapsed < 120_000)));
                         }
                     }
                 }
@@ -1571,7 +1511,7 @@ mod tests {
     }
 
     #[test]
-    fn server_confirmed_completion_moves_to_completed_immediately_for_exactly_two_minutes() {
+    fn technical_completion_stays_in_overview_until_acceptance() {
         let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
         s.questions.clear();
         s.tickets[0].execution_command=Some(s.commands[0].id);
@@ -1581,135 +1521,28 @@ mod tests {
             session_id:s.commands[0].session_id(),message_id:agent_message_id(s.commands[0].id),
             phase:AgentPhase::Succeeded,summary:INTEGRATION_WAITING_NOTE.into(),
         }});
-        let id=s.tickets[0].id;
         let wall=1_000_000;
         let mut flow=FlowState::default();
         s.tickets[0].status=TicketState::Validating;
-        flow.observe_paged("server",&s,true,wall-1,&BTreeSet::new());
+        flow.observe("server",&s,true,wall-1);
         assert_eq!(lanes(&s,&flow,None)[Stage::Validation as usize].cards.len(),1);
-        s.tickets[0].status=TicketState::Done;
         // Server evidence must not depend on translating or recognizing prose.
         s.tickets[0].routing_note="Verified by the configured destination".into();
         s.tickets[0].state_changed_unix_ms=wall;
-        let archived=BTreeSet::from([id]);
-        for elapsed in [0,1,60_000,119_999] {
-            flow.observe_paged("server",&s,true,wall+elapsed,&archived);
-            let columns=lanes(&s,&flow,None);
-            assert!(columns[Stage::Validation as usize].cards.is_empty());
-            assert_eq!(columns[Stage::Result as usize].cards.len(),1);
-            assert!(columns[Stage::Result as usize].cards[0].success);
-        }
-        flow.observe_paged("server",&s,true,wall+120_000,&archived);
-        assert!(lanes(&s,&flow,None).iter().all(|lane|lane.cards.is_empty()));
-        flow.observe_paged("server",&s,true,wall+180_000,&archived);
-        assert!(lanes(&s,&flow,None).iter().all(|lane|lane.cards.is_empty()));
-    }
-
-    #[test]
-    fn completion_expiry_uses_transition_time_and_clamps_future_once() {
-        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
-        for &status in TicketState::ALL.iter().filter(|state| state.completed()) {
-            s.tickets[0].status = status;
-            for (transition, now, visible) in [
-                (0, 1_000_000, false),
-                (1_000_001, 1_000_000, true),
-                (1_000_000, 1_000_000, true),
-                (1_000_000, 1_119_999, true),
-                (1_000_000, 1_120_000, false),
-                (1_000_000, 1_200_000, false),
-            ] {
-                s.tickets[0].state_changed_unix_ms = transition;
-                s.tickets[0].updated_unix_ms = now; // Never a completion fallback.
-                let mut flow = FlowState::default(); // A reconnect/reload.
-                flow.observe("server", &s, true, now);
-                assert_eq!(flow_cards(&s, &flow, None).count(), usize::from(visible),
-                    "{} transition={transition} now={now}", status.code());
-                assert_eq!(s.tickets[0].state_changed_unix_ms, transition, "Never alter server timestamps");
+        for status in [TicketState::WaitingAcceptance, TicketState::TargetMainConfirmed] {
+            s.tickets[0].status=status;
+            for elapsed in [0,119_999,120_000,86_400_000] {
+                flow.observe("server",&s,true,wall+elapsed);
+                let columns=lanes(&s,&flow,None);
+                assert!(columns[Stage::Validation as usize].cards.is_empty());
+                assert_eq!(columns[Stage::Result as usize].cards.len(),1);
+                assert!(columns[Stage::Result as usize].cards[0].success);
+                assert_eq!(task_bucket(&s, &s.tickets[0]), TaskBucket::Current);
             }
         }
-    }
-
-    #[test]
-    fn completion_deadline_survives_explanation_edits_pagination_and_source_switches() {
-        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
-        let first = 1_000_000;
-        s.tickets[0].status = TicketState::Done;
-        s.tickets[0].state_changed_unix_ms = first + 10_000_000;
-        let original_transition = s.tickets[0].state_changed_unix_ms;
-        let mut flow = FlowState::default();
-        flow.observe("server", &s, true, first);
-        assert!(flow.visible(&s.tickets[0]));
-        assert_eq!(flow.next_expiry_in(), Some(Duration::from_millis(120_000)));
-        s.tickets[0].routing_note = "Explanation edited, not a new completion".into();
-        s.tickets[0].title = "Renamed Intent".into();
-        s.tickets[0].updated_unix_ms = first + 60_000;
-        flow.observe("server", &s, true, first + 60_000);
-        assert!(flow.visible(&s.tickets[0]));
-        assert_eq!(flow.next_expiry_in(), Some(Duration::from_millis(60_000)));
-        let ticket = s.tickets.pop().unwrap();
-        flow.observe("server", &s, true, first + 119_998);
-        s.tickets.push(ticket);
-        flow.observe("server", &s, true, first + 119_999);
-        assert!(flow.visible(&s.tickets[0]));
-        flow.observe("server", &s, true, first + 120_000);
-        assert!(!flow.visible(&s.tickets[0]));
-        assert_eq!(flow.next_expiry_in(), None);
-        // A refresh of a far-future timestamp must not reclamp it at the new wall time.
-        s.tickets[0].updated_unix_ms = first + 180_000;
-        flow.observe("server", &s, true, first + 180_000);
-        assert!(!flow.visible(&s.tickets[0]));
-        flow.observe("other-server", &s, true, first + 180_000);
-        assert!(flow.visible(&s.tickets[0]), "A different server has its own first observation");
-        flow.observe("server", &s, true, first + 180_001);
-        assert!(!flow.visible(&s.tickets[0]), "Returning to the same source must not restart retention");
-        let boot = s.boot_id;
-        s.boot_id = BootId::new();
-        flow.observe("server", &s, true, first + 180_002);
-        assert!(flow.visible(&s.tickets[0]), "Boot identity participates in the cache key");
-        s.boot_id = boot;
-        flow.observe("server", &s, true, first + 180_003);
-        assert!(!flow.visible(&s.tickets[0]));
-        assert_eq!(s.tickets[0].state_changed_unix_ms, original_transition);
-    }
-
-    #[test]
-    fn reopened_intent_gets_a_new_deadline_only_after_a_new_completion_transition() {
-        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
-        let mut flow = FlowState::default();
-        s.tickets[0].status = TicketState::Done;
-        s.tickets[0].state_changed_unix_ms = 1_000_000;
-        flow.observe("server", &s, true, 1_000_000);
-        flow.observe("server", &s, true, 1_120_000);
-        assert!(!flow.visible(&s.tickets[0]));
-        s.tickets[0].status = TicketState::InProgress;
-        s.tickets[0].state_changed_unix_ms = 1_130_000;
-        flow.observe("server", &s, true, 1_130_000);
-        assert!(flow.visible(&s.tickets[0]));
-        assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Execution);
-        s.tickets[0].status = TicketState::Done;
-        s.tickets[0].state_changed_unix_ms = 1_140_000;
-        flow.observe("server", &s, true, 1_140_000);
-        assert!(flow.visible(&s.tickets[0]));
-        assert_eq!(flow.next_expiry_in(), Some(Duration::from_millis(120_000)));
-        flow.observe("server", &s, true, 1_259_999);
-        assert!(flow.visible(&s.tickets[0]));
-        flow.observe("server", &s, true, 1_260_000);
-        assert!(!flow.visible(&s.tickets[0]));
-    }
-
-    #[test]
-    fn completion_first_observation_cache_is_bounded() {
-        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
-        s.tickets[0].status = TicketState::Done;
-        s.tickets[0].state_changed_unix_ms = 10_000_000;
-        let mut flow = FlowState::default();
-        for n in 0..COMPLETION_DEADLINE_CACHE_LIMIT + 10 {
-            s.tickets[0].id = TicketId::new();
-            flow.observe("server", &s, true, 1_000_000 + n as u64);
-            assert!(flow.visible(&s.tickets[0]));
-            assert!(flow.deadlines.len() <= COMPLETION_DEADLINE_CACHE_LIMIT);
-        }
-        assert_eq!(flow.deadlines.len(), COMPLETION_DEADLINE_CACHE_LIMIT);
+        s.tickets[0].status=TicketState::Accepted;
+        assert!(lanes(&s,&flow,None).iter().all(|lane|lane.cards.is_empty()));
+        assert_eq!(task_bucket(&s, &s.tickets[0]), TaskBucket::Archive);
     }
 
     #[test]
@@ -1957,7 +1790,7 @@ mod tests {
         let mut flow = FlowState::default();
         assert_eq!(lanes(&s, &flow, None)[Stage::Validation as usize].cards.len(), 2);
 
-        s.tickets[0].status = TicketState::Done;
+        s.tickets[0].status = TicketState::TargetMainConfirmed;
         s.tickets[0].state_changed_unix_ms = 200_000;
         flow.observe("test", &s, true, 200_000);
         let visible = lanes(&s, &flow, None);
@@ -1970,7 +1803,7 @@ mod tests {
         let result = card(&s, &s.tickets[0]);
         assert_eq!(result.stage, Stage::Result);
         assert!(result.success && result.failure.is_none() && !result.waiting && !result.active);
-        assert_eq!(result.color(&s), MUTED);
+        assert_eq!(result.color(&s), BLUE);
         let archived = Default::default();
         assert!(crate::model::session_archived_for_page(&s, &s.commands[0], Page::Merger, 0, &archived));
         assert_eq!(s.commands[0].state, CommandState::Failed);
@@ -2270,25 +2103,16 @@ mod tests {
     }
 
     #[test]
-    fn success_expires_after_two_minutes_but_errors_and_unanswered_work_do_not() {
+    fn errors_and_unanswered_work_stay_in_overview() {
         let app = crate::tests::fixture();
         let mut s = (*app.snapshot.unwrap()).clone();
         let mut state = FlowState::default();
         state.observe("test", &s, true, 100_000);
-        complete(&mut s);
-        s.tickets[0].state_changed_unix_ms = 100_500;
-        state.observe("test", &s, true, 101_000);
-        assert!(state.visible(&s.tickets[0]));
-        assert_eq!(lanes(&s, &state, None)[Stage::Result as usize].cards.len(), 1);
-        state.observe("test", &s, true, 220_499);
-        assert_eq!(lanes(&s, &state, None)[Stage::Result as usize].cards.len(), 1);
-        state.observe("test", &s, true, 220_500);
-        assert!(lanes(&s, &state, None)[Stage::Result as usize].cards.is_empty());
         s.commands[0].state = CommandState::Failed;
         s.tickets[0].status = TicketState::Blocked;
         state.observe("test", &s, true, 222_000);
         state.observe("test", &s, true, 999_000);
-        assert!(state.visible(&s.tickets[0]));
+        assert_eq!(flow_cards(&s, None).count(), 1);
         assert!(card(&s, &s.tickets[0]).failure.is_some());
         complete(&mut s);
         let mut question = crate::tests::fixture().snapshot.unwrap().questions[0].clone();
@@ -2296,7 +2120,7 @@ mod tests {
         s.questions.push(question);
         s.tickets[0].status = TicketState::ImplementationNeedsReply;
         state.observe("test", &s, true, 1_000_000);
-        assert!(state.visible(&s.tickets[0]));
+        assert_eq!(flow_cards(&s, None).count(), 1);
         assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Execution);
     }
 
@@ -2307,7 +2131,7 @@ mod tests {
         let mut state = FlowState::default();
         complete(&mut s);
         state.observe("test", &s, true, 300_000);
-        assert!(!state.visible(&s.tickets[0]));
+        assert_eq!(flow_cards(&s, None).count(), 0);
         s.commands[0].state = CommandState::Accepted;
         s.tickets[0].status = TicketState::InProgress;
         state.observe("test", &s, true, 301_000);
@@ -2323,7 +2147,7 @@ mod tests {
         state.observe("test", &s, false, 400_000);
         state.observe("test", &s, false, 900_000);
         assert_eq!(state.position(id, egui::vec2(100.0, 0.0)), position);
-        assert!(!state.visible(&s.tickets[0]));
+        assert_eq!(flow_cards(&s, None).count(), 0);
         state.motion = false;
         assert_eq!(
             state.position(id, egui::vec2(400.0, 20.0)),
@@ -2398,12 +2222,45 @@ mod tests {
     }
 
     #[test]
-    fn overview_sidebar_replaces_clock_when_only_completed_cards_remain() {
+    fn acceptance_checkmark_submits_once_from_overview_and_list_without_opening_the_intent() {
+        for page in [Page::Overview, Page::Tasks] {
+            let mut app = crate::tests::fixture();
+            app.settings.page = page;
+            app.factory_flow.motion = false;
+            let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            s.server_capabilities.push(factory_protocol::INTENT_ACTION_CAPABILITY.into());
+            s.tickets[0].status = TicketState::WaitingAcceptance;
+            let id = s.tickets[0].id;
+            let revision = s.tickets[0].revision;
+            let size = egui::vec2(1360.0, 900.0);
+            for _ in 0..3 { frame(&mut app, size, vec![]); }
+            let ctx = app.backend.context().clone();
+            let button: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-icon-button",
+                crate::tr!("Intent abnehmen"))))).unwrap();
+            if page == Page::Overview {
+                let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap();
+                assert!(card.contains_rect(button));
+                assert!(button.left() > card.center().x && button.bottom() < card.center().y);
+            }
+            click(&mut app, size, button);
+            click(&mut app, size, button);
+            assert!(app.tabs.is_empty() && app.detail.is_none());
+            let [request] = app.settings.pending.as_slice() else { panic!("expected one acceptance") };
+            assert_eq!(request.path, format!("/v1/tasks/{id}/action"));
+            let body: factory_protocol::RunIntentAction = serde_json::from_value(request.body.clone()).unwrap();
+            assert_eq!(body.action, factory_protocol::IntentAction::Accept);
+            assert_eq!(body.expected_revision, revision);
+        }
+    }
+
+    #[test]
+    fn overview_sidebar_replaces_clock_when_only_acceptance_cards_remain() {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
         app.factory_flow.motion = false;
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         complete(s);
+        s.tickets[0].status = TicketState::TargetMainConfirmed;
         s.tickets[0].state_changed_unix_ms = now_ms();
         let mut other = s.tickets[0].clone();
         other.id = TicketId::new();
@@ -2427,16 +2284,16 @@ mod tests {
         assert!(text.iter().any(|s| s == icons::CLOCK), "{text:?}");
         assert!(!text.iter().any(|s| s == icons::CHECK));
 
-        // Review remains in Validation; only confirmed completion moves to Completed.
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Done;
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].state_changed_unix_ms = now_ms();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::WaitingAcceptance;
         let text = sidebar_icons(&mut app);
         assert!(text.iter().any(|s| s == icons::CHECK), "{text:?}");
         assert!(!text.iter().any(|s| s == icons::CLOCK));
 
-        // After the last completed card expires, neither badge remains.
+        // After the last card is accepted, neither badge remains.
+        for ticket in &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets {
+            ticket.status = TicketState::Accepted;
+        }
         let s = app.snapshot.as_ref().unwrap();
-        app.factory_flow.observe(&app.server, s, true, now_ms() + design::FLOW_SUCCESS_MS);
         assert_eq!(factory_attention(s, &app.factory_flow, app.settings.project), None);
     }
 
@@ -2701,7 +2558,7 @@ mod tests {
                 ("Orchestrator", icons::ROBOT),
                 ("Implementer", icons::ROBOT),
                 (crate::tr!("Validierung"), icons::SHIELD_CHECK),
-                (crate::tr!("Erledigt"), icons::CHECK_CIRCLE),
+                (crate::tr!("Warten auf Abnahme"), icons::CHECK_CIRCLE),
             ]
         );
         let execution: Vec<_> = lanes.iter().filter(|lane| lane.key == "implementation").collect();
@@ -2726,7 +2583,7 @@ mod tests {
             egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
             _ => None,
         }).collect();
-        for label in ["Orchestrator (0)", "Implementer (3)", "Validierung (0)", "Erledigt (0)"] {
+        for label in ["Orchestrator (0)", "Implementer (3)", "Validierung (0)", "Warten auf Abnahme (0)"] {
             assert!(labels.contains(&label), "Missing {label}: {labels:?}");
         }
         for label in ["Eingang (0)", "Reviewer (0)", "Merger (0)", "Verteilung", "Ausführung", "Ergebnis", "Test-Runner (2)", "Idle-Runner (0)"] {

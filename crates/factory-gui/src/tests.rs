@@ -4112,31 +4112,30 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
         snapshot.commands.push(command);
     }
     let ctx = app.backend.context().clone();
-    for (page, label) in [
-        (Page::Tasks, "1.234 Tks"),
-        (Page::Orchestrator, "42 Tks"),
-        (Page::Supervisor, "0 Tks"),
-        (Page::Memorizer, "81 Tks"),
+    let muted = crate::app::MUTED;
+    for (page, labels, foreground, background) in [
+        // Intent cards use high-contrast text over a neutral fill, not a
+        // colored status pill or muted text on the card's blue surface.
+        (Page::Tasks, &["1.234 Tks"][..], crate::design::FLOW_STATUS_TEXT, muted.gamma_multiply(0.45)),
+        (Page::ProjectActivity, &["42 Tks", "0 Tks", "81 Tks"][..], muted, muted.gamma_multiply(0.15)),
     ] {
-        app.settings.page = page;
-        let frame = ctx.run(egui::RawInput {
+        app.set_page(page);
+        let draw = |app: &mut App| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 900.0))),
             ..Default::default()
         }, |ctx| app.draw_shell(ctx));
-        assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::epaint::Shape::Text(text) if text.galley.job.text == label
-                && text.galley.job.sections[0].format.color == crate::app::MUTED)),
-             "Missing neutral {label} on {page:?}: {:?}",frame.shapes.iter().filter_map(|shape|
-                 if let egui::epaint::Shape::Text(text)=&shape.shape {
-                     Some((&text.galley.job.text,text.galley.job.sections[0].format.color))
-                 } else {None}).collect::<Vec<_>>());
-        if page == Page::Sessions {
-            for role in ["Implementer", "Orchestrator", "Supervisor", "Memorizer"] {
-                assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
-                    egui::epaint::Shape::Text(text) if text.galley.job.text == role
-                        && text.galley.job.sections[0].format.color == crate::app::MUTED)),
-                    "Missing neutral role pill: {role}");
-            }
+        let _ = draw(&mut app);
+        let frame = draw(&mut app);
+        for &label in labels {
+            let bounds = frame.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == label
+                    && text.galley.job.sections[0].format.color == foreground =>
+                    Some(text.galley.rect.translate(text.pos.to_vec2())),
+                _ => None,
+            }).unwrap_or_else(|| panic!("Missing {label} in the expected text color on {page:?}"));
+            assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if rect.fill == background && rect.rect.contains_rect(bounds))),
+                "Missing neutral badge behind {label} on {page:?}");
         }
     }
     assert_eq!(crate::design::token_label(None), "— Tks");
@@ -6183,6 +6182,7 @@ fn check_intent_trash(state: CommandState) {
         let _ = draw(&mut app, click_events(trash.center()));
         assert!(app.dialog.is_none());
         assert!(app.settings.pending.is_empty());
+        assert!(app.tabs.is_empty(), "Disabled delete must not open the underlying Intent card");
         Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(DELETE_FAILED_TASK_CAPABILITY.into());
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
         assert_eq!(trash, rect("test-task-row-delete"));
@@ -10351,7 +10351,7 @@ fn footer_settings_open_a_trimmed_dialog_and_keep_navigation_when_reopened() {
 }
 
 #[test]
-fn retried_git_intent_is_only_archived_after_confirmed_git_success() {
+fn retried_git_intent_is_only_archived_after_user_acceptance() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.clear();
@@ -10369,6 +10369,8 @@ fn retried_git_intent_is_only_archived_after_confirmed_git_success() {
     assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
     s.commands[0].result = Some(CommandOutput::TargetGit { git_succeeded: true, git_summary: "Published".into() });
     s.tickets[0].status = TicketState::TargetMainConfirmed;
+    assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
+    s.tickets[0].status = TicketState::Accepted;
     assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Archive);
 }
 

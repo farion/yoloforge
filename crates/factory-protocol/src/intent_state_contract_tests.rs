@@ -68,6 +68,8 @@ fn discussion_decision_permissions_are_identical_for_all_callers() {
             state.permits("implement") || state.permits("retry") || state.permits("reopen"));
         assert_eq!(IntentAction::Validate.permitted_by(state),state.permits("validate"));
         assert_eq!(IntentAction::Merge.permitted_by(state),state.permits("approve"));
+        assert_eq!(IntentAction::Accept.permitted_by(state),
+            matches!(state,TicketState::TargetMainConfirmed|TicketState::WaitingAcceptance));
     }
 }
 

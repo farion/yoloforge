@@ -27,7 +27,7 @@ def outputs():
     assert len({row[0] for row in rows}) == len(rows)
     assert len({row[1] for row in rows}) == len(rows)
     allowed = {"edit", "cancel", "prompt", "retry", "validate", "reopen", "enqueue",
-               "answer", "implement", "close", "reconcile", "handoff", "approve", "manual"}
+               "answer", "implement", "close", "reconcile", "handoff", "approve", "accept", "manual"}
     for row in rows:
         parent = next(candidate for candidate in rows if candidate[1] == row[2])
         assert parent[1] == parent[2]
@@ -58,7 +58,6 @@ def outputs():
     java[-1] = java[-1][:-1] + ";"
     java += [
         "    static final String CAPABILITY=" + quote(settings["capability"]) + ";",
-        "    static final long COMPLETION_VISIBLE_MS=" + settings["completion_visible_ms"] + "L;",
         "    final String code,lifecycle,column,de,en,actions,tone;",
         "    final boolean attention;",
         "    IntentState(String code,String lifecycle,String column,String de,String en,String actions,boolean attention,String tone) {",
@@ -83,7 +82,7 @@ def outputs():
         "}", "",
     ]
     columns = {"Orchestrator": "Orchestrator", "Implementer": "Implementer",
-               "Validation": "Validierung", "Completed": "Erledigt (2 Minuten)",
+               "Validation": "Validierung", "Completed": "Nicht im Overview",
                "Hidden": "Nicht im Overview"}
     doc = ["# Gemeinsamer Intent-Zustandsvertrag", "",
            "Generiert aus `shared/intent-states.tsv`. Android und Desktop verwenden",
@@ -95,26 +94,26 @@ def outputs():
              "Schema 92 unterscheidet wartende, startende, laufende und wiederhergestellte Reviews.", "",
              "Schema 94 überträgt den konkreten Runner-Wiederanlaufschritt als typisierte Aktion;",
              "Diagnosetexte bestimmen keinen Intent-Status.", "",
-           "`Erledigt` zeigt bestätigte Abschlüsse für höchstens 120.000 ms ab",
-           "`state_changed_unix_ms` (bei zukünftiger Serverzeit ab erster Beobachtung).",
-           "Titel- und Erläuterungsänderungen verlängern die Anzeige nicht.",
-           "Danach bleiben diese Intents im Archiv, nicht im Overview.",
-           "Ohne gültigen Zustandszeitpunkt wird keine neue Erledigt-Anzeige erfunden.",
+            "Seit Schema 97 bleiben technisch abgeschlossene Intents in `Warten auf Abnahme`,",
+            "bis ein Benutzer den Intent abnimmt. `accepted` erscheint als `Abgeschlossen` im Archiv.",
+            "Die Abnahme verändert weder das Git-Ergebnis noch die bisherige Session.",
            "`draft` und `cancelled` werden nie im Overview angezeigt.", "",
-           "`done` bezeichnet einen belegten Abschluss ohne Git-Übernahme;",
+            "`done` bezeichnet einen früheren Abschluss; `waiting_acceptance` wartet nach einem",
+            "Review ohne Git-Übernahme auf die Abnahme.",
             "`target_main_confirmed` bezeichnet aus Kompatibilitätsgründen den Git-Abschluss",
             "im maßgeblichen Factory-Stand. Eine lokale Kopie oder ein Runner-Abgleich",
             "ist dafür keine Voraussetzung und kann diesen Abschluss nicht zurückstufen.",
             "`target_main_blocked` ist entfernt; alte Nachrichten werden als",
             "`target_main_pending` gelesen. Lokale Änderungen werden ausschließlich",
             "nach ausdrücklichem Einreichen zur Factory übertragen.", "",
-             "Erforderliches koordiniertes Update: Factory/API (Schema 94),",
+              "Erforderliches koordiniertes Update: Factory/API (Schema 97),",
            "Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich",
            "abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.", "",
            "| Kennung | Deutsch | English | Overview |",
            "| --- | --- | --- | --- |"]
     for code, variant, parent, column, de, en, actions in rows:
-        doc.append(f"| `{code}` | {de} | {en} | {columns[column]} |")
+        overview = "Warten auf Abnahme" if "accept" in actions.split(",") else columns[column]
+        doc.append(f"| `{code}` | {de} | {en} | {overview} |")
     return {JAVA: "\n".join(java), DOC: "\n".join(doc) + "\n"}
 
 
@@ -128,7 +127,6 @@ def verify_java():
         harness.write_text("""package dev.yoloforge.mobile;
 final class CheckIntentStates {
     public static void main(String[] args) {
-        if(IntentState.COMPLETION_VISIBLE_MS!=120000L) throw new AssertionError();
         for(IntentState state:IntentState.values()) {
             if(IntentState.parse(state.code)!=state) throw new AssertionError();
             System.out.println(String.join("\\t",state.code,state.name(),state.lifecycle,

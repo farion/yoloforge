@@ -253,8 +253,6 @@ pub(super) fn install_contract(tx: &Transaction<'_>) -> Result<()> {
             (project_id,factory_intent_lifecycle(status),created_ms,id);
         CREATE INDEX IF NOT EXISTS tickets_execution_lifecycle ON tickets
             (execution_command,factory_intent_lifecycle(status));
-        CREATE INDEX IF NOT EXISTS tickets_completion_recent ON tickets
-            (factory_intent_lifecycle(status),state_changed_ms DESC,id);
         SET CONSTRAINTS ALL DEFERRED;")).map_err(|error| {
                 eprintln!("Canonical state contract: {error:?}"); StoreError::Internal
             })?;
@@ -372,14 +370,6 @@ mod tests {
             assert_eq!(phase,state.lifecycle().code());
             assert_eq!(attention,state.requires_attention());
         }
-        tx.execute_batch("SET LOCAL enable_seqscan=off").unwrap();
-        let plan=tx.prepare("EXPLAIN SELECT id FROM tickets
-            WHERE factory_intent_lifecycle(status)='done' AND state_changed_ms>$1
-            ORDER BY state_changed_ms DESC,id LIMIT 25").unwrap()
-            .query_map([0_u64],|r|r.get::<_,String>(0)).unwrap()
-            .collect::<pg::Result<Vec<_>>>().unwrap().join("\n");
-        assert!(plan.contains("tickets_completion_recent"),"{plan}");
-        tx.execute_batch("SET LOCAL enable_seqscan=on").unwrap();
         let owner=Store::create_stream_in(&tx,&CreateStream {
             request_id:RequestId::new(),project_id:project.id,runner_id:RunnerId::new(),
             goal:"Typed discussion transitions".into(),ticket_ids:vec![ticket.id],
@@ -545,15 +535,15 @@ mod tests {
             AND kind='ticket.updated' ORDER BY sequence DESC LIMIT 1",[ticket.id.to_string()],|r|r.get(0)).unwrap();
         let payload=structured_storage::event_payloads_by_sequences(&tx,&[event_sequence]).unwrap();
         assert_eq!(payload[&event_sequence]["state_changed_unix_ms"],completion_time);
-        assert!(tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
-            [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+             [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
         tx.execute("UPDATE tickets SET status='done',routing_note='original receipt note' WHERE id=$1",
             [ticket.id.to_string()]).unwrap();
         migrate(&tx).unwrap();
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainConfirmed);
         tx.execute("UPDATE tickets SET routing_note='arbitrary prose' WHERE id=$1",[ticket.id.to_string()]).unwrap();
-        assert!(tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
-            [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+             [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
         // Simulate pre-86 rows in this one isolated schema. The one-time
         // classifier must retain the original prose, never replay the work.
         tx.execute("UPDATE tickets SET status='done',execution_command=NULL,routing_note=$1 WHERE id=$2",
@@ -570,7 +560,7 @@ mod tests {
         drop(tx); // rollback the simulated legacy data
         drop(connection);
         for forged in [TicketState::TargetMainConfirmed,TicketState::DiscussionNeedsDecision,
-            TicketState::DiscussionClosed,TicketState::Done] {
+            TicketState::DiscussionClosed,TicketState::Done,TicketState::WaitingAcceptance,TicketState::Accepted] {
             assert!(store.update_ticket(ticket.id,UpdateTicket {
                 request_id:RequestId::new(),expected_revision:ticket.revision,title:None,description:None,
                 acceptance_criteria:None,priority:None,status:Some(forged),
@@ -614,7 +604,6 @@ mod tests {
                 db.execute_batch(include_str!("../../postgres/071_ticket_archive.sql")).unwrap();
                 db.execute_batch("DROP INDEX tickets_project_lifecycle;
                     DROP INDEX tickets_execution_lifecycle;
-                    DROP INDEX tickets_completion_recent;
                     DROP FUNCTION factory_intent_lifecycle(text);
                     DROP FUNCTION factory_intent_needs_attention(text);
                     ALTER TABLE tickets DROP CONSTRAINT tickets_canonical_draft;

@@ -83,17 +83,15 @@ pub(super) fn paged_intent_tickets(tx: &Transaction<'_>) -> Result<(Vec<Ticket>,
             summaries.insert(project.parse().map_err(|_| StoreError::Internal)?, IntentArchiveSummary { count, version });
         }
     }
-    // The Overview keeps recent successes visible for two minutes without
-    // reintroducing older standalone archive records to the snapshot.
     let mut statement = tx.prepare(
         "WITH archived AS MATERIALIZED (SELECT * FROM archived_intents)
          SELECT t.id, a.id IS NOT NULL
          FROM tickets t LEFT JOIN archived a ON a.id=t.id
-         WHERE (a.id IS NULL OR a.has_context OR (t.status<>'cancelled' AND t.state_changed_ms >= $1::bigint))
+         WHERE (a.id IS NULL OR a.has_context)
            AND NOT EXISTS (SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
          ORDER BY t.rowid NULLS FIRST"
     )?;
-    let selected = statement.query_map([crate::unix_ms().saturating_sub(120_000)], |row| {
+    let selected = statement.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?.parse::<TicketId>().map_err(|_| pg::Error::Conversion)?,
             row.get::<_, bool>(1)?,

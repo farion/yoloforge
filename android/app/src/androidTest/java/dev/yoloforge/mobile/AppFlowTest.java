@@ -28,17 +28,18 @@ import org.json.JSONObject;
 /** Real Rust-server acceptance supplied by scripts/smoke-android.py; no model calls. */
 @RunWith(AndroidJUnit4.class)
 public final class AppFlowTest {
-    @Test public void overviewShowsRoutingAndExpiresCompletedIntents() throws Exception {
+    @Test public void overviewShowsRoutingAndWaitsForAcceptance() throws Exception {
         IntentFlow flow=new IntentFlow(null);
         JSONObject ticket=new JSONObject().put("status","backlog");
-        assertEquals(IntentFlow.ROUTING,flow.stage(ticket,200_000));
+        assertEquals(IntentFlow.ROUTING,flow.stage(ticket));
         ticket.put("draft",true).put("status","draft");
-        assertEquals(-1,flow.stage(ticket,200_000));
-        ticket.put("draft",false).put("status","done").put("state_changed_unix_ms",200_000).put("updated_unix_ms",200_000);
-        assertEquals(IntentFlow.RESULT,flow.stage(ticket,319_999));
-        assertEquals(-1,flow.stage(ticket,320_000));
+        assertEquals(-1,flow.stage(ticket));
+        ticket.put("draft",false).put("status","waiting_acceptance").put("state_changed_unix_ms",1);
+        assertEquals(IntentFlow.RESULT,flow.stage(ticket));
+        ticket.put("status","accepted");
+        assertEquals(-1,flow.stage(ticket));
         ticket.put("status","cancelled");
-        assertEquals(-1,flow.stage(ticket,200_000));
+        assertEquals(-1,flow.stage(ticket));
     }
 
     @Test public void intentTitleUsesAStaticPlaceholderUntilGenerated() throws Exception {

@@ -529,6 +529,7 @@ pub enum IntentAction {
     Implement,
     Validate,
     Merge,
+    Accept,
 }
 impl IntentAction {
     /// State permission is shared by server and clients. Connection, revision,
@@ -539,6 +540,7 @@ impl IntentAction {
             Self::Implement=>state.permits("implement") || state.permits("retry") || state.permits("reopen"),
             Self::Validate=>state.permits("validate"),
             Self::Merge=>state.permits("approve"),
+            Self::Accept=>state.permits("accept"),
         }
     }
 }

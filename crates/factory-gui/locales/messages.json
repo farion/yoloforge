@@ -4021,6 +4021,22 @@
     "Erledigt",
     "Done"
   ],
+  "Warten auf Abnahme": [
+    "Warten auf Abnahme",
+    "Waiting for acceptance"
+  ],
+  "Intent abnehmen": [
+    "Intent abnehmen",
+    "Accept Intent"
+  ],
+  "Intent abgenommen.": [
+    "Intent abgenommen.",
+    "Intent accepted."
+  ],
+  "Weitere Intent-Aktionen": [
+    "Weitere Intent-Aktionen",
+    "More Intent actions"
+  ],
   "Entwürfe & neue Aufgaben": [
     "Entwürfe & neue Intents",
     "Drafts & new Intents"
@@ -4032,10 +4048,6 @@
   "Ergebnis": [
     "Ergebnis",
     "Result"
-  ],
-  "Erfolg bleibt 2 Minuten": [
-    "Erfolg bleibt 2 Minuten",
-    "Success stays for 2 minutes"
   ],
   "Zuordnung unbekannt": [
     "Zuordnung unbekannt",

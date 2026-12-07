@@ -159,7 +159,8 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
             line(row.reason.as_deref().unwrap_or("Aufgabe blockiert"), Error)
         }
         "ticket.updated" => match row.entity_state.as_deref()? {
-            "done" => line("Aufgabe abgeschlossen", Success),
+            "done" | "accepted" => line("Aufgabe abgeschlossen", Success),
+            "target_main_confirmed" | "waiting_acceptance" => line("Warten auf Abnahme", Info),
             "review" => line("Ergebnis liegt vor", Success),
             "validating" => line("Intent wartet auf Textprüfung durch den Reviewer", Info),
             "blocked" => line("Aufgabe blockiert", Error),

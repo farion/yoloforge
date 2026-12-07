@@ -1875,7 +1875,7 @@ impl Store {
                     };
                     let Some(runner) = runner else {
                         t.status=TicketState::WaitingRunner;
-                        super::routing::note(&tx, &mut t, "Auto benötigt einen verfügbaren, kompatiblen Runner für den bestätigten Projektstand. Runner starten oder auf typed-intent-state-v1 aktualisieren.")?;
+                        super::routing::note(&tx, &mut t, "Auto benötigt einen verfügbaren, kompatiblen Runner für den bestätigten Projektstand. Runner starten oder aktualisieren.")?;
                         continue;
                     };
                     (runner, Some(seed))
@@ -1891,7 +1891,7 @@ impl Store {
                         .min_by_key(|r| (counts.get(r).copied().unwrap_or(0), *r))
                     else {
                         t.status=TicketState::WaitingRunner;
-                        super::routing::note(&tx, &mut t, "Kompatiblen Runner starten oder auf typed-intent-state-v1 aktualisieren und die freigegebenen MCPs prüfen.")?;
+                        super::routing::note(&tx, &mut t, "Runner starten oder aktualisieren und die freigegebenen MCPs prüfen.")?;
                         continue;
                     };
                     (runner, conversion_seed)
