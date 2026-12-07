@@ -1177,7 +1177,8 @@ async fn run(mut args: Args) -> Result<()> {
                 }
                 waiting_for_registration = false;
                 if args.containment.is_none() {
-                    release_listener.start(&client, args.id, current.registration_id);
+                    release_listener.start(&client, args.id, current.registration_id,
+                        args.workspace_root.as_deref().expect("resolved runner workspace"));
                 }
                  if std::time::Instant::now() >= next_presence {
                      if args.managed_opencode.is_some() && mcp_probe.as_ref().is_none_or(|task| task.is_finished()) {

@@ -937,6 +937,13 @@ async fn advance(
         // Mark cache ownership before filesystem writes, including partial preparation failures.
         let input_prompt = if agent_can_handoff(&command) {
             format!("{}\n{}", spec.prompt, embedded_prompt!("implementer/factory-handoff.md"))
+        } else if spec.role==factory_protocol::releases::AGENT_ROLE {
+            let project=command.workspace_spec.as_ref().context("Project Engineer workspace missing")?.project_id;
+            let cache=crate::project_checks::cache(args.workspace_root.as_deref().context("Runner workspace missing")?,project)?;
+            format!("{}\n\nRunner-owned project tool/build cache: {}. Validation and Release receive this path as \
+                FACTORY_PROJECT_CACHE. Install tools only in this cache or other project-local caches; \
+                do not hardcode this machine-specific path into committed scripts.",
+                spec.prompt,crate::workspace::git_path(&cache)?)
         } else { spec.prompt.clone() };
         record.agent.as_mut().unwrap().input_prompt = Some(input_prompt.clone());
         tokio::task::block_in_place(|| journal.save(record))?;

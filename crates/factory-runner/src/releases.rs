@@ -23,6 +23,7 @@ impl Listener {
         client: &FactoryClient,
         runner: RunnerId,
         registration: RegistrationId,
+        cache_root: &Path,
     ) {
         if self
             .0
@@ -35,9 +36,10 @@ impl Listener {
             task.abort();
         }
         let client = client.clone();
+        let cache_root=cache_root.to_path_buf();
         self.0 = Some((
             registration,
-            tokio::spawn(listen(client, runner, registration)),
+            tokio::spawn(listen(client, runner, registration,cache_root)),
         ));
     }
 }
@@ -50,11 +52,11 @@ impl Drop for Listener {
     }
 }
 
-async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId) {
+async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:PathBuf) {
     loop {
         match client.next_project_check(runner,registration).await {
             Ok(Some(job))=>{
-                crate::project_checks::execute(&client,runner,registration,job).await;
+                crate::project_checks::execute(&client,runner,registration,job,&cache_root).await;
                 continue;
             },
             _=>{},
@@ -89,7 +91,7 @@ async fn listen(client: FactoryClient, runner: RunnerId, registration: Registrat
                 .listen_for_release(runner, registration, &observations)
                 .await
             {
-                Ok(Some(job)) => execute(&client, runner, registration, job).await,
+                Ok(Some(job)) => execute(&client, runner, registration, job,&cache_root).await,
                 Ok(None) => continue,
                 Err(_) => {}
             }
@@ -261,14 +263,17 @@ fn prepare(job: &Job) -> Result<(PathBuf, String, bool, tempfile::NamedTempFile)
     Ok((path, commit, dirty, file))
 }
 
-async fn execute(client: &FactoryClient, runner: RunnerId, registration: RegistrationId, job: Job) {
+async fn execute(client: &FactoryClient, runner: RunnerId, registration: RegistrationId, job: Job,cache_root:&Path) {
     let id = job.run.id;
     let report = |update| async move {
         client
             .update_release(runner, registration, id, &update)
             .await
     };
-    let result = execute_inner(&job, report).await;
+    let result = match crate::project_checks::cache(cache_root,job.run.project) {
+        Ok(cache)=>execute_inner_in(&job,report,Some(&cache)).await,
+        Err(error)=>Err(error),
+    };
     if let Err(error) = result {
         eprintln!("Release {id}: {error:#}");
         let log = format!("\nRelease failed: {error}\n");
@@ -281,7 +286,7 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
     }
 }
 
-async fn execute_inner<F, Fut>(job: &Job, report: F) -> Result<()>
+async fn execute_inner_in<F, Fut>(job: &Job, report: F,cache:Option<&Path>) -> Result<()>
 where
     F: Fn(Update) -> Fut,
     Fut: std::future::Future<Output = Result<Directive, factory_protocol::client::ClientError>>,
@@ -335,6 +340,7 @@ where
     command
         .env("FACTORY_RELEASE_ID", job.run.id.to_string())
         .env("FACTORY_RELEASE_RUNNER_ID", job.run.runner.to_string());
+    if let Some(cache)=cache {command.env("FACTORY_PROJECT_CACHE",cache);}
     for (key, value) in &job.run.attributes {
         command.env(
             format!("FACTORY_RELEASE_{key}"),

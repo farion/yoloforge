@@ -4,6 +4,14 @@ use factory_protocol::{client::FactoryClient,project_checks as wire,project_sync
 use std::{path::Path,process::Stdio,sync::{Arc,atomic::{AtomicU64,Ordering}},time::Duration};
 use tokio::{io::{AsyncRead,AsyncReadExt},process::Command,sync::mpsc};
 
+pub(crate) fn cache(root:&Path,project:ProjectId) -> Result<std::path::PathBuf> {
+    let base=root.join("project-automation");
+    factory_platform::private_dir(&base)?;
+    let path=base.join(project.to_string());
+    factory_platform::private_dir(&path)?;
+    Ok(path)
+}
+
 pub(crate) async fn publish_engineer(client: &FactoryClient,runner: RunnerId,reg: RegistrationId,
     checkout: &factory_protocol::releases::Checkout,command: CommandId) -> Result<()> {
     let checkout=checkout.clone();
@@ -54,7 +62,7 @@ async fn report(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,id:Requ
     anyhow::bail!("Factory unavailable; validation stopped without publishing success")
 }
 
-pub(crate) async fn execute(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:wire::Job) {
+pub(crate) async fn execute(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:wire::Job,cache_root:&Path) {
     let offset=Arc::new(AtomicU64::new(0));
     let mut heartbeat={
         let (client,offset,job)=(client.clone(),offset.clone(),job.clone());
@@ -69,7 +77,7 @@ pub(crate) async fn execute(client:&FactoryClient,runner:RunnerId,reg:Registrati
         })
     };
     let result=tokio::select! {
-        result=run(client,runner,reg,&job,&offset)=>result,
+        result=run(client,runner,reg,&job,&offset,cache_root)=>result,
         _=&mut heartbeat=>Err(anyhow::anyhow!("Runner validation lease could not be renewed; execution stopped")),
     };
     heartbeat.abort();
@@ -96,7 +104,7 @@ impl ProcessGroup {
 impl Drop for ProcessGroup {fn drop(&mut self) {self.stop();}}
 
 async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire::Job,
-    offset:&AtomicU64) -> Result<()> {
+    offset:&AtomicU64,cache_root:&Path) -> Result<()> {
     let directory=tempfile::Builder::new().prefix("factory-validation-").tempdir()?;
     let bundle=directory.path().join("candidate.bundle");
     client.sync_bundle(runner,reg,job.project,&project_sync::Download {oid:job.commit.clone(),from:None},&bundle).await?;
@@ -105,6 +113,9 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     let oid=job.commit.clone();
     tokio::task::spawn_blocking(move ||prepare(&source,&bundle,&oid)).await??;
     let script=root.join(wire::SCRIPT);
+    let entry=crate::workspace::git(&root,&["ls-tree","-z",&job.commit,"--",wire::SCRIPT])?;
+    ensure!(entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "),
+        "Validation script must be an ordinary tracked file");
     ensure!(script.is_file() && !script.is_symlink(),"Missing ordinary tracked .factory/validate.sh; Project Engineer setup required");
     let mut command=Command::new("bash");
     command.arg("--").arg(crate::workspace::git_path(&script)?.as_ref()).current_dir(&root)
@@ -121,7 +132,8 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     }
     command.env("FACTORY_VALIDATION_COMMIT",&job.commit)
         .env("FACTORY_VALIDATION_RUNNER_ID",runner.to_string())
-        .env("FACTORY_VALIDATION_ID",job.id.to_string());
+        .env("FACTORY_VALIDATION_ID",job.id.to_string())
+        .env("FACTORY_PROJECT_CACHE",cache(cache_root,job.project)?);
     #[cfg(unix)]
     command.process_group(0);
     let mut child=command.spawn().context("Cannot start validation Bash interpreter")?;
