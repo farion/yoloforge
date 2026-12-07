@@ -3,6 +3,18 @@ use factory_protocol::{project_checks as wire, releases};
 
 const LEASE: u64=30_000;
 
+fn append_output(log:&mut Vec<u8>,input:&wire::Update) -> Result<bool> {
+    let offset=usize::try_from(input.offset).map_err(|_|StoreError::WorkConflict)?;
+    if offset>log.len() {return Err(StoreError::WorkConflict);}
+    if offset<log.len() {
+        let end=offset.checked_add(input.log.len()).ok_or(StoreError::WorkConflict)?;
+        if log.get(offset..end)!=Some(input.log.as_bytes()) {return Err(StoreError::WorkConflict);}
+        return Ok(false);
+    }
+    log.extend_from_slice(input.log.as_bytes());
+    Ok(true)
+}
+
 pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Result<()> {
     db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms)
         VALUES($1,$2,$3,'queued',$4) ON CONFLICT(integration,commit_oid) WHERE state<>'interrupted' DO NOTHING",
@@ -214,16 +226,12 @@ impl Store {
             params![id.to_string(),runner.to_string(),registration.to_string(),crate::unix_ms()],
             |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Vec<u8>>(3)?))).optional()?;
         let Some((integration,project,commit,mut log))=row else {return Ok(false);};
-        if input.offset>log.len() as u64 {return Err(StoreError::WorkConflict);}
-        if input.offset<log.len() as u64 {
-            let end=(input.offset as usize).saturating_add(input.log.len());
-            if log.get(input.offset as usize..end)!=Some(input.log.as_bytes()) {return Err(StoreError::WorkConflict);}
+        if !append_output(&mut log,&input)? {
             db.execute("UPDATE project_validation_runs SET lease_until=$1 WHERE id=$2",
                 params![crate::unix_ms()+LEASE,id.to_string()])?;
             db.commit()?;
             return Ok(true);
         }
-        log.extend_from_slice(input.log.as_bytes());
         let state=match input.exit_code {
             None=>"running",Some(0)=>"succeeded",
             Some(_)=>if input.script_error {"script_error"} else {"failed"},
@@ -292,5 +300,34 @@ impl Store {
             Err(error)=>return Err(error),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stateless_validation_log_retries_are_idempotent_and_cannot_rewrite_output() {
+        let mut log=Vec::new();
+        let first=wire::Update {offset:0,log:"prüfen\n".into(),..Default::default()};
+        assert!(append_output(&mut log,&first).unwrap());
+        assert!(!append_output(&mut log,&first).unwrap());
+        assert_eq!(String::from_utf8(log.clone()).unwrap(),"prüfen\n");
+        let bad=wire::Update{log:"rewrite".into(),..first.clone()};
+        assert!(append_output(&mut log,&bad).is_err());
+        let gap=wire::Update{offset:100,..first.clone()};
+        assert!(append_output(&mut log,&gap).is_err());
+        let next=wire::Update{offset:log.len() as u64,log:"ok\n".into(),..Default::default()};
+        assert!(append_output(&mut log,&next).unwrap());
+        assert_eq!(String::from_utf8(log).unwrap(),"prüfen\nok\n");
+    }
+    #[test]
+    fn stateless_engineer_migration_preserves_existing_sessions_and_uses_typed_relations() {
+        let sql=include_str!("../../postgres/100_project_engineer.sql");
+        assert!(sql.contains("REFERENCES project_integrations(sequence)"));
+        assert!(sql.contains("WHERE state<>'interrupted'"));
+        assert!(!sql.to_lowercase().contains("json"));
+        assert!(!sql.contains("DROP TABLE"));
+        assert!(!sql.contains("DELETE FROM release_agents"));
     }
 }
