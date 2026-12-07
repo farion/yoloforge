@@ -93,7 +93,8 @@ pub(crate) fn resolve_legacy(
     db.busy_timeout(std::time::Duration::from_secs(3))?;
     let tx = db.transaction()?;
     let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    ensure!((21..=23).contains(&version), "Repository journal needs migration to schema 23; start the matching Runner before sync");
+    ensure!((21..=crate::journal::SCHEMA_VERSION).contains(&version),
+        "Repository journal needs migration; start the matching Runner before sync");
     let (saved_server, saved_runner): (String, String) = tx.query_row(
         "SELECT server,runner FROM identity WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
