@@ -1,0 +1,71 @@
+//! Project-specific scripts selected by the Engineer, executed by the Runner.
+use factory_core::*;
+use serde::{Deserialize, Serialize};
+
+pub const CAPABILITY: &str = "project-checks-v1";
+pub const SCRIPT: &str = ".factory/validate.sh";
+pub const RELEASE_REQUEST: &str = "FACTORY_RELEASE_REQUEST:";
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Observation {
+    pub commit: String,
+    pub validation: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Run {
+    pub id: RequestId,
+    pub integration: u64,
+    pub project: ProjectId,
+    pub commit: String,
+    pub state: String,
+    pub runner: Option<RunnerId>,
+    pub started_ms: u64,
+    pub finished_ms: Option<u64>,
+    pub exit_code: Option<i32>,
+    pub log: String,
+    pub engineer: Option<CommandId>,
+    pub next_action: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Job {
+    pub id: RequestId,
+    pub project: ProjectId,
+    pub commit: String,
+    pub branch: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Update {
+    /// Byte offset makes retries idempotent, including after a lost response.
+    pub offset: u64,
+    pub log: String,
+    pub exit_code: Option<i32>,
+    pub script_error: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Publish {
+    pub command: CommandId,
+    pub oid: String,
+}
+
+pub fn release_request(text: &str) -> Option<crate::releases::Values> {
+    let line = text.lines().find_map(|line| line.strip_prefix(RELEASE_REQUEST))?;
+    serde_json::from_str(line).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chat_release_requests_require_an_explicit_typed_control_line() {
+        assert!(release_request("Please create a release").is_none());
+        assert!(release_request("`FACTORY_RELEASE_REQUEST:{}`").is_none());
+        assert!(release_request("FACTORY_RELEASE_REQUEST:[]").is_none());
+        let value=release_request("Ready\nFACTORY_RELEASE_REQUEST:{\"PUSH\":false}").unwrap();
+        assert_eq!(value["PUSH"],false);
+    }
+}

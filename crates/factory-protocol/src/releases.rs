@@ -154,6 +154,8 @@ pub struct Checkout {
 pub struct Observation {
     pub checkout: Checkout,
     pub configuration: Configuration,
+    #[serde(default)]
+    pub checks: crate::project_checks::Observation,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

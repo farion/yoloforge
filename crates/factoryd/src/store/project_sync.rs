@@ -1049,7 +1049,7 @@ impl Store {
         // Conflict tips must be retrievable too: otherwise the prescribed
         // manual merge cannot be performed on a runner that lacks those commits.
         if !valid_git_oid(oid) || s.head.as_deref() != Some(oid) && !s.conflict.iter().any(|tip| tip == oid)
-            && !db.query_row("SELECT EXISTS(SELECT 1 FROM project_integrations WHERE project_id=$1 AND (oid=$2 OR base_oid=$2))",
+            && !db.query_row("SELECT EXISTS(SELECT 1 FROM project_integrations WHERE project_id=$1 AND (oid=$2 OR base_oid=$2 OR resolution_oid=$2))",
                 params![id.to_string(),oid], |r| r.get::<_, bool>(0))? {
             return Err(StoreError::WorkConflict);
         }
