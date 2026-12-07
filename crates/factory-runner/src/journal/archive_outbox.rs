@@ -1533,6 +1533,53 @@ mod tests {
     }
 
     #[test]
+    fn grep_ignore_case_upgrade_preserves_absent_null_false_true_and_existing_messages() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("archive.db");
+        let mut db=Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
+        let old_ddl=DDL.lines().filter(|line|!line.contains("ignore_case")).collect::<Vec<_>>().join("\n");
+        db.execute_batch(&old_ddl).unwrap();
+        let existing=CommandId::new();
+        insert_command(&db,existing);
+        let tx=db.transaction().unwrap();
+        save(&tx,&record(existing)).unwrap();
+        tx.commit().unwrap();
+        db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id)
+            VALUES(?1,0,1,'original')",[existing.to_string()]).unwrap();
+        let tx=db.transaction().unwrap();
+        migrate_grep_ignore_case(&tx).unwrap();
+        migrate_grep_ignore_case(&tx).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(db.query_row("SELECT message_id FROM archive_native",[],|r|r.get::<_,String>(0)).unwrap(),"original");
+        let id=CommandId::new();
+        insert_command(&db,id);
+        let mut original=record(id);
+        let mut messages=Vec::new();
+        for collection in ["content","parts"] {
+            for nested in [false,true] {
+                for input in [json!({"pattern":"fixture"}),json!({"pattern":"fixture","ignoreCase":null}),
+                    json!({"pattern":"fixture","ignoreCase":false}),json!({"pattern":"fixture","ignoreCase":true})] {
+                    let part=if nested {json!({"type":"tool","name":"grep","state":{"status":"completed","input":input}})}
+                        else {json!({"type":"tool","name":"grep","input":input})};
+                    messages.push(json!({"id":format!("msg_{}",messages.len()),"type":"assistant",(collection):[part]}));
+                }
+            }
+        }
+        original.archive.pending=Some(ArchiveBatch {session_id:"ses".into(),revision:1,captured_unix_ms:1,
+            final_scan_complete:true,messages});
+        let tx=db.transaction().unwrap();
+        save(&tx,&original).unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        let db=Connection::open(&path).unwrap();
+        assert_eq!(serde_json::to_vec(&load(&db,id).unwrap().pending).unwrap(),
+            serde_json::to_vec(&original.archive.pending).unwrap());
+        assert!(db.execute("UPDATE archive_native_content SET state_input_ignore_case_state=2,
+            state_input_ignore_case_value=NULL WHERE command_id=?1",[id.to_string()]).is_err());
+    }
+
+    #[test]
     fn shell_max_upgrade_retains_existing_messages_and_roundtrips_all_slots() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("archive.db");
