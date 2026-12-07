@@ -401,7 +401,15 @@ mod tests {
         let output=ctx.run(egui::RawInput::default(),|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
         });
-        let text=crate::tests::texts(&output);
+        fn collect(shape:&egui::Shape,text:&mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(value)=>text.push(value.galley.text().to_owned()),
+                egui::Shape::Vec(values)=>for value in values {collect(value,text);},
+                _=>{},
+            }
+        }
+        let mut text=Vec::new();
+        for value in &output.shapes {collect(&value.shape,&mut text);}
         assert!(text.iter().any(|text|text.contains(crate::tr!("Integrationsvalidierung"))));
         assert!(text.iter().any(|text|text.contains(crate::tr!("Fehlgeschlagen"))));
     }
