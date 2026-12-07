@@ -387,18 +387,18 @@ pub(super) fn prepare_title(
     Ok(false)
 }
 
-/// Also name older intents and queued intents that are not ready to dispatch.
-/// Backfill does not change their execution decision or status.
-pub(super) fn backfill_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
+/// Name intents the dispatch pass could not process, including newly queued
+/// ones. The project Orchestrator is independent of the Implementer's Runner
+/// selection and capacity; naming does not change the execution assignment.
+pub(super) fn advance_queued_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     let now = super::super::unix_ms();
     let candidates=super::relational::select_tickets(tx,"SELECT t.id FROM tickets t WHERE t.project_id=$1
-        AND t.prompt IS NOT NULL AND t.intent_title IS NULL AND t.requested_runner IS NULL
+        AND t.prompt IS NOT NULL AND t.intent_title IS NULL
         AND (NOT $3 OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id))
-        AND ((t.draft AND t.title_input_event IS NOT NULL) OR
-            (NOT t.draft AND (t.requested_session IS NOT NULL OR COALESCE(t.intent_title_requested_ms,t.created_ms)<=$4)))
+        AND (NOT t.draft OR t.title_input_event IS NOT NULL)
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
         AND (t.draft OR NOT EXISTS(SELECT 1 FROM task_edits e WHERE e.ticket_id=t.id AND e.expires_ms>$2))
-        ORDER BY t.rowid",params![p.project_id.to_string(),now,p.runner_ids.is_empty(),now.saturating_sub(10_000)])?;
+        ORDER BY t.rowid",params![p.project_id.to_string(),now,p.runner_ids.is_empty()])?;
     for mut ticket in candidates {
         tx.execute_batch("SAVEPOINT intent_title")?;
         match evaluate(tx, p, &mut ticket, None, Vec::new(), true) {

@@ -580,6 +580,61 @@ fn title_request(store: &Store, runner: RunnerId) -> RunnerCommand {
 }
 
 #[test]
+#[ignore = "Requires explicit permission to start a test database"]
+fn queued_intents_get_a_title_on_the_first_tick_without_an_implementation_slot() {
+    for pinned_offline in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("early-titles");
+        let store = Store::open_test(&path).unwrap();
+        let project = store.create_project(CreateProject {
+            logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+            name: "Early titles".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+        }).unwrap();
+        configure_models(&store);
+        let runner = RunnerId::new();
+        let selected = pinned_offline.then(RunnerId::new);
+        if let Some(selected) = selected {
+            let db = factoryd::database::Connection::open_test(&path).unwrap();
+            db.execute("INSERT INTO runner_identities(id,name) VALUES($1,'Offline Runner')",
+                [selected.to_string()]).unwrap();
+        }
+        let save = |prompt: &str, runner_id: Option<RunnerId>| store.submit_task(SubmitTask {
+            task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+                project_id: project.id, requested_session: None, prompt: prompt.into(), images: vec![] },
+            files: vec![], draft: false, edit_token: None, include_project_knowledge: false,
+            runner_selection: runner_id.map(|runner_id| IntentRunnerSelection { runner_id: Some(runner_id) }),
+        }).unwrap();
+        let first = save("Occupy one implementation slot", None);
+        store.autostart_runner(runner).unwrap();
+        let policy = store.scheduler_policy(project.id).unwrap().unwrap();
+        store.set_scheduler(project.id, SetScheduler {
+            request_id: RequestId::new(), expected_revision: policy.revision, enabled: true,
+            runner_ids: vec![runner], max_parallel: if pinned_offline { 2 } else { 1 },
+        }).unwrap();
+        let naming = title_request(&store, runner);
+        decide(&store, &naming, r#"{"intent_title":"Occupy one slot"}"#);
+        store.scheduler_tick().unwrap();
+        let active = store.task_payload(first.id).unwrap().execution_command.unwrap();
+
+        let queued = save("Improve queued search", selected);
+        store.scheduler_tick().unwrap();
+        let naming = store.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
+            .is_some_and(|s| s.role == "orchestrator" && s.read_only && s.prompt.contains("Improve queued search")))
+            .expect("the first tick should already start title generation");
+        let waiting = store.task_payload(queued.id).unwrap();
+        assert_eq!(waiting.status, if pinned_offline { TicketState::WaitingRunner } else { queued.status });
+        decide(&store, &naming, r#"{"intent_title":"Improve search"}"#);
+        store.scheduler_tick().unwrap();
+        let titled = store.task_payload(queued.id).unwrap();
+        assert_eq!(titled.intent_title.as_deref(), Some("Improve search"));
+        assert_eq!(titled.status, waiting.status);
+        assert_eq!(titled.requested_runner, selected);
+        assert_eq!(titled.execution_command, None);
+        assert_eq!(store.task_payload(first.id).unwrap().execution_command, Some(active));
+    }
+}
+
+#[test]
 fn draft_title_uses_first_saved_input_and_only_changes_on_changed_submission() {
     for changed_attachment in [false, true] {
         let dir = tempfile::tempdir().unwrap();

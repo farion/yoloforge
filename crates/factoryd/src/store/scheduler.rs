@@ -1173,7 +1173,11 @@ mod automatic_runner_tests {
         store.scheduler_tick().unwrap();
         let waiting = store.snapshot().unwrap().tickets.into_iter().find(|t| t.id == queued.id).unwrap();
         assert_eq!(waiting.status, TicketState::WaitingRunner);
-        assert!(store.pending(default).unwrap().is_empty());
+        assert!(waiting.execution_command.is_none());
+        let preparations = store.pending(default).unwrap();
+        let snapshot = store.snapshot().unwrap();
+        assert!(preparations.iter().all(|c| snapshot.streams.iter()
+            .any(|s| s.id == c.stream_id && s.ticket_ids.is_empty())));
 
         // The title protocol is independent of runner selection; feed a ready title.
         store.0.get().unwrap().execute("UPDATE tickets SET intent_title='Pinned intent' WHERE id=$1",
@@ -1181,7 +1185,7 @@ mod automatic_runner_tests {
         store.observe_automatic_runner(chosen, true, false, false).unwrap();
         store.scheduler_tick().unwrap();
         assert!(store.pending(chosen).unwrap().iter().any(|c| c.kind == CommandKind::PrepareWorkspace));
-        assert!(store.pending(default).unwrap().is_empty());
+        assert_eq!(store.pending(default).unwrap(), preparations);
         assert_eq!(store.scheduler_policy(project.id).unwrap().unwrap().runner_ids, vec![default]);
     }
 
@@ -1801,7 +1805,7 @@ impl Store {
                         }
                     }
                 }
-                super::routing::backfill_titles(&tx, &p)?;
+                super::routing::advance_queued_titles(&tx, &p)?;
                 continue;
             }
             let (mut active,mut counts)=capacity(&tx,p.project_id,&p.runner_ids)?;
@@ -2099,7 +2103,8 @@ impl Store {
                 )?;
               }
             }
-            super::routing::backfill_titles(&tx, &p)?;
+            // Same tick as dispatch, including when all Implementer slots are full.
+            super::routing::advance_queued_titles(&tx, &p)?;
             tx.execute_batch("SAVEPOINT memory_extraction")?;
             match super::memory::tick(&tx, &p, memory_inputs.get(&p.project_id)) {
                 Ok(()) => {}
