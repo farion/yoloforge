@@ -1,6 +1,35 @@
 use super::*;
 
 impl Store {
+    pub fn restart_implementation_with_prompt(&self, id: TicketId, body: PromptSession) -> Result<Ticket> {
+        let result = self.mutate(body.request_id, &format!("intent.implementation_prompt/{id}"), &body, |tx| {
+            manual_sessions::validate_prompt(&body)?;
+            draft_resets::require_not_resetting(tx, id)?;
+            let mut ticket = relational::select_tickets(tx,
+                "SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
+                 WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                [id.to_string()])?.pop().ok_or(StoreError::NotFound)?;
+            if !ticket.status.permits("implementation_prompt") {
+                return Err(StoreError::WorkConflict);
+            }
+            require_idle(tx, &ticket)?;
+            let previous = ticket.execution_command;
+            clear_assignment(tx, &mut ticket)?;
+            for step in ["review", "review_workspace", "rework", "integration"] {
+                delivery::clear(tx, id, step)?;
+            }
+            ticket.status = TicketState::ImplementationQueued;
+            ticket.routing_note = "Folgeprompt zur Umsetzung eingereiht.".into();
+            scheduler::save_ticket(tx, &mut ticket)?;
+            event(tx, "implementation.restart", id.to_string(), &serde_json::json!({
+                "previous_command": previous, "followup": body,
+            }))?;
+            Ok(ticket)
+        });
+        if result.is_ok() { self.wake_scheduler(); }
+        result
+    }
+
     pub fn run_intent_action(&self, id: TicketId, body: RunIntentAction, device: Option<DeviceId>) -> Result<Ticket> {
         let action = body.action;
         let result = self.mutate(body.request_id, &format!("intent.action/{id}"), &body, |tx| {
@@ -64,18 +93,7 @@ impl Store {
             match body.action {
                 IntentAction::Accept => unreachable!("handled before work actions"),
                 IntentAction::Requeue | IntentAction::Implement => {
-                    routing::close_clarification(tx, id)?;
-                    if let Some(command) = &current {
-                        questions::close(tx, command.id)?;
-                    }
-                    tx.execute("UPDATE manual_sessions SET held=0 WHERE ticket_id=$1", [id.to_string()])?;
-                    tx.execute("UPDATE validations SET retired=1 WHERE ticket_id=$1", [id.to_string()])?;
-                    tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [id.to_string()])?;
-                    tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [id.to_string()])?;
-                    tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [id.to_string()])?;
-                    ticket.execution_command = None;
-                    ticket.requested_session = None;
-                    ticket.session_prompt_request = None;
+                    clear_assignment(tx, &mut ticket)?;
                     ticket.status = if body.action == IntentAction::Implement {
                         TicketState::ImplementationQueued
                     } else { TicketState::Backlog };
@@ -161,6 +179,36 @@ impl Store {
     }
 }
 
+fn clear_assignment(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
+    routing::close_clarification(tx, ticket.id)?;
+    if let Some(command) = ticket.execution_command {
+        questions::close(tx, command)?;
+    }
+    let id = ticket.id.to_string();
+    tx.execute("UPDATE manual_sessions SET held=0 WHERE ticket_id=$1", [&id])?;
+    tx.execute("UPDATE validations SET retired=1 WHERE ticket_id=$1", [&id])?;
+    tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [&id])?;
+    tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [&id])?;
+    tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [&id])?;
+    ticket.execution_command = None;
+    ticket.requested_session = None;
+    ticket.session_prompt_request = None;
+    Ok(())
+}
+
+pub(super) fn implementation_followup(tx: &Connection, id: TicketId) -> Result<Option<PromptSession>> {
+    let seq: Option<u64> = tx.query_row("SELECT sequence FROM events e
+        WHERE aggregate_id=$1 AND kind='implementation.restart'
+        AND NOT EXISTS (SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id AND n.sequence>e.sequence
+            AND (n.kind IN ('discussion.restart','discussion.implement')
+                OR (n.kind='intent.action' AND n.action IN ('requeue','implement'))))
+        ORDER BY sequence DESC NULLS LAST LIMIT 1", [id.to_string()], |row| row.get(0)).optional()?;
+    let Some(seq) = seq else { return Ok(None); };
+    let payload = structured_storage::event_payloads_by_sequences(tx, &[seq])?
+        .remove(&seq).ok_or(StoreError::Internal)?;
+    Ok(Some(serde_json::from_value(payload["followup"].clone())?))
+}
+
 fn log_action(tx: &Transaction<'_>, ticket: &Ticket, body: &RunIntentAction,
     previous: Option<CommandId>, device: Option<DeviceId>) -> Result<()> {
     event(tx, "intent.action", ticket.id.to_string(), &serde_json::json!({
@@ -196,9 +244,10 @@ fn require_idle(tx: &Transaction<'_>, ticket: &Ticket) -> Result<()> {
 pub(super) fn priority_implementations(tx: &Transaction<'_>, project: ProjectId) -> Result<std::collections::BTreeSet<TicketId>> {
     let mut stmt = tx.prepare("SELECT DISTINCT t.id FROM tickets t JOIN events e ON e.aggregate_id=t.id
         WHERE t.project_id=$1 AND NOT t.draft AND factory_intent_lifecycle(t.status) IN ('backlog','ready')
-        AND e.kind='intent.action' AND e.action='implement'
+        AND (e.kind='implementation.restart' OR (e.kind='intent.action' AND e.action='implement'))
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id AND n.sequence>e.sequence
-            AND n.kind IN ('intent.action','scheduler.assigned'))")?;
+            AND (n.kind IN ('intent.action','discussion.restart','discussion.implement','implementation.restart')
+                OR (n.kind='scheduler.assigned' AND e.kind='intent.action')))")?;
     let rows = stmt.query_map([project.to_string()], |r| r.get::<_, String>(0))?;
     rows.map(|row| row?.parse().map_err(|_| StoreError::Internal)).collect()
 }

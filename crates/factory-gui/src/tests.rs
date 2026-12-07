@@ -2723,19 +2723,28 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
 
 #[test]
 fn completed_intent_reopens_from_the_composer_and_follows_the_discussion() {
+    completed_intent_follows_prompt(false);
+}
+
+#[test]
+fn waiting_acceptance_requeues_implementation_from_the_composer() {
+    completed_intent_follows_prompt(true);
+}
+
+fn completed_intent_follows_prompt(implementation: bool) {
     use crate::backend::Event;
 
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.server_capabilities.extend([DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into()]);
+        snapshot.server_capabilities.extend([DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into(), IMPLEMENTATION_PROMPT_CAPABILITY.into()]);
         let mut question = snapshot.questions[0].clone();
         question.external.payload = json!({"fields":[{
             "key":"response", "title":"Choose an answer", "type":"string", "required":true,
             "options":[{"value":"first", "label":"First answer"}, {"value":"second", "label":"Second answer"}]
         }]});
         snapshot.questions.clear();
-        snapshot.tickets[0].status = TicketState::Done;
+        snapshot.tickets[0].status = if implementation { TicketState::WaitingAcceptance } else { TicketState::DiscussionClosed };
         snapshot.commands[0].state = CommandState::Succeeded;
         let root = snapshot.commands[0].id;
         let snapshot = snapshot.clone();
@@ -2769,33 +2778,41 @@ fn completed_intent_reopens_from_the_composer_and_follows_the_discussion() {
         assert_eq!(app.session_prompts[&root].draft.prompt, prompt);
         assert!(app.settings.pending.is_empty());
         Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
+        if implementation {
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ValidationStarting;
+            let _ = draw(&mut app, vec![]);
+            assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))), Some(false));
+            assert_eq!(app.session_prompts[&root].draft.prompt, prompt);
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::WaitingAcceptance;
+        }
         let _ = draw(&mut app, vec![]);
         let submit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
         let text = draw(&mut app, click_events(submit.center()));
         assert!(text.iter().any(|text| text == prompt), "{text:?}");
         assert_eq!(app.settings.pending.len(), 1);
         let request = &app.settings.pending[0];
-        assert_eq!(request.path, format!("/v1/tasks/{intent}/discussion-prompt"));
+        let action = if implementation { "implementation-prompt" } else { "discussion-prompt" };
+        assert_eq!(request.path, format!("/v1/tasks/{intent}/{action}"));
         assert_eq!(request.body["prompt"], prompt);
 
         receipt.revision.0 += 1;
-        receipt.status = TicketState::DiscussionQueued;
+        receipt.status = if implementation { TicketState::ImplementationQueued } else { TicketState::DiscussionQueued };
         receipt.execution_command = None;
-        receipt.routing_note = DISCUSSION_OPEN_NOTE.into();
+        receipt.routing_note = if implementation { "Folgeprompt zur Umsetzung eingereiht." } else { DISCUSSION_OPEN_NOTE }.into();
         app.backend.emit_for_test(Event::Request(request.id, Ok(json!(receipt))));
         let _ = draw(&mut app, vec![]);
-        assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].routing_note, DISCUSSION_OPEN_NOTE);
+        assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].routing_note, receipt.routing_note);
         assert_eq!(app.tabs[0].root, root);
         assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))), Some(false));
 
         let mut updated = snapshot;
         let mut discussion = updated.commands[0].clone();
         discussion.id = CommandId::new();
-        discussion.state = CommandState::Pending;
-        discussion.agent_spec.as_mut().unwrap().discussion = true;
+        discussion.state = if implementation { CommandState::Succeeded } else { CommandState::Pending };
+        discussion.agent_spec.as_mut().unwrap().discussion = !implementation;
         let new_root = discussion.id;
         updated.commands.push(discussion);
-        updated.manual_sessions.push(new_root);
+        if !implementation { updated.manual_sessions.push(new_root); }
         updated.tickets[0] = receipt;
         updated.tickets[0].revision.0 += 1;
         updated.tickets[0].status = TicketState::InProgress;

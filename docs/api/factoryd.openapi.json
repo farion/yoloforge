@@ -14371,6 +14371,107 @@
         }
       }
     },
+    "/v1/tasks/{id}/implementation-prompt": {
+      "post": {
+        "operationId": "post_v1_tasks_id_implementation_prompt",
+        "tags": [
+          "review_routes"
+        ],
+        "summary": "Restart implementation with prompt",
+        "description": "Implemented by `review_routes::restart_implementation_with_prompt` in `crates/factoryd/src/review_routes.rs`.",
+        "x-rust-handler": "review_routes::restart_implementation_with_prompt",
+        "x-rust-source": "crates/factoryd/src/review_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.TicketId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/core.Ticket"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.PromptSession"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/commands/{id}/queued-prompt": {
       "post": {
         "operationId": "post_v1_commands_id_queued_prompt",
@@ -29416,7 +29517,8 @@
               "en": "Completed"
             },
             "actions": [
-              "reopen"
+              "reopen",
+              "implementation_prompt"
             ]
           },
           {
@@ -29937,7 +30039,8 @@
               "en": "Waiting for acceptance"
             },
             "actions": [
-              "accept"
+              "accept",
+              "implementation_prompt"
             ]
           },
           {
@@ -29948,7 +30051,8 @@
               "en": "Waiting for acceptance"
             },
             "actions": [
-              "accept"
+              "accept",
+              "implementation_prompt"
             ]
           },
           {
@@ -29959,7 +30063,8 @@
               "en": "Completed"
             },
             "actions": [
-              "reopen"
+              "reopen",
+              "implementation_prompt"
             ]
           },
           {

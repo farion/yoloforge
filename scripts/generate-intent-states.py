@@ -27,7 +27,7 @@ def outputs():
     assert len({row[0] for row in rows}) == len(rows)
     assert len({row[1] for row in rows}) == len(rows)
     allowed = {"edit", "cancel", "prompt", "retry", "validate", "reopen", "enqueue",
-               "answer", "implement", "close", "reconcile", "handoff", "approve", "accept", "manual"}
+               "answer", "implement", "close", "reconcile", "handoff", "approve", "accept", "manual", "implementation_prompt"}
     for row in rows:
         parent = next(candidate for candidate in rows if candidate[1] == row[2])
         assert parent[1] == parent[2]

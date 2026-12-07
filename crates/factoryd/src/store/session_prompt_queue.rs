@@ -21,10 +21,10 @@ impl Store {
                 let command = super::work::command(tx, id, owner.runner_id, owner.ownership_epoch)?;
                 (command, owner)
             } else {
-                let (command, owner, _) = super::manual_sessions::context(tx, root)?;
+                let (command, owner, ticket) = super::manual_sessions::context(tx, root)?;
                 // A takeover prompt already waiting behind this turn must not
                 // be overtaken by prompts sent through the native queue.
-                if super::manual_sessions::has_deferred(tx, root)? {
+                if ticket.status.blocks_implementation_prompt() || super::manual_sessions::has_deferred(tx, root)? {
                     return Err(StoreError::WorkConflict);
                 }
                 (command, owner)

@@ -1254,14 +1254,14 @@ impl TaskDialog {
     }
 
     pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App, blocked: Option<&'static str>, footer: &mut SessionPromptFooter) -> Option<u64> {
-        let reopen = self.draft.requested_session.and_then(|root| app.closed_discussion_ticket(root));
+        let reopen = self.draft.requested_session.and_then(|root| app.completed_prompt_ticket(root));
         self.show_prompt_in_session(ui, app, None, reopen, blocked, footer)
     }
 
     pub(crate) fn show_prompt_in_session(
         &mut self, ui: &mut egui::Ui, app: &mut App,
         direct: Option<(Option<&'static str>, Option<factory_protocol::directs::DirectSelection>)>,
-        reopen: Option<TicketId>,
+        reopen: Option<(TicketId, bool)>,
         session_blocked: Option<&'static str>,
         footer: &mut SessionPromptFooter,
     ) -> Option<u64> {
@@ -1276,12 +1276,15 @@ impl TaskDialog {
         let native_path = native_root.map(|id| format!("/v1/commands/{id}/queued-prompt"));
         let native_queue = reopen.is_none() && native_root.is_some_and(|id| app.native_prompt_queue(id));
         let normal_path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{root}/manual-prompt") };
-        let reopen_path = reopen.map(|ticket| format!("/v1/tasks/{ticket}/discussion-prompt"));
+        let reopen_path = reopen.map(|(ticket, implementation)| {
+            let action = if implementation { "implementation-prompt" } else { "discussion-prompt" };
+            format!("/v1/tasks/{ticket}/{action}")
+        });
         let path = reopen_path.as_ref().unwrap_or_else(|| if native_queue { native_path.as_ref().unwrap_or(&normal_path) } else { &normal_path });
         if self.request.is_none() {
             self.request = app.settings.pending.iter().find(|r|
                 r.server == self.draft.server && (r.path == normal_path || native_path.as_ref() == Some(&r.path)
-                    || r.path.ends_with("/discussion-prompt"))
+                     || r.path.ends_with("/discussion-prompt") || r.path.ends_with("/implementation-prompt"))
                     && r.body["request_id"] == json!(self.id)).map(|r| r.id);
         }
         if let Some(id) = self.request {
@@ -1329,7 +1332,7 @@ impl TaskDialog {
                 self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path.clone(), body));
                 submitted = self.request;
                 if let Some(tab) = app.tabs.iter_mut().find(|tab| tab.root == native_root.unwrap_or(root)) {
-                    if let Some(intent) = reopen { tab.intent = Some(intent); }
+                     if let Some((intent, _)) = reopen { tab.intent = Some(intent); }
                     tab.selected_execution = None;
                     tab.follow = true;
                 }

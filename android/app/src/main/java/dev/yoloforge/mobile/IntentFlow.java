@@ -185,6 +185,8 @@ final class IntentFlow {
     }
     JSONObject sessionIntent(String root){
         for(JSONObject ticket:list("tickets"))if(root.equals(root(command(ticket))))return ticket;
+        for(JSONObject ticket:list("tickets"))if(permits(ticket,"implementation_prompt")
+            &&!root.isEmpty()&&root.equals(root(currentRun(ticket))))return ticket;
         return null;
     }
     boolean promptBlocked(String root){
@@ -220,7 +222,7 @@ final class IntentFlow {
     boolean canTakeOver(JSONObject ticket,JSONObject command){
         if(ticket==null||!canAssign(command)||!"Implementer".equals(runRole(command))
             ||!field(command,"id").equals(field(ticket,"execution_command"))
-            ||!permits(ticket,"manual")||discussionIntent(ticket))return false;
+            ||!permits(ticket,"manual")||discussionIntent(ticket)||blocksImplementationPrompt(ticket))return false;
         List<JSONObject> commands=list("commands");
         for(int i=commands.size()-1;i>=0;i--){
             JSONObject candidate=commands.get(i);
@@ -233,6 +235,13 @@ final class IntentFlow {
         return spec(command)!=null&&(spec(command).optBoolean("defer_publication")||setup!=null
             &&field(setup,"repository_path").isEmpty()&&(source.equals("factory:managed")||source.startsWith("/")
                 ||source.startsWith("\\\\")||source.matches("^[A-Za-z]:[/\\\\].*")));
+    }
+    static boolean blocksImplementationPrompt(JSONObject ticket){
+        return ticket!=null&&"Validation".equals(state(ticket).column)&&!"blocked".equals(state(ticket).lifecycle);
+    }
+    static boolean canRestartImplementation(JSONObject ticket,JSONObject run){
+        return permits(ticket,"implementation_prompt")&&agent(run)&&spec(run)!=null&&List.of("","implementer").contains(role(run))
+            &&!discussion(run)&&!readOnly(run);
     }
     static boolean hasReviewSnapshot(JSONObject command){
         return "succeeded".equals(field(command,"state"))&&field(result(command),"summary").split("\\r?\\n",2)[0]
