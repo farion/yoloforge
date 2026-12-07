@@ -184,8 +184,8 @@ impl IntentCardPill {
         Self::new(ui, text, color, icon, gear_angle, max_width)
     }
 
-    pub(crate) fn tokens(ui: &egui::Ui, text: String) -> Self {
-        Self::new(ui, text, crate::app::MUTED, true, None, ui.available_width())
+    pub(crate) fn tokens(ui: &egui::Ui, tokens: Option<u64>) -> Option<Self> {
+        token_label(tokens).map(|text| Self::new(ui, text, crate::app::MUTED, false, None, ui.available_width()))
     }
 
     fn new(ui: &egui::Ui, text: String, color: Color32, icon: bool, gear_angle: Option<f32>, max_width: f32) -> Self {
@@ -338,10 +338,8 @@ pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, anim
     }
 }
 
-pub fn token_label(tokens: Option<u64>) -> String {
-    let Some(tokens) = tokens else {
-        return "— Tks".into();
-    };
+pub fn token_label(tokens: Option<u64>) -> Option<String> {
+    let tokens = tokens.filter(|&tokens| tokens > 0)?;
     let digits = tokens.to_string();
     let mut label = String::new();
     for (index, digit) in digits.bytes().enumerate() {
@@ -351,17 +349,14 @@ pub fn token_label(tokens: Option<u64>) -> String {
         label.push(char::from(digit));
     }
     label.push_str(" Tks");
-    label
+    Some(label)
 }
 
-pub fn token_pill(ui: &mut egui::Ui, tokens: Option<u64>) {
-    ui.scope(|ui| crate::app::badge(ui, token_label(tokens), crate::app::MUTED))
+pub fn token_pill(ui: &mut egui::Ui, label: Option<&str>) {
+    let Some(label) = label else { return; };
+    ui.scope(|ui| crate::app::badge(ui, label, crate::app::MUTED))
         .response
-        .on_hover_text(if tokens.is_some() {
-            crate::tr!("Gemeldete Eingabe- und Ausgabetokens. Nicht erfasste Nutzung ist nicht enthalten.")
-        } else {
-            crate::tr!("Noch keine zuordenbaren Tokendaten vorhanden.")
-        });
+        .on_hover_text(crate::tr!("Gemeldete Eingabe- und Ausgabetokens. Nicht erfasste Nutzung ist nicht enthalten."));
 }
 
 pub fn badge_width(ui: &egui::Ui, text: &str) -> f32 {

@@ -4146,19 +4146,24 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
         snapshot.commands.push(command);
     }
     let ctx = app.backend.context().clone();
+    let draw = |app: &mut App| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 900.0))),
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
     let muted = crate::app::MUTED;
     for (page, labels, foreground, background) in [
         // Token pills on Intent cards use high-contrast text over a neutral fill.
         (Page::Tasks, &["1.234 Tks"][..], crate::design::FLOW_STATUS_TEXT, muted.gamma_multiply(0.45)),
-        (Page::ProjectActivity, &["42 Tks", "0 Tks", "81 Tks"][..], muted, muted.gamma_multiply(0.15)),
+        (Page::ProjectActivity, &["42 Tks", "81 Tks"][..], muted, muted.gamma_multiply(0.15)),
     ] {
         app.set_page(page);
-        let draw = |app: &mut App| ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 900.0))),
-            ..Default::default()
-        }, |ctx| app.draw_shell(ctx));
         let _ = draw(&mut app);
         let frame = draw(&mut app);
+        let mut text = vec![];
+        for shape in &frame.shapes {
+            shape_text(&shape.shape, &mut text);
+        }
+        assert_eq!(text.iter().filter(|s| s.ends_with(" Tks")).count(), labels.len());
         for &label in labels {
             let bounds = frame.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text) if text.galley.job.text == label
@@ -4166,12 +4171,27 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
                     Some(text.galley.rect.translate(text.pos.to_vec2())),
                 _ => None,
             }).unwrap_or_else(|| panic!("Missing {label} in the expected text color on {page:?}"));
-            assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Rect(rect) if rect.fill == background && rect.rect.contains_rect(bounds))),
-                "Missing neutral badge behind {label} on {page:?}");
+            let pill = frame.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == background && rect.rect.contains_rect(bounds) => Some(rect.rect),
+                _ => None,
+            }).unwrap_or_else(|| panic!("Missing neutral badge behind {label} on {page:?}"));
+            assert!(!frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text() == egui_phosphor::regular::MINUS
+                    && pill.contains(text.visual_bounding_rect().center()))));
         }
     }
-    assert_eq!(crate::design::token_label(None), "— Tks");
+    app.set_page(Page::Tasks);
+    for tokens in [None, Some(0)] {
+        let totals = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).token_totals.by_execution;
+        totals.remove(&worker.id);
+        totals.extend(tokens.map(|tokens| (worker.id, tokens)));
+        let _ = draw(&mut app);
+        let mut text = vec![];
+        for shape in draw(&mut app).shapes {
+            shape_text(&shape.shape, &mut text);
+        }
+        assert!(!text.iter().any(|s| s.ends_with(" Tks")));
+    }
 }
 
 #[test]
@@ -6044,6 +6064,10 @@ fn check_task_list_layout(size: egui::Vec2) {
     ticket.key = "TEST-1".into();
     ticket.intent_title = Some("Aufgabe Grüße".into());
     ticket.prompt = Some(prompt.clone());
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let command = snapshot.commands[0].id;
+    snapshot.tickets[0].execution_command = Some(command);
+    snapshot.token_totals.by_execution.insert(command, 1234);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| {
         ctx.run(
@@ -6069,7 +6093,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     let date = timestamp(app.snapshot.as_ref().unwrap().tickets[0].created_unix_ms);
     let footer = format!("0 Anhänge · {date}");
     assert!(text.contains(&footer), "{text:?}");
-    assert!(text.iter().any(|s| s == "— Tks"));
+    assert!(text.iter().any(|s| s == "1.234 Tks"));
     assert!(!text.iter().any(|s| s == "Anzeigen"));
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     for removed in [

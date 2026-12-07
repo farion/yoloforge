@@ -1113,10 +1113,6 @@
     "Gemeldete Eingabe- und Ausgabetokens. Nicht erfasste Nutzung ist nicht enthalten.",
     "Reported input and output tokens. Unrecorded usage is not included."
   ],
-  "Noch keine zuordenbaren Tokendaten vorhanden.": [
-    "Noch keine zuordenbaren Tokendaten vorhanden.",
-    "No attributable token data available yet."
-  ],
   "Tab schließen — Session läuft weiter": [
     "Tab schließen — Session läuft weiter",
     "Close tab — Session keeps running"

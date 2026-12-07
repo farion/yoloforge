@@ -1305,7 +1305,7 @@ impl App {
                         let draft = t.status == TicketState::Draft;
                         let card = design::intent_list_card(ui, border, true, |ui| {
                             let status = task_display_status(&s, t);
-                            let tokens = (!draft).then(|| design::IntentCardPill::tokens(ui, design::token_label(task_tokens(&s, t))));
+                            let tokens = if draft { None } else { design::IntentCardPill::tokens(ui, task_tokens(&s, t)) };
                             ui.horizontal_top(|ui| {
                                 let spacing = ui.spacing().item_spacing.x;
                                 let pills_width = tokens.as_ref().map_or(0.0, |pill| pill.width() + spacing);
@@ -1318,14 +1318,16 @@ impl App {
                                 let _title = design::intent_list_title(ui, &task_intent_text(t), width);
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
-                                let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    self.intent_accept_button(ui, &s, t);
-                                    if let Some(tokens) = tokens {
-                                        tokens.show(ui);
-                                    }
-                                });
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
+                                if tokens.is_some() || action_width > 0.0 {
+                                    let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                        self.intent_accept_button(ui, &s, t);
+                                        if let Some(tokens) = tokens {
+                                            tokens.show(ui);
+                                        }
+                                    });
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
+                                }
                             });
                             let _preview = design::intent_list_preview(ui, task_intent_source(t), 3);
                             #[cfg(test)]
@@ -1490,14 +1492,14 @@ impl App {
         let card = design::intent_list_card(&mut inner, color.gamma_multiply(0.8), clickable, |ui| {
             ui.set_min_height(84.0);
             ui.horizontal_top(|ui| {
-                let tokens = design::IntentCardPill::tokens(ui, design::token_label(tokens));
-                let reserved = tokens.width() + ui.spacing().item_spacing.x;
+                let tokens = design::IntentCardPill::tokens(ui, tokens);
+                let reserved = tokens.as_ref().map_or(0.0, |pill| pill.width() + ui.spacing().item_spacing.x);
                 let max_width = ((ui.available_width() - reserved) * 0.5).max(0.0);
                 design::IntentCardPill::status(ui, &row.key, status, color, None, max_width).show(ui);
                 design::intent_list_title(ui, &title, ui.available_width() - reserved);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    tokens.show(ui);
-                });
+                if let Some(tokens) = tokens {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| tokens.show(ui));
+                }
             });
              let _ = design::intent_list_preview(ui, &row.preview, 1);
              intent_list_metadata(ui, row.attachment_count, row.created_unix_ms);
@@ -1541,7 +1543,7 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             intent_status_badge(ui, &s, t, self.online && self.factory_flow.motion);
-            design::token_pill(ui, task_tokens(&s, t));
+            design::token_pill(ui, design::token_label(task_tokens(&s, t)).as_deref());
             if t.status.permits("accept") {
                 ui.menu_button(crate::tr!("Weitere Intent-Aktionen"), |ui| self.intent_accept_menu(ui, &s, t));
             }
@@ -2304,9 +2306,10 @@ impl App {
                             ui.horizontal_top(|ui| {
                                 let (status, color) = session_list_pill(&s, page, &c, session_index.last_task(c));
                                 let color = if self.sessions_closed && page == Page::Sessions { MUTED } else { color };
-                                let tokens=s.token_totals.by_session.get(&c.session_root()).copied();
+                                 let tokens=design::token_label(s.token_totals.by_session.get(&c.session_root()).copied());
                                  let role = (page == Page::Sessions).then(|| intent_run_role(c));
-                                 let badges_width=design::badge_width(ui,status)+design::badge_width(ui,&design::token_label(tokens))
+                                  let badges_width=design::badge_width(ui,status)
+                                      + tokens.as_deref().map_or(0.0, |label| design::badge_width(ui, label))
                                      + role.map_or(0.0, |role| design::badge_width(ui, role) + ui.spacing().item_spacing.x);
                                 let width=(ui.available_width()-badges_width.max(185.0)).max(1.0);
                                 ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::LEFT),|ui| {
@@ -2323,7 +2326,7 @@ impl App {
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min),|ui| {
                                      ui.scope(|ui|crate::app::status_badge(ui,status,color)).response.on_hover_text(session_status(&s,&c));
-                                     design::token_pill(ui, tokens);
+                                      design::token_pill(ui, tokens.as_deref());
                                       if let Some(role) = role {
                                           badge(ui, role, MUTED);
                                       }
@@ -2404,10 +2407,11 @@ impl App {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
             let (status, color) = crate::directs::status(s, direct);
-            let tokens = direct.root_command_id.and_then(|id| s.token_totals.by_session.get(&id).copied());
+            let tokens = design::token_label(direct.root_command_id.and_then(|id| s.token_totals.by_session.get(&id).copied()));
             ui.horizontal_top(|ui| {
                 let role = crate::tr!("Manuell");
-                let badges = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens))
+                let badges = design::badge_width(ui, status)
+                    + tokens.as_deref().map_or(0.0, |label| design::badge_width(ui, label))
                     + design::badge_width(ui, role) + ui.spacing().item_spacing.x;
                 let width = (ui.available_width() - badges.max(185.0)).max(1.0);
                 let title = crate::directs::title(s, direct);
@@ -2417,7 +2421,7 @@ impl App {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     crate::app::status_badge(ui, status, color);
-                    design::token_pill(ui, tokens);
+                    design::token_pill(ui, tokens.as_deref());
                     badge(ui, role, MUTED);
                 });
             });
