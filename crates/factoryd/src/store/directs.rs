@@ -425,6 +425,14 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
     if direct.current_command_id != Some(command.id) {
         return Ok(());
     }
+    if direct.release_agent && command.state==CommandState::Succeeded {
+        if let Some(CommandOutput::Agent{agent})=&command.result {
+            if factory_protocol::project_checks::release_request(&agent.summary).is_some() {
+                tx.execute("INSERT INTO project_engineer_release_requests(command_id) VALUES($1)
+                    ON CONFLICT(command_id) DO NOTHING",[command.id.to_string()])?;
+            }
+        }
+    }
     if command.kind == CommandKind::PrepareWorkspace {
         direct.preparation_failed = true;
         if command.state == CommandState::Succeeded && direct.state == DirectState::Open {

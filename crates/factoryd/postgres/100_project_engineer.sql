@@ -27,3 +27,7 @@ CREATE TABLE project_engineer_requests (
     requested_ms BIGINT NOT NULL,
     command_id TEXT REFERENCES commands(id)
 );
+CREATE TABLE project_engineer_release_requests (
+    command_id TEXT PRIMARY KEY REFERENCES commands(id),
+    configuration_blocked BOOLEAN NOT NULL DEFAULT false
+);
