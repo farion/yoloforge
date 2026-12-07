@@ -41,6 +41,7 @@ final class OpenCodeTranscript {
     private String messageKey="";
     private int blockOrdinal;
     private TextView answerFooter;
+    private boolean thinking;
     private record Activity(String kind,JSONObject value,String command,String output,String key){}
     private final List<Activity> activities=new ArrayList<>();
     private static final Pattern SHELL_RESULT=Pattern.compile("(?s)^<background-result\\s+([^>]*?\\bkind=(?:\"shell\"|'shell'))\\s+[^>]*?\\bcommand=([\"'])(.*?)\\2>\\s*(.*?)\\s*</background-result>$");
@@ -79,6 +80,7 @@ final class OpenCodeTranscript {
     }
 
     private void appendMessage(JSONObject message,String key,List<OpenCodeQuestion> forms){
+        thinking=false;
         messageKey=key;blockOrdinal=0;
         String role=message.optString("type",message.optString("role",message.optString("kind")));
         String text=string(message,"text");
@@ -147,6 +149,7 @@ final class OpenCodeTranscript {
             if(part==null){flushTools();addLogBlock(mono(String.valueOf(parts.opt(i)),MUTED));continue;}
             switch(part.optString("type")){
                 case "tool","tool-call","tool_call","tool-result","tool_result" -> {
+                    thinking=false;
                     activities.add(new Activity(java.util.Arrays.asList("bash","shell").contains(part.optString("tool",part.optString("name")))
                         ?"command":"tool",part,"",null,key+"/"+i));
                     String question=OpenCodeQuestion.archivedText(part);
@@ -157,12 +160,12 @@ final class OpenCodeTranscript {
                     if(!body.trim().isEmpty()&&!body.equals(text)){replyText(body,orchestratorReply);answered=true;}
                 }
                 case "reasoning" -> {
-                    flushTools();
                     if("".equals(part.opt("text"))&&!string(part.optJSONObject("native"),"reasoningEncryptedContent").isEmpty()){
-                        TextView status=mono(context.getString(R.string.open_code_thinking),MUTED);
-                        status.setTextIsSelectable(false);
-                        addLogBlock(status);
-                    }else addLogBlock(mono(part.toString(),MUTED));
+                        // Only the final pending indicator is rendered; it never splits tool groups.
+                        JSONObject time=message.optJSONObject("time");
+                        thinking="assistant".equals(role)&&message.isNull("finish")
+                            &&(time==null||time.isNull("completed"))&&message.isNull("error");
+                    }else{flushTools();addLogBlock(mono(part.toString(),MUTED));}
                 }
                 default -> {flushTools();addLogBlock(mono(part.toString(),MUTED));}
             }
@@ -172,7 +175,7 @@ final class OpenCodeTranscript {
         }
         if(answered&&"assistant".equals(role)&&message.isNull("error")){
             String footer=footer(message);
-            if(!footer.isEmpty()){flushTools();answerFooter=line(rows,footer,MUTED);insetLog(answerFooter);answerFooter.setTag(blockKey());}
+            if(!footer.isEmpty()){thinking=false;flushTools();answerFooter=line(rows,footer,MUTED);insetLog(answerFooter);answerFooter.setTag(blockKey());}
         }
         if(!message.isNull("error")){
             flushTools();JSONObject error=message.optJSONObject("error");
@@ -211,7 +214,18 @@ final class OpenCodeTranscript {
         addBlock(block);
     }
 
-    void finish(){flushTools();}
+    void finish(){finish(true);}
+
+    void finish(boolean showThinking){
+        boolean showStatus=showThinking&&thinking;
+        flushTools();
+        if(showStatus){
+            TextView status=mono(context.getString(R.string.open_code_thinking),MUTED);
+            status.setTextIsSelectable(false);
+            addLogBlock(status);
+        }
+        thinking=false;
+    }
 
     static String plainAssistantText(JSONObject message){
         StringBuilder text=new StringBuilder(string(message,"text"));
@@ -567,6 +581,7 @@ final class OpenCodeTranscript {
     }
     private void addLogBlock(View view){insetLog(view);addBlock(view);}
     private void addBlock(View view){
+        thinking=false;
         if(view.getTag()==null)view.setTag(blockKey());
         if(rows.getChildCount()>0)line(rows," ",TEXT);
         rows.addView(view,new LinearLayout.LayoutParams(-1,-2));

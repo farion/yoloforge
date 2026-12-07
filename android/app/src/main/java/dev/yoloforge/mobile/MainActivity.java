@@ -2140,7 +2140,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 OpenCodeTranscript renderer=null;String execution=null;
                 for(var row:result.messages()){
                     if(!row.source().equals(execution)){
-                        if(renderer!=null)renderer.finish();execution=row.source();
+                        if(renderer!=null)renderer.finish(false);execution=row.source();
                         renderer=new OpenCodeTranscript(transcript,IntentFlow.spec(flow.find("commands",execution)),new HashSet<>(),file->{});
                     }
                     renderer.append(row.value(),row.value().optString("id",execution+"/"+row.sequence()));
@@ -3558,14 +3558,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             for(int i=0;i<lastMessages.size();i++){
                 var row=lastMessages.get(i);
                 if(!row.source().equals(source)){
-                    if(renderer!=null)renderer.finish();source=row.source();
+                    if(renderer!=null)renderer.finish(false);source=row.source();
                     renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)),expandedTranscriptBlocks,
                         MainActivity.this::previewArchiveImage);
                 }
                 renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),questionsAt.getOrDefault(i,List.of()));
                 renderQuestions(renderer,questionsAt.get(i));
             }
-            if(renderer!=null)renderer.finish();
+            if(renderer!=null)renderer.finish(provisional.isEmpty()&&!questionsAt.containsKey(-1));
             renderQuestions(new OpenCodeTranscript(messages),questionsAt.get(-1));
             for(JSONObject body:provisional){
                 showSentPrompt(messages,body);

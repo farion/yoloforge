@@ -122,6 +122,7 @@ pub(crate) enum DisplayRow<'a> {
     Original(&'a TranscriptRow),
     MessageSlice(CommandId, &'a ArchivedMessage, Range<usize>, bool),
     Activity(Vec<Activity<'a>>),
+    Thinking(&'a ArchivedMessage),
 }
 
 fn message_identity(entry: &ArchivedMessage) -> (Option<&str>,u64) {
@@ -137,6 +138,7 @@ impl DisplayRow<'_> {
             Self::Original(TranscriptRow::Question(q)) => egui::Id::new(("question", q.id)),
             Self::Original(TranscriptRow::Factory(step)) => egui::Id::new(("factory", step.key())),
             Self::MessageSlice(_, entry, range, _) => egui::Id::new(("slice", message_identity(entry), range.start)),
+            Self::Thinking(entry) => egui::Id::new(("thinking", message_identity(entry))),
             Self::Activity(items) => {
                 // Prepending can extend a group at its beginning, not its end.
                 let last = items.last().unwrap();
@@ -267,7 +269,7 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
             display.push(DisplayRow::Activity(std::mem::take(pending)));
         }
     }
-    for row in rows {
+    for (row_index, row) in rows.iter().enumerate() {
         if let TranscriptRow::Message(command, entry) = row {
             if !versions {
                 if pending.last().is_some_and(|activity| activity.command != *command) {
@@ -298,11 +300,19 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                 }
                 if message["type"].as_str().or(message["role"].as_str()) == Some("assistant") {
                     let parts = parts(message);
+                    let has_tail = response_footer(message, &parts).is_some()
+                        || !message["error"].is_null() || !message["_factory_turn_marker"]["error"].is_null()
+                        || message[ARCHIVE_FILES_KEY].as_array().is_some_and(|files| !files.is_empty())
+                        || !archive_inline_files(message).is_empty();
+                    // Ciphertext-only parts are transient status, not activity boundaries.
+                    let thinking = row_index + 1 == rows.len() && !has_tail
+                        && message["finish"].is_null() && message["time"]["completed"].is_null()
+                        && matches!(parts.last(), Some(Part::EncryptedReasoning));
                     if parts.iter().any(|part| matches!(part, Part::Tool(_))) {
-                        let mut start = 0;
+                        let mut start = None;
                         for (index, part) in parts.iter().enumerate() {
                             if let Part::Tool(tool) = part {
-                                if start < index {
+                                if let Some(start) = start.take() {
                                     flush(&mut display, &mut pending);
                                     display.push(DisplayRow::MessageSlice(*command, entry, start..index, false));
                                 }
@@ -317,19 +327,23 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                                         kind: ActivityKind::tool(tool),
                                     });
                                 }
-                                start = index + 1;
+                            } else if !matches!(part, Part::EncryptedReasoning) {
+                                start.get_or_insert(index);
                             }
                         }
-                        if start < parts.len() || response_footer(message, &parts).is_some()
-                            || !message["error"].is_null()
-                            || message[ARCHIVE_FILES_KEY].as_array().is_some_and(|files| !files.is_empty())
-                            || !archive_inline_files(message).is_empty()
-                        {
+                        if start.is_some() || has_tail {
                             flush(&mut display, &mut pending);
-                            display.push(DisplayRow::MessageSlice(*command, entry, start..parts.len(), true));
+                            display.push(DisplayRow::MessageSlice(*command, entry, start.unwrap_or(parts.len())..parts.len(), true));
                         }
-                        continue;
+                    } else if has_tail || parts.is_empty() || parts.iter().any(|part| !matches!(part, Part::EncryptedReasoning)) {
+                        flush(&mut display, &mut pending);
+                        display.push(DisplayRow::Original(row));
                     }
+                    if thinking {
+                        flush(&mut display, &mut pending);
+                        display.push(DisplayRow::Thinking(entry));
+                    }
+                    continue;
                 }
             }
         }
@@ -1646,6 +1660,10 @@ pub fn show_display_row(
             });
         }
         DisplayRow::Activity(items) => return activity_group(ui, items).clicked(),
+        DisplayRow::Thinking(_) => log_line(ui, LOG_INSET, |ui| {
+            let label = RichText::new(crate::tr!("Überlege …")).monospace().color(MUTED);
+            ui.add(egui::Label::new(label).selectable(false));
+        }),
     }
     false
 }
@@ -1900,10 +1918,7 @@ fn message_content(
                         egui::CollapsingHeader::new(RichText::new(crate::tr!("Überlegungen")).color(MUTED))
                             .show(ui, |ui| markdown(ui, app, text));
                     }),
-                    Part::EncryptedReasoning => log_line(ui, log_inset, |ui| {
-                        let label = RichText::new(crate::tr!("Überlege …")).monospace().color(MUTED);
-                        ui.add(egui::Label::new(label).selectable(false));
-                    }),
+                    Part::EncryptedReasoning => {}
                     Part::Tool(tool) => tool_row(ui, tool),
                     Part::Other(other) => log_line(ui, log_inset, |ui| {
                         if other["type"] == "file" {
@@ -2392,8 +2407,9 @@ mod tests {
         for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
             let mut app = crate::tests::fixture();
             let command = app.snapshot.as_ref().unwrap().commands[0].id;
-            let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
-                message: native.clone() };
+            let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                message: native.clone() });
+            let rows = [TranscriptRow::Message(command, entry.clone())];
             let ctx = app.backend.context().clone();
             ctx.style_mut(|style| style.animation_time = 0.0);
             let mut render = |events| {
@@ -2403,7 +2419,9 @@ mod tests {
                     ..Default::default()
                 }, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        message(ui, &mut app, command, &entry, false);
+                        for row in display_rows(&rows, false) {
+                            show_display_row(ui, &mut app, &row, false, false);
+                        }
                     });
                 })
             };
@@ -2430,19 +2448,27 @@ mod tests {
     }
 
     #[test]
-    fn thinking_and_reply_start_at_the_activity_marker() {
+    fn encrypted_reasoning_does_not_split_activity_or_remain_before_a_reply() {
         use super::*;
         let mut app = crate::tests::fixture();
         let command = app.snapshot.as_ref().unwrap().commands[0].id;
-        let entry = Arc::new(ArchivedMessage {
-            sequence: 1, sample_revision: 1, captured_unix_ms: 1,
-            message: json!({"id":"mixed-log", "type":"assistant", "content":[
-                {"type":"reasoning", "text":"", "native":{"reasoningEncryptedContent":"synthetic"}},
-                {"type":"tool", "name":"read"},
-                {"type":"text", "text":"Antwort im Verlauf"}
-            ]}),
-        });
-        let rows = [TranscriptRow::Message(command, entry)];
+        let row = |sequence, message| TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+            sequence, sample_revision: 1, captured_unix_ms: 1, message,
+        }));
+        let reasoning = json!({"type":"reasoning", "text":"", "native":{"reasoningEncryptedContent":"synthetic"}});
+        let mut rows = vec![
+            row(1, json!({"type":"assistant", "content":[{"type":"tool", "name":"read"}]})),
+            row(2, json!({"type":"assistant", "content":[reasoning]})),
+            row(3, json!({"type":"assistant", "content":[reasoning,{"type":"tool", "name":"grep"},reasoning,reasoning]})),
+        ];
+        assert!(matches!(display_rows(&rows, false).as_slice(),
+            [DisplayRow::Activity(items), DisplayRow::Thinking(_)] if items.len() == 2));
+        let mut completed = rows.clone();
+        let TranscriptRow::Message(_, last) = &mut completed[2] else { unreachable!() };
+        Arc::make_mut(last).message["finish"] = json!("stop");
+        assert!(matches!(display_rows(&completed, false).as_slice(),
+            [DisplayRow::Activity(items)] if items.len() == 2));
+        rows.push(row(4, json!({"type":"assistant", "content":[{"type":"text", "text":"Antwort im Verlauf"}]})));
         let ctx = app.backend.context().clone();
         let frame = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -2455,10 +2481,10 @@ mod tests {
         let x = |matches: &dyn Fn(&str) -> bool| frame.shapes.iter().find_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(text) if matches(&text.galley.job.text) => Some(text.pos.x),
             _ => None,
-        }).expect("Expected visible log text");
-        let marker = x(&|text| text.starts_with("+ "));
-        assert_eq!(x(&|text| text == crate::tr!("Überlege …")), marker);
-        assert_eq!(x(&|text| text == "Antwort im Verlauf"), marker);
+        });
+        let marker = x(&|text| text.starts_with("+ ")).expect("Expected grouped tools");
+        assert_eq!(x(&|text| text == crate::tr!("Überlege …")), None);
+        assert_eq!(x(&|text| text == "Antwort im Verlauf"), Some(marker));
     }
 
     #[test]
