@@ -175,6 +175,35 @@ pub(super) fn question(ui: &mut egui::Ui,part: &Value) -> bool {
     true
 }
 
+pub(super) fn file_read(name: &str, output: &str) -> bool {
+    if !matches!(name, "read" | "read_file") {
+        return false;
+    }
+    let Some((path, range)) = output.lines().next()
+        .and_then(|line| line.strip_prefix("Read file "))
+        .and_then(|header| header.rsplit_once(", ")) else { return false; };
+    let digits = |number: &str| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    !path.is_empty() && (range == "0 lines" || range.strip_prefix("lines ")
+        .and_then(|range| range.split_once('-'))
+        .is_some_and(|(first, last)| digits(first) && digits(last)))
+}
+
+pub(super) fn file_read_block(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    let accent = ui.painter().add(egui::Shape::Noop);
+    let block = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
+        ui.scope(|ui| {
+            ui.visuals_mut().override_text_color = None;
+            ui.label(RichText::new(crate::tr!("Dateiinhalt · nur gelesen")).monospace().color(BLUE));
+        });
+        contents(ui);
+    });
+    let rect = block.response.rect;
+    ui.painter().set(accent, egui::Shape::rect_filled(
+        egui::Rect::from_min_max(rect.min, egui::pos2(rect.left() + 3.0, rect.bottom())),
+        0.0, BLUE,
+    ));
+}
+
 fn source_path(output: &str) -> Option<&str> {
     output.lines().take(6).find_map(|line| {
         line.strip_prefix("Read file ").and_then(|line|line.split_once(", lines ").map(|(path,_)|path))
@@ -206,6 +235,26 @@ pub(super) fn source(ui: &mut egui::Ui,output: &str,path: Option<&str>) -> bool 
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn file_reads_are_marked_without_coloring_patch_or_directory_output() {
+        let captured = "Read file crates/factoryd/src/store/project_sync.rs, lines 25-26\n25:         }\n26:         assert!(ready);";
+        let label = crate::tr!("Dateiinhalt · nur gelesen");
+        for (name, output, marked) in [
+            ("read", captured, true),
+            ("read", "Read file empty.txt, 0 lines", true),
+            ("read", "Read directory crates, entries 1-2\nfactory-core/", false),
+            ("patch", "Success. Updated the following files:\nM src/main.rs", false),
+            ("shell", captured, false),
+        ] {
+            let part = serde_json::json!({"type":"tool","name":name,"state":{
+                "status":"completed", "content":[{"type":"text","text":output}]
+            }});
+            let shown = painted(|ui| tool_row(ui, &part), egui::vec2(820.0, 560.0));
+            assert_eq!(shown.iter().any(|text| text.galley.text() == label), marked);
+            assert!(shown.iter().any(|text| text.galley.text() == output));
+        }
+    }
 
     #[test]
     fn proven_factory_interview_prefix_folds_with_empty_metadata_but_the_user_question_never_does() {

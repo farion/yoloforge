@@ -33,6 +33,7 @@ final class OpenCodeTranscript {
         "\"(?:\\\\.|[^\"\\\\])*\"|true|false|null|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?");
     private static final Pattern FENCE=Pattern.compile("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)$");
     private static final Pattern HUNK=Pattern.compile("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@.*$");
+    private static final Pattern FILE_READ=Pattern.compile("Read file .+, (?:0 lines|lines [0-9]+-[0-9]+)");
     private final LinearLayout rows;
     private final Context context;
     private final JSONObject spec;
@@ -518,9 +519,33 @@ final class OpenCodeTranscript {
             JSONArray items=(JSONArray)output;
             for(int i=0;i<items.length();i++)appendLine(body,string(items.optJSONObject(i),"text"));
         }
-        if(body.length()>0)code(block,body.toString(),MUTED,false);
+        if(body.length()>0){
+            String text=body.toString();
+            if(fileRead(name,text))fileReadBlock(block,text);
+            else code(block,text,MUTED,false);
+        }
         line(block," ",MUTED);
         target.addView(block);
+    }
+
+    private static boolean fileRead(String name,String output){
+        if(!name.equals("read")&&!name.equals("read_file"))return false;
+        int end=output.indexOf('\n');
+        if(end<0)end=output.length();
+        else if(end>0&&output.charAt(end-1)=='\r')end--;
+        return FILE_READ.matcher(output).region(0,end).matches();
+    }
+
+    private void fileReadBlock(LinearLayout target,String text){
+        LinearLayout row=new LinearLayout(context);row.setBaselineAligned(false);
+        View marker=new View(context);marker.setBackgroundColor(BLUE);
+        row.addView(marker,new LinearLayout.LayoutParams(dp(3),-1));
+        LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);
+        content.setPaddingRelative(dp(7),0,dp(10),0);
+        row.addView(content,new LinearLayout.LayoutParams(0,-2,1));
+        line(content,context.getString(R.string.open_code_file_read),BLUE);
+        code(content,text,MUTED,false);
+        target.addView(row,new LinearLayout.LayoutParams(-1,-2));
     }
 
     record PreviewLine(CharSequence text,int color){}

@@ -4,6 +4,7 @@
     <string name="open_code_thinking">Überlege …</string>
     <string name="open_code_compacting">Kontext wird komprimiert …</string>
     <string name="open_code_compacted">Kontext komprimiert</string>
+    <string name="open_code_file_read">Dateiinhalt · nur gelesen</string>
     <string name="open_code_compaction_failed">Kontextkomprimierung fehlgeschlagen</string>
     <string name="open_code_compaction_auto">automatisch</string>
     <string name="open_code_compaction_manual">manuell</string>
