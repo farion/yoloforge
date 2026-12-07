@@ -148,9 +148,11 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Rahmenlinie. Horizontale/vertikale Trennlinien und neutrale Flächenrahmen
   verwenden `design::SEPARATOR_COLOR`: hellerer Ton der Hintergrundfarbe,
   kein neutrales Framework-Grau. Statusfarben und Fokusakzente bleiben erhalten.
-- **Ticketnummern:** Serverreferenzen wie `WOAI-1` stehen vor dem Aufgabentext,
-  nach Möglichkeit als neutrale Pill. Sie sind keine Statusfarbe und werden
-  nicht in Prompttexte geschrieben. Keine clientseitig erfundenen Nummern.
+- **Ticketnummern:** In Intentkacheln stehen Serverreferenzen wie `WOAI-1`
+  zusammen mit dem Status in einer statusfarbenen Pill vor dem Aufgabentext:
+  optionales Statusicon, dann `WOAI-1: Status`. Ohne Nummer entfällt der
+  Doppelpunkt. Außerhalb von Kacheln bleiben neutrale Referenz-Pills möglich.
+  Keine clientseitig erfundenen Nummern oder Änderungen an Prompttexten.
   Buttons und Pulldowns zeigen bei Hover den Hand-Cursor; obere Tabs haben
   genau einen Titel-Tooltip (das Schließen-X hat seinen eigenen Aktionshinweis).
 - **OpenCode-Ansicht:** CLI-artiger, durchgehender Monospace-Verlauf über die

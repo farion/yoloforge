@@ -1006,6 +1006,7 @@ fn edge(ui: &egui::Ui, from: Pos2, to: Pos2, color: Color32, active: bool, clock
 
 const CARD_INSET:f32=design::FLOW_CARD_INSET as f32;
 const CARD_PILL_TOP: f32 = 8.0;
+const CARD_TITLE_TOP: f32 = CARD_PILL_TOP + design::FLOW_PILL_HEIGHT + 4.0;
 
 fn card_title(ui:&egui::Ui,title:String,width:f32)->std::sync::Arc<egui::Galley> {
     ui.painter().layout_job(design::elided_text_job(
@@ -1118,23 +1119,18 @@ fn draw_card(
     let border_color = card_border_color(s, c, animate, clock);
     let fill = if response.hovered() || response.has_focus() { design::HOVER_FILL } else { design::FLOW_TASK_FILL };
     ui.painter().extend(design::intent_card_shapes(rect, border_color, fill));
-    let reference = if c.ticket.key.is_empty() {
-        c.ticket.id.to_string()
-    } else {
-        c.ticket.key.clone()
-    };
-    draw_card_pills(
+    let reference = &c.ticket.key;
+    let action_space = if c.ticket.status.permits("accept") { design::FLOW_PILL_ACTION_SIZE.x + 4.0 } else { 0.0 };
+    design::IntentCardPill::status(
         ui,
-        rect,
-        card_width,
-        &reference,
+        reference,
         &status,
         status_pill_color,
         c.status_gear_angle(animate, clock),
-        c.ticket.status.permits("accept"),
-    );
+        content_width - action_space,
+    ).paint(ui, at(CARD_INSET, CARD_PILL_TOP));
     let title = task_intent_text(c.ticket);
-    ui.painter().galley(at(CARD_INSET,48.0),card_title(ui,title.clone(),card_width),
+    ui.painter().galley(at(CARD_INSET,CARD_TITLE_TOP),card_title(ui,title.clone(),card_width),
         ui.visuals().text_color());
     let actor = c.merge_activity().map_or_else(|| card_actor(s, c), str::to_owned);
     let profile = c.command
@@ -1165,8 +1161,7 @@ fn draw_card(
     let response = response.on_hover_ui(|ui| {
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
         ui.set_width(width);
-        design::ticket_pill(ui, &reference);
-        design::compact_status_pill(ui, &status, MUTED, width);
+        design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).show(ui);
         if let Some(activity) = c.merge_activity() {
             ui.label(activity);
         }
@@ -1194,10 +1189,15 @@ fn draw_card(
         }
     });
     response.widget_info(|| {
+        let label = if reference.is_empty() {
+            format!("{status} · {title}")
+        } else {
+            format!("{reference}: {status} · {title}")
+        };
         egui::WidgetInfo::labeled(
             egui::WidgetType::Button,
             true,
-            format!("{reference} · {title} · {status}"),
+            label,
         )
     });
     #[cfg(test)]
@@ -1248,62 +1248,6 @@ fn card_actor(s: &Snapshot, card: &Card<'_>) -> String {
     } else {
         "Factory".into()
     }
-}
-
-fn draw_card_pills(
-    ui: &egui::Ui,
-    card: Rect,
-    card_width:f32,
-    reference: &str,
-    status: &str,
-    status_color: Color32,
-    gear_angle: Option<f32>,
-    has_action: bool,
-) {
-    const PADDING: f32 = 6.0;
-    const HEIGHT: f32 = design::FLOW_PILL_HEIGHT;
-    const FONT_SIZE: f32 = design::FLOW_CARD_META_SIZE;
-    let status = design::flow_status_text(status);
-    let available = card_width - 2.0 * CARD_INSET;
-    let icon_space = 15.0;
-    let layout = |value: &str, color, space: f32, available: f32| {
-        let mut size = FONT_SIZE;
-        loop {
-            let galley = ui.painter().layout_no_wrap(value.to_owned(), FontId::proportional(size), color);
-            let width = galley.size().x.ceil() + 2.0 * PADDING + space;
-            if width <= available {
-                break (galley, width);
-            }
-            if size <= 6.0 {
-                let galley = ui.painter().layout_job(design::elided_text_job(
-                    value.to_owned(), FontId::proportional(size), color, available - 2.0 * PADDING - space, 1,
-                ));
-                let width = galley.size().x.ceil() + 2.0 * PADDING + space;
-                break (galley, width);
-            }
-            size -= 0.5;
-        }
-    };
-    let reference_space = available - if has_action { design::FLOW_PILL_ACTION_SIZE.x + 4.0 } else { 0.0 };
-    let (reference, reference_width) = layout(reference, design::FLOW_ID_TEXT, 0.0, reference_space);
-    let (status, status_width) = layout(status, design::FLOW_STATUS_TEXT, icon_space, available);
-    let reference_rect = Rect::from_min_size(
-        card.left_top() + egui::vec2(CARD_INSET, CARD_PILL_TOP), egui::vec2(reference_width, HEIGHT),
-    );
-    let status_rect = Rect::from_min_size(
-        card.left_top() + egui::vec2(CARD_INSET, CARD_PILL_TOP + HEIGHT + 2.0), egui::vec2(status_width, HEIGHT),
-    );
-    let paint = |rect: Rect, galley: std::sync::Arc<egui::Galley>, fill, color, space| {
-        ui.painter().rect_filled(rect, design::FLOW_PILL_RADIUS, fill);
-        ui.painter().galley(
-            egui::pos2(rect.left() + PADDING + space, rect.center().y - galley.size().y * 0.5),
-            galley,
-            color,
-        );
-    };
-    paint(reference_rect, reference, design::FLOW_ID_FILL, design::FLOW_ID_TEXT, 0.0);
-    paint(status_rect, status, status_color.gamma_multiply(0.45), design::FLOW_STATUS_TEXT, icon_space);
-    design::paint_status_icon(ui, status_rect.left_center() + egui::vec2(12.0, 0.0), 12.0, status_color, gear_angle);
 }
 
 #[cfg(test)]
@@ -1387,60 +1331,96 @@ mod tests {
         for shape in output.shapes {
             crate::tests::shape_text(&shape.shape, &mut text);
         }
-        assert!(text.iter().any(|value| value == "WOAI-7"));
-        assert!(text.iter().any(|value| value == card(&snapshot, ticket).status(&snapshot)));
+        let status = card(&snapshot, ticket).status(&snapshot);
+        assert!(text.contains(&format!("WOAI-7: {}", design::flow_status_text(&status))));
         assert!(text.iter().any(|value| value.contains("gpt-5 / OpenAI Sub")));
         assert!(!text.iter().any(|value| value.contains("factory-openai")));
         assert!(!text.iter().any(|value| value.contains("Project name only in tooltip")));
-        assert_eq!(design::FLOW_CARD_SIZE.y, 124.0);
     }
 
     #[test]
-    fn card_pills_stack_left_without_truncating_the_reference_or_status() {
+    fn card_pill_combines_reference_and_status_with_optional_icon_and_ellipsis() {
         use crate::i18n::{Language, set_language};
 
         let app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
-        let status_fill = GREEN.gamma_multiply(0.45);
         for (language, working) in [(Language::German, "Bearbeitung"), (Language::English, "Working")] {
             set_language(language);
-            for width in [design::FLOW_MIN_CARD_WIDTH, design::FLOW_CARD_SIZE.x, 360.0] {
-                for (reference, status, expected, gear) in [
-                    ("YOLO-1234", crate::tr!("In Bearbeitung"), working, Some(0.3)),
-                    ("WWWWWWWWWW-9223372036854775807", crate::tr!("In Bearbeitung"), working, Some(0.3)),
-                    ("88888888-8888-8888-8888-888888888888", crate::tr!("Review-Snapshot wird erneut gesichert"),
-                        crate::tr!("Review-Snapshot wird erneut gesichert"), None),
-                ] {
-                    let mut tile = Rect::NOTHING;
-                    let output = ctx.run(egui::RawInput::default(), |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
-                            tile = Rect::from_min_size(ui.cursor().min, egui::vec2(width, 92.0));
-                            draw_card_pills(ui, tile, width, reference, status, GREEN, gear, false);
-                        });
+            let long_reference = "W".repeat(60);
+            let draft = crate::tr!("Entwurf");
+            for (reference, status, expected, color, elided) in [
+                ("YOLO-1234", crate::tr!("In Bearbeitung"), format!("YOLO-1234: {working}"), BLUE, false),
+                (long_reference.as_str(), crate::tr!("In Bearbeitung"), format!("{long_reference}: {working}"), BLUE, true),
+                ("", draft, draft.to_owned(), MUTED, false),
+            ] {
+                let width = design::FLOW_MIN_CARD_WIDTH - 2.0 * CARD_INSET;
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        design::IntentCardPill::status(ui, reference, status, color, Some(0.3), width)
+                            .paint(ui, ui.cursor().min);
                     });
-                    let pill = |fill| output.shapes.iter().find_map(|shape| match &shape.shape {
-                        egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect),
-                        _ => None,
-                    }).unwrap();
-                    let id_pill = pill(design::FLOW_ID_FILL);
-                    let status_pill = pill(status_fill);
-                    assert_eq!(status_pill.left(), tile.left() + 12.0);
-                    assert_eq!(status_pill.left(), id_pill.left());
-                    assert!(id_pill.bottom() < status_pill.top());
-                    for (pill, label) in [(id_pill, reference), (status_pill, expected)] {
-                        assert!(tile.shrink(1.0).contains_rect(pill));
-                        assert!(pill.bottom() < tile.top() + 48.0, "Pills must stay above the title");
-                        let text = output.shapes.iter().find_map(|shape| match &shape.shape {
-                            egui::Shape::Text(t) if t.galley.job.text == label => Some(t),
-                            _ => None,
-                        }).unwrap();
-                        assert!(!text.galley.elided && text.galley.rows.len() == 1);
-                        assert!(pill.contains_rect(text.galley.rect.translate(text.pos.to_vec2())), "{label} at width {width}");
-                    }
+                });
+                let pills: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.rect.height() == design::FLOW_PILL_HEIGHT => Some(rect),
+                    _ => None,
+                }).collect();
+                assert_eq!(pills.len(), 1);
+                assert_eq!(pills[0].fill, color.gamma_multiply(0.45));
+                let pill = pills[0].rect;
+                let find_text = |label: &str| output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
+                    _ => None,
+                });
+                let text = find_text(&expected).unwrap();
+                assert_eq!(text.galley.elided, elided);
+                assert_eq!(text.galley.rows.len(), 1);
+                assert!(pill.width() <= width && pill.contains_rect(text.galley.rect.translate(text.pos.to_vec2())));
+                if elided { assert_eq!(text.galley.rows[0].glyphs.last().unwrap().chr, '…'); }
+                if color == BLUE {
+                    let gear = find_text(egui_phosphor::regular::GEAR_SIX).unwrap();
+                    assert!(pill.contains(gear.visual_bounding_rect().center()));
+                    assert!(gear.visual_bounding_rect().right() <= text.pos.x);
+                } else {
+                    assert!(find_text(design::status_icon(color)).is_none());
                 }
             }
         }
         set_language(Language::German);
+    }
+
+    #[test]
+    fn overview_places_the_combined_pill_above_all_prompt_rows() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
+        for width in [design::FLOW_MIN_CARD_WIDTH, 360.0] {
+            for rows in 1..=4 {
+                let ticket = &mut snapshot.tickets[0];
+                ticket.intent_title = Some(["First line", "Second line", "Third line", "Fourth line"][..rows].join("\n"));
+                ticket.key = "YOLO-1234".into();
+                let card = card(&snapshot, &snapshot.tickets[0]);
+                let title = task_intent_text(card.ticket);
+                let mut tile = Rect::NOTHING;
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        tile = Rect::from_min_size(ui.cursor().min, egui::vec2(width, card_height(ui, &card, width)));
+                        draw_card(ui, &snapshot, &card, &[], tile, width, None, None, false, 0);
+                    });
+                });
+                let pill = output.shapes.iter().find_map(|entry| match &entry.shape {
+                    egui::Shape::Rect(r) if r.rect.height() == design::FLOW_PILL_HEIGHT && tile.contains_rect(r.rect) => Some(r.rect),
+                    _ => None,
+                }).unwrap();
+                let prompt = output.shapes.iter().find_map(|entry| match &entry.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == title => Some(text),
+                    _ => None,
+                }).unwrap();
+                assert_eq!(prompt.galley.rows.len(), rows.min(3));
+                assert_eq!(prompt.galley.elided, rows > 3);
+                assert_eq!(prompt.pos, pill.left_bottom() + egui::vec2(0.0, 4.0));
+                assert!(prompt.pos.y + prompt.galley.size().y <= tile.bottom() - 23.0);
+            }
+        }
     }
 
     #[test]
@@ -1535,7 +1515,9 @@ mod tests {
                             draw_card(ui, &s, &card(&s, &s.tickets[0]), &[], rect, rect.width(), None, None, false, 0);
                         });
                     });
-                    let expected = task_display_status(&s, &s.tickets[0]);
+                    let ticket = &s.tickets[0];
+                    let status_label = design::flow_status_text(task_display_status(&s, ticket));
+                    let expected = if ticket.key.is_empty() { status_label.to_owned() } else { format!("{}: {status_label}", ticket.key) };
                     let fill = crate::views::intent_pill_color(status).gamma_multiply(0.45);
                     assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                         egui::Shape::Rect(rect) if rect.fill == fill)),
@@ -1544,7 +1526,9 @@ mod tests {
                         egui::Shape::Text(text) if text.galley.job.text == expected => Some(text),
                         _ => None,
                     }).unwrap_or_else(|| panic!("Missing {} label at {size:?}", status.code()));
-                    assert!(!text.galley.elided, "{} at {size:?}", status.code());
+                    if text.galley.elided {
+                        assert_eq!(text.galley.rows[0].glyphs.last().unwrap().chr, '…');
+                    }
                     assert!(screen.contains_rect(text.galley.rect.translate(text.pos.to_vec2())));
                 }
             }
@@ -2285,29 +2269,23 @@ mod tests {
             let output = frame(&mut app, size, vec![]);
             let ctx = app.backend.context().clone();
             let button: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-intent-accept", id)))).unwrap();
-            let blue_pills: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
-                egui::Shape::Rect(rect) if rect.fill == design::FLOW_ID_FILL => Some(rect.rect),
+            let status_fill = crate::views::intent_pill_color(TicketState::WaitingAcceptance).gamma_multiply(0.45);
+            let pill = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.fill == status_fill && r.rect.top() == button.top() && r.rect.right() < button.left() => Some(r.rect),
                 _ => None,
-            }).collect();
-            assert!(blue_pills.contains(&button));
-            let reference = blue_pills.into_iter().find(|r| r.top() == button.top() && r.right() < button.left()).unwrap();
-            assert_eq!(button.height(), reference.height());
+            }).unwrap();
+            assert_eq!(button.height(), pill.height());
             assert_eq!(button.size(), design::FLOW_PILL_ACTION_SIZE);
             if page == Page::Overview {
                 let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap();
                 assert!(card.contains_rect(button));
-                assert!(card.contains_rect(reference));
-                let status_fill = crate::views::intent_pill_color(TicketState::WaitingAcceptance).gamma_multiply(0.45);
-                let status = output.shapes.iter().find_map(|shape| match &shape.shape {
-                    egui::Shape::Rect(rect) if rect.fill == status_fill && card.contains_rect(rect.rect) => Some(rect.rect),
-                    _ => None,
-                }).unwrap();
-                assert!(button.bottom() < status.top());
+                assert!(card.contains_rect(pill));
                 let title = output.shapes.iter().find_map(|shape| match &shape.shape {
                     egui::Shape::Text(text) if text.galley.job.text == title && card.contains(text.pos) => Some(text.pos),
                     _ => None,
                 }).unwrap();
-                assert!(button.bottom() < title.y);
+                assert_eq!(title.x, pill.left());
+                assert_eq!(title.y - pill.bottom(), 4.0);
             } else {
                 let title: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-title", id)))).unwrap();
                 assert!(title.right() < button.left());
@@ -2746,7 +2724,7 @@ mod tests {
         let second = card(second_ticket);
         assert!(first.width() >= design::FLOW_MIN_CARD_WIDTH - 0.01);
         assert!((first.width() - header.width()).abs() < 0.01);
-        assert!((92.0..=design::FLOW_CARD_SIZE.y).contains(&first.height()));
+        assert!((design::FLOW_CARD_SIZE.y - 32.0..=design::FLOW_CARD_SIZE.y).contains(&first.height()));
         assert!((second.width() - first.width()).abs() < 0.01);
         assert_eq!(second.height(), first.height());
         assert_eq!(header.left(), first.left());
@@ -2883,7 +2861,7 @@ mod tests {
     }
 
     #[test]
-    fn tasks_have_their_own_surface_and_colored_identity_and_status_pills() {
+    fn tasks_have_their_own_surface_and_a_single_status_colored_pill() {
         let mut app = crate::tests::fixture();
         Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
         app.settings.page = Page::Overview;
@@ -2913,7 +2891,6 @@ mod tests {
             fills.contains(&border),
             "Identity stripe uses the card border color"
         );
-        assert!(fills.contains(&design::FLOW_ID_FILL), "Blue ticket pill");
         assert!(
             fills.contains(&AMBER.gamma_multiply(0.45)),
             "Colored question pill"
@@ -2949,7 +2926,7 @@ mod tests {
             0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
         }
         let contrast = |text, fill| (luminance(text) + 0.05) / (luminance(fill) + 0.05);
-        assert!(contrast(design::FLOW_ID_TEXT, design::FLOW_ID_FILL) >= 4.5);
+        assert!(contrast(design::FLOW_ACTION_TEXT, design::FLOW_ACTION_FILL) >= 4.5);
         for color in [
             MUTED,
             BLUE,
@@ -3073,15 +3050,14 @@ mod tests {
             let tooltip_text = |label: &str| text.iter().find(|(t, _)| {
                 t.galley.job.text.starts_with(label) && !tile.contains(t.pos)
             }).unwrap_or_else(|| panic!("Missing tooltip text: {label}")).0;
-            let reference = tooltip_text("WOAI-7");
-            let status = tooltip_text(&status);
+            let status = tooltip_text(&format!("WOAI-7: {}", design::flow_status_text(&status)));
             let prompt = tooltip_text(&prompt);
             assert_eq!(prompt.galley.rows.len(), 5);
             assert!(prompt.galley.elided);
             let runner = tooltip_text("Runner: Test-Runner");
             let model = tooltip_text(&crate::tr!("Modell: {}", "test-model"));
             assert!((runner.pos.y - model.pos.y).abs() < 1.0 && runner.pos.x < model.pos.x);
-            assert!(reference.pos.y < status.pos.y && status.pos.y < prompt.pos.y);
+            assert!(status.pos.y < prompt.pos.y);
             assert!(prompt.pos.y + prompt.galley.size().y < runner.pos.y && runner.pos.y < panel.top());
         }
     }

@@ -32,7 +32,7 @@ pub const SELECTED_FILL: Color32 = Color32::from_rgb(30, 48, 69);
 pub const SEPARATOR_COLOR: Color32 = Color32::from_rgb(44, 50, 62);
 pub const SESSION_HEADER_FILL: Color32 = Color32::from_rgb(34, 40, 50);
 pub const SESSION_INTENT_SIDEBAR_INSET: f32 = 12.0;
-pub const FLOW_CARD_SIZE: egui::Vec2 = egui::vec2(244.0, 124.0);
+pub const FLOW_CARD_SIZE: egui::Vec2 = egui::vec2(244.0, 106.0);
 pub const FLOW_MIN_CARD_WIDTH: f32 = 204.0;
 pub const FLOW_CARD_GAP: f32 = 14.0;
 pub const FLOW_COLUMN_GAP: f32 = 12.0;
@@ -41,11 +41,9 @@ pub const FLOW_TRANSITION_MS: f32 = 650.0;
 pub const FLOW_HEADER_FILL: Color32 = Color32::from_rgb(29, 34, 43);
 pub const FLOW_HEADER_BUSY_LOW: Color32 = Color32::from_rgb(25, 39, 58);
 pub const FLOW_HEADER_BUSY_HIGH: Color32 = Color32::from_rgb(32, 55, 83);
-// Task identity is always blue. Status colors belong to the separate status
-// pill, never to the ticket number.
 pub const FLOW_TASK_FILL: Color32 = Color32::from_rgb(32, 51, 75);
-pub const FLOW_ID_FILL: Color32 = Color32::from_rgb(36, 77, 121);
-pub const FLOW_ID_TEXT: Color32 = Color32::from_rgb(173, 216, 255);
+pub(crate) const FLOW_ACTION_FILL: Color32 = Color32::from_rgb(36, 77, 121);
+pub(crate) const FLOW_ACTION_TEXT: Color32 = Color32::from_rgb(173, 216, 255);
 pub const FLOW_STATUS_TEXT: Color32 = Color32::from_rgb(235, 243, 255);
 
 /// Status semantics only; identity pills, log levels and OpenCode content are independent.
@@ -132,19 +130,55 @@ pub(crate) fn flow_status_text(status: &str) -> &str {
     if status == crate::tr!("In Bearbeitung") { crate::tr!("Bearbeitung") } else { status }
 }
 
-pub(crate) fn intent_card_pill(ui: &mut egui::Ui, text: &str, status: Option<Color32>, gear_angle: Option<f32>) {
-    let (fill, color) = status.map_or((FLOW_ID_FILL, FLOW_ID_TEXT), |color| (color.gamma_multiply(0.45), FLOW_STATUS_TEXT));
-    let icon_space = if status.is_some() { 15.0 } else { 0.0 };
-    let galley = ui.painter().layout_job(elided_text_job(text.to_owned(), egui::FontId::proportional(FLOW_CARD_META_SIZE),
-        color, (ui.available_width() - 12.0 - icon_space).max(1.0), 1));
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x.ceil() + 12.0 + icon_space, FLOW_PILL_HEIGHT), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
-    if galley.elided { response.on_hover_text(text); }
-    ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, fill);
-    if let Some(status_color) = status {
-        paint_status_icon(ui, rect.left_center() + egui::vec2(12.0, 0.0), 12.0, status_color, gear_angle);
+pub(crate) struct IntentCardPill {
+    galley: std::sync::Arc<egui::Galley>,
+    color: Color32,
+    icon: bool,
+    gear_angle: Option<f32>,
+    width: f32,
+}
+
+impl IntentCardPill {
+    pub(crate) fn status(ui: &egui::Ui, reference: &str, status: &str, color: Color32, gear_angle: Option<f32>, max_width: f32) -> Self {
+        let status = flow_status_text(status);
+        let text = if reference.is_empty() { status.to_owned() } else { format!("{reference}: {status}") };
+        let icon = color != crate::app::MUTED;
+        Self::new(ui, text, color, icon, gear_angle, max_width)
     }
-    ui.painter().galley(egui::pos2(rect.left() + 6.0 + icon_space, rect.center().y - galley.size().y * 0.5), galley, color);
+
+    pub(crate) fn tokens(ui: &egui::Ui, text: String) -> Self {
+        Self::new(ui, text, crate::app::MUTED, true, None, ui.available_width())
+    }
+
+    fn new(ui: &egui::Ui, text: String, color: Color32, icon: bool, gear_angle: Option<f32>, max_width: f32) -> Self {
+        let icon = icon && max_width >= 27.0;
+        let insets = 12.0 + if icon { 15.0 } else { 0.0 };
+        let galley = ui.painter().layout_job(elided_text_job(text, egui::FontId::proportional(FLOW_CARD_META_SIZE),
+            FLOW_STATUS_TEXT, (max_width - insets).max(1.0), 1));
+        let width = (galley.size().x.ceil() + insets).min(max_width);
+        Self { galley, color, icon, gear_angle, width }
+    }
+
+    pub(crate) fn width(&self) -> f32 { self.width }
+
+    pub(crate) fn show(self, ui: &mut egui::Ui) {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(self.width, FLOW_PILL_HEIGHT), egui::Sense::hover());
+        let text = self.galley.text();
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+        if self.galley.elided { response.on_hover_text(text); }
+        self.paint(ui, rect.min);
+    }
+
+    pub(crate) fn paint(self, ui: &egui::Ui, pos: egui::Pos2) {
+        let rect = egui::Rect::from_min_size(pos, egui::vec2(self.width, FLOW_PILL_HEIGHT));
+        ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, self.color.gamma_multiply(0.45));
+        if self.icon {
+            paint_status_icon(ui, rect.left_center() + egui::vec2(12.0, 0.0), 12.0, self.color, self.gear_angle);
+        }
+        let x = rect.left() + if self.icon { 21.0 } else { 6.0 };
+        let y = rect.center().y - self.galley.size().y * 0.5;
+        ui.painter().with_clip_rect(rect).galley(egui::pos2(x, y), self.galley, FLOW_STATUS_TEXT);
+    }
 }
 
 pub(crate) fn intent_card_pill_action(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
@@ -153,11 +187,11 @@ pub(crate) fn intent_card_pill_action(ui: &mut egui::Ui, icon: &str, label: &str
         let fill = if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
             NESTED_ACTION_HOVER_FILL
         } else {
-            FLOW_ID_FILL
+            FLOW_ACTION_FILL
         };
         ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, fill);
-        let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(14.0), FLOW_ID_TEXT);
-        ui.painter().galley(rect.center() - glyph.mesh_bounds.center().to_vec2(), glyph, FLOW_ID_TEXT);
+        let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(14.0), FLOW_ACTION_TEXT);
+        ui.painter().galley(rect.center() - glyph.mesh_bounds.center().to_vec2(), glyph, FLOW_ACTION_TEXT);
         response
     }, blocked);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
