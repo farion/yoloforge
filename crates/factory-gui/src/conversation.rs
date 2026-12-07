@@ -527,7 +527,17 @@ pub(crate) fn transcript_rows_with_history(
             }
             if exact.is_some() { break; }
         }
-        exact.or(if ambiguous { None } else { by_header }).map(|index| (q.id, index))
+        // The native provider-selection form has no message/call ID. Its
+        // explicit kind identifies the search it gates, not a trailing reply.
+        // Only use this fallback when there is exactly one matching source.
+        let provider_anchor=if search_provider_form(q) {
+            let mut candidates=entries.iter().enumerate().filter(|(_, (command,entry))|
+                *command==q.command_id && parts(&entry.message).iter().any(|part|
+                    matches!(part,Part::Tool(tool) if tool_name(tool)=="websearch")));
+            let first=candidates.next().map(|(index,_)|index);
+            if candidates.next().is_none() {first} else {None}
+        } else {None};
+        exact.or(if ambiguous { None } else { by_header }).or(provider_anchor).map(|index| (q.id, index))
     }).collect();
     questions.retain(|question| !(question.state==QuestionState::Answered
         && anchors.get(&question.id).is_some_and(|index|parts(&entries[*index].1.message).iter().any(|part|
@@ -537,6 +547,10 @@ pub(crate) fn transcript_rows_with_history(
     // position. Factory details only fill a gap, never duplicate that exchange.
     let mut rows = Vec::new();
     for (index, (command, entry)) in entries.iter().enumerate() {
+        let (before,remaining): (Vec<_>,Vec<_>)=questions.into_iter().partition(|q|
+            search_provider_form(q) && anchors.get(&q.id)==Some(&index));
+        rows.extend(before.into_iter().map(TranscriptRow::Question));
+        questions=remaining;
         rows.push(TranscriptRow::Message(*command, entry.clone()));
         let last = last_entries.get(command) == Some(&index);
         let mut remaining = Vec::new();
@@ -551,6 +565,11 @@ pub(crate) fn transcript_rows_with_history(
     }
     rows.extend(questions.into_iter().map(TranscriptRow::Question));
     rows
+}
+
+fn search_provider_form(q: &Question) -> bool {
+    q.external.kind==QuestionKind::Form
+        && q.external.payload["metadata"]["kind"]=="websearch.provider"
 }
 
 fn matching_question_header(form: &Value, input: &Value) -> bool {

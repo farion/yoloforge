@@ -13,7 +13,8 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
         JSONObject external=child(row,"external"), payload=child(external,"payload");
         if(!"form".equals(field(external,"kind"))||payload==null)return null;
         List<JSONObject> fields=records(payload.optJSONArray("fields"));
-        boolean identified="question".equals(field(child(payload,"metadata"),"kind"));
+        boolean identified="question".equals(field(child(payload,"metadata"),"kind"))
+            ||"websearch.provider".equals(field(child(payload,"metadata"),"kind"));
         if(fields.isEmpty()||!identified&&!"Questions".equals(field(payload,"title")))return null;
         for(int i=0;i<fields.size();i++){
             JSONObject field=fields.get(i);
@@ -24,6 +25,7 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
     }
     String id(){return row.optString("id");}
     String command(){return row.optString("command_id");}
+    boolean beforeSource(){return "websearch.provider".equals(field(child(payload,"metadata"),"kind"));}
     String version(){return id()+":"+row.optLong("revision");}
     static boolean multiple(JSONObject field){return "multiselect".equals(field.optString("type"));}
     static String questionText(JSONObject schema){
@@ -108,6 +110,9 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
             fallback=i;
             JSONArray parts=message.optJSONArray("content");if(parts==null)parts=message.optJSONArray("parts");
             for(JSONObject part:records(parts)){
+                if(beforeSource()&&"websearch".equals(part.optString("name",part.optString("tool")))){
+                    ambiguous|=matched>=0&&matched!=i;matched=i;
+                }
                 if(!"question".equals(part.optString("name",part.optString("tool"))))continue;
                 if(identifiesPart(part))return i;
                 lastQuestion=i;

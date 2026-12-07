@@ -3562,8 +3562,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)),expandedTranscriptBlocks,
                         MainActivity.this::previewArchiveImage);
                 }
-                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),questionsAt.getOrDefault(i,List.of()));
-                renderQuestions(renderer,questionsAt.get(i));
+                List<OpenCodeQuestion> anchored=questionsAt.getOrDefault(i,List.of());
+                renderQuestions(renderer,anchored.stream().filter(OpenCodeQuestion::beforeSource).toList());
+                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),anchored);
+                renderQuestions(renderer,anchored.stream().filter(q->!q.beforeSource()).toList());
             }
             if(renderer!=null)renderer.finish(provisional.isEmpty()&&!questionsAt.containsKey(-1));
             renderQuestions(new OpenCodeTranscript(messages),questionsAt.get(-1));
