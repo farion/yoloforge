@@ -2271,20 +2271,27 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
 }
 
 pub(crate) fn factory_step(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str) -> bool {
-    factory_step_expanded(ui,key,title,details,false)
+    factory_step_expanded(ui,key,title,details,false,false)
 }
 
-pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str, expanded:bool) -> bool {
+pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str, expanded:bool, focus:bool) -> bool {
     let width=ui.available_width();
     let block=egui::Frame::new().fill(Color32::from_rgb(35,25,48))
         .inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {
             ui.set_min_width((width-24.0).max(1.0));
+            if focus {
+                let id=ui.make_persistent_id(egui::Id::new(("factory-step",&key)));
+                let mut state=egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(),id,true);
+                state.set_open(true);state.store(ui.ctx());
+                ui.ctx().animate_bool_with_time(id,true,0.0);
+            }
             egui::CollapsingHeader::new(RichText::new(title).monospace().color(Color32::from_rgb(218,190,250)))
                 .id_salt(("factory-step",key)).default_open(expanded).show(ui,|ui| {
                     ui.add(egui::Label::new(RichText::new(details).monospace()).wrap());
                 })
         });
     copy_block(ui,&block.response,||format!("{title}\n{details}"));
+    if focus {block.response.scroll_to_me(Some(egui::Align::BOTTOM));}
     #[cfg(test)]
     ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-step-header"),block.inner.header_response.rect));
     block.inner.header_response.clicked()

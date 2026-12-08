@@ -2446,6 +2446,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
         button("Projekt-Engineer öffnen",()->openProjectEngineer(project));
         Set<String> expanded=new HashSet<>();
+        Set<String> seenValidations=new HashSet<>();
         long[] before={0};
         Runnable poll=new Runnable(){
             @Override public void run(){
@@ -2465,7 +2466,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                                 "$ git "+operation.optJSONArray("arguments")+"\n"+operation.optString("directory"),
                                 operation.optInt("exit_code",-1)==0?GREEN:RED,expanded);
                             }else if("validations".equals(entry.kind)){
-                            JSONObject run=entry.value;
+                             JSONObject run=entry.value;
+                             String validationKey="validation/"+run.optString("id");
+                             if(seenValidations.add(validationKey)&&"running".equals(run.optString("state")))
+                                 expanded.add(validationKey);
                             automationBlock(timeline,"validation/"+run.optString("id"),
                                 "Factory · Integrationsvalidierung · "+ProjectAutomation.status(run.optString("state")),
                                 ProjectAutomation.details(run),ProjectAutomation.color(run.optString("state")),expanded);

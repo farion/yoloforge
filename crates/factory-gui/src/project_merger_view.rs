@@ -27,6 +27,7 @@ pub(crate) fn open(app: &mut App, project: ProjectId) {
 }
 
 pub(crate) fn open_validation(app:&mut App,project:ProjectId) {
+    app.backend.context().data_mut(|d|d.insert_temp(egui::Id::new("validation-log-project"),project));
     if let Some(tab)=app.tabs.iter_mut().find(|t|t.merger && t.project==project) {
         tab.merger_git_before=None;
         tab.merger_git_next=None;
@@ -38,6 +39,15 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
     let Some(index)=app.tabs.iter().position(|t|t.merger && t.project==project) else {return;};
     match result {
         Ok(view)=>{
+            let focus=app.backend.context().data(|d|d.get_temp::<ProjectId>(egui::Id::new("validation-log-project")));
+            if focus==Some(project) {
+                if let Some(run)=view.validations.iter().max_by_key(|run|run.started_ms) {
+                    app.backend.context().data_mut(|d|{
+                        d.remove::<ProjectId>(egui::Id::new("validation-log-project"));
+                        d.insert_temp(egui::Id::new("validation-log-run"),run.id);
+                    });
+                }
+            }
             let before=app.settings.merger_submissions.len();
             app.settings.merger_submissions.retain(|submission| {
                 if submission.server!=app.server || submission.project!=project {return true;}
@@ -357,8 +367,11 @@ impl TimelineStep {
                     format!("#{} · {}",progress.integration,reason.unwrap_or(status)))
             }
         };
+        let focus=matches!(self,Self::Validation(run) if ui.data(|d|
+            d.get_temp::<RequestId>(egui::Id::new("validation-log-run")))==Some(run.id));
+        if focus {ui.data_mut(|d|d.remove::<RequestId>(egui::Id::new("validation-log-run")));}
         crate::conversation::factory_step_expanded(ui,self.key(),&format!("Factory · {title} · {status}"),&details,
-            matches!(self,Self::Validation(run) if run.state=="running"))
+            matches!(self,Self::Validation(run) if run.state=="running"),focus)
     }
 }
 
@@ -427,6 +440,14 @@ mod tests {
         for value in &output.shapes {collect(&value.shape,&mut text);}
         assert!(text.iter().any(|text|text.contains(crate::tr!("Integrationsvalidierung"))));
         assert!(text.iter().any(|text|text.contains(crate::tr!("Fehlgeschlagen"))));
+        // The direct log action must reopen a previously collapsed script block.
+        ctx.data_mut(|d|d.insert_temp(egui::Id::new("validation-log-run"),run.id));
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
+        });
+        let mut text=Vec::new();
+        for value in &output.shapes {collect(&value.shape,&mut text);}
+        assert!(text.iter().any(|text|text.contains(&run.log)),"{text:?}");
     }
     #[test]
     fn merger_timeline_keeps_exact_arguments_and_ignores_late_pages() {

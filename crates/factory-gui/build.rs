@@ -41,9 +41,12 @@ fn main() {
 }
 
 fn read_catalog(path: &str) -> BTreeMap<String, [String; 2]> {
-    println!("cargo:rerun-if-changed={path}");
-    let contents = fs::read_to_string(path).unwrap_or_else(|error| panic!("{path}: {error}"));
-    serde_json::from_str(&contents).unwrap_or_else(|error| panic!("{path}: {error}"))
+    // Validation checkouts can share a Cargo target directory with the desktop.
+    // Track the actual source path, not a relative path from another checkout.
+    let path=PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(path);
+    println!("cargo:rerun-if-changed={}",path.display());
+    let contents = fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}",path.display()));
+    serde_json::from_str(&contents).unwrap_or_else(|error| panic!("{}: {error}",path.display()))
 }
 
 fn embed_factory_runtime() {

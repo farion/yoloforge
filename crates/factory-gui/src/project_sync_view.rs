@@ -960,6 +960,15 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.check=None;
         let output=frame(&mut app,egui::vec2(820.0,720.0),vec![]);
         assert!(shows(&output,crate::tr!("Projekt-Merger synchronisiert.")));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.check=Some(finished);
+        frame(&mut app,egui::vec2(820.0,720.0),vec![]);
+        let output=frame(&mut app,egui::vec2(820.0,720.0),vec![]);
+        assert!(shows(&output,crate::tr!("Prüfprotokoll öffnen")));
+        let button=app.backend.context().data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-open-validation-log"))).unwrap();
+        frame(&mut app,egui::vec2(820.0,720.0),crate::tests::click_events(button.center()));
+        assert!(app.active_tab>0);
+        assert!(app.tabs[app.active_tab-1].merger);
+        assert_eq!(app.tabs[app.active_tab-1].project,project);
     }
 
     #[test]
