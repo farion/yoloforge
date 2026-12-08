@@ -37,22 +37,33 @@ public final class IntentFlowTest {
             IntentFlow.listPreview("\r\nErste Zeile\r\n \t\r\n  Zweite Zeile\n\u00a0\nDritte Zeile\n"));
         assertEquals("",IntentFlow.listPreview("\n \t\r\n"));
     }
-    @Test public void pagedStateBlockersNeedNoSyntheticCommandOrHistoricalEvent() throws Exception {
-        JSONObject ticket=new JSONObject().put("id","intent").put("status","state_unresolved");
+    @Test public void clarificationBelongsToTheIntentNotTheControllerSession() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"execution_command\":\"implementation\"}");
+        JSONObject question=new JSONObject("{\"command_id\":\"controller\",\"state\":\"pending\",\"external\":{\"external_id\":\"intent-clarification-1\",\"payload\":{\"ticket_id\":\"intent\",\"source_command_id\":\"implementation\"}}}");
+        assertTrue(IntentFlow.intentClarification(question,ticket));
+        ticket.put("execution_command","replacement");
+        assertFalse(IntentFlow.intentClarification(question,ticket));
+        ticket.put("execution_command","implementation");
+        question.put("state","answered");
+        assertFalse(IntentFlow.intentClarification(question,ticket));
+    }
+
+    @Test public void recoveryUsesOnlyTheSelectedIntentsCurrentProblem() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"project_id\":\"p\",\"status\":\"blocked\",\"execution_command\":\"current\",\"revision\":7}");
+        JSONObject current=new JSONObject("{\"ticket_id\":\"intent\",\"command_id\":\"current\",\"solution\":\"retry_workspace\"}");
         JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket))
-            .put("_inbox_order",new JSONArray().put(new JSONObject().put("id","unresolved/intent")));
-        assertEquals(1,new IntentFlow(snapshot).inboxStateBlockers().size());
-        ticket.put("status","recovery_needs_reply");
-        assertEquals(1,new IntentFlow(snapshot).inboxStateBlockers().size());
-        // Waiting for a Runner update needs no user action, even with a stale Inbox entry.
-        ticket.put("status","implementation_waiting_runner");
-        assertEquals(IntentState.ImplementationWaitingRunner,IntentFlow.state(ticket));
-        assertTrue(new IntentFlow(snapshot).inboxStateBlockers().isEmpty());
-        ticket.put("status","in_progress").put("routing_note","Reviewer: Validierung blockiert");
-        assertTrue(new IntentFlow(snapshot).inboxStateBlockers().isEmpty());
-        ticket.put("status","state_unresolved");
-        snapshot.put("_inbox_order",new JSONArray());
-        assertTrue(new IntentFlow(snapshot).inboxStateBlockers().isEmpty());
+            .put("projects",new JSONArray().put(new JSONObject().put("id","p")))
+            .put("intent_problems",new JSONArray()
+                .put(new JSONObject("{\"ticket_id\":\"intent\",\"command_id\":\"old\"}"))
+                .put(new JSONObject("{\"ticket_id\":\"other\",\"command_id\":\"current\"}"))
+                .put(current));
+        IntentFlow flow=new IntentFlow(snapshot);
+        IntentRecovery recovery=IntentRecovery.resolve(flow,ticket,true,flow::problemOpen);
+        assertSame(current,recovery.problem());
+        assertEquals(7,recovery.revision());
+        assertFalse(IntentRecovery.resolve(flow,ticket,false,flow::problemOpen).active());
+        ticket.put("execution_command","replacement");
+        assertNull(IntentRecovery.resolve(flow,ticket,true,flow::problemOpen));
     }
     @Test public void everyCanonicalStateControlsLabelsActionsBucketsAndOverview() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());

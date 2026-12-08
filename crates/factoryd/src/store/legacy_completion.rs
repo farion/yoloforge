@@ -85,10 +85,9 @@ impl Store {
         let db=Connection::open(path)?;
         let version:u32=db.query_row("SELECT version FROM factory_schema",[],|r|r.get(0))?;
         anyhow::ensure!(version==expected,"Maintenance requires existing schema {expected}, got {version}");
-        let mut push=path.as_os_str().to_os_string();push.push(".android-push.json");
         let mut git=path.as_os_str().to_os_string();git.push(".project-sync");
         Ok(Self(Arc::new(pg::Pool::new(db)?),Arc::new(tokio::sync::Notify::new()),
-            Arc::new(push.into()),Arc::new(git.into())))
+            Arc::new(git.into())))
     }
 
     pub fn adopt_legacy_completion(&self,proof:&LegacyCompletionProof,apply:bool)->Result<Option<u64>> {
@@ -101,7 +100,7 @@ impl Store {
                 [proof.project.to_string()],|r|r.get::<_,Option<String>>(0))?
                 .ok_or(StoreError::WorkConflict)?
         };
-        let repo=self.3.join(proof.project.to_string());
+        let repo=self.2.join(proof.project.to_string());
         for required in [&proof.snapshot,&proof.integrated] {
             if !super::project_sync::ancestor(&repo,required,&head)? {return Err(StoreError::Invalid(
                 "Historical snapshot or integration is not present in the confirmed Factory history"));}

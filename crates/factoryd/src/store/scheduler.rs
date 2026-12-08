@@ -458,42 +458,32 @@ fn restart_source_runner(tx: &Transaction<'_>, project: &Project, ticket: &Ticke
     Ok(None)
 }
 
-fn offer_offline_restart(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Result<()> {
-    // Close only cases whose original assignment is no longer offline or open.
-    tx.execute("UPDATE inbox_entries i SET is_open=false,seen=true
-        WHERE i.project_id=$1 AND i.kind='runner_offline' AND i.is_open AND NOT EXISTS (
-            SELECT 1 FROM scheduler_runs r JOIN streams s ON s.id=r.stream_id JOIN tickets t ON t.id=r.ticket_id
-            WHERE t.id=i.ticket_id AND NOT t.draft
-              AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked')
-              AND NOT EXISTS(SELECT 1 FROM automatic_runner_contacts a WHERE a.runner_id=s.runner_id AND a.seen_ms>=$2))",
-        params![project.to_string(),since])?;
-    let rows = tx.prepare("SELECT t.id FROM scheduler_runs r
-        JOIN tickets t ON t.id=r.ticket_id JOIN streams s ON s.id=r.stream_id
-        WHERE t.project_id=$1 AND NOT t.draft AND t.execution_command IS NOT NULL
-          AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked')
-          AND EXISTS(SELECT 1 FROM automatic_runner_contacts a WHERE a.runner_id=s.runner_id AND a.seen_ms<$2)
-          AND NOT EXISTS(SELECT 1 FROM inbox_entries i WHERE i.ticket_id=t.id AND i.kind='runner_offline' AND i.is_open)
-          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-        ORDER BY t.id LIMIT 24")?.query_map(params![project.to_string(),since], |r|r.get::<_,String>(0))?
-        .collect::<pg::Result<Vec<_>>>()?;
-    let ids = rows.iter().map(|id| id.parse().map_err(|_| StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
-    for ticket in super::relational::tickets_for_ids(tx, &ids)? {
-        super::inbox::runner_offline(tx, &ticket)?;
+pub(super) fn offline_restart_available(db: &Connection, ticket: &factory_protocol::desktop_reads::IntentRow) -> Result<bool> {
+    if ticket.draft || ticket.execution_command.is_none()
+        || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked) {
+        return Ok(false);
     }
-    Ok(())
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN streams s ON s.id=r.stream_id
+        JOIN automatic_runner_contacts a ON a.runner_id=s.runner_id
+        WHERE r.ticket_id=$1 AND a.seen_ms<$2)",
+        params![ticket.id.to_string(), super::super::unix_ms().saturating_sub(30_000)], |r|r.get(0))?)
 }
 
 impl Store {
-    pub fn restart_offline_intent(&self, case: u64, body: factory_protocol::inbox::RestartOffline) -> Result<Ticket> {
-        let result = self.mutate(body.request_id, &format!("intent.restart_offline/{case}"), &body, |tx| {
-            let id: String = tx.query_row("SELECT ticket_id FROM inbox_entries WHERE id=$1 AND is_open AND kind='runner_offline'",
-                [case], |r|r.get(0)).optional()?.ok_or(StoreError::WorkConflict)?;
-            let ticket = super::relational::load_ticket(tx, id.parse().map_err(|_| StoreError::Internal)?)?;
+    pub fn restart_offline_intent(&self, id: TicketId, body: factory_protocol::desktop_reads::RestartOffline) -> Result<Ticket> {
+        let result = self.mutate(body.request_id, &format!("intent.restart_offline/{id}"), &body, |tx| {
+            let ticket = super::relational::load_ticket(tx, id)?;
+            let visible: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM active_projects p WHERE p.id=$1)
+                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=$2)",
+                params![ticket.project_id.to_string(), id.to_string()], |r|r.get(0))?;
+            if ticket.revision != body.expected_revision || !visible {
+                return Err(StoreError::WorkConflict);
+            }
             let project = super::relational::load_project(tx, ticket.project_id)?;
             if project.paused || super::releases::locked(tx, project.id)? {
                 return Err(StoreError::Invalid("Projekt zuerst fortsetzen oder den laufenden Release abschließen."));
             }
-            let stream: String = tx.query_row("SELECT stream_id FROM scheduler_runs WHERE ticket_id=$1",[id],|r|r.get(0))?;
+            let stream: String = tx.query_row("SELECT stream_id FROM scheduler_runs WHERE ticket_id=$1",[id.to_string()],|r|r.get(0)).optional()?.ok_or(StoreError::WorkConflict)?;
             let owner = super::work::stream(tx, stream.parse().map_err(|_| StoreError::Internal)?)?;
             let since = super::super::unix_ms().saturating_sub(30_000);
             let offline: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM automatic_runner_contacts WHERE runner_id=$1 AND seen_ms<$2)",
@@ -527,7 +517,6 @@ impl Store {
             if !restart_on_runner(tx, owner, &ticket, checkpoint, pending, target)? {
                 return Err(StoreError::WorkConflict);
             }
-            tx.execute("UPDATE inbox_entries SET is_open=false,seen=true WHERE id=$1",[case])?;
             super::relational::load_ticket(tx,ticket.id)
         });
         if result.is_ok() { self.wake_scheduler(); }
@@ -855,21 +844,23 @@ mod automatic_runner_tests {
                 [source.to_string()],
             ).unwrap();
             store.scheduler_tick().unwrap();
-            let case=store.inbox_page(factory_protocol::inbox::Query::default()).unwrap().entries
-                .into_iter().find(|entry|entry.ticket_id==Some(ticket.id)
-                    && entry.kind==factory_protocol::inbox::Kind::RunnerOffline).unwrap();
-            let restart=|| factory_protocol::inbox::RestartOffline {request_id:RequestId::new()};
+            let context = store.intent_context(ticket.id, None).unwrap();
+            assert!(context.runner_offline);
+            assert!(matches!(store.restart_offline_intent(ticket.id, factory_protocol::desktop_reads::RestartOffline {
+                request_id: RequestId::new(), expected_revision: Revision(context.intent.revision.0 - 1),
+            }), Err(StoreError::WorkConflict)));
+            let restart=|| factory_protocol::desktop_reads::RestartOffline {request_id:RequestId::new(),expected_revision:store.task_payload(ticket.id).unwrap().revision};
             if accepted {
-                assert!(store.restart_offline_intent(case.id,restart()).is_err(),
+                assert!(store.restart_offline_intent(ticket.id,restart()).is_err(),
                     "Accepted ownership fences restarts until the old execution is safely stopped");
                 if !rebooted {continue;}
                 store.observe_native_runner_boot(source, Some(boot("b", "2"))).unwrap();
-                assert!(store.restart_offline_intent(case.id,restart()).is_err());
+                assert!(store.restart_offline_intent(ticket.id,restart()).is_err());
                 store.observe_native_runner_boot(source, Some(boot("a", "1"))).unwrap();
-                assert!(store.restart_offline_intent(case.id,restart()).is_err());
+                assert!(store.restart_offline_intent(ticket.id,restart()).is_err());
                 store.observe_native_runner_boot(source, Some(boot("a", "2"))).unwrap();
             }
-            store.restart_offline_intent(case.id,restart()).unwrap();
+            store.restart_offline_intent(ticket.id,restart()).unwrap();
             let pending = store.pending(target).unwrap();
             let [replacement]: [RunnerCommand; 1] = pending.try_into().unwrap();
             assert_eq!(replacement.ownership_epoch, 2);
@@ -1558,7 +1549,6 @@ impl Store {
         let policies=super::scheduler_policy::query(&tx,"WHERE p.enabled ORDER BY p.rowid NULLS FIRST",[])?;
         for mut p in policies {
             let since = super::super::unix_ms().saturating_sub(30_000);
-            offer_offline_restart(&tx, p.project_id, since)?;
             if !p.enabled || super::releases::locked(&tx, p.project_id)? {
                 continue;
             }
@@ -1804,7 +1794,7 @@ impl Store {
             if p.runner_ids.is_empty() {
                 if let Some(sync) = &sync {
                     let note = if sync.head.is_none() && !sync.conflict.is_empty() {
-                        "Kein gemeinsamer Projektstand: Git-Konflikt in der Inbox auflösen."
+                        "Kein gemeinsamer Projektstand: Git-Konflikt in der Projektsynchronisierung auflösen."
                     } else {
                         "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen."
                     };

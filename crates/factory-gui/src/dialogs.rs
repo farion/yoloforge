@@ -203,7 +203,6 @@ fn show_about(ctx: &egui::Context) -> bool {
 
 pub enum Dialog {
     About,
-    Inbox,
     ConnectionInfo,
     Connection {
         server: String,
@@ -212,7 +211,7 @@ pub enum Dialog {
     LocalFactory { starting: bool },
     RemoveLocalRunner { id: RunnerId, name: String },
     RestartLocalRunner { id: RunnerId, name: String },
-    RestartOfflineIntent { case: u64, summary: String },
+    RestartOfflineIntent { ticket: TicketId, revision: Revision, summary: String },
     RunnerDetails(Box<RunnerEditor>),
     RemoveOfflineTask(RequestId),
     Task(Box<TaskDialog>),
@@ -430,9 +429,6 @@ impl Dialog {
         if matches!(self, Self::About) {
             return show_about(ctx);
         }
-        if matches!(self, Self::Inbox) {
-            return crate::inbox_view::show_dialog(ctx, app);
-        }
         if let Self::TaskQueue(task) = self {
             if task.queue_from_list(app) {
                 return true;
@@ -502,7 +498,6 @@ impl Dialog {
         let height = (body_height - 160.0).max(80.0);
         let title = match &*self {
             Self::About => unreachable!("About uses its own full-bleed layout"),
-            Self::Inbox => unreachable!("Inbox uses its own large layout"),
             Self::Connection { .. } => crate::tr!("Mit Factory verbinden").into(),
             Self::LocalFactory { .. } => crate::tr!("Lokale Factory").into(),
             Self::RemoveLocalRunner { .. } => crate::tr!("Lokalen Runner entfernen").into(),
@@ -548,7 +543,7 @@ impl Dialog {
             Self::ModelSetupRequired => egui::Id::new("factory-model-setup-required"),
             Self::ModelDefaultsConfigured { .. } => egui::Id::new("factory-model-defaults-configured"),
             Self::RestartLocalRunner { id, .. } => egui::Id::new(("factory-runner-restart", *id)),
-            Self::RestartOfflineIntent { case, .. } => egui::Id::new(("factory-offline-intent-restart", *case)),
+            Self::RestartOfflineIntent { ticket, .. } => egui::Id::new(("factory-offline-intent-restart", *ticket)),
             Self::RunnerDetails(editor) => egui::Id::new(("factory-runner-details", editor.id)),
             Self::LocalCopy { project, .. } => egui::Id::new(("factory-local-copy", *project)),
             _ => egui::Id::new("factory-dialog"),
@@ -648,7 +643,7 @@ impl Dialog {
                     close = editor.show(ui, app, body_height, modal_id);
                     return;
                 }
-                if let Self::RestartOfflineIntent { case, summary } = self {
+                if let Self::RestartOfflineIntent { ticket, revision, summary } = self {
                     let text_limit = (body_height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0);
                     let text = egui::WidgetText::from(summary.as_str()).into_galley(
                         ui, Some(egui::TextWrapMode::Wrap), ui.available_width(), egui::TextStyle::Body,
@@ -670,8 +665,8 @@ impl Dialog {
                         ui.ctx().data_mut(|d| d.insert_temp(modal_id.with("test-restart-confirm"), confirm.rect));
                         if confirm.clicked() {
                             app.write(crate::tr!("Auf anderem Runner neu starten"), "POST",
-                                format!("/v1/inbox/{case}/restart"),
-                                json!(factory_protocol::inbox::RestartOffline { request_id: RequestId::new() }));
+                                format!("/v1/tasks/{ticket}/restart-offline"),
+                                json!(factory_protocol::desktop_reads::RestartOffline { request_id: RequestId::new(), expected_revision: *revision }));
                             close = true;
                         }
                     });
@@ -771,7 +766,6 @@ impl Dialog {
              let _body = egui::ScrollArea::vertical().id_salt((modal_id, "body")).max_height(body_height).auto_shrink([false, true]).show(ui, |ui| {
              match self {
                   Self::About => unreachable!("About uses its own full-bleed layout"),
-                  Self::Inbox => unreachable!("Inbox uses its own large layout"),
                   Self::RestartLocalRunner { .. } => unreachable!("Restart uses a fixed footer"),
                   Self::RestartOfflineIntent { .. } => unreachable!("Restart uses a fixed footer"),
                    Self::RunnerDetails(_) => unreachable!("Runner details use a fixed footer"),

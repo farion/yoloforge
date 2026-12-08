@@ -372,7 +372,7 @@ pub(super) fn publication_attention_reason(tx: &Transaction<'_>, command: &Runne
 }
 
 fn find_existing_publication_problems(tx: &Transaction<'_>) -> Result<()> {
-    // Older servers recorded the actual runner failure without an Inbox entry.
+    // Older servers recorded the actual runner failure without an attention event.
     // Never backfill an inferred problem from a missing success confirmation alone.
     let mut query = tx.prepare(
         "SELECT t.id,c.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
@@ -1004,11 +1004,8 @@ mod tests {
                 tx.commit().unwrap();
             }
             store.merger_tick().unwrap();
-            let inbox=store.desktop_view(&factory_protocol::desktop_reads::ViewQuery {
-                view:"questions".into(),project:Some(project.id),..Default::default()
-            }).unwrap();
             assert_eq!(store.task_payload(earlier.id).unwrap().status,TicketState::IntegrationCheckoutBlocked);
-            assert!(!inbox.snapshot.intent_problems.iter().any(|problem|problem.ticket_id==earlier.id),
+            assert!(store.intent_context(earlier.id,None).unwrap().problem.is_none(),
                 "Automatic Merger recovery must not request a generic user decision");
             let request=ReturnIntentToDraft {
                 expected_revision:store.task_payload(earlier.id).unwrap().revision,..request

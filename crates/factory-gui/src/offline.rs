@@ -63,7 +63,6 @@ impl App {
             &self.dialog,
             None | Some(
                 Dialog::ConnectionInfo
-                    | Dialog::Inbox
                     | Dialog::Connection { .. }
                     | Dialog::LocalFactory { .. }
                     | Dialog::LocalCopy { .. }

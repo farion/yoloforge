@@ -25,7 +25,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 106;
+pub const SCHEMA_VERSION: u32 = 107;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -43,7 +43,7 @@ impl From<serde_json::Error> for StoreError {
 }
 
 #[derive(Clone)]
-pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Arc<std::path::PathBuf>);
+pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>);
 
 #[derive(Default)]
 pub struct DurableSnapshot {
@@ -98,9 +98,9 @@ impl Store {
             std::fs::File::open(&root)?.sync_all()?;
             tempfile::NamedTempFile::new_in(&root)?.as_file().sync_all()?;
             store.verify_git_root(&root)?;
-            store.3 = Arc::new(root);
+            store.2 = Arc::new(root);
         }
-        eprintln!("Factory Git storage (server filesystem): {}", store.3.display());
+        eprintln!("Factory Git storage (server filesystem): {}", store.2.display());
         Ok(store)
     }
 
@@ -390,6 +390,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=106")?;
             version=106;
         }
+        if version == 106 {
+            tx.execute_batch(include_str!("../postgres/107_remove_inbox.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=107")?;
+            version=107;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
@@ -421,11 +426,16 @@ impl Store {
             .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;
         tx.commit()?;
         let pool = pg::Pool::new(db)?;
-        let mut push_path = path.as_os_str().to_os_string();
-        push_path.push(".android-push.json");
+        let mut retired_push_path = path.as_os_str().to_os_string();
+        retired_push_path.push(".android-push.json");
+        match std::fs::remove_file(retired_push_path) {
+            Ok(()) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) => return Err(anyhow::anyhow!("Could not remove retired Android Inbox push settings: {error}")),
+        }
         let mut sync_path = path.as_os_str().to_os_string();
         sync_path.push(".project-sync");
-        Ok(Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(push_path.into()), Arc::new(sync_path.into())))
+        Ok(Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(sync_path.into())))
     }
 
     fn mutate<T: Serialize + DeserializeOwned>(
@@ -1044,7 +1054,6 @@ mod command_storage;
 mod controls;
 mod desktop;
 mod desktop_reads;
-mod inbox;
 pub use desktop_reads::DesktopRead;
 mod relational;
 mod harness_storage;
@@ -1056,7 +1065,6 @@ mod excerpts;
 mod knowledge;
 mod memory;
 mod push;
-mod android_push;
 mod delivery;
 mod question_orchestrator;
 mod questions;
@@ -1106,12 +1114,6 @@ fn append_event(tx: &Connection, kind: &str, id: &str, payload: &impl Serialize)
 }
 fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize) -> Result<()> {
     append_event(tx, kind, &id, payload)?;
-    match kind {
-        INTENT_ATTENTION_EVENT => inbox::problem(tx,&serde_json::from_value(serde_json::to_value(payload)?)?)?,
-        "project.deleted" => inbox::project_deleted(tx,&id)?,
-        "task.deleted" => inbox::ticket_deleted(tx,&id)?,
-        _ => {},
-    }
     Ok(())
 }
 fn project_fields(name: &str, repository: &str, base_branch: &str) -> Result<()> {

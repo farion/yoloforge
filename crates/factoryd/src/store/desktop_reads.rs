@@ -108,16 +108,15 @@ const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::tex
         (SELECT factory_native_text(title) FROM question_form_fields WHERE question_id=q.id AND field_position=0)) AS first_question";
 
 pub struct DesktopRead {
+    pub runner_offline: bool,
     pub overview_counts: Option<OverviewCounts>,
     pub navigation: Option<NavigationCounts>,
-    pub inbox_order: Vec<PageCursor>,
     pub previous: Option<PageCursor>,
     pub snapshot: DurableSnapshot,
     pub rows: Vec<IntentRow>,
     pub next: Option<PageCursor>,
     pub next_sequence: Option<u64>,
     pub counts: Vec<IntentCounts>,
-    pub question_counts: std::collections::BTreeMap<CommandId,QuestionCounts>,
 }
 
 impl Store {
@@ -128,22 +127,19 @@ impl Store {
             || !matches!((query.before_key,query.before_id.as_ref()),(None,None)|(Some(0..=9223372036854775807),Some(_)))
              || query.before_sequence.is_some_and(|id|id>i64::MAX as u64)
              || (query.reverse && if query.view=="infrastructure" {query.before_sequence.is_none()} else {query.before_id.is_none()})
-            || query.before_id.as_ref().is_some_and(|id|if query.view=="questions" {
-                id.split_once('/').is_none_or(|(kind,id)|!matches!(kind,"question"|"problem"|"discussion"|"unresolved") || id.parse::<CommandId>().is_err())
-            } else { id.parse::<CommandId>().is_err() })
-            || !matches!(query.view.as_str(),""|"metadata"|"overview"|"tasks"|"sessions"|"questions"|"infrastructure"|"intent")
+            || query.before_id.as_ref().is_some_and(|id|id.parse::<CommandId>().is_err())
+            || !matches!(query.view.as_str(),""|"metadata"|"overview"|"tasks"|"sessions"|"infrastructure"|"intent")
         {
             return Err(StoreError::Invalid("Invalid desktop query"));
         }
         let limit=query.page_size.unwrap_or(PAGE_SIZE);
         let mut next = None;
         let mut previous = None;
-        let mut inbox_order=Vec::new();
         let mut next_sequence = None;
         let mut counts = Vec::new();
         let mut list_rows=Vec::new();
+        let mut runner_offline = false;
         let mut overview_counts = (query.view == "overview").then(OverviewCounts::default);
-        let mut question_counts=std::collections::BTreeMap::new();
         let mut snapshot = DurableSnapshot::default();
         let navigation;
         {
@@ -170,7 +166,7 @@ impl Store {
             navigation=query.navigation_project.or(query.project)
                 .map(|project| navigation_counts(&db,project,query.overview_project)).transpose()?;
         }
-        let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"questions"|"infrastructure"))
+        let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"infrastructure"))
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
         if query.view=="intent" {
             if let Some(id)=query.intent {
@@ -209,29 +205,14 @@ impl Store {
             snapshot.token_totals.by_execution=usage::execution_totals(&db,
                 &list_rows.iter().filter_map(|row|row.execution_command).collect::<Vec<_>>())?;
             snapshot.tickets.clear();
-            return Ok(DesktopRead {overview_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order});
+            return Ok(DesktopRead {overview_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
         }
         {
             let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
             let tx = db.read_transaction()?;
             let ids = snapshot.tickets.iter().filter_map(|t| t.execution_command)
                 .map(|id| id.to_string()).collect::<Vec<_>>();
-            if query.view=="questions" {
-                let page=inbox_page(&tx,query,project)?;
-                snapshot.questions=page.questions;
-                snapshot.intent_problems=page.problems;
-                snapshot.commands=page.commands;
-                question_counts=page.counts;
-                next=page.next;
-                previous=page.previous;
-                inbox_order=page.order;
-                let command_ids=snapshot.commands.iter().map(|c|c.id.to_string()).collect::<Vec<_>>();
-                list_rows=intent_rows(&tx,"SELECT t.id FROM tickets t
-                    WHERE (t.execution_command=ANY($1::text[]) OR t.requested_session=ANY($1::text[])
-                        OR t.id=ANY($2::text[]))
-                    AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-                    ORDER BY t.rowid DESC,t.id DESC LIMIT 25",params![command_ids,page.tickets.iter().map(ToString::to_string).collect::<Vec<_>>()])?;
-            } else if query.view=="sessions" {
+            if query.view=="sessions" {
                 let (commands,directs,cursor,back)=session_page(&tx,query,project)?;
                 snapshot.commands=commands;
                 snapshot.directs=directs;
@@ -340,9 +321,13 @@ impl Store {
                     ORDER BY t.rowid DESC,t.id DESC LIMIT 1",[command_ids.clone()])?;
                 snapshot.tickets.extend(list_rows.iter().map(IntentRow::list_ticket));
             }
+            if let Some(row) = list_rows.first().filter(|_| query.view == "intent") {
+                snapshot.intent_problems = super::desktop::intent_problems_for(&tx, Some(row.id))?;
+                runner_offline = super::scheduler::offline_restart_available(&tx, row)?;
+            }
             snapshot.compactions=super::compaction::latest_for_commands(&tx,
                 &snapshot.commands.iter().map(|command|command.id).collect::<Vec<_>>())?;
-            if query.view!="questions" {
+            {
                 snapshot.questions = super::structured_storage::list_questions_metadata(
                     &tx,
                     &format!(
@@ -351,6 +336,12 @@ impl Store {
                     ),
                     [command_ids.clone()],
                 )?;
+            }
+            if let Some(row) = list_rows.first().filter(|_| query.view == "intent") {
+                for question in super::questions::pending_intent_clarifications(&tx, row.id, row.execution_command)? {
+                    snapshot.questions.retain(|q| q.id != question.id);
+                    snapshot.questions.push(question);
+                }
             }
             let closure_roots=snapshot.commands.iter().map(|c|c.session_root().to_string())
                 .collect::<std::collections::BTreeSet<_>>();
@@ -387,7 +378,7 @@ impl Store {
             if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
         }
         snapshot.tickets.clear();
-        Ok(DesktopRead {overview_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order})
+        Ok(DesktopRead {overview_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})
     }
 
     pub fn desktop_project_detail(&self,id: ProjectId) -> Result<Project> {
@@ -468,9 +459,15 @@ impl Store {
                 super::structured_storage::QUESTION_HEADER_COLS),
             [ids],
         )?;
+        for question in super::questions::pending_intent_clarifications(&tx, ticket.id, ticket.execution_command)? {
+            questions.retain(|q| q.id != question.id);
+            questions.push(question);
+        }
         super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
+        let problem = super::desktop::intent_problems_for(&tx,Some(ticket.id))?.into_iter().next();
+        let runner_offline = super::scheduler::offline_restart_available(&tx,&ticket)?;
         tx.commit()?;
-        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before })
+        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline })
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {
@@ -560,20 +557,6 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)) list"),
         [project.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))?;
     let mut result=NavigationCounts {project_id:project,intents,drafts,..Default::default()};
-    // Same membership as the unfiltered open inbox, without paging or loading
-    // its forms, prompts, event bodies, or command records.
-    let mut statement=db.prepare(&format!("{} SELECT kind,count(*) FROM candidates GROUP BY kind",inbox_candidates_sql()))?;
-    for row in statement.query_map(params![project.to_string(),false,"all","",
-        TicketState::SnapshotRetry.code(),TicketState::IntegrationRetry.code(),TicketState::DiscussionNeedsDecision.code()],
-        |r|Ok((r.get::<_,String>(0)?,r.get::<_,usize>(1)?)))? {
-        let (kind,count)=row?;
-        match kind.as_str() {
-            "question"=>result.questions=count,
-            "problem"|"unresolved"=>result.problems+=count,
-            "discussion"=>result.discussions=count,
-            _=>return Err(StoreError::Internal),
-        }
-    }
     let (working,activity_working,activity_open)=db.query_row(
         "WITH live AS (
             SELECT COALESCE(a.continuation_root,c.id) AS root,
@@ -640,169 +623,6 @@ fn validate_query(query: &IntentQuery) -> Result<()> {
         || !matches!((query.before_time,query.before_id),(None,None)|(Some(0..=9223372036854775807),Some(_)))
     { return Err(StoreError::Invalid("Invalid intent list query")); }
     Ok(())
-}
-
-struct InboxPage {
-    tickets: Vec<TicketId>,
-    order: Vec<PageCursor>,
-    previous: Option<PageCursor>,
-    commands: Vec<RunnerCommand>,
-    questions: Vec<Question>,
-    problems: Vec<IntentProblem>,
-    counts: std::collections::BTreeMap<CommandId,QuestionCounts>,
-    next: Option<PageCursor>,
-}
-
-fn inbox_candidates_sql() -> &'static str {
-    // Page logical inbox entries, not individual form fields. Counts are SQL
-    // aggregates; one real question is sufficient as the list's state anchor.
-    // Forms/options are loaded only in the selected session context.
-    "WITH candidates AS (
-        SELECT 'question' AS kind,c.id,MAX(q.rowid) AS sort_key,
-            (array_agg(q.id ORDER BY CASE WHEN q.state IN ('pending','rejected') THEN 0
-                WHEN q.state='answer_queued' THEN 1 WHEN q.state='unknown' THEN 2 ELSE 3 END,
-                q.rowid DESC))[1] AS source_id,c.id AS command_id,
-            count(*) AS total,count(*) FILTER(WHERE q.state='answered') AS answered,
-            count(*) FILTER(WHERE q.state='answer_queued') AS queued,
-            count(*) FILTER(WHERE q.state IN ('pending','rejected')) AS needs_answer
-        FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id
-            JOIN question_native n ON n.question_id=q.id
-            LEFT JOIN question_legacy_items l ON l.question_id=q.id AND l.question_position=0
-            LEFT JOIN question_form_fields f ON f.question_id=q.id AND f.field_position=0
-         WHERE ($1::text IS NULL OR s.project_id=$1) AND $3<>'problems'
-            AND NOT (q.state='pending' AND q.orchestration_note='automation pending')
-        GROUP BY c.id
-        HAVING (NOT bool_or(q.state IN ('pending','rejected','answer_queued')))=$2::boolean
-            AND ($4='' OR bool_or(strpos(factory_archive_lower(
-                 COALESCE(factory_native_text(l.question_text),'')||' '||
-                 COALESCE(factory_native_text(l.header),'')||' '||
-                 COALESCE(factory_native_text(n.title),'')||' '||
-                 COALESCE(factory_native_text(f.title),'')||' '||
-                COALESCE(c.intent_key,'')),factory_archive_lower($4))>0))
-        UNION ALL
-        SELECT 'problem',t.id,e.sequence,e.sequence::text,e.command_id,0::bigint,0::bigint,0::bigint,0::bigint
-        FROM events e JOIN tickets t ON t.id=e.aggregate_id
-         WHERE ($1::text IS NULL OR t.project_id=$1) AND e.kind='intent.attention_required' AND $3<>'questions'
-            AND t.status<>'state_unresolved'
-            AND e.command_id IS NOT NULL
-            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-            AND NOT EXISTS(SELECT 1 FROM events newer WHERE newer.kind=e.kind AND newer.aggregate_id=e.aggregate_id
-                AND newer.sequence>e.sequence AND newer.command_id=e.command_id)
-            AND NOT COALESCE((NOT t.draft
-                AND factory_intent_needs_attention(t.status)
-                AND t.status NOT IN ($5,$6)
-                AND NOT EXISTS(SELECT 1 FROM draft_resets r WHERE r.ticket_id=t.id
-                    AND r.command_id=e.command_id AND r.completed=0)
-                AND ((factory_intent_lifecycle(t.status) IN ('blocked','in_progress')
-                    AND t.execution_command=e.command_id)
-                    OR (e.solution='reassign_session' AND t.status='waiting_session'
-                        AND t.execution_command IS NULL
-                        AND t.requested_session=e.command_id))),false)=$2::boolean
-            AND ($4='' OR strpos(factory_archive_lower(COALESCE(factory_native_text(e.reason),'')||' '||
-                t.key||' '||t.title),
-                factory_archive_lower($4))>0)
-        UNION ALL
-        SELECT 'unresolved',t.id,t.rowid,t.id,NULL::text,0::bigint,0::bigint,0::bigint,0::bigint
-        FROM tickets t
-         WHERE ($1::text IS NULL OR t.project_id=$1) AND $3<>'questions' AND NOT $2::boolean
-            AND factory_intent_needs_attention(t.status) AND NOT t.draft
-            AND t.status<>'discussion_needs_decision'
-            AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=t.execution_command
-                AND q.state IN ('pending','rejected','answer_queued'))
-            AND (t.status='state_unresolved' OR NOT EXISTS(
-                SELECT 1 FROM events e WHERE e.aggregate_id=t.id
-                AND e.kind='intent.attention_required' AND e.command_id=t.execution_command))
-            AND NOT EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=t.id
-                AND e.kind='intent.attention_required' AND e.solution='reassign_session'
-                AND e.command_id=t.requested_session AND t.status='waiting_session')
-            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-            AND ($4='' OR strpos(factory_archive_lower(t.key||' '||t.title),
-                factory_archive_lower($4))>0)
-        UNION
-        SELECT 'discussion',c.id,c.rowid,c.id,c.id,0::bigint,0::bigint,0::bigint,0::bigint
-        FROM tickets t JOIN commands c ON c.id=t.execution_command
-        JOIN command_agents a ON a.command_id=c.id LEFT JOIN command_progress progress ON progress.command_id=c.id
-         WHERE ($1::text IS NULL OR t.project_id=$1) AND $3<>'problems' AND $2::boolean=false
-            AND t.status=$7
-            AND a.discussion
-            AND (c.state='succeeded' OR progress.phase='waiting_input')
-            AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id)
-            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-            AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=
-                COALESCE(a.continuation_root,c.id))
-            AND ($4='' OR strpos(factory_archive_lower(t.key||' '||
-                t.title||' '||COALESCE(t.prompt,'')),
-                factory_archive_lower($4))>0)
-         ) "
-}
-
-fn inbox_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>) -> Result<InboxPage> {
-    let mut sql=String::from(inbox_candidates_sql());
-    sql.push_str("SELECT kind,kind||'/'||id AS list_id,sort_key,source_id,command_id,total,answered,queued,needs_answer
-         FROM candidates WHERE true");
-    let mut values=params![project.map(|id|id.to_string()),query.closed,query.inbox,query.q,
-        TicketState::SnapshotRetry.code(),TicketState::IntegrationRetry.code(),TicketState::DiscussionNeedsDecision.code()];
-    if let (Some(key),Some(id))=(query.before_key,query.before_id.as_ref()) {
-        values.push(crate::database::ToValue::to_value(&key));
-        values.push(crate::database::ToValue::to_value(id));
-        sql.push_str(if query.reverse {" AND (sort_key,kind||'/'||id)>($8::bigint,$9)"} else {" AND (sort_key,kind||'/'||id)<($8::bigint,$9)"});
-    }
-    let limit=query.page_size.unwrap_or(PAGE_SIZE);
-    let order=if query.reverse {"ASC"} else {"DESC"};
-    sql.push_str(&format!(" ORDER BY sort_key {order},list_id {order} LIMIT {}",limit+1));
-    let mut statement=tx.prepare(&sql)?;
-    let mut rows=statement.query_map(values,|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
-        row.get::<_,u64>(2)?,row.get::<_,String>(3)?,row.get::<_,Option<String>>(4)?,
-        QuestionCounts {total:row.get(5)?,answered:row.get(6)?,queued:row.get(7)?,needs_answer:row.get(8)?})))?
-        .collect::<std::result::Result<Vec<_>,_>>()?;
-    let more=rows.len()>limit;
-    if more {rows.pop();}
-    if query.reverse {rows.reverse();}
-    let first=rows.first().map(|(_,id,key,_,_,_)|PageCursor {id:id.clone(),sort_key:*key});
-    let last=rows.last().map(|(_,id,key,_,_,_)|PageCursor {id:id.clone(),sort_key:*key});
-    let previous=first.filter(|_|if query.reverse {more} else {query.before_id.is_some()});
-    let next=last.filter(|_|if query.reverse {query.before_id.is_some()} else {more});
-    let order=rows.iter().map(|(_,id,key,_,_,_)|PageCursor {id:id.clone(),sort_key:*key}).collect();
-    let mut counts=std::collections::BTreeMap::new();
-    let mut question_ids=Vec::new();
-    let mut sequences=Vec::new();
-    let mut command_ids=std::collections::BTreeSet::new();
-    let mut tickets=Vec::new();
-    for (kind,_,_,source,command,count) in rows {
-        if kind=="unresolved" {
-            tickets.push(source.parse().map_err(|_|StoreError::Internal)?);
-            continue;
-        }
-        let command=command.ok_or(StoreError::Internal)?;
-        let id=command.parse::<CommandId>().map_err(|_|StoreError::Internal)?;
-        command_ids.insert(id.to_string());
-        match kind.as_str() {
-            "question"=>{question_ids.push(source);counts.insert(id,count);},
-            "problem"=>sequences.push(source),
-            _=>{},
-        }
-    }
-    let questions=super::structured_storage::list_questions_metadata(
-        tx,
-        &format!("SELECT {QUESTION_META_COLS} FROM questions q WHERE q.id=ANY($1::text[]) ORDER BY q.rowid"),
-        [question_ids],
-    )?;
-    let mut statement=tx.prepare(
-        "SELECT COALESCE(ticket_id,aggregate_id) AS ticket_id,command_id,reason,solution,mcp_blocker_id,mcp_blocker_optional
-         FROM events WHERE sequence=ANY($1::bigint[]) ORDER BY sequence DESC"
-    )?;
-    let problems=statement.query_map([sequences],super::structured_storage::problem_from_event_row)?
-        .collect::<pg::Result<Vec<_>>>()?;
-    let commands=super::command_storage::list_select(tx,"WITH chosen AS MATERIALIZED(SELECT c.id,
-            COALESCE(a.continuation_root,c.id) AS root FROM commands c
-            LEFT JOIN command_agents a ON a.command_id=c.id WHERE c.id=ANY($1::text[])),
-        ids AS(SELECT id FROM chosen UNION SELECT(SELECT c.id FROM commands c
-            LEFT JOIN command_agents a ON a.command_id=c.id
-            WHERE COALESCE(a.continuation_root,c.id)=chosen.root
-            ORDER BY c.rowid DESC LIMIT 1) FROM chosen)
-        SELECT c.id FROM commands c WHERE c.id IN(SELECT id FROM ids) ORDER BY c.rowid",
-        [command_ids.into_iter().collect::<Vec<_>>()])?;
-    Ok(InboxPage {tickets,commands,questions,problems,counts,next,previous,order})
 }
 
 fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>)
@@ -953,12 +773,6 @@ mod tests {
         assert_eq!(store.intent_context(waiting.id,None).unwrap().intent.status,TicketState::Accepted);
     }
 
-    #[test]
-    fn stateless_inbox_uses_the_same_actionable_states_as_the_desktop() {
-        let sql=inbox_candidates_sql();
-        assert!(sql.contains("NOT bool_or(q.state IN ('pending','rejected','answer_queued'))"));
-        assert!(!sql.contains("bool_and(q.state='answered')"));
-    }
     // Compile-only unless database tests are explicitly authorized.
     #[test]
     fn navigation_totals_are_project_scoped_and_independent_of_pages_filters_and_search() {
@@ -993,7 +807,6 @@ mod tests {
             ("tasks",Some(selected.id),"unmatched search",Bucket::Active),
             ("metadata",Some(other.id),"",Bucket::Active),
             ("sessions",Some(selected.id),"",Bucket::Active),
-            ("questions",Some(selected.id),"",Bucket::Active),
         ] {
             let result=store.desktop_view(&ViewQuery {
                 navigation_project:Some(selected.id),view:view.into(),project:filter,
@@ -1082,39 +895,3 @@ mod tests {
         assert!(validate_query(&query).is_err());
     }
 }
-    #[test]
-    fn postgres_state_only_inbox_blockers_are_visible_and_really_paginated() {
-        let store=Store::open_test(Path::new(":memory:")).unwrap();
-        let project=store.create_project(CreateProject {
-            request_id:RequestId::new(),name:"State-only inbox".into(),key:None,
-            repository:"/repo".into(),base_branch:"main".into(),logo:None,runner_mapping:None,
-        }).unwrap();
-        for state in [TicketState::StateUnresolved,TicketState::DispatchBlocked,TicketState::WaitingRunner] {
-            let ticket=store.create_ticket(CreateTicket {
-                request_id:RequestId::new(),project_id:project.id,title:state.code().into(),
-                description:"Original details are not loaded by the list.".into(),
-                acceptance_criteria:String::new(),priority:1,
-            }).unwrap();
-            store.0.get().unwrap().execute("UPDATE tickets SET status=$1 WHERE id=$2",
-                params![state.code(),ticket.id.to_string()]).unwrap();
-        }
-        let mut query=ViewQuery {view:"questions".into(),project:Some(project.id),
-            inbox:"problems".into(),page_size:Some(1),..Default::default()};
-        let mut ids=std::collections::BTreeSet::new();
-        for page in 0..3 {
-            let result=store.desktop_view(&query).unwrap_or_else(|error|
-                panic!("State-only inbox page {page}: {error:?}; cursor {:?}",query.before_id));
-            assert_eq!(result.inbox_order.len(),1);
-            assert!(result.inbox_order[0].id.starts_with("unresolved/"));
-            assert!(ids.insert(result.inbox_order[0].id.clone()));
-            assert_eq!(result.rows.len(),1);
-            assert!(result.snapshot.tickets.is_empty(),"Only bounded list metadata crosses this boundary");
-            assert!(result.snapshot.commands.is_empty());
-            assert!(result.snapshot.intent_problems.is_empty(),"No invented command or event");
-            if page<2 {
-                let cursor=result.next.expect("Actual SQL page boundary");
-                query.before_id=Some(cursor.id);
-                query.before_key=Some(cursor.sort_key);
-            } else {assert!(result.next.is_none());}
-        }
-    }

@@ -217,84 +217,6 @@ fn legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected(
 }
 
 #[test]
-fn inbox_shows_checkout_sync_failure_even_with_a_confirmed_base_and_clears_after_recovery() {
-    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
-        let mut app = fixture();
-        app.settings.page = Page::Questions;
-        app.inbox_filter = InboxFilter::Problems;
-        let project = app.settings.project.unwrap();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
-        snapshot.project_sync.insert(project, project_sync::State {
-            head: Some("a".repeat(40)),
-            blocked: [("runner".into(), "Lokale Änderungen zuerst sichern oder committen".into())].into(),
-            ..Default::default()
-        });
-        let ctx = app.backend.context().clone();
-        let output = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            ..Default::default()
-        }, |ctx| app.draw_shell(ctx));
-        let mut text = vec![];
-        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
-        assert!(text.iter().any(|label| label == crate::tr!("Projektstand nicht synchronisiert")), "{text:?}");
-        assert!(text.iter().any(|label| label.contains("sichern oder committen")), "{text:?}");
-        assert!(text.iter().any(|label| label.contains(crate::tr!("Nach dem Beheben wird automatisch erneut synchronisiert. Lokale Änderungen werden nicht überschrieben."))), "{text:?}");
-        assert!(!text.iter().any(|label| label == crate::tr!("Stände zusammenführen")), "{text:?}");
-        assert!(app.settings.pending.is_empty(), "Rendering must not overwrite the project");
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().blocked.clear();
-        let output = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            ..Default::default()
-        }, |ctx| app.draw_shell(ctx));
-        let mut text = vec![];
-        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
-        assert!(!text.iter().any(|label| label == crate::tr!("Projektstand nicht synchronisiert")), "{text:?}");
-    }
-}
-
-#[test]
-fn inbox_does_not_ask_users_to_choose_unexplained_git_hashes() {
-    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
-        for confirmed in [false, true] {
-            let mut app = fixture();
-            app.settings.page = Page::Questions;
-            app.inbox_filter = InboxFilter::Problems;
-            let project = app.settings.project.unwrap();
-            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-            snapshot.questions.clear();
-            snapshot.project_sync.insert(project, project_sync::State {
-                head: confirmed.then(|| "a".repeat(40)),
-                conflict: vec!["8e05ee2c6d79".to_owned() + &"a".repeat(28),
-                    "c72790dde942".to_owned() + &"b".repeat(28)],
-                revision: 3,
-                ..Default::default()
-            });
-            let ctx = app.backend.context().clone();
-            let draw = |app: &mut App, events| ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                events, ..Default::default()
-            }, |ctx| app.draw_shell(ctx));
-            let output = draw(&mut app, vec![]);
-            let mut text = vec![];
-            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
-            for obsolete in ["Git-Projektkonflikt", "Diesen Stand übernehmen", "8e05ee2c6d79", "c72790dde942"] {
-                assert!(!text.iter().any(|label| label.contains(obsolete)), "{obsolete}: {text:?}");
-            }
-            assert!(text.iter().any(|label| label == crate::tr!("Stände zusammenführen")));
-            assert!(app.settings.pending.is_empty(), "Rendering must not change project revisions");
-            {
-                let action: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-sync-blocker-merge"))).unwrap();
-                draw(&mut app, click_events(action.center()));
-                let [request] = app.settings.pending.as_slice() else { panic!("Expected one explicit merge request") };
-                assert_eq!(request.path, format!("/v1/projects/{project}/sync-resolution"));
-                assert_eq!(request.body, json!({"revision": 3}));
-            }
-        }
-    }
-}
-
-#[test]
 fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -308,12 +230,12 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
         ticket_id: ticket.id, command_id: command.id, reason: "Merge fehlgeschlagen".into(), solution: None, mcp: None,
     });
     assert_eq!(task_bucket(snapshot, &snapshot.tickets[0]), TaskBucket::Current);
-    assert_eq!(inbox_problems(snapshot, project).count(), 1);
+    assert_eq!(active_intent_problems(snapshot, project).count(), 1);
     snapshot.tickets[0].status = TicketState::Done;
     assert_eq!(task_bucket(snapshot, &snapshot.tickets[0]), TaskBucket::Archive);
     assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), crate::tr!("Abgeschlossen"));
-    assert_eq!(inbox_problems(snapshot, project).count(), 0);
-    assert_eq!(inbox_problems_for_tab(snapshot, project, true).count(), 1);
+    assert_eq!(active_intent_problems(snapshot, project).count(), 0);
+    assert_eq!(intent_problems_for_status(snapshot, project, true).count(), 1);
     assert_eq!(snapshot.commands[0].state, CommandState::Failed);
 
     snapshot.tickets[0].status = TicketState::MergerExhausted;
@@ -329,7 +251,7 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
         }, |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
     };
     draw(&mut app, vec![]);
-    let action: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-inbox-complete", ticket)))).unwrap();
+    let action: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-intent-recovery-complete", ticket)))).unwrap();
     draw(&mut app, click_events(action.center()));
     assert!(app.settings.pending.is_empty());
     for _ in 0..3 { draw(&mut app, vec![]); }
@@ -342,7 +264,7 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
 }
 
 #[test]
-fn inbox_offers_reset_after_merger_only_with_a_compatible_runner() {
+fn intent_offers_reset_after_merger_only_with_a_compatible_runner() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.tickets[0].status = TicketState::MergerExhausted;
@@ -368,7 +290,7 @@ fn inbox_offers_reset_after_merger_only_with_a_compatible_runner() {
     s.runners[0].capabilities.push(DRAFT_RESET_CAPABILITY.into());
     app.navigate(Target::IntentProblem(project, ticket));
     let ctx = app.backend.context().clone();
-    let inbox_labels = |app: &mut App| {
+    let intent_labels = |app: &mut App| {
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
             ..Default::default()
@@ -378,16 +300,16 @@ fn inbox_offers_reset_after_merger_only_with_a_compatible_runner() {
         labels
     };
     let reset_label = crate::tr!("Zurück zum Entwurf");
-    let labels = inbox_labels(&mut app);
+    let labels = intent_labels(&mut app);
     assert!(labels.iter().any(|label| label == "Übernahme blockiert"), "The blocker must be visible even when the runner cannot reset it");
     assert!(!labels.iter().any(|label| label == reset_label));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].capabilities.push(MERGER_DRAFT_RESET_CAPABILITY.into());
-    assert!(inbox_labels(&mut app).iter().any(|label| label == reset_label));
+    assert!(intent_labels(&mut app).iter().any(|label| label == reset_label));
 
-    // Automatic Merger recovery is not an active Inbox case, regardless of runner capabilities.
+    // Automatic Merger recovery does not offer a user action for an earlier failure.
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::IntegrationCheckoutBlocked;
-    let labels = inbox_labels(&mut app);
-    assert!(!labels.iter().any(|label| label == reset_label || label == "Übernahme blockiert"));
+    assert_eq!(active_intent_problems(app.snapshot.as_ref().unwrap(), project).count(), 0);
+    assert!(!intent_labels(&mut app).iter().any(|label| label == reset_label));
 }
 
 #[test]
@@ -1044,7 +966,7 @@ fn toasts_use_pill_colors_and_the_originating_project_logo() {
 
 #[test]
 fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
-    use crate::app::{ToastKind, AMBER};
+    use crate::app::ToastKind;
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let (ticket, command, question) = {
@@ -1061,8 +983,7 @@ fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
         (ticket, command, snapshot.questions[0].id)
     };
     let snapshot = app.snapshot.as_ref().unwrap();
-    assert_eq!(crate::views::project_navigation_badges(snapshot, project, Page::Questions).0, vec![(2, AMBER)]);
-    assert_eq!(inbox_problems(snapshot, project).count(), 1);
+    assert_eq!(active_intent_problems(snapshot, project).count(), 1);
     let event = |id, kind: &str, question_id| Notification {
         id, kind: kind.into(), title: "Test".into(), project_id: Some(project), command_id: Some(command),
         question_id, ticket_id: Some(ticket), created_unix_ms: 0, read: false,
@@ -1091,7 +1012,7 @@ fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
     }
     assert!(labels.iter().any(|label| label.contains("Entscheidung zur Zielversion erforderlich")));
     assert!(!labels.iter().any(|label| label.contains("Alter Lauf")));
-    let rect: egui::Rect = ctx.data(|data| data.get_temp(egui::Id::new(("test-inbox-accept", ticket)))).unwrap();
+    let rect: egui::Rect = ctx.data(|data| data.get_temp(egui::Id::new(("test-intent-recovery-accept", ticket)))).unwrap();
     let _ = ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
         events: click_events(rect.center()), ..Default::default()
@@ -1235,11 +1156,11 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     assert!(!command_waits_for_answer(s, &s.commands[0]));
     s.questions.push(question);
     s.tickets[0].status = TicketState::DiscussionNeedsReply;
-    assert!(inbox_question(&s.questions[0]));
+    assert!(visible_question(&s.questions[0]));
     assert_status(s, input);
     s.questions[0].orchestration_note = QUESTION_AUTOMATION_PENDING.into();
     s.tickets[0].status = TicketState::DiscussionRunning;
-    assert!(!inbox_question(&s.questions[0]));
+    assert!(!visible_question(&s.questions[0]));
     assert_status(s, running);
     s.questions[0].orchestration_note.clear();
     s.questions[0].state = QuestionState::Rejected;
@@ -1272,7 +1193,6 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     s.tickets[0].status = TicketState::DiscussionNeedsDecision;
     assert_status(s, crate::tr!("Diskussion: Entscheidung benötigt"));
     assert!(!command_waits_for_answer(s, &s.commands[0]));
-    assert!(inbox_discussions(s, s.tickets[0].project_id).iter().any(|entry| entry.open));
 
     // Answering an earlier Form does not approve the current proposal.
     let mut previous_question = s.questions.pop().unwrap();
@@ -2255,7 +2175,7 @@ fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click()
         command.agent_progress.as_mut().unwrap().phase=AgentPhase::WaitingInput;
         assert!(question.is_factory_handoff());
         assert!(!needs_answer(&question));
-        assert!(!inbox_question(&question));
+        assert!(!visible_question(&question));
         assert!(!question_blocks_prompt(&question));
         let command=snapshot.commands.iter().find(|c|c.id==question.command_id).unwrap();
         assert!(!command_waits_for_answer(&snapshot,command));
@@ -3683,7 +3603,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
 
 #[test]
 fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
-    use crate::app::{BLUE,MUTED,AMBER};
+    use crate::app::{BLUE,MUTED};
     for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
         let mut app=fixture();
         let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3692,12 +3612,12 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
         app.navigation_counts=Some(factory_protocol::desktop_reads::NavigationCounts {
             overview_attention: Some(factory_protocol::desktop_reads::OverviewAttention::Blocked),
             overview_waiting_acceptance: false,
-            project_id:project,intents:123,drafts:4,questions:7,problems:2,discussions:3,
+            project_id:project,intents:123,drafts:4,
             sync_attention:true,working_sessions:9,activity_working:2,activity_open:1,
         });
         let ctx=app.backend.context().clone();
         for (page,search) in [(Page::Overview,""),(Page::Tasks,"unmatched"),
-            (Page::Questions,"different"),(Page::Sessions,""),(Page::ProjectActivity,"")] {
+            (Page::Sessions,""),(Page::ProjectActivity,"")] {
             app.set_page(page);
             app.query=search.into();
             let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3712,7 +3632,6 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             let badges=|page|ctx.data(|d|d.get_temp::<Vec<(usize,egui::Color32)>>(
                 egui::Id::new(("test-project-navigation-badges",page)))).unwrap();
             assert_eq!(badges(Page::Tasks),vec![(123,BLUE),(4,MUTED)]);
-            assert_eq!(badges(Page::Questions),vec![(13,AMBER)]);
             assert_eq!(badges(Page::Sessions),vec![(9,BLUE)]);
             assert_eq!(badges(Page::ProjectActivity),vec![(2,BLUE),(1,crate::app::PURPLE)]);
             assert_eq!(ctx.data(|d| d.get_temp::<Option<crate::overview::FactoryAttention>>(
@@ -3730,7 +3649,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
 
 #[test]
 fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
-    use crate::app::{AMBER, BLUE, MUTED};
+    use crate::app::{BLUE, MUTED};
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3812,7 +3731,6 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
     let mut width = None;
     for (page, expected) in [
         (Page::Tasks, &[(4, BLUE), (1, MUTED)][..]),
-        (Page::Questions, &[(2, AMBER)][..]),
         (Page::Sessions, &[][..]),
         (Page::ProjectActivity, &[(3, BLUE), (3, crate::app::PURPLE)][..]),
     ] {
@@ -3826,7 +3744,7 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
         badges.sort_by(|(x, _), (other, _)| x.total_cmp(other));
         assert_eq!(badges.into_iter().map(|(_, badge)| badge).collect::<Vec<_>>(), expected, "{page:?}");
     }
-    let project_rows = [Page::Tasks, Page::Questions, Page::Sessions, Page::ProjectActivity].map(|page| {
+    let project_rows = [Page::Tasks, Page::Sessions, Page::ProjectActivity].map(|page| {
         ctx.data_mut(|d| d.get_temp::<egui::Rect>(
             egui::Id::new(("test-project-navigation", page)),
         )).unwrap()
@@ -3951,39 +3869,6 @@ fn indexed_project_activity_does_not_show_page_lengths_as_tab_totals() {
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands = vec![run];
     assert_labels(&draw(&mut app, vec![]));
     assert_eq!((tab(0).1, tab(1).1), (false, true));
-}
-
-#[test]
-fn inbox_filter_is_to_the_right_of_search_and_switches_to_problems() {
-    let mut app = fixture();
-    app.set_page(Page::Questions);
-    let ctx = app.backend.context().clone();
-    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
-        events,
-        ..Default::default()
-    }, |ctx| app.draw_shell(ctx));
-    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
-    let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
-    let search = rect(egui::Id::new("test-question-search"));
-    let filter = rect(egui::Id::new("test-inbox-filter"));
-    assert!(filter.left() >= search.right() && (filter.center().y - search.center().y).abs() < 2.0);
-    let _ = draw(&mut app, click_events(filter.center()));
-    let _ = draw(&mut app, vec![]);
-    let option = rect(egui::Id::new(("test-section-filter-option", "Inbox filtern", "Probleme")));
-    let _ = draw(&mut app, click_events(option.center()));
-    assert_eq!(app.inbox_filter, InboxFilter::Problems);
-    let _ = draw(&mut app, vec![]);
-    let _ = draw(&mut app, click_events(filter.center()));
-    let _ = draw(&mut app, vec![]);
-    let all = rect(egui::Id::new(("test-section-filter-option", "Inbox filtern", "Alle")));
-    let pos = all.center();
-    for pressed in [true, false] {
-        let _ = draw(&mut app, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
-            pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-        }]);
-    }
-    assert_eq!(app.inbox_filter, InboxFilter::All);
 }
 
 #[test]
@@ -4126,20 +4011,20 @@ fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation(
     s.intent_problems.push(IntentProblem {
         ticket_id: ticket, command_id: command.id, reason: "Implementation failed".into(), solution: None, mcp: None,
     });
-    assert_eq!(inbox_problems(s, project).count(), 1);
-    assert_eq!(inbox_problems_for_tab(s, project, true).count(), 0);
+    assert_eq!(active_intent_problems(s, project).count(), 1);
+    assert_eq!(intent_problems_for_status(s, project, true).count(), 0);
     s.draft_resets.push(DraftReset {
         request_id: RequestId::new(), ticket_id: ticket, command_id: command.id, root_id: command.session_root(),
         stream_id: command.stream_id, ownership_epoch: command.ownership_epoch, merger_commands: vec![],
     });
-    assert_eq!(inbox_problems(s, project).count(), 0);
-    assert_eq!(inbox_problems_for_tab(s, project, true).count(), 1);
+    assert_eq!(active_intent_problems(s, project).count(), 0);
+    assert_eq!(intent_problems_for_status(s, project, true).count(), 1);
     s.draft_resets.clear();
     s.tickets[0].draft = true;
     s.tickets[0].status = TicketState::Draft;
     s.tickets[0].execution_command = None;
-    assert_eq!(inbox_problems(s, project).count(), 0);
-    assert_eq!(inbox_problems_for_tab(s, project, true).count(), 1);
+    assert_eq!(active_intent_problems(s, project).count(), 0);
+    assert_eq!(intent_problems_for_status(s, project, true).count(), 1);
 }
 
 #[test]
@@ -7738,364 +7623,6 @@ fn question_archive_contains_only_answered_questions_and_sessions_close_only_on_
 }
 
 #[test]
-fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
-    let mut app = fixture();
-    app.set_page(Page::Questions);
-    let project = app.settings.project.unwrap();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
-    s.tickets[0].status = TicketState::DiscussionRunning;
-    s.commands[0].agent_spec.as_mut().unwrap().discussion = true;
-    let root = s.commands[0].id;
-    let assert_entry = |s: &Snapshot, open, turn| {
-        let entries = inbox_discussions(s, project);
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].open, open);
-        assert_eq!(entries[0].command.session_root(), root);
-        assert_eq!(entries[0].command.id, turn);
-        assert!(question_task_groups(s, project, false).is_empty());
-        assert!(question_task_groups(s, project, true).is_empty());
-    };
-    let questions = std::mem::take(&mut s.questions);
-    assert!(inbox_discussions(s, project).is_empty());
-    s.commands[0].state = CommandState::Succeeded;
-    s.tickets[0].status = TicketState::DiscussionNeedsDecision;
-    assert_entry(s, true, root); // A discussion reply needs no structured question to appear.
-    s.tickets[0].status = TicketState::Done;
-    assert!(inbox_discussions(s, project).is_empty());
-    s.tickets[0].status = TicketState::DiscussionNeedsReply;
-    s.commands[0].state = CommandState::Accepted;
-    s.questions = questions;
-    assert_entry(s, true, root); // Multiple questions, one row.
-    for q in &mut s.questions { q.state = QuestionState::AnswerQueued; }
-    s.tickets[0].status = TicketState::DiscussionRunning;
-    assert_entry(s, false, root); // Delivery is not new input.
-    s.questions[0].state = QuestionState::Rejected;
-    s.tickets[0].status = TicketState::DiscussionNeedsReply;
-    assert_entry(s, true, root);
-    s.commands[0].state = CommandState::Succeeded;
-    s.questions[0].state = QuestionState::AnswerQueued;
-    s.questions[1].state = QuestionState::Answered;
-    s.tickets[0].status = TicketState::DiscussionRunning;
-    assert_entry(s, false, root);
-    s.questions[0].state = QuestionState::Answered;
-    s.tickets[0].status = TicketState::DiscussionNeedsDecision;
-    assert_entry(s, true, root);
-
-    let mut followup = s.commands[0].clone();
-    let turn = CommandId::new();
-    followup.id = turn;
-    followup.state = CommandState::Accepted;
-    followup.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
-        root_command_id: root, previous_command_id: root,
-    });
-    s.tickets[0].execution_command = Some(turn);
-    s.tickets[0].status = TicketState::DiscussionRunning;
-    s.commands.push(followup);
-    assert_entry(s, false, turn); // Stale questions and phase hints do not reopen it.
-    let mut question = s.questions[0].clone();
-    question.id = QuestionId::new();
-    question.command_id = turn;
-    question.state = QuestionState::Pending;
-    s.questions.push(question);
-    s.tickets[0].status = TicketState::DiscussionNeedsReply;
-    assert_entry(s, true, turn);
-    s.tickets[0].status = TicketState::Cancelled;
-    assert_entry(s, false, turn);
-    s.tickets[0].status = TicketState::DiscussionNeedsDecision;
-    s.commands[1].state = CommandState::Succeeded;
-    s.questions.clear();
-    assert_entry(s, true, turn);
-
-    let ctx = app.backend.context().clone();
-    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
-        events, ..Default::default()
-    }, |ctx| app.draw_shell(ctx));
-    for _ in 0..4 { let _ = draw(&mut app, vec![]); }
-    let output = draw(&mut app, vec![]);
-    let mut text = Vec::new();
-    for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
-    assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-    assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Entscheidung benötigt")));
-    assert!(text.iter().any(|label| label == crate::tr!("Wähle in der Session „Umsetzen“ oder „Abschließen“, oder setze die Diskussion mit „Senden“ fort.")));
-    let button: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-discussion-inbox-open", root)))).unwrap();
-    let _ = draw(&mut app, click_events(button.center()));
-    assert!(app.dialog.is_none());
-    let tab = &app.tabs[app.active_tab - 1];
-    assert_eq!(tab.root, root);
-    assert_eq!(tab.selected_execution, None);
-    assert!(tab.follow);
-}
-
-#[test]
-fn question_cards_group_each_task_keep_partial_answers_and_hide_question_text() {
-    let mut app = fixture();
-    app.set_page(Page::Questions);
-    let project = app.settings.project.unwrap();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    let first = s.commands[0].clone();
-    s.tickets[0].prompt = Some("Langer Aufgabenauftrag mit viel Inhalt ".repeat(20));
-    s.questions[0].state = QuestionState::Answered;
-    s.questions[0].external.payload["title"] = json!("Nicht direkt sichtbare beantwortete Frage");
-    s.questions[1].external.payload["title"] = json!("Nicht direkt sichtbare offene Frage");
-    let mut second = first.clone();
-    second.id = CommandId::new();
-    s.commands.push(second.clone());
-    let mut task = s.tickets[0].clone();
-    task.id = TicketId::new();
-    task.execution_command = Some(second.id);
-    task.prompt = Some("Zweiter Auftrag".into());
-    s.tickets.push(task);
-    let mut q = s.questions[1].clone();
-    q.id = QuestionId::new();
-    q.command_id = second.id;
-    q.session_id = second.session_id();
-    s.questions.push(q);
-    let groups = question_task_groups(s,project,false);
-    assert_eq!(groups.len(),2);
-    assert_eq!(groups.iter().find(|g|g.command.id==first.id).unwrap().questions.len(),2);
-    assert!(question_task_groups(s,project,true).is_empty(),"Partial groups must not be split into the archive");
-    let ctx = app.backend.context().clone();
-    let draw = |app:&mut App,events|ctx.run(egui::RawInput {
-        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1360.0,900.0))),
-        events,..Default::default()
-    },|ctx|app.draw_shell(ctx));
-    let mut output=None;
-    for _ in 0..4 {output=Some(draw(&mut app,vec![]));}
-    let output=output.unwrap();
-    let mut text=vec![];
-    for shape in &output.shapes {shape_text(&shape.shape,&mut text);}
-    for expected in ["Teilweise beantwortet","Unbeantwortet","1 offen · 1 beantwortet","1 offen · 0 beantwortet"] {
-        assert!(text.iter().any(|text|text==expected),"{expected}: {text:?}");
-    }
-    assert!(!text.iter().any(|text|text.contains("Nicht direkt sichtbare")));
-    for shape in &output.shapes {
-        if let egui::epaint::Shape::Text(text)=&shape.shape {
-            if text.galley.job.text.starts_with("Fragen zu:") {
-                assert_eq!(text.galley.rows.len(),1);
-            }
-        }
-    }
-    let (title,pill)=ctx.data_mut(|d|d.get_temp::<(egui::Rect,egui::Rect)>(
-        egui::Id::new(("test-question-heading",first.id)),
-    )).unwrap();
-    let button=ctx.data_mut(|d|d.get_temp::<egui::Rect>(
-        egui::Id::new(("test-question-open",first.id)),
-    )).unwrap();
-    assert!(pill.left()>title.right() && (pill.top()-title.top()).abs()<1.0);
-    assert!(button.top()>title.bottom());
-    let pos=button.center();
-    let _=draw(&mut app,vec![
-        egui::Event::PointerMoved(pos),
-        egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed:true,modifiers:egui::Modifiers::NONE},
-        egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed:false,modifiers:egui::Modifiers::NONE},
-    ]);
-    assert!(app.dialog.is_none());
-    assert_eq!(app.tabs[app.active_tab - 1].root, first.session_root());
-    let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.iter_mut().for_each(|q|q.state=QuestionState::Answered);
-    assert!(question_task_groups(s,project,false).is_empty());
-    assert_eq!(question_task_groups(s,project,true).len(),2);
-    assert!(app.settings.pending.is_empty());
-}
-
-#[test]
-fn questions_directs_and_agent_activity_share_search_tab_layout_and_filtering() {
-    let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions[0].state = QuestionState::Answered;
-    s.questions[0].external.payload["title"] = json!("Archivfrage");
-    s.questions[1].external.payload["title"] = json!("Aktuelle Frage");
-    let first = s.commands[0].clone();
-    s.session_titles
-        .insert(first.session_id(), "Offene Testsession".into());
-    let mut closed = first.clone();
-    closed.id = CommandId::new();
-    closed.created_unix_ms = 10;
-    s.questions[0].command_id = closed.id;
-    s.questions[0].session_id = closed.session_id();
-    s.tickets[0].prompt = Some("Aktueller Auftrag".into());
-    let mut archived_task = s.tickets[0].clone();
-    archived_task.id = TicketId::new();
-    archived_task.execution_command = Some(closed.id);
-    archived_task.prompt = Some("Archivierter Auftrag".into());
-    s.tickets.push(archived_task);
-    s.session_titles
-        .insert(closed.session_id(), "Geschlossene Testsession".into());
-    s.session_closures.push(SessionClosure {
-        request_id: RequestId::new(),
-        root_command_id: closed.session_root(),
-        last_command_id: closed.id,
-        session_id: closed.session_id(),
-        reason: "Geschlossen".into(),
-        closed_unix_ms: 1,
-    });
-    s.commands.push(closed);
-    s.commands[0].created_unix_ms = 10;
-    let mut controller = first.clone();
-    controller.id = CommandId::new();
-    controller.created_unix_ms = 0;
-    controller.agent_spec.as_mut().unwrap().read_only = true;
-    controller.agent_spec.as_mut().unwrap().role = "orchestrator".into();
-    s.session_titles.insert(controller.session_id(), "Offene Auswertung".into());
-    s.commands.push(controller.clone());
-    controller.id = CommandId::new();
-    controller.state = CommandState::Succeeded;
-    s.session_titles.insert(controller.session_id(), "Archivierte Auswertung".into());
-    s.commands.push(controller.clone());
-    controller.id = CommandId::new();
-    controller.state = CommandState::Accepted;
-    controller.agent_spec.as_mut().unwrap().role = "supervisor".into();
-    s.session_titles.insert(controller.session_id(), "Offene Supervisor-Auswertung".into());
-    s.commands.push(controller.clone());
-    controller.id = CommandId::new();
-    controller.state = CommandState::Failed;
-    s.session_titles.insert(controller.session_id(), "Archivierte Supervisor-Auswertung".into());
-    s.commands.push(controller);
-    for (command,state) in [(first.id,factory_protocol::directs::DirectState::Open),
-        (s.session_closures[0].root_command_id,factory_protocol::directs::DirectState::Archived)] {
-        s.directs.push(factory_protocol::directs::Direct {
-            id: CommandId::new(), reference: None, release_agent: false, project_id: s.projects[0].id,
-            state, created_unix_ms: 10, stream_id: None, selection: None,
-            root_command_id: Some(command), current_command_id: Some(command), preparation_failed: false,
-        });
-    }
-    let ctx = app.backend.context().clone();
-    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
-        for (page, id, labels, content) in [
-            (
-                Page::Questions,
-                "question",
-                ["Offen (1)", "Archiv (1)"],
-                ["Fragen zu: Aktueller Auftrag", "Fragen zu: Archivierter Auftrag"],
-            ),
-            (
-                Page::Sessions,
-                "session",
-                ["Offen (1)", "Archiviert (1)"],
-                ["Offene Testsession", "Geschlossene Testsession"],
-            ),
-            (
-                Page::Orchestrator,
-                "controller",
-                ["Aktiv (1)", "Verlauf (1)"],
-                ["Offene Auswertung", "Archivierte Auswertung"],
-            ),
-            (
-                Page::Supervisor,
-                "supervisor",
-                ["Aktiv (1)", "Verlauf (1)"],
-                ["Offene Supervisor-Auswertung", "Archivierte Supervisor-Auswertung"],
-            ),
-        ] {
-            app.set_page(page);
-            app.query.clear();
-            app.show_answered = false;
-            app.sessions_closed = false;
-            let draw = |app: &mut App, events| {
-                ctx.run(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                        events,
-                        ..Default::default()
-                    },
-                    |ctx| app.draw_shell(ctx),
-                )
-            };
-            let tab = |index: usize| {
-                ctx.data_mut(|d| {
-                    d.get_temp::<(egui::Rect, bool, Option<usize>)>(egui::Id::new((
-                        format!("test-{id}-bucket-tab"),
-                        index,
-                    )))
-                })
-                .unwrap()
-            };
-            for _ in 0..4 {
-                let _ = draw(&mut app, vec![]);
-            }
-            let search = ctx
-                .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(format!("test-{id}-search"))))
-                .unwrap();
-            assert!(search.right() < tab(0).0.left());
-            assert!((search.center().y - tab(0).0.center().y).abs() < 2.0);
-            assert!(tab(1).0.right() <= size.x - 20.0);
-            for index in [0, 1] {
-                let pos = tab(index).0.center();
-                let _ = draw(
-                    &mut app,
-                    vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed: true,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed: false,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ],
-                );
-                let output = draw(&mut app, vec![]);
-                let mut text = vec![];
-                for shape in &output.shapes {
-                    shape_text(&shape.shape, &mut text);
-                }
-                for label in labels {
-                    assert!(text.iter().any(|t| t == label), "{page:?}: {label}");
-                    assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::epaint::Shape::Text(t) if t.galley.job.text==label && !t.galley.elided)),"Tab label must fit at {size:?}: {label}");
-                }
-                assert!(tab(index).1);
-                assert_eq!(text.iter().any(|t| t == content[0]), index == 0, "{page:?} at {size:?}: {text:?}");
-                assert_eq!(text.iter().any(|t| t == content[1]), index == 1, "{page:?} at {size:?}: {text:?}");
-                assert!(!text.iter().any(|t| t == "Orchestrator- und Supervisor-Sessions"));
-                if matches!(page, Page::Orchestrator | Page::Supervisor) {
-                    let other_titles = if page == Page::Supervisor {
-                        ["Offene Auswertung", "Archivierte Auswertung"]
-                    } else {
-                        ["Offene Supervisor-Auswertung", "Archivierte Supervisor-Auswertung"]
-                    };
-                    assert!(!text.iter().any(|t| other_titles.contains(&t.as_str())));
-                }
-                assert!(!text
-                    .iter()
-                    .any(|t| t == "Auch bereits beantwortete anzeigen"));
-            }
-            app.query = "Nicht vorhanden".into();
-            let output = draw(&mut app, vec![]);
-            let mut text = vec![];
-            for shape in &output.shapes {
-                shape_text(&shape.shape, &mut text);
-            }
-            assert!(!text.iter().any(|t| t == content[0] || t == content[1]));
-            assert_eq!(
-                [tab(0).2, tab(1).2],
-                [Some(1), Some(1)],
-                "Search must not change the category totals"
-            );
-        }
-    }
-    assert!(app.settings.pending.is_empty());
-    app.set_page(Page::Questions);
-    app.show_answered = true;
-    app.query = "Fragenfilter".into();
-    app.set_page(Page::Sessions);
-    app.sessions_closed = true;
-    app.query = "Sessionfilter".into();
-    app.set_page(Page::Questions);
-    assert!(app.show_answered);
-    assert_eq!(app.query, "Fragenfilter");
-    app.set_page(Page::Sessions);
-    assert!(app.sessions_closed);
-    assert_eq!(app.query, "Sessionfilter");
-}
-
-#[test]
 fn session_rows_use_the_latest_assigned_task_and_real_activity_across_continuations() {
     let app = fixture();
     let mut s = (**app.snapshot.as_ref().unwrap()).clone();
@@ -8845,12 +8372,10 @@ fn every_page_and_dialog_renders_at_small_and_large_sizes_without_writes() {
     let ctx = app.backend.context().clone();
     let pages = [
         Page::Tasks,
-        Page::Questions,
         Page::Sessions,
         Page::Orchestrator,
         Page::Supervisor,
         Page::Diagnostics,
-        Page::Notifications,
         Page::Overview,
         Page::Infrastructure,
     ];
@@ -8908,14 +8433,12 @@ fn pages_keep_the_breadcrumb_without_repeating_the_page_heading() {
     ];
     for page in [
         Page::Tasks,
-        Page::Questions,
         Page::Sessions,
         Page::Orchestrator,
         Page::Supervisor,
         Page::Overview,
         Page::Infrastructure,
         Page::Diagnostics,
-        Page::Notifications,
     ] {
         app.settings.page = page;
         let mut output = None;
@@ -9133,7 +8656,6 @@ fn empty_project_lists_center_the_matching_icon_and_short_message_below_the_tool
     let ctx = app.backend.context().clone();
     for (page, expected) in [
         (Page::Tasks, crate::tr!("Keine Aufgaben")),
-        (Page::Questions, "Keine Fragen"),
         (Page::Sessions, "Keine Sessions"),
         (Page::Orchestrator, "Keine Orchestrator-Läufe"),
         (Page::Supervisor, "Keine Supervisor-Läufe"),
@@ -9208,234 +8730,6 @@ fn overview_menu_shows_activity_in_the_badge_slot_across_projects() {
     app.factory_flow.project_only = false;
     app.online = false;
     assert!(draw(&mut app).1.is_none(), "Cached work must not animate offline");
-}
-
-#[test]
-fn mark_all_notifications_is_server_side_even_without_loaded_rows() {
-    for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
-        let mut app=fixture();
-        app.set_page(Page::Notifications);
-        app.unread=52;
-        app.notifications.clear();
-        let ctx=app.backend.context().clone();
-        let draw=|app: &mut App,events|ctx.run(egui::RawInput {
-            screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),events,..Default::default()
-        },|ctx|app.draw_shell(ctx));
-        for _ in 0..3 {let _=draw(&mut app,Vec::new());}
-        let button=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-notifications-mark-all"))).unwrap();
-        let _=draw(&mut app,click_events(button.center()));
-        let request=app.settings.pending.iter().find(|r|r.path=="/v1/notifications/read-all").unwrap();
-        assert!(request.body.get("ids").is_none(),"Mark all must not enumerate the visible page");
-        let id=request.id;
-        let epoch=app.backend.notification_epoch();
-        app.backend.emit_for_test(crate::backend::Event::Request(id,Ok(json!({"unread":0}))));
-        app.receive();
-        assert_eq!(app.unread,0);
-        app.backend.emit_for_test(crate::backend::Event::NotificationRead(epoch,Box::new(
-            crate::backend::Event::Notifications(Ok(NotificationPage {
-                entries:Vec::new(),unread:52,next_before:None,
-            }),false))));
-        app.receive();
-        assert_eq!(app.unread,0,"A delayed pre-click read must not restore the old badge");
-    }
-}
-
-#[test]
-fn notification_read_refresh_updates_global_badge_without_counting_just_the_page() {
-    let mut app = fixture();
-    app.unread = 52;
-    app.notifications = (1..=52).map(|id| Notification {
-        id, project_id:None,command_id:None,question_id:None,ticket_id:None,
-        title:"Historical notification".into(),kind:"test".into(),created_unix_ms:id,read:false,
-    }).collect();
-    app.backend.emit_for_test(crate::backend::Event::NotificationStates(Ok(
-        (1..=51).map(|id| NotificationReadState {id,read:true}).collect())));
-    app.receive();
-    assert_eq!(app.unread,1);
-    app.backend.emit_for_test(crate::backend::Event::NotificationStates(Ok(
-        (1..=51).map(|id| NotificationReadState {id,read:true}).collect())));
-    app.receive();
-    assert_eq!(app.unread,1,"Repeated status responses must be idempotent");
-    // A server total can legitimately exceed the visible page.
-    app.notifications.truncate(1);
-    app.unread=52;
-    assert_eq!(app.visible_unread_notifications(&std::collections::BTreeSet::new()),52);
-}
-
-#[test]
-fn notifications_live_below_overview_with_an_unread_count_and_no_header_button() {
-    let mut app = fixture();
-    app.unread = 17;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.tickets[0].key = "WOAI-1".into();
-    app.notifications = [(1, false, "Projektmodell fehlt"), (2, true, "Kurz")].map(|(id, read, title)| Notification {
-        id,
-        project_id: Some(snapshot.projects[0].id),
-        command_id: None,
-        question_id: None,
-        ticket_id: Some(snapshot.tickets[0].id),
-        title: title.into(),
-        kind: "scheduler.blocked".into(),
-        created_unix_ms: 0,
-        read,
-    }).to_vec();
-    let ctx = app.backend.context().clone();
-    let draw = |app: &mut App, events| {
-        ctx.run(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1360.0, 900.0),
-                )),
-                events,
-                ..Default::default()
-            },
-            |ctx| app.draw_shell(ctx),
-        )
-    };
-    for _ in 0..3 {
-        let _ = draw(&mut app, vec![]);
-    }
-    let output = draw(&mut app, vec![]);
-    let row = |page| {
-        ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-factory-navigation", page))))
-            .unwrap()
-    };
-    let overview = row(Page::Overview);
-    let notifications = row(Page::Notifications);
-    let diagnostics = row(Page::Diagnostics);
-    assert!(overview.bottom() < notifications.top() && notifications.bottom() < diagnostics.top());
-    assert_eq!(overview.width(), notifications.width());
-    // The extra Merger row can make the sidebar scroll; allow the scrollbar
-    // within the 300 pt panel without giving individual entries different widths.
-    assert!(overview.width() >= 250.0 && overview.right() <= 300.0, "{overview:?}");
-    assert_eq!(overview.height(), crate::design::LIST_ROW_HEIGHT);
-    assert!((notifications.top() - overview.bottom() - crate::design::MAIN_MENU_ITEM_GAP).abs() < 0.1);
-    let infrastructure = row(Page::Infrastructure);
-    assert!((infrastructure.top() - notifications.bottom() - crate::design::MAIN_MENU_ITEM_GAP).abs() < 0.1);
-    assert!((diagnostics.top() - infrastructure.bottom() - crate::design::MAIN_MENU_ITEM_GAP).abs() < 0.1);
-    assert_eq!(overview.width(), infrastructure.width());
-    let mut text = vec![];
-    for shape in &output.shapes {
-        shape_text(&shape.shape, &mut text);
-    }
-    assert_eq!(
-        text.iter()
-            .filter(|t| t.as_str() == "Benachrichtigungen")
-            .count(),
-        1
-    );
-    assert!(text.iter().any(|t| t == "17"));
-    assert!(!text
-        .iter()
-        .any(|t| t.contains("Meldungen 17") || t.contains("offene Fragen")));
-    let pos = notifications.center();
-    let _ = draw(
-        &mut app,
-        vec![
-            egui::Event::PointerMoved(pos),
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
-    assert_eq!(app.page(), Page::Notifications);
-    let output = draw(&mut app, vec![]);
-    let notification_rect = |id: u64| ctx.data_mut(|d| {
-        d.get_temp::<egui::Rect>(egui::Id::new(("test-notification-row", id)))
-    }).unwrap();
-    let first = notification_rect(1);
-    let second = notification_rect(2);
-    let mark_all = ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-notifications-mark-all"))).unwrap();
-    assert!((mark_all.right() - first.right()).abs() <= 1.0);
-    assert_eq!(first.x_range(), second.x_range());
-    assert!(first.width() > 900.0 && first.bottom() <= second.top());
-    for row in [first, second] {
-        assert!(row.height() < 110.0, "Notification must size to its content: {row:?}");
-    }
-    let mut text = vec![];
-    for shape in &output.shapes {
-        shape_text(&shape.shape, &mut text);
-    }
-    assert!(!text.iter().any(|t| t == "Einstellungen …"));
-    for expected in ["WOAI-1", "Projektmodell fehlt", "Neu", crate::tr!("Zur Aufgabe")] {
-        assert!(text.iter().any(|t| t == expected), "{expected}");
-    }
-    assert!(!text.iter().any(|t| t.ends_with(" ungelesen")));
-    assert!(text.iter().any(|t| t.starts_with(egui_phosphor::regular::CHECK)
-        && t.ends_with("Alles als gelesen markieren")));
-    assert!(!text.iter().any(|t| t == "Zum Ereignis" || t == "Als gelesen …"));
-    let (project, time) = ctx.data_mut(|d| d.get_temp::<(egui::Rect, egui::Rect)>(
-        egui::Id::new(("test-notification-metadata", 1_u64)),
-    )).unwrap();
-    assert!(project.bottom() < time.top());
-    assert_eq!(project.left(), time.left());
-    assert!(!text.iter().any(|t| t == "Einstellungen"), "Settings now live in the header");
-    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-settings"))).is_some());
-    assert!(app.settings.pending.is_empty());
-}
-
-#[test]
-fn notification_open_and_check_mark_read_without_a_confirmation_dialog() {
-    for open in [false, true] {
-        let mut app = fixture();
-        app.online = true;
-        app.set_page(Page::Notifications);
-        let ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();
-        app.unread = 1;
-        app.notifications.push(Notification {
-            id: 1,
-            project_id: Some(ticket.project_id),
-            command_id: None,
-            question_id: None,
-            ticket_id: Some(ticket.id),
-            title: "Projektmodell fehlt".into(),
-            kind: "scheduler.blocked".into(),
-            created_unix_ms: 0,
-            read: false,
-        });
-        let ctx = app.backend.context().clone();
-        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
-            events,
-            ..Default::default()
-        }, |ctx| app.draw_shell(ctx));
-        for _ in 0..4 {
-            let _ = draw(&mut app, vec![]);
-        }
-        let id = if open { "test-notification-open" } else { "test-notification-check" };
-        let pos = ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new((id, 1_u64)))).unwrap().center();
-        for pressed in [true, false] {
-            let _ = draw(&mut app, vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-                },
-            ]);
-        }
-        if open {
-            assert!(matches!(&app.dialog, Some(Dialog::Task(task)) if task.read_only && task.draft.ticket == Some(ticket.id)));
-        } else {
-            assert!(app.dialog.is_none());
-        }
-        assert_eq!(app.page(), Page::Notifications);
-        let request = &app.settings.pending[0];
-        assert_eq!(request.path, "/v1/notifications/read");
-        assert_eq!(request.body["ids"], json!([1]));
-        assert_eq!(request.body["read"], true);
-        app.backend.emit_for_test(crate::backend::Event::Request(request.id, Ok(json!(null))));
-        app.receive();
-        assert!(app.notifications[0].read && app.unread == 0 && app.settings.pending.is_empty());
-    }
 }
 
 #[test]
@@ -9653,10 +8947,11 @@ fn offline_intent_restart_is_compact_and_requires_confirmation() {
     for size in [egui::vec2(420.0, 360.0), egui::vec2(1200.0, 900.0)] {
         let mut app = fixture();
         let ctx = app.backend.context().clone();
-        let case = 42_u64;
-        let id = egui::Id::new(("factory-offline-intent-restart", case));
+        let ticket = TicketId::new();
+        let revision = app.snapshot.as_ref().unwrap().tickets[0].revision;
+        let id = egui::Id::new(("factory-offline-intent-restart", ticket));
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-        let mut dialog = Dialog::RestartOfflineIntent { case, summary:
+        let mut dialog = Dialog::RestartOfflineIntent { ticket, revision, summary:
             "Der Runner ist offline. Die bisherige OpenCode-Session bleibt auf dem Original-Runner.".into() };
         let mut draw = |app: &mut App, events| {
             let mut closed = false;
@@ -9678,7 +8973,8 @@ fn offline_intent_restart_is_compact_and_requires_confirmation() {
         assert!(app.settings.pending.is_empty());
         let confirm: egui::Rect = ctx.data(|d| d.get_temp(id.with("test-restart-confirm")).unwrap());
         assert!(draw(&mut app, click_events(confirm.center())));
-        assert_eq!(app.settings.pending[0].path, "/v1/inbox/42/restart");
+        assert_eq!(app.settings.pending[0].path, format!("/v1/tasks/{ticket}/restart-offline"));
+        assert_eq!(app.settings.pending[0].body["expected_revision"], json!(revision));
     }
 }
 
@@ -11162,7 +10458,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     assert!(text.iter().any(|line| line == question_status(QuestionState::AnswerQueued)));
     assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(false));
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_some());
-    assert!(inbox_question(&app.snapshot.as_ref().unwrap().questions[0]));
+    assert!(visible_question(&app.snapshot.as_ref().unwrap().questions[0]));
     assert_eq!(app.settings.question_drafts.len(), 1);
 
     let mut snapshot = app.snapshot.as_ref().unwrap().as_ref().clone();
@@ -11175,7 +10471,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     assert!(!opencode_indicator(&ctx).1);
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_some());
     assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht gesendeter Prompt");
-    assert!(!inbox_question(&app.snapshot.as_ref().unwrap().questions[0]));
+    assert!(!visible_question(&app.snapshot.as_ref().unwrap().questions[0]));
     assert!(app.settings.question_drafts.is_empty());
 }
 
@@ -12259,35 +11555,6 @@ fn automatic_progress_resolves_stale_intent_attention_without_reading_the_note()
     ] {
         snapshot.tickets[0].status=state;
         snapshot.tickets[0].routing_note="An arbitrary explanation must not reopen an alert.".into();
-        assert_eq!(inbox_problems(&snapshot,project).count(),expected,"{state:?}");
-    }
-}
-
-#[test]
-fn inbox_renders_paged_state_blockers_without_inventing_a_command_or_event() {
-    for state in [TicketState::StateUnresolved,TicketState::DispatchBlocked,TicketState::ExecutionModelMissing] {
-        let mut app=fixture();
-        app.set_page(Page::Questions);
-        let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
-        s.questions.clear();
-        s.intent_problems.clear();
-        s.tickets[0].status=state;
-        s.tickets[0].execution_command=None;
-        let id=s.tickets[0].id;
-        app.desktop_inbox_order.insert(format!("unresolved/{id}"),0);
-        let ctx=app.backend.context().clone();
-        let mut text=Vec::new();
-        for _ in 0..4 {
-            let output=ctx.run(egui::RawInput {
-                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1360.0,900.0))),
-                ..Default::default()
-            },|ctx|app.draw_shell(ctx));
-            text.clear();
-            for shape in output.shapes {shape_text(&shape.shape,&mut text);}
-        }
-        let label=if crate::i18n::is_german(){state.label_de()}else{state.label_en()};
-        assert!(text.iter().any(|text|text==label),"{state:?}: {text:?}");
-        assert!(text.iter().any(|text|text==crate::tr!("Intent anzeigen")));
-        assert!(text.iter().any(|text|text.contains(if crate::i18n::is_german(){"Originalverlauf"}else{"original transcript"})));
+        assert_eq!(active_intent_problems(&snapshot,project).count(),expected,"{state:?}");
     }
 }

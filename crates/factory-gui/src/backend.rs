@@ -21,9 +21,6 @@ fn attach_project_details(projects: &mut [Project], details: &std::collections::
 }
 
 pub enum Event {
-    InboxPage(u64, factory_protocol::inbox::Query, Result<factory_protocol::inbox::Page,String>),
-    InboxBadge(u64, Result<factory_protocol::inbox::Badge,String>),
-    InboxOpened(u64, u64, Result<factory_protocol::inbox::Entry,String>),
     SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>,String>),
     NotificationRead(u64, Box<Event>),
     UnreadNotifications(Result<NotificationPage, String>, bool),
@@ -962,28 +959,6 @@ impl Backend {
             ))));
         });
     }
-    pub(crate) fn inbox(&self, serial: u64, query: factory_protocol::inbox::Query) {
-        let Some(client) = self.client.clone() else { return; };
-        let sender = self.sender();
-        self.runtime.spawn(async move {
-            let result = client.inbox(&query).await.map_err(|e|e.to_string());
-            sender.send(Event::InboxPage(serial,query,result));
-        });
-    }
-    pub(crate) fn inbox_badge(&self,serial:u64) {
-        let Some(client) = self.client.clone() else { return; };
-        let sender = self.sender();
-        self.runtime.spawn(async move {
-            sender.send(Event::InboxBadge(serial,client.inbox_badge().await.map_err(|e|e.to_string())));
-        });
-    }
-    pub(crate) fn open_inbox_entry(&self,serial:u64,id: u64) {
-        let Some(client) = self.client.clone() else { return; };
-        let sender = self.sender();
-        self.runtime.spawn(async move {
-            sender.send(Event::InboxOpened(serial,id,client.open_inbox_entry(id).await.map_err(|e|e.to_string())));
-        });
-    }
     pub fn notification_head(&self) {
         let Some(client)=self.client.clone() else { return; };
         let sender=self.sender();
@@ -1274,6 +1249,25 @@ mod indexed_reads_tests {
         projects[1].logo=None;
         attach_project_details(&mut projects,&details);
         assert!(projects[1].logo.is_none(),"A newer revision may explicitly remove artwork");
+    }
+
+    #[test]
+    fn selected_intent_poll_updates_and_clears_offline_restart() {
+        let mut app = crate::tests::fixture();
+        let snapshot = (**app.snapshot.as_ref().unwrap()).clone();
+        let mut response = crate::scroll_window::tests::page(&snapshot, 100);
+        let ticket = response.rows[0].id;
+        let query = ViewQuery {view: "intent".into(), intent: Some(ticket), ..Default::default()};
+        app.backend.set_desktop_scope(query.clone());
+        response.runner_offline = true;
+        response.rows[0].revision = Revision(7);
+        app.backend.emit_for_test(Event::DesktopView(query.clone(), response.clone(), vec![]));
+        app.receive();
+        assert_eq!(app.offline_restart_revisions.get(&ticket), Some(&Revision(7)));
+        response.runner_offline = false;
+        app.backend.emit_for_test(Event::DesktopView(query, response, vec![]));
+        app.receive();
+        assert!(!app.offline_restart_revisions.contains_key(&ticket));
     }
 
     #[test]

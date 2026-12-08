@@ -7,7 +7,7 @@ Platzmangel scrollt nur der Inhalt. „Speichern“ bleibt unten rechts.
 Zwischen einer Trennlinie und den Buttons der Einstellungs-Fußzeile liegen
 mindestens 12 pt Abstand; den Platz zentral über `design::settings_footer` reservieren.
 Factory-Settings enthalten Model Provider, Default Models, Skills,
-MCPs, Geräte/Zugänge, Android-Push und eine lokale Sprachansicht. Keine separaten Einladungs-, Widerruf-, Desktop-Meldungs-
+MCPs, Geräte/Zugänge und eine lokale Sprachansicht. Keine separaten Einladungs-, Widerruf-, Desktop-Meldungs-
 oder Zustellungsbereiche. Geräte zeigen aktive Zugänge ohne technische Rohdaten;
 Widerrufen erfolgt am Eintrag mit Bestätigung. Der Zustellungsabgleich läuft
 automatisch mit derselben Factory; das Log enthält nur technische Details.
@@ -133,12 +133,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
 - **Icons:** Phosphor über `egui-phosphor` verwenden. Keine Emoji oder zufälligen
   Unicode-Zeichen als Icon-Ersatz. Icon-Aktionen erhalten lokalisierte Tooltips und
   zugängliche Namen. Icons nur einsetzen, wenn sie eine Funktion unterstützen.
-- **Inbox:** projektübergreifend über ein Mail-Icon mit Badge oben im Header
-  öffnen, direkt links neben den Factory-Settings. Der nahezu fensterfüllende
-  Dialog überlagert die aktuelle Ansicht, ohne sie beim Öffnen oder Schließen
-  zu wechseln. Kein Inbox-Menüeintrag im Projekt- oder Factory-Bereich. Der
-  Badge verwendet den serverseitigen Inbox-Zähler, nicht die Anzahl der gerade
-  geladenen Listeneinträge.
+- **Handlungsbedarf:** Wiederherstellungsaktionen und Factory-Rückfragen am
+  betroffenen Intent anzeigen. Native OpenCode-Fragen bleiben in der Session.
 - Gemeinsame Abstände und Komponenten zentral ändern und mit Geometrie- und
   Interaktionstests absichern, statt einzelne Ansichten unterschiedlich zu stylen.
 - Toasts nutzen die Statusfarben der Pills: Erfolg grün, Fragen und Hinweise

@@ -6,6 +6,18 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Mobile projection of the Factory snapshot used by Overview, Intents and OpenCode. */
 final class IntentFlow {
+    static boolean intentClarification(JSONObject question,JSONObject ticket){
+        if(ticket==null||!"pending".equals(field(question,"state")))return false;
+        JSONObject external=child(question,"external"),payload=child(external,"payload");
+        String source=field(ticket,"execution_command");
+        return field(external,"external_id").startsWith("intent-clarification-")
+            &&field(ticket,"id").equals(field(payload,"ticket_id"))
+            &&!source.isEmpty()&&source.equals(field(payload,"source_command_id"));
+    }
+
+    List<JSONObject> intentClarifications(JSONObject ticket){
+        return list("questions").stream().filter(q->intentClarification(q,ticket)).collect(java.util.stream.Collectors.toList());
+    }
     static final int ROUTING=0, EXECUTION=1, VALIDATION=2, RESULT=3;
     static final int CURRENT=0, DRAFT=1, ARCHIVE=2;
     private static final String PUBLICATION_PREPARED="[yoloforge:publication-prepared]";
@@ -106,14 +118,6 @@ final class IntentFlow {
         return false;
     }
     boolean supports(String capability){return contains(snapshot.optJSONArray("server_capabilities"),capability);}
-    List<JSONObject> inboxStateBlockers(){
-        Set<String> selected=new HashSet<>();
-        for(JSONObject cursor:records(snapshot.optJSONArray("_inbox_order")))selected.add(field(cursor,"id"));
-        List<JSONObject> result=new ArrayList<>();
-        for(JSONObject ticket:list("tickets"))
-            if(state(ticket).requiresAttention()&&selected.contains("unresolved/"+field(ticket,"id")))result.add(ticket);
-        return result;
-    }
     boolean manual(String root){return contains(snapshot.optJSONArray("manual_sessions"),root);}
     JSONObject deferredManualTurn(String root){
         for(JSONObject command:list("deferred_manual_turns"))if(root.equals(root(command)))return command;
@@ -281,43 +285,6 @@ final class IntentFlow {
     static boolean discussion(JSONObject run){
         JSONObject spec=spec(run);
         return spec!=null&&spec.optBoolean("discussion");
-    }
-    record DiscussionInboxEntry(JSONObject command,JSONObject ticket,boolean open){}
-    List<DiscussionInboxEntry> inboxDiscussions(String projectId){
-        Set<String> roots=new HashSet<>();
-        for(JSONObject question:list("questions")){
-            if("automation pending".equals(field(question,"orchestration_note")))continue;
-            JSONObject run=find("commands",field(question,"command_id"));
-            if(!discussion(run))continue;
-            roots.add(root(run));
-        }
-        for(JSONObject ticket:list("tickets"))
-            if(discussionIntent(ticket)&&(permits(ticket,"answer")||permits(ticket,"implement")))
-                roots.add(root(command(ticket)));
-        List<JSONObject> runs=list("commands");
-        List<JSONObject> tickets=list("tickets");
-        List<JSONObject> closures=list("session_closures"), terminations=list("runtime_terminations");
-        List<DiscussionInboxEntry> entries=new ArrayList<>();
-        for(int i=runs.size()-1;i>=0;i--){
-            JSONObject run=runs.get(i);
-            String root=root(run),id=field(run,"id");
-            if(!discussion(run)||!roots.remove(root))continue;
-            JSONObject stream=find("streams",field(run,"stream_id"));
-            String project=field(stream,"project_id");
-            if(find("projects",project)==null||(projectId!=null&&!projectId.equals(project)))continue;
-            JSONObject ticket=tickets.stream().filter(t->project.equals(field(t,"project_id"))
-                &&id.equals(field(t,"execution_command"))).findFirst().orElse(null);
-            if(ticket==null){
-                JSONArray ids=stream==null?null:stream.optJSONArray("ticket_ids");
-                if(ids!=null&&ids.length()==1)ticket=find("tickets",ids.optString(0));
-            }
-            boolean open=ticket!=null&&state(ticket).requiresAttention()&&discussionIntent(ticket)&&id.equals(field(ticket,"execution_command"))
-                &&(permits(ticket,"answer")||permits(ticket,"implement"))
-                &&closures.stream().noneMatch(c->root.equals(field(c,"root_command_id")))
-                &&terminations.stream().noneMatch(t->id.equals(field(t,"command_id"))&&"stopped".equals(field(t,"state")));
-            entries.add(new DiscussionInboxEntry(run,ticket,open));
-        }
-        return entries;
     }
     private static boolean sessionStage(JSONObject run){return discussion(run)||"Implementer".equals(runRole(run));}
     private static boolean reviewerStage(JSONObject run){return "Reviewer".equals(runRole(run));}

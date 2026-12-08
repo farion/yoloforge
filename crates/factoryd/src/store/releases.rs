@@ -333,7 +333,6 @@ fn save(tx: &Transaction<'_>, run: &Release, log: &str) -> Result<()> {
     let active = run.status == Status::Running;
     super::catalog_storage::update_release_row(tx, active, crate::unix_ms() + LEASE_MS, run, log)?;
     if !active {
-        if run.status == Status::Failed { super::inbox::release_failed(tx,run)?; }
         event(tx, "release.finished", run.id.to_string(), run)?;
     }
     Ok(())

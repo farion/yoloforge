@@ -6,7 +6,7 @@ fn artwork(page: Page) -> Option<ImageSource<'static>> {
         Page::Overview => egui::include_image!("../../../assets/overview.png"),
         Page::Tasks => egui::include_image!("../../../assets/intents.png"),
         Page::Sessions => egui::include_image!("../../../assets/directs.png"),
-        Page::ProjectActivity | Page::Notifications => {
+        Page::ProjectActivity => {
             egui::include_image!("../../../assets/activity.png")
         }
         Page::Releases => egui::include_image!("../../../assets/releases.png"),
@@ -70,7 +70,6 @@ mod tests {
             Page::Releases,
             Page::Synchronization,
             Page::Infrastructure,
-            Page::Notifications,
             Page::Diagnostics,
         ];
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(950.0, 600.0));
@@ -121,7 +120,7 @@ mod tests {
                 };
                 assert_eq!(*clip, viewport);
                 assert_eq!(mesh.calc_bounds(), viewport);
-                assert_eq!(images.insert(mesh.texture_id), page != Page::Notifications);
+                assert_eq!(images.insert(mesh.texture_id), true);
             }
         }
     }

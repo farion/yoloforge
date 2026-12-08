@@ -256,14 +256,10 @@ dieselbe Nachrichten-ID automatisch erneut zu. Fehlgeschlagene Lesezugriffe,
 abweichende Inhalte, aktive Turns und bereits angenommene Nachrichten erlauben
 keinen Doppelstart. Für nachgereichte Nachrichten gilt derselbe Abgleich.
 
-Ein technischer Merger-Blocker aktualisiert den zugehörigen Intent und dessen
-Inbox-Fall innerhalb derselben Schreibtransaktion. Auch automatische
-Integrationswiederholungen bleiben damit sichtbar; bei Wiederherstellung wird
-der bestehende Fall geschlossen. Die bisherigen gemeinsamen Intent-Status und
-die Overview-Zuordnung bleiben unverändert. Desktop und Android verwenden dafür
-weiter dieselbe Inbox-API; für diese Anzeige sind keine neuen Client-Status
-erforderlich. Die automatische Zustellung erfordert das Factory-Update, die
-Weitergabe der Build-Limits das Runner-Update.
+Ein technischer Merger-Blocker aktualisiert den zugehörigen Intent. Desktop und
+Android zeigen den Retry-Status und den Grund direkt am Intent. Die automatische
+Zustellung erfordert das Factory-Update, die Weitergabe der Build-Limits das
+Runner-Update.
 
 Die API baut vollständige und Desktop-Snapshots nur einzeln auf, einschließlich
 JSON-Serialisierung außerhalb der asynchronen HTTP-Worker. Nach zwei Sekunden

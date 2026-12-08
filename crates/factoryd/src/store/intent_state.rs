@@ -229,11 +229,6 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
             ticket.routing_note=note;
             scheduler::save_ticket(tx,&mut ticket)?;
         }
-        // States requiring user action already own an intent Inbox case.
-        // Automatic integration retries need visibility too, not a duplicate
-        // case for the same target-main/user-action blocker.
-        super::inbox::integration(tx,&ticket,row.sequence,
-            row.blocker.as_deref().filter(|_|state==TicketState::IntegrationRetry),&ticket.routing_note)?;
         if row.blocker.is_some() {desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;}
     }
     Ok(())
@@ -436,8 +431,13 @@ mod tests {
         command_storage::save_observation(&tx,&command).unwrap();
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionWaitingRunner);
         questions::request_clarification(&tx,&original,&command,"Review","An actual typed form").unwrap();
+        let scoped = questions::pending_intent_clarifications(&tx, ticket.id, Some(command.id)).unwrap();
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].external.payload["fields"][0]["title"], "An actual typed form");
+        assert!(questions::pending_intent_clarifications(&tx, ticket.id, Some(preparation.id)).unwrap().is_empty());
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionNeedsReply);
         questions::close(&tx,command.id).unwrap();
+        assert!(questions::pending_intent_clarifications(&tx, ticket.id, Some(command.id)).unwrap().is_empty());
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionWaitingRunner);
         for action in [AgentRecoveryAction::ReconnectOpenCode,AgentRecoveryAction::DeliverPrompt,
             AgentRecoveryAction::DeliverFollowup,AgentRecoveryAction::ModelMissing,AgentRecoveryAction::ModelMismatch,
@@ -492,7 +492,6 @@ mod tests {
             params![project.id.to_string(),command.id.to_string(),"a".repeat(40)],|r|r.get(0)).unwrap();
         tx.execute("INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
             VALUES($1,$2,'/retained/merger')",params![command.id.to_string(),project.id.to_string()]).unwrap();
-        let key=format!("integration/{sequence}/{}",ticket.id);
         for blocker in ["opencode_unavailable","prompt_unconfirmed"] {
             tx.execute("UPDATE factory_merger_executions SET blocker=$1 WHERE command_id=$2",
                 params![blocker,command.id.to_string()]).unwrap();
@@ -500,10 +499,6 @@ mod tests {
             let blocked=relational::load_ticket(&tx,ticket.id).unwrap();
             assert_eq!(blocked.status,TicketState::IntegrationRetry);
             assert_eq!(blocked.routing_note,super::factory_merger::blocker_reason(blocker));
-            let (count,text):(u64,String)=tx.query_row("SELECT count(*),max(summary) FROM inbox_entries
-                WHERE case_key=$1 AND is_open",[&key],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
-            assert_eq!(count,1,"A changed retry cause updates the same visible case");
-            assert!(text.contains(&blocked.routing_note));
             let revision=blocked.revision;
             integration_transition(&tx,project.id,sequence).unwrap();
             assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().revision,revision);
@@ -512,8 +507,6 @@ mod tests {
             [command.id.to_string()]).unwrap();
         integration_transition(&tx,project.id,sequence).unwrap();
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::IntegrationQueued);
-        assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM inbox_entries WHERE case_key=$1 AND is_open)",
-            [&key],|r|r.get::<_,bool>(0)).unwrap());
         tx.execute("UPDATE project_integrations SET status='integrated',result_oid=oid WHERE sequence=$1",
             [sequence]).unwrap();
         integration_transition(&tx,project.id,sequence).unwrap();

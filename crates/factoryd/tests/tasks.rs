@@ -892,7 +892,7 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
     });
     s.scheduler_tick().unwrap();
     assert!(s.pending(runner).unwrap().iter().all(|c|c.stream_id!=first.stream_id));
-    assert!(s.inbox_page(Default::default()).unwrap().entries.is_empty(),
+    assert!(s.snapshot().unwrap().intent_problems.is_empty(),
         "Title preparation must not create an execution blocker");
     let history = s.task_history(ticket.id, None).unwrap();
     if access_denied {
@@ -1340,9 +1340,6 @@ fn orchestrator_answers_supported_questions_or_escalates_to_the_user() {
             ownership_epoch: 1,
             questions: vec![external.clone()],
         }).unwrap()[0].clone();
-        let alerts = || s.inbox_page(Default::default()).unwrap().entries.into_iter()
-            .filter(|n| n.question_id == Some(question.id)).count();
-        assert_eq!(alerts(), usize::from(form && expected.is_none() && reply.starts_with("interview")));
         if reply == "permission timeout" {
             let db = factoryd::database::Connection::open_test(&path).unwrap();
             db.execute("UPDATE events SET created_unix_ms=0 WHERE kind='question.created' AND aggregate_id=$1",
@@ -1351,7 +1348,6 @@ fn orchestrator_answers_supported_questions_or_escalates_to_the_user() {
             let timed_out = &s.snapshot().unwrap().questions[0];
             assert_eq!(timed_out.state, QuestionState::Pending);
             assert!(timed_out.orchestration_note.starts_with("human:"));
-            assert_eq!(alerts(), 1);
             continue;
         }
         s.scheduler_tick().unwrap();
@@ -1373,12 +1369,10 @@ fn orchestrator_answers_supported_questions_or_escalates_to_the_user() {
             if reply.contains("\"action\":\"answer\"") {
                 assert_eq!(evaluated.state, QuestionState::AnswerQueued);
                 assert_eq!(evaluated.answer, Some(serde_json::json!({"color":"blue"})));
-                assert_eq!(alerts(), 0);
             } else {
                 assert_eq!(evaluated.state, QuestionState::Pending);
                 assert!(evaluated.orchestration_note.starts_with("human:"));
-                assert_eq!(alerts(), 1);
-            }
+                }
             continue;
         }
         if form {
@@ -2159,7 +2153,7 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     // and polling must not reconstruct this state from the historical note.
     drop(s);
     factoryd::database::Connection::open_test(&path).unwrap().execute(
-        "UPDATE tickets SET status='snapshot_retry',routing_note='Review-Snapshot ausstehend; Lösung in der Inbox.' WHERE id=$1",
+        "UPDATE tickets SET status='snapshot_retry',routing_note='Review-Snapshot ausstehend; Lösung im Intent.' WHERE id=$1",
         [intent.id.to_string()]).unwrap();
     let s = Store::open_test(&path).unwrap();
     let db = factoryd::database::Connection::open_test(&path).unwrap();
@@ -3106,7 +3100,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     assert!(s.prompt_session(CommandId::new(), PromptSession { request_id: RequestId::new(), ..direct.clone() }).is_err());
     s.scheduler_tick().unwrap();
     assert!(s.desktop_snapshot().unwrap().intent_problems.iter().all(|problem| problem.ticket_id != follow.id),
-        "Waiting for an active session is not an Inbox problem");
+        "Waiting for an active session is not an Intent problem");
     let orphan = s.save_task(task("A formerly fixed follow-up", Some(c.id))).unwrap();
     let missing = CommandId::new();
     let historical = s.create_stream(CreateStream {request_id:RequestId::new(),project_id:p.id,

@@ -35,7 +35,6 @@ impl Window {
                 query.before_sequence=previous.next_sequence;
             }
             let keys=match query.view.as_str() {
-                "questions"=>page.inbox_order.iter().map(|row|row.id.clone()).collect(),
                 "sessions"=>page.snapshot.commands.iter().map(|c|c.session_root().to_string())
                     .chain(page.snapshot.directs.iter().map(|d|d.id.to_string())).collect(),
                 _=>page.rows.iter().map(|r|r.id.to_string()).collect(),
@@ -82,7 +81,6 @@ impl Window {
                 };
             }
             rows!(merged.rows,&page.rows,id);
-            rows!(merged.inbox_order,&page.inbox_order,id);
             let (dst,src)=(&mut merged.snapshot,&page.snapshot);
             rows!(dst.commands,&src.commands,id);
             rows!(dst.streams,&src.streams,id);
@@ -109,10 +107,8 @@ impl Window {
             map!(dst.intent_routing_commands,&src.intent_routing_commands);
             map!(dst.intent_session_activity,&src.intent_session_activity);
             map!(dst.editable_tasks,&src.editable_tasks);
-            map!(merged.question_counts,&page.question_counts);
         }
         merged.rows.sort_by_key(|row|std::cmp::Reverse((row.created_unix_ms,row.id)));
-        merged.inbox_order.sort_by_key(|row|std::cmp::Reverse((row.sort_key,row.id.clone())));
         merged.snapshot.commands.sort_by_key(|c|(c.created_unix_ms,c.id));
         if let Some((_,first))=self.pages.front() {merged.previous=first.previous.clone();}
         if let Some((_,last))=self.pages.back() {
@@ -142,12 +138,12 @@ pub(crate) mod tests {
             routing_note:String::new(),priority:1,created_unix_ms:n,updated_unix_ms:n,state_changed_unix_ms:n,attachment_count:0,
         }).collect::<Vec<_>>();
         ViewResponse {
+            runner_offline: false,
             overview_counts: None,
             navigation: None,
-            inbox_order: Vec::new(),
             snapshot:snapshot.clone(),previous:Some(PageCursor {sort_key:high,id:id(high).to_string()}),
             next:Some(PageCursor {sort_key:high-24,id:id(high-24).to_string()}),next_sequence:None,
-            counts:Vec::new(),question_counts:Default::default(),rows,
+            counts:Vec::new(),rows,
         }
     }
 

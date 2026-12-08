@@ -131,10 +131,6 @@ async fn main() -> Result<()> {
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut merger = tokio::spawn(factory_merger::run(store.clone(),opencode.execution_client()?,
         format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone()));
-    let android_push = {
-        let (store, stopping, token) = (store.clone(), stopping.clone(), token.clone());
-        tokio::spawn(async move { factoryd::android_push::run(store, stopping, &token).await })
-    };
     let push = push_config
         .map(|config| tokio::spawn(factoryd::push::run(store.clone(), config, stopping.clone())));
     let supervisor_store = store.clone();
@@ -229,8 +225,6 @@ async fn main() -> Result<()> {
     let _ = supervisor.await;
     if !merger.is_finished() {let _ = merger.await;}
     let _ = purge_worker.await;
-    android_push.abort();
-    let _ = android_push.await;
     if let Some(push) = push {
         push.abort();
         let _ = push.await;

@@ -88,7 +88,7 @@ startet Review; Merger folgt nur nach der bestehenden Freigabe. Der Wunsch
 Neuere manuelle oder eingereihte Nutzereingaben überholen ihn ausdrücklich:
 zuerst deren Inhalt bearbeiten, danach gegebenenfalls erneut übergeben.
 Ein fehlgeschlagener Turn, fehlender Snapshot oder unbestätigter Tool-Empfang
-führt zu einem konkreten Inbox-Blocker mit Wiederaufnahmeaktion.
+führt zu einem konkreten Intent-Blocker mit Wiederaufnahmeaktion.
 
 Die bestehende Kopfmenü-Aktion „An Factory übergeben“ bleibt erhalten.
 `factory_save_intent` in Directs bleibt separat und erhält dadurch keine

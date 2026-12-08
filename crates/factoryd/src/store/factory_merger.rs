@@ -246,9 +246,9 @@ impl Store {
         records.into_iter().map(|(id,path,cursor,revision,admitted,project,stream,complete,attempted,rowid)| {
             let command=commands.get(&id).cloned().ok_or(StoreError::Internal)?;
             let directory=if path.is_empty() {
-                self.3.join("factory-merger-workspaces").join(project.clone()).join(stream)
+                self.2.join("factory-merger-workspaces").join(project.clone()).join(stream)
             } else {PathBuf::from(path)};
-            Ok(Execution {command,directory,repository:self.3.join(project),
+            Ok(Execution {command,directory,repository:self.2.join(project),
                 archive_cursor:cursor,archive_revision:revision,prompt_admitted:admitted,
                 prompt_attempted:attempted,archive_complete:complete,rowid})
         }).collect()

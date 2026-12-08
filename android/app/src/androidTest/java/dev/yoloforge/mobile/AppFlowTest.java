@@ -71,45 +71,6 @@ public final class AppFlowTest {
         assertFalse(IntentFlow.analyzing(ticket));
     }
 
-    @Test public void nativePushOnlyDisplaysForTheCurrentFactoryLogin() throws Exception {
-        var context=instrument.getTargetContext();
-        assumeTrue(InboxPush.permitted(context));
-        Vault vault=new Vault(context);
-        JSONObject credentials=vault.get("credentials"), flag=vault.get("inbox-push-enabled"), binding=vault.get("inbox-push-binding");
-        String registration=java.util.UUID.randomUUID().toString(), item=java.util.UUID.randomUUID().toString();
-        var message=java.util.Map.of("registration",registration,"id",item,"kind","question","factory","Werkstatt");
-        var notifications=context.getSystemService(NotificationManager.class);
-        String tag="inbox-push:question/"+item;
-        try {
-            vault.put("credentials",new JSONObject().put("push_login","active"));
-            vault.put("inbox-push-enabled",new JSONObject().put("login","active"));
-            vault.put("inbox-push-binding",new JSONObject().put("login","active").put("id",registration));
-            assertTrue(InboxPush.accepts(context,registration));
-            InboxPush.show(context,message);
-            var first=waitForNotification(notifications,tag,true);
-            assertNotNull(first);
-            assertEquals("Werkstatt",first.getNotification().extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
-            notifications.cancel(tag,1);
-            assertNull(waitForNotification(notifications,tag,false));
-            vault.put("credentials",new JSONObject().put("push_login","replacement"));
-            assertFalse(InboxPush.accepts(context,registration));
-            InboxPush.show(context,message);
-            assertFalse(java.util.Arrays.stream(notifications.getActiveNotifications()).anyMatch(n->tag.equals(n.getTag())));
-        } finally {
-            notifications.cancel(tag,1);
-            vault.put("credentials",credentials);vault.put("inbox-push-enabled",flag);vault.put("inbox-push-binding",binding);
-        }
-    }
-    private static android.service.notification.StatusBarNotification waitForNotification(NotificationManager manager,String tag,boolean expectPresent){
-        long deadline=android.os.SystemClock.elapsedRealtime()+3000;
-        android.service.notification.StatusBarNotification notification;
-        do {
-            notification=java.util.Arrays.stream(manager.getActiveNotifications()).filter(n->tag.equals(n.getTag())).findFirst().orElse(null);
-            if((notification!=null)==expectPresent)return notification;
-            android.os.SystemClock.sleep(25);
-        }while(android.os.SystemClock.elapsedRealtime()<deadline);
-        return notification;
-    }
 
     private Activity activity;
     private final android.app.Instrumentation instrument = InstrumentationRegistry.getInstrumentation();
@@ -512,7 +473,7 @@ public final class AppFlowTest {
         });
     }
 
-    @Test public void projectListsShareInboxTabsAndIntentsShowProjectCounts() throws Exception {
+    @Test public void intentAndSessionListsShowProjectCounts() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
             sample.getJSONArray("tickets")
@@ -521,9 +482,7 @@ public final class AppFlowTest {
                 .put(new JSONObject("{\"id\":\"other\",\"project_id\":\"other\",\"prompt\":\"Anderes Projekt\"}"));
             factory.reply(SNAPSHOT,200,sample.toString());
             click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");
-            click("Inbox");
-            assertFilterTabs(0,"Offen (0)","Archiv (0)");
-            click("Navigation öffnen");click("Intents");
+            click("Intents");
             assertFilterTabs(0,"Queue (1)","Entwurf (1)","Archiv (1)");
             assertLabel("Testintent");
             click("Entwurf (1)");
@@ -586,103 +545,20 @@ public final class AppFlowTest {
         });
     }
 
-    @Test public void inboxArchiveOpensWithAllFilters() throws Exception {
-        withDelayedFactory((factory,vault)->{
-            JSONObject sample=new JSONObject(snapshot(false));
-            sample.getJSONArray("streams").put(new JSONObject("""
-                {"id":"discussion-stream","project_id":"demo","goal":"Archivierte Diskussion"}
-                """));
-            sample.getJSONArray("commands").put(new JSONObject("""
-                {"id":"discussion","stream_id":"discussion-stream","kind":"run_agent","state":"succeeded",
-                 "agent_spec":{"discussion":true,"read_only":true}}
-                """));
-            sample.put("intent_problems",new org.json.JSONArray("""
-                [{"ticket_id":"intent","command_id":"previous","reason":"Archiviertes Problem"}]
-                """));
-            var questions=new org.json.JSONArray("""
-                [{"id":"open","command_id":"run","state":"pending","external":{"payload":{"title":"Offene Rückfrage"}}},
-                 {"id":"discussion-answer","command_id":"discussion","state":"answered",
-                  "external":{"payload":{"title":"Nicht separat gelistete Diskussionsfrage"}}},
-                 {"id":"archived","command_id":"run","state":"answered",
-                  "external":{"payload":{"title":"Archivierte Rückfrage","fields":[{"prompt":"Suchwort im Formular"}]}}}]
-                """);
-            String prefix="Lange Rückfrage " + String.join("",java.util.Collections.nCopies(495,"x"));
-            String preview=prefix+"…";
-            questions.put(new JSONObject().put("id","long").put("command_id","run").put("state","answered")
-                .put("external",new JSONObject().put("payload",new JSONObject().put("title",
-                    prefix+"🛠"+String.join("",java.util.Collections.nCopies(65_536,"x"))+"Titelende"))));
-            for(int i=0;i<34;i++)questions.put(new JSONObject().put("id","archived-"+i)
-                .put("command_id","run").put("state","answered"));
-            sample.put("questions",questions);
-            factory.reply(SNAPSHOT,200,sample.toString());
-
-            click("Anmelden");click("Navigation öffnen");click("Inbox");
-            String[] filters={"Alle","Fragen","Probleme"};
-            String[] archives={"Archiv (38)","Archiv (37)","Archiv (1)"};
-            for(int i=0;i<filters.length;i++){
-                click("Inbox filtern");
-                assertTrue(dialogNode(filters[i]).performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
-                String open=i==2?"Offen (0)":"Offen (1)";
-                assertFilterTabs(0,open,archives[i]);
-                if(i!=2)assertLabel("Offene Rückfrage");
-                click(archives[i]);assertFilterTabs(1,open,archives[i]);
-                assertFalse(controlExists("Offene Rückfrage"));
-                assertFalse(controlExists("Nicht separat gelistete Diskussionsfrage"));
-                assertEquals(i!=2,controlExists("Archivierte Rückfrage"));
-                assertEquals(i!=2,controlExists("Archivierte Diskussion"));
-                assertEquals(i!=1,controlExists("Testintent"));
-                if(i!=2)assertLabel(preview);
-                if(i==1){
-                    fill("Inbox durchsuchen …","Suchwort im Formular");
-                    assertLabel("Archivierte Rückfrage");assertFalse(controlExists("Archivierte Diskussion"));
-                    fill("Inbox durchsuchen …","Titelende");
-                    assertLabel(preview);assertFalse(controlExists("Archivierte Rückfrage"));
-                    fill("Inbox durchsuchen …","");
-                }
-                click(open);
-            }
-        });
-    }
-
-    @Test public void inboxUsesNativeOpenCodeDetailForQuestionsAndRecovery() throws Exception {
+    @Test public void blockedIntentOffersRecoveryDirectly() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
             sample.getJSONArray("commands").put(new JSONObject("{\"id\":\"prep\",\"stream_id\":\"stream\",\"kind\":\"prepare_workspace\",\"state\":\"failed\"}"));
             JSONObject ticket=sample.getJSONArray("tickets").getJSONObject(0);
             ticket.put("status","blocked").put("execution_command","prep").put("revision",1);
-            JSONObject question=new JSONObject("""
-                {"id":"question","command_id":"run","state":"pending","revision":1,"external":{"kind":"form",
-                  "payload":{"title":"Name eingeben","fields":[{"key":"name","type":"string","required":true}]}}}
-                """);
-            sample.put("questions",new org.json.JSONArray().put(question));
             sample.put("intent_problems",new org.json.JSONArray().put(new JSONObject("""
                 {"ticket_id":"intent","command_id":"prep","reason":"Worktree fehlgeschlagen","solution":"retry_workspace"}
                 """)));
             factory.reply(SNAPSHOT,200,sample.toString());
-            click("Anmelden");click("Navigation öffnen");click("Inbox");
-            fill("Inbox durchsuchen …","Name");click("Name eingeben");
-            waitLabel("OpenCode");assertLabel("Testsession");assertLabel("Testprojekt");
-            fill("name","Unsent answer");click("Zurück");
-            EditText search=(EditText)waitView("Inbox durchsuchen …",true);
-            instrument.runOnMainSync(()->assertEquals("Name",search.getText().toString()));
-            click("Name eingeben");
-            EditText draft=(EditText)waitView("name",true);
-            instrument.runOnMainSync(()->assertEquals("Unsent answer",draft.getText().toString()));
-            try(var answer=factory.hold("POST /v1/questions/question/answer",200,"{}")){
-                click("Antwort senden");answer.await();
-                assertEquals("Unsent answer",new JSONObject(answer.body).getJSONObject("answer").getString("name"));
-                question.put("state","answered").put("revision",2);
-                factory.reply(SNAPSHOT,200,sample.toString());
-            }
-            waitLabel("Diese Frage wurde bereits beantwortet oder geschlossen.");
-            click("Zurück");click("Archiv (1)");click("Name eingeben");
-            waitLabel("OpenCode");assertLabel("Diese Frage wurde bereits beantwortet oder geschlossen.");
-            assertFalse(controlExists("Antwort senden"));
-            instrument.runOnMainSync(()->((MainActivity)activity).getOnBackPressedDispatcher().onBackPressed());
-            assertFilterTabs(1,"Offen (1)","Archiv (1)");
-
-            click("Offen (1)");fill("Inbox durchsuchen …","");click("Testintent");
-            waitLabel("Testintent");assertLabel("Für diesen Intent gibt es noch keine OpenCode-Session.");
+            click("Anmelden");click("Navigation öffnen");
+            assertFalse(controlExists("Inbox"));
+            click("Intents");click("Testintent");
+            waitLabel("Testintent");
             assertLabel("Worktree fehlgeschlagen");
             View action=windowControl("Lösung annehmen",false);
             try(var recovery=factory.hold("POST /v1/tasks/intent/accept-solution",200,"{}")){
@@ -696,7 +572,7 @@ public final class AppFlowTest {
                 factory.reply(SNAPSHOT,200,sample.toString());
             }
             waitForDetach(action);assertFalse(controlExists("Lösung annehmen"));
-            assertLabel("Testintent");click("Zurück");waitLabel("Inbox");
+            assertLabel("Testintent");click("Zurück");waitLabel("Intents");
         });
     }
 
@@ -712,7 +588,7 @@ public final class AppFlowTest {
             factory.reply(window,200,new JSONObject().put("latest_sequence",1).put("entries",new org.json.JSONArray()
                 .put(conversationEntry("tool",1,1,"Ich brauche eine Auswahl."))).toString());
             factory.reply(window+"&after=1",200,"{\"next_after\":1,\"entries\":[]}");
-            click("Anmelden");click("Navigation öffnen");click("Inbox");click("Questions");
+            click("Anmelden");click("Navigation öffnen");click("Sessions");click("Testsession");
             View option=windowControl("Zeitnah umsetzen",false);
             EditText input=(EditText)windowControl("OpenCode-Prompt",true);
             View submit=windowControl("Antwort abgeben",false);
@@ -843,7 +719,7 @@ public final class AppFlowTest {
                 """));
             sample.put("questions",new org.json.JSONArray().put(question));
             factory.reply(SNAPSHOT,200,sample.toString());
-            click("Anmelden");click("Navigation öffnen");click("Inbox");click("Questions");
+            click("Anmelden");click("Navigation öffnen");click("Sessions");click("Testsession");
             click("Prüfen & absenden");
             View submit=windowControl("Antworten absenden",false);
             instrument.runOnMainSync(()->assertFalse(submit.isEnabled()));
@@ -1294,34 +1170,6 @@ public final class AppFlowTest {
         fail("Screen was not rebuilt: "+label);
     }
 
-    @Test public void notificationsAndSessionsUseTheSameOverflowRows() throws Exception {
-        withDelayedFactory((factory,vault)->{
-            factory.reply(NOTICES,200,"{\"unread\":0,\"entries\":[]}");
-            openDemoSessions(factory,vault);
-            click("Weitere Aktionen");
-            TextView sessionRefresh=(TextView)windowControl("Aktualisieren",false,true);
-            TextView create=(TextView)windowControl("Neue manuelle Session",false);
-            instrument.runOnMainSync(()->{
-                assertNotNull(create.getCompoundDrawablesRelative()[0]);
-                assertOverflowRows(sessionRefresh,create);
-            });
-            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-
-            click("Navigation öffnen");click("Benachrichtigungen");waitLabel("Keine Benachrichtigungen.");
-            click("Weitere Aktionen");
-            TextView notificationRefresh=(TextView)windowControl("Aktualisieren",false,true);
-            TextView readAll=(TextView)windowControl("Alles als gelesen markieren",false);
-            instrument.runOnMainSync(()->{
-                assertOverflowRows(notificationRefresh,readAll);
-                assertEquals(sessionRefresh.getHeight(),notificationRefresh.getHeight());
-                assertEquals(sessionRefresh.getPaddingStart(),notificationRefresh.getPaddingStart());
-                assertEquals(sessionRefresh.getTextSize(),notificationRefresh.getTextSize(),0f);
-                assertEquals(sessionRefresh.getCurrentTextColor(),notificationRefresh.getCurrentTextColor());
-                assertFalse(readAll.isEnabled());
-            });
-        });
-    }
-
     private static void assertOverflowRows(TextView first,TextView second){
         assertSame(first.getParent(),second.getParent());
         assertEquals(first.getWidth(),second.getWidth());
@@ -1333,41 +1181,6 @@ public final class AppFlowTest {
         assertTrue(second.getLocalVisibleRect(visible));
         assertEquals(second.getWidth(),visible.width());
         assertEquals(second.getHeight(),visible.height());
-    }
-
-    @Test public void delayedNotificationRequestsExplainTheirOverlaysAndEmptyAction() throws Exception {
-        withDelayedFactory((factory,vault)->{
-            click("Anmelden");click("Navigation öffnen");
-            String unread="{\"unread\":1,\"next_before\":4,\"entries\":[{\"id\":4,\"title\":\"Testmeldung\"}]}";
-            String older="{\"unread\":1,\"entries\":[{\"id\":3,\"title\":\"Ältere Testmeldung\",\"read\":true}]}";
-            factory.reply(NOTICES,200,unread);factory.reply(NOTICES+"?before=4",200,older);
-            try(var gate=factory.hold(NOTICES,200,unread)){
-                click("Benachrichtigungen");
-                probeRequest(gate,"Benachrichtigungsliste","Daten für „Benachrichtigungen“ werden gerade geladen.",
-                    center(windowControl("Weitere Aktionen",false)));
-                assertFalse("Notification menu opened through overlay",controlExists("Alles als gelesen markieren"));
-            }
-            int[] more=center(windowControl("Ältere Einträge laden",false));
-            try(var gate=factory.hold(NOTICES+"?before=4",200,older)){
-                click("Ältere Einträge laden");
-                probeRequest(gate,"Ältere Benachrichtigungen","Daten für „Benachrichtigungen“ werden gerade geladen.",more);
-            }
-            waitLabel("Ältere Testmeldung");assertEquals(1,factory.count(NOTICES+"?before=4"));
-            click("Weitere Aktionen");
-            View mark=windowControl("Alles als gelesen markieren",false,true);int[] markPoint=center(mark);
-            try(var gate=factory.hold(MARK_READ,200,"{}")){
-                tap(markPoint);gate.await();factory.reply(NOTICES,200,"{\"unread\":0,\"entries\":[]}");
-                probeRequest(gate,"Alle als gelesen markieren","Ungelesene Benachrichtigungen werden als gelesen markiert.",markPoint);
-                assertEquals(4,new JSONObject(gate.body).getJSONArray("ids").getInt(0));
-            }
-            waitLabel("Keine Benachrichtigungen.");click("Weitere Aktionen");
-            View empty=windowControl("Alles als gelesen markieren",false,true);
-            probeBlocked("Keine ungelesenen Benachrichtigungen","Keine ungelesenen Benachrichtigungen vorhanden.",center(empty),()->{
-                instrument.runOnMainSync(()->{assertTrue(empty.isAttachedToWindow());assertFalse(empty.isEnabled());});
-                assertEquals(1,factory.count(MARK_READ));
-            });
-            assertEquals(1,factory.count(MARK_READ));
-        });
     }
 
     private static String archiveReply(long next,boolean hasEntry){
@@ -1878,7 +1691,7 @@ public final class AppFlowTest {
     @Test public void actionButtonsKeepAHitAreaTallerThanTheirBackground() {
         instrument.runOnMainSync(()->{
             var context=instrument.getTargetContext();
-            for(String label:new String[]{"Neuer Prompt","Inbox","Projekt pausieren"}){
+            for(String label:new String[]{"Neuer Prompt","Intents","Projekt pausieren"}){
                 Button button=FactoryStyle.button(context,label,label.equals("Neuer Prompt"));
                 int unspecified=View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED);
                 button.measure(unspecified,unspecified);
@@ -2230,7 +2043,7 @@ public final class AppFlowTest {
             assertTrue("The verified key must be stored in the vault",key.equals(vault.get("credentials").getString("token")));
         } finally {instrument.runOnMainSync(()->activity.finish());}
     }
-    @Test public void accessKeyNotificationQuestionAndPromptAgainstRustServer()throws Exception {
+    @Test public void accessKeyQuestionAndPromptAgainstRustServer()throws Exception {
         var arguments=InstrumentationRegistry.getArguments();String endpoint=arguments.getString("factoryEndpoint"),key=arguments.getString("factoryKey");assumeNotNull(endpoint,key);
         var context=instrument.getTargetContext();Vault vault=new Vault(context);vault.put("credentials",null);vault.put("pending",null);
         activity=instrument.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -2243,18 +2056,10 @@ public final class AppFlowTest {
             click("Navigation öffnen");click("Projektaktivität");assertLabel("Projektaktivität");
             click("Navigation öffnen");click("Infrastructure");waitLabel("Android fixture");
             click("Navigation öffnen");click("Log");waitLogLine("[Factory]  question.created");
-            click("Navigation öffnen");click("Benachrichtigungen");waitView("Antwort erforderlich",false);
-            click("Navigation öffnen");click("App-Einstellungen");click("Android-Benachrichtigungen");click("Benachrichtigungen einschalten");
-            NotificationManager notifications=context.getSystemService(NotificationManager.class);
-            long deadline=System.nanoTime()+20_000_000_000L;boolean questionNotice=false;
-            while(System.nanoTime()<deadline){for(var notification:notifications.getActiveNotifications())if(notification.getTag()!=null)questionNotice=true;if(questionNotice)break;Thread.sleep(100);}
-            assertTrue("SSE service must publish the pending question from its initial snapshot",questionNotice);
-            click("Zurück");click("Zurück");click("Navigation öffnen");click("Inbox");assertLabel("Inbox");
-            click("Archiv (0)");click("Offen (1)");
-            fill("Inbox durchsuchen …","Name");click("Name eingeben");waitLabel("OpenCode");
+            click("Navigation öffnen");click("Sessions");click("Android UI acceptance");waitLabel("OpenCode");
             fill("name","Android UI proof");click("Antwort senden");
             waitLabel("Antwort gespeichert – wartet auf OpenCode");click("Zurück");
-            waitLabel("Inbox");
+            waitLabel("Sessions");
             click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Prompt from Android UI");
             tap(center(intentComposerToolbar(waitLabel("neuer Intent"))));
             clickMenuItem("Session-Zuordnung");clickMenuItem("Android UI acceptance");

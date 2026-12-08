@@ -609,7 +609,7 @@ impl Store {
                 super::project_sync::state(tx, project.id)?
             } else { None };
             let setup = if let Some(sync) = synced {
-                let head = sync.head.ok_or(StoreError::Invalid("Git-Projektstand fehlt; Quelle oder Inbox prüfen"))?;
+                let head = sync.head.ok_or(StoreError::Invalid("Git-Projektstand fehlt; Quelle und Projektsynchronisierung prüfen"))?;
                 if super::project_sync::ready(tx, project.id, Some(owner.runner_id), &head)?.is_empty() {
                     return Err(StoreError::Invalid("Runner hat den bestätigten Projektstand noch nicht; Runner und Git-Quelle prüfen"));
                 }
