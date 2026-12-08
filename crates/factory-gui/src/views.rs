@@ -685,10 +685,7 @@ impl App {
                         ctx.data(|data| data.get_temp(egui::Id::new(("project-activity-role", &self.server, self.settings.project))))
                             .unwrap_or(Page::ProjectActivity)
                     } else { self.page() };
-                    query.role=match role {
-                        Page::Sessions=>"directs",Page::ProjectActivity=>"activity",Page::Orchestrator=>"orchestrator",Page::Reviewer=>"reviewer",
-                        Page::Supervisor=>"supervisor",Page::Memorizer=>"memorizer",Page::Merger=>"merger",_=>"",
-                    }.into();
+                    query.role=session_query_role(role).into();
                 }
                 if query.view=="overview" && !self.factory_flow.project_only { query.project=None; }
             }
@@ -1793,9 +1790,12 @@ impl App {
         } else { page };
         let previous_filter = filter;
         let indexed = s.server_capabilities.iter().any(|c| c == factory_protocol::desktop_reads::CAPABILITY);
-        // The indexed project activity response only contains one page of one bucket.
-        // Neither the current page length nor the absence of the other bucket is a total.
-        let show_counts = !(indexed && page == Page::ProjectActivity);
+        let activity_scope = self.desktop_window.as_ref().map(|(query, ..)| query)
+            .filter(|query| page == Page::ProjectActivity && query.view == "sessions"
+                && query.project == Some(project) && query.role == session_query_role(filter)
+                && query.q == self.query);
+        let activity_counts = activity_scope.and(self.activity_counts);
+        let loaded_bucket = activity_scope.filter(|_| activity_counts.is_some()).map(|query| query.closed);
         let mut sessions = sessions_for_page(&s, project, filter);
         let mut manual: Vec<_> = s.directs.iter()
              .filter(|d| page == Page::Sessions && d.project_id == project && !d.release_agent)
@@ -1836,6 +1836,12 @@ impl App {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(deadline.saturating_sub(now)));
             }
             let mut selected = usize::from(self.sessions_closed);
+            let (active_count, archive_count) = if indexed && page == Page::ProjectActivity {
+                (activity_counts.map(|counts| counts.active), activity_counts.map(|counts| counts.archive))
+            } else {
+                (Some(sessions.len() - closed + awaiting_review.len() + manual.len() - manual_closed),
+                    Some(closed + manual_closed))
+            };
             let archive_all = design::section_toolbar_action(
                 ui,
                 match page {
@@ -1850,8 +1856,8 @@ impl App {
                 &mut self.query,
                 crate::tr!("Sessions durchsuchen …"),
                 &[
-                      (if matches!(page,Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Memorizer) {crate::tr!("Aktiv")} else {crate::tr!("Offen")}, show_counts.then(|| sessions.len() - closed + awaiting_review.len() + manual.len() - manual_closed)),
-                      (if page == Page::Sessions { crate::tr!("Archiviert") } else if matches!(page,Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Memorizer) {crate::tr!("Verlauf")} else if controllers {crate::tr!("Archiv")} else {crate::tr!("Geschlossen")}, show_counts.then(|| closed + manual_closed)),
+                      (if matches!(page,Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Memorizer) {crate::tr!("Aktiv")} else {crate::tr!("Offen")}, active_count),
+                      (if page == Page::Sessions { crate::tr!("Archiviert") } else if matches!(page,Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Memorizer) {crate::tr!("Verlauf")} else if controllers {crate::tr!("Archiv")} else {crate::tr!("Geschlossen")}, archive_count),
                 ],
                 &mut selected,
                 |ui| {
@@ -1900,10 +1906,12 @@ impl App {
                 String::new()
             } else { self.query.to_lowercase() };
             awaiting_review.retain(|t| !self.sessions_closed && task_summary(&s, t).to_lowercase().contains(&needle));
-            sessions.retain(|c| {
-                session_archived_for_page(
-                    &s, c, page, now, &self.settings.archived_orchestrator_failures,
-                ) == self.sessions_closed
+             sessions.retain(|c| {
+                 (if let Some(closed) = loaded_bucket.filter(|_| filter == previous_filter) {
+                     closed == self.sessions_closed
+                 } else { session_archived_for_page(
+                     &s, c, page, now, &self.settings.archived_orchestrator_failures,
+                 ) == self.sessions_closed })
                     && (needle.is_empty()
                         || session_title(&s, c).to_lowercase().contains(&needle)
                          || (matches!(page, Page::Sessions | Page::ProjectActivity)
@@ -3768,6 +3776,19 @@ fn project_navigation_badges_with_archive(
     let hint = statuses.into_iter().map(|(status, n)| format!("{n} × {status}"))
         .collect::<Vec<_>>().join("\n");
     (badges.into_iter().filter(|(n, _)| *n > 0).collect(), hint)
+}
+
+fn session_query_role(page: Page) -> &'static str {
+    match page {
+        Page::Sessions => "directs",
+        Page::ProjectActivity => "activity",
+        Page::Orchestrator => "orchestrator",
+        Page::Reviewer => "reviewer",
+        Page::Supervisor => "supervisor",
+        Page::Memorizer => "memorizer",
+        Page::Merger => "merger",
+        _ => "",
+    }
 }
 
 pub(crate) fn project_activity_pill(c: &RunnerCommand) -> (&'static str, egui::Color32) {

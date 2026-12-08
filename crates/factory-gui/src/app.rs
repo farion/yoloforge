@@ -490,6 +490,7 @@ pub struct App {
     pub(crate) desktop_attachments: BTreeMap<TicketId,usize>,
     pub(crate) navigation_counts: Option<desktop_reads::NavigationCounts>,
     pub(crate) overview_counts: Option<desktop_reads::OverviewCounts>,
+    pub(crate) activity_counts: Option<desktop_reads::ActivityCounts>,
     pub(crate) desktop_cached_pages: usize,
     pub(crate) desktop_pages: Vec<crate::scroll_window::PageView>,
     indexed_contexts: BTreeSet<TicketId>,
@@ -666,6 +667,7 @@ impl App {
             intent_archive_refs: BTreeSet::new(),
             desktop_window: None,
             overview_counts: None,
+            activity_counts: None,
             desktop_cached_pages: 0,
             desktop_pages: Vec::new(),
             desktop_attachments: BTreeMap::new(),
@@ -853,6 +855,7 @@ impl App {
         self.intent_archive_refs.clear();
         self.desktop_window=None;
         self.overview_counts=None;
+        self.activity_counts=None;
         self.desktop_cached_pages=0;
         self.desktop_pages.clear();
         self.desktop_attachments.clear();
@@ -2311,6 +2314,7 @@ impl App {
                     self.desktop_attachments=view.rows.iter().map(|r|(r.id,r.attachment_count)).collect();
                     self.navigation_counts=view.navigation;
                     self.overview_counts=view.overview_counts;
+                    self.activity_counts=view.activity_counts;
                     Event::Snapshot(Ok(view.snapshot))
                 }
                 event=>event,
