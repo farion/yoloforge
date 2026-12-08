@@ -3439,6 +3439,16 @@ impl App {
                     if let Ok(value) = &result {
                         let mut queued_submission = None;
                         if let Some(request) = self.settings.pending.iter().find(|r| r.id == id) {
+                            if request.method == "DELETE" {
+                                let deleted = request.path.strip_prefix("/v1/tasks/").and_then(|path| {
+                                    let (id, suffix) = path.split_once('/').unwrap_or((path, ""));
+                                    if !matches!(suffix, "" | "intent" | "inactive") { return None; }
+                                    id.parse::<TicketId>().ok()
+                                });
+                                if let Some(ticket) = deleted {
+                                    self.settings.task_drafts.retain(|d| d.server != request.server || d.ticket != Some(ticket));
+                                }
+                            }
                             self.settings.form_drafts.retain(|draft| {
                                 draft.server != request.server
                                     || draft.path != request.path

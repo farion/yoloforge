@@ -8620,14 +8620,12 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         };
         for _ in 0..3 { assert!(!draft_list_is_empty(&mut app)); }
         let open_draft = |app: &mut App| {
-            let manage: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-draft-manage", draft.id)))).unwrap();
-            let _ = draw(app, click_events(manage.center()));
+            let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-title", draft.id)))).unwrap();
+            let _ = draw(app, click_events(card.center()));
             let _ = draw(app, vec![]);
             assert_eq!(app.detail, Some(draft.id));
         };
-        open_draft(&mut app);
-        let queue: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-detail-queue", draft.id)))).unwrap();
-        let _ = draw(&mut app, click_events(queue.center()));
+        app.enqueue_draft(draft.id);
         let Some(Dialog::TaskEditing { request, enqueue: true, .. }) = app.dialog else {
             panic!("Queue action must reserve the draft first");
         };
@@ -8982,6 +8980,7 @@ fn assert_draft_card_opens_editor(target: &str) {
     snapshot.streams.clear();
     snapshot.questions.clear();
     snapshot.editable_tasks.clear();
+    snapshot.server_capabilities.push(DELETE_TASK_CAPABILITY.into());
     let ticket = &mut snapshot.tickets[0];
     ticket.draft = true;
     ticket.status = TicketState::Draft;
@@ -9001,7 +9000,7 @@ fn assert_draft_card_opens_editor(target: &str) {
                 events,
                 ..Default::default()
             },
-            |ctx| app.draw_shell(ctx),
+            |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); },
         )
     };
     for _ in 0..4 {
@@ -9027,16 +9026,42 @@ fn assert_draft_card_opens_editor(target: &str) {
     ticket.revision.0 += 1;
     let edit_token = serde_json::from_value(app.settings.pending[0].body["request_id"].clone()).unwrap();
     app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(TaskEdit {
-        ticket, edit_token, local_mcps: vec![], include_project_knowledge: true,
+        ticket: ticket.clone(), edit_token, local_mcps: vec![], include_project_knowledge: true,
     }))));
     app.receive();
     let Some(Dialog::Task(task)) = &app.dialog else { panic!("Expected the shared intent composer"); };
     assert!(!task.read_only);
     assert_eq!(task.draft.ticket, Some(id));
     assert_eq!(task.draft.prompt, "This is the draft prompt");
-    assert_eq!(task.draft.files, [file]);
+    assert_eq!(task.draft.files, [file.clone()]);
     assert!(task.draft.include_project_knowledge);
     assert!(app.settings.pending.is_empty(), "Opening a draft does not submit it");
+    if target != "test-task-card" { return; }
+    let editor = task.id;
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+    let delete: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-draft-delete", editor)))).unwrap();
+    let _ = draw(&mut app, click_events(delete.center()));
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+    assert!(app.settings.pending.is_empty(), "Opening confirmation must not delete");
+    let _ = draw(&mut app, vec![egui::Event::Key { key: egui::Key::Escape,
+        physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+    assert!(matches!(&app.dialog, Some(Dialog::Task(task)) if task.id == editor && task.draft.files == [file]));
+    assert!(app.settings.pending.is_empty(), "Cancelling confirmation must not delete");
+    let _ = draw(&mut app, click_events(delete.center()));
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+    let confirm: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-task-delete-confirm"))).unwrap();
+    let _ = draw(&mut app, click_events(confirm.center()));
+    let [pending] = app.settings.pending.as_slice() else { panic!("expected one delete request"); };
+    assert_eq!(pending.method, "DELETE");
+    assert_eq!(pending.path, format!("/v1/tasks/{id}/intent"));
+    ticket.status = TicketState::Cancelled;
+    ticket.draft = false;
+    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(ticket))));
+    app.receive();
+    let _ = draw(&mut app, vec![]);
+    assert!(app.dialog.is_none());
+    assert!(app.settings.task_drafts.is_empty());
 }
 
 pub(crate) fn shape_text(shape: &egui::epaint::Shape, text: &mut Vec<String>) {
