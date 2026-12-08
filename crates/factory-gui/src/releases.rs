@@ -798,7 +798,7 @@ mod tests {
             let gear = output.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::GEAR_SIX
                     && row.contains(text.pos) => {
-                    assert_eq!(text.galley.job.sections[0].format.color, GREEN);
+                    assert_eq!(text.galley.job.sections[0].format.color, BLUE);
                     Some(text.angle)
                 }
                 _ => None,

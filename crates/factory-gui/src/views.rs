@@ -443,7 +443,7 @@ impl App {
                                            crate::project_sync_view::navigation(ui, self, selected)
                                        } else if release_running {
                                            design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
-                                                self.factory_flow.motion, GREEN, crate::tr!("Release läuft"))
+                                                self.factory_flow.motion, BLUE, crate::tr!("Release läuft"))
                                        } else {
                                            design::navigation_row_with_badges(ui, Some(page.icon()), page.title(), selected, &badges)
                                        }
