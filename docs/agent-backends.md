@@ -459,11 +459,35 @@ Worktrees ab, bevor überhaupt eine Frage an den Runner geht.
   als `text`-Part mit vorangestelltem Klartext-Kopf
   (`[claude-code:<typ>]` + JSON) übertragen. **Nichts wird verworfen oder
   versteckt** (AGENTS.md: „Im Zweifel als Plaintext anzeigen").
-- Feste „OpenCode"-Texte in der GUI (z. B. „OpenCode arbeitet") erhalten in
-  Phase 4 den Backend-Namen. Die GUI erkennt das Backend über die
-  Runner-Capability `agent-backend-claude-code-v1` im Snapshot; keine neue
-  DB-Spalte.
-- Android: nur Dokumentation der Paritätslücke (Texte, Backend-Kennzeichnung).
+- Die GUI erkennt das Backend über die Runner-Capability
+  `agent-backend-claude-code-v1` (`factory_protocol::AGENT_BACKEND_CLAUDE_CODE_CAPABILITY`)
+  im Snapshot; keine neue DB-Spalte.
+
+### 6.1 Umsetzungsstand Phase 4
+
+- **Sessions:** GUI und Android zeigen Claude-Code-Sessions ohne Änderung an,
+  weil der Sidecar ins Archivschema projiziert und der Runner jede
+  Archivseite mit `NativeArchiveMessage::from_wire` prüft (nicht abbildbare
+  Nachrichten als Klartext). Fragen und Permissions laufen über das
+  bestehende `ExternalQuestion`-Format.
+- **GUI-Kennzeichnung** (`crates/factory-gui/src/agent_backend.rs`): In der
+  Infrastrukturansicht zeigen Runner-Status, Version und Instanzknoten
+  „Claude Code“ statt „OpenCode“. Die übersetzten Texte bleiben unverändert;
+  nur der Produktname wird ersetzt, damit die Übersetzungskataloge stabil
+  bleiben.
+- **Bewusst offen (GUI):** Gesprächs- und Dialogtexte wie „OpenCode
+  arbeitet“, „OpenCode-Anfrage“, „Weitere OpenCode-Aktionen“ oder
+  Fehlermeldungen nennen weiter OpenCode, auch bei Claude-Code-Sessions.
+  Die Gesprächsansicht kennt den ausführenden Runner nicht direkt; eine
+  Umstellung bräuchte die Runner-Zuordnung pro Session.
+- **Android (nur dokumentiert, nicht umgesetzt):** Gleicher Stand wie die
+  GUI vor Phase 4. `Infrastructure.java` zeigt „OpenCode: …“ auch für
+  Claude-Code-Runner (die Version erscheint als `claude-code/<sdk>`);
+  `OpenCodeTranscript`, `OpenCodeQuestion` und `strings.xml` nennen OpenCode.
+  Für Parität: in `Infrastructure.java` die Capability
+  `agent-backend-claude-code-v1` aus `runner.capabilities` lesen (wie
+  `ProjectSync.java` es für andere Capabilities tut) und den Präfix ersetzen.
+  Transkripte, Fragen und Permissions funktionieren bereits.
 
 ## 7. Offene Entscheidungen (vor Phase 1 zu bestätigen)
 
