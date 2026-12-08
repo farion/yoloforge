@@ -1241,7 +1241,10 @@ mod tests {
     #[test]
     fn confirmed_integration_archive_rule_precedes_stale_execution_outcomes() {
         let sql = include_str!("../../postgres/071_ticket_archive.sql");
-        let confirmed = format!("WHEN t.status='done' AND t.routing_note='{}' THEN true", INTEGRATION_CONFIRMED_NOTE);
+        // This historical view distinguishes Factory-cache and destination-main
+        // receipts. Current canonical states no longer classify note prose.
+        let confirmed = "WHEN t.status='done' AND t.routing_note='Ergebnis im Ziel-main bestätigt.' THEN true";
+        assert!(sql.contains("WHEN t.status='done' AND t.routing_note='Ergebnis im Factory-Stand bestätigt.' THEN false"));
         let receipt = sql.find(&confirmed).unwrap();
         assert!(sql.find("WHEN t.draft THEN false").unwrap() < receipt);
         for stale in ["WHEN COALESCE(er.publication_conflict,false)",

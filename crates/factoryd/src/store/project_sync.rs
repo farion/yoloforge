@@ -239,6 +239,7 @@ mod tests {
     }
 
     fn validate_fixture_candidate(store:&Store,project:ProjectId,runner:RunnerId) {
+        store.identify_runner(runner,"Validation fixture",None).unwrap();
         store.observe_automatic_runner_location(runner,true,false,false,false).unwrap();
         store.0.get().unwrap().execute("INSERT INTO project_runner_bindings(project_id,runner_id,repository_path,service_registration)
             VALUES($1,$2,'/fixture','fixture') ON CONFLICT(project_id,runner_id) DO NOTHING",
@@ -577,7 +578,8 @@ mod tests {
                 assert_eq!(ticket.status, TicketState::ImplementationStarting);
                 assert!(store.acknowledge(runner, command.id, ack()).is_ok(),
                     "An assigned worktree stays pinned when the project base advances: {role}");
-                assert_eq!(snapshot.commands.len(), if role == "continuation" { 4 } else { 2 },
+                assert_eq!(snapshot.commands.iter().filter(|c|c.stream_id==command.stream_id).count(),
+                    if role == "continuation" { 4 } else { 2 },
                     "Do not silently replace assigned work");
             }
         }

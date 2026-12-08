@@ -465,6 +465,7 @@ mod tests {
         let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
         db.execute_batch("CREATE TABLE projects(id text PRIMARY KEY,logo_digest text);
             CREATE TABLE tickets(id text PRIMARY KEY,execution_command text,status text);
+            CREATE TABLE validations(ticket_id text,source_id text,reviewer_id text,retired integer);
             CREATE TABLE deleted_intents(ticket_id text PRIMARY KEY);
             CREATE TABLE ticket_attachments(blob_digest text);
             CREATE TABLE direct_pending_attachments(blob_digest text);
@@ -474,6 +475,7 @@ mod tests {
                 id text PRIMARY KEY,stream_id text NOT NULL,runner_id text NOT NULL,state text NOT NULL,
                 data text NOT NULL CONSTRAINT commands_data_check CHECK(data IS JSON))").unwrap();
         db.execute_batch(include_str!("../../postgres/relational_binary.sql")).unwrap();
+        db.execute_batch(&super::super::intent_state::lifecycle_sql()).unwrap();
         db
     }
 

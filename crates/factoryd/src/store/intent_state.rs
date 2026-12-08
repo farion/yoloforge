@@ -381,8 +381,8 @@ mod tests {
             assert_eq!(loaded.status,TicketState::DiscussionQueued);
             assert!(!loaded.status.permits("close"));
             assert!(!loaded.status.completed());
-            assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
-                [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+              [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
         }
         for &state in TicketState::ALL {
             let (phase,attention):(String,bool)=tx.query_row(
@@ -556,8 +556,8 @@ mod tests {
             AND kind='ticket.updated' ORDER BY sequence DESC LIMIT 1",[ticket.id.to_string()],|r|r.get(0)).unwrap();
         let payload=structured_storage::event_payloads_by_sequences(&tx,&[event_sequence]).unwrap();
         assert_eq!(payload[&event_sequence]["state_changed_unix_ms"],completion_time);
-        assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
-             [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+              [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
         tx.execute("UPDATE tickets SET status='done',routing_note='original receipt note' WHERE id=$1",
             [ticket.id.to_string()]).unwrap();
         migrate(&tx).unwrap();

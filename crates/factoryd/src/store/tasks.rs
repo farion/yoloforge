@@ -152,11 +152,8 @@ pub(super) fn set_publication_state(
             continue;
         }
         ticket.status = state;
-        ticket.revision.0 += 1;
-        ticket.updated_unix_ms = super::super::unix_ms();
         ticket.routing_note = note.clone();
-        super::relational::save_ticket_header(tx,&mut ticket)?;
-        event(tx, "ticket.updated", id.to_string(), &ticket)?;
+        super::scheduler::save_ticket(tx,&mut ticket)?;
         if needs_attention {super::desktop::require_intent_attention(tx,&ticket,&note)?;}
     }
     Ok(())

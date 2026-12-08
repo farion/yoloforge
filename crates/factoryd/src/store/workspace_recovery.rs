@@ -395,6 +395,10 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                         repair.images.clear();
                         repair.files.clear();
                         repair.title = format!("Recovery für {}", t.key);
+                        // This internal intent already has a deterministic title.
+                        // Do not block the repair on a separate model naming turn.
+                        repair.intent_title = Some(repair.title.clone());
+                        repair.intent_title_requested_unix_ms = None;
                         repair.description = format!("Orchestrator: {why}");
                         repair.acceptance_criteria = "Diagnose und nicht-destruktive Lösung mit überprüfbaren Ergebnissen. Keine fremden Änderungen verwerfen.".into();
                         repair.prompt = Some(embedded_prompt!("implementer/repair-workspace.md",

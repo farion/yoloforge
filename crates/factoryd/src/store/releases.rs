@@ -721,8 +721,9 @@ mod tests {
             prompt(None, "Refine the script");
             let continuation = next();
             assert_eq!(continuation.session_id(), first.session_id());
-            assert_eq!(continuation.agent_spec.as_ref().unwrap().prompt, "Refine the script");
-            assert!(continuation.agent_spec.as_ref().unwrap().user_prompt.is_none());
+            assert_eq!(continuation.agent_spec.as_ref().unwrap().prompt,
+                format!("{AGENT_INSTRUCTIONS}\n\nRefine the script"));
+            assert_eq!(continuation.agent_spec.as_ref().unwrap().user_prompt.as_deref(),Some("Refine the script"));
             assert_eq!(continuation.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
             ack(&continuation);
             // Deliberately no archive: these turns never reached OpenCode.
