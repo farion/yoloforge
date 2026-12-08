@@ -1016,6 +1016,7 @@ dependencies = [
  "factory-protocol",
  "reqwest",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -11,3 +11,6 @@ factory-opencode.workspace = true
 serde_json.workspace = true
 factory-protocol.workspace = true
 reqwest.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
