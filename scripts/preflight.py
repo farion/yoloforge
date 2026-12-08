@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared local/CI pre-push checks; never starts PostgreSQL or a Factory service."""
+"""Integration and full local/CI checks; never starts PostgreSQL or a Factory service."""
 import argparse
 import os
 import re
@@ -9,15 +9,27 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("source", "native", "android")
+INTEGRATION_TIMEOUT = 30
 # These exercise a live Factory backed by PostgreSQL, not just runner code.
 # They remain mandatory in the full native CI job.
 POSTGRES_RUNNER_TESTS = (
     "project_sync::tests::two_runners_converge_on_confirmed_cache_without_mutating_local_checkouts",
     "project_sync::tests::project_sync_large_first_import_starts_intent_on_confirmed_commit",
 )
+
+
+def source_checks(verify_java=False):
+    python = sys.executable
+    return [
+        [python, "docs/api/generate.py", "--check"],
+        [python, "-m", "unittest", "discover", "-s", "docs/api", "-p", "test_*.py"],
+        [python, "scripts/generate-intent-states.py", "--check",
+         *(["--verify-java"] if verify_java else [])],
+    ]
 
 
 def checks(scopes, target=None):
@@ -28,9 +40,7 @@ def checks(scopes, target=None):
     if "source" in scopes:
         result.extend((False, command) for command in [
             [python, "scripts/test-preflight.py"],
-            [python, "docs/api/generate.py", "--check"],
-            [python, "-m", "unittest", "discover", "-s", "docs/api", "-p", "test_*.py"],
-            [python, "scripts/generate-intent-states.py", "--check", "--verify-java"],
+            *source_checks(verify_java=True),
         ])
     if "native" in scopes:
         result.extend((False, command) for command in [
@@ -68,6 +78,34 @@ def check_environment():
                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
         env.pop(key, None)
     return env
+
+
+def run_integration(source, env):
+    # Only Python checks that do not start child processes. Each gets the
+    # remaining budget, so a slow check cannot multiply the total timeout.
+    deadline = time.monotonic() + INTEGRATION_TIMEOUT
+    for command in source_checks():
+        print(f"\nINTEGRATION VERIFY: {shlex.join(command)}", flush=True)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            result = subprocess.run(command, cwd=source, env=env, timeout=remaining)
+        except subprocess.TimeoutExpired:
+            break
+        except OSError as error:
+            print(f"INTEGRATION VERIFY ERROR: {error}", flush=True)
+            return 2
+        if time.monotonic() >= deadline:
+            break
+        if result.returncode:
+            print(f"INTEGRATION VERIFY FAILED: check exited with {result.returncode}.", flush=True)
+            return 1
+    else:
+        print("\nINTEGRATION VERIFY PASSED.", flush=True)
+        return 0
+    print(f"INTEGRATION VERIFY FAILED: exceeded {INTEGRATION_TIMEOUT}s.", flush=True)
+    return 124
 
 
 def run_checks(source, scopes, target, env):
@@ -149,12 +187,18 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--commit", help="Check an immutable exported commit, ignoring checkout edits")
     mode.add_argument("--push", action="store_true", help="Read outgoing refs from Git's pre-push hook")
+    mode.add_argument("--integration", action="store_true",
+                      help="Run only the fast checks for an isolated Factory integration candidate")
     parser.add_argument("--scope", action="append", choices=SCOPES,
                         help="CI partition; default: all checks")
     parser.add_argument("--target", help="Native Rust target, as used by the CI matrix")
     args = parser.parse_args()
+    if args.integration and (args.scope or args.target):
+        parser.error("--integration cannot be combined with --scope or --target")
     scopes = args.scope or SCOPES
     env = check_environment()
+    if args.integration:
+        return run_integration(ROOT, env)
     if args.push:
         commits = push_commits(sys.stdin)
         return max((check_commit(commit, scopes, args.target, env) for commit in commits), default=0)

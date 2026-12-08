@@ -29,8 +29,15 @@ that exact candidate, provided the validator left the commit and tracked source
 unchanged. Exit 2 identifies tooling/setup failure; other nonzero exits require
 diagnosis. Output is streamed with retry-safe byte offsets. Registrations and
 leases fence delayed results; interrupted attempts remain in history and are
-retried automatically. A run is bounded to 75 minutes; losing its lease stops its
-process group instead of continuing silently.
+retried automatically. The Runner has a 75-minute outer limit for the full job;
+losing its lease stops its process group instead of continuing silently.
+
+YoloForge's own integration script uses `python3 scripts/preflight.py --integration`:
+generated OpenAPI and intent-state files plus API contract tests, without a Rust
+or Android build. These checks share a 30-second execution budget and fail on
+timeout. Runner selection and checkout preparation are separate. The local
+release still runs `scripts/release-check.py` before tagging, with the full
+preflight and optimized native builds for the exact release commit.
 
 Failures automatically reach the Engineer. It repairs tooling and scripts, never
 weakens tests to obtain a green result. Product defects go back to the Merger.
