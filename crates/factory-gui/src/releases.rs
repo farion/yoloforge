@@ -208,15 +208,25 @@ pub(crate) fn response(
         return false;
     };
     let (project, message, received) = match op {
-        Operation::Overview(project) => (
-            project,
-            crate::tr!("Release-Konfiguration konnte nicht geladen werden."),
-            decode(result)
-                .map(|overview| {
+        Operation::Overview(project) => {
+            // This read also feeds the sidebar and Engineer timeline. Report failures in
+            // the Releases view, not as notifications from background polling.
+            let overview = result.as_ref()
+                .map_err(|error| error.message.clone())
+                .and_then(|value| serde_json::from_value(value.clone()).map_err(|error| error.to_string()));
+            match overview {
+                Ok(overview) => {
                     app.releases.overviews.insert(project, overview);
-                })
-                .is_some(),
-        ),
+                    app.releases.errors.remove(&op);
+                }
+                Err(error) if app.releases.errors.insert(op) => {
+                    app.action_errors.push((crate::overview::now_ms(), format!("Release overview: {error}")));
+                    if app.action_errors.len() > 50 { app.action_errors.remove(0); }
+                }
+                Err(_) => {}
+            }
+            return true;
+        }
         Operation::Detail(project, release) => (
             project,
             crate::tr!("Release-Log konnte nicht geladen werden."),
@@ -250,11 +260,7 @@ pub(crate) fn response(
     if received {
         app.releases.errors.remove(&op);
     } else {
-        if matches!(op, Operation::Overview(_)) && foreground_project(app) != Some(project) {
-            // A background sidebar refresh should not interrupt an unrelated view.
-            return true;
-        }
-        let is_poll = matches!(op, Operation::Overview(_) | Operation::Detail(..));
+        let is_poll = matches!(op, Operation::Detail(..));
         if !is_poll || app.releases.errors.insert(op) {
             if let Err(error) = result {
                 app.action_errors.push((crate::overview::now_ms(), error.message.clone()));
@@ -382,6 +388,12 @@ pub(crate) fn output_in_session(app:&mut App,project:ProjectId,id:RequestId) {
     app.releases.next=None;
 }
 
+fn overview_error(app: &App, project: ProjectId) -> Option<&'static str> {
+    (allowed(app) && app.releases.errors.contains(&Operation::Overview(project))).then(|| {
+        crate::tr!("Release-Übersicht konnte nicht aktualisiert werden. Die App versucht es erneut.")
+    })
+}
+
 pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     let Some(project) = app.settings.project else {
         return;
@@ -391,7 +403,11 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     let def = overview
         .and_then(|o| preferred(app, project, &o.runners))
         .cloned();
-    let start_blocked = unavailable.or_else(|| match overview {
+    let refresh_error = overview_error(app, project);
+    if let Some(message) = refresh_error {
+        ui.colored_label(RED, message);
+    }
+    let start_blocked = unavailable.or(refresh_error).or_else(|| match overview {
         None => Some(crate::tr!("Die Release-Konfiguration liegt noch nicht vor.")),
         Some(o) if o.busy => Some(crate::tr!(
             "Ein Auftrag läuft bereits oder das Projekt ist pausiert."
@@ -594,6 +610,7 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
     };
     let unavailable = blocked(app);
     let online = unavailable.is_none();
+    let refresh_error = overview_error(app, project);
     let pending = pending_write(app, "POST", &start_path(project));
     let Some(draft) = app.releases.drafts.get_mut(&project) else {
         return;
@@ -612,11 +629,13 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
         crate::tr!("Release starten"),
         |ui| {
             ui.label(crate::tr!("Script-Version: {}", draft.definition.script));
-            if online && ready.is_empty() {
+            if let Some(message) = refresh_error {
+                ui.colored_label(RED, message);
+            } else if online && ready.is_empty() {
                 ui.label(crate::tr!("Diese Script-Version ist gerade nicht verfügbar. Schließe den Dialog und prüfe die aktuelle Version."));
             }
             design::action_scope(ui, design::pending(pending), |ui| fields(ui, draft, &ready));
-            unavailable.or(design::pending(pending))
+            unavailable.or(design::pending(pending)).or(refresh_error)
                 .or(ready.is_empty().then_some(crate::tr!("Diese Script-Version ist gerade nicht verfügbar. Schließe den Dialog und prüfe die aktuelle Version.")))
                 .or(overview.is_none_or(|o| o.busy).then_some(crate::tr!("Ein Auftrag läuft bereits oder das Projekt ist pausiert.")))
                 .or((draft.definition.manifest.runner_selection && !ready.iter().any(|r| Some(r.id) == draft.runner))
@@ -786,6 +805,50 @@ fn compact_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overview_poll_failure_is_inline_and_clears_after_recovery() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.protocol_version = factory_protocol::PROTOCOL_VERSION;
+        snapshot.server_capabilities.push(CAPABILITY.into());
+        let project = app.settings.project.unwrap();
+        let refresh = |app: &mut App, result| {
+            app.releases.next = None;
+            let id = app.next_request;
+            poll(app);
+            assert!(app.releases.pending.get(&id) == Some(&Operation::Overview(project)));
+            assert!(response(app, id, &result));
+        };
+        let overview = json!(Overview { runners: vec![], history: vec![], busy: false,
+            validations: vec![], handoffs: vec![] });
+        let failure = || Err(crate::backend::Failure { message: "HTTP 503".into(), uncertain: false });
+        let notices = app.notices.len();
+        app.settings.page = Page::Tasks;
+        refresh(&mut app, Ok(overview.clone()));
+        refresh(&mut app, failure());
+        assert_eq!(app.notices.len(), notices);
+        assert!(app.releases.overviews.contains_key(&project));
+        assert!(overview_error(&app, ProjectId::new()).is_none());
+
+        app.settings.page = Page::Releases;
+        refresh(&mut app, failure());
+        assert_eq!(app.notices.len(), notices);
+        assert_eq!(app.action_errors.len(), 1);
+        let message = overview_error(&app, project).unwrap();
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut app));
+        });
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.galley.job.text == message)));
+
+        refresh(&mut app, Ok(overview));
+        assert!(overview_error(&app, project).is_none());
+        refresh(&mut app, Ok(json!({"invalid": true})));
+        assert!(overview_error(&app, project).is_some());
+        assert_eq!(app.notices.len(), notices);
+    }
 
     #[test]
     fn release_output_has_a_large_black_console_even_for_a_short_log() {
