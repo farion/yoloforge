@@ -122,6 +122,13 @@ Der Vorabcheck ist keine Freigabe der anderen Zielplattformen oder der
 PostgreSQL-Integration. Factory-Pushes mit `--no-verify` umgehen Git-Hooks;
 sie benötigen einen zusätzlichen festen Prüfschritt im Integrationsablauf.
 
+Die Factory-Integration nutzt `python3 scripts/preflight.py --integration`:
+OpenAPI-Generierung, API-Vertragstests und generierte Statusdateien werden
+ohne Rust- oder Android-Build geprüft. Das gemeinsame Zeitlimit für diese
+Prüfungen ist 30 Sekunden; ein Timeout lässt die Integration nicht passieren.
+Der lokale Release-Check `scripts/release-check.py` führt weiterhin den
+vollständigen Vorabcheck und optimierte native Builds vor dem Tagging aus.
+
 ```sh
 cargo test --locked -p factory-platform -p factory-opencode -p factory-runner
 cargo test --locked -p factory-gui

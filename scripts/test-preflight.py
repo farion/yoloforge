@@ -17,6 +17,37 @@ class PreflightTests(unittest.TestCase):
         combined = [item for scope in preflight.SCOPES for item in preflight.checks([scope])]
         self.assertEqual(preflight.checks(preflight.SCOPES), combined)
 
+    def test_integration_uses_only_source_checks_without_java(self):
+        fast = preflight.source_checks()
+        self.assertEqual([cmd[1] for cmd in fast], [
+            "docs/api/generate.py", "-m", "scripts/generate-intent-states.py",
+        ])
+        self.assertTrue(all(cmd[0] == preflight.sys.executable for cmd in fast))
+        self.assertNotIn("--verify-java", fast[-1])
+        self.assertIn((False, [*fast[-1], "--verify-java"]), preflight.checks(preflight.SCOPES))
+
+    def test_integration_checks_share_a_single_thirty_second_deadline(self):
+        success = preflight.subprocess.CompletedProcess([], 0)
+        timeout = preflight.subprocess.TimeoutExpired([], 10)
+        with patch.object(preflight.time, "monotonic", side_effect=[100, 100, 120, 120]), \
+             patch.object(preflight.subprocess, "run", side_effect=[success, timeout]) as run, \
+             patch("sys.stdout", new_callable=io.StringIO) as log:
+            self.assertEqual(preflight.run_integration(Path("."), {}), 124)
+        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [30, 10])
+        self.assertIn("exceeded 30s", log.getvalue())
+        self.assertNotIn("PASSED", log.getvalue())
+
+    def test_integration_does_not_authorize_a_failed_or_late_check(self):
+        for result, clock, expected in [(1, [0, 0, 1], 1), (0, [0, 0, 30], 124)]:
+            with self.subTest(result=result), \
+                 patch.object(preflight.time, "monotonic", side_effect=clock), \
+                 patch.object(preflight.subprocess, "run", return_value=
+                              preflight.subprocess.CompletedProcess([], result)) as run, \
+                 patch("sys.stdout", new_callable=io.StringIO) as log:
+                self.assertEqual(preflight.run_integration(Path("."), {}), expected)
+                run.assert_called_once()
+                self.assertNotIn("PASSED", log.getvalue())
+
     def test_database_credentials_are_removed(self):
         with patch.dict(preflight.os.environ, {
             "TEST_DATABASE_URL": "production", "DATABASE_URL": "production",
