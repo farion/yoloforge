@@ -1167,7 +1167,10 @@ mod automatic_runner_tests {
         submit.task.expected_revision = draft.revision;
         let queued = store.submit_task(submit).unwrap();
         assert_eq!(queued.requested_runner, Some(chosen));
-        store.autostart_runner(default).unwrap();
+        store.set_scheduler(project.id,SetScheduler {
+            request_id:RequestId::new(),expected_revision:Revision(0),enabled:true,
+            runner_ids:vec![default],max_parallel:3,
+        }).unwrap();
         store.scheduler_tick().unwrap();
         let waiting = store.snapshot().unwrap().tickets.into_iter().find(|t| t.id == queued.id).unwrap();
         assert_eq!(waiting.status, TicketState::WaitingRunner);

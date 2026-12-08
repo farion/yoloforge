@@ -297,6 +297,8 @@ fn recovery_commissions_one_scoped_repair_and_does_not_recursively_repair_it() {
     let snap = s.snapshot().unwrap();
     assert_eq!(snap.tickets.len(), 2);
     let repair = snap.tickets.iter().find(|t| t.id != tid).unwrap();
+    assert_eq!(repair.intent_title.as_deref(),Some(repair.title.as_str()),
+        "An internally named repair must not wait for an unrelated title-generation turn");
     assert!(repair.prompt.as_ref().unwrap().contains("Never reset"));
     assert!(repair
         .prompt
