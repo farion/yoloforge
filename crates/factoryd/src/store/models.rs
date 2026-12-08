@@ -580,6 +580,11 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn add_claude_code_access(&self, access: ModelAccess) -> Result<Option<ModelSelection>> {
+        debug_assert_eq!(access.id, CLAUDE_CODE_ACCESS);
+        self.add_model_access(access, None, None)
+    }
+
     fn add_model_access(
         &self,
         access: ModelAccess,
@@ -755,9 +760,15 @@ impl Store {
             if claude_access(&next) != previous.as_ref().and_then(claude_access) {
                 return Err(StoreError::Invalid("Claude Agent über Modell-Anbieter verwalten."));
             }
+            let claude_code_access = |settings: &FactoryModelSettings| {
+                settings.accesses.iter().find(|a| a.id == CLAUDE_CODE_ACCESS).cloned()
+            };
+            if claude_code_access(&next) != previous.as_ref().and_then(claude_code_access) {
+                return Err(StoreError::Invalid("Den Claude-Code-Zugang über Modell-Anbieter verwalten."));
+            }
             if next.accesses.len() > 64 { return Err(StoreError::Invalid("Zu viele Modellzugänge")); }
             for access in &next.accesses {
-                if !(matches!(access.id.as_str(), OPENCODE_FREE_ACCESS | CLAUDE_AGENT_ACCESS) || access.id.strip_prefix("factory-").is_some_and(|id|
+                if !(matches!(access.id.as_str(), OPENCODE_FREE_ACCESS | CLAUDE_AGENT_ACCESS | CLAUDE_CODE_ACCESS) || access.id.strip_prefix("factory-").is_some_and(|id|
                     !id.is_empty() && id.len() <= 80 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')))
                     || !ids.insert(&access.id) || !names.insert(access.name.trim().to_lowercase())
                     || !super::super::valid_text(&access.name, 120) || access.models.len() > 256

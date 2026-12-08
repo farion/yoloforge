@@ -187,6 +187,7 @@ pub fn router_with_shutdown(
             "/v1/model-settings/opencode-free",
             post(model_gateway::opencode_free::connect),
         )
+        .route("/v1/model-settings/claude-code", post(model_gateway::claude_code::connect))
         .route(
             "/v1/model-settings/claude-agent",
             get(model_gateway::claude_agent::runners).post(model_gateway::claude_agent::save),

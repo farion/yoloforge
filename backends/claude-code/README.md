@@ -93,8 +93,9 @@ factory-runner … --agent-backend claude-code --claude-sidecar backends/claude-
   `--containment`.
 - Der Runner meldet `agent-backend-claude-code-v1` und lässt
   `session_prompt_queue`/`session_prompt_steering` weg.
-- Nur Anthropic-Modelle: Andere Modellzugänge scheitern beim Anlegen der
-  Session mit einer klaren Meldung.
+- Nur Anthropic-Modelle: der Abo-Zugang „Claude Code (Abo)“ (`claude-code`,
+  Modelle `sonnet`/`opus`/`haiku`) oder ein Anthropic-Schlüsselzugang. Andere
+  Modellzugänge scheitern beim Anlegen der Session mit einer klaren Meldung.
 - Baseline-Regeln des Runners: `read`, `glob`, `grep`, `list`, `edit`, `bash`,
   `todowrite`, `task`, `toolsearch` erlaubt; alles andere wird gefragt. Die Regeln der
   Factory-Session (z. B. Read-only `* deny`) folgen danach und gewinnen.

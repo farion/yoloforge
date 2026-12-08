@@ -70,6 +70,11 @@ pub struct ClaudeRunnerOptions {
     pub runners: Vec<ClaudeRunner>,
 }
 
+/// Keyless access served by runners with the Claude Code backend and the login of their installed Claude Code.
+pub const CLAUDE_CODE_ACCESS: &str = "claude-code";
+/// Claude Code model aliases; the installed Claude Code resolves them. The first one becomes the automatic default.
+pub const CLAUDE_CODE_MODELS: [&str; 3] = ["sonnet", "opus", "haiku"];
+
 pub fn is_copilot_access(id: &str) -> bool {
     id.strip_prefix(COPILOT_ACCESS_PREFIX).is_some_and(|suffix| {
         suffix.parse::<RequestId>().is_ok_and(|id| id.to_string() == suffix)

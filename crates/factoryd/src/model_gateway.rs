@@ -22,6 +22,7 @@ mod copilot;
 mod oauth_refresh;
 pub(super) mod opencode_free;
 pub(super) mod claude_agent;
+pub(super) mod claude_code;
 
 const CODEX: &str = "https://chatgpt.com/backend-api/codex/responses";
 
@@ -172,6 +173,9 @@ impl Gateway {
         }
         if alias == OPENCODE_FREE_ACCESS {
             return opencode_free::status(self, store).await;
+        }
+        if alias == factory_protocol::models::CLAUDE_CODE_ACCESS {
+            return claude_code::status(store).await;
         }
         let provider = factory_protocol::models::KeyModelProvider::from_access_id(&alias);
         let copilot = is_copilot_access(&alias);
@@ -1201,6 +1205,40 @@ mod tests {
             .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
         assert_eq!(status["state"], "ready");
         assert_eq!(store.remove_model_access(OPENCODE_FREE_ACCESS).unwrap().1, None);
+        factory_task.abort();
+        central_task.abort();
+    }
+
+    #[tokio::test]
+    async fn claude_code_access_is_keyless_and_stays_out_of_the_opencode_catalog() {
+        use factory_protocol::models::{SetFactoryModels, CLAUDE_CODE_ACCESS};
+        let (central, central_task) = serve(Router::new()).await;
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
+        store.enable_model_settings().unwrap();
+        let key = "factory-model-gateway-test-key-only";
+        let admin = "factory-admin-test-key-at-least-thirty-two";
+        let gateway = Gateway::managed(central, "test-password-at-least-thirty-two".into(), key.into()).unwrap();
+        let (base, factory_task) = serve(crate::router_with_model_gateway(
+            admin, store.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)), Some(gateway),
+        )).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let add = |token| client.post(format!("{base}/v1/model-settings/claude-code")).bearer_auth(token)
+            .header(factory_protocol::VERSION_HEADER, "1").json(&json!({"name":"Claude Abo"})).send();
+        assert_eq!(add(key).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        let added: Value = add(admin).await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(added["automatic_default"], json!({"access_id":"claude-code","model_id":"sonnet"}));
+        assert!(store.model_binding(CLAUDE_CODE_ACCESS).unwrap().is_none());
+        let accesses: Vec<ModelAccess> = client.get(format!("{base}/v1/model-gateway/catalog"))
+            .bearer_auth(key).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert!(accesses.is_empty());
+        let status: Value = client.get(format!("{base}/v1/model-settings/accesses/claude-code/status"))
+            .bearer_auth(admin).header(factory_protocol::VERSION_HEADER, "1")
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(status["state"], "ready");
+        let mut settings = store.factory_models().unwrap();
+        settings.accesses[0].models.push("other".into());
+        assert!(store.set_factory_models(SetFactoryModels { request_id: factory_core::RequestId::new(), settings }).is_err());
+        assert_eq!(store.remove_model_access(CLAUDE_CODE_ACCESS).unwrap().1, None);
         factory_task.abort();
         central_task.abort();
     }

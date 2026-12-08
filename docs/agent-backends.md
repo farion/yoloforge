@@ -685,3 +685,31 @@ Claude Code sonst selbst erlaubt, beim Runner ankommt. Claude lädt das
 Handoff-Tool vorher über das interne `ToolSearch`; es erscheint im
 Transkript als Klartext und ist jetzt Teil der Baseline (`toolsearch`),
 damit Handoffs nicht auf eine Freigabe warten.
+
+### 9.8 Modellanbieter „Claude Code (Abo)“
+
+Intents brauchen einen Anbieter und ein Modell aus dem Factory-Katalog. Dafür
+gibt es den schlüssellosen Zugang `claude-code`
+(`factory_protocol::models::CLAUDE_CODE_ACCESS`) mit den festen Modellen
+`sonnet`, `opus` und `haiku`. Claude Code löst diese Aliase selbst auf.
+Hinzufügen in der GUI unter Einstellungen → Modelle → „Claude Code (Abo)“
+(Endpunkt `POST /v1/model-settings/claude-code`, Admin wie bei OpenCode
+Free). Die Factory speichert keinen Schlüssel; der Status ist `ready`, sobald
+der Zugang angelegt ist. Ob Claude Code auf dem Runner angemeldet ist, weiß
+nur der Runner.
+
+- Neue Logik in `factoryd/src/model_gateway/claude_code.rs`; kleine Eingriffe
+  in `model_gateway.rs` (Status), `lib.rs` (Route), `store/models.rs`
+  (Validierung, Schutz vor Änderung über das normale Speichern),
+  `factory-gui/src/model_settings.rs` und `locales/messages.json`.
+- Der Zugang erscheint nicht im Katalog des Modell-Gateways
+  (`/v1/model-gateway/catalog`), verwaltete OpenCode-Runner konfigurieren ihn
+  also nicht.
+- Offen: Die Factory weist Intents noch nicht gezielt Runnern mit
+  `agent-backend-claude-code-v1` zu. Ein OpenCode-Runner, der einen Intent mit
+  `claude-code` bekommt, scheitert am unbekannten Anbieter. Der Factory-Merger
+  (`factory_merger.rs`) unterstützt `claude-code` nicht.
+- Geprüft: `cargo check --workspace --all-targets`, GUI-Tests
+  `model_settings`, Sidecar-Test `only_anthropic…`. Der neue factoryd-Test
+  `claude_code_access_is_keyless_and_stays_out_of_the_opencode_catalog` braucht
+  `TEST_DATABASE_URL` und wurde nur kompiliert, nicht ausgeführt.

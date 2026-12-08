@@ -380,12 +380,13 @@ enum Provider {
     Copilot,
     OpenCodeFree,
     ClaudeAgent,
+    ClaudeCode,
     Key(KeyModelProvider),
 }
 
 impl Provider {
     fn available() -> impl Iterator<Item = Self> {
-        [Self::ChatGpt, Self::Copilot, Self::OpenCodeFree, Self::ClaudeAgent].into_iter().chain(KeyModelProvider::ALL.into_iter().map(Self::Key))
+        [Self::ChatGpt, Self::Copilot, Self::OpenCodeFree, Self::ClaudeAgent, Self::ClaudeCode].into_iter().chain(KeyModelProvider::ALL.into_iter().map(Self::Key))
     }
 
     fn label(self) -> &'static str {
@@ -394,6 +395,7 @@ impl Provider {
             Self::Copilot => "GitHub Copilot",
             Self::OpenCodeFree => crate::tr!("OpenCode (kostenlos)"),
             Self::ClaudeAgent => "Claude Agent (OpenCode)",
+            Self::ClaudeCode => crate::tr!("Claude Code (Abo)"),
             Self::Key(provider) => provider.label(),
         }
     }
@@ -413,6 +415,7 @@ impl Provider {
             }
             Self::OpenCodeFree => (OPENCODE_FREE_ACCESS.into(), "/v1/model-settings/opencode-free".into()),
             Self::ClaudeAgent => (CLAUDE_AGENT_ACCESS.into(), "/v1/model-settings/claude-agent".into()),
+            Self::ClaudeCode => (CLAUDE_CODE_ACCESS.into(), "/v1/model-settings/claude-code".into()),
         }
     }
 }
@@ -528,7 +531,7 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
     }
     if pane.remove_access.is_some() {
         pane.show_remove_dialog(ctx, app);
-    } else if pane.naming && matches!(pane.provider, Provider::Key(_) | Provider::OpenCodeFree | Provider::ClaudeAgent) {
+    } else if pane.naming && matches!(pane.provider, Provider::Key(_) | Provider::OpenCodeFree | Provider::ClaudeAgent | Provider::ClaudeCode) {
         pane.show_key_dialog(ctx, app);
     } else if pane.naming {
         let mut close = false;
@@ -678,7 +681,7 @@ impl FactoryPane {
         if claude { self.refresh_claude_runners(app); }
         let provider = match self.provider {
             Provider::Key(provider) => Some(provider),
-            Provider::OpenCodeFree | Provider::ClaudeAgent => None,
+            Provider::OpenCodeFree | Provider::ClaudeAgent | Provider::ClaudeCode => None,
             _ => return,
         };
         let mut close = false;
@@ -767,6 +770,8 @@ impl FactoryPane {
                                  if !runner.models.is_empty() { ui.label(runner.models.join(", ")); }
                              }
                          });
+                     } else if self.provider == Provider::ClaudeCode {
+                         ui.colored_label(MUTED, crate::tr!("Nutzt das installierte Claude Code mit seiner eigenen Anmeldung auf dem Runner. Nur Runner mit Claude-Code-Backend können diese Modelle ausführen."));
                      } else {
                          ui.colored_label(MUTED, crate::tr!("Keine Anmeldung und kein API-Schlüssel nötig. Manche Modelle speichern Eingaben zur Modellverbesserung."));
                      }
@@ -931,9 +936,13 @@ impl FactoryPane {
             let blocked = blocked.or(design::pending(self.login.is_some() || self.key_request.is_some()));
             ui.add_enabled_ui(blocked.is_none(), |ui| {
                 design::disabled_tooltip(self.provider_picker(ui), blocked);
-                let already_added = saved.accesses.iter().any(|access|
-                    (self.provider == Provider::OpenCodeFree && access.id == OPENCODE_FREE_ACCESS)
-                    || (self.provider == Provider::ClaudeAgent && access.id == CLAUDE_AGENT_ACCESS));
+                let fixed_id = match self.provider {
+                    Provider::OpenCodeFree => Some(OPENCODE_FREE_ACCESS),
+                    Provider::ClaudeAgent => Some(CLAUDE_AGENT_ACCESS),
+                    Provider::ClaudeCode => Some(CLAUDE_CODE_ACCESS),
+                    _ => None,
+                };
+                let already_added = fixed_id.is_some_and(|id| saved.accesses.iter().any(|access| access.id == id));
                 if design::button(ui, egui::Button::new(crate::tr!("Hinzufügen")), blocked
                     .or(already_added.then_some(crate::tr!("Dieser Anbieter ist bereits hinzugefügt.")))).clicked() {
                     self.naming = true;
@@ -992,7 +1001,7 @@ impl FactoryPane {
                         Some("ready") => {
                             ui.colored_label(crate::app::GREEN, crate::tr!("Verbunden"));
                         }
-                        Some(_) if matches!(access.id.as_str(), OPENCODE_FREE_ACCESS | CLAUDE_AGENT_ACCESS) || KeyModelProvider::from_access_id(&access.id).is_some() => {
+                        Some(_) if matches!(access.id.as_str(), OPENCODE_FREE_ACCESS | CLAUDE_AGENT_ACCESS | CLAUDE_CODE_ACCESS) || KeyModelProvider::from_access_id(&access.id).is_some() => {
                             ui.colored_label(RED, crate::tr!("Zugang nicht verfügbar"));
                         }
                         Some(state) => {

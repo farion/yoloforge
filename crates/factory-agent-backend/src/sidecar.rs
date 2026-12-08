@@ -130,7 +130,7 @@ pub fn archive_safe(message: Value) -> Value {
 }
 
 fn anthropic(provider: &str) -> bool {
-    provider == "anthropic" || KeyModelProvider::from_access_id(provider) == Some(KeyModelProvider::Anthropic)
+    provider == "anthropic" || provider == factory_protocol::models::CLAUDE_CODE_ACCESS || KeyModelProvider::from_access_id(provider) == Some(KeyModelProvider::Anthropic)
 }
 
 impl AgentBackend for SidecarClient {
@@ -309,6 +309,7 @@ mod tests {
     #[test]
     fn only_anthropic_models_and_loopback_sidecars_are_accepted() {
         assert!(anthropic("anthropic"));
+        assert!(anthropic(factory_protocol::models::CLAUDE_CODE_ACCESS));
         assert!(!anthropic("factory-openai-0"));
         assert!(SidecarClient::new("http://localhost:1/".into(), "x".repeat(43)).is_err());
         assert!(SidecarClient::new("http://127.0.0.1:1/".into(), "short".into()).is_err());

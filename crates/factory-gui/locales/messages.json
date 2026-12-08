@@ -4681,6 +4681,11 @@
     "Checking API key …"
   ],
   "OpenCode (kostenlos)": ["OpenCode (kostenlos)", "OpenCode (free)"],
+  "Claude Code (Abo)": ["Claude Code (Abo)", "Claude Code (subscription)"],
+  "Nutzt das installierte Claude Code mit seiner eigenen Anmeldung auf dem Runner. Nur Runner mit Claude-Code-Backend können diese Modelle ausführen.": [
+    "Nutzt das installierte Claude Code mit seiner eigenen Anmeldung auf dem Runner. Nur Runner mit Claude-Code-Backend können diese Modelle ausführen.",
+    "Uses the installed Claude Code with its own sign-in on the runner. Only runners with the Claude Code backend can run these models."
+  ],
   "API-Schlüssel in der OpenCode Console erstellen": [
     "API-Schlüssel in der OpenCode Console erstellen",
     "Create an API key in the OpenCode Console"
