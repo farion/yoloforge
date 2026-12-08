@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const CAPABILITY: &str = "agent-backend-claude-code-v1";
+pub(crate) const CAPABILITY: &str = factory_protocol::AGENT_BACKEND_CLAUDE_CODE_CAPABILITY;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Kind {

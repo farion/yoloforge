@@ -656,6 +656,8 @@ pub struct PromptSession {
 
 pub const SESSION_PROMPT_QUEUE_CAPABILITY: &str = "session-prompt-queue-v1";
 pub const SESSION_PROMPT_STEERING_CAPABILITY: &str = "session-prompt-steering-v3";
+/// Runner drives agents through the Claude Code sidecar instead of OpenCode.
+pub const AGENT_BACKEND_CLAUDE_CODE_CAPABILITY: &str = "agent-backend-claude-code-v1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
