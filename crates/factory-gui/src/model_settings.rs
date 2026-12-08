@@ -653,10 +653,14 @@ impl FactoryPane {
         let anchor = ui.cursor().top();
         let room = (anchor - viewport.top())
             .max(viewport.bottom() - anchor - ui.spacing().interact_size.y);
-        egui::ComboBox::from_id_salt("add-model-provider")
+        let height = rows_height.min((room - 24.0).max(design::PICKER_ROW_HEIGHT));
+        // egui sizes a new popup at most `default_area_size` tall and keeps that size afterwards.
+        let area_size = ui.ctx().style().spacing.default_area_size;
+        ui.ctx().style_mut(|style| style.spacing.default_area_size.y = area_size.y.max(height + 24.0));
+        let response = egui::ComboBox::from_id_salt("add-model-provider")
             .selected_text(self.provider.label())
             .width(ui.available_width().min(260.0))
-            .height(rows_height.min((room - 24.0).max(design::PICKER_ROW_HEIGHT)))
+            .height(height)
             .show_ui(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = row_spacing;
                 for provider in Provider::available() {
@@ -673,7 +677,9 @@ impl FactoryPane {
                 }
             })
             .response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        ui.ctx().style_mut(|style| style.spacing.default_area_size = area_size);
+        response
     }
 
     fn show_key_dialog(&mut self, ctx: &egui::Context, app: &mut App) {

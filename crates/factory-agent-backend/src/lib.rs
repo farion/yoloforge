@@ -210,6 +210,15 @@ impl Backend {
     pub fn from_credentials(url: String, password: String) -> Result<Self> {
         OpenCodeClient::from_credentials(url, password).map(Self::OpenCode)
     }
+
+    /// The sidecar writes every pulled prompt to its transcript before running it and admits a prompt
+    /// ID only once, so the caller's empty-messages-and-inbox check already proves nothing ran.
+    pub async fn session_log_is_empty(&self, session: &str) -> Result<bool> {
+        match self {
+            Self::OpenCode(client) => client.session_log_is_empty(session).await,
+            Self::Sidecar(_) => Ok(true),
+        }
+    }
 }
 
 impl From<OpenCodeClient> for Backend {

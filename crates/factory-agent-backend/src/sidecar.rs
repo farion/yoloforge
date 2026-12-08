@@ -298,12 +298,13 @@ mod tests {
         let valid = json!({"id":"msg_a","sessionID":"ses_a","type":"assistant","content":[{"type":"text","text":"ok"}]});
         assert_eq!(archive_safe(valid.clone()), valid);
         let foreign = json!({"id":"msg_b","sessionID":"ses_a","type":"assistant","time":{"created":5},
-            "content":[{"type":"tool","name":"mcp__x__y","state":{"status":"completed","input":{"a":1}}}]});
+            "content":[{"type":"mcp__x__y_unknown_part"}]});
+        assert!(NativeArchiveMessage::from_wire(&foreign).is_err());
         let safe = archive_safe(foreign);
         assert!(NativeArchiveMessage::from_wire(&safe).is_ok());
         assert_eq!(safe["id"], "msg_b");
         assert_eq!(safe["time"]["created"], 5);
-        assert!(safe["text"].as_str().unwrap().contains("mcp__x__y"));
+        assert!(safe["text"].as_str().unwrap().contains("mcp__x__y_unknown_part"));
     }
 
     #[test]
