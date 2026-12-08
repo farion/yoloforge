@@ -232,8 +232,73 @@ pub(super) fn validate_identity(command:&str,message_id:&str,value:&serde_json::
     Ok(())
 }
 
+/// Supply missing historical columns only inside the upgrade transaction.
+/// New databases and normal archive writes never use this layout.
+pub(super) fn ensure_legacy_columns(tx:&Transaction<'_>)->Result<bool> {
+    let legacy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='archive_native_content'
+            AND column_name='state_state')",[],|row|row.get(0))?;
+    if !legacy {return Ok(false);}
+    tx.execute_batch(include_str!("../../postgres/archive_native_legacy.sql"))?;
+    let known=tx.prepare("SELECT table_name,column_name FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name LIKE 'archive_native%'")?
+        .query_map([],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?
+        .collect::<pg::Result<std::collections::BTreeSet<_>>>()?;
+    for table in LEGACY_TABLES {
+        for column in table.columns {
+            for (name,kind) in cells(column) {
+                if known.contains(&(table.name.to_owned(),name.clone())) {continue;}
+                let kind=if kind=="smallint" {"smallint NOT NULL DEFAULT 0"} else {kind};
+                tx.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {name} {kind}",table.name))?;
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Re-encode original tool values, verify their wire form, then remove every
+/// obsolete per-field relation/column and its data in the same transaction.
+pub(super) fn remove_legacy_tool_storage(tx:&Transaction<'_>)->Result<()> {
+    if !ensure_legacy_columns(tx)? {return Ok(());}
+    let mut after=0u64;
+    loop {
+        let ids=tx.prepare("SELECT sequence FROM (
+            SELECT sequence FROM archive_native_content WHERE state_state<>0 OR input_state<>0
+            UNION SELECT sequence FROM archive_native_parts WHERE state_state<>0 OR input_state<>0) pending
+            WHERE sequence>$1 ORDER BY sequence LIMIT 16")?
+            .query_map([after],|row|row.get::<_,u64>(0))?.collect::<pg::Result<Vec<_>>>()?;
+        if ids.is_empty() {break;}
+        let originals=load_layout(tx,&ids,LEGACY_TABLES)?;
+        let batch=originals.iter().map(|(sequence,value)|(*sequence,value)).collect::<Vec<_>>();
+        save_batch(tx,&batch)?;
+        let restored=load(tx,&ids)?;
+        for (sequence,original) in &originals {
+            if !restored.get(sequence).is_some_and(|value|native_value_exact_eq(value,original)) {
+                return Err(StoreError::Invalid("Archive migration changed a native message; transaction rolled back"));
+            }
+        }
+        after=*ids.last().ok_or(StoreError::Internal)?;
+    }
+    for old in LEGACY_TABLES.iter().rev() {
+        let Some(current)=TABLES.iter().find(|table|table.name==old.name) else {
+            tx.execute_batch(&format!("DROP TABLE IF EXISTS {}",old.name))?;
+            continue;
+        };
+        let current_columns=current.columns.iter().flat_map(cells).map(|(name,_)|name)
+            .collect::<std::collections::BTreeSet<_>>();
+        let removed=old.columns.iter().flat_map(cells).map(|(name,_)|name)
+            .filter(|name|!current_columns.contains(name)).map(|name|format!("DROP COLUMN {name}"))
+            .collect::<Vec<_>>();
+        if !removed.is_empty() {
+            tx.execute_batch(&format!("ALTER TABLE {} {}",old.name,removed.join(",")))?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn migrate(tx:&Transaction<'_>)->anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/077_native_archive.sql"))?;
+    let legacy=ensure_legacy_columns(tx)?;
     let mut after=0u64;
     loop {
         let headers=tx.prepare("SELECT sequence,command_id,message_id FROM archive_messages
@@ -250,7 +315,7 @@ pub(super) fn migrate(tx:&Transaction<'_>)->anyhow::Result<()> {
             let identities=headers.iter().filter(|(seq,_,_)|direct.contains(seq))
                 .map(|(_,command,message)|format!("command {command}, message {message}"))
                 .collect::<Vec<_>>().join("; ");
-            originals.extend(load(tx,&direct).map_err(|e|anyhow::anyhow!(
+            originals.extend(load_layout(tx,&direct,if legacy {LEGACY_TABLES} else {TABLES}).map_err(|e|anyhow::anyhow!(
                 "Read directly imported archive ({identities}): {e:?}; original retained by rollback"))?);
         }
         for (seq,command,message) in &headers {
