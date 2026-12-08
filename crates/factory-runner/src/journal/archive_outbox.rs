@@ -1540,6 +1540,32 @@ mod tests {
     }
 
     #[test]
+    fn openart_upgrade_is_additive_idempotent_and_preserves_existing_messages() {
+        let mut db=Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
+        let fields=["state_input_mode_","input_mode_","state_input_history_id_","input_history_id_",
+            "state_input_timeout_seconds_","input_timeout_seconds_","state_input_params_","input_params_"];
+        let old_ddl=DDL.lines().filter(|line|!fields.iter().any(|field|line.contains(field)))
+            .collect::<Vec<_>>().join("\n");
+        db.execute_batch(&old_ddl).unwrap();
+        let id=CommandId::new();
+        insert_command(&db,id);
+        db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id)
+            VALUES(?1,0,1,'original')",[id.to_string()]).unwrap();
+        let tx=db.transaction().unwrap();
+        migrate_openart(&tx).unwrap();
+        migrate_openart(&tx).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(db.query_row("SELECT message_id FROM archive_native",[],|row|row.get::<_,String>(0)).unwrap(),"original");
+        assert!(db.execute("UPDATE archive_native_content SET state_input_mode_state=2,
+            state_input_mode_utf8=NULL",[]).is_ok());
+        let columns:i64=db.query_row("SELECT COUNT(*) FROM pragma_table_info('archive_native_content')
+            WHERE name IN ('state_input_mode_state','state_input_params_prompt_utf8',
+                'state_input_history_id_utf8','state_input_timeout_seconds_unsigned')",[],|row|row.get(0)).unwrap();
+        assert_eq!(columns,4);
+    }
+
+    #[test]
     fn grep_ignore_case_upgrade_preserves_absent_null_false_true_and_existing_messages() {
         let dir=tempfile::tempdir().unwrap();
         let path=dir.path().join("archive.db");
