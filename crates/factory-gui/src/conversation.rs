@@ -1795,10 +1795,16 @@ pub fn show_display_row(
                     return false;
                 }
             }
-            if !preview && let crate::project_merger_view::TimelineStep::Handoff(event)=step
-                && let Some(id)=event.release && let Some(tab)=app.active_tab.checked_sub(1).and_then(|i|app.tabs.get(i))
-                && ui.link(crate::tr!("Zugehöriges Release-Log öffnen")).clicked() {
-                crate::releases::output_in_session(app,tab.project,id);
+            if !preview {
+                if let crate::project_merger_view::TimelineStep::Handoff(event)=step {
+                    if let Some(id)=event.release {
+                        if let Some(tab)=app.active_tab.checked_sub(1).and_then(|i|app.tabs.get(i)) {
+                            if ui.link(crate::tr!("Zugehöriges Release-Log öffnen")).clicked() {
+                                crate::releases::output_in_session(app,tab.project,id);
+                            }
+                        }
+                    }
+                }
             }
             return clicked;
         },
