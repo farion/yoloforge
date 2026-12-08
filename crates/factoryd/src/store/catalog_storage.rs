@@ -298,6 +298,7 @@ pub(super) fn query_releases(db: &Connection, predicate: &str, values: impl pg::
                 script: row.get("script")?,
                 checkout_commit: row.get("checkout_commit")?,
                 checkout_dirty: row.get("checkout_dirty")?,
+                tag: None,
                 attributes: BTreeMap::new(),
             },
             row.get::<_, String>("log")?,

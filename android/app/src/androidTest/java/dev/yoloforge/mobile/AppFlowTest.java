@@ -2172,16 +2172,21 @@ public final class AppFlowTest {
             assertTrue(back.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
             assertEquals(0,api.request("GET",releasePath,null).getJSONArray("history").length());
             click("Release starten");assertTrue(dialogNode("Starten").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
-            waitLabel("Release-Log");
+            dialogNode("Release-Log");
             for(int i=0;i<6;i++){
                 var history=api.request("GET",releasePath,null).getJSONArray("history");
                 if(history.length()==1&&"succeeded".equals(history.getJSONObject(0).optString("status")))break;
                 Thread.sleep(200);
             }
-            click("Release aktualisieren");waitLabel("SIMULATED: no script executed\n");
+            assertTrue(dialogNode("Release aktualisieren").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+            dialogNode("SIMULATED: no script executed\n");
+            assertTrue(dialogNode("Release-Log schließen").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+            waitLabel("Release-Verlauf");
+            click("Release ohne Tag");
+            dialogNode("SIMULATED: no script executed\n");
+            assertTrue(dialogNode("Release-Log schließen").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
 
             Thread.sleep(Math.max(0,Long.parseLong(expires)-System.currentTimeMillis()+200));
-            click("Zurück");
             click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");
             EditText reopened=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{assertEquals("Draft lock fixture",reopened.getText().toString());reopened.setText("Android after lock expiry");});

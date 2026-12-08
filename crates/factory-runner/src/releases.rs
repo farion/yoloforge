@@ -512,6 +512,7 @@ mod tests {
         };
         let literal = "$(touch not-executed)";
         let run = Release {
+            tag: None,
             id: RequestId::new(),
             project,
             runner: RunnerId::new(),

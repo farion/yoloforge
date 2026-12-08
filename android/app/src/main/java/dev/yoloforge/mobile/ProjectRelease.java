@@ -5,6 +5,14 @@ import org.json.*;
 
 final class ProjectRelease {
     private ProjectRelease(){}
+    static String title(JSONObject release){
+        String tag=IntentFlow.field(release,"tag");
+        if(!tag.trim().isEmpty())return tag;
+        JSONObject attributes=IntentFlow.child(release,"attributes");
+        if(attributes!=null)for(String key:List.of("RESUME_TAG","RELEASE_TAG","TAG"))
+            if(attributes.opt(key) instanceof String value&&!value.trim().isEmpty())return value;
+        return "Release ohne Tag";
+    }
     static JSONObject definition(JSONObject runner){
         JSONObject config=IntentFlow.child(runner,"configuration");
         return "ready".equals(IntentFlow.field(config,"state"))?IntentFlow.child(config,"definition"):null;

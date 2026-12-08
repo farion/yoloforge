@@ -15,7 +15,7 @@ use std::{
 pub(crate) struct State {
     pub overviews: BTreeMap<ProjectId, Overview>,
     details: BTreeMap<(ProjectId, RequestId), Detail>,
-    selected: BTreeMap<ProjectId, RequestId>,
+    output: Option<(ProjectId, RequestId)>,
     drafts: BTreeMap<ProjectId, Draft>,
     modal: Option<ProjectId>,
     cancelling: Option<(ProjectId, RequestId)>,
@@ -168,8 +168,8 @@ pub(crate) fn poll(app: &mut App) {
         format!("/v1/projects/{project}/releases"),
         Value::Null,
     );
-    if open_release_project(app) == Some(project) {
-        if let Some(id) = app.releases.selected.get(&project).copied() {
+    if let Some((owner, id)) = app.releases.output {
+        if owner == project && open_release_project(app) == Some(project) {
             let needs_read = app
                 .releases
                 .details
@@ -191,7 +191,7 @@ pub(crate) fn poll(app: &mut App) {
 pub(crate) fn open(app: &mut App, project: ProjectId, id: RequestId) {
     app.set_project(Some(project));
     app.set_page(Page::Releases);
-    app.releases.selected.insert(project, id);
+    app.releases.output = Some((project, id));
     app.releases.next = None;
 }
 
@@ -278,7 +278,9 @@ pub(crate) fn write_response(app: &mut App, id: u64, result: &mut Result<Value, 
             && json!(run.id) == request.body["request_id"])
         {
                 let status = run.status;
-                app.releases.selected.insert(project, run.id);
+                if open_release_project(app) == Some(project) {
+                    app.releases.output = Some((project, run.id));
+                }
                 if let Some(overview) = app.releases.overviews.get_mut(&project) {
                     overview.history.retain(|r| r.id != run.id);
                     overview.history.insert(0, run);
@@ -398,7 +400,6 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         return;
     };
     let unavailable = blocked(app);
-    let online = unavailable.is_none();
     let overview = app.releases.overviews.get(&project);
     let def = overview
         .and_then(|o| preferred(app, project, &o.runners))
@@ -445,21 +446,21 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     if o.history.is_empty() {
         return;
     }
-    let selected = app.releases.selected.get(&project).copied();
+    let selected = app.releases.output;
     let mut picked = None;
     ui.add_space(12.0);
     egui::ScrollArea::vertical()
         .id_salt(("release-list", project))
-        .max_height(ui.available_height() * 0.36)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             for release in &o.history {
-                let title = timestamp(release.started_unix_ms);
+                let date = timestamp(release.started_unix_ms);
                 let (status, color) = pill(release.status, release.cancel_requested);
                 if design::navigation_row_with_status(
                     ui,
-                    &title,
-                    Some(release.id) == selected,
+                    release.display_tag().unwrap_or(crate::tr!("Release ohne Tag")),
+                    &date,
+                    Some((project, release.id)) == selected,
                     status,
                     color,
                 )
@@ -470,68 +471,92 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
             }
         });
     if let Some(id) = picked {
-        app.releases.selected.insert(project, id);
+        app.releases.output = Some((project, id));
         app.releases.next = None;
     }
-    let Some(id) = picked.or(selected) else {
-        return;
-    };
-    ui.separator();
+}
+
+fn show_output(ctx: &egui::Context, app: &mut App, project: ProjectId, id: RequestId) {
+    let size = design::dialog_content_size(ctx.content_rect().size());
+    let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
     let unavailable = blocked(app);
     let stopping = design::pending(pending_write(app, "DELETE", &detail_path(project, id)));
-    if let Some(detail) = app.releases.details.get(&(project, id)) {
-        let run = &detail.release;
-        let running = run.status == Status::Running;
-        let runner = app
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.runners.iter().find(|r| r.id == run.runner))
-            .map_or_else(|| run.runner.to_string(), |r| r.name.clone());
-        ui.horizontal_wrapped(|ui| {
-            let (status, color) = pill(run.status, run.cancel_requested);
-            ui.vertical(|ui| crate::app::status_badge(ui, status, color));
-            ui.label(runner);
-            if running
-                && !run.cancel_requested
-                && design::button(ui, egui::Button::new(crate::tr!("Release abbrechen …")), unavailable
-                    .or(stopping))
-                    .clicked()
-            {
-                app.releases.cancelling = Some((project, id));
-            }
-        });
-        egui::ScrollArea::vertical()
-            .id_salt(("release-log", id))
-            .stick_to_bottom(running)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.label(crate::tr!("Script-Version: {}", run.script));
-                if let Some(commit) = &run.checkout_commit {
-                    ui.label(crate::tr!("Checkout beim Start: {}", commit));
-                    if run.checkout_dirty == Some(true) {
-                        ui.label(crate::tr!("Der Checkout enthielt lokale Änderungen."));
+    let detail = app.releases.details.get(&(project, id));
+    let run = detail.map(|d| &d.release).or_else(|| {
+        app.releases.overviews.get(&project)?.history.iter().find(|r| r.id == id)
+    });
+    let mut cancel = false;
+    let modal = egui::Modal::new(egui::Id::new(("release-output", project, id)))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(size.x.min(840.0));
+            let title = run.and_then(Release::display_tag).unwrap_or(crate::tr!("Release-Log"));
+            let close = design::dialog_header(ui, title).clicked();
+            if let Some(run) = run {
+                let runner = app
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.runners.iter().find(|r| r.id == run.runner))
+                    .map_or_else(|| run.runner.to_string(), |r| r.name.clone());
+                ui.horizontal_wrapped(|ui| {
+                    let (status, color) = pill(run.status, run.cancel_requested);
+                    ui.vertical(|ui| crate::app::status_badge(ui, status, color));
+                    ui.label(runner);
+                    if run.status == Status::Running && !run.cancel_requested {
+                        cancel = design::button(
+                            ui,
+                            egui::Button::new(crate::tr!("Release abbrechen …")),
+                            unavailable.or(stopping),
+                        ).clicked();
                     }
-                }
-                if run.status == Status::Failed && detail.log.contains("Runner connection lost.") {
-                    ui.label(crate::tr!("Runner nicht erreichbar. Das Skript kann noch laufen."));
-                }
-                for (key, value) in &run.attributes {
-                    ui.label(format!("{key}: {value}"));
-                }
-                ui.separator();
-                ui.add(
-                    egui::Label::new(egui::RichText::new(&detail.log).monospace())
-                        .wrap()
-                        .selectable(true),
-                );
-            });
-    } else if online
-        && !app
-            .releases
-            .errors
-            .contains(&Operation::Detail(project, id))
-    {
-        ui.spinner();
+                });
+            }
+            ui.separator();
+            let height = (size.y - ui.min_rect().height() - ui.spacing().item_spacing.y).max(24.0);
+            egui::ScrollArea::vertical()
+                .id_salt("release-log")
+                .max_height(height)
+                .min_scrolled_height(0.0)
+                .stick_to_bottom(run.is_some_and(|run| run.status == Status::Running))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let Some(detail) = detail else {
+                        if let Some(reason) = unavailable {
+                            ui.label(reason);
+                        } else if app.releases.errors.contains(&Operation::Detail(project, id)) {
+                            ui.label(crate::tr!("Release-Log konnte nicht geladen werden."));
+                        } else {
+                            ui.spinner();
+                        }
+                        return;
+                    };
+                    let run = &detail.release;
+                    ui.label(crate::tr!("Script-Version: {}", run.script));
+                    if let Some(commit) = &run.checkout_commit {
+                        ui.label(crate::tr!("Checkout beim Start: {}", commit));
+                        if run.checkout_dirty == Some(true) {
+                            ui.label(crate::tr!("Der Checkout enthielt lokale Änderungen."));
+                        }
+                    }
+                    if run.status == Status::Failed && detail.log.contains("Runner connection lost.") {
+                        ui.label(crate::tr!("Runner nicht erreichbar. Das Skript kann noch laufen."));
+                    }
+                    for (key, value) in &run.attributes {
+                        ui.label(format!("{key}: {value}"));
+                    }
+                    ui.separator();
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&detail.log).monospace())
+                            .wrap()
+                            .selectable(true),
+                    );
+                });
+            close
+        });
+    if modal.inner || modal.should_close() {
+        app.releases.output = None;
+    } else if cancel {
+        app.releases.cancelling = Some((project, id));
     }
 }
 
@@ -564,6 +589,13 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
         return;
     }
     let Some(project) = app.releases.modal else {
+        if let Some((project, id)) = app.releases.output {
+            if open_release_project(app) == Some(project) {
+                show_output(ctx, app, project, id);
+            } else {
+                app.releases.output = None;
+            }
+        }
         return;
     };
     let unavailable = blocked(app);
@@ -819,6 +851,7 @@ mod tests {
         let other = other_project.id;
         snapshot.projects.push(other_project);
         let mut release = Release {
+            tag: None,
             id: RequestId::new(),
             project,
             runner: snapshot.runners[0].id,

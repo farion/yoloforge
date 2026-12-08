@@ -1563,10 +1563,10 @@ pub fn navigation_row_with_status_icon(
 }
 
 pub fn navigation_row_with_status(
-    ui: &mut egui::Ui, title: &str, selected: bool, status: &str, color: Color32,
+    ui: &mut egui::Ui, title: &str, subtitle: &str, selected: bool, status: &str, color: Color32,
 ) -> egui::Response {
-    navigation_row_layout(ui, None, title, selected, &[], None, None, LIST_ROW_HEIGHT, Some((status, color)))
-        .on_hover_text(format!("{title} · {status}"))
+    navigation_row_layout(ui, None, title, selected, &[], None, None, 48.0, Some((status, color)), Some(subtitle))
+        .on_hover_text(format!("{title}\n{subtitle} · {status}"))
 }
 
 fn navigation_row_content(
@@ -1575,13 +1575,13 @@ fn navigation_row_content(
     status_icon: Option<(&str, Color32, &str)>,
     height: f32,
 ) -> egui::Response {
-    navigation_row_layout(ui, icon, title, selected, counts, activity, status_icon, height, None)
+    navigation_row_layout(ui, icon, title, selected, counts, activity, status_icon, height, None, None)
 }
 
 fn navigation_row_layout(
     ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
     counts: &[(usize, Color32)], activity: Option<(f32, Color32, &str)>, status_icon: Option<(&str, Color32, &str)>,
-    height: f32, status: Option<(&str, Color32)>,
+    height: f32, status: Option<(&str, Color32)>, subtitle: Option<&str>,
 ) -> egui::Response {
     const BADGE_MIN_WIDTH: f32 = 24.0;
     let (rect, response) = ui.allocate_exact_size(
@@ -1639,13 +1639,21 @@ fn navigation_row_layout(
     let job = elided_text_job(
         title.to_owned(),
         egui::FontId::proportional(16.0),
-        color,
+        if subtitle.is_some() { ui.visuals().text_color() } else { color },
         (rect.width() - 28.0 - badge_width - icon_width).max(1.0),
         1,
     );
     let galley = ui.painter().layout_job(job);
+    let subtitle = subtitle.map(|subtitle| ui.painter().layout_job(elided_text_job(
+        subtitle.to_owned(), egui::FontId::proportional(12.0), crate::app::MUTED,
+        (rect.width() - 28.0 - badge_width - icon_width).max(1.0), 1,
+    )));
+    let subtitle_height = subtitle.as_ref().map_or(0.0, |galley| galley.size().y);
     let text_pos = egui::pos2(rect.left() + 14.0 + icon_width,
-        rect.center().y - galley.size().y / 2.0);
+        rect.center().y - (galley.size().y + subtitle_height) / 2.0);
+    if let Some(subtitle) = subtitle {
+        ui.painter().galley(text_pos + egui::vec2(0.0, galley.size().y), subtitle, crate::app::MUTED);
+    }
     ui.painter().galley(text_pos, galley, color);
     let mut right = rect.right() - 14.0;
     for (text, size, color) in badges.into_iter().rev() {
