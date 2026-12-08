@@ -279,6 +279,10 @@ pub(super) fn remove_legacy_tool_storage(tx:&Transaction<'_>)->Result<()> {
                 return Err(StoreError::Invalid("Archive migration changed a native message; transaction rolled back"));
             }
         }
+        // Drain deferred self-parent checks per page, not after the entire
+        // history. Otherwise PostgreSQL retains millions of trigger events
+        // until the final DDL/commit and can exceed its container memory cap.
+        tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED")?;
         after=*ids.last().ok_or(StoreError::Internal)?;
         migrated+=ids.len();
         if migrated%256==0 {
@@ -295,8 +299,8 @@ pub(super) fn remove_legacy_tool_storage(tx:&Transaction<'_>)->Result<()> {
         let removed=old.columns.iter().flat_map(cells).map(|(name,_)|name)
             .filter(|name|!current_columns.contains(name)).map(|name|format!("DROP COLUMN {name}"))
             .collect::<Vec<_>>();
-        if !removed.is_empty() {
-            tx.execute_batch(&format!("ALTER TABLE {} {}",old.name,removed.join(",")))?;
+        for columns in removed.chunks(16) {
+            tx.execute_batch(&format!("ALTER TABLE {} {}",old.name,columns.join(",")))?;
         }
     }
     eprintln!("Generic tool archive migration complete: {migrated} messages converted; adapter relations removed");
