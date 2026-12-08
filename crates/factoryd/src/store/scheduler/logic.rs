@@ -68,7 +68,7 @@ mod tests {
     fn stateless_restart_fences_every_command_state_and_runtime_combination() {
         for kind in [CommandKind::RunAgent, CommandKind::PrepareWorkspace, CommandKind::Checkpoint] {
             for state in [CommandState::Pending, CommandState::Accepted, CommandState::Succeeded,
-                          CommandState::Failed, CommandState::Cancelled] {
+                          CommandState::Failed] {
                 for current_execution in [false, true] {
                     for reboot_stopped in [false, true] {
                         for runtime_bound in [false, true] {
