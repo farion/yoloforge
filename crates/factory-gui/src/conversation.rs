@@ -2279,14 +2279,8 @@ pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash
     let block=egui::Frame::new().fill(Color32::from_rgb(35,25,48))
         .inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {
             ui.set_min_width((width-24.0).max(1.0));
-            if focus {
-                let id=ui.make_persistent_id(egui::Id::new(("factory-step",&key)));
-                let mut state=egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(),id,true);
-                state.set_open(true);state.store(ui.ctx());
-                ui.ctx().animate_bool_with_time(id,true,0.0);
-            }
             egui::CollapsingHeader::new(RichText::new(title).monospace().color(Color32::from_rgb(218,190,250)))
-                .id_salt(("factory-step",key)).default_open(expanded).show(ui,|ui| {
+                .id_salt(("factory-step",key)).default_open(expanded).open(focus.then_some(true)).show(ui,|ui| {
                     ui.add(egui::Label::new(RichText::new(details).monospace()).wrap());
                 })
         });

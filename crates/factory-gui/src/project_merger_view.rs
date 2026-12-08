@@ -426,7 +426,10 @@ mod tests {
             working:false,blocker:None,delivery_reason:None}).key());
         let ctx=egui::Context::default();
         crate::app::configure_style(&ctx);
-        let output=ctx.run(egui::RawInput::default(),|ctx|{
+        ctx.run(egui::RawInput {time:Some(1.0),..Default::default()},|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
+        });
+        let output=ctx.run(egui::RawInput {time:Some(2.0),..Default::default()},|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
         });
         fn collect(shape:&egui::Shape,text:&mut Vec<String>) {
