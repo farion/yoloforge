@@ -15,11 +15,9 @@ if [[ -n $changes ]]; then
 fi
 
 deploy=scripts/deploy-local-main.sh
-restart=.factory/restart-release-runner.py
 for tool in cargo python3 docker ssh scp; do
     command -v "$tool" >/dev/null || die "Auf diesem Runner fehlt $tool. Installieren oder einen anderen Runner auswählen."
 done
-python3 "$restart" --check "$PPID"
 
 tag=${FACTORY_RELEASE_RESUME_TAG:-}
 if [[ -n $tag ]]; then
@@ -38,8 +36,5 @@ printf 'Lokaler Cargo-Build für %s\n' "$tag"
 cargo build --locked --workspace
 printf 'Signierter Android-Build für %s\n' "$tag"
 python3 scripts/android-release.py
-printf 'Rollout von %s auf rs9tm\n' "$tag"
-bash "$deploy" --resume "$tag"
-
-# Keep the release process PID so the restart helper can wait for its exit.
-exec python3 "$restart" --schedule "$PPID"
+printf 'Rollout von %s auf rs9tm einplanen\n' "$tag"
+exec bash "$deploy" --queue "$tag"

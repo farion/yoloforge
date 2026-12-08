@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-    printf 'Usage: %s [--dry-run | --prepare | --resume vX.Y.Z]\n' "$0"
+    printf 'Usage: %s [--dry-run | --prepare | --resume vX.Y.Z | --queue vX.Y.Z]\n' "$0"
 }
 die() { printf '%s\n' "$*" >&2; exit 1; }
 require_clean_release_source() {
@@ -26,6 +26,7 @@ case ${1:-} in
     --dry-run) mode=preview; shift ;;
     --prepare) mode=prepare; shift ;;
     --resume) mode=resume; tag=${2:-}; [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Invalid release tag"; shift 2 ;;
+    --queue) mode=queue; tag=${2:-}; [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Invalid release tag"; shift 2 ;;
 esac
 [[ $# == 0 ]] || { usage >&2; exit 2; }
 
@@ -33,7 +34,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
 ssh=(ssh -o BatchMode=yes rs9tm)
 
-if [[ $mode == resume ]]; then
+if [[ $mode == resume || $mode == queue ]]; then
     git merge-base --is-ancestor "refs/tags/$tag" refs/heads/main ||
         die "$tag must exist locally and be reachable from main"
 else
@@ -67,7 +68,7 @@ if [[ $mode != prepare ]]; then
     "${ssh[@]}" 'cd /opt/install/ansible && test -r inventory.ini && test -r playbook.yml && command -v ansible-playbook >/dev/null' ||
         die "Ansible preflight failed on rs9tm"
 fi
-if [[ $mode != resume ]]; then
+if [[ $mode != resume && $mode != queue ]]; then
     [[ $(git symbolic-ref -q HEAD) == refs/heads/main && $(git rev-parse HEAD) == "$head" ]] ||
         die "Checkout changed during preflight"
     require_clean_release_source
@@ -121,12 +122,32 @@ python3 "$root/scripts/release-check.py" --require --commit "refs/tags/$tag"
 
 printf 'If deployment fails after tagging, retry with --resume %s.\n' "$tag"
 log=$(mktemp)
-trap 'rm -f -- "$log"' EXIT
+queued_marker=
+trap 'rm -f -- "$log"; if [[ -n $queued_marker ]]; then rm -f -- "$queued_marker"; fi' EXIT
 bash "$root/scripts/build-upload-local.sh" --local-tag "$tag" | tee "$log"
 package_dir=$(sed -n 's/^Packages: //p' "$log" | tail -n 1)
 prefix="/opt/localbox/yoloforgeincoming/local-build-$tag-"
 [[ $package_dir == "$prefix"* && ${package_dir#"$prefix"} =~ ^[a-zA-Z0-9]{8}$ ]] ||
     die "Unexpected verified package directory: $package_dir"
-"${ssh[@]}" 'cd /opt/install/ansible && ansible-playbook -i inventory.ini playbook.yml -t yoloforge'
 common=$(git rev-parse --path-format=absolute --git-common-dir)
-git rev-parse "refs/tags/$tag^{commit}" > "$common/yoloforge-deployed-source"
+if [[ $mode == queue ]]; then
+    queued_marker=$(mktemp "$common/yoloforge-queued-source.XXXXXXXX")
+    git rev-parse "refs/tags/$tag^{commit}" > "$queued_marker"
+    # The independent timer lets Factory record the release result before
+    # Ansible can restart it. SSH returns the scheduler's status, not Ansible's.
+    "${ssh[@]}" bash -s -- "$tag" <<'REMOTE'
+set -euo pipefail
+cd /opt/install/ansible
+ansible=$(command -v ansible-playbook)
+unit="yoloforge-release-$1"
+sudo -n systemd-run --quiet --collect --unit="$unit" \
+    --on-active=30s --timer-property=AccuracySec=1s \
+    --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
+    "$ansible" -i inventory.ini playbook.yml -t yoloforge
+printf 'Ansible auf rs9tm eingeplant. Rollout-Log: journalctl -u %s.service\n' "$unit"
+REMOTE
+    mv -f -- "$queued_marker" "$common/yoloforge-queued-source"
+else
+    "${ssh[@]}" 'cd /opt/install/ansible && ansible-playbook -i inventory.ini playbook.yml -t yoloforge'
+    git rev-parse "refs/tags/$tag^{commit}" > "$common/yoloforge-deployed-source"
+fi

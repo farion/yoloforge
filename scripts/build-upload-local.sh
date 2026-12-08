@@ -43,14 +43,15 @@ else
         exit 1
     fi
     common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
-    if [[ -f $common/yoloforge-deployed-source ]]; then
-        deployed=$(cat -- "$common/yoloforge-deployed-source")
-        if [[ ! $deployed =~ ^[0-9a-f]{40}$ ]] ||
-            ! git -C "$root" merge-base --is-ancestor "$deployed" "$source_ref"; then
-            printf 'Release source %s omits previously deployed fixes (%s). Integrate the deployed release into the target branch before building. No packages uploaded.\n' "$source_ref" "$deployed" >&2
+    for marker in "$common/yoloforge-deployed-source" "$common/yoloforge-queued-source"; do
+        [[ -f $marker ]] || continue
+        previous=$(cat -- "$marker")
+        if [[ ! $previous =~ ^[0-9a-f]{40}$ ]] ||
+            ! git -C "$root" merge-base --is-ancestor "$previous" "$source_ref"; then
+            printf 'Release source %s does not include a previously deployed or scheduled release (%s). Integrate that release into the target branch before building. No packages uploaded.\n' "$source_ref" "$previous" >&2
             exit 1
         fi
-    fi
+    done
     if [[ -n $local_tag ]]; then
         git -C "$root" archive "refs/tags/$local_tag" | tar -x -C "$build/source"
     else

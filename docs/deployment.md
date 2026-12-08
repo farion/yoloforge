@@ -137,23 +137,27 @@ und `Cargo.lock` und legt einen annotierten lokalen Tag an. Anschließend führt
 es `cargo build --locked --workspace` aus und baut über `scripts/android-release.py`
 das signierte Android App Bundle (`dist/yoloforge-android-vVERSION.aab`, zusätzlich
 APK und Prüfsummen). Es baut Server und Runner aus dem Tag, lädt die geprüften
-Pakete nach `rs9tm` und ruft dort `ansible-playbook -i inventory.ini playbook.yml -t yoloforge`
-in `/opt/install/ansible` auf. Es gibt keinen Git-Push und keinen Upload zu Google Play.
+Pakete nach `rs9tm`. Als letzten externen Schritt plant es dort über einen
+systemd-Timer `ansible-playbook -i inventory.ini playbook.yml -t yoloforge`
+in `/opt/install/ansible` ein. Es gibt keinen Git-Push und keinen Upload zu Google Play.
 
 Der Runner braucht Cargo, Python ≥ 3.11, Docker, SSH mit den unten beschriebenen
 Staging-Rechten sowie das [Android-SDK, JDK und den Release-Schlüssel](android.md#stabile-release-signierung).
-Ein unabhängiger Desktop-Runner oder eine `factory-runner`-systemd-Unit wird
-erst nach Ende des Release-Skripts neu gestartet. Andere Runner werden nicht
-berührt; zur integrierten lokalen GUI-Factory gehörende Runner sind dafür nicht
-geeignet. Der Neustart verwendet den bereits konfigurierten Binary-Pfad und
-installiert kein Binary in ein anderes Verzeichnis. Das Neustart-Log liegt in
-`${XDG_STATE_HOME:-$HOME/.local/state}/yoloforge/release-runner-restart.log`;
-bei systemd stehen Startfehler der Unit im Journal.
+Auf `rs9tm` muss der SSH-Benutzer den Timer mit `sudo -n systemd-run` einplanen
+können. Ansible läuft mit der UID und GID des SSH-Benutzers. Sobald systemd
+die Übergabe bestätigt, endet das Skript erfolgreich. Ansible startet nach
+30 Sekunden, damit der Runner das Ergebnis vor dem Factory-Neustart melden
+kann. Das Skript startet keinen lokalen Runner neu. Ein erfolgreicher
+Factory-Release-Status bedeutet hier **Rollout eingeplant**, nicht **Rollout
+abgeschlossen**. Den tatsächlichen Rollout auf `rs9tm` im Journal prüfen:
+`journalctl -u yoloforge-release-vX.Y.Z.service`.
 
 Bei einem Fehler nach dem Tag den Blocker beheben und dasselbe Release mit dem
 angebotenen Feld für den vorhandenen Tag erneut starten. Der Tag muss weiterhin
 auf `HEAD` von `main` zeigen. Falls ein Android-Artefakt aus dem vorigen Versuch
 abweicht, die Artefakte samt Prüfsummen separat sichern und erneut bauen lassen.
+Nach einer unterbrochenen Übergabe oder einem Ansible-Fehler zuerst Timer und
+Journal auf `rs9tm` prüfen, bevor derselbe Tag erneut eingeplant wird.
 
 ## Lokaler Rollout durch den Betreiber
 
