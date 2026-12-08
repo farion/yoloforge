@@ -25,6 +25,7 @@ enum IntentState {
     WaitingRunner("waiting_runner","backlog","Orchestrator","Wartet auf Runner","Waiting for Runner","edit,cancel",true,"warning","technical"),
     WaitingSource("waiting_source","backlog","Orchestrator","Warte auf freien Runner","Waiting for an available Runner","edit,cancel",true,"warning","technical"),
     WaitingSession("waiting_session","backlog","Orchestrator","Wartet auf Session","Waiting for session","edit,cancel",true,"warning","technical"),
+    WaitingRelease("waiting_release","backlog","Orchestrator","Wartet auf Release","Waiting for release","edit,cancel",false,"info","technical"),
     DiscussionQueued("discussion_queued","backlog","Orchestrator","Diskussion eingereiht","Discussion queued","edit,cancel",false,"info","technical"),
     DiscussionPreparing("discussion_preparing","in_progress","Implementer","Diskussion wird vorbereitet","Preparing discussion","cancel",false,"info","working"),
     DiscussionRunning("discussion_running","in_progress","Implementer","Diskussion läuft","Discussion running","prompt,cancel",false,"info","working"),

@@ -59,6 +59,7 @@ UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 | `waiting_runner` | Wartet auf Runner | Waiting for Runner | Orchestrator | technical |
 | `waiting_source` | Warte auf freien Runner | Waiting for an available Runner | Orchestrator | technical |
 | `waiting_session` | Wartet auf Session | Waiting for session | Orchestrator | technical |
+| `waiting_release` | Wartet auf Release | Waiting for release | Orchestrator | technical |
 | `discussion_queued` | Diskussion eingereiht | Discussion queued | Orchestrator | technical |
 | `discussion_preparing` | Diskussion wird vorbereitet | Preparing discussion | Implementer | working |
 | `discussion_running` | Diskussion läuft | Discussion running | Implementer | working |
