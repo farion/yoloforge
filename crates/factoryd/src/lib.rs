@@ -19,7 +19,6 @@ use std::{
 use subtle::ConstantTimeEq;
 use tokio::sync::RwLock;
 pub mod push;
-pub mod android_push;
 pub mod store;
 use store::{Store, StoreError};
 mod access;
@@ -149,9 +148,6 @@ pub fn router_with_shutdown(
         .route("/v1/desktop/sessions/{id}/context", get(indexed_session_context))
         .route("/v1/desktop/tab-activity", post(tab_activity))
         .route("/v1/desktop/tab-status", post(tab_status))
-        .route("/v1/android-push/settings", get(android_push::settings).put(android_push::save))
-        .route("/v1/android-push/config", get(android_push::config))
-        .route("/v1/android-push/devices/{id}", axum::routing::put(android_push::register).delete(android_push::unregister))
         .route("/v1/instances", get(desktop::instances))
         .route("/v1/me", get(desktop::me))
         .route("/v1/desktop/snapshot", get(desktop_snapshot))
@@ -317,6 +313,7 @@ pub fn router_with_shutdown(
             get(mcp_routes::project).put(mcp_routes::save_project),
         )
         .route("/v1/tasks/{id}/edit", post(desktop::begin_task_edit))
+        .route("/v1/tasks/{id}/restart-offline", post(desktop::restart_offline_intent))
         .route("/v1/tasks/{id}/retry", post(desktop::retry_task))
         .route("/v1/tasks/{id}/skip-blocked-mcp", post(desktop::skip_blocked_mcp))
         .route("/v1/tasks/{id}/action", post(desktop::run_intent_action))
@@ -338,11 +335,6 @@ pub fn router_with_shutdown(
             "/v1/runners/{runner}/instances",
             axum::routing::put(desktop::report_instances),
         )
-        .route("/v1/inbox", get(desktop::inbox))
-        .route("/v1/inbox/badge", get(desktop::inbox_badge))
-        .route("/v1/inbox/offline-runners", get(desktop::offline_runner_inbox))
-        .route("/v1/inbox/{id}/open", post(desktop::open_inbox_entry))
-        .route("/v1/inbox/{id}/restart", post(desktop::restart_offline_intent))
         .route("/v1/projects/{id}/directs", get(direct_routes::list))
         .route("/v1/projects/{id}/releases", get(releases::overview).post(releases::start))
         .route("/v1/projects/{id}/release-agent", post(releases::agent))
@@ -1197,9 +1189,7 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         snapshot.server_capabilities.push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::STATUS_CAPABILITY.into());
         let response = factory_protocol::desktop_reads::ViewResponse { overview_counts:read.overview_counts,navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
-            inbox_order:read.inbox_order,
-            previous:read.previous,
-            next_sequence:read.next_sequence,counts:read.counts,question_counts:read.question_counts };
+            previous:read.previous,next_sequence:read.next_sequence,counts:read.counts,runner_offline:read.runner_offline };
         match factory_protocol::desktop_reads::encode_view_response(&response) {
             Ok(body) =>
                 return ([(axum::http::header::CONTENT_TYPE,"application/json")],body).into_response(),
@@ -1277,8 +1267,6 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_core::INTENT_STATE_CAPABILITY.into());
     snapshot.server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());
-    snapshot.server_capabilities.push(factory_protocol::inbox::CAPABILITY.into());
-    snapshot.server_capabilities.push(factory_protocol::inbox::OFFLINE_RESTART_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::COMPLETION_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::desktop_reads::TAB_STATUS_CAPABILITY.into());

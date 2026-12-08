@@ -574,23 +574,7 @@ pub(super) async fn event_history(
     .await
 }
 
-pub(super) async fn inbox(State(app): State<App>, Query(query): Query<factory_protocol::inbox::Query>) -> Response {
-    db_call(RequestId::new(), move || app.store.inbox_page(query)).await
-}
-
-pub(super) async fn inbox_badge(State(app): State<App>) -> Response {
-    db_call(RequestId::new(), move || app.store.inbox_badge()).await
-}
-
-pub(super) async fn offline_runner_inbox(State(app): State<App>, Query(query): Query<factory_protocol::inbox::Query>) -> Response {
-    db_call(RequestId::new(), move || app.store.inbox_page_for_kind(query, Some(factory_protocol::inbox::Kind::RunnerOffline))).await
-}
-
-pub(super) async fn open_inbox_entry(State(app): State<App>, Path(id): Path<u64>) -> Response {
-    db_call(RequestId::new(), move || app.store.open_inbox_entry(id)).await
-}
-
-pub(super) async fn restart_offline_intent(State(app): State<App>, Path(id): Path<u64>,
-    Json(body): Json<factory_protocol::inbox::RestartOffline>) -> Response {
+pub(super) async fn restart_offline_intent(State(app): State<App>, Path(id): Path<TicketId>,
+    Json(body): Json<factory_protocol::desktop_reads::RestartOffline>) -> Response {
     db_call(body.request_id, move || app.store.restart_offline_intent(id, body)).await
 }

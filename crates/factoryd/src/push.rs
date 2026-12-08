@@ -65,7 +65,7 @@ fn now() -> u64 {
         .as_millis() as u64
 }
 async fn deliver(client: &reqwest::Client, config: &Config) -> Result<()> {
-    let mut request=client.post(&config.endpoint).header("Title","YoloForge: Rueckfragen").header("Click","yoloforge://questions").header("Priority","default").header("Cache","yes").body("In YoloForge warten Rueckfragen auf eine Antwort. Zum aktuellen Stand die App oeffnen.");
+    let mut request=client.post(&config.endpoint).header("Title","YoloForge: Rueckfragen").header("Click","yoloforge://overview").header("Priority","default").header("Cache","yes").body("In YoloForge warten Rueckfragen auf eine Antwort. Zum aktuellen Stand die App oeffnen.");
     if let Some(path) = &config.token_file {
         let token = std::fs::read_to_string(path).context("Push token file unavailable")?;
         let token = token.trim();
@@ -146,7 +146,7 @@ mod tests {
         let router = Router::new().route(
             "/topic",
             post(|headers: HeaderMap, body: String| async move {
-                assert_eq!(headers["click"], "yoloforge://questions");
+                assert_eq!(headers["click"], "yoloforge://overview");
                 assert!(!headers.contains_key("authorization"));
                 assert!(!body.contains("question_id"));
                 (

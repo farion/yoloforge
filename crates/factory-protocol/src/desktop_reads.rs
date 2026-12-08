@@ -201,12 +201,23 @@ pub struct IntentPage {
 /// Execution metadata is paged separately from native messages and binaries.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntentContext {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<super::IntentProblem>,
+    #[serde(default)]
+    pub runner_offline: bool,
     pub intent: IntentRow,
     pub streams: Vec<factory_core::Workstream>,
     pub commands: Vec<factory_core::RunnerCommand>,
     pub questions: Vec<factory_core::Question>,
     pub next_before: Option<u64>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestartOffline {
+    pub request_id: factory_core::RequestId,
+    pub expected_revision: Revision,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionContext {
     pub streams: Vec<factory_core::Workstream>,
@@ -248,7 +259,6 @@ pub struct ViewQuery {
     pub view: String,
     pub role: String,
     pub closed: bool,
-    pub inbox: String,
     pub archived: Vec<CommandId>,
     pub page_size: Option<usize>,
     pub bucket: Bucket,
@@ -268,14 +278,14 @@ pub struct PageCursor {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ViewResponse {
+    /// The original runner has lost contact for the selected intent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub runner_offline: bool,
     /// Full Overview scope, independent of the current cursor and page size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overview_counts: Option<OverviewCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navigation: Option<NavigationCounts>,
-    /// Stable order for heterogeneous inbox rows (question/problem/discussion).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub inbox_order: Vec<PageCursor>,
     #[serde(default)]
     pub previous: Option<PageCursor>,
     pub snapshot: super::Snapshot,
@@ -283,7 +293,6 @@ pub struct ViewResponse {
     pub next: Option<PageCursor>,
     pub next_sequence: Option<u64>,
     pub counts: Vec<IntentCounts>,
-    pub question_counts: std::collections::BTreeMap<CommandId, QuestionCounts>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverviewCounts {
@@ -303,9 +312,6 @@ pub struct NavigationCounts {
     pub project_id: ProjectId,
     pub intents: usize,
     pub drafts: usize,
-    pub questions: usize,
-    pub problems: usize,
-    pub discussions: usize,
     pub sync_attention: bool,
     pub working_sessions: usize,
     pub activity_working: usize,
@@ -365,6 +371,8 @@ mod tests {
             commands: vec![],
             questions: vec![],
             next_before: None,
+            problem: None,
+            runner_offline: false,
         };
         let value = serde_json::to_value(&context).unwrap();
         assert!(
@@ -448,23 +456,21 @@ mod tests {
         }))
         .unwrap();
         let mut response = ViewResponse {
+            runner_offline: false,
             overview_counts: Some(OverviewCounts { acceptance: 1_000_000, ..Default::default() }),
             navigation: Some(NavigationCounts {
                 overview_attention: Some(OverviewAttention::Blocked),
                 overview_waiting_acceptance: false,
                 project_id:ProjectId::new(),intents:1_000_000,drafts:100_000,
-                questions:100_000,problems:100_000,discussions:100_000,
                 working_sessions:10_000,activity_working:10_000,activity_open:10_000,
                 sync_attention:true,
             }),
-            inbox_order: Vec::new(),
             previous: None,
             snapshot,
             rows: vec![],
             next: None,
             next_sequence: None,
             counts: vec![],
-            question_counts: Default::default(),
         };
         assert!(encode_view_response(&response).unwrap().len() < 2000);
         response.snapshot.commands.push(serde_json::from_value(serde_json::json!({

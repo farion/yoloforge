@@ -679,9 +679,7 @@ pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oi
 }
 
 fn save(db: &Transaction<'_>, id: ProjectId, s: &wire::State) -> Result<()> {
-    let previous=state(db,id)?.unwrap_or_default();
-    super::project_sync_storage::save(db,id,s)?;
-    super::inbox::sync(db,id,&previous,s)
+    super::project_sync_storage::save(db,id,s)
 }
 
 pub(super) fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {
@@ -987,7 +985,7 @@ impl Store {
         Ok((state, overview, requires_input))
     }
     pub(super) fn sync_repo(&self, id: ProjectId, oid: &str) -> Result<PathBuf> {
-        let repo = self.3.join(id.to_string());
+        let repo = self.2.join(id.to_string());
         fs::create_dir_all(&repo).map_err(|_| StoreError::Internal)?;
         if !repo.join("HEAD").is_file() {
             checked(&repo, &["init", "--bare", if oid.len() == 64 { "--object-format=sha256" } else { "--object-format=sha1" }])?;
@@ -997,7 +995,7 @@ impl Store {
 
     pub(crate) fn sync_comparison<'a>(&self, id: ProjectId, head: &str,
         commits: impl IntoIterator<Item = &'a str>) -> wire::CommitComparison {
-        let repo = self.3.join(id.to_string());
+        let repo = self.2.join(id.to_string());
         let distances = commits.into_iter().filter(|oid| *oid != head)
             .collect::<std::collections::BTreeSet<_>>().into_iter()
             .filter_map(|oid| commit_distance(&repo, oid, head).map(|distance| (oid.to_owned(), distance)))
@@ -1033,7 +1031,7 @@ impl Store {
                 append_event(&db, "project.sync", &p.id.to_string(), &s.revision)?;
             }
             if let Some(head) = s.head.as_deref().filter(|_| s.conflict.is_empty() && p.repository != "factory:managed") {
-                let repo = self.3.join(p.id.to_string());
+                let repo = self.2.join(p.id.to_string());
                 if repo.is_dir() && git(&repo, &["cat-file", "-e", &format!("{head}^{{commit}}")])?.0 {
                     mark_managed(&db, p.clone(), &s)?;
                 }

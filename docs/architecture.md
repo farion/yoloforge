@@ -28,7 +28,7 @@ erteilt ein Verbindungsabbruch keinem zweiten Runner Schreibrechte.
 | `factory-runner` | Aufträge ausführen, Workspaces und OpenCode-Anbindung verwalten, Ergebnisse melden |
 | `factory` | CLI-Client, Verbindungsverwaltung, Projekt- und Streambedienung |
 | OpenCode-Service | Sessions, Modellzugriff, Tool-Ausführung und Agentenkontext |
-| Android-App (später) | Mobile Bedienung und zentrale Fragen-Inbox |
+| Android-App (später) | Mobile Bedienung und native OpenCode-Rückfragen |
 
 Runner und OpenCode-Service existieren jeweils lokal und auf dem Server.
 Die Desktop-Oberfläche besitzt weder einen Stream noch einen Agentenprozess.
@@ -164,16 +164,16 @@ zugeordnet oder zurückgestellt. Bestehende Sessions erhalten Folgeaufgaben
 standardmäßig in einer Warteschlange. Jede Entscheidung wird begründet gespeichert.
 
 Projektregeln und dokumentierte Entscheidungen bilden die Antwortgrundlage.
-Unklare Produktentscheidungen kommen in die menschliche Inbox. Tool-Berechtigungen
+Unklare Produktentscheidungen kommen als native Rückfragen in die OpenCode-Session. Tool-Berechtigungen
 bleiben von fachlichen Antworten getrennt und folgen expliziten Regeln.
 Parallelitäts-, Kosten- und Wiederholungslimits verhindern unbegrenzte Schleifen.
 
 ## Android (Etappe 4)
 
 Status, Tickets, Fragen, Pause und Fortsetzung nutzen dieselbe API. Verbindung im
-Vordergrund über SSH; Push über einen separaten Anbieter/Transport. FCM versus
-UnifiedPush/ntfy bleibt offen. Push enthält nur eine knappe Referenz; der aktuelle
-Zustand wird nach dem Öffnen abgerufen. Die Server-Inbox bleibt verbindlich.
+Vordergrund über SSH; optionaler Hintergrund-Push über ntfy. Der Hinweis öffnet
+die Overview, die den aktuellen Zustand abruft. Native Fragen bleiben in der
+zugehörigen OpenCode-Session, Factory-Rückfragen am betroffenen Intent.
 
 ## MVP-Grenze
 

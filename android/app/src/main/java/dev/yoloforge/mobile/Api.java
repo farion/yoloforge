@@ -70,7 +70,7 @@ final class Api {
         snapshot.put("_counts",response.opt("counts"));
         snapshot.put("_overview_counts",response.opt("overview_counts"));
         snapshot.put("_navigation",response.opt("navigation"));
-        snapshot.put("_inbox_order",response.opt("inbox_order"));
+        snapshot.put("_runner_offline",response.optBoolean("runner_offline"));
         snapshot.put("_query",new JSONObject(query.toString()));
         JSONArray questions=snapshot.optJSONArray("questions");
         if(questions!=null)for(int i=0;i<questions.length();i++)questions.getJSONObject(i).put("_metadata",true);
@@ -155,8 +155,7 @@ final class Api {
             }
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) throw new HttpFailure(status);
-            int limit=path.equals(VIEW_PATH)||path.equals(FactoryInbox.PATH)||path.startsWith(FactoryInbox.PATH+"?")
-                ||path.startsWith(FactoryInbox.PATH+"/")?200_000:16 * 1024 * 1024;
+            int limit=path.equals(VIEW_PATH)?200_000:16 * 1024 * 1024;
             try (InputStream in = connection.getInputStream()) { return new JSONTokener(new String(read(in,limit), StandardCharsets.UTF_8)).nextValue(); }
         } finally { connection.disconnect(); }
     }

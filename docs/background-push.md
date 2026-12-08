@@ -1,11 +1,9 @@
 # Hintergrund-Push mit ntfy
 
-Für Android ohne Begleitapp siehe [nativer Google-Push](android.md#benachrichtigungen-und-grenzen).
-
 Factory kann offene Fragen ueber einen explizit konfigurierten ntfy-Server
 melden. Die ntfy-Android-App empfaengt und speichert die Benachrichtigung;
 YoloForge braucht dafuer keinen laufenden SSE-Service. Beim Antippen oeffnet
-`yoloforge://questions` die angemeldete App und laedt den aktuellen Factory-Stand.
+`yoloforge://overview` die Übersicht der angemeldeten App. Rückfragen stehen in der zugehörigen OpenCode-Session.
 Push selbst fuehrt keine Antworten oder anderen Schreibaktionen aus.
 
 ## Einrichtung

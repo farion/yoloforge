@@ -217,7 +217,7 @@ laufender Sessions bleiben offen.
 
 - Projektregeln, Entscheidungsjournal und deterministisches Scheduling.
 - Ticket-Zuordnung mit Abhängigkeiten und Parallelitätslimits.
-- Belegte automatische Antworten; zentrale menschliche Inbox.
+- Automatische Antworten; menschliche Rückfragen an der betroffenen Session oder am Intent.
 - Kosten-/Wiederholungslimits und Eskalation bei fehlendem Fortschritt.
 - Autonomes Session-Lifecycle-Management: Der Operator-Agent entscheidet selbst,
   wann er gezielt eine native OpenCode-Compaction anfordert und wann eine Session
@@ -240,4 +240,4 @@ laufender Sessions bleiben offen.
 
 - Geräteanmeldung, SSH-Verbindung und mobile API-Bedienung.
 - Projektstatus, Tickets, Rückfragen und Pause/Fortsetzung.
-- Push-Transport wählen, Benachrichtigungen deduplizieren, Deep Links zur Inbox.
+- Optionale ntfy-Hinweise mit Deep Link zur Overview.

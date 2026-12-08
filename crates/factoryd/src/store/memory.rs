@@ -66,7 +66,7 @@ pub(super) fn inputs(store: &Store) -> Result<std::collections::BTreeMap<Project
     for (project, source, base, integrated) in rows {
         if !valid_git_oid(&base) || !valid_git_oid(&integrated) { continue; }
         let project: ProjectId = project.parse().map_err(|_| StoreError::Internal)?;
-        let repo = store.3.join(project.to_string());
+        let repo = store.2.join(project.to_string());
         let Ok(details) = super::project_sync::checked(&repo, &[
             "diff", "--no-ext-diff", "--no-textconv", "--stat=120,90,100", &base, &integrated, "--",
         ]) else { continue; };

@@ -13,13 +13,11 @@ Neben der Projektauswahl lässt sich das ausgewählte Projekt direkt pausieren
 oder fortsetzen. Projekte lassen sich auch in Android anlegen, bearbeiten und löschen.
 Unter der Auswahl stehen Projektlogo und **+ Intent**, gefolgt von Intents, Directs,
 Projektaktivität und (bei unterstütztem Server) Releases. Projekt-Merger,
-Projekt-Engineer und Synchronisierung sind ebenfalls im Projektmenü. Die Inbox
-öffnet projektübergreifend über den Kopf der App. Der Factory-Block enthält
-Overview, den Benachrichtigungsverlauf, Infrastructure und Log. Die
+Projekt-Engineer und Synchronisierung sind ebenfalls im Projektmenü. Der Factory-Block enthält
+Overview, Infrastructure und Log. Die
 Factory-Settings bleiben dem Desktop vorbehalten.
 
-Im App-Block stehen die App-Einstellungen mit den lokalen Android-Push-
-Einstellungen. Der letzte Menüpunkt zeigt **Verbunden**, **Verbinde...** oder
+Im App-Block stehen die App-Einstellungen mit den Einstellungen für den Agentenstatus und optionales ntfy. Der letzte Menüpunkt zeigt **Verbunden**, **Verbinde...** oder
 **Nicht verbunden**. Antippen öffnet die Factory-Verbindung mit Serveradresse,
 Serverversion, offenen Zustellungen und, falls verfügbar, der Zugriffsrolle.
 **Trennen** meldet die App ab. Die Serveradresse bleibt vorausgefüllt; lokale
@@ -38,13 +36,12 @@ lokale Intent- und Antwortentwürfe bleiben erhalten.
   Technisch abgeschlossene Intents bleiben bis zur Abnahme sichtbar. Die Abnahme
   ist per Häkchen auf der Kachel und in der Liste oder über das Detailmenü möglich.
   Danach ist der Intent als „Abgeschlossen“ im Archiv auffindbar.
-- **Intents und Inbox:** Ein Tipp auf einen Entwurf öffnet online direkt das
+- **Intents:** Ein Tipp auf einen Entwurf öffnet online direkt das
   vorausgefüllte Intent-Formular ohne Verlauf. Weitere Aktionen bleiben über
   **Entwurf verwalten** erreichbar. Laufende und archivierte Intents zeigen
   den Originalprompt und ihre Läufe. Für Probleme zeigt die App
   serverseitig angebotene Lösungen, Wiederholung oder die Rückkehr zum Entwurf.
-  Eine Diskussion hat ab der ersten OpenCode-Rückfrage einen Inbox-Eintrag.
-  Er ist nur bei benötigter Eingabe offen und öffnet direkt die OpenCode-Session.
+  Rückfragen und Berechtigungen erscheinen direkt in der zugehörigen OpenCode-Session.
 - **OpenCode:** Historische Läufe bleiben lesbar. Unterstützte Arbeitssessions
   lassen sich übernehmen und nach abgeschlossenem Prompt an Factory übergeben.
   Diskussionssitzungen lassen sich fortsetzen, abschließen oder zur Umsetzung
@@ -179,48 +176,11 @@ Ein ausstehender Dateiexport wird verschluesselt gespeichert und uebersteht Rota
 
 ## Benachrichtigungen und Grenzen
 
-Die Android-App ist bei einer Factory gleichzeitig angemeldet. Die Inbox ist
-über das Flyout erreichbar; Antippen einer Meldung öffnet die Rückfrage,
-Berechtigungsanfrage oder das Problem direkt. Wegwischen bearbeitet den
-Inbox-Eintrag nicht. Automatisch bearbeitete Rückfragen, Starts und erfolgreiche
-Abschlüsse lösen keine Android-Push-Meldung aus.
-
-**Google-Push ohne Zusatz-App einrichten:**
-
-1. In der [Firebase-Konsole](https://console.firebase.google.com/) ein Projekt
-   erstellen und darin eine Android-App mit Paketname `com.trigonmedia.yoloforge`
-   registrieren. `google-services.json` unter **Projekteinstellungen → Meine Apps**
-   bei dieser Android-App herunterladen. Die Datei ist nicht der private
-   Dienstkontoschlüssel und kann daraus nicht erzeugt werden.
-2. Die Firebase Cloud Messaging API (HTTP v1) aktivieren. Ein Dienstkonto im
-   selben Projekt mit Sendeberechtigung (`cloudmessaging.messages.create`,
-   z. B. über `roles/firebasecloudmessaging.admin`) einrichten und einen
-   Schlüssel im JSON-Format erstellen.
-3. Am Desktop als Factory-Admin **Factory-Einstellungen → Android-Push**
-   öffnen. Beide JSON-Dateien auswählen oder ihren Inhalt einfügen, den Anzeigenamen der
-   Factory festlegen, aktivieren und **Speichern**. Zum Ersetzen des Schlüssels
-   nur die neue Dienstkonto-JSON einfügen; leere Felder behalten ihren Wert.
-4. Auf einem Android-Gerät mit Google Play-Diensten anmelden und im Flyout
-   unter **Benachrichtigungen** den Inbox-Empfang einschalten. Kein Google-Login
-   in YoloForge und keine eigene APK pro Factory nötig.
-
-Der private Schlüssel wird nicht an Android ausgeliefert und nicht in der
-Desktop-Anfragehistorie abgelegt. Er liegt in der Datei
-`<datenbank>.android-push.json` neben der Datenbank (unter Unix mit
-Benutzerzugriff, Standardrechte `0600`). Die Datei und Backups privat halten;
-den Schlüssel bei einer Rotation auch in Google Cloud widerrufen. Die App lädt
-nur die öffentliche Firebase-Konfiguration. Google erhält die Geräteadresse,
-den Factory-Anzeigenamen und undurchsichtige IDs, aber keine Prompts,
-Fragetexte, Factory-Adresse oder Factory-Zugangsschlüssel. Die eigentlichen
-Inbox-Daten lädt YoloForge nach dem Öffnen direkt von der Factory.
-
-Ohne FCM bietet die App weiterhin den direkten Empfang von Rückfragen per
-Liveverbindung; für ältere Setups bleibt die optionale [ntfy-Begleitapp](background-push.md).
-Der separate, optionale Agentenstatus nutzt eine laufende Factory-Verbindung
-und meldet bei Netzverlust eine unbekannte statt einer veralteten Anzahl.
-Android begrenzt die Laufzeit dieses `dataSync`-Foreground-Service. Google-Push
-ist kein Ersatz für die Inbox; Zustellung nach erzwungenem App-Stopp oder ohne
-Google Play-Dienste ist nicht zugesichert.
+Die Android-App ist bei einer Factory gleichzeitig angemeldet. Der optionale
+Agentenstatus nutzt eine laufende Factory-Verbindung und meldet bei Netzverlust
+eine unbekannte statt einer veralteten Anzahl. Android begrenzt die Laufzeit
+dieses `dataSync`-Foreground-Service. Für allgemeine Rückfragenhinweise bleibt
+die optionale [ntfy-Begleitapp](background-push.md) verfügbar.
 
 ## APK-Updates
 

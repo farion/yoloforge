@@ -108,7 +108,7 @@ aus alten Payloads rekonstruieren.
 
 Der Status ist über `GET /v1/tasks/{id}/input-purge` lesbar:
 `complete`, `blocker`, `solution`. Konkrete Blockaden und die erfolgreiche
-Löschung erscheinen als Inbox-Benachrichtigungen. Offline-Runner behalten
+Löschung bleiben in den Factory-Ereignissen sichtbar. Offline-Runner behalten
 ihren Auftrag serverseitig; nach Wiederverbindung wird er fortgesetzt.
 Fehlgeschlagene Runner-Versuche werden frühestens nach 15 Sekunden erneut
 angeboten und verdrängen andere Löschaufträge nicht.

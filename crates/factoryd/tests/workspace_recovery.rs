@@ -931,9 +931,6 @@ fn check_agent_recovery(needs_approval: bool) {
     let problems = s.desktop_snapshot().unwrap().intent_problems;
     assert_eq!(problems.len(), 1);
     assert_eq!((problems[0].ticket_id, problems[0].command_id), (tid, continued.id));
-    let inbox=s.inbox_page(factory_protocol::inbox::Query::default()).unwrap();
-    assert_eq!(inbox.entries.iter().filter(|entry|entry.ticket_id==Some(tid)).count(),1,
-        "Only the current problem remains open in the global Inbox");
     s.retry_task(tid, RetryTask {
         request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: continued.id,
     }).unwrap();

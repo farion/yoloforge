@@ -3,14 +3,6 @@ use factory_protocol::{IntentProblem, IntentSolution, Snapshot, TaskHistoryEntry
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum InboxFilter {
-    #[default]
-    All,
-    Questions,
-    Problems,
-}
-
 pub(crate) fn server_supports(snapshot: &Snapshot, capability: &str) -> bool {
     snapshot.protocol_version == factory_protocol::PROTOCOL_VERSION
         && snapshot.server_capabilities.iter().any(|cap| cap == capability)
@@ -38,8 +30,8 @@ pub fn timestamp(ms: u64) -> String {
 )]
 pub enum Page {
     #[default]
+    #[serde(alias = "Questions", alias = "Notifications")]
     Tasks,
-    Questions,
     #[serde(alias = "Directs")]
     Sessions,
     Releases,
@@ -51,7 +43,6 @@ pub enum Page {
     Memorizer,
     Merger,
     Diagnostics,
-    Notifications,
     Settings,
     // Preserve the former saved Overview destination.
     #[serde(rename = "Overview", alias = "Infrastructure", alias = "Runners")]
@@ -68,7 +59,6 @@ impl Page {
         use egui_phosphor::regular as icons;
         match self {
             Self::Tasks => icons::LIST_CHECKS,
-            Self::Questions => icons::TRAY,
             Self::Sessions => icons::TERMINAL_WINDOW,
             Self::Releases => icons::PACKAGE,
             Self::ProjectActivity => icons::PULSE,
@@ -79,7 +69,6 @@ impl Page {
             Self::Memorizer => icons::BRAIN,
             Self::Merger => icons::GIT_MERGE,
             Self::Diagnostics => icons::CHART_LINE,
-            Self::Notifications => icons::BELL,
             Self::Settings => icons::GEAR,
             Self::Overview => icons::SQUARES_FOUR,
             Self::Infrastructure => icons::HARD_DRIVES,
@@ -88,7 +77,6 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Self::Tasks => crate::tr!("Intents"),
-            Self::Questions => crate::tr!("Inbox"),
             Self::Sessions => "Directs",
             Self::Releases => crate::tr!("Releases"),
             Self::ProjectActivity => crate::tr!("Projektaktivität"),
@@ -99,7 +87,6 @@ impl Page {
             Self::Memorizer => "Memorizer",
             Self::Merger => "Merger",
             Self::Diagnostics => "Log",
-            Self::Notifications => crate::tr!("Benachrichtigungen"),
             Self::Settings => crate::tr!("Einstellungen"),
             Self::Overview => "Overview",
             Self::Infrastructure => "Infrastructure",
@@ -109,10 +96,8 @@ impl Page {
         matches!(
             self,
             Self::Overview
-                | Self::Questions
                 | Self::Infrastructure
                 | Self::Diagnostics
-                | Self::Notifications
                 | Self::Settings
         )
     }
@@ -134,7 +119,7 @@ impl Target {
         match self {
             Self::Task(..) => crate::tr!("Zur Aufgabe"),
             Self::Questions(..) => crate::tr!("Zur Rückfrage"),
-            Self::IntentProblem(..) => crate::tr!("Zur Inbox"),
+            Self::IntentProblem(..) => crate::tr!("Zum Intent"),
             Self::Session(..) => crate::tr!("Zur Session"),
             Self::RunDetails(..) => crate::tr!("Laufdetails …"),
             Self::Release(..) => crate::tr!("Zum Release"),
@@ -441,7 +426,7 @@ pub fn question_under_automation(q: &Question) -> bool {
     q.state == QuestionState::Pending && q.orchestration_note == QUESTION_AUTOMATION_PENDING
 }
 
-pub fn inbox_question(q: &Question) -> bool {
+pub fn visible_question(q: &Question) -> bool {
     !q.is_factory_handoff() && (needs_answer(q) || q.state == QuestionState::AnswerQueued) && !question_under_automation(q)
 }
 
@@ -466,44 +451,18 @@ pub(crate) fn has_saved_answer(q: &Question) -> bool {
     q.answer.as_ref().is_some_and(|answer| !answer.is_null())
 }
 
-pub struct DiscussionInboxEntry<'a> {
-    pub command: &'a RunnerCommand,
-    pub ticket: Option<&'a Ticket>,
-    pub open: bool,
+pub(crate) fn intent_clarification(question: &Question, ticket: &Ticket) -> bool {
+    question.state == QuestionState::Pending
+        && question.external.external_id.starts_with("intent-clarification-")
+        && question.external.payload["ticket_id"] == ticket.id.to_string()
+        && ticket.execution_command.is_some_and(|id| question.external.payload["source_command_id"] == id.to_string())
 }
 
-pub fn inbox_discussions(s: &Snapshot, project: ProjectId) -> Vec<DiscussionInboxEntry<'_>> {
-    let discussed_roots: std::collections::BTreeSet<_> = s.questions.iter()
-        .filter(|q| !question_under_automation(q))
-        .filter_map(|q| s.commands.iter().find(|c| c.id == q.command_id))
-        .filter(|c| c.agent_spec.as_ref().is_some_and(|spec| spec.discussion))
-        .map(RunnerCommand::session_root)
-        .collect();
-    let mut seen = std::collections::BTreeSet::new();
-    s.commands.iter().rev().filter_map(|command| {
-        let root = command.session_root();
-        if !command.agent_spec.as_ref().is_some_and(|spec| spec.discussion) || !seen.insert(root)
-        {
-            return None;
-        }
-        let stream = s.streams.iter().find(|w| w.id == command.stream_id && w.project_id == project)?;
-        let ticket = s.tickets.iter().find(|t| t.project_id == project && t.execution_command == Some(command.id))
-            .or_else(|| {
-                let [id] = stream.ticket_ids.as_slice() else { return None };
-                s.tickets.iter().find(|t| t.id == *id && t.project_id == project)
-            });
-        let open = ticket.is_some_and(|t| matches!(t.status,
-            TicketState::DiscussionNeedsReply | TicketState::DiscussionNeedsDecision)
-            && t.execution_command == Some(command.id));
-        (open || discussed_roots.contains(&root)).then_some(DiscussionInboxEntry { command, ticket, open })
-    }).collect()
+pub fn active_intent_problems(s: &Snapshot, project: ProjectId) -> impl Iterator<Item = (&IntentProblem, &Ticket)> {
+    intent_problems_for_status(s, project, false)
 }
 
-pub fn inbox_problems(s: &Snapshot, project: ProjectId) -> impl Iterator<Item = (&IntentProblem, &Ticket)> {
-    inbox_problems_for_tab(s, project, false)
-}
-
-pub fn inbox_problems_for_tab(s: &Snapshot, project: ProjectId, archived: bool) -> impl Iterator<Item = (&IntentProblem, &Ticket)> {
+pub fn intent_problems_for_status(s: &Snapshot, project: ProjectId, archived: bool) -> impl Iterator<Item = (&IntentProblem, &Ticket)> {
     s.intent_problems.iter().filter_map(move |problem| {
         let ticket = s.tickets.iter().find(|t| t.id == problem.ticket_id && t.project_id == project)?;
         let active = ticket.status.requires_attention()
@@ -585,7 +544,7 @@ fn waits_for_answer(s: &Snapshot, c: &RunnerCommand, use_phase_hint: bool) -> bo
         return false;
     }
     let questions = || s.questions.iter().filter(|q| q.command_id == c.id);
-    questions().any(|q| needs_answer(q) && inbox_question(q))
+    questions().any(|q| needs_answer(q) && visible_question(q))
         || (use_phase_hint && c.state == CommandState::Accepted && questions().next().is_none()
             && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::WaitingInput))
 }
@@ -1315,8 +1274,6 @@ mod tests {
     use super::*;
     #[test]
     fn pages_are_scoped_and_time_is_safe() {
-        assert!(Page::Notifications.global());
-        assert!(Page::Questions.global());
         assert_eq!(Page::Tasks.title(), "Intents");
         assert!(!timestamp(0).is_empty());
     }

@@ -23,7 +23,6 @@ pub enum ProjectSection {
     Limits,
     Supervisor,
     Devices,
-    AndroidPush,
     Language,
 }
 impl ProjectSection {
@@ -36,13 +35,12 @@ impl ProjectSection {
         Self::Limits,
         Self::Supervisor,
     ];
-    pub const FACTORY: [Self; 7] = [
+    pub const FACTORY: [Self; 6] = [
         Self::Models,
         Self::DefaultModels,
         Self::Skills,
         Self::Mcps,
         Self::Devices,
-        Self::AndroidPush,
         Self::Language,
     ];
     pub fn title(self) -> &'static str {
@@ -58,7 +56,6 @@ impl ProjectSection {
             Self::Limits => "Limits",
             Self::Supervisor => "Supervisor",
             Self::Devices => crate::tr!("Geräte und Zugänge"),
-            Self::AndroidPush => crate::tr!("Android-Push"),
             Self::Language => if crate::i18n::is_german() { "Sprache" } else { crate::tr!("Language") },
         }
     }
@@ -71,214 +68,6 @@ pub struct ProjectSettings {
     batch: Option<SaveBatch>,
     confirm_close: bool,
     language_draft: Option<crate::i18n::Language>,
-    android_push: AndroidPush,
-}
-
-const ANDROID_PUSH_PATH: &str = "/v1/android-push/settings";
-
-#[derive(Default)]
-struct AndroidPush {
-    attempted: bool,
-    request: Option<(u64, bool)>,
-    status: Option<Value>,
-    enabled: bool,
-    label: String,
-    app_json: String,
-    service_json: String,
-    picker: Option<(bool, std::sync::mpsc::Receiver<Result<Option<String>, ()>>)>,
-}
-
-impl AndroidPush {
-    fn pick(&mut self, ctx: &egui::Context, private: bool) {
-        let ctx = ctx.clone();
-        let (send, receive) = std::sync::mpsc::channel();
-        self.picker = Some((private, receive));
-        std::thread::spawn(move || {
-            use std::io::Read;
-            let result = (|| {
-                let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() else {
-                    return Ok(None);
-                };
-                let mut content = String::new();
-                std::fs::File::open(path).map_err(|_| ())?.take(65_537).read_to_string(&mut content).map_err(|_| ())?;
-                if content.len() > 65_536 { return Err(()); }
-                Ok(Some(content))
-            })();
-            let _ = send.send(result);
-            ctx.request_repaint();
-        });
-    }
-
-    fn settle_picker(&mut self, app: &mut App) {
-        use std::sync::mpsc::TryRecvError;
-        let Some((private, receiver)) = &self.picker else { return };
-        let result = match receiver.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err(()),
-        };
-        let private = *private;
-        self.picker = None;
-        match result {
-            Ok(Some(text)) if private => self.service_json = text,
-            Ok(Some(text)) => self.app_json = text,
-            Ok(None) => {},
-            Err(()) => app.notice_error(crate::tr!("Firebase-Datei konnte nicht gelesen werden.")),
-        }
-    }
-
-    fn send(&mut self, app: &mut App, save: bool) {
-        let id = app.next_request;
-        app.next_request += 1;
-        app.in_flight.insert(id);
-        let body = if save {
-            json!({
-                "enabled":self.enabled, "label":self.label,
-                "app_json":(!self.app_json.trim().is_empty()).then_some(self.app_json.trim()),
-                "service_json":(!self.service_json.trim().is_empty()).then_some(self.service_json.trim()),
-            })
-        } else { Value::Null };
-        app.backend.request(id, if save { "PUT" } else { "GET" }.into(), ANDROID_PUSH_PATH.into(), body);
-        self.request = Some((id, save));
-    }
-
-    fn settle(&mut self, app: &mut App) {
-        let Some((id, save)) = self.request else { return };
-        let Some(response) = app.responses.remove(&id) else { return };
-        self.request = None;
-        match response {
-            Ok(status) => {
-                self.enabled = status["enabled"] == true;
-                self.label = status["label"].as_str().unwrap_or_default().into();
-                self.status = Some(status);
-                if save {
-                    self.app_json.clear();
-                    self.service_json.clear();
-                    app.notice_success(crate::tr!("Android-Push gespeichert."));
-                }
-            }
-            Err(error) => {
-                let notice = if !save {
-                    crate::tr!("Android-Push konnte nicht geladen werden.")
-                } else if error.message.starts_with("Firebase Android app configuration invalid") {
-                    crate::tr!("Prüfe die google-services.json für com.trigonmedia.yoloforge.")
-                } else if error.message.starts_with("Firebase service account key invalid") {
-                    crate::tr!("Prüfe den privaten Firebase-Dienstkontoschlüssel.")
-                } else if error.message.starts_with("Firebase project IDs do not match") {
-                    crate::tr!("Beide Firebase-Dateien müssen aus demselben Projekt stammen.")
-                } else {
-                    crate::tr!("Android-Push konnte nicht gespeichert werden. Details stehen im Log.")
-                };
-                app.action_errors.push((crate::overview::now_ms(), error.message));
-                app.notice_error(notice);
-            }
-        }
-    }
-
-    fn can_save(&self, app: &App) -> bool {
-        app.online && app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin)
-            && self.request.is_none() && !self.label.trim().is_empty()
-            && self.status.as_ref().is_some_and(|s| {
-                let app_changed = !self.app_json.trim().is_empty();
-                let key_changed = !self.service_json.trim().is_empty();
-                if s["configured"] == true {
-                    self.enabled != (s["enabled"] == true) || s["label"] != self.label.trim() || app_changed || key_changed
-                } else { app_changed && key_changed }
-            })
-    }
-
-    fn show(&mut self, ui: &mut egui::Ui, app: &mut App) {
-        if !app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin) {
-            ui.label(crate::tr!("Nur Factory-Admins können Android-Push einrichten."));
-            return;
-        }
-        let Some(status) = &self.status else {
-            if self.request.is_some() { ui.spinner(); }
-            else if design::button(ui, egui::Button::new(crate::tr!("Konfiguration laden")), design::offline(app.online)).clicked() {
-                self.send(app, false);
-            }
-            return;
-        };
-        let configured = status["configured"] == true;
-        if let Some(project) = status["project_id"].as_str() {
-            ui.label(format!("Firebase: {project}"));
-        }
-        if !configured {
-            ui.label(crate::tr!("Für die Ersteinrichtung brauchst du zwei Dateien aus demselben Firebase-Projekt. Lade google-services.json in den Projekteinstellungen unter „Meine Apps“ für com.trigonmedia.yoloforge herunter. Den privaten JSON-Schlüssel findest du unter „Dienstkonten“ oder erstellst ihn dort neu."));
-        }
-        ui.add_space(design::SETTINGS_FIELD_GAP);
-        design::action_scope(ui, design::offline(app.online), |ui| {
-            design::action_widget(ui, egui::Checkbox::new(&mut self.enabled, crate::tr!("Android-Push aktivieren")), None);
-            ui.add_space(design::SETTINGS_FIELD_GAP);
-            design::settings_field(ui, crate::tr!("Factory-Name in der Benachrichtigung"), |ui| {
-                ui.add(design::singleline(&mut self.label).desired_width(f32::INFINITY)
-                    .hint_text(design::input_hint(crate::tr!("z. B. Büro-Factory"))));
-            });
-            let public_file = design::settings_field(ui, "google-services.json", |ui| {
-                ui.add(design::multiline(&mut self.app_json).desired_width(f32::INFINITY).desired_rows(3)
-                    .hint_text(design::input_hint(if configured { crate::tr!("Leer lassen, um die Datei zu behalten") }
-                        else { crate::tr!("JSON-Inhalt einfügen") })));
-                design::button(ui, egui::Button::new(crate::tr!("Firebase-App-Datei auswählen …")),
-                    design::offline(app.online).or(design::picking(self.picker.is_some()))).clicked()
-            });
-            let private_file = design::settings_field(ui, crate::tr!("Privater Firebase-Dienstkontoschlüssel (JSON)"), |ui| {
-                let mut output = design::multiline(&mut self.service_json).id_salt("android-push-private-key")
-                    .password(true).desired_width(f32::INFINITY).desired_rows(2)
-                    .hint_text(design::input_hint(if configured { crate::tr!("Leer lassen, um den Schlüssel zu behalten") }
-                        else { crate::tr!("JSON-Inhalt einfügen") })).show(ui);
-                output.state.clear_undoer();
-                output.state.store(ui.ctx(), output.response.id);
-                #[cfg(test)]
-                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-android-push-key"), (output.response.rect, ui.clip_rect())));
-                design::button(ui, egui::Button::new(crate::tr!("Dienstkonto-Datei auswählen …")),
-                    design::offline(app.online).or(design::picking(self.picker.is_some()))).clicked()
-            });
-            if public_file || private_file { self.pick(ui.ctx(), private_file); }
-        });
-    }
-}
-
-#[cfg(test)]
-mod android_push_tests {
-    use super::*;
-
-    #[test]
-    fn android_push_key_remains_masked_and_settings_save_is_reachable() {
-        for size in [egui::vec2(780.0, 610.0), egui::vec2(1560.0, 1000.0)] {
-            let mut app = crate::tests::fixture();
-            app.online = true;
-            app.access = Some(AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
-            let mut settings = ProjectSettings::factory();
-            settings.selected = ProjectSection::AndroidPush;
-            settings.android_push.status = Some(json!({"enabled":true,"configured":true,"label":"Factory"}));
-            settings.android_push.enabled = true;
-            settings.android_push.label = "Factory".into();
-            settings.android_push.service_json = "sensitive-fixture-do-not-display".into();
-            assert!(settings.android_push.can_save(&app));
-            app.factory_settings = Some(settings);
-            let ctx = app.backend.context().clone();
-            let mut dialog = Dialog::FactorySettings;
-            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-            let mut output = None;
-            for _ in 0..2 {
-                output = Some(ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
-                    assert!(!dialog.show(ctx, &mut app));
-                }));
-            }
-            let (editor, clip): (egui::Rect, egui::Rect) =
-                ctx.data(|data| data.get_temp(egui::Id::new("test-android-push-key"))).unwrap();
-            let save: egui::Rect = ctx.data(|data| data.get_temp(egui::Id::new("test-settings-save"))).unwrap();
-            assert!(screen.contains_rect(save), "{size:?}: {save:?}");
-            assert!(clip.bottom() <= save.top(), "the form, not the footer, scrolls");
-            if size.x > 1000.0 {
-                assert!(clip.contains_rect(editor), "the key field is visible in the larger window");
-            }
-            let mut visible = vec![];
-            for shape in output.unwrap().shapes { crate::tests::shape_text(&shape.shape, &mut visible); }
-            assert!(!visible.iter().any(|text| text.contains("sensitive-fixture")));
-            assert!(app.settings.pending.is_empty());
-        }
-    }
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -344,7 +133,6 @@ impl ProjectSettings {
             batch: None,
             confirm_close: false,
             language_draft: None,
-            android_push: Default::default(),
         }
     }
     pub fn factory() -> Self {
@@ -355,7 +143,6 @@ impl ProjectSettings {
             batch: None,
             confirm_close: false,
             language_draft: None,
-            android_push: Default::default(),
         }
     }
     pub fn persist(&self, app: &mut App) {
@@ -411,12 +198,9 @@ impl ProjectSettings {
     }
 
     fn show_factory_dialog(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
-        self.android_push.settle(app);
-        self.android_push.settle_picker(app);
         let bottom = ui.cursor().top() + height;
         let view_height = (height - design::SETTINGS_FOOTER_HEIGHT - 24.0).max(24.0);
-        let saving = app.language_save.is_some() || crate::model_settings::factory_defaults_saving(app)
-            || self.android_push.request.is_some_and(|(_, save)| save);
+        let saving = app.language_save.is_some() || crate::model_settings::factory_defaults_saving(app);
         let view_close = design::action_scope(ui, design::saving(saving), |ui| {
             ui.set_max_height(view_height);
             self.show_mode(ui, app, view_height, false)
@@ -426,7 +210,7 @@ impl ProjectSettings {
             egui::Stroke::new(1.0_f32, design::SEPARATOR_COLOR));
         let language = self.language_draft.filter(|language| *language != app.settings.language);
         let (save, cancel) = design::settings_footer(ui, bottom, |ui| {
-            let can_save = language.is_some() || crate::model_settings::factory_defaults_can_save(app) || self.android_push.can_save(app);
+            let can_save = language.is_some() || crate::model_settings::factory_defaults_can_save(app);
             let blocked = if can_save { None } else {
                 design::offline(app.online).or(Some(crate::tr!("Keine speicherbaren Änderungen vorhanden.")))
             };
@@ -440,7 +224,6 @@ impl ProjectSettings {
             (save.clicked(), cancel.clicked())
         });
         if save {
-            if self.android_push.can_save(app) { self.android_push.send(app, true); }
             crate::model_settings::save_factory_defaults(app);
             if let Some(language) = language {
                 let mut settings = app.settings.clone();
@@ -833,20 +616,6 @@ impl ProjectSettings {
                   ) {
                      design::section_heading(ui, self.selected.title());
                   }
-                   if self.selected == ProjectSection::AndroidPush {
-                        design::section_heading(ui, self.selected.title());
-                       if app.online && app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin)
-                           && self.android_push.status.is_none() && self.android_push.request.is_none()
-                           && !self.android_push.attempted
-                       {
-                           self.android_push.attempted = true;
-                            self.android_push.send(app, false);
-                        }
-                        egui::ScrollArea::vertical().id_salt("android-push-settings")
-                            .max_height((pane_bottom - ui.cursor().top()).max(0.0))
-                            .show(ui, |ui| self.android_push.show(ui, app));
-                        return;
-                   }
                    if self.selected == ProjectSection::Devices {
                         design::section_heading(ui, self.selected.title());
                   }
@@ -1018,7 +787,6 @@ fn content(app: &mut App, id: Option<ProjectId>, section: ProjectSection) -> Opt
     if id.is_none() {
         let mut result=match section {
              ProjectSection::Devices=>{app.read(crate::tr!("Geräte und Zugänge"),"/v1/devices".into());app.dialog.take()},
-             ProjectSection::AndroidPush=>None,
             _=>None,
         };
         restore_form(app, &mut result);

@@ -99,33 +99,19 @@ Test-Fortsetzungen können zu Recht keine Dateien ändern. Bei angeforderten
 Änderungen muss der Reviewer fehlende Arbeit zur Nacharbeit geben oder den
 Intent als unklar markieren.
 
-## Inbox und Meldungen
+## Rückfragen und Intent-Wiederherstellung
 
-Die Desktop-**Inbox** trennt **Fragen** und **Probleme**. Das Projekt-Badge
-zählt nur offene Entscheidungen. Geht eine passende FAQ-Antwort sofort in
-die Zustellung, erscheint kein Toast. Berechtigungsfragen bleiben während der
-automatischen Prüfung aus der Inbox. Scheitert die Prüfung oder bleiben nach
-zwei Minuten Ergebnisse aus, wird die Frage sichtbar. Der Nutzer kann während
-der Prüfung weiterhin direkt in der Session antworten.
+Native Rückfragen und Berechtigungen stehen in der zugehörigen OpenCode-Session.
+Laufende automatische Antworten und deren Zustellstatus bleiben dort sichtbar.
 
-Ein eskaliertes Problem gehört zum aktuellen Auftrag des Intents. Ein neuer
-Auftrag, die Löschung oder der Abschluss entfernt es aus der Inbox. Explizit
-blockierte Veröffentlichungen aus älteren Serverständen werden nachgetragen;
-ein fehlender Erfolgsnachweis allein erzeugt keinen Eintrag. In der
-Inbox kann der Nutzer den Intent ansehen, einen wiederholbaren Fehler erneut
-einreihen oder einen inaktiven Intent nach Bestätigung löschen. Schlägt der
-Orchestrator eine Fortsetzung in derselben Session oder eine erneute
-Worktree-Vorbereitung vor, zeigt die Inbox die Aktion und den Grund. Die
-Factory führt erst nach Bestätigung die gespeicherte Aktion aus und prüft
-Revision, aktuellen Auftrag und Ausführungsvoraussetzungen erneut. Eine
-wiederholte Zustellung derselben Bestätigung startet keinen zweiten Lauf.
-Eine fest gewählte, nachweislich nicht mehr nutzbare Session erscheint mit dem
-Vorschlag zur Neuzuordnung. Erst nach Zustimmung löst die Factory die Bindung;
-eine vom Orchestrator selbst gewählte, nicht mehr nutzbare Session ersetzt er
-ohne Rückfrage. Auf eine noch laufende Session wartet die Factory weiterhin.
-Statusmeldungen
-bleiben im Verlauf. Nur neuer Handlungsbedarf erzeugt einen Toast, keine
-Routine-Erfolge oder internen Wiederholungen.
+Ein eskaliertes Problem gehört zum aktuellen Auftrag des Intents. Der Intent
+zeigt den konkreten Grund und verfügbare Aktionen, etwa Fortsetzung, erneute
+Worktree-Vorbereitung oder Neuzuordnung der Session. Ist der ursprüngliche
+Runner offline, kann ein Neustart auf einem kompatiblen Runner angeboten werden.
+Factory prüft vor der Ausführung erneut die Revision, die Besitzerzuordnung und
+die Ausführungsvoraussetzungen. Dieselbe Bestätigung startet keinen zweiten Lauf.
+Eine vom Orchestrator gewählte, nicht mehr nutzbare Session ersetzt er ohne
+Rückfrage. Auf eine noch laufende Session wartet die Factory weiterhin.
 
 ## Zurück zum Entwurf
 

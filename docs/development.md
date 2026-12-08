@@ -201,7 +201,7 @@ verwenden. Ergebnisse der PostgreSQL-Verifikation und der vorbereitete
 Die Desktop-GUI fordert `GET /v1/desktop/snapshot?paged_intents=true` an.
 Ältere Clients ohne Opt-in erhalten weiter den bisherigen Snapshot. In der
 schlanken Variante fehlen die vollständigen archivierten Tickets. Kleine
-Verweise bleiben für Sessions, Inbox und kürzlich abgeschlossene Intents in
+Verweise bleiben für Sessions und kürzlich abgeschlossene Intents in
 der Übersicht erhalten. Commands und die OpenCode-Historie ändern sich nicht.
 
 `GET /v1/desktop/projects/{id}/intent-archive` liefert bis zu 50 Zeilen, neueste

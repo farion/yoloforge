@@ -21,7 +21,6 @@ pub(super) fn request_clarification(
         orchestration_note: String::new(),
     };
     super::structured_storage::save_question(tx, &value)?;
-    super::inbox::question(tx,&value,None)?;
     event(tx, "question.created", id.to_string(), &value)
 }
 
@@ -42,6 +41,20 @@ pub(super) fn clarification_answer(
         params![ticket.id.to_string(), ticket.execution_command.map(|id| id.to_string()), stage],
     )?.pop();
     Ok(q.map(|q| serde_json::json!({"question":q.external.payload["fields"][0]["title"],"answer":q.answer})))
+}
+
+/// A recovery controller can live outside the Intent's command history.
+pub(super) fn pending_intent_clarifications(
+    tx: &Transaction<'_>, ticket: TicketId, source: Option<CommandId>,
+) -> Result<Vec<Question>> {
+    let Some(source) = source else { return Ok(Vec::new()); };
+    super::structured_storage::query_questions(tx, &format!(
+        "SELECT {} FROM questions q JOIN question_native n ON n.question_id=q.id
+         WHERE n.clarification_ticket_id=convert_to($1,'UTF8')
+         AND n.clarification_source_command=convert_to($2,'UTF8')
+         AND q.external_id COLLATE \"C\" ILIKE 'intent-clarification-%' AND q.state='pending'
+         ORDER BY q.rowid DESC LIMIT 2", super::structured_storage::QUESTION_HEADER_COLS),
+        params![ticket.to_string(), source.to_string()])
 }
 
 pub(super) fn close_intent_clarifications(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
@@ -97,14 +110,12 @@ fn answer_intent_clarification(tx: &Transaction<'_>, value: &mut Question, body:
 }
 
 pub(super) fn save(tx: &Transaction<'_>, question: &mut Question) -> Result<()> {
-    let previous=super::inbox::previous_question(tx,question.id)?;
     question.update_seq.0 = question
         .update_seq
         .0
         .checked_add(1)
         .ok_or(StoreError::Internal)?;
     super::structured_storage::save_question(tx, question)?;
-    super::inbox::question(tx,question,previous)?;
     event(tx, "question.updated", question.id.to_string(), question)
 }
 pub(super) fn load(tx: &Transaction<'_>, id: QuestionId) -> Result<Question> {
@@ -259,7 +270,6 @@ impl Store {
                     super::question_orchestrator::try_documented_form(&tx, &value)?;
                     value = load(&tx, value.id)?;
                 }
-                super::inbox::question(&tx,&value,None)?;
                 // A tool call proposes an action; neither saving a draft nor
                 // enqueueing it is implicit. Only an explicit answer may proceed.
                 super::directs::intent_request(&tx, &command, &value)?;

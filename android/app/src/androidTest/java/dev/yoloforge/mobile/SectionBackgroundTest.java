@@ -18,7 +18,7 @@ public final class SectionBackgroundTest {
         var artwork=new HashSet<String>();
         for(var section:MainActivity.Section.values()){
             var drawable=background.drawable(assets,section.artwork);
-            if(section==MainActivity.Section.LOG||section==MainActivity.Section.INBOX){
+            if(section==MainActivity.Section.LOG){
                 assertNull(drawable);
                 continue;
             }

@@ -35,7 +35,7 @@ neu angelegt; belegte Nicht-Git-Ordner werden zuvor vollständig als
 `.factory-sync-backup-<id>` daneben aufbewahrt. Aktive Feature-Branches bleiben
 unverändert, wenn nur ihre Basisbranch-Referenz abgeglichen werden muss.
 Checkouts, die Git nicht prüfen kann (z. B. wegen anderer Besitzverhältnisse
-oder defekter `.git`-Metadaten), werden dabei nicht verschoben. Die Inbox nennt
+oder defekter `.git`-Metadaten), werden dabei nicht verschoben. Die Projektsynchronisierung nennt
 den Blocker und einen nächsten Schritt. Unter Windows muss die Prüfung des
 Projektordners mit Git unter demselben Konto wie der Runner erfolgen.
 Ungetrackte Dateien, die dem Checkout nicht im Weg stehen, bleiben erhalten.
@@ -81,7 +81,7 @@ Datensicherung der Factory.** `factoryd` und die Runner benötigen Git.
 - Der Sync wird erst **nach** dem geprüften Checkout-Abgleich quittiert.
   Lokale Entwürfe, fehlende Projektordner und Git-Dateikonflikte werden nicht
   überschrieben oder nur ins Log geschrieben: Der Runner meldet den Blocker an
-  die Factory, die Inbox zeigt ihn auch bei vorhandenem älteren Basiscommit.
+  die Factory, die Projektsynchronisierung zeigt ihn auch bei vorhandenem älteren Basiscommit.
   Nach dem Beheben wird automatisch erneut synchronisiert.
 - Die Runner-Kacheln unter **Infrastruktur** zeigen, für wie viele Projekte
   der Runner den aktuellen Basiscommit noch nicht bestätigt hat. Gezählt
@@ -89,7 +89,7 @@ Datensicherung der Factory.** `factoryd` und die Runner benötigen Git.
   über alle angezeigten Runner: dunkler Punkt ohne bestätigten Abgleich,
   blaues Quadrat bei aktuellem Stand, Farbwechsel während eines gemeldeten
   Abgleichs. Ein Offline-Runner zählt nicht als aktuell bestätigt.
-- Unvereinbare Dateiänderungen bleiben in der Inbox sichtbar und sperren neue
+- Unvereinbare Dateiänderungen bleiben in der Projektsynchronisierung sichtbar und sperren neue
   Intents auf dem alten Stand; bestehende Arbeit wird nicht verworfen.
   Die Konfliktcommits werden zusätzlich als
   `refs/yoloforge/sync-conflicts/<oid>` in die Projektordner übertragen.

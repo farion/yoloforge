@@ -337,12 +337,6 @@ impl App {
             self.settings_dirty = true;
             self.dialog = Some(Dialog::FactorySettings);
         }
-        if matches!(self.page(), Page::Questions | Page::Notifications) && crate::inbox_view::supported(self) {
-            // These saved destinations predate the Inbox dialog.
-            let active_tab = self.active_tab;
-            self.set_page(Page::Tasks);
-            self.active_tab = active_tab;
-        }
         let snapshot = self.snapshot.clone();
         let projects = self.available_projects().to_vec();
         egui::TopBottomPanel::top("tabs")
@@ -443,10 +437,9 @@ impl App {
                             }
                             ui.add_space(10.0);
                               for page in [
-                                  Page::Tasks, Page::Questions,
+                                  Page::Tasks,
                                   Page::Sessions, Page::Releases, Page::ProjectActivity, Page::Synchronization,
                                ] {
-                                   if page==Page::Questions&&crate::inbox_view::supported(self) {continue;}
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
                                   let (badges, hint) = if page == Page::Tasks && !self.online {
@@ -535,11 +528,9 @@ impl App {
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-overview-navigation-attention"), attention));
                               for page in [
                                 Page::Overview,
-                                Page::Notifications,
                                 Page::Infrastructure,
                                 Page::Diagnostics,
                              ] {
-                                   if page==Page::Notifications&&crate::inbox_view::supported(self) {continue;}
                                   let blocked = design::offline(self.online || page.available_offline());
                                   let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                      let selected = self.page() == page;
@@ -583,13 +574,7 @@ impl App {
                                               ),
                                           }
                                       } else {
-                                         let unread = (page == Page::Notifications).then(|| (
-                                              usize::try_from(if crate::inbox_view::supported(self) {
-                                                  self.inbox.badge.unwrap_or(0)
-                                              } else {self.visible_unread_notifications(&self.notification_reads_pending())}).unwrap_or(usize::MAX),
-                                              BLUE,
-                                         ));
-                                         design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected, unread)
+                                         design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected, None)
                                      }
                                  }).inner;
                                  let row = design::disabled_tooltip(row, blocked);
@@ -685,12 +670,11 @@ impl App {
                     Page::Tasks=>"tasks",
                     Page::Overview=>"overview",
                     Page::Infrastructure=>"infrastructure",
-                    Page::Questions=>"questions",
                     Page::Sessions|Page::ProjectActivity|Page::Orchestrator|Page::Reviewer|
                         Page::Supervisor|Page::Memorizer|Page::Merger=>"sessions",
                     _=>"metadata",
                 }.into();
-                if matches!(query.view.as_str(),"tasks"|"sessions"|"questions") { query.q=self.query.clone(); }
+                if matches!(query.view.as_str(),"tasks"|"sessions") { query.q=self.query.clone(); }
                 if query.view=="tasks" {
                     query.bucket=match self.task_filter { 1=>Bucket::Draft,2=>Bucket::Archive,_=>Bucket::Active };
                 }
@@ -704,12 +688,6 @@ impl App {
                     query.role=match role {
                         Page::Sessions=>"directs",Page::ProjectActivity=>"activity",Page::Orchestrator=>"orchestrator",Page::Reviewer=>"reviewer",
                         Page::Supervisor=>"supervisor",Page::Memorizer=>"memorizer",Page::Merger=>"merger",_=>"",
-                    }.into();
-                }
-                if query.view=="questions" {
-                    query.closed=self.show_answered;
-                    query.inbox=match self.inbox_filter {
-                        InboxFilter::All=>"all",InboxFilter::Questions=>"questions",InboxFilter::Problems=>"problems",
                     }.into();
                 }
                 if query.view=="overview" && !self.factory_flow.project_only { query.project=None; }
@@ -783,12 +761,10 @@ impl App {
                       Page::Tasks => self.tasks(ui),
                      Page::Releases => {},
                      Page::Synchronization => {},
-                    Page::Questions => self.questions(ui),
                     Page::Sessions | Page::ProjectActivity | Page::Orchestrator | Page::Reviewer | Page::Supervisor | Page::Memorizer | Page::Merger => {
                         self.session_list(ui, self.page())
                     }
                     Page::Diagnostics => self.diagnostics(ui),
-                    Page::Notifications => self.notifications_view(ui),
                     Page::Settings => {}
                     Page::Overview | Page::Infrastructure => {}
                 }
@@ -845,8 +821,7 @@ impl App {
         let project = header_project(self);
         let project_id = project.map(|project| project.id);
         let gap = ui.spacing().item_spacing.x;
-        let show_inbox=crate::inbox_view::supported(self);
-        let button_count=if show_inbox {3.0} else {2.0};
+        let button_count=2.0;
         let local_width = if project.is_some() { HeaderItem::MIN_WIDTH } else { 0.0 };
         let buttons = button_count * (design::ICON_BUTTON_SIZE + gap) + if project.is_some() { gap } else { 0.0 };
         let available = (budget - buttons).max(HeaderItem::MIN_WIDTH + local_width);
@@ -873,10 +848,6 @@ impl App {
             &mut actions, egui_phosphor::regular::GEAR,
             crate::tr!("Factory-Einstellungen"), design::offline(self.online),
         );
-        if show_inbox {
-            let inbox=crate::inbox_view::header(self,&mut actions);
-            if inbox.clicked() {self.dialog = Some(Dialog::Inbox);}
-        }
         let local = personal.map(|personal| actions.push_id("local-copy", |ui| personal.show(ui)).inner);
         let mut runner_clicked = None;
         if show_runners {
@@ -1404,7 +1375,7 @@ impl App {
         // Reusing the previous view's anchor can clip the first rows after a
         // view/filter switch (and legacy snapshots have no desktop_window).
         hash_of((self.server.clone(),self.page(),self.settings.project,self.query.clone(),
-            self.task_filter,self.sessions_closed,self.show_answered,self.inbox_filter as u8,
+            self.task_filter,self.sessions_closed,
             self.desktop_window.as_ref()
             .map(|(query,_,_,_,_)|format!("{:?}",crate::scroll_window::scope(query.clone())))))
     }
@@ -1667,301 +1638,7 @@ impl App {
                 ui.collapsing(crate::tr!("Alle Aufgaben-Metadaten"), |ui| json_read(ui, &json!(t)));
             });
     }
-    fn questions(&mut self, ui: &mut egui::Ui) {
-        let Some(s) = self.snapshot.clone() else {
-            return;
-        };
-        let Some(project) = self.settings.project else {
-            return;
-        };
-        let (current, archived): (Vec<_>, Vec<_>) = question_task_groups(&s, project, false)
-            .into_iter().chain(question_task_groups(&s, project, true))
-            .filter_map(|mut group| {
-                group.questions.retain(|q| !question_under_automation(q));
-                (!group.questions.is_empty()).then_some(group)
-            }).partition(|group| group.questions.iter().any(inbox_question));
-        let mut selected = usize::from(self.show_answered);
-        let filter = self.inbox_filter;
-        let discussions = inbox_discussions(&s, project);
-        // A confirmed cache base does not prove that the local checkouts have
-        // caught up. Never hide failed sync behind an older usable base.
-        let sync_conflict = crate::project_sync_view::state(self, project)
-            .filter(|state| state.head.is_none() || !state.conflict.is_empty() || !state.blocked.is_empty()).cloned();
-        let tabs = [
-            (crate::tr!("Offen"), if filter == InboxFilter::Problems { 0 } else { current.len() + discussions.iter().filter(|d| d.open).count() }
-                + if filter == InboxFilter::Questions { 0 } else { inbox_problems(&s, project).count() + usize::from(sync_conflict.is_some()) }),
-            (crate::tr!("Archiv"), if filter == InboxFilter::Problems { 0 } else { archived.len() + discussions.iter().filter(|d| !d.open).count() }
-                + if filter == InboxFilter::Questions { 0 } else { inbox_problems_for_tab(&s, project, true).count() }),
-        ];
-        design::section_toolbar_extras(
-            ui,
-            "question",
-            &mut self.query,
-            match filter {
-                InboxFilter::All => crate::tr!("Inbox durchsuchen …"),
-                InboxFilter::Questions => crate::tr!("Fragen durchsuchen …"),
-                InboxFilter::Problems => crate::tr!("Probleme durchsuchen …"),
-            },
-            &tabs,
-            &mut selected,
-            |_| {},
-            design::SECTION_FILTER_WIDTH,
-            |ui| {
-                let _filter = design::section_filter(ui, crate::tr!("Inbox filtern"), &mut self.inbox_filter,
-                    &[(InboxFilter::All, crate::tr!("Alle")), (InboxFilter::Questions, crate::tr!("Fragen")),
-                        (InboxFilter::Problems, crate::tr!("Probleme"))]);
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-inbox-filter"), _filter.rect));
-            },
-        );
-        self.show_answered = selected == 1;
-        let needle = if s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {
-            String::new()
-        } else { self.query.to_lowercase() };
-        let mut groups = if self.show_answered {
-            archived
-        } else {
-            current
-        };
-        groups.retain(|group| {
-            needle.is_empty()
-                || group.task.to_lowercase().contains(&needle)
-                || group.ticket_key.to_lowercase().contains(&needle)
-                || group.command.session_id().to_lowercase().contains(&needle)
-                || group.questions.iter().any(|q| {
-                    q.external
-                        .payload
-                        .to_string()
-                        .to_lowercase()
-                        .contains(&needle)
-                        || q.orchestration_note.to_lowercase().contains(&needle)
-                        || s.commands
-                            .iter()
-                            .find(|c| c.id == q.command_id)
-                            .is_some_and(|c| session_title(&s, c).to_lowercase().contains(&needle))
-                })
-        });
-        let problems: Vec<_> = inbox_problems_for_tab(&s, project, self.show_answered).filter(|(problem, ticket)|
-            needle.is_empty() || [&ticket.key, &ticket.title, &problem.reason]
-                .into_iter().any(|text| text.to_lowercase().contains(&needle))).collect();
-        let show_problems = self.inbox_filter != InboxFilter::Questions;
-        // State-only blockers need no synthetic command or historical event.
-        // The server pages these entries under unresolved/<Intent ID>.
-        let state_blockers:Vec<_>=s.tickets.iter().filter(|ticket|show_problems && !self.show_answered
-            && ticket.status.requires_attention()
-            && self.desktop_inbox_order.contains_key(&format!("unresolved/{}",ticket.id))).collect();
-        let sync_conflict = sync_conflict.filter(|state| show_problems && !self.show_answered
-            && (needle.is_empty() || crate::tr!("Projektstand nicht synchronisiert").to_lowercase().contains(&needle)
-                || crate::tr!("Projekt kann noch nicht starten").to_lowercase().contains(&needle)
-                || state.blocked.values().any(|reason| reason.to_lowercase().contains(&needle))));
-        let discussions: Vec<_> = discussions.into_iter().filter(|d| {
-            self.inbox_filter != InboxFilter::Problems && d.open != self.show_answered
-                && (needle.is_empty() || crate::tr!("Diskussion").to_lowercase().contains(&needle)
-                    || session_title(&s, d.command).to_lowercase().contains(&needle)
-                    || d.ticket.is_some_and(|t| [&t.key, &t.title].iter().any(|text| text.to_lowercase().contains(&needle))))
-        }).collect();
-        if self.inbox_filter == InboxFilter::Problems {
-            groups.clear();
-        }
-        if groups.is_empty() && discussions.is_empty() && state_blockers.is_empty() && sync_conflict.is_none() && (!show_problems || problems.is_empty()) {
-            if self.inbox_filter == InboxFilter::Problems {
-                design::list_empty_state(ui, Page::Questions.icon(), if needle.is_empty() {
-                    if self.show_answered { crate::tr!("Keine archivierten Probleme") }
-                    else { crate::tr!("Keine offenen Probleme") }
-                } else { crate::tr!("Keine passenden Probleme") });
-                return;
-            }
-            let message = if !needle.is_empty() {
-                crate::tr!("Keine passenden Fragen")
-            } else if self.show_answered {
-                crate::tr!("Keine beantworteten Fragen")
-            } else {
-                crate::tr!("Keine Fragen")
-            };
-            design::list_empty_state(ui, egui_phosphor::regular::CHAT_CIRCLE_TEXT, message);
-            return;
-        }
-        enum Row<'a> {
-            StateBlocker(&'a Ticket),
-            Problem((&'a IntentProblem,&'a Ticket)),
-            Discussion(DiscussionInboxEntry<'a>),
-            Question(QuestionTaskGroup<'a>),
-        }
-        impl Row<'_> {
-            fn key(&self) -> String {
-                match self {
-                    Self::StateBlocker(t)=>format!("unresolved/{}",t.id),
-                    Self::Problem((p,_))=>format!("problem/{}",p.ticket_id),
-                    Self::Discussion(d)=>format!("discussion/{}",d.command.id),
-                    Self::Question(g)=>format!("question/{}",g.command.id),
-                }
-            }
-        }
-        let mut items=Vec::new();
-        items.extend(state_blockers.into_iter().map(Row::StateBlocker));
-        if show_problems {items.extend(problems.into_iter().map(Row::Problem));}
-        items.extend(discussions.into_iter().map(Row::Discussion));
-        items.extend(groups.into_iter().map(Row::Question));
-        if s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::SCROLL_CAPABILITY) {
-            items.retain(|row|self.desktop_inbox_order.contains_key(&row.key()));
-            items.sort_by_key(|row|self.desktop_inbox_order[&row.key()]);
-        }
-        let mut keys=Vec::new();
-        if sync_conflict.is_some() {keys.push("project-sync".to_string());}
-        keys.extend(items.iter().map(Row::key));
-        let mut scroll=crate::list_scroll::Scroll::prepare(ui,self.desktop_scroll_scope(),keys);
-        let mut area=egui::ScrollArea::vertical()
-            .id_salt(("inbox", project, self.inbox_filter as u8, self.show_answered)).animated(false);
-        if let Some(offset)=scroll.offset {area=area.vertical_scroll_offset(offset);}
-        let output=area.show(ui, |ui| {
-                if let Some(state) = sync_conflict {
-                    let start=ui.next_widget_position().y;
-                    design::task_row_frame().show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.heading(if state.head.is_none() { crate::tr!("Projekt kann noch nicht starten") }
-                            else { crate::tr!("Projektstand nicht synchronisiert") });
-                        for (runner, reason) in &state.blocked {
-                            let name = s.runners.iter().find(|r| r.id.to_string() == *runner)
-                                .map(|r| r.name.as_str()).unwrap_or("Runner");
-                            ui.label(format!("{name}: {reason}"));
-                        }
-                        if server_supports(&s, factory_protocol::project_sync::INTEGRATION_CAPABILITY) {
-                            if !state.conflict.is_empty() {
-                                ui.label(crate::tr!("Zuerst einen Projektstand auswählen. Andere Commits bleiben gespeichert."));
-                            } else if state.head.is_none() {
-                                ui.label(crate::tr!("Runner mit Zugriff auf die bisherige Git-Quelle verbinden, damit die Factory den Stand prüfen kann."));
-                            }
-                            if ui.link(crate::tr!("Zu Sync")).clicked() { self.set_page(Page::Synchronization); }
-                        } else if !state.conflict.is_empty() {
-                            ui.label(crate::tr!("Die Projektstände sind gesichert. Führe sie zusammen; bei Git-Dateikonflikten löse die Konflikte im Projektordner und committe den Merge."));
-                            let merge = design::button(ui, egui::Button::new(crate::tr!("Stände zusammenführen")), design::offline(self.online));
-                            #[cfg(test)]
-                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-sync-blocker-merge"), merge.rect));
-                            if merge.clicked() {
-                                self.write(crate::tr!("Stände zusammenführen"), "POST", format!("/v1/projects/{project}/sync-resolution"),
-                                    json!({"revision": state.revision}));
-                            }
-                        }
-                        ui.label(crate::tr!("Nach dem Beheben wird automatisch erneut synchronisiert. Lokale Änderungen werden nicht überschrieben."));
-                    });
-                    scroll.record("project-sync",start,ui.next_widget_position().y-start);
-                }
-                for item in items {
-                    match item {
-                    Row::StateBlocker(ticket)=>{
-                        let start=ui.next_widget_position().y;
-                        design::task_row_frame().show(ui,|ui|{
-                            ui.set_width(ui.available_width());
-                            design::ticket_title(ui,design::ListEntryKind::Problem,&ticket.key,&ticket.title,
-                                egui::FontId::proportional(18.0),ui.available_width()).on_hover_text(&ticket.title);
-                             crate::app::status_badge(ui,task_display_status(&s,ticket),intent_pill_color(ticket.status));
-                            ui.label(crate::tr!("Original-Runner verbinden und fehlende Projekt- oder Modellkonfiguration korrigieren. Bei ungeklärtem Altzustand den Originalverlauf prüfen; erst nach bestätigtem Ausführungsende ausdrücklich neu einreihen oder abbrechen. Keine automatische Wiederholung."));
-                            if ui.button(crate::tr!("Intent anzeigen")).clicked(){self.view_intent(ticket.id);}
-                        });
-                        scroll.record(&format!("unresolved/{}",ticket.id),start,ui.next_widget_position().y-start);
-                    }
-                    Row::Problem(pair)=>{
-                        let start=ui.next_widget_position().y;
-                        let key=format!("problem/{}",pair.0.ticket_id);
-                        self.intent_problems(ui,&s,vec![pair]);
-                        scroll.record(&key,start,ui.next_widget_position().y-start);
-                    }
-                    Row::Discussion(entry)=>{
-                    let start=ui.next_widget_position().y;
-                    let root = entry.command.session_root();
-                    let key = entry.ticket.map_or("", |t| t.key.as_str());
-                    let title = entry.ticket.map(task_intent_text)
-                        .unwrap_or_else(|| session_title(&s, entry.command));
-                    ui.push_id(("discussion-inbox", root), |ui| {
-                        design::task_row_frame().show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            design::ticket_title(ui, design::ListEntryKind::Question, key, &title,
-                                egui::FontId::proportional(18.0), ui.available_width()).on_hover_text(&title);
-                             if entry.open {
-                                let status = entry.ticket.map(|t| task_display_status(&s, t))
-                                    .unwrap_or(crate::tr!("Diskussion: Antwort benötigt"));
-                                 crate::app::status_badge(ui, status, AMBER);
-                                if status == crate::tr!("Diskussion: Antwort benötigt") {
-                                    ui.label(crate::tr!("Antworte in der Session, um die Diskussion fortzusetzen. Eine Umsetzung braucht deine ausdrückliche Freigabe."));
-                                } else if status == crate::tr!("Diskussion: Entscheidung benötigt") {
-                                    ui.label(crate::tr!("Wähle in der Session „Umsetzen“ oder „Abschließen“, oder setze die Diskussion mit „Senden“ fort."));
-                                }
-                            } else {
-                                ui.colored_label(MUTED, crate::tr!("Diskussion"));
-                            }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                let button = ui.button(crate::tr!("OpenCode anzeigen"))
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-discussion-inbox-open", root)), button.rect));
-                                if button.clicked() {
-                                    self.open_question_session(project, root);
-                                }
-                            });
-                        });
-                    });
-                    scroll.record(&format!("discussion/{}",entry.command.id),start,ui.next_widget_position().y-start);
-                    }
-                    Row::Question(group)=>{
-                    let start=ui.next_widget_position().y;
-                    let command = group.command;
-                    let aggregate=self.desktop_question_counts.get(&command.id);
-                    let (total, answered) = aggregate.map(|count|(count.total,count.answered))
-                        .unwrap_or_else(||question_group_progress(&group));
-                    let queued=aggregate.map(|count|count.queued>0 && count.needs_answer==0)
-                        .unwrap_or_else(||group.questions.iter().any(|q|q.state==QuestionState::AnswerQueued)
-                            && !group.questions.iter().any(needs_answer));
-                    let (status, color) = if queued
-                    {
-                        (question_status(QuestionState::AnswerQueued), BLUE)
-                    } else {
-                        question_group_pill(total, answered)
-                    };
-                    ui.push_id(command.id, |ui| {
-                        let row = design::task_row_frame().show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = design::TASK_METADATA_LINE_GAP;
-                            ui.horizontal_top(|ui| {
-                                let width = (ui.available_width() - 220.0).max(80.0);
-                                let title = ui.allocate_ui_with_layout(egui::vec2(width,0.0),
-                                    egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                    let full = crate::tr!("Fragen zu: {}", group.task);
-                                     design::ticket_title(ui,design::ListEntryKind::Question,&group.ticket_key,&full,
-                                        egui::FontId::proportional(18.0),width).on_hover_text(full);
-                                }).response;
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    let pill = ui.scope(|ui| crate::app::status_badge(ui,status,color)).response;
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-question-heading",command.id)),(title.rect,pill.rect)));
-                                    #[cfg(not(test))]
-                                    let _ = (title,pill);
-                                });
-                            });
-                            ui.colored_label(MUTED, crate::tr!("{} offen · {} beantwortet", total-answered,answered));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                let button = ui.button(crate::tr!("OpenCode anzeigen"))
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-question-open",command.id)),button.rect));
-                                if button.clicked() {
-                                    self.open_question_session(project, command.session_root());
-                                }
-                            });
-                        });
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-question-row",command.id)),row.response.rect));
-                        #[cfg(not(test))]
-                        let _ = row;
-                    });
-                    scroll.record(&format!("question/{}",command.id),start,ui.next_widget_position().y-start);
-                    }
-                    }
-                }
-            });
-        let edge=scroll.finish(ui,&output);
-        self.load_scroll_edge(edge);
-    }
-    fn intent_problems(&mut self, ui: &mut egui::Ui, s: &Snapshot,
+    pub(crate) fn intent_problems(&mut self, ui: &mut egui::Ui, s: &Snapshot,
         problems: Vec<(&IntentProblem, &Ticket)>,
     ) {
         let inactive_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_INACTIVE_TASK_CAPABILITY);
@@ -1997,7 +1674,7 @@ impl App {
                             IntentSolution::RetryIntegration => crate::tr!("Merge erneut starten"),
                         });
                         if let Some(suggestion) = suggestion { ui.label(suggestion); }
-                        if let Some(mcp) = problem.mcp.as_ref().filter(|_| !self.show_answered) {
+                        if let Some(mcp) = problem.mcp.as_ref() {
                             ui.horizontal_wrapped(|ui| {
                                 if ui.button(crate::tr!("MCP-Einstellungen öffnen")).clicked() {
                                     let mut settings = crate::project_settings::ProjectSettings::factory();
@@ -2026,12 +1703,6 @@ impl App {
                             let busy = resetting || self.settings.pending.iter().any(|r| r.server == self.server
                                 && (r.path == delete_path || r.path == retry_path || r.path == accept_path
                                     || r.path == reset_path || r.path == state_path));
-                            if ui.button(crate::tr!("Anzeigen")).clicked() {
-                                self.view_intent(ticket.id);
-                            }
-                            if self.show_answered {
-                                return;
-                            }
                             if let Some(command) = task_command(s, ticket)
                                 .filter(|c| is_merger(c) && c.state == CommandState::Failed)
                             {
@@ -2043,7 +1714,7 @@ impl App {
                                             crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")))
                                          .or(stream_busy.then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))));
                                 #[cfg(test)]
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-inbox-complete", ticket.id)), confirm.rect));
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-intent-recovery-complete", ticket.id)), confirm.rect));
                                 if confirm.clicked() {
                                     self.confirm_intent_state(ticket, TicketState::Done);
                                 }
@@ -2061,7 +1732,7 @@ impl App {
                                     design::offline(self.online).or(design::pending(busy)).or((!permitted).then_some(
                                         crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt."))));
                                 #[cfg(test)]
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-inbox-accept", ticket.id)), accept.rect));
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-intent-recovery-accept", ticket.id)), accept.rect));
                                 if accept.clicked() {
                                     self.dialog = Some(Dialog::form(crate::tr!("Lösung annehmen"), suggestion, "POST",
                                         accept_path, json!(AcceptIntentSolution { request_id: RequestId::new(),
@@ -2613,150 +2284,6 @@ impl App {
                 });
         });
     }
-    fn notifications_view(&mut self, ui: &mut egui::Ui) {
-        let changed = ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.show_unread_notifications, false, crate::tr!("Alle"));
-            ui.selectable_value(&mut self.show_unread_notifications, true,
-                crate::tr!("Ungelesen ({count})", count = self.unread)).changed()
-        }).inner;
-        if changed && self.show_unread_notifications && !self.unread_notifications_loading {
-            self.unread_notifications_loading = true;
-            self.backend.unread_notifications(None);
-        }
-        let pending = self.notification_reads_pending();
-        let has_unread = self.unread>0;
-        let has_actionable = !self.settings.pending.iter().any(|r| r.server==self.server
-            && r.path=="/v1/notifications/read-all");
-        let blocked = design::offline(self.online)
-            .or((!has_unread).then_some(crate::tr!("Keine ungelesenen Benachrichtigungen vorhanden.")))
-            .or(design::pending(!has_actionable));
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                let label = crate::tr!("Alles als gelesen markieren");
-                let button = design::button(ui, egui::Button::new(format!(
-                    "{}  {label}", egui_phosphor::regular::CHECK,
-                )), blocked);
-                button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, button.enabled(), label));
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-notifications-mark-all"), button.rect));
-                if button.on_hover_text(crate::tr!("Alle Benachrichtigungen als gelesen markieren, auch noch nicht geladene.")).clicked() {
-                    self.write(crate::tr!("Alles als gelesen markieren"),"POST","/v1/notifications/read-all".into(),
-                        serde_json::json!(MarkAllNotifications {request_id:RequestId::new()}));
-                }
-            },
-        );
-        let notifications = (if self.show_unread_notifications { &self.unread_notifications } else { &self.notifications }).clone();
-        if self.show_unread_notifications && self.unread_notifications_loading {
-            ui.spinner();
-        }
-        if notifications.is_empty() && !self.unread_notifications_loading {
-            ui.label(crate::tr!("Noch keine Benachrichtigungen vorhanden. Der serverseitige Verlauf erfasst neue Fragen, Abschlüsse und Fehler ab dem GUI-Backend-Update."));
-        }
-        let snapshot = self.snapshot.clone();
-        egui::ScrollArea::vertical().id_salt("notification-list").auto_shrink([false, false]).show(ui, |ui| {
-            for n in notifications {
-                if self.show_unread_notifications && (n.read || pending.contains(&n.id)) { continue; }
-                let read = n.read || pending.contains(&n.id);
-                let target = self.notification_target(&n);
-                ui.push_id(n.id, |ui| {
-                    let _row = design::task_row_frame().show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        let project = n.project_id.and_then(|id| snapshot.as_ref()?.projects.iter().find(|p| p.id == id))
-                            .map_or("Factory", |p| p.name.as_str());
-                        let key = snapshot.as_ref().and_then(|s| s.tickets.iter().find(|ticket| {
-                            Some(ticket.id) == n.ticket_id
-                                || n.command_id.is_some_and(|id| ticket.execution_command == Some(id))
-                        })).map_or("", |ticket| ticket.key.as_str());
-                        ui.horizontal_top(|ui| {
-                            let width = (ui.available_width() - if read { 0.0 } else { 70.0 }).max(1.0);
-                            ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                let publication = self.publication_notification_status(&n);
-                                let title = publication.unwrap_or(&n.title);
-                                let level = if n.kind == "scheduler.blocked" || publication == Some(crate::tr!("Übernahme blockiert")) {
-                                    TaskHistoryLevel::Error
-                                } else if publication.is_some() {
-                                    TaskHistoryLevel::Warning
-                                } else {
-                                    task_routing_level(title)
-                                };
-                                ui.visuals_mut().override_text_color = Some(design::history_color(level, ui.visuals().text_color()));
-                                 let kind = if n.question_id.is_some() {
-                                     Some(design::ListEntryKind::Question)
-                                 } else if n.kind == INTENT_ATTENTION_EVENT || n.kind == "scheduler.blocked"
-                                     || publication == Some(crate::tr!("Übernahme blockiert"))
-                                 {
-                                     Some(design::ListEntryKind::Problem)
-                                 } else if n.ticket_id.is_some() || !key.is_empty() {
-                                     Some(design::ListEntryKind::Intent)
-                                 } else {
-                                     None
-                                 };
-                                 design::ticket_title(ui, kind, key, title, egui::FontId::proportional(18.0), width)
-                                    .on_hover_text(title);
-                            });
-                            if !read {
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    badge(ui, crate::tr!("Neu"), AMBER);
-                                });
-                            }
-                        });
-                        let footer_height = ui.spacing().interact_size.y.max(
-                            2.0 * ui.text_style_height(&egui::TextStyle::Body) + design::TASK_METADATA_LINE_GAP,
-                        );
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(ui.available_width(), footer_height),
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                            let target = target.unwrap_or(Target::Diagnose(n.project_id));
-                            let _open = ui.button(target.notification_label());
-                            #[cfg(test)]
-                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-notification-open", n.id)), _open.rect));
-                            if _open.clicked() {
-                                self.open_notification(n.id, target);
-                            }
-                            if !read {
-                                let _check = design::icon_button(ui, egui_phosphor::regular::CHECK, crate::tr!("Als gelesen markieren"), design::offline(self.online));
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-notification-check", n.id)), _check.rect));
-                                if _check.clicked() {
-                                    self.mark_notifications_read([n.id]);
-                                }
-                            }
-                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = design::TASK_METADATA_LINE_GAP;
-                                    let _project = ui.add(egui::Label::new(RichText::new(project).color(MUTED)).truncate())
-                                        .on_hover_text(project);
-                                    let _time = ui.colored_label(MUTED, timestamp(n.created_unix_ms));
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|d| d.insert_temp(
-                                        egui::Id::new(("test-notification-metadata", n.id)),
-                                        (_project.rect, _time.rect),
-                                    ));
-                                });
-                            });
-                            },
-                        );
-                    });
-                    #[cfg(test)]
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-notification-row", n.id)), _row.response.rect));
-                });
-            }
-            let before = if self.show_unread_notifications { self.unread_notifications_before } else { self.notification_before };
-            if let Some(before) = before {
-                let blocked = design::offline(self.online).or(design::pending(self.unread_notifications_loading));
-                if design::button(ui, egui::Button::new(crate::tr!("Ältere Meldungen laden")), blocked).clicked() {
-                    if self.show_unread_notifications {
-                        self.unread_notifications_loading = true;
-                        self.backend.unread_notifications(Some(before));
-                    } else { self.backend.notifications(before); }
-                }
-            }
-        });
-    }
     fn session_sidebar(&mut self, ctx: &egui::Context) {
         let index = self.active_tab - 1;
         let max_width = (ctx.content_rect().width() * 0.8).max(1.0);
@@ -2853,6 +2380,27 @@ impl App {
                 self.session_context_loading.contains(&root).then_some(crate::tr!("Wird bereits geladen."))).clicked() {
                 self.session_context_loading.insert(root);
                 self.backend.session_context(root,Some(before));
+            }
+        }
+        if let Some((id, snapshot)) = intent.zip(self.snapshot.clone()) {
+            if let Some(ticket) = snapshot.tickets.iter().find(|ticket| ticket.id == id) {
+                for question in snapshot.questions.iter().filter(|q| intent_clarification(q, ticket)) {
+                    ui.push_id(("intent-clarification", question.id), |ui| {
+                        if let Some(title) = question.external.payload["title"].as_str() { ui.strong(title); }
+                        crate::dialogs::inline_question_answer(ui, self, question);
+                    });
+                }
+            }
+            let problems = active_intent_problems(&snapshot, self.tabs[index].project)
+                .filter(|(_, ticket)| ticket.id == id).collect();
+            self.intent_problems(ui, &snapshot, problems);
+            if let Some(revision) = self.offline_restart_revisions.get(&id).copied()
+                .filter(|revision| snapshot.tickets.iter().any(|ticket| ticket.id == id && ticket.revision == *revision)) {
+                if design::button(ui, egui::Button::new(crate::tr!("Auf anderem Runner neu starten")),
+                    design::offline(self.online)).clicked() {
+                    self.dialog = Some(Dialog::RestartOfflineIntent { ticket: id, revision,
+                        summary: crate::tr!("Der ursprüngliche Runner ist offline.").into() });
+                }
             }
         }
         self.session_body(ui, index, ui.available_height());
@@ -3425,6 +2973,7 @@ impl App {
             self.snapshot.as_ref()?.directs.iter().find(|d| d.id == id)).cloned();
         let active_questions = self.snapshot.as_ref().map(|s| s.questions.iter().filter(|q|
             question_blocks_prompt(q) && self.tabs[index].has_question(s, q)
+                && !s.tickets.iter().any(|ticket| Some(ticket.id) == self.tabs[index].intent && intent_clarification(q, ticket))
         ).map(|q| self.tabs[index].question_details.get(&q.id)
             .filter(|full| full.update_seq == q.update_seq && full.state == q.state)
             .unwrap_or(q).clone()).collect::<Vec<_>>()).unwrap_or_default();
@@ -3433,7 +2982,9 @@ impl App {
         let composer_question = active_questions.iter()
             .filter(|q| crate::dialogs::session_question_fields(q).is_some())
             .min_by_key(|q| (!needs_answer(q), q.id));
-        let prompt_blocked = !active_questions.is_empty();
+        let prompt_blocked = !active_questions.is_empty() || self.snapshot.as_ref().is_some_and(|s|
+            s.tickets.iter().find(|t| Some(t.id) == self.tabs[index].intent)
+                .is_some_and(|t| s.questions.iter().any(|q| intent_clarification(q, t))));
         let awaiting_session = self.tabs[index].awaiting_session;
         let implementation_wait=self.tabs[index].implementation_after.is_some();
         let waiting_intent = self.tabs[index].intent.filter(|_| awaiting_session||implementation_wait).and_then(|id| {
@@ -4153,9 +3704,6 @@ fn indexed_navigation_badges(n: &factory_protocol::desktop_reads::NavigationCoun
 {
     let rows=match page {
         Page::Tasks=>vec![(n.intents,BLUE,TaskBucket::Current.title()),(n.drafts,MUTED,TaskBucket::Draft.title())],
-        Page::Questions=>vec![(n.questions,AMBER,crate::tr!("Fragen")),
-            (n.problems,AMBER,crate::tr!("Probleme")),(n.discussions,AMBER,crate::tr!("Diskussion")),
-            (usize::from(n.sync_attention),AMBER,crate::tr!("Projektstand nicht synchronisiert"))],
         Page::Sessions=>vec![(n.working_sessions,BLUE,crate::tr!("Arbeitende Sessions"))],
         Page::ProjectActivity=>vec![(n.activity_working,BLUE,"Working"),(n.activity_open,crate::app::PURPLE,crate::tr!("Wartet auf Technik"))],
         _=>vec![],
@@ -4192,21 +3740,6 @@ fn project_navigation_badges_with_archive(
                 bucket @ TaskBucket::Draft => Some((bucket.title(), MUTED)),
                 TaskBucket::Archive => None,
             }).for_each(&mut count),
-        Page::Questions => {
-            if s.project_sync.get(&project).is_some_and(|state| !state.conflict.is_empty() || !state.blocked.is_empty()) {
-                count((crate::tr!("Projektstand nicht synchronisiert"), AMBER));
-            }
-            for _ in inbox_discussions(s, project).iter().filter(|d| d.open) {
-                count((crate::tr!("Diskussion"), AMBER));
-            }
-            for _ in question_task_groups(s, project, false).iter()
-                .filter(|group| group.questions.iter().any(inbox_question)) {
-                count((crate::tr!("Fragen"), AMBER));
-            }
-            for _ in inbox_problems(s, project) {
-                count((crate::tr!("Probleme"), AMBER));
-            }
-        }
         Page::Sessions => {
             let working = |c: &RunnerCommand| {
                 working_session_command(s, c.session_root(), Some(c.id)).is_some()
@@ -4235,19 +3768,6 @@ fn project_navigation_badges_with_archive(
     let hint = statuses.into_iter().map(|(status, n)| format!("{n} × {status}"))
         .collect::<Vec<_>>().join("\n");
     (badges.into_iter().filter(|(n, _)| *n > 0).collect(), hint)
-}
-
-fn question_group_progress(group: &QuestionTaskGroup<'_>) -> (usize, usize) {
-    group.questions.iter().fold((0, 0), |(total, answered), q| {
-        let fields = question_field_count(q).max(1);
-        (total + fields, answered + if q.state == QuestionState::Answered { fields } else { 0 })
-    })
-}
-
-fn question_group_pill(total: usize, answered: usize) -> (&'static str, egui::Color32) {
-    if answered == total { (crate::tr!("Beantwortet"), GREEN) }
-    else if answered > 0 { (crate::tr!("Teilweise beantwortet"), AMBER) }
-    else { (crate::tr!("Unbeantwortet"), AMBER) }
 }
 
 pub(crate) fn project_activity_pill(c: &RunnerCommand) -> (&'static str, egui::Color32) {

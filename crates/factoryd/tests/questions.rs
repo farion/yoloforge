@@ -111,38 +111,6 @@ fn external(command: CommandId) -> ExternalQuestion {
     }
 }
 
-#[test]
-fn question_inbox_is_deduplicated_persistent_and_seen_globally() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("notifications.state");
-    let store = Store::open_test(&path).unwrap();
-    let (runner, cmd) = setup(&store);
-    let body = QuestionSnapshot {
-        ownership_epoch: 1,
-        questions: vec![external(cmd.id)],
-    };
-    store.sync_questions(runner, cmd.id, body.clone()).unwrap();
-    store.sync_questions(runner, cmd.id, body).unwrap();
-    let page = store.inbox_page(Default::default()).unwrap();
-    assert_eq!(page.entries.len(), 1);
-    assert_eq!(store.inbox_badge().unwrap().count, 1);
-    assert_eq!(page.entries[0].root_id, Some(cmd.id));
-    assert!(!page.entries[0].seen);
-    store.open_inbox_entry(page.entries[0].id).unwrap();
-    store.open_inbox_entry(page.entries[0].id).unwrap();
-    assert_eq!(store.inbox_badge().unwrap().count, 1,"An open question remains actionable after reading");
-    assert!(store
-        .inbox_page(factory_protocol::inbox::Query {before:Some(page.entries[0].id),..Default::default()})
-        .unwrap()
-        .entries
-        .is_empty());
-    drop(store);
-    let store = Store::open_test(&path).unwrap();
-    let reopened=store.inbox_page(Default::default()).unwrap();
-    assert!(reopened.entries[0].seen);
-    assert!(reopened.entries[0].open);
-    assert_eq!(store.inbox_badge().unwrap().count,1);
-}
 
 #[test]
 fn excerpts_survive_restart_and_reject_stale_foreign_and_oversized_samples() {

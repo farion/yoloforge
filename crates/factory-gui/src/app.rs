@@ -84,7 +84,7 @@ mod indexed_context_tests {
         app.view_intent(id);
         app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
             intent:desktop_reads::IntentRow::from_ticket(&context.tickets[0]),commands:context.commands,
-            streams:context.streams,questions:vec![],next_before:None,
+            streams:context.streams,questions:vec![],next_before:None, problem:None, runner_offline:false,
         })));
         app.receive();
         assert_eq!(app.tabs.len(),1);
@@ -145,7 +145,7 @@ mod indexed_context_tests {
         assert!(app.tabs.is_empty(),"A list row must not be mistaken for loaded details");
         app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
             intent:desktop_reads::IntentRow::from_ticket(&original.tickets[0]),commands:original.commands,
-            streams:original.streams,questions:original.questions,next_before:Some(100),
+            streams:original.streams,questions:original.questions,next_before:Some(100), problem:None, runner_offline:false,
         })));
         app.receive();
         assert_eq!(app.tabs.len(),1);
@@ -173,7 +173,7 @@ mod indexed_context_tests {
         app.view_intent_run(intent.id, Some(implementation.id));
         app.backend.emit_for_test(Event::IntentContext(intent.id, Ok(desktop_reads::IntentContext {
             intent: desktop_reads::IntentRow::from_ticket(intent), commands: compact.commands.clone(),
-            streams: compact.streams.clone(), questions: vec![], next_before: None,
+            streams: compact.streams.clone(), questions: vec![], next_before: None, problem:None, runner_offline:false,
         })));
         app.receive();
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(implementation.id));
@@ -462,7 +462,6 @@ impl SessionTab {
 }
 
 pub struct App {
-    pub(crate) inbox: crate::inbox_view::State,
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
@@ -489,13 +488,12 @@ pub struct App {
     pub(crate) desktop_window: Option<(factory_protocol::desktop_reads::ViewQuery, Option<factory_protocol::desktop_reads::PageCursor>,
         Option<u64>, Vec<factory_protocol::desktop_reads::IntentCounts>, Option<factory_protocol::desktop_reads::PageCursor>)>,
     pub(crate) desktop_attachments: BTreeMap<TicketId,usize>,
-    pub(crate) desktop_question_counts: BTreeMap<CommandId,desktop_reads::QuestionCounts>,
     pub(crate) navigation_counts: Option<desktop_reads::NavigationCounts>,
     pub(crate) overview_counts: Option<desktop_reads::OverviewCounts>,
-    pub(crate) desktop_inbox_order: BTreeMap<String,usize>,
     pub(crate) desktop_cached_pages: usize,
     pub(crate) desktop_pages: Vec<crate::scroll_window::PageView>,
     indexed_contexts: BTreeSet<TicketId>,
+    pub(crate) offline_restart_revisions: BTreeMap<TicketId, Revision>,
     pub(crate) intent_context_next: BTreeMap<TicketId,u64>,
     pub(crate) intent_context_pending: BTreeSet<TicketId>,
     opening_indexed_intent: Option<(TicketId,Option<CommandId>)>,
@@ -554,8 +552,6 @@ pub struct App {
     pub detail: Option<TicketId>,
     pub query: String,
     pub task_filter: usize,
-    pub show_answered: bool,
-    pub inbox_filter: InboxFilter,
     pub sessions_closed: bool,
     pub(crate) log_source: Option<crate::views::LogSource>,
     pub(crate) log_severity: crate::diagnostics::Severity,
@@ -582,8 +578,6 @@ pub struct App {
 struct ViewState {
     query: String,
     filter: usize,
-    answered: bool,
-    inbox_filter: InboxFilter,
     sessions_closed: bool,
     detail: Option<TicketId>,
 }
@@ -672,14 +666,12 @@ impl App {
             intent_archive_refs: BTreeSet::new(),
             desktop_window: None,
             overview_counts: None,
-            desktop_inbox_order: Default::default(),
             desktop_cached_pages: 0,
             desktop_pages: Vec::new(),
             desktop_attachments: BTreeMap::new(),
-            desktop_question_counts: BTreeMap::new(),
-            inbox: Default::default(),
             navigation_counts: None,
             indexed_contexts: BTreeSet::new(),
+            offline_restart_revisions: BTreeMap::new(),
             intent_context_next: BTreeMap::new(),
             intent_context_pending: BTreeSet::new(),
             opening_indexed_intent: None,
@@ -737,8 +729,6 @@ impl App {
             detail: None,
             query: String::new(),
             task_filter: 0,
-            show_answered: false,
-            inbox_filter: InboxFilter::All,
             sessions_closed: false,
             log_source: None,
             log_severity: crate::diagnostics::Severity::default(),
@@ -863,14 +853,12 @@ impl App {
         self.intent_archive_refs.clear();
         self.desktop_window=None;
         self.overview_counts=None;
-        self.desktop_inbox_order.clear();
         self.desktop_cached_pages=0;
         self.desktop_pages.clear();
         self.desktop_attachments.clear();
-        self.desktop_question_counts.clear();
-        self.inbox=Default::default();
         self.navigation_counts=None;
         self.indexed_contexts.clear();
+        self.offline_restart_revisions.clear();
         self.intent_context_next.clear();
         self.intent_context_pending.clear();
         self.opening_indexed_intent=None;
@@ -1004,19 +992,7 @@ impl App {
                     self.notice(crate::tr!("Session ist im aktuellen Serverstand nicht verfügbar. Projekt und Verbindung prüfen."));
                 }
             }
-            Target::IntentProblem(..) if crate::inbox_view::supported(self) => {
-                self.dialog = Some(Dialog::Inbox);
-                return;
-            }
-            Target::IntentProblem(project, ticket) => {
-                self.set_project(Some(project));
-                self.set_page(Page::Questions);
-                self.inbox_filter = InboxFilter::Problems;
-                self.query.clear();
-                self.show_answered = self.snapshot.as_ref().is_some_and(|s|
-                    !inbox_problems(s, project).any(|(_, t)| t.id == ticket)
-                    && inbox_problems_for_tab(s, project, true).any(|(_, t)| t.id == ticket));
-            }
+            Target::IntentProblem(project, ticket) => { self.set_project(Some(project)); self.view_intent(ticket); }
             Target::Session(project, root) => self.open_session(project, root),
             Target::RunDetails(id) => self.read(crate::tr!("Laufdetails …"), format!("/v1/commands/{id}")),
             Target::Release(project, id) => crate::releases::open(self, project, id),
@@ -1068,8 +1044,6 @@ impl App {
             ViewState {
                 query: self.query.clone(),
                 filter: self.task_filter,
-                answered: self.show_answered,
-                inbox_filter: self.inbox_filter,
                 sessions_closed: self.sessions_closed,
                 detail: self.detail,
             },
@@ -1083,8 +1057,6 @@ impl App {
             .unwrap_or_default();
         self.query = state.query;
         self.task_filter = state.filter;
-        self.show_answered = state.answered;
-        self.inbox_filter = state.inbox_filter;
         self.sessions_closed = state.sessions_closed;
         self.detail = state.detail;
     }
@@ -1786,6 +1758,7 @@ impl App {
     }
     pub(crate) fn retain_indexed_contexts(&mut self) {
         self.indexed_contexts.retain(|id|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
+        self.offline_restart_revisions.retain(|id,_|self.indexed_contexts.contains(id));
         self.intent_context_next.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.session_context_next.retain(|root,_|self.tabs.iter().any(|tab|tab.root==*root));
         self.session_context_loaded.retain(|root|self.tabs.iter().any(|tab|tab.root==*root));
@@ -2240,7 +2213,7 @@ impl App {
             "scheduler.blocked" => true,
             "question.created" | "question.updated" => n.question_id.is_some_and(|id|
                 self.snapshot.as_ref().and_then(|s| s.questions.iter().find(|q| q.id == id))
-                    .is_none_or(|q| needs_answer(q) && inbox_question(q))),
+                    .is_none_or(|q| needs_answer(q) && visible_question(q))),
             _ => false,
         }
     }
@@ -2328,19 +2301,21 @@ impl App {
                     self.backend.desktop_loaded();
                     self.desktop_cached_pages=pages.len();
                     self.desktop_pages=pages;
+                    if let Some(id) = query.intent {
+                        self.offline_restart_revisions.remove(&id);
+                        if let Some(row) = view.rows.iter().find(|row| row.id == id && view.runner_offline) {
+                            self.offline_restart_revisions.insert(id, row.revision);
+                        }
+                    }
                     self.desktop_window=Some((query,view.next,view.next_sequence,view.counts,view.previous));
                     self.desktop_attachments=view.rows.iter().map(|r|(r.id,r.attachment_count)).collect();
-                    self.desktop_question_counts=view.question_counts;
                     self.navigation_counts=view.navigation;
                     self.overview_counts=view.overview_counts;
-                    self.desktop_inbox_order=view.inbox_order.into_iter().enumerate().map(|(index,row)|(row.id,index)).collect();
                     Event::Snapshot(Ok(view.snapshot))
                 }
                 event=>event,
             };
             match event {
-                event @ (Event::InboxPage(..)|Event::InboxBadge(..)|Event::InboxOpened(..))=>
-                    crate::inbox_view::receive(self,event),
                 Event::DesktopView(..)=>continue, // normalized above
                 Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
@@ -3842,12 +3817,16 @@ impl App {
                     self.intent_context_pending.remove(&id);
                     match result {
                         Ok(context) => {
+                            self.offline_restart_revisions.remove(&id);
+                            if context.runner_offline { self.offline_restart_revisions.insert(id, context.intent.revision); }
                             let phases=context.commands.clone();
                             self.session_context_loaded.extend(context.commands.iter().map(RunnerCommand::session_root));
                             if let Some(next)=context.next_before { self.intent_context_next.insert(id,next); }
                             else { self.intent_context_next.remove(&id); }
                             if let Some(snapshot)=&mut self.snapshot {
                                 let snapshot=std::sync::Arc::make_mut(snapshot);
+                                snapshot.intent_problems.retain(|problem| problem.ticket_id != id);
+                                snapshot.intent_problems.extend(context.problem);
                                 snapshot.tickets.retain(|t| t.id!=context.intent.id);
                                 snapshot.tickets.push(context.intent.list_ticket());
                                 for command in context.commands {
@@ -4238,7 +4217,6 @@ impl App {
         // write may produce no event at all, especially on a quiet Factory.
         self.reconcile_deliveries(Instant::now(), false);
         crate::model_settings::tick(self);
-        crate::inbox_view::tick(self);
         if let Some(snapshot) = &self.snapshot {
             for tab in &mut self.tabs {
                 if tab.merger {continue;}
@@ -4263,17 +4241,6 @@ impl App {
         }
         self.poll_tabs();
         crate::releases::poll(self);
-        if self.page() == Page::Notifications
-            && self.active_tab == 0
-            && self.online
-            && !self.notification_states_loading
-            && Instant::now() >= self.next_notification_states
-        {
-            self.notification_states_loading = true;
-            self.next_notification_states = Instant::now() + Duration::from_secs(3);
-            self.backend
-                .notification_states(self.notifications.iter().map(|n| n.id).collect());
-        }
         if self.page() == Page::Diagnostics
             && self.active_tab == 0
             && self.online

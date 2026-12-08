@@ -151,7 +151,7 @@ fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (cra
     let state = app.header_presence.as_ref().and_then(|presence| presence.projects.as_ref())
         .and_then(|projects| projects.get(&copy.project));
     if state.is_some_and(|state| state.conflicted) {
-        return (SyncBar::Action,crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Inbox klären."));
+        return (SyncBar::Action,crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Projektsynchronisierung klären."));
     }
     let Some(report)=app.local_copy_status.get(&copy.project).filter(|report|report.path==copy.path) else {
         return (SyncBar::Technical,crate::tr!("Abgleich ausstehend"));

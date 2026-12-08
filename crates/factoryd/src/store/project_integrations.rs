@@ -95,7 +95,7 @@ fn base(db: &Connection, project: ProjectId) -> Result<String> {
     db.query_row("SELECT s.head FROM project_sync s JOIN active_projects p ON p.id=s.project_id
         WHERE s.project_id=$1 AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=s.project_id)",
         [project.to_string()], |r| r.get::<_, Option<String>>(0)).optional()?.flatten()
-        .ok_or(StoreError::Invalid("Bestätigter Factory-Stand fehlt; Projekt-Sync in der Inbox prüfen"))
+        .ok_or(StoreError::Invalid("Bestätigter Factory-Stand fehlt; Projekt-Sync in der Projektsynchronisierung prüfen"))
 }
 
 fn advance(db: &Transaction<'_>, project: ProjectId, old: &str, new: &str) -> Result<()> {
@@ -159,7 +159,7 @@ impl Store {
                     else if previous_failed {"project_merger_failed"} else {"preparing"}.into()));
             }
         }
-        let repo = self.3.join(project.to_string());
+        let repo = self.2.join(project.to_string());
         let factory_git_path = repo.canonicalize().ok().and_then(|path| path.into_os_string().into_string().ok());
         Ok(wire::IntegrationPage { entries, next_before, factory_git_path,
             factory_filesystem: wire::FilesystemScope::current(), runner_storage: Default::default() })

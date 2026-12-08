@@ -94,12 +94,17 @@ pub(super) fn require_execution_attention(tx: &Transaction<'_>, owner: &Workstre
 }
 
 pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>> {
+    intent_problems_for(tx,None)
+}
+
+pub(super) fn intent_problems_for(tx: &Transaction<'_>, ticket: Option<TicketId>) -> Result<Vec<IntentProblem>> {
+    let ticket = ticket.map(|id|id.to_string());
     let mut query = tx.prepare(
         "SELECT COALESCE(e.ticket_id,e.aggregate_id) AS ticket_id,e.command_id,e.reason,e.solution,
             e.mcp_blocker_id,e.mcp_blocker_optional
          FROM events e JOIN tickets t ON t.id=e.aggregate_id
          JOIN active_projects p ON p.id=t.project_id
-         WHERE e.kind=$1 AND e.command_id IS NOT NULL
+         WHERE e.kind=$1 AND e.command_id IS NOT NULL AND ($2::text IS NULL OR t.id=$2)
            AND NOT t.draft AND factory_intent_needs_attention(t.status)
            AND (t.execution_command=e.command_id OR (e.solution='reassign_session'
                 AND t.status='waiting_session' AND t.requested_session=e.command_id
@@ -111,21 +116,21 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
                AND newer.command_id=e.command_id)
          ORDER BY e.sequence DESC NULLS LAST",
     )?;
-    let mut problems = query.query_map([INTENT_ATTENTION_EVENT], super::structured_storage::problem_from_event_row)?
+    let mut problems = query.query_map(params![INTENT_ATTENTION_EVENT,ticket], super::structured_storage::problem_from_event_row)?
         .collect::<pg::Result<Vec<_>>>()?;
 
     // Only concrete configuration/session faults require human intervention.
-    // Automatic Runner retries must never manufacture an Inbox task.
+    // Automatic Runner retries must never manufacture a user decision.
     let mut technical = tx.prepare(
         "SELECT t.id, c.id,t.status FROM tickets t
          JOIN active_projects p ON p.id=t.project_id
          JOIN commands c ON c.id=t.execution_command
-           WHERE t.status IN ('execution_model_missing','execution_model_mismatch','execution_waiting_session')
+           WHERE ($1::text IS NULL OR t.id=$1) AND t.status IN ('execution_model_missing','execution_model_mismatch','execution_waiting_session')
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
             AND c.state='accepted' AND c.kind='run_agent'
          ORDER BY c.rowid NULLS FIRST",
     )?;
-    for row in technical.query_map([], |row| {
+    for row in technical.query_map([ticket], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,row.get::<_,String>(2)?))
     })? {
         let (ticket, command,status) = row?;
@@ -902,50 +907,6 @@ impl Store {
 mod event_history_tests {
     use super::*;
 
-    // Compile-only unless database tests are explicitly authorized.
-    #[test]
-    fn inbox_pages_cover_unloaded_entries_and_opening_does_not_mark_future_cases() {
-        use factory_protocol::inbox::{Query, TabCounts};
-        let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
-        let project=store.create_project(CreateProject {request_id:RequestId::new(),
-            name:"Inbox paging".into(),key:None,logo:None,runner_mapping:None,
-            repository:"factory:managed".into(),base_branch:"main".into()}).unwrap();
-        let seed=|start: u64,end: u64|store.mutate(RequestId::new(),"test.notifications.seed",&(start,end),|tx| {
-            for id in start..=end {
-                tx.execute("INSERT INTO inbox_entries(case_key,kind,project_id,created_ms,is_open,summary)
-                    VALUES($1,'error',$2,$3,false,$1)",params![format!("test:{id}"),project.id.to_string(),id])?;
-            }
-            Ok(())
-        }).unwrap();
-        seed(1,151);
-        assert_eq!(store.inbox_badge().unwrap().count,151);
-        let mut ids=Vec::new();
-        let mut before=None;
-        loop {
-            let page=store.inbox_page(Query {before,..Default::default()}).unwrap();
-            assert!(page.entries.len()<=24);
-            assert_eq!(page.counts,Some(TabCounts {open:151,archive:0}));
-            ids.extend(page.entries.iter().map(|e|e.id));
-            before=page.next_before;
-            if before.is_none(){break;}
-        }
-        assert_eq!(ids.len(),151);
-        for id in &ids {store.open_inbox_entry(*id).unwrap();}
-        assert_eq!(store.inbox_badge().unwrap().count,0);
-        seed(152,152);
-        for id in ids {store.open_inbox_entry(id).unwrap();}
-        let page=store.inbox_page(Default::default()).unwrap();
-        assert_eq!(page.entries.len(),1);
-        assert_eq!(page.counts,Some(TabCounts {open:1,archive:151}));
-        assert!(!page.entries[0].seen);
-        assert_eq!(page.entries[0].summary,"test:152");
-        let archive=store.inbox_page(Query {archive:true,project:Some(project.id),q:"TEST:15".into(),
-            before:Some(1)}).unwrap();
-        assert!(archive.entries.is_empty());
-        assert_eq!(archive.counts,Some(TabCounts {open:1,archive:3}));
-        let other=store.inbox_page(Query {project:Some(ProjectId::new()),..Default::default()}).unwrap();
-        assert_eq!(other.counts,Some(TabCounts::default()));
-    }
 
     fn summary(sequence: u64) -> FactoryEvent {
         event_history_summary((sequence, "command.updated".into(), CommandId::new().to_string(), u64::MAX),

@@ -928,7 +928,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
 
 fn overview_question_command<'a>(s: &'a Snapshot, ticket: &Ticket) -> Option<&'a RunnerCommand> {
     let command = task_command(s, ticket);
-    s.questions.iter().find(|q| crate::model::inbox_question(q)
+    s.questions.iter().find(|q| crate::model::visible_question(q)
         && (command.is_some_and(|c| c.id == q.command_id)
             || crate::model::question_intent(s, q).is_some_and(|intent| intent.id == ticket.id)))
         .and_then(|q| s.commands.iter().find(|c| c.id == q.command_id))
@@ -2467,7 +2467,7 @@ mod tests {
             mcp: None,
         });
         s.tickets.push(inbox_only);
-        assert!(crate::model::inbox_problems(s, project.id).next().is_some());
+        assert!(crate::model::active_intent_problems(s, project.id).next().is_some());
         s.projects.push(project);
         let preview = "Factory · Fehlgeschlagen";
         let size = egui::vec2(1680.0, 900.0);

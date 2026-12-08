@@ -23,7 +23,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body=self.rfile.read(int(self.headers["Content-Length"]))
         assert self.path=="/private-test-topic"
-        assert self.headers["Click"]=="yoloforge://questions"
+        assert self.headers["Click"]=="yoloforge://overview"
         assert self.headers.get("Authorization") is None
         assert b"PRIVATE-QUESTION" not in body
         with lock:
