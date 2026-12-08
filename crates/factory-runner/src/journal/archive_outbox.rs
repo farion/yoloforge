@@ -1532,10 +1532,18 @@ mod tests {
             type_state,type_utf8,name_state,name_utf8,state_state,state_input_state,state_input_path_state,state_input_path_utf8)
             VALUES(?1,0,0,2,?2,2,?3,2,2,2,?4)",
             params![legacy.to_string(),b"tool".as_slice(),b"read".as_slice(),b"legacy".as_slice()]).unwrap();
+        db.execute("INSERT INTO archive_native_attachments(command_id,message_ordinal,item_count)
+            VALUES(?1,0,1)",[legacy.to_string()]).unwrap();
+        db.execute("INSERT INTO archive_native_attachment_entries(command_id,message_ordinal,position,
+            uri,name,mime,status,sha256_state,data_state,data)
+            VALUES(?1,0,0,'file:///original','original.txt','text/plain','captured',0,2,'YQ==')",
+            [legacy.to_string()]).unwrap();
         let tx=db.transaction().unwrap();
         migrate_generic_storage(&tx).unwrap();
         migrate_generic_storage(&tx).unwrap();
         tx.commit().unwrap();
+        assert_eq!(db.query_row("SELECT data FROM archive_native_attachment_entries WHERE command_id=?1",
+            [legacy.to_string()],|r|r.get::<_,String>(0)).unwrap(),"YQ==");
         let old_expected=json!({"id":"legacy","content":[{"type":"tool","name":"read",
             "state":{"input":{"path":"legacy"}}}]});
         assert!(factory_core::native_value_exact_eq(&load_native(&db,legacy).unwrap()[0].value,&old_expected));
