@@ -261,6 +261,8 @@ pub(super) fn ensure_legacy_columns(tx:&Transaction<'_>)->Result<bool> {
 pub(super) fn remove_legacy_tool_storage(tx:&Transaction<'_>)->Result<()> {
     if !ensure_legacy_columns(tx)? {return Ok(());}
     let mut after=0u64;
+    let mut migrated=0usize;
+    eprintln!("Replacing tool adapter storage with generic native tool values");
     loop {
         let ids=tx.prepare("SELECT sequence FROM (
             SELECT sequence FROM archive_native_content WHERE state_state<>0 OR input_state<>0
@@ -278,6 +280,10 @@ pub(super) fn remove_legacy_tool_storage(tx:&Transaction<'_>)->Result<()> {
             }
         }
         after=*ids.last().ok_or(StoreError::Internal)?;
+        migrated+=ids.len();
+        if migrated%256==0 {
+            eprintln!("Generic tool archive migration: {migrated} messages converted through sequence {after}");
+        }
     }
     for old in LEGACY_TABLES.iter().rev() {
         let Some(current)=TABLES.iter().find(|table|table.name==old.name) else {
@@ -293,6 +299,7 @@ pub(super) fn remove_legacy_tool_storage(tx:&Transaction<'_>)->Result<()> {
             tx.execute_batch(&format!("ALTER TABLE {} {}",old.name,removed.join(",")))?;
         }
     }
+    eprintln!("Generic tool archive migration complete: {migrated} messages converted; adapter relations removed");
     Ok(())
 }
 
