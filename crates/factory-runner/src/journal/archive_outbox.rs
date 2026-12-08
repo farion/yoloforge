@@ -72,6 +72,10 @@ pub(super) fn migrate_generic_storage(tx:&Transaction<'_>)->Result<()> {
             }
         }
     }
+    let augmentations=["archive_native_attachments","archive_native_attachment_entries","archive_native_publication"];
+    for table in augmentations {
+        tx.execute_batch(&format!("CREATE TEMP TABLE migration_{table} AS SELECT * FROM {table}"))?;
+    }
     let commands=tx.prepare("SELECT DISTINCT command_id FROM archive_native ORDER BY command_id")?
         .query_map([],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for command in commands {
@@ -106,6 +110,15 @@ pub(super) fn migrate_generic_storage(tx:&Transaction<'_>)->Result<()> {
         let next=table.name.replacen("archive_native","archive_next",1);
         tx.execute_batch(&format!("ALTER TABLE {next} RENAME TO {}",table.name))?;
     }
+    for table in augmentations {
+        tx.execute_batch(&format!("INSERT INTO {table} SELECT * FROM migration_{table}"))?;
+        let changed:i64=tx.query_row(&format!("SELECT COUNT(*) FROM (
+            SELECT * FROM migration_{table} EXCEPT SELECT * FROM {table})"),[],|row|row.get(0))?;
+        ensure!(changed==0,"Archive augmentation changed during migration");
+        tx.execute_batch(&format!("DROP TABLE migration_{table}"))?;
+    }
+    let violations:i64=tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check",[],|row|row.get(0))?;
+    ensure!(violations==0,"Archive migration violated relational ownership");
     Ok(())
 }
 
