@@ -2,6 +2,37 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn generic_upgrade_removes_adapter_relations_and_preserves_original_tool_data() {
+    let mut db=legacy_database();
+    let tx=db.transaction().unwrap();
+    tx.execute_batch(include_str!("../../postgres/archive_native_legacy.sql")).unwrap();
+    let sequence:u64=tx.query_row("INSERT INTO archive_messages(command_id,message_id,fingerprint,
+        sample_revision,captured_unix_ms,estimated_bytes)
+        VALUES('original','old','old',1,1,100) RETURNING sequence",[],|row|row.get(0)).unwrap();
+    tx.execute("INSERT INTO archive_native(sequence,native_id_present,id_state,id_utf8)
+        VALUES($1,true,2,convert_to('old','UTF8'))",[sequence]).unwrap();
+    tx.execute("INSERT INTO archive_native_content(sequence,position_0,type_state,type_utf8,name_state,
+        name_utf8,state_state,state_input_state,state_input_mode_state,state_input_mode_utf8)
+        VALUES($1,0,2,convert_to('tool','UTF8'),2,convert_to('any_remote_tool','UTF8'),
+            2,2,2,convert_to('original-mode','UTF8'))",[sequence]).unwrap();
+    remove_legacy_tool_storage(&tx).unwrap();
+    remove_legacy_tool_storage(&tx).unwrap();
+    let expected=json!({"id":"old","content":[{"type":"tool","name":"any_remote_tool",
+        "state":{"input":{"mode":"original-mode"}}}]});
+    assert!(native_value_exact_eq(&load(&tx,&[sequence]).unwrap()[&sequence],&expected));
+    let obsolete:u64=tx.query_row("SELECT COUNT(*) FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name IN ('archive_native_content','archive_native_parts')
+            AND (column_name LIKE 'state_%' OR column_name LIKE 'input_%')",
+        [],|row|row.get(0)).unwrap();
+    assert_eq!(obsolete,0);
+    let obsolete:u64=tx.query_row("SELECT COUNT(*) FROM information_schema.tables
+        WHERE table_schema=current_schema() AND (table_name LIKE 'archive_native_content_state_%'
+            OR table_name LIKE 'archive_native_parts_state_%')",[],|row|row.get(0)).unwrap();
+    assert_eq!(obsolete,0);
+    tx.commit().unwrap();
+}
+
+#[test]
 fn arbitrary_mcp_payloads_persist_once_and_keep_file_access_and_updates() {
     let mut db=legacy_database();
     let tx=db.transaction().unwrap();
