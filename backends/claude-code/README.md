@@ -64,7 +64,12 @@ factory-runner … --agent-backend claude-code --claude-sidecar backends/claude-
   `PATH`), legt Registrierung und Zustand in `claude-code-<runner-id>/` neben
   dem Journal ab und wartet, bis `/v1/info` antwortet. Endet der Sidecar,
   beendet sich auch der Runner; umgekehrt wird der Sidecar mit dem Runner
-  beendet.
+  beendet, auch wenn der Runner hart abbricht (`--exit-on-stdin-eof`).
+- `--claude-sidecar-port 0` (Standard) vergibt beim ersten Start einen freien
+  Port und nutzt ihn danach wieder (`claude-code-<runner-id>/port`), weil
+  laufende Ausführungen den Endpunkt im Journal festhalten.
+- Der Sidecar liest `prompts/` relativ zu seinem Ordner und muss daher im
+  Repository-Baum liegen.
 - Nicht kombinierbar mit `--opencode-registration`, `--managed-opencode` und
   `--containment`.
 - Der Runner meldet `agent-backend-claude-code-v1` und lässt

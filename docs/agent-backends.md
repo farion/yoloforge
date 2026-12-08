@@ -1,6 +1,8 @@
 # Austauschbare Agenten-Backends (Fork-Entwurf)
 
-Status: **Phase 0 – Analyse und Entwurf.** Noch kein Code geändert.
+Status: **Phasen 0–5 umgesetzt**, Abschlussbericht in §9. Die Abschnitte 1–8
+sind der Entwurf; Abweichungen stehen in den Umsetzungsständen §3.4, §3.5
+und §6.1.
 Ziel: Agenten-Backends austauschbar machen, Claude Code als erstes
 alternatives Backend über einen Sidecar-Prozess anbinden. OpenCode bleibt
 Standard und unverändert funktionsfähig.
@@ -432,11 +434,11 @@ abgedeckt.
 **Git-Schutz im Sidecar (Phase 2):** Mehrschichtig, ehrlich als
 Schutz gegen Versehen, nicht gegen einen absichtlich ausweichenden Agenten:
 `PreToolUse`-Hook verweigert Bash-Kommandos mit `git push`, `git checkout`/
-`switch` auf fremde Branches, `git branch -D/-f`, `git update-ref`, `git reset`
-auf fremde Refs; zusätzlich setzt der Sidecar für Bash per
-`GIT_CONFIG_COUNT/KEY/VALUE` einen eigenen `core.hooksPath` mit `pre-push`
-(immer ablehnen) und `reference-transaction` (nur Refs des Stream-Branches
-zulassen). Harte Durchsetzung bleibt Aufgabe des Containments (keine
+`switch` auf fremde Branches, `git branch` mit Änderungen, `git update-ref`
+und `git symbolic-ref` mit Argumenten. **Umgesetzt ist nur diese lexikalische
+Prüfung:** `git reset` wird nicht geprüft, und die ursprünglich geplanten
+`core.hooksPath`-Hooks (`pre-push`, `reference-transaction`) fehlen.
+Harte Durchsetzung bleibt Aufgabe des Containments (keine
 Push-Credentials in der Laufzeit).
 
 **Arbeitsverzeichnis:** `cwd` = Worktree, keine `additionalDirectories`;
@@ -450,8 +452,8 @@ Worktrees ab, bevor überhaupt eine Frage an den Runner geht.
 - Abbildung: Assistant-Text → `text`; Thinking → `reasoning`; Tool-Aufrufe
   der bekannten Tools (`Read→read`, `Write→write`, `Edit→edit`,
   `Bash→bash`, `Glob→glob`, `Grep→grep`, `WebFetch→webfetch`,
-  `WebSearch→websearch`, `Task→task`, `TodoWrite→todowrite`,
-  `AskUserQuestion→question`) mit umbenannten Input-Feldern
+  `WebSearch→websearch`, `Task→task`; umgesetzt ohne `TodoWrite` und
+  `AskUserQuestion`, die als Klartext erscheinen) mit umbenannten Input-Feldern
   (`file_path→filePath`, `old_string→oldString` …), soweit
   `TOOL_INPUT_FIELDS` sie kennt.
 - **Alles andere** (unbekannte Tools inkl. `mcp__*`, zusätzliche Input-Felder,
@@ -586,13 +588,48 @@ Geändert:
 | `crates/factory-runner/Cargo.toml` | Abhängigkeit `factory-agent-backend` |
 | `crates/factory-runner/src/main.rs` | Modul, drei CLI-Optionen, Sidecar-Start/-Überwachung, Capability-Anpassung |
 | `crates/factory-runner/src/compaction.rs` | `Rejected` ohne Compaction-Capability |
+| `crates/factory-runner/src/agent.rs` | zusätzlich: Handoff-Regel auch für Claude Code; `Unsupported`/`Rejected` → `Failed` |
 | `crates/factory-runner/src/{agent,archive,attach,containment,direct_cleanup,draft_reset,input_files,input_purges,local_mcp,presence,questions,recovery,setup}.rs` | `OpenCodeClient` → `Backend` plus Trait-Import (mechanisch); in `agent.rs`, `questions.rs`, `compaction.rs` zusätzlich drei Felder in Test-Initialisierern von `Args` |
 | `crates/factory-gui/src/main.rs`, `infrastructure.rs` | Modul und Backend-Name in der Infrastrukturansicht |
 
 Nicht geändert: `managed_opencode.rs`, Factory-Server, Datenbank,
 `.github/workflows/release.yml`, bestehende Prompts, Android.
 
-### 9.3 Verifiziert
+### 9.3 Review durch Fable und Korrekturen
+
+Das Review des gesamten Branches (Modell Fable) fand keine
+Verhaltensänderung für OpenCode. Behoben:
+
+- Sidecar-Port: Port 0 nutzt beim Neustart den zuletzt vergebenen Port
+  (`claude-code-<id>/port`), damit journalisierte Ausführungen ihren
+  Endpunkt behalten. Belegt ein alter Sidecar den Port noch, scheitert der
+  Start sichtbar, statt einen zweiten Sidecar zu starten.
+- `factory_handoff`-Regel wird auch für Claude-Code-Runner gesetzt (vorher
+  nur bei verwaltetem OpenCode, das Tool fehlte also).
+- Verwaister Sidecar: Der Runner hält stdin offen; der Sidecar beendet sich
+  bei EOF (`--exit-on-stdin-eof`), auch nach SIGKILL des Runners.
+- Ältere Inbox-Prompts: Ein Neustart übernimmt die ganze Inbox; ein
+  synchroner Startfehler läuft in die Wiederholung mit Fehlermeldung.
+- Formular-Payload enthält in der Liste kein `state` mehr (der Runner
+  vergleicht Detail ohne `state` mit der Liste).
+- Nicht-Anthropic-Modell und fehlende Fähigkeiten enden als `Failed` statt
+  endlos `Unknown` (`factory_agent_backend::Rejected`/`Unsupported`).
+- Glob-Muster mit absolutem Pfad, `~` oder `..` werden verweigert.
+- Prompt-Fingerprint ist ein SHA-256 statt der Payload samt Bildern.
+- `started` wird sofort gespeichert; Doku-Abweichungen korrigiert.
+
+Offen gelassen (vom echten CLI-Verhalten abhängig, nicht ohne Modelllauf
+belastbar zu beheben): Unbekannte interne Tools (z. B. BashOutput,
+KillShell) landen als Permission-Anfrage beim Nutzer; Git-Guard mit
+Fehlalarmen bei `git` außerhalb der Kommandoposition (z. B.
+`grep "git push"`); ein Interrupt ohne `result` endet als `failed` statt
+`interrupted`; ein während eines Turns angenommener Prompt könnte mit dem
+`result` des laufenden Turns abgeschlossen werden (heute nicht erreichbar,
+weil die Queue-Capability fehlt); `--claude-sidecar` ohne
+`--agent-backend claude-code` wird ignoriert; der Sidecar liest
+`prompts/` relativ und läuft daher nur innerhalb des Repository-Baums.
+
+### 9.4 Verifiziert
 
 - `cargo check --workspace --all-targets` (GUI mit lokal bereitgestelltem
   `cmake`), gezielte Runner-Tests ohne `project_sync` (Test-DB), Tests von
@@ -600,9 +637,9 @@ Nicht geändert: `managed_opencode.rs`, Factory-Server, Datenbank,
 - Sidecar: `tsc --noEmit`, `npm test` (9 Tests), Smoke-Test oben.
 - Echter Runner-Start mit `--agent-backend claude-code`: Sidecar startet,
   Registrierung `0600`, Verzeichnisse `0700`, Status „bereit“, Sidecar endet
-  mit dem Runner.
+  mit dem Runner (SIGTERM und SIGKILL), zweiter Start nutzt denselben Port.
 
-### 9.4 Nicht verifiziert und bekannte Lücken
+### 9.5 Nicht verifiziert und bekannte Lücken
 
 - **Kein Lauf mit echtem Claude-Code-Binary und Modell.** Offen sind
   insbesondere: ob die Hook-Entscheidung `ask` bei Tools, die Claude Code
@@ -616,7 +653,8 @@ Nicht geändert: `managed_opencode.rs`, Factory-Server, Datenbank,
   von Regeln auf den Worktree beschränkt.
 - **Funktionsumfang:** keine Prompt-Warteschlange/Steering-Capability, keine
   manuelle Compaction, kein MCP aus der Factory, keine Repo-/Factory-Skills,
-  kein Terminal-Attach, keine Direct-Tools, nur Anthropic-Modelle mit
+  kein Terminal-Attach, keine Direct-Tools; die Handoff-Verarbeitung
+  ohne verwaltetes OpenCode ist auf Factory-Seite nicht Ende-zu-Ende geprüft; nur Anthropic-Modelle mit
   direkter Authentifizierung (E2, kein Factory-Gateway).
 - **GUI:** Gesprächs- und Dialogtexte nennen weiter OpenCode (§6.1).
   **Android:** Parität nur dokumentiert (§6.1).
