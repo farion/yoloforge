@@ -981,9 +981,23 @@ mod automatic_runner_tests {
                     bundle_path: "/target/result.bundle".into(), manifest_path: "/target/result.json".into(),
                     bundle_sha256: receipt.sha256, bundle_bytes: receipt.bytes,
                 }});
+                // The newer intent was waiting for a current checkpoint while
+                // its independent title turn shared the review controller.
+                // A verified export supplies the source, not the title reply.
+                let title=store.pending(target).unwrap().into_iter().find(|c|
+                    c.agent_spec.as_ref().is_some_and(|spec|spec.role=="orchestrator"
+                        && spec.prompt.contains("title-only request")))
+                    .expect("the newer intent still needs its title response");
+                store.acknowledge(target,title.id,ack(&title)).unwrap();
+                complete(&title,CommandOutput::Agent {agent:AgentProgress {
+                    session_id:title.session_id(),message_id:agent_message_id(title.id),
+                    phase:AgentPhase::Succeeded,summary:r#"{"intent_title":"Use the exported result"}"#.into(),
+                }});
                 store.scheduler_tick().unwrap();
+                let fresh=store.task_payload(too_old.id).unwrap().execution_command
+                    .expect("the named intent starts once the new checkpoint is verified");
                 assert!(store.pending(target).unwrap().iter().any(|c|
-                    c.kind == CommandKind::PrepareWorkspace && c.workspace_spec.as_ref()
+                    c.id == fresh && c.kind == CommandKind::PrepareWorkspace && c.workspace_spec.as_ref()
                         .and_then(|spec| spec.checkpoint.as_ref())
                         .is_some_and(|seed| seed.command_id == export.id)));
                 assert!(store.pending(source).unwrap().is_empty());
