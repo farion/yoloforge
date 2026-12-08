@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createSdkMcpServer, deleteSession, tool } from "@anthropic-ai/claude-agent-sdk";
 import type { HookCallback, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { decide, actionOf, resourceOf, isValidRule, HANDOFF_ACTION, type Rule } from "./policy.ts";
@@ -168,7 +168,7 @@ export class Sessions {
     if ((body.delivery ?? "steer") !== "steer") throw new HttpError(400, "Nur delivery=steer wird unterstützt (keine Prompt-Warteschlange)");
     const images = parseImages(body.images);
     const metadata = (body.metadata ?? null) as Json;
-    const fingerprint = JSON.stringify([body.text, metadata, images]);
+    const fingerprint = createHash("sha256").update(JSON.stringify([body.text, metadata, images])).digest("hex");
     const known = stored.prompts[promptId];
     if (known !== undefined) {
       if (known !== fingerprint) throw new HttpError(409, "Prompt-ID mit anderer Payload");
@@ -219,7 +219,7 @@ export class Sessions {
 
   private deliver(id: string, prompt: Prompt): void {
     const live = this.live.get(id);
-    if (!live) this.start(id, [prompt]);
+    if (!live) this.start(id, [...this.require(id).inbox]);
     else if (!live.closing) live.push(prompt);
     // A closing query hands remaining inbox prompts to a new query when it ends.
   }
@@ -243,7 +243,14 @@ export class Sessions {
       }
     }
     let live: Live;
-    const query = this.queryFn({ prompt: input(), options: this.options(id) });
+    let query: LiveQuery;
+    try {
+      query = this.queryFn({ prompt: input(), options: this.options(id) });
+    } catch (error) {
+      console.error(`agent-backend: Start von Claude Code fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`);
+      this.restartPending(id, 0);
+      return;
+    }
     live = {
       query, interrupted: false, closing: false, pulled: 0,
       push: (p) => { queue.push(p); wake?.(); },
@@ -278,15 +285,15 @@ export class Sessions {
       this.requests.cancel(id, "Die Claude-Code-Ausführung wurde beendet.");
       const stored = this.require(id);
       if (stored.meta.running) this.fail(id, "Claude-Code-Ausführung endete ohne Ergebnis.");
-      this.restartPending(id, live);
+      this.restartPending(id, live.pulled);
     }
   }
 
   /** Admitted prompts are never dropped silently: retry, then report them as failed. */
-  private restartPending(id: string, live: Live): void {
+  private restartPending(id: string, pulled: number): void {
     const stored = this.require(id);
     if (stored.inbox.length === 0) return;
-    const failures = live.pulled > 0 ? 0 : (this.startFailures.get(id) ?? 0) + 1;
+    const failures = pulled > 0 ? 0 : (this.startFailures.get(id) ?? 0) + 1;
     this.startFailures.set(id, failures);
     if (failures < 3) {
       setTimeout(() => { if (!this.live.has(id)) this.start(id, [...stored.inbox]); }, failures * 2000).unref();
@@ -304,7 +311,10 @@ export class Sessions {
     const stored = this.require(id);
     const t = this.transcript(id);
     const now = Date.now();
-    if (!stored.meta.started && "session_id" in message) stored.meta.started = true;
+    if (!stored.meta.started && "session_id" in message) {
+      stored.meta.started = true;
+      this.save(id);
+    }
     if (message.type === "assistant") {
       const m = message.message;
       t.assistant(m.id, m.model, stored.meta.provider, m.content as unknown as { type: string }[], m.usage, message.parent_tool_use_id, now);

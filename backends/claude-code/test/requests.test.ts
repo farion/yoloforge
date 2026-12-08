@@ -11,6 +11,8 @@ test("AskUserQuestion becomes a native form and the answer flows back keyed by q
   ] };
   const outcome = requests.form("ses_a", input, "toolu_q", "msg_cc_1");
   const [form] = requests.list("ses_a", "form");
+  assert.equal(form.state, undefined);
+  assert.equal((requests.detail("ses_a", String(form.id))?.state as JsonObject).status, "pending");
   const fields = form.fields as JsonObject[];
   assert.deepEqual(fields.map((f) => [f.key, f.type]), [["q0", "string"], ["q1", "multiselect"]]);
   assert.deepEqual((fields[0].options as JsonObject[])[0], { value: "Postgres", label: "Postgres", description: "relational" });

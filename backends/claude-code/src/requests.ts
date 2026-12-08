@@ -41,7 +41,8 @@ export class Requests {
 
   detail(session: string, id: string): JsonObject | null {
     const pending = this.pending.get(id);
-    if (pending?.session === session) return pending.payload;
+    // The Runner compares a detail without `state` against the listed payload.
+    if (pending?.session === session) return pending.kind === "form" ? { ...pending.payload, state: { status: "pending" } } : pending.payload;
     const answered = this.answeredForms.get(id);
     return answered && answered.sessionID === session ? answered : null;
   }
@@ -66,7 +67,7 @@ export class Requests {
     const questions = Array.isArray(input.questions) ? input.questions as Question[] : [];
     const payload: JsonObject = {
       id, sessionID: session, title: "Frage von Claude Code", fields: formFields(questions),
-      metadata: { tool: { id: toolUseId, messageID: messageId } }, state: { status: "pending" },
+      metadata: { tool: { id: toolUseId, messageID: messageId } },
     };
     return this.wait(id, session, "form", payload).then((outcome) => {
       if (outcome.behavior !== "allow" || !outcome.answers) return outcome;

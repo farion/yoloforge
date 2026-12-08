@@ -87,6 +87,13 @@ export function pathViolation(root: string, input: Record<string, unknown>): str
   return null;
 }
 
+/** A glob pattern is relative to `path`; absolute patterns or `..` segments would list files outside the worktree. */
+export function globViolation(pattern: unknown): string | null {
+  if (typeof pattern !== "string") return null;
+  return path.isAbsolute(pattern) || pattern.startsWith("~") || pattern.split(/[\\/]/).includes("..")
+    ? `Glob-Muster außerhalb des Stream-Worktrees verweigert: ${pattern}` : null;
+}
+
 const GIT_OPTIONS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
 const BRANCH_READ_FLAGS = new Set(["-a", "-r", "-l", "-v", "-vv", "--list", "--all", "--show-current", "--contains", "--merged", "--no-merged", "--remotes", "--verbose", "--color", "--no-color"]);
 
@@ -135,6 +142,7 @@ export type DecideInput = { rules: readonly Rule[]; root: string; branch: string
 
 export function decide({ rules, root, branch, tool, input }: DecideInput): Decision {
   const violation = pathViolation(root, input)
+    ?? (tool === "Glob" ? globViolation(input.pattern) : null)
     ?? (tool === "Bash" && typeof input.command === "string" ? gitViolation(input.command, branch) : null);
   if (violation) return { effect: "deny", reason: violation };
   const action = actionOf(tool);

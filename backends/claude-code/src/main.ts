@@ -37,6 +37,7 @@ function packageVersion(url: URL): string {
 
 const { values } = parseArgs({ options: {
   registration: { type: "string" }, state: { type: "string" }, port: { type: "string", default: "0" }, claude: { type: "string" },
+  "exit-on-stdin-eof": { type: "boolean", default: false },
 } });
 if (!values.registration || !values.state) {
   console.error("Aufruf: node src/main.ts --registration <datei> --state <ordner> [--port <n>] [--claude <pfad>]");
@@ -60,4 +61,10 @@ server.listen(Number(values.port), "127.0.0.1", () => {
     { url: `http://127.0.0.1:${port}/`, token, protocol: PROTOCOL, pid: process.pid });
   console.error(`agent-backend ${PROTOCOL} bereit auf 127.0.0.1:${port}`);
 });
-for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => server.close(() => process.exit(0)));
+const shutdown = () => {
+  server.close(() => process.exit(0));
+  server.closeAllConnections();
+};
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, shutdown);
+// The Runner holds our stdin open; EOF means it died without signalling, so no agent keeps running unsupervised.
+if (values["exit-on-stdin-eof"]) process.stdin.on("end", shutdown).resume();

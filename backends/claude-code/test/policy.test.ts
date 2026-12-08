@@ -38,6 +38,11 @@ test("file tools stay inside the worktree, including through symlinks", () => {
   assert.ok(!insideWorktree(root, "/etc/passwd"));
   assert.ok(!insideWorktree(root, "escape/file"));
   const denied = decide({ rules: [{ action: "*", resource: "*", effect: "allow" }], root, branch: "b", tool: "Read", input: { file_path: "/etc/passwd" } });
+  const allowAll = [{ action: "*", resource: "*", effect: "allow" as const }];
+  for (const pattern of ["/etc/**", "../**/*.rs", "src/../../x", "~/.ssh/*"]) {
+    assert.equal(decide({ rules: allowAll, root, branch: "b", tool: "Glob", input: { pattern } }).effect, "deny", pattern);
+  }
+  assert.equal(decide({ rules: allowAll, root, branch: "b", tool: "Glob", input: { pattern: "src/**/*.ts" } }).effect, "allow");
   assert.equal(denied.effect, "deny");
 });
 
