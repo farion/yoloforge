@@ -2450,6 +2450,7 @@ impl QuestionAnswer {
 #[derive(Default)]
 pub(crate) struct SessionPromptFooter {
     pub(crate) details: String,
+    pub(crate) status: Option<&'static str>,
     pub(crate) discussion: Option<(CommandId, Option<&'static str>)>,
     pub(crate) discussion_action: Option<DiscussionAction>,
     indicator: Option<crate::conversation::WorkingIndicator>,
@@ -2479,9 +2480,11 @@ impl SessionPromptFooter {
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui));
-                if !self.details.is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(&self.details).monospace().color(MUTED)).truncate())
-                        .on_hover_text(&self.details);
+                let details = self.status.into_iter().chain((!self.details.is_empty()).then_some(self.details.as_str()))
+                    .collect::<Vec<_>>().join(" · ");
+                if !details.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(&details).monospace().color(MUTED)).truncate())
+                        .on_hover_text(&details);
                 }
             });
             response

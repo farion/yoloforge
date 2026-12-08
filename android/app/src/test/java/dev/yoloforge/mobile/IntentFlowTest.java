@@ -10,6 +10,24 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void directActivityDistinguishesDeliveryWorkAndNativeCompletion() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject());
+        JSONObject direct=new JSONObject("{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");
+        JSONObject run=new JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"pending\"}");
+        assertEquals(new IntentFlow.DirectActivity("Wird gesendet …",false),flow.directActivity(direct,run,true,true,false));
+        assertEquals(new IntentFlow.DirectActivity("Eingereiht",false),flow.directActivity(direct,run,true,false,false));
+        run.put("state","accepted").put("agent_progress",new JSONObject().put("phase","running"));
+        var idle=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"idle\",\"outcome\":\"succeeded\"}"),1,1);
+        var prompt=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"user\"}"),2,2);
+        assertFalse(ConversationHistory.currentTurnEnded(List.of(idle),"other"));
+        assertFalse(ConversationHistory.currentTurnEnded(List.of(prompt,idle),"run"));
+        assertEquals(new IntentFlow.DirectActivity("In Bearbeitung",true),flow.directActivity(direct,run,true,false,false));
+        assertEquals(new IntentFlow.DirectActivity("OpenCode-Turn beendet",false),
+            flow.directActivity(direct,run,true,false,ConversationHistory.currentTurnEnded(List.of(idle),"run")));
+        run.getJSONObject("agent_progress").put("phase","waiting_input");
+        assertEquals(new IntentFlow.DirectActivity("Braucht Antwort",false),flow.directActivity(direct,run,true,false,false));
+    }
+
     @Test public void removedStateAliasesAreRejected() {
         for(String removed:new String[]{"target_main_blocked","discussion_uncertain","implementation_uncertain"}){
             assertThrows(IllegalArgumentException.class,()->IntentState.parse(removed));

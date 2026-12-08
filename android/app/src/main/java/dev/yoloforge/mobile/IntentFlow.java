@@ -447,6 +447,31 @@ final class IntentFlow {
             &&!root(run).equals(root(command(ticket))))return null;
         return ticket;
     }
+    record DirectActivity(String label,boolean working) {}
+
+    DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){
+        if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);
+        if(sending)return new DirectActivity("Wird gesendet …",false);
+        if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
+        if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
+        if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Bereit für Prompt",false);
+        String state=field(run,"state");
+        if(field(direct,"root_command_id").isEmpty())return new DirectActivity(switch(state){
+            case "failed" -> "Fehlgeschlagen";
+            case "pending" -> "Eingereiht";
+            default -> "Wird vorbereitet";
+        },false);
+        if(run==null)return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
+        if(runnerOffline(run)&&"accepted".equals(state))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
+        if("accepted".equals(state)&&"waiting_input".equals(phase(run))&&questions(run).isEmpty())
+            return new DirectActivity("Braucht Antwort",false);
+        String status=sessionStatus(run);
+        if("Wartet auf Start".equals(status))status="Eingereiht";
+        if("Fertig".equals(status))status="Abgeschlossen";
+        boolean working="accepted".equals(state)&&List.of("Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen").contains(status);
+        return working&&ended?new DirectActivity("OpenCode-Turn beendet",false):new DirectActivity(status,working);
+    }
+
     private String sessionStatus(JSONObject c,boolean discussion){
         for(JSONObject closed:list("session_closures"))if(root(c).equals(field(closed,"root_command_id")))return "Session geschlossen";
         for(JSONObject stopped:list("runtime_terminations"))if(field(c,"id").equals(field(stopped,"command_id")))return switch(field(stopped,"state")){

@@ -16,6 +16,7 @@ final class OpenCodeWorkingDots extends View {
     private static final int[] TRAIL={0xff7597f4,0xff5672c1,0xff3e5391,0xff2c3c6a,0xff202c4d,0xff1b243d};
     private final Paint paint=new Paint();
     private final float unit=getResources().getDisplayMetrics().density;
+    private boolean active;
 
     OpenCodeWorkingDots(Context context){
         super(context);
@@ -25,8 +26,17 @@ final class OpenCodeWorkingDots extends View {
     }
 
     void update(IntentFlow flow,JSONObject run,boolean follow,JSONObject pending,Set<String> submitted,boolean promptInProgress){
-        setVisibility(isWorking(flow,run,follow,pending,submitted,promptInProgress)?VISIBLE:GONE);
+        display(isWorking(flow,run,follow,pending,submitted,promptInProgress),false);
     }
+
+    void display(boolean active,boolean alwaysVisible){
+        this.active=active;
+        setVisibility(active||alwaysVisible?VISIBLE:GONE);
+        setImportantForAccessibility(active?IMPORTANT_FOR_ACCESSIBILITY_YES:IMPORTANT_FOR_ACCESSIBILITY_NO);
+        invalidate();
+    }
+
+    boolean active(){return active;}
 
     static boolean isWorking(IntentFlow flow,JSONObject run,boolean follow,JSONObject pending,Set<String> submitted,boolean promptInProgress){
         String phase=phase(run);
@@ -51,17 +61,17 @@ final class OpenCodeWorkingDots extends View {
     @Override protected void onDraw(Canvas canvas){
         super.onDraw(canvas);
         final int pass=(COUNT+TRAIL.length-1)*50, turn=pass+220;
-        int phase=(int)(SystemClock.uptimeMillis()%(turn+pass+450));
+        int phase=active?(int)(SystemClock.uptimeMillis()%(turn+pass+450)):pass;
         boolean right=phase<turn;
         int elapsed=right?phase:phase-turn, head=elapsed/50;
         float fade=1f-0.35f*Math.max(0,elapsed-pass)/(right?220:450);
         for(int i=0;i<COUNT;i++){
             int age=head-(right?i:COUNT-1-i);
-            boolean lit=age>=0&&age<TRAIL.length;
+            boolean lit=active&&age>=0&&age<TRAIL.length;
             if(lit)paint.setColor(TRAIL[age]);else paint.setARGB(255,(int)(48*fade),(int)(64*fade),(int)(102*fade));
             float x=(14+10*i)*unit, y=getHeight()/2f, radius=(lit?4f:1.5f)*unit;
             canvas.drawRect(x-radius,y-radius,x+radius,y+radius,paint);
         }
-        if(isShown()&&getWindowVisibility()==VISIBLE)postInvalidateDelayed(50);
+        if(active&&isShown()&&getWindowVisibility()==VISIBLE)postInvalidateDelayed(50);
     }
 }
