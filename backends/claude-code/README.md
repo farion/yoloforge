@@ -2,9 +2,8 @@
 
 Separater Prozess, der das Claude Agent SDK hostet und für den YoloForge-Runner
 das Protokoll `agent-backend-v1` bereitstellt (Entwurf und Abbildung:
-[docs/agent-backends.md](../../docs/agent-backends.md)). Der Runner bindet ihn
-ab Phase 3 über `--agent-backend claude-code` an; bis dahin lässt er sich nur
-eigenständig starten und testen.
+[docs/agent-backends.md](../../docs/agent-backends.md)). Der Runner startet und
+überwacht ihn selbst (siehe „Betrieb mit dem Runner“).
 
 **Lizenzhinweis:** Dieser Ordner steht unter GPLv3. Das npm-Paket
 `@anthropic-ai/claude-agent-sdk` ist **nicht** Teil des Repositorys, sondern
@@ -52,7 +51,32 @@ Skills und Logins werden nicht übernommen. Varianten:
 Das Factory-Modell-Gateway wird noch nicht genutzt (Entscheidung E2 im
 Entwurf): Seine Anthropic-Route passt nicht zum Pfadschema von Claude Code.
 
-## Start
+## Betrieb mit dem Runner
+
+```sh
+factory-runner … --agent-backend claude-code --claude-sidecar backends/claude-code \
+  [--claude-sidecar-port 0]
+```
+
+- Der Runner startet `node src/main.ts` (Node über `FACTORY_NODE_BIN` oder
+  `PATH`), legt Registrierung und Zustand in `claude-code-<runner-id>/` neben
+  dem Journal ab und wartet, bis `/v1/info` antwortet. Endet der Sidecar,
+  beendet sich auch der Runner; umgekehrt wird der Sidecar mit dem Runner
+  beendet.
+- Nicht kombinierbar mit `--opencode-registration`, `--managed-opencode` und
+  `--containment`.
+- Der Runner meldet `agent-backend-claude-code-v1` und lässt
+  `session_prompt_queue`/`session_prompt_steering` weg.
+- Nur Anthropic-Modelle: Andere Modellzugänge scheitern beim Anlegen der
+  Session mit einer klaren Meldung.
+- Baseline-Regeln des Runners: `read`, `glob`, `grep`, `list`, `edit`, `bash`,
+  `todowrite`, `task` erlaubt; alles andere wird gefragt. Die Regeln der
+  Factory-Session (z. B. Read-only `* deny`) folgen danach und gewinnen.
+- Prompts aus `prompts/` bleiben unverändert. Zusätzlich hängt der Sidecar
+  `prompts/shared/claude-code-tools.md` an den Claude-Code-Systemprompt an
+  (Zuordnung der OpenCode-Toolnamen, z. B. `question` → `AskUserQuestion`).
+
+## Start (eigenständig)
 
 ```sh
 node src/main.ts --registration /pfad/sidecar.json --state /pfad/sidecar-state \
@@ -111,10 +135,15 @@ node src/main.ts --registration /pfad/sidecar.json --state /pfad/sidecar-state \
   oder `eval` werden nicht erkannt. Echte Durchsetzung bleibt Aufgabe der
   Laufzeitumgebung (keine Push-Zugangsdaten). Bash selbst ist nicht auf den
   Worktree beschränkt.
-- Keine Prompt-Warteschlange (`delivery: queue` → 400), keine manuelle
-  Compaction, kein Archivieren oder Löschen von Sessions, keine Kind-Sessions
-  (Subagents erscheinen inline), kein MCP aus der Factory, keine Repo-/Factory-
-  Skills, kein Terminal-Attach. `capabilities` in `/v1/info` ist deshalb leer.
+- Keine Prompt-Warteschlange (`delivery: queue` → 400; der Runner stellt
+  Formular-Fortsetzungen als `steer` zu), keine manuelle Compaction (der
+  Runner meldet sie als abgelehnt), keine Kind-Sessions (Subagents erscheinen
+  inline), kein MCP aus der Factory, keine Repo-/Factory-Skills, kein
+  Terminal-Attach. `capabilities` in `/v1/info`: `session_archive`,
+  `session_lifecycle`.
+- Archivieren (`POST …/archive`) setzt nur `time.archived`. Löschen
+  (`DELETE /v1/sessions/{id}`) ist nur für inaktive Sessions erlaubt und
+  entfernt auch das Claude-Transkript.
 - Offene Anfragen überleben keinen Sidecar-Neustart. Ein laufender Turn wird
   beim Neustart als `failed` markiert; angenommene, noch nicht zugestellte
   Prompts werden erneut zugestellt. Scheitert der Start dreimal, werden sie

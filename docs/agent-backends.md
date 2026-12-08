@@ -317,6 +317,36 @@ Upstream-Diff klein und das Verhalten unverändert zu halten:
 - `factory_handoff`/Direct-Tools sind keine Trait-Methoden: Sie laufen über
   den normalen Permission-Fluss und sind Sache der Backend-Konfiguration.
 
+### 3.5 Umsetzungsstand Phase 3
+
+- `SidecarClient` (`crates/factory-agent-backend/src/sidecar.rs`) ist die
+  zweite `AgentBackend`-Implementierung (`Backend::Sidecar`,
+  `BackendKind::ClaudeCode`). `Backend::from_registration` wählt sie, wenn
+  die Registrierungsdatei `protocol: "agent-backend-v1"` enthält; ohne
+  `protocol` bleibt es OpenCode.
+- Capabilities: `SessionArchive`, `SessionLifecycle`. Kind-Sessions gibt es
+  nicht (leere Liste). `queue_prompt_with_files` stellt als `steer` zu, weil
+  der Runner es nur für Fortsetzungen nach beantworteten Formularen nutzt.
+  Compaction meldet der Runner ohne Capability als `Rejected`.
+- `create_session` lehnt Nicht-Anthropic-Modelle ab und sendet die
+  Baseline-Regeln des Runners (`baseline_rules()`) getrennt von den
+  Session-Regeln. Der Sidecar wertet `[...baseline, ...permissions]` aus und
+  gibt nur `permissions` zurück, damit die exakten Vergleiche im Runner
+  (z. B. Read-only) unverändert gelten.
+- Archivseiten werden mit `NativeArchiveMessage::from_wire` geprüft; nicht
+  abbildbare Nachrichten ersetzt der Client durch eine synthetische
+  Klartext-Nachricht mit gleicher ID (E1).
+- Der Excerpt nutzt die bestehenden Helfer aus `factory_opencode::excerpt`
+  (dafür öffentlich gemacht).
+- Runner: `--agent-backend opencode|claude-code`, `--claude-sidecar <dir>`,
+  `--claude-sidecar-port <n>`; Start und Überwachung in
+  `crates/factory-runner/src/claude_sidecar.rs`. Registrierung meldet
+  `agent-backend-claude-code-v1` und lässt die Queue-/Steering-Capabilities
+  weg.
+- Prompts: unverändert; einzige Zusatzdatei
+  `prompts/shared/claude-code-tools.md`, vom Sidecar an den
+  Claude-Code-Systemprompt (`preset: claude_code`) angehängt.
+
 ## 4. Sidecar-Protokoll `agent-backend-v1`
 
 ### 4.1 Transport und Sicherheit
@@ -341,7 +371,8 @@ Upstream-Diff klein und das Verhalten unverändert zu halten:
 | `GET /v1/info` | `{protocol, backend:"claude-code", version, sdk_version, capabilities:[…]}` |
 | `POST /v1/sessions` | `SessionSpec` als JSON; idempotent per `id`, abweichende Payload → 409 |
 | `GET /v1/sessions/{id}` | `SessionInfo` oder 404 |
-| `DELETE /v1/sessions/{id}` | nur mit Capability `SessionDelete` |
+| `DELETE /v1/sessions/{id}` | nur inaktive Sessions (sonst 409); entfernt Sitzungsdatei und Claude-Transkript |
+| `POST /v1/sessions/{id}/archive` | `{archived:bool}`; setzt bzw. entfernt `time.archived` |
 | `GET /v1/active` | `{data:{"<id>":true}}` |
 | `POST /v1/sessions/{id}/prompts` | `{id,text,images,files,delivery}`; idempotent per Prompt-`id`, Antwort enthält `id` und `text` zur Read-back-Prüfung |
 | `GET /v1/sessions/{id}/inbox` | angenommene, noch nicht zugestellte Prompts `{id,type,delivery,payload:{text,metadata}}` |
