@@ -443,29 +443,28 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     let Some(o) = app.releases.overviews.get(&project) else {
         return;
     };
+    ui.add_space(12.0);
     if o.history.is_empty() {
+        design::list_empty_state(ui, Page::Releases.icon(), crate::tr!("Noch keine Releases."));
         return;
     }
-    let selected = app.releases.output;
     let mut picked = None;
-    ui.add_space(12.0);
     egui::ScrollArea::vertical()
         .id_salt(("release-list", project))
         .auto_shrink([false, true])
         .show(ui, |ui| {
             for release in &o.history {
-                let date = timestamp(release.started_unix_ms);
+                let title = release.display_tag().unwrap_or(crate::tr!("Release ohne Tag"));
                 let (status, color) = pill(release.status, release.cancel_requested);
-                if design::navigation_row_with_status(
-                    ui,
-                    release.display_tag().unwrap_or(crate::tr!("Release ohne Tag")),
-                    &date,
-                    Some((project, release.id)) == selected,
-                    status,
-                    color,
-                )
-                .clicked()
-                {
+                let card = ui.push_id(release.id, |ui| {
+                    design::intent_list_card(ui, color.gamma_multiply(0.8), true, |ui| {
+                        design::intent_list_header(ui, title, None, false,
+                            |ui, width| design::IntentCardPill::status(ui, "", status, color, None, width),
+                            |_| {});
+                        design::intent_list_metadata(ui, timestamp(release.started_unix_ms));
+                    })
+                }).inner;
+                if card.clicked() {
                     picked = Some(release.id);
                 }
             }

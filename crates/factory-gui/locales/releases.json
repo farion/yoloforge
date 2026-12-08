@@ -17,6 +17,7 @@
   "In Ausführung": ["In Ausführung", "Running"],
   "Kein erreichbarer Runner meldet eine gültige Release-Konfiguration.": ["Kein erreichbarer Runner meldet eine gültige Release-Konfiguration.", "No reachable runner reports a valid release configuration."],
   "Neues Release": ["Neues Release", "New release"],
+  "Noch keine Releases.": ["Noch keine Releases.", "No releases yet."],
   "Release abbrechen": ["Release abbrechen", "Cancel release"],
   "Release abbrechen …": ["Release abbrechen …", "Cancel release …"],
   "Release fehlgeschlagen. Details stehen im Release-Log.": ["Release fehlgeschlagen. Details stehen im Release-Log.", "Release failed. See the release log for details."],

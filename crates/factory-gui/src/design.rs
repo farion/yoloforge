@@ -1562,26 +1562,11 @@ pub fn navigation_row_with_status_icon(
     .on_hover_text(status_label)
 }
 
-pub fn navigation_row_with_status(
-    ui: &mut egui::Ui, title: &str, subtitle: &str, selected: bool, status: &str, color: Color32,
-) -> egui::Response {
-    navigation_row_layout(ui, None, title, selected, &[], None, None, 48.0, Some((status, color)), Some(subtitle))
-        .on_hover_text(format!("{title}\n{subtitle} · {status}"))
-}
-
 fn navigation_row_content(
     ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
     counts: &[(usize, Color32)], activity: Option<(f32, Color32, &str)>,
     status_icon: Option<(&str, Color32, &str)>,
     height: f32,
-) -> egui::Response {
-    navigation_row_layout(ui, icon, title, selected, counts, activity, status_icon, height, None, None)
-}
-
-fn navigation_row_layout(
-    ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
-    counts: &[(usize, Color32)], activity: Option<(f32, Color32, &str)>, status_icon: Option<(&str, Color32, &str)>,
-    height: f32, status: Option<(&str, Color32)>, subtitle: Option<&str>,
 ) -> egui::Response {
     const BADGE_MIN_WIDTH: f32 = 24.0;
     let (rect, response) = ui.allocate_exact_size(
@@ -1593,7 +1578,7 @@ fn navigation_row_layout(
             egui::WidgetType::SelectableLabel,
             ui.is_enabled(),
             selected,
-            activity.map(|(_, _, label)| label).or(status_icon.map(|(_, _, label)| label)).or(status.map(|(text, _)| text))
+            activity.map(|(_, _, label)| label).or(status_icon.map(|(_, _, label)| label))
                 .map_or_else(|| title.to_owned(), |text| format!("{title} · {text}")),
         )
     });
@@ -1621,9 +1606,8 @@ fn navigation_row_layout(
     } else {
         crate::app::MUTED
     };
-    let badges: Vec<_> = counts.iter().copied().filter(|(n, _)| *n > 0).map(|(n, color)| (n.to_string(), color))
-        .chain(status.map(|(text, color)| (text.to_owned(), color))).map(|(label, color)| {
-        let text = ui.painter().layout_no_wrap(label, egui::FontId::proportional(14.0), color);
+    let badges: Vec<_> = counts.iter().copied().filter(|(n, _)| *n > 0).map(|(n, color)| {
+        let text = ui.painter().layout_no_wrap(n.to_string(), egui::FontId::proportional(14.0), color);
         let size = egui::vec2((text.size().x + 14.0).max(BADGE_MIN_WIDTH), 22.0);
         (text, size, color)
     }).collect();
@@ -1639,21 +1623,13 @@ fn navigation_row_layout(
     let job = elided_text_job(
         title.to_owned(),
         egui::FontId::proportional(16.0),
-        if subtitle.is_some() { ui.visuals().text_color() } else { color },
+        color,
         (rect.width() - 28.0 - badge_width - icon_width).max(1.0),
         1,
     );
     let galley = ui.painter().layout_job(job);
-    let subtitle = subtitle.map(|subtitle| ui.painter().layout_job(elided_text_job(
-        subtitle.to_owned(), egui::FontId::proportional(12.0), crate::app::MUTED,
-        (rect.width() - 28.0 - badge_width - icon_width).max(1.0), 1,
-    )));
-    let subtitle_height = subtitle.as_ref().map_or(0.0, |galley| galley.size().y);
     let text_pos = egui::pos2(rect.left() + 14.0 + icon_width,
-        rect.center().y - (galley.size().y + subtitle_height) / 2.0);
-    if let Some(subtitle) = subtitle {
-        ui.painter().galley(text_pos + egui::vec2(0.0, galley.size().y), subtitle, crate::app::MUTED);
-    }
+        rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(text_pos, galley, color);
     let mut right = rect.right() - 14.0;
     for (text, size, color) in badges.into_iter().rev() {

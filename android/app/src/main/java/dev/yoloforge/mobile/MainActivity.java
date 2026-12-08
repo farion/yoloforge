@@ -2731,7 +2731,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(history.isEmpty())emptyList(list,"Noch keine Releases.");
         for(JSONObject release:history){
             String status=ProjectRelease.status(release);
-            inboxEntry(list,R.drawable.ic_play,"",ProjectRelease.title(release),date(release.optLong("started_unix_ms")),status,IntentFlow.pillColor(status),()->openRelease(release.optString("id"),release));
+            int color=IntentFlow.pillColor(status);
+            String title=ProjectRelease.title(release);
+            LinearLayout card=newIntentCard(color);
+            addIntentCardHeader(card,"",status,color,null);
+            TextView body=addIntentCardTitle(card,title,false);
+            body.setTooltipText(title);
+            TextView metadata=label(this,date(release.optLong("started_unix_ms")),FLOW_META_SIZE,MUTED);
+            truncate(metadata);
+            card.addView(metadata);
+            card.setContentDescription(title);
+            finishIntentCard(list,card,body,false,()->openRelease(release.optString("id"),release));
         }
     }
     private void releaseEditor(String project,JSONObject definition,List<JSONObject> runners){

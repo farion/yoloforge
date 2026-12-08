@@ -20,12 +20,18 @@ fn running_release_shows_a_standard_pill_before_the_runner() {
         checkout_dirty: None,
         attributes: [("RESUME_TAG".into(), json!("v1.2.3"))].into(),
     };
+    let previous = Release {
+        id: RequestId::new(),
+        tag: Some("v1.2.2".into()),
+        status: Status::Succeeded,
+        ..release.clone()
+    };
     app.releases.overviews.insert(
         project,
         Overview {
             validations:vec![],
             runners: vec![],
-            history: vec![release.clone()],
+            history: vec![release.clone(), previous],
             busy: true,
         },
     );
@@ -53,9 +59,26 @@ fn running_release_shows_a_standard_pill_before_the_runner() {
     let list = draw(&mut app, vec![]);
     let title = text_position(&list, "v1.2.3").unwrap();
     let date = text_position(&list, &timestamp(0)).unwrap();
-    assert!(title.y < date.y && title.x == date.x);
+    assert!(title.y < date.y);
+    let card_rect = |output: &egui::FullOutput, color: egui::Color32| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.stroke == egui::Stroke::new(1.0_f32, color.gamma_multiply(0.8)) => Some(rect.rect),
+            _ => None,
+        }).expect("Release card must have a status-colored frame")
+    };
+    let card = card_rect(&list, BLUE);
+    let previous_card = card_rect(&list, GREEN);
+    assert_eq!(card.x_range(), previous_card.x_range());
+    assert!(card.bottom() < previous_card.top());
+    let has_fill = |output: &egui::FullOutput, color| output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Rect(rect) if rect.rect == card && rect.fill == color)
+    });
+    assert!(has_fill(&list, design::tile_fill(design::FLOW_TASK_FILL)));
     assert!(text_position(&list, "fixture output").is_none());
-    draw(&mut app, crate::tests::click_events(title + egui::vec2(4., 4.)));
+    let padding = card.right_center() - egui::vec2(4.0, 0.0);
+    let hover = draw(&mut app, vec![egui::Event::PointerMoved(padding)]);
+    assert!(has_fill(&hover, design::HOVER_FILL));
+    draw(&mut app, crate::tests::click_events(padding));
     assert_eq!(app.releases.output, Some((project, id)));
     let output = draw(&mut app, vec![]);
     assert!(text_position(&output, "fixture output").is_some());
