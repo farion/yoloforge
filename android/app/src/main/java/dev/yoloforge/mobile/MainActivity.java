@@ -3455,6 +3455,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final LinearLayout transcript;
         private final LinearLayout messages=column(),questions,extra;
         private final OpenCodeWorkingDots thinking=new OpenCodeWorkingDots(MainActivity.this);
+        private final LinearLayout activityRow=new LinearLayout(MainActivity.this);
+        private final TextView activityStatus=label(MainActivity.this,"",13,MUTED);
         private final LinearLayout subagents=column();
         private String subagentCommand="";
         private final ConversationViewport viewport=(ConversationViewport)pageBody;
@@ -3519,7 +3521,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             transcript.addView(olderLink,new LinearLayout.LayoutParams(-1,-2));
             transcript.addView(messages);questions=conversationControls();extra=conversationControls();
             // The composer is inserted immediately after the viewport, above this indicator.
-            surface.addView(thinking,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,dp(16)));
+            activityRow.setGravity(Gravity.CENTER_VERTICAL);
+            activityRow.addView(thinking,new LinearLayout.LayoutParams(dp(96),dp(16)));
+            activityRow.addView(activityStatus,new LinearLayout.LayoutParams(0,-2,1));
+            activityStatus.setVisibility(View.GONE);
+            surface.addView(activityRow,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
             surface.addView(subagents,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
             subagents.setGravity(Gravity.END);
             subagents.setVisibility(View.GONE);
@@ -3537,7 +3543,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(inFlight)return;
             if(olderRequested){readOlder();return;}
             final boolean manual=forceNext;forceNext=false;
-            boolean active=thinking.getVisibility()==View.VISIBLE||IntentFlow.live(run)||reply!=null;
+            boolean active=thinking.active()||IntentFlow.live(run)||reply!=null;
             // A known Overview run can load its first history page from cached metadata.
             final boolean readSnapshot=snapshotNext||manual||!cachedFirst&&(snapshotEvents==null||!snapshotEvents.connected()
                 ||active&&android.os.SystemClock.elapsedRealtime()-snapshotReadAt>=5000);
@@ -4093,9 +4099,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject body=pending.optJSONObject("body");
                 if(body!=null&&!archived.contains("msg_factory_queue_"+body.optString("request_id").replace("-","")))provisional.add(body);
             }
-            thinking.update(flow,run,follow,pending,submittedAnswers.keySet(),
-                sending||awaitingRun||reopeningPrompt!=null||preparing!=null&&IntentFlow.field(direct,"root_command_id").isEmpty()
-                    ||follow&&"pending".equals(IntentFlow.field(deferred,"state")));
+            if(direct!=null){
+                String command=IntentFlow.field(run,"id");
+                boolean queuedFollowup=sentSessionPrompts.entrySet().stream().anyMatch(e->e.getKey().startsWith("msg_factory_queue_")
+                    &&command.equals(e.getValue().command()));
+                boolean ended=history.finalScanComplete(command)||!queuedFollowup&&ConversationHistory.currentTurnEnded(lastMessages,command);
+                var status=flow.directActivity(direct,run,online,sending,ended);
+                activityStatus.setText(status.label());
+                activityStatus.setVisibility(View.VISIBLE);
+                thinking.display(online&&(sending||!submittedAnswers.isEmpty()||status.working()),true);
+            }else thinking.update(flow,run,follow,pending,submittedAnswers.keySet(),
+                sending||awaitingRun||reopeningPrompt!=null||follow&&"pending".equals(IntentFlow.field(deferred,"state")));
             String key=provisional.toString(),questionState=toolQuestions+"\n"+submittedAnswers;
             boolean newDirect=direct!=null&&"open".equals(direct.optString("state"))&&direct.isNull("selection");
             boolean showEmpty=!hasOlder&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)

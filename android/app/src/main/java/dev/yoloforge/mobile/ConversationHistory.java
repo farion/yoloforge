@@ -12,6 +12,21 @@ final class ConversationHistory {
     private record Window(long sequence, long before, boolean complete, List<Message> messages) {}
     private record Older(String id, long before) {}
 
+    static boolean currentTurnEnded(List<Message> messages,String source){
+        if(source.isEmpty())return false;
+        long sequence=Long.MIN_VALUE;boolean ended=false;
+        for(Message message:messages){
+            if(!source.equals(message.source())||message.sequence()<sequence)continue;
+            JSONObject row=message.value();
+            String type=row.optString("type",row.optString("role"));
+            if("user".equals(type)){sequence=message.sequence();ended=false;}
+            else if("idle".equals(type)&&Set.of("error","failed","succeeded","interrupted").contains(row.optString("outcome"))){
+                sequence=message.sequence();ended=true;
+            }
+        }
+        return ended;
+    }
+
     static List<String> sources(IntentFlow flow, JSONObject run) {
         if(!IntentFlow.agent(run))return List.of();
         String selected=run.optString("id");
@@ -30,6 +45,11 @@ final class ConversationHistory {
         private List<String> sources=List.of();
         private String liveSource="";
         private List<Message> liveTail=List.of();
+
+        boolean finalScanComplete(String source){
+            Window window=cache.get(source);
+            return window!=null&&window.complete();
+        }
 
         Page read(Api client,List<String> sources,boolean force,String active)throws Exception{
             this.sources=sources;

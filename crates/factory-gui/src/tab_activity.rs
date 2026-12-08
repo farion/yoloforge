@@ -62,7 +62,6 @@ pub(crate) fn receive(app: &mut App, request: u64, statuses: Vec<(TabStatusTarge
 
 /// None means this server predates the status contract, not that a read is pending.
 pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
-    use egui_phosphor::regular::{CHECK, CLOCK, QUESTION, TERMINAL_WINDOW, WARNING};
     use TabSessionStatus::*;
 
     let server = server(app)?;
@@ -79,8 +78,17 @@ pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
         return Some(SessionTabStatus { label: Some(label), glyph: crate::design::labeled_status_icon(label, color), color,
             working: app.online && intent.pill_status() == "working" && (session == Working || pending) });
     }
+    if pending {
+        return Some(SessionTabStatus { label: Some(crate::tr!("In Bearbeitung")),
+            glyph: egui_phosphor::regular::TERMINAL_WINDOW, color: BLUE, working: true });
+    }
+    Some(session_status(session, app.online))
+}
+
+pub(crate) fn session_status(session: TabSessionStatus, online: bool) -> SessionTabStatus {
+    use egui_phosphor::regular::{CHECK, CLOCK, QUESTION, TERMINAL_WINDOW, WARNING};
+    use TabSessionStatus::*;
     let (label, glyph, color) = match session {
-        _ if pending => (Some(crate::tr!("In Bearbeitung")), TERMINAL_WINDOW, BLUE),
         Idle => (None, TERMINAL_WINDOW, MUTED),
         Queued => (Some(crate::tr!("Eingereiht")), CLOCK, PURPLE),
         Working => (Some(crate::tr!("In Bearbeitung")), crate::design::status_icon(BLUE), BLUE),
@@ -93,7 +101,7 @@ pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
         Done => (Some(crate::tr!("Abgeschlossen")), CHECK, GREEN),
         Failed => (Some(crate::tr!("Fehlgeschlagen")), WARNING, RED),
     };
-    Some(SessionTabStatus { label, glyph, color, working: app.online && (pending || session == Working) })
+    SessionTabStatus { label, glyph, color, working: online && session == Working }
 }
 
 #[cfg(test)]
@@ -169,5 +177,60 @@ mod tests {
         assert!(app.tab_activity.statuses.is_empty());
         receive(&mut app, request, vec![(current, working)]);
         assert!(icon(&app, 0).2);
+    }
+
+    #[test]
+    fn engineer_tab_and_composer_follow_the_same_current_turn() {
+        use factory_core::{AgentPhase, CommandState};
+        use factory_protocol::directs::{Direct, DirectState};
+        use serde_json::json;
+        use std::sync::Arc;
+
+        let mut app = crate::tests::fixture();
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        let command = &mut s.commands[0];
+        command.state = CommandState::Accepted;
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let root = command.id;
+        let direct = Direct { id: CommandId::new(), project_id: s.projects[0].id,
+            state: DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
+            root_command_id: Some(root), current_command_id: Some(root), reference: None,
+            selection: None, preparation_failed: false, release_agent: true };
+        s.directs.push(direct.clone());
+        app.open_direct(&direct);
+        let request = ready_read(&mut app);
+        let key = target(&app.tabs[0]);
+        receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
+            awaiting_title: false, session: TabSessionStatus::Working })]);
+
+        let ctx = app.backend.context().clone();
+        let check = |app: &mut App, label, working| {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+            let mut text = vec![];
+            for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            assert!(text.iter().any(|line| line.starts_with(label)), "{label:?}: {text:?}");
+            let dots = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-opencode-working"))).unwrap();
+            assert_eq!(dots.1, working);
+            assert_eq!(icon(app, 0).2, working);
+            assert_eq!(icon(app, 0).3, Some(label));
+            assert_eq!(icon(app, 0).1 == BLUE, working);
+        };
+        check(&mut app, crate::tr!("In Bearbeitung"), true);
+        let message = |sequence, message| Arc::new(factory_core::ArchivedMessage {
+            sequence, message, captured_unix_ms: sequence, sample_revision: 1,
+        });
+        app.tabs[0].archives.insert(root, vec![message(1, json!({"type":"idle","outcome":"succeeded"}))]);
+        // The archive can reach the foreground before the next indexed status poll.
+        check(&mut app, crate::tr!("OpenCode-Turn beendet"), false);
+        app.tabs[0].archives.get_mut(&root).unwrap().push(message(2, json!({"type":"user","text":"Nächster Prompt"})));
+        check(&mut app, crate::tr!("In Bearbeitung"), true);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Pending;
+        check(&mut app, crate::tr!("Eingereiht"), false);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+        check(&mut app, crate::tr!("Abgeschlossen"), false);
     }
 }

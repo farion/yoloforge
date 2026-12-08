@@ -1009,7 +1009,70 @@ impl App {
     }
 
     pub(crate) fn top_tab_status(&self, index: usize) -> design::SessionTabStatus {
+        if self.tabs[index].direct_id.is_some() {
+            return self.direct_tab_status(index);
+        }
         crate::tab_activity::status(self, index).unwrap_or_else(|| self.header_tab_status(index))
+    }
+
+    /// Directs (including the Project Engineer) show the same current-turn
+    /// status in the tab and at the composer. The archive marker tracks prompt
+    /// delivery, not whether the session is executing a turn.
+    fn direct_tab_status(&self, index: usize) -> design::SessionTabStatus {
+        use factory_protocol::desktop_reads::TabSessionStatus::*;
+        let status = |session| crate::tab_activity::session_status(session, self.online);
+        let labeled = |session, label| design::SessionTabStatus { label: Some(label), ..status(session) };
+        let tab = &self.tabs[index];
+        if !self.online { return labeled(Idle, crate::tr!("Keine Verbindung zur Factory.")); }
+        if self.tab_prompt_pending(index) { return labeled(Queued, crate::tr!("Wird gesendet …")); }
+        let indexed = || crate::tab_activity::status(self, index);
+        let Some((s, direct)) = self.snapshot.as_deref().and_then(|s|
+            Some((s, s.directs.iter().find(|d| Some(d.id) == tab.direct_id)?))) else {
+            return indexed().unwrap_or_else(|| labeled(Idle, crate::tr!("Session wird geladen …")));
+        };
+        use factory_protocol::directs::DirectState;
+        if direct.state == DirectState::Archived { return labeled(Closed, crate::tr!("Archiviert")); }
+        if direct.preparation_failed { return status(Failed); }
+        let Some(id) = direct.current_command_id else { return labeled(Idle, crate::tr!("Bereit für Prompt")); };
+        let command = s.commands.iter().find(|c| c.id == id);
+        if direct.root_command_id.is_none() {
+            return match command.map(|c| c.state) {
+                Some(CommandState::Failed) => status(Failed),
+                Some(CommandState::Pending) => status(Queued),
+                _ => labeled(Queued, crate::tr!("Wird vorbereitet")),
+            };
+        }
+        let Some(command) = command else {
+            return indexed().filter(|s| s.label.is_some())
+                .unwrap_or_else(|| labeled(Idle, crate::tr!("Wartet auf Runner-Rückmeldung")));
+        };
+        let label = session_status(s, command);
+        if command.state == CommandState::Accepted && runner_offline_for_command(s, command) {
+            return status(WaitingRunner);
+        }
+        // A terminal command can still carry the last in-flight progress sample.
+        // Preserve explicit session controls, but don't present that sample as work.
+        if label == command_status(command) {
+            match command.state {
+                CommandState::Pending => return status(Queued),
+                CommandState::Succeeded => return status(Done),
+                CommandState::Failed => return status(Failed),
+                CommandState::Accepted if command.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Unknown) => {
+                    return status(WaitingRunner);
+                }
+                _ => {}
+            }
+        }
+        if crate::overview::agent_running(s, command) {
+            if self.session_turn_has_ended(index, command, true) {
+                return labeled(Idle, crate::tr!("OpenCode-Turn beendet"));
+            }
+            return labeled(Working, label);
+        }
+        let color = pill_status_color(label);
+        let color = if color == BLUE { MUTED } else { color };
+        design::SessionTabStatus { label: Some(label), color,
+            glyph: design::labeled_status_icon(label, color), working: false }
     }
 
     fn header_tab_status(&self, index: usize) -> design::SessionTabStatus {
@@ -2962,15 +3025,20 @@ impl App {
             Some(AgentPhase::WaitingInput) if !s.questions.iter().any(|q| q.command_id == command.id) => return false,
             _ => {}
         }
-        if tab.statuses.get(&command.id).is_some_and(|status| status.final_scan_complete) { return false; }
+        !self.session_turn_has_ended(index, command, selected.is_none())
+    }
+
+    fn session_turn_has_ended(&self, index: usize, command: &RunnerCommand, current: bool) -> bool {
+        let tab = &self.tabs[index];
+        if tab.statuses.get(&command.id).is_some_and(|status| status.final_scan_complete) { return true; }
         // A native follow-up may be accepted while the same command still shows
         // the previous turn's terminal archive event.
-        let queued_followup = selected.is_none() && self.queued_session_prompts
+        let queued_followup = current && self.queued_session_prompts
             .range((tab.root, 0)..=(tab.root, u64::MAX)).any(|(_, (_, execution, prompt))| {
                 *execution == Some(command.id) && prompt.native_message_id.as_ref()
                     .is_some_and(|id| !tab.message_positions.contains_key(id))
             });
-        queued_followup || tab.archives.get(&command.id).is_none_or(|entries| !conversation::current_turn_ended(entries))
+        !queued_followup && tab.archives.get(&command.id).is_some_and(|entries| conversation::current_turn_ended(entries))
     }
 
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
@@ -3076,6 +3144,7 @@ impl App {
             s.commands.iter().find(|c| c.id == id)
         });
         footer.details = self.session_execution_details(execution.or(starting_execution), direct.as_ref().and_then(|d| d.selection.as_ref()), project);
+        if direct_id.is_some() { footer.status = self.direct_tab_status(index).label; }
         // A second layout pass must not replay interaction with the question or composer.
         let passive_frame = ui.input(|input| !input.pointer.any_down()
             && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
@@ -3125,8 +3194,13 @@ impl App {
         }
         #[cfg(test)]
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
-        let working = starting || self.session_working(index, &active_questions)
-            || self.tabs[index].merger && self.tabs[index].merger_prompt_request.is_some();
+        let working = if direct_id.is_some() {
+            self.direct_tab_status(index).working || self.online && (self.session_prompt_pending(index)
+                || active_questions.iter().any(|q| self.question_answer_pending(q)))
+        } else {
+            starting || self.session_working(index, &active_questions)
+                || self.tabs[index].merger && self.tabs[index].merger_prompt_request.is_some()
+        };
         let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
         let history_prepended = std::mem::take(&mut self.tabs[index].history_prepended);
         let tab = &self.tabs[index];
@@ -3340,8 +3414,7 @@ impl App {
             }
             viewport.top()
         });
-        footer.paint(starting || self.session_working(index, &active_questions)
-            || merger_tab && self.tabs[index].merger_prompt_request.is_some());
+        footer.paint(working);
         // Status lives inside the empty viewport without reserving layout space.
         // Background polls must not move the transcript or change its height.
         // After a failure the toast reports the retry. Don't flash the initial

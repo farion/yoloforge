@@ -97,7 +97,9 @@ impl SubmittedPrompt {
         if !self.text.is_empty() {
             copy_block(ui, &frame.response, || self.text.clone());
         }
-        frame.response
+        if marker == PENDING_PROMPT_MARKER {
+            frame.response.on_hover_text(crate::tr!("Warte, bis der Prompt im OpenCode-Verlauf erscheint."))
+        } else { frame.response }
     }
 }
 

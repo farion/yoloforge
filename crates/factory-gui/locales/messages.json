@@ -1,4 +1,8 @@
 {
+  "Bereit für Prompt": ["Bereit für Prompt", "Ready for a prompt"],
+  "Session wird geladen …": ["Session wird geladen …", "Loading session …"],
+  "OpenCode-Turn beendet": ["OpenCode-Turn beendet", "OpenCode turn ended"],
+  "Warte, bis der Prompt im OpenCode-Verlauf erscheint.": ["Warte, bis der Prompt im OpenCode-Verlauf erscheint.", "Waiting for the prompt to appear in the OpenCode transcript."],
   "Factory → Projekt-Engineer: Validierung fehlgeschlagen; Skript und Fehlerursache prüfen.": ["Factory → Projekt-Engineer: Validierung fehlgeschlagen; Skript und Fehlerursache prüfen.", "Factory → Project Engineer: Validation failed; investigate the script and the cause of the failure."],
   "Factory → Projekt-Engineer: Fehlgeschlagenes Release untersuchen.": ["Factory → Projekt-Engineer: Fehlgeschlagenes Release untersuchen.", "Factory → Project Engineer: Investigate the failed release."],
   "Projekt-Engineer → Factory: Release-Skript ausführen.": ["Projekt-Engineer → Factory: Release-Skript ausführen.", "Project Engineer → Factory: Run the release script."],
