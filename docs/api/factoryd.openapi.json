@@ -30371,6 +30371,7 @@
           "waiting_runner",
           "waiting_source",
           "waiting_session",
+          "waiting_release",
           "discussion_queued",
           "discussion_preparing",
           "discussion_running",
@@ -30692,6 +30693,18 @@
             "labels": {
               "de": "Wartet auf Session",
               "en": "Waiting for session"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "waiting_release",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Wartet auf Release",
+              "en": "Waiting for release"
             },
             "actions": [
               "edit",
