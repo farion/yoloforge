@@ -859,3 +859,55 @@ Bekannte Einschränkungen (nicht behoben):
   beim Absenden nicht geprüft; dann greift die Ablehnung im Runner.
 - Windows: nicht getestet; `childEnv()` reicht Windows-Variablen nicht an
   `claude` weiter.
+
+### 9.13 Rebase auf Upstream und Abgrenzung zu „Claude Agent (OpenCode)“
+
+Upstream hat inzwischen einen eigenen Claude-Weg: den Anbieter
+„Claude Agent (OpenCode)“ (`claude-agent`). Er nutzt die native
+Claude-Integration von OpenCode im verwalteten OpenCode des Runners. Nach dem
+Rebase stehen beide Anbieter nebeneinander:
+
+| | Claude Agent (OpenCode), Upstream | Claude Code (Abo), dieser Branch |
+|---|---|---|
+| Ausführung | OpenCode-Runner mit OpenCode-Claude-Integration | Runner mit `--agent-backend claude-code` (Sidecar mit Claude Agent SDK) |
+| Login | `claude`-Login im verwalteten OpenCode | vorhandenes `claude`-Login des Nutzers |
+| Factory-Merger | nicht erlaubt | läuft über den Claude-Sidecar der Factory |
+| Factory-Standardmodell | nicht erlaubt (muss ein Gateway-Zugang sein) | erlaubt |
+
+Lokaler Test des Upstream-Wegs auf macOS mit Claude-Abo:
+
+- Der verwaltete OpenCode läuft mit isoliertem `HOME`. `claude` findet dort
+  den macOS-Schlüsselbund-Eintrag des Logins nicht und meldet
+  `loggedIn: false`, auch nach einem Login mit `CLAUDE_CONFIG_DIR`.
+  Gegenprobe: `HOME=<anderes Verzeichnis> claude auth status`.
+- Scheitert dabei der Titel-Auftrag eines Intents, wird er ohne Ende erneut
+  versucht.
+- Ohne Gateway-Zugang (z. B. OpenCode Free) als Factory-Standard lässt sich
+  kein Intent anlegen.
+
+Deshalb bleibt „Claude Code (Abo)“ als eigener Anbieter erhalten.
+
+Anpassungen beim Rebase:
+
+- `Backend::session_log_is_empty` für die Prüfung des Runners auf leere
+  Sessions. Der Sidecar schreibt jeden gelesenen Prompt vor dem Start ins
+  Transcript, deshalb reicht dort die bestehende Prüfung von Nachrichten und
+  Inbox.
+- Der `archive_safe`-Test nutzt einen Inhaltsteil, den das generische
+  Tool-Archiv von Upstream weiterhin nicht abbilden kann.
+- Das Anbieter-Menü hat jetzt 11 Einträge. egui begrenzt ein neues Popup auf
+  `default_area_size` (400 px) und behält diese Höhe danach bei. Das Menü hebt
+  diese Grenze nur für sich selbst an.
+
+Geprüft nach dem Rebase:
+
+- `cargo check --workspace --all-targets`
+- Gezielte Tests: `factory-agent-backend`, `factory-protocol`, `factory-gui`
+  (alle), factoryd `backend_match`/`factory_merger`/`claude_agent`,
+  factory-runner `claude_sidecar`/`claude_agent`, factory-opencode `claude`
+- Sidecar: `npm test` (12/12), `npm run check`
+- Rauchtest mit echtem Claude (Haiku, Abo) auf dem Claude-Runner. Die lokale
+  Test-Datenbank wurde dabei von Upstream migriert.
+
+Nicht ausgeführt: factoryd-Tests, die `TEST_DATABASE_URL` (PostgreSQL)
+brauchen, darunter `claude_code_access_is_keyless…`.
