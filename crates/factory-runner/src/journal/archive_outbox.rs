@@ -1803,6 +1803,31 @@ mod tests {
     }
 
     #[test]
+    fn remote_openart_model_list_round_trips_through_the_relational_outbox() {
+        let mut db=database();
+        let id=CommandId::new();
+        insert_command(&db,id);
+        let message=json!({"id":"msg_openart_models","type":"assistant","content":[{
+            "type":"tool",
+            "name":"yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_openart_model_list",
+            "state":{"status":"completed","input":{},
+                "content":[{"type":"text","text":"{\"models\":[{\"id\":\"test-model\",\"credits\":2}]}"}],
+                "metadata":{"truncated":false}}
+        }]});
+        let mut record=record(id);
+        record.archive.pending=Some(ArchiveBatch {
+            session_id:"ses_openart".into(),revision:1,captured_unix_ms:1,
+            final_scan_complete:true,messages:vec![message.clone()],
+        });
+        let tx=db.transaction().unwrap();
+        save(&tx,&record).unwrap();
+        tx.commit().unwrap();
+        let loaded=load(&db,id).unwrap();
+        assert!(factory_core::native_value_exact_eq(
+            &loaded.pending.unwrap().messages[0],&message));
+    }
+
+    #[test]
     fn unknown_native_field_is_an_actionable_diagnostic_and_rolls_back() {
         let mut db = database();
         let id = CommandId::new();
