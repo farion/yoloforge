@@ -369,65 +369,6 @@ mod tests {
     use super::*;
     use axum::body::to_bytes;
 
-    #[tokio::test]
-    #[ignore = "live OpenArt smoke test; registers an OAuth client"]
-    async fn openart_discovery_and_prepare_return_a_browser_url() {
-        let dir = tempfile::tempdir().unwrap();
-        let gateway = Gateway::open(&dir.path().join("key"), false).unwrap();
-        let store = Store::open_test(&dir.path().join("db")).unwrap();
-        let app = router("fixture-admin-token", store.clone()).layer(Extension(gateway));
-        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", socket.local_addr().unwrap());
-        let server = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let resource = "https://mcp.openart.ai/mcp";
-        let post = |path: &str, body: serde_json::Value| {
-            client
-                .post(format!("{base}{path}"))
-                .bearer_auth("fixture-admin-token")
-                .header(VERSION_HEADER, "1")
-                .json(&body)
-        };
-        let result = post(
-            "/v1/mcp/remote/discover",
-            serde_json::json!({"url":resource}),
-        )
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json::<Discovery>()
-        .await
-        .unwrap();
-        let Discovery::OAuth { auth } = result else {
-            panic!("OpenArt OAuth was not discovered")
-        };
-        assert!(
-            oauth::valid_settings(&auth),
-            "OpenArt registration did not produce usable OAuth settings"
-        );
-        let reply: serde_json::Value = post(
-            "/v1/mcp/remote/openart/oauth/prepare",
-            serde_json::json!({
-                "expected_revision": 0, "name": "OpenArt", "url": resource, "auth": auth,
-            }),
-        )
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-        assert!(reply["url"].as_str().is_some_and(
-            |url| url.starts_with("https://openart.ai/suite/api/auth/oauth/authorize?")
-        ));
-        assert!(store.remote_mcp_credentials("openart").is_err());
-        server.abort();
-    }
-
     #[test]
     fn dynamic_registration_requires_a_public_client_and_the_factory_callback() {
         let redirect = Url::parse("https://factory.example/mcp-oauth/callback").unwrap();
