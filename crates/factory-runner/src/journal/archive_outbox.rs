@@ -77,6 +77,13 @@ pub(super) fn migrate_grep_ignore_case(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn migrate_openart(tx: &Transaction<'_>) -> Result<()> {
+    let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content')
+        WHERE name='state_input_mode_state')",[],|row|row.get(0))?;
+    if !present {tx.execute_batch(include_str!("archive_openart.sql"))?;}
+    Ok(())
+}
+
 pub(super) fn migrate_tool_namespace(tx: &Transaction<'_>) -> Result<()> {
     let present: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content_state_metadata_tool_calls')
