@@ -491,6 +491,7 @@ pub struct App {
     pub(crate) desktop_question_counts: BTreeMap<CommandId,desktop_reads::QuestionCounts>,
     pub(crate) navigation_counts: Option<desktop_reads::NavigationCounts>,
     pub(crate) overview_counts: Option<desktop_reads::OverviewCounts>,
+    pub(crate) activity_counts: Option<desktop_reads::ActivityCounts>,
     pub(crate) desktop_inbox_order: BTreeMap<String,usize>,
     pub(crate) desktop_cached_pages: usize,
     pub(crate) desktop_pages: Vec<crate::scroll_window::PageView>,
@@ -671,6 +672,7 @@ impl App {
             intent_archive_refs: BTreeSet::new(),
             desktop_window: None,
             overview_counts: None,
+            activity_counts: None,
             desktop_inbox_order: Default::default(),
             desktop_cached_pages: 0,
             desktop_pages: Vec::new(),
@@ -862,6 +864,7 @@ impl App {
         self.intent_archive_refs.clear();
         self.desktop_window=None;
         self.overview_counts=None;
+        self.activity_counts=None;
         self.desktop_inbox_order.clear();
         self.desktop_cached_pages=0;
         self.desktop_pages.clear();
@@ -2331,6 +2334,7 @@ impl App {
                     self.desktop_question_counts=view.question_counts;
                     self.navigation_counts=view.navigation;
                     self.overview_counts=view.overview_counts;
+                    self.activity_counts=view.activity_counts;
                     self.desktop_inbox_order=view.inbox_order.into_iter().enumerate().map(|(index,row)|(row.id,index)).collect();
                     Event::Snapshot(Ok(view.snapshot))
                 }

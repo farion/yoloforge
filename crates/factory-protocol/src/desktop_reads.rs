@@ -271,6 +271,10 @@ pub struct ViewResponse {
     /// Full Overview scope, independent of the current cursor and page size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overview_counts: Option<OverviewCounts>,
+    /// Both project activity buckets for the selected project, role and search,
+    /// independent of the selected bucket, cursor and page size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_counts: Option<ActivityCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navigation: Option<NavigationCounts>,
     /// Stable order for heterogeneous inbox rows (question/problem/discussion).
@@ -291,6 +295,11 @@ pub struct OverviewCounts {
     pub implementer: usize,
     pub validation: usize,
     pub acceptance: usize,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityCounts {
+    pub active: usize,
+    pub archive: usize,
 }
 /// Project-wide navigation totals, never counts of the current list page.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -449,6 +458,7 @@ mod tests {
         .unwrap();
         let mut response = ViewResponse {
             overview_counts: Some(OverviewCounts { acceptance: 1_000_000, ..Default::default() }),
+            activity_counts: Some(ActivityCounts { active: 0, archive: 1_000_000 }),
             navigation: Some(NavigationCounts {
                 overview_attention: Some(OverviewAttention::Blocked),
                 overview_waiting_acceptance: false,

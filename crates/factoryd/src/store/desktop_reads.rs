@@ -109,6 +109,7 @@ const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::tex
 
 pub struct DesktopRead {
     pub overview_counts: Option<OverviewCounts>,
+    pub activity_counts: Option<ActivityCounts>,
     pub navigation: Option<NavigationCounts>,
     pub inbox_order: Vec<PageCursor>,
     pub previous: Option<PageCursor>,
@@ -143,6 +144,7 @@ impl Store {
         let mut counts = Vec::new();
         let mut list_rows=Vec::new();
         let mut overview_counts = (query.view == "overview").then(OverviewCounts::default);
+        let mut activity_counts = None;
         let mut question_counts=std::collections::BTreeMap::new();
         let mut snapshot = DurableSnapshot::default();
         let navigation;
@@ -209,7 +211,7 @@ impl Store {
             snapshot.token_totals.by_execution=usage::execution_totals(&db,
                 &list_rows.iter().filter_map(|row|row.execution_command).collect::<Vec<_>>())?;
             snapshot.tickets.clear();
-            return Ok(DesktopRead {overview_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order});
+            return Ok(DesktopRead {overview_counts,activity_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order});
         }
         {
             let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -232,11 +234,12 @@ impl Store {
                     AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                     ORDER BY t.rowid DESC,t.id DESC LIMIT 25",params![command_ids,page.tickets.iter().map(ToString::to_string).collect::<Vec<_>>()])?;
             } else if query.view=="sessions" {
-                let (commands,directs,cursor,back)=session_page(&tx,query,project)?;
-                snapshot.commands=commands;
-                snapshot.directs=directs;
-                next=cursor;
-                previous=back;
+                let page=session_page(&tx,query,project)?;
+                snapshot.commands=page.commands;
+                snapshot.directs=page.directs;
+                next=page.next;
+                previous=page.previous;
+                activity_counts=page.activity_counts;
             } else if query.view=="infrastructure" {
                 let mut sql = String::from("SELECT c.rowid,c.id FROM commands c
                     WHERE c.kind='run_agent' AND c.state IN ('pending','accepted')");
@@ -387,7 +390,7 @@ impl Store {
             if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
         }
         snapshot.tickets.clear();
-        Ok(DesktopRead {overview_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order})
+        Ok(DesktopRead {overview_counts,activity_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order})
     }
 
     pub fn desktop_project_detail(&self,id: ProjectId) -> Result<Project> {
@@ -805,11 +808,22 @@ fn inbox_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>)
     Ok(InboxPage {tickets,commands,questions,problems,counts,next,previous,order})
 }
 
-fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>)
-    -> Result<(Vec<RunnerCommand>,Vec<factory_protocol::directs::Direct>,Option<PageCursor>,Option<PageCursor>)>
-{
-    let mut sql=String::from("SELECT kind,id,created::text AS created_value FROM (
-        SELECT 'run' AS kind,c.id,c.created_ms AS created
+struct SessionPage {
+    commands: Vec<RunnerCommand>,
+    directs: Vec<factory_protocol::directs::Direct>,
+    next: Option<PageCursor>,
+    previous: Option<PageCursor>,
+    activity_counts: Option<ActivityCounts>,
+}
+
+fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>) -> Result<SessionPage> {
+    let mut scope=String::from("FROM (
+        SELECT 'run' AS kind,c.id,c.created_ms AS created,
+            (EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=
+                COALESCE(a.continuation_root,c.id))
+            OR EXISTS(SELECT 1 FROM runtime_terminations rt WHERE rt.command_id=c.id AND rt.state='stopped')
+            OR ((COALESCE(a.read_only,false) OR a.role='merger')
+                AND c.state IN ('succeeded','failed'))) AS archived
         FROM commands c JOIN streams s ON s.id=c.stream_id
         LEFT JOIN command_agents a ON a.command_id=c.id WHERE s.project_id=$1
         AND c.kind='run_agent'
@@ -822,35 +836,39 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
         AND NOT EXISTS(SELECT 1 FROM commands newer LEFT JOIN command_agents na ON na.command_id=newer.id
             WHERE COALESCE(na.continuation_root,newer.id)=COALESCE(a.continuation_root,c.id)
             AND newer.rowid>c.rowid)
-        AND (EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=
-                COALESCE(a.continuation_root,c.id))
-            OR EXISTS(SELECT 1 FROM runtime_terminations rt WHERE rt.command_id=c.id AND rt.state='stopped')
-            OR ((COALESCE(a.read_only,false) OR a.role='merger')
-                AND c.state IN ('succeeded','failed')))
-            =$3::boolean
         UNION ALL
-        SELECT 'direct',d.id,d.created_ms
+        SELECT 'direct',d.id,d.created_ms,d.state='archived'
         FROM directs d WHERE d.project_id=$1 AND $2 IN ('all','directs')
             AND NOT d.release_agent
-            AND (d.state='archived')=$3::boolean
         ) page WHERE true");
-    let mut values=params![project.map(|id|id.to_string()),query.role,query.closed];
-    if let (Some(time),Some(id))=(query.before_key,query.before_id.as_ref()) {
-        values.push(crate::database::ToValue::to_value(&time));
-        values.push(crate::database::ToValue::to_value(id));
-        sql.push_str(if query.reverse {" AND (created,id)>($4::bigint,$5)"} else {" AND (created,id)<($4::bigint,$5)"});
-    }
+    let mut values=params![project.map(|id|id.to_string()),query.role];
     // Session titles are list metadata in excerpts, not prompt bodies. Search
     // is applied in SQL before limiting the page.
     if !query.q.is_empty() {
         values.push(crate::database::ToValue::to_value(&query.q));
         let q = values.len();
-        sql.push_str(&format!(" AND (EXISTS(SELECT 1 FROM directs d WHERE d.id=page.id
+        scope.push_str(&format!(" AND (EXISTS(SELECT 1 FROM directs d WHERE d.id=page.id
             AND strpos(factory_archive_lower(d.reference),factory_archive_lower(${q}))>0)
             OR EXISTS(SELECT 1 FROM commands c JOIN excerpts e ON e.command_id=c.id
             WHERE (c.id=page.id OR c.id=(SELECT d.current_command_id FROM directs d WHERE d.id=page.id))
             AND strpos(factory_archive_lower(COALESCE(e.session_title,'')),
                 factory_archive_lower(${q}))>0))"));
+    }
+    // Both tabs use the same project/role/search predicate as the rows, before
+    // adding the selected bucket and cursor. The transaction shares one snapshot.
+    let activity_counts=if matches!(query.role.as_str(),"activity"|"supervisor"|"memorizer"|"orchestrator") {
+        Some(tx.query_row(&format!("SELECT count(*) FILTER (WHERE NOT archived),
+            count(*) FILTER (WHERE archived) {scope}"),values.clone(),|row|Ok(ActivityCounts {
+                active:row.get(0)?,archive:row.get(1)?,
+            }))?)
+    } else {None};
+    values.push(crate::database::ToValue::to_value(&query.closed));
+    let mut sql=format!("SELECT kind,id,created::text AS created_value {scope} AND archived=${}::boolean",values.len());
+    if let (Some(time),Some(id))=(query.before_key,query.before_id.as_ref()) {
+        let operator=if query.reverse {">"} else {"<"};
+        sql.push_str(&format!(" AND (created,id){operator}(${}::bigint,${})",values.len()+1,values.len()+2));
+        values.push(crate::database::ToValue::to_value(&time));
+        values.push(crate::database::ToValue::to_value(id));
     }
     let limit=query.page_size.unwrap_or(PAGE_SIZE);
     let order=if query.reverse {"ASC"} else {"DESC"};
@@ -872,7 +890,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
         .chain(directs.iter().filter_map(|d|d.current_command_id).map(|id|id.to_string())).collect::<Vec<_>>();
     let commands=super::command_storage::list_select(tx,"SELECT c.id FROM commands c
         WHERE c.id=ANY($1::text[]) ORDER BY c.rowid",[ids])?;
-    Ok((commands,directs,next,previous))
+    Ok(SessionPage {commands,directs,next,previous,activity_counts})
 }
 
 #[cfg(test)]
@@ -891,6 +909,70 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn project_activity_totals_follow_project_role_and_search_not_pagination() {
+        let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
+        let project=|name: &str|store.create_project(CreateProject {request_id:RequestId::new(),
+            name:name.into(),key:None,logo:None,repository:"factory:managed".into(),
+            base_branch:"main".into(),runner_mapping:None}).unwrap().id;
+        let selected=project("Selected activity");
+        let other=project("Foreign activity");
+        let mut db=store.0.get().unwrap();
+        let tx=db.transaction().unwrap();
+        let runner=RunnerId::new();
+        let add_stream=|project: ProjectId| {
+            let stream=StreamId::new();
+            tx.execute("INSERT INTO streams(id,project_id,revision,goal,runner_id,ownership_epoch,branch,status,created_ms)
+                VALUES($1,$2,1,'Activity',$3,1,'factory/activity','completed',1)",
+                params![stream.to_string(),project.to_string(),runner.to_string()]).unwrap();
+            stream
+        };
+        let stream=add_stream(selected);
+        let foreign=add_stream(other);
+        let add=|stream: StreamId, role: &str, state: &str, time: u64, root: Option<CommandId>, title: &str| {
+            let id=CommandId::new();
+            let command: RunnerCommand=serde_json::from_value(serde_json::json!({
+                "id":id,"stream_id":stream,"runner_id":runner,"ownership_epoch":1,
+                "kind":"run_agent","state":state,"created_unix_ms":time,"result":null,
+                "agent_spec":{"role":role,"read_only":true,"prompt":"",
+                    "continuation":root.map(|id|serde_json::json!({"root_command_id":id,"previous_command_id":id})),
+                    "profile":{"toolchain":"","start_command":"","test_command":"","provider_id":"p","model_id":"m"}}
+            })).unwrap();
+            super::super::command_storage::insert(&tx,&command).unwrap();
+            tx.execute("INSERT INTO excerpts(command_id,session_title,activity,session_id,revision,captured_ms,older_omitted)
+                VALUES($1,$2,'idle',$3,1,1,false)",params![id.to_string(),title,command.session_id()]).unwrap();
+            id
+        };
+        let root=add(stream,"supervisor","succeeded",1,None,"Matching old turn");
+        add(stream,"supervisor","pending",2,Some(root),"Matching continuation");
+        add(add_stream(selected),"orchestrator-memory","pending",3,None,"Other title");
+        add(add_stream(selected),"supervisor","failed",4,None,"Matching history");
+        add(add_stream(selected),"reviewer","pending",5,None,"Matching reviewer");
+        add(foreign,"supervisor","pending",6,None,"Matching foreign project");
+        tx.commit().unwrap();
+        drop(db);
+
+        let query=ViewQuery {view:"sessions".into(),project:Some(selected),role:"activity".into(),
+            page_size:Some(1),..Default::default()};
+        let first=store.desktop_view(&query).unwrap();
+        assert_eq!(first.snapshot.commands.len(),1);
+        assert_eq!(first.activity_counts,Some(ActivityCounts {active:2,archive:1}));
+        let cursor=first.next.unwrap();
+        let older=store.desktop_view(&ViewQuery {before_key:Some(cursor.sort_key),before_id:Some(cursor.id),
+            ..query.clone()}).unwrap();
+        assert_eq!(older.activity_counts,first.activity_counts);
+        let archive=store.desktop_view(&ViewQuery {closed:true,..query.clone()}).unwrap();
+        assert_eq!(archive.snapshot.commands.len(),1);
+        assert_eq!(archive.activity_counts,first.activity_counts);
+        let filtered=store.desktop_view(&ViewQuery {role:"supervisor".into(),q:"MATCHING".into(),
+            ..query.clone()}).unwrap();
+        assert_eq!(filtered.activity_counts,Some(ActivityCounts {active:1,archive:1}));
+        let empty=store.desktop_view(&ViewQuery {q:"no match".into(),..query}).unwrap();
+        assert!(empty.snapshot.commands.is_empty());
+        assert_eq!(empty.activity_counts,Some(ActivityCounts::default()));
+    }
+
     #[test]
     #[ignore = "Requires explicit permission to start a test database"]
     fn overview_and_active_list_keep_old_results_until_durable_acceptance() {

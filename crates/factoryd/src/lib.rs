@@ -1196,7 +1196,7 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         snapshot.server_capabilities.push(factory_protocol::project_sync::INTEGRATION_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::STATUS_CAPABILITY.into());
-        let response = factory_protocol::desktop_reads::ViewResponse { overview_counts:read.overview_counts,navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
+        let response = factory_protocol::desktop_reads::ViewResponse { overview_counts:read.overview_counts,activity_counts:read.activity_counts,navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
             inbox_order:read.inbox_order,
             previous:read.previous,
             next_sequence:read.next_sequence,counts:read.counts,question_counts:read.question_counts };

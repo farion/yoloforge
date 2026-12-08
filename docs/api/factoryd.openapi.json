@@ -35159,6 +35159,24 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop.rs"
       },
+      "protocol.desktop_reads.ActivityCounts": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "archive": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "active",
+          "archive"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
       "protocol.desktop_reads.Bucket": {
         "type": "string",
         "enum": [
@@ -35904,6 +35922,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/protocol.desktop_reads.OverviewCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activity_counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.desktop_reads.ActivityCounts"
               },
               {
                 "type": "null"

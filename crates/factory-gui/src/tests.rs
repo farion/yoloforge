@@ -3908,7 +3908,7 @@ fn project_activity_filter_only_shows_the_selected_background_role() {
 }
 
 #[test]
-fn indexed_project_activity_does_not_show_page_lengths_as_tab_totals() {
+fn indexed_project_activity_shows_server_totals_only_for_the_current_scope() {
     let mut app = fixture();
     app.set_page(Page::ProjectActivity);
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3929,19 +3929,25 @@ fn indexed_project_activity_does_not_show_page_lengths_as_tab_totals() {
     let tab = |index: usize| ctx.data(|d| d.get_temp::<(egui::Rect, bool, Option<usize>)>(
         egui::Id::new(("test-project-activity-bucket-tab", index)),
     )).unwrap();
-    let assert_labels = |output: &egui::FullOutput| {
+    let assert_labels = |output: &egui::FullOutput, labels: [&str; 2]| {
         let mut text = vec![];
         for shape in &output.shapes {
             shape_text(&shape.shape, &mut text);
         }
-        for label in ["Aktiv", "Verlauf"] {
+        for label in labels {
             assert!(text.iter().any(|t| t == label), "missing tab label: {label}");
-            assert!(!text.iter().any(|t| t.starts_with(&format!("{label} ("))));
         }
     };
 
     let _ = draw(&mut app, vec![]);
-    assert_labels(&draw(&mut app, vec![]));
+    assert_labels(&draw(&mut app, vec![]), ["Aktiv", "Verlauf"]);
+    let query = factory_protocol::desktop_reads::ViewQuery {
+        view: "sessions".into(), role: "activity".into(), project: app.settings.project,
+        ..Default::default()
+    };
+    app.desktop_window = Some((query.clone(), None, None, vec![], None));
+    app.activity_counts = Some(factory_protocol::desktop_reads::ActivityCounts { active: 32, archive: 67 });
+    assert_labels(&draw(&mut app, vec![]), ["Aktiv (32)", "Verlauf (67)"]);
     assert_eq!((tab(0).1, tab(1).1), (true, false));
     let _ = draw(&mut app, click_events(tab(1).0.center()));
     assert!(app.sessions_closed);
@@ -3949,8 +3955,12 @@ fn indexed_project_activity_does_not_show_page_lengths_as_tab_totals() {
     // The next scoped response contains only the archive page, not the open runs.
     run.state = CommandState::Succeeded;
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands = vec![run];
-    assert_labels(&draw(&mut app, vec![]));
+    app.desktop_window = Some((factory_protocol::desktop_reads::ViewQuery { closed: true, ..query }, None, None, vec![], None));
+    assert_labels(&draw(&mut app, vec![]), ["Aktiv (32)", "Verlauf (67)"]);
     assert_eq!((tab(0).1, tab(1).1), (false, true));
+    app.query = "anderer Suchtext".into();
+    assert_labels(&draw(&mut app, vec![]), ["Aktiv", "Verlauf"]);
+    assert_eq!((tab(0).2, tab(1).2), (None, None));
 }
 
 #[test]

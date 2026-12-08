@@ -538,7 +538,7 @@ public final class AppFlowTest {
             click("Geschlossen (0)");assertFilterTabs(1,"Offen (1)","Geschlossen (0)");
             click("Offen (1)");
             click("Navigation öffnen");click("Projektaktivität");
-            assertFilterTabs(0,"Offen (0)","Geschlossen (0)");
+            assertFilterTabs(0,"Aktiv","Verlauf");
         });
     }
 
@@ -576,11 +576,13 @@ public final class AppFlowTest {
                 {"id":"activity","stream_id":"activity-stream","kind":"run_agent","state":"accepted",
                  "agent_spec":{"role":"supervisor"},"agent_progress":{"phase":"starting","summary":"Projektstand lesen"}}
                 """));
-            factory.reply(SNAPSHOT,200,sample.toString());
+            factory.reply(SNAPSHOT,200,new JSONObject().put("snapshot",sample)
+                .put("activity_counts",new JSONObject().put("active",32).put("archive",0)).toString());
 
             selectDemo();click("Navigation öffnen");click("Directs");
             assertIntentPill("Neues Direct","DEMO-D1: Bereit für Prompt",FactoryStyle.BLUE);
             click("Navigation öffnen");click("Projektaktivität");
+            assertFilterTabs(0,"Aktiv (32)","Verlauf (0)");
             assertIntentPill("Projekt prüfen","Wird gestartet",FactoryStyle.BLUE);
             assertLabel("Projektstand lesen");
         });

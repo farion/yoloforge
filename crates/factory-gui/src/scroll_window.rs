@@ -143,6 +143,7 @@ pub(crate) mod tests {
         }).collect::<Vec<_>>();
         ViewResponse {
             overview_counts: None,
+            activity_counts: None,
             navigation: None,
             inbox_order: Vec::new(),
             snapshot:snapshot.clone(),previous:Some(PageCursor {sort_key:high,id:id(high).to_string()}),
