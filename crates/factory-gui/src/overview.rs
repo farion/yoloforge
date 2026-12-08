@@ -1126,7 +1126,7 @@ fn draw_card(
     let status_pill_color = c.color(s);
     let status = c.status_label(s);
     let border_color = card_border_color(s, c, animate, clock);
-    let fill = if response.hovered() || response.has_focus() { design::HOVER_FILL } else { design::FLOW_TASK_FILL };
+    let fill = if response.hovered() || response.has_focus() { design::HOVER_FILL } else { design::tile_fill(design::FLOW_TASK_FILL) };
     ui.painter().extend(design::intent_card_shapes(rect, border_color, fill));
     let reference = &c.ticket.key;
     let action_space = if c.ticket.status.permits("accept") { design::FLOW_PILL_ACTION_SIZE.x + 4.0 } else { 0.0 };
@@ -2941,7 +2941,8 @@ mod tests {
             fills.contains(&design::FLOW_HEADER_FILL),
             "Neutral stage header"
         );
-        assert!(fills.contains(&design::FLOW_TASK_FILL), "Blue task surface");
+        assert!(fills.contains(&design::FLOW_TASK_FILL.gamma_multiply(0.8)), "Translucent blue task surface");
+        assert!(!fills.contains(&design::FLOW_TASK_FILL), "No opaque idle task surface");
         let snapshot = app.snapshot.as_ref().unwrap();
         let tile = card(snapshot, &snapshot.tickets[0]);
         let border = card_border_color(

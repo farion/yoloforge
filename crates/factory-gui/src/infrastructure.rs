@@ -622,6 +622,7 @@ enum RunnerNodeAction { Details(RunnerId), Remove(RunnerId), Restart(RunnerId) }
 
 const ROW_HEIGHT: f32 = 308.0;
 const NODE_HEIGHT: f32 = 284.0;
+const NODE_FILL: Color32 = Color32::from_rgb(29, 34, 43);
 const MIN_NODE_WIDTH: f32 = 200.0;
 const STANDARD_COLUMN_GAP: f32 = 40.0;
 const LOCAL_RETURN_COLUMN_GAP: f32 = 72.0;
@@ -797,7 +798,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             if hovered {
                 Color32::from_rgb(45, 55, 70)
             } else {
-                Color32::from_rgb(29, 34, 43)
+                crate::design::tile_fill(NODE_FILL)
             },
         );
         ui.painter().rect_stroke(
@@ -1280,6 +1281,11 @@ mod tests {
         )).unwrap();
         let server = card("server");
         let local = card(&desktop_key);
+        for key in ["server", "client:client-test", &desktop_key, &pending_key, &remote_key, &hosted_key] {
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r)
+                if r.rect == card(key) && r.fill == NODE_FILL.gamma_multiply(0.8))),
+                "Idle infrastructure tile {key} must have a translucent fill");
+        }
         assert_eq!(local.center().x, card("client:client-test").center().x);
         assert_eq!(local.center().x, card(&pending_key).center().x);
         assert!(local.right() < server.left());

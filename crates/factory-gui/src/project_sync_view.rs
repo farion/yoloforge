@@ -811,6 +811,8 @@ mod tests {
         let (local, color) = tile(&format!("Laptop ({})", factory_protocol::client_operating_system()));
         let bounds = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-sync-runner-row", runner)))).unwrap();
         assert_eq!(color, BLUE);
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r)
+            if r.rect == local && r.fill == design::FLOW_TASK_FILL.lerp_to_gamma(BLUE, 0.19).gamma_multiply(0.8))));
         assert!(factory.bottom() < local.top() && local.bottom() < bounds.top());
         assert!(shows(&output, "/my/checkout") && shows(&output, "192.0.2.14"));
         let gear_angle = |output: &egui::FullOutput| output.shapes.iter().find_map(|s| match &s.shape {
@@ -848,6 +850,9 @@ mod tests {
             let (tile,color)=ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(egui::Id::new(("test-sync-tile","Factory")))).unwrap();
             assert!(action.bottom()<tile.top());
             assert_eq!(color,GREEN,"Personal checkout state must not change Factory status");
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r)
+                if r.rect == tile && r.fill == design::FLOW_TASK_FILL.gamma_multiply(0.8))),
+                "Idle Sync tiles must use the shared 80% opacity background");
             assert_eq!(occurrences(&output,crate::tr!("Zielbranch wird abgeglichen")),0);
             let width=ctx.data(|d|d.get_temp::<f32>(egui::Id::new(("test-sync-tile-width","Factory")))).unwrap();
             assert!((tile.width()-width).abs()<1.0,"Tile must occupy the content width: {tile:?}, {width}");

@@ -124,6 +124,11 @@ pub(crate) const FLOW_PILL_HEIGHT: f32 = 18.0;
 pub(crate) const FLOW_PILL_RADIUS: u8 = 6;
 pub(crate) const FLOW_PILL_ACTION_SIZE: egui::Vec2 = egui::vec2(26.0, FLOW_PILL_HEIGHT);
 
+/// Tile backgrounds use 80% opacity; borders and interaction fills are separate.
+pub(crate) fn tile_fill(color: Color32) -> Color32 {
+    color.gamma_multiply(0.8)
+}
+
 pub(crate) fn intent_card_shapes(rect: egui::Rect, border: Color32, fill: Color32) -> [egui::Shape; 3] {
     [
         egui::Shape::rect_filled(rect, 10, fill),
@@ -154,11 +159,11 @@ fn list_card(ui: &mut egui::Ui, border: Color32, clickable: bool, working: bool,
         });
     }).response;
     let fill = if working {
-        FLOW_TASK_FILL.lerp_to_gamma(crate::app::BLUE, 0.19)
+        tile_fill(FLOW_TASK_FILL.lerp_to_gamma(crate::app::BLUE, 0.19))
     } else if clickable && (response.contains_pointer() || response.has_focus()) {
         HOVER_FILL
     } else {
-        FLOW_TASK_FILL.gamma_multiply(0.8)
+        tile_fill(FLOW_TASK_FILL)
     };
     for (slot, shape) in slots.into_iter().zip(intent_card_shapes(response.rect, border, fill)) {
         ui.painter().set(slot, shape);

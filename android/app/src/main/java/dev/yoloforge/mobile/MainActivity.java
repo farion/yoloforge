@@ -1998,7 +1998,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void sessionListCard(LinearLayout list,String reference,String title,String preview,String role,
                                  String status,int color,String root,JSONObject run,long created,Runnable open){
-        LinearLayout card=newIntentCard(color,false);
+        LinearLayout card=newIntentCard(color);
         addIntentCardHeader(card,reference,status,color,null);
         TextView body=addIntentCardTitle(card,title,false);
         body.setTooltipText(title);
@@ -2139,7 +2139,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject profile=IntentFlow.child(IntentFlow.spec(assigned),"profile");
         if(profile==null)profile=IntentFlow.child(flow.find("projects",ticket.optString("project_id")),"profile");
         String model=intentModel(profile,"provider_id");
-        LinearLayout card=newIntentCard(statusColor,overview);
+        LinearLayout card=newIntentCard(statusColor);
         ImageButton accept=null;
         if(IntentFlow.permits(ticket,"accept")){
             accept=intentAcceptButton();
@@ -2177,9 +2177,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             overviewSession=true;session(run,ticket,this::overview);
         });
     }
-    private LinearLayout newIntentCard(int statusColor,boolean overview){
+    private LinearLayout newIntentCard(int statusColor){
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(intentCardBackground(this,statusColor,overview));
+        card.setBackground(intentCardBackground(this,statusColor));
         card.setPadding(dp(12),dp(12),dp(12),dp(12));
         return card;
     }

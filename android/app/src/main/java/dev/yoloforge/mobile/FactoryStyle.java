@@ -35,7 +35,6 @@ final class FactoryStyle {
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54, PURPLE=0xffb48feb;
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
-    private static final int INTENT_LIST_CARD=0xcc20334b;
     static final int FLOW_TITLE_SIZE=14, FLOW_META_SIZE=12;
     static final int INTENT_LIST_TITLE_SIZE=16, INTENT_LIST_PREVIEW_SIZE=14;
 
@@ -148,12 +147,16 @@ final class FactoryStyle {
         return shape;
     }
 
-    static Drawable intentCardBackground(Context context,int border,boolean overview) {
-        return listCardBackground(context,border,overview?FLOW_CARD:INTENT_LIST_CARD);
+    static int tileFill(int opaqueColor) {
+        return (opaqueColor&0x00ffffff)|0xcc000000;
+    }
+
+    static Drawable intentCardBackground(Context context,int border) {
+        return listCardBackground(context,border,tileFill(FLOW_CARD));
     }
 
     static Drawable syncCardBackground(Context context,int border,boolean syncing) {
-        return listCardBackground(context,border,syncing?0xff295381:INTENT_LIST_CARD);
+        return listCardBackground(context,border,tileFill(syncing?0xff295381:FLOW_CARD));
     }
 
     private static Drawable listCardBackground(Context context,int border,int color) {
