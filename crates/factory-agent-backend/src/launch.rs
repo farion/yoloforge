@@ -4,6 +4,19 @@ use anyhow::{bail, ensure, Context, Result};
 use factory_core::OpenCodeStatus;
 use std::{path::Path, time::{Duration, Instant}};
 
+/// Mirrors PASS_THROUGH in backends/claude-code/src/main.ts plus what Node itself needs:
+/// Factory credentials in the caller's environment never reach the sidecar.
+const PASS_THROUGH: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TERM",
+    "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "AWS_REGION", "AWS_PROFILE", "CLOUD_ML_REGION", "ANTHROPIC_VERTEX_PROJECT_ID",
+    "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+    "FACTORY_CLAUDE_BIN", "DEBUG_CLAUDE_AGENT_SDK", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
+const PASS_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_"];
+
+fn passed(key: &str) -> bool {
+    PASS_THROUGH.contains(&key) || PASS_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+}
+
 /// Starts `node <sidecar>/src/main.ts` and waits until its fresh registration answers as Ready.
 /// Port 0 reuses the port of the previous start: journaled executions pin the endpoint URL.
 pub async fn start(sidecar: &Path, port: u16, registration: &Path) -> Result<tokio::process::Child> {
@@ -33,6 +46,8 @@ pub async fn start(sidecar: &Path, port: u16, registration: &Path) -> Result<tok
         .arg("--port").arg(port.to_string())
         .arg("--exit-on-stdin-eof")
         .current_dir(&sidecar)
+        .env_clear()
+        .envs(std::env::vars_os().filter(|(key, _)| key.to_str().is_some_and(passed)))
         .stdin(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
@@ -61,5 +76,16 @@ async fn ready(registration: &Path, pid: Option<u32>) -> Option<String> {
         Ok(backend) => (backend.kind() == BackendKind::ClaudeCode
             && matches!(backend.status().await, OpenCodeStatus::Ready { .. })).then(|| backend.endpoint().to_owned()),
         Err(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn factory_credentials_stay_out_of_the_sidecar_environment() {
+        assert!(super::passed("PATH") && super::passed("CARGO_HOME") && super::passed("FACTORY_CLAUDE_BIN"));
+        for key in ["FACTORY_TOKEN", "FACTORY_TOKEN_FILE", "FACTORY_MODEL_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"] {
+            assert!(!super::passed(key), "{key}");
+        }
     }
 }

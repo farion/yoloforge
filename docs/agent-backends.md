@@ -721,6 +721,9 @@ nur der Runner.
   sonst antwortet die Factory mit 400 und einer klaren Meldung. Bei „Auto“
   greift nur die Ablehnung im Runner.
 - Factory-Merger: siehe §9.10.
+- Android: Der Zugang lässt sich dort nicht anlegen (nur in der Desktop-GUI).
+  Wählt ein Android-Client ein Modell aus „Claude Code (Abo)“ für einen
+  OpenCode-Runner, bekommt er beim Absenden dieselbe 400-Meldung.
 - Geprüft: `cargo check --workspace --all-targets`, GUI-Tests
   `model_settings`, Sidecar-Test `only_anthropic…`. Der neue factoryd-Test
   `claude_code_access_is_keyless_and_stays_out_of_the_opencode_catalog` braucht
@@ -794,3 +797,31 @@ gleichzeitig (`FACTORY_LOCAL_STATE=/Users/Shared/yoloforge-local`, weil
 
 Nicht geprüft: ein vollständiger OpenCode-Lauf (Limit des kostenlosen
 Anbieters), Android, Abstürze des Factory-Sidecars.
+
+### 9.12 Zweites Review durch Fable und Korrekturen
+
+Kein kritischer Fund. Behoben:
+
+- Ein Prompt, der während eines laufenden Turns ankam, wurde in denselben
+  Query geschoben; `time.idle` des ersten Turns deckte ihn dann schon ab.
+  Jetzt bleibt er in der Inbox, der Query endet nach seinem Ergebnis und ein
+  neuer Query führt ihn als eigenen Turn aus (Sidecar-Test mit Gegenprobe).
+- Scheitert der Start eines Queries, nachdem das SDK den ersten Prompt schon
+  gelesen hat, wird der Turn als gescheitert gemeldet statt still verworfen.
+- factoryd bricht nicht mehr ab, wenn sein Claude-Sidecar nicht startet, und
+  vergibt ihm bei jedem Start einen neuen Port (der Merger hält keinen
+  Endpunkt im Journal fest).
+- Prüfung beim Absenden: auch die Merger-Rolle (runner-seitiger
+  Merge-Retry), die Umwandlung einer Direct-Session in einen Intent und
+  erneutes Absenden ohne Runner-Angabe (gespeicherter Runner des Intents).
+  Entwürfe werden nicht geprüft. Die Supervisor-Rolle läuft auf der Factory
+  und bleibt ungeprüft.
+- `launch.rs` startet den Sidecar mit leerer Umgebung plus Allowlist
+  (abgestimmt mit `PASS_THROUGH` in `main.ts`, Unit-Test).
+- Sidecar: Warnung, wenn `ANTHROPIC_API_KEY` gesetzt ist (dann rechnet
+  Claude Code über die API ab); `FACTORY_CLAUDE_BIN`; nur reguläre Dateien
+  gelten als `claude`.
+- Bewusst nicht verschoben: `intent_models`/`requested_runner` bleiben in
+  `store/models.rs` und der Test in `model_gateway.rs`, weil sie private
+  Helfer dieser Dateien nutzen; eine neue Datei bräuchte dort zusätzliche
+  `pub`-Änderungen und wäre kein kleinerer Upstream-Eingriff.

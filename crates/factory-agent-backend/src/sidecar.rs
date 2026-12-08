@@ -186,7 +186,7 @@ impl AgentBackend for SidecarClient {
         self.steer(session, id, text, images, files).await
     }
 
-    /// The sidecar has one inbox: an idle session starts the turn, a running one takes it at the next step.
+    /// The sidecar has one inbox: an idle session starts the turn, a running one runs it as the next turn.
     /// The Runner only queues continuations after answered forms, where the session is idle.
     async fn queue_prompt_with_files(&self, session: &str, id: &str, text: &str,
         images: &[PromptImage], files: &[PromptFile]) -> Result<()> {

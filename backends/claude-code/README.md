@@ -18,7 +18,8 @@ enthalten, die Lizenzlage klären.
 - Node.js ≥ 22.18 (TypeScript wird per Type-Stripping direkt ausgeführt;
   entwickelt und getestet mit Node 26.14). Kein Build-Schritt.
 - Git im `PATH` (Ermittlung des Stream-Branches).
-- Installiertes Claude Code (`claude` im `PATH` oder `--claude <pfad>`),
+- Installiertes Claude Code (`claude` im `PATH`, `--claude <pfad>` oder
+  `FACTORY_CLAUDE_BIN`),
   Version mindestens die `claudeCodeVersion` des SDK (derzeit 2.1.337).
 - Angemeldet mit `claude auth login` (Abo) oder `ANTHROPIC_API_KEY`.
 
@@ -112,7 +113,16 @@ factoryd … --claude-sidecar backends/claude-code
 factoryd startet dann einen eigenen Sidecar für den Projekt-Merger
 (Laufzeitdateien in `<database>.claude-code/`). Er wird nur genutzt, wenn das
 Merger-Modell aus „Claude Code (Abo)“ stammt. Claude Code muss auf dem
-Rechner mit factoryd installiert und angemeldet sein.
+Rechner mit factoryd installiert und angemeldet sein. Scheitert der Start,
+läuft factoryd trotzdem weiter; nur Merger-Läufe mit Claude-Modellen
+scheitern dann mit einer Meldung im Log.
+
+Runner und factoryd geben dem Sidecar nur eine feste Liste von
+Umgebungsvariablen weiter (`PATH`, `HOME`, Proxy, Claude-/Anthropic-
+Einstellungen, `FACTORY_CLAUDE_BIN`, `DEBUG_CLAUDE_AGENT_SDK` u. a.);
+Factory-Tokens erreichen ihn nicht. Unter Windows wird `claude` nur ohne
+Endung gesucht; dort `--claude`/`FACTORY_CLAUDE_BIN` mit `claude.exe` setzen
+(nicht getestet).
 
 ## Start (eigenständig)
 

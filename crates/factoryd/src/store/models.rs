@@ -736,8 +736,14 @@ impl Store {
         let Some(factory) = factory(&db)? else { return Ok(implementer.into_iter().collect()) };
         let roles = project(&db, id)?.roles;
         let implementer_role = implementer.is_none().then_some("implementer");
-        Ok(implementer.into_iter().chain(["orchestrator", "reviewer", "memorizer"].into_iter().chain(implementer_role)
+        Ok(implementer.into_iter().chain(["orchestrator", "reviewer", "memorizer", MERGER_ROLE].into_iter().chain(implementer_role)
             .filter_map(|name| resolve(&factory, &roles, name))).collect())
+    }
+
+    /// The runner a saved intent keeps when a resubmission omits its runner selection.
+    pub(crate) fn requested_runner(&self, id: TicketId) -> Result<Option<RunnerId>> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        Ok(super::relational::load_ticket(&db, id)?.requested_runner)
     }
 
     pub fn factory_models(&self) -> Result<FactoryModelSettings> {

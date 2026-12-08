@@ -38,6 +38,7 @@ function installedClaude(explicit: string | undefined): string {
   for (const candidate of candidates) {
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
+      if (!fs.statSync(candidate).isFile()) continue;
       return path.resolve(candidate); // stays valid across Claude Code auto-updates, unlike its versioned target
     } catch {
       continue;
@@ -61,7 +62,8 @@ if (!values.registration || !values.state) {
 }
 const stateDir = path.resolve(values.state);
 const token = randomBytes(32).toString("base64url");
-const claude = installedClaude(values.claude);
+const claude = installedClaude(values.claude ?? process.env.FACTORY_CLAUDE_BIN);
+if (process.env.ANTHROPIC_API_KEY) console.error("agent-backend: ANTHROPIC_API_KEY ist gesetzt; Claude Code rechnet über die API ab, nicht über das Abo.");
 const claudeVersion = execFileSync(claude, ["--version"], { encoding: "utf8", timeout: 15000 }).trim().split(" ")[0];
 const sessions = new Sessions(stateDir, query, childEnv(), claude);
 const sdkVersion = packageVersion(new URL("../node_modules/@anthropic-ai/claude-agent-sdk/package.json", import.meta.url));

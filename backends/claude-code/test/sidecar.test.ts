@@ -167,3 +167,36 @@ test("the real SDK pulls the first prompt inside query(): the input stream must 
   const time = sessions.session(SESSION)?.time as JsonObject;
   assert.ok(typeof time.idle === "number" && time.idle >= (time.created as number), "the Factory merger detects the turn end by time.idle");
 });
+
+test("a prompt that arrives during a turn gets its own turn; time.idle never covers it early", async () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "cc-state-"));
+  const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "cc-work-"));
+  execFileSync("git", ["init", "-q", "-b", "factory/stream", worktree]);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const turns: string[][] = [];
+  const gated: QueryFn = ({ prompt }) => {
+    async function* run(): AsyncGenerator<SDKMessage> {
+      const texts: string[] = [];
+      turns.push(texts);
+      for await (const user of prompt as AsyncIterable<SDKUserMessage>) {
+        texts.push(JSON.stringify(user.message.content));
+        if (turns.length === 1) await gate;
+        yield msg({ type: "result", subtype: "success", is_error: false });
+      }
+    }
+    return Object.assign(run(), { interrupt: async () => undefined });
+  };
+  const sessions = new Sessions(state, gated, {});
+  sessions.create({ id: SESSION, directory: worktree, command: "cmd-1", provider: "claude-code", model: "haiku", permissions: null, direct: false });
+  sessions.prompt(SESSION, { id: "msg_factory_1", text: "erster" });
+  await until(async () => turns.length === 1 || undefined);
+  sessions.prompt(SESSION, { id: "msg_factory_2", text: "zweiter" });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(turns[0].length, 1, "the running turn must not take the second prompt");
+  release();
+  await until(async () => turns.length === 2 && sessions.session(SESSION)?.outcome === "succeeded" && !sessions.activeSessions()[SESSION] || undefined);
+  assert.equal(turns[0].length, 1);
+  assert.match(turns[1][0], /zweiter/);
+  assert.ok(sessions.session(SESSION)?.time && (sessions.session(SESSION)?.time as JsonObject).idle);
+});

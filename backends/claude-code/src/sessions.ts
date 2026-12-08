@@ -221,8 +221,9 @@ export class Sessions {
   private deliver(id: string, prompt: Prompt): void {
     const live = this.live.get(id);
     if (!live) this.start(id, [...this.require(id).inbox]);
-    else if (!live.closing) live.push(prompt);
-    // A closing query hands remaining inbox prompts to a new query when it ends.
+    else if (!live.closing && !this.require(id).meta.running) live.push(prompt);
+    // During a turn the prompt stays in the inbox: the query closes after its result and a new
+    // query takes it as its own turn, so time.idle never covers a prompt that has not run yet.
   }
 
   private start(id: string, initial: Prompt[]): void {
@@ -249,8 +250,10 @@ export class Sessions {
     try {
       query = this.queryFn({ prompt: input(), options: this.options(id) });
     } catch (error) {
-      console.error(`agent-backend: Start von Claude Code fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`);
-      this.restartPending(id, 0);
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`agent-backend: Start von Claude Code fehlgeschlagen: ${message}`);
+      if (pulled > 0) this.fail(id, `Claude Code konnte nicht gestartet werden: ${message}`);
+      this.restartPending(id, pulled);
       return;
     }
     live = {
@@ -279,7 +282,7 @@ export class Sessions {
     try {
       for await (const message of live.query) {
         this.apply(id, message, live);
-        if (message.type === "result" && this.require(id).inbox.length === 0) live.close();
+        if (message.type === "result") live.close();
       }
     } catch (error) {
       console.error(`agent-backend: ${id}:`, error);

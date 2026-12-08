@@ -15,9 +15,17 @@ fn mismatch(claude_runner: bool, models: &[ModelSelection]) -> Option<&'static s
         "Modelle aus „Claude Code (Abo)“ brauchen einen Runner mit Claude-Code-Backend. Einen solchen Runner zuweisen oder andere Modelle wählen.")
 }
 
-/// Only an explicitly chosen, currently registered runner is checked; Auto and offline runners are left to the scheduler.
+/// Only a chosen (or kept), currently registered runner is checked; Auto, offline runners and drafts are left alone.
 pub(crate) async fn reject_mismatch(app: &App, submission: &SubmitTask, implementer: Option<ModelSelection>) -> Option<Response> {
-    let runner = submission.runner_selection.and_then(|s| s.runner_id)?;
+    if submission.draft {
+        return None;
+    }
+    let store = app.store.clone();
+    let runner = match (submission.runner_selection, submission.task.id) {
+        (Some(selection), _) => selection.runner_id?,
+        (None, Some(id)) => tokio::task::spawn_blocking(move || store.requested_runner(id)).await.ok()?.ok()??,
+        (None, None) => return None,
+    };
     let claude_runner = app.registry.read().await.entries.get(&runner)?.input.capabilities.iter()
         .any(|c| c == AGENT_BACKEND_CLAUDE_CODE_CAPABILITY);
     let (store, project) = (app.store.clone(), submission.task.project_id);
