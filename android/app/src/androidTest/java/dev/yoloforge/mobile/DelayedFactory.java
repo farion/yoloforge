@@ -52,7 +52,7 @@ final class DelayedFactory implements AutoCloseable {
 
     final class Gate implements AutoCloseable {
         private final String route;
-        private final Reply reply;
+        private volatile Reply reply;
         private final int initialCount;
         private final CountDownLatch arrived=new CountDownLatch(1),release=new CountDownLatch(1);
         volatile String body;
@@ -61,6 +61,7 @@ final class DelayedFactory implements AutoCloseable {
             assertTrue("No request arrived for "+route,arrived.await(7,TimeUnit.SECONDS));
         }
         void assertSingleRequest(){assertEquals(route,initialCount+1,count(route));}
+        void replyWith(int status,String json){reply=new Reply(status,json);}
         @Override public void close(){release.countDown();}
     }
 

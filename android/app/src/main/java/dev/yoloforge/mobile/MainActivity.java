@@ -1768,11 +1768,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void intentDetailActions(LinearLayout header,IntentFlow flow,JSONObject ticket,JSONObject command,JSONObject run){
         Map<String,Runnable> actions=new java.util.LinkedHashMap<>();
         boolean draft=IntentFlow.state(ticket)==IntentState.Draft;
+        if(draft){
+            if(online&&flow.editable(ticket)){
+                iconButton(header,R.drawable.ic_pencil_simple,"Entwurf bearbeiten",()->beginDraftEdit(ticket));
+            }
+            addDraftDeleteButton(header,flow,ticket);
+            return;
+        }
         if(online){
             if(flow.editable(ticket)){
-                iconButton(header,R.drawable.ic_pencil_simple,draft?"Entwurf bearbeiten":"Bearbeiten",()->beginDraftEdit(ticket));
-                if(draft)actions.put("Einreihen",()->beginDraftEdit(ticket,false,true));
-                else actions.put("Aus der Queue nehmen",()->beginDraftEdit(ticket,false));
+                iconButton(header,R.drawable.ic_pencil_simple,"Bearbeiten",()->beginDraftEdit(ticket));
+                actions.put("Aus der Queue nehmen",()->beginDraftEdit(ticket,false));
             }
             if(IntentFlow.retryable(ticket,command))actions.put("Erneut ausführen",()->retryIntent(ticket,command));
             if(flow.supports("delete-intent-v2"))actions.put("Intent löschen",()->compactConfirmation("Intent löschen",
@@ -1787,6 +1793,29 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             actions.forEach(menu::action);
             intentActionMenu(menu,flow,ticket,true);
         });
+    }
+    private void addDraftDeleteButton(LinearLayout row,IntentFlow flow,JSONObject ticket){
+        boolean fullDelete=flow.supports("delete-intent-v2");
+        if(!fullDelete&&!(flow.supports("delete-inactive-intent-v1")&&IntentFlow.field(ticket,"execution_command").isEmpty()))return;
+        String id=ticket.optString("id");
+        ImageButton delete=iconButton(row,R.drawable.ic_trash,"Intent löschen",()->{
+            String blocked=online?pendingIntentWriteBlocker():"Keine Verbindung zur Factory.";
+            if(blocked!=null){toast(blocked);return;}
+            compactConfirmation("Intent löschen","Diesen Entwurf endgültig löschen?","Löschen",()->{
+                if(!online){toast("Keine Verbindung zur Factory.");return;}
+                JSONObject current=find("tickets",id);
+                if(current==null||IntentFlow.state(current)!=IntentState.Draft){
+                    toast("Diese Aktion ist im aktuellen Intent-Zustand nicht verfügbar.");return;
+                }
+                try{
+                    saveDraft();
+                    JSONObject body=newRequest();
+                    if(!fullDelete)body.put("expected_revision",ticket.getLong("revision")).put("execution_command",JSONObject.NULL);
+                    write("DELETE","/v1/tasks/"+id+(fullDelete?"/intent":"/inactive"),body,editDraftKey(api().base,id));
+                }catch(Exception failure){toast("Entwurf konnte nicht gelöscht werden.");}
+            });
+        });
+        actionAvailability(delete,online?null:"Keine Verbindung zur Factory.","Intent löschen");
     }
     private void intentActionMenu(OverflowMenu menu,IntentFlow flow,JSONObject ticket,boolean includeAccept){
         for(IntentAction action:IntentAction.values()){
@@ -1851,18 +1880,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!IntentFlow.permits(ticket,action)||!online){toast("Diese Aktion ist im aktuellen Intent-Zustand nicht verfügbar.");return;}
         write("/v1/tasks/"+ticket.getString("id")+"/discussion",newRequest().put("action",action));
     }catch(Exception e){toast("Diskussion konnte nicht geändert werden.");}}
-    private String queueDraftId;
     private void beginDraftEdit(JSONObject ticket){
         beginDraftEdit(ticket,IntentFlow.state(ticket)!=IntentState.Draft);
     }
     private void beginDraftEdit(JSONObject ticket,boolean keepQueued){
-        beginDraftEdit(ticket,keepQueued,false);
-    }
-    private void beginDraftEdit(JSONObject ticket,boolean keepQueued,boolean queue){
         try{
             if(vault.get("pending")!=null){deliveryNotice();return;}
             String id=ticket.getString("id");
-            queueDraftId=queue?id:null;
             JSONObject saved=vault.get(editDraftKey(api().base,id));
             JSONObject previous=IntentFlow.child(saved,"ticket");
             if(previous!=null&&previous.optLong("revision")!=ticket.optLong("revision")){
@@ -2225,10 +2249,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String model=intentModel(profile,"provider_id");
         LinearLayout card=newIntentCard(statusColor);
         ImageButton action=null;
-        if(!overview&&IntentFlow.state(ticket)==IntentState.Draft){
-            action=iconButton(R.drawable.ic_dots_three,"Entwurf verwalten",()->intentDetails(ticket));
-            action.setLayoutParams(new FrameLayout.LayoutParams(dp(46),dp(46)));
-        }else if(IntentFlow.permits(ticket,"accept")){
+        if(IntentFlow.permits(ticket,"accept")){
             action=intentAcceptButton();
             bindIntentAcceptButton(action,flow,ticket);
         }
@@ -3168,13 +3189,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(pickedImage!=null){android.net.Uri uri=pickedImage;pickedImage=null;addImage(uri);}
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);actions.setPadding(dp(10),0,dp(10),0);
         surface.addView(actions,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
+        if(ticket!=null&&!queued)addDraftDeleteButton(actions,new IntentFlow(snapshot),ticket);
         var preferences=getPreferences(MODE_PRIVATE);
         IntentSubmitMode[] mode={queued?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
-        boolean queueShortcut=ticket!=null&&ticket.optString("id").equals(queueDraftId);
-        queueDraftId=null;
-        if(!queued&&!queueShortcut)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
+        if(!queued)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
             if(choice.name().equals(preferences.getString("intent-submit-mode","")))mode[0]=choice;
-        if(!queued&&!queueShortcut){
+        if(!queued){
             Button modePicker=FactoryStyle.button(this,mode[0].label,false);
             modePicker.setId(R.id.intent_submit_mode);
             modePicker.setTooltipText("Einreichmodus wählen");
@@ -3194,7 +3214,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
         }
         actions.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
-        Button submit=FactoryStyle.button(this,queued?IntentSubmitMode.SAVE.label:queueShortcut?IntentSubmitMode.QUEUE.label:"Senden",true);
+        Button submit=FactoryStyle.button(this,queued?IntentSubmitMode.SAVE.label:"Senden",true);
         actions.addView(submit,new LinearLayout.LayoutParams(-2,-2));
         submit.setOnClickListener(v->submitDraft(mode[0]));
     }
@@ -5253,6 +5273,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
         }
         boolean converting=path.startsWith("/v1/directs/")&&path.contains("/finish/intent/");
+        if("DELETE".equals(method)&&path.startsWith("/v1/tasks/")&&pending.has("draft_path")){
+            String key=pending.getString("draft_path");
+            ui(()->{try{
+                if(!client.base.equals(api().base))return;
+                if(composing&&key.equals(draftKey()))composing=false;
+                vault.put(key,null);
+                toast("Entwurf gelöscht.");
+                if(!composing&&generation==started)refresh();else markSnapshotDirty();
+            }catch(Exception failure){loading(false);toast("Entwurf gelöscht. Die lokale Kopie konnte nicht entfernt werden.");}});
+            return;
+        }
         if("/v1/tasks/submit".equals(path)||converting){
             JSONObject submitted=pending.getJSONObject("body");
             JSONObject submission=converting?submitted.getJSONObject("submission"):submitted,task=submission.getJSONObject("task");

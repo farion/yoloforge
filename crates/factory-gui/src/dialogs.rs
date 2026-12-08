@@ -287,6 +287,7 @@ pub struct TaskDialog {
     pub dirty: bool,
     pub error: Option<String>,
     pub request: Option<u64>,
+    delete_confirmation: Option<Box<Dialog>>,
     submit_action: TaskSubmitAction,
     pub(crate) keep_queued: bool,
     history: TaskHistory,
@@ -315,6 +316,7 @@ struct QuestionAnswer {
 }
 pub struct FormDialog {
     pub(crate) settings_baseline: Option<Value>,
+    pub(crate) draft_delete: Option<TicketId>,
     pub id: RequestId,
     pub title: String,
     pub help: String,
@@ -381,6 +383,7 @@ impl Dialog {
             dirty: false,
             error: None,
             request: None,
+            delete_confirmation: None,
             submit_action: TaskSubmitAction::Queue,
             keep_queued: false,
             history: TaskHistory::default(),
@@ -403,6 +406,7 @@ impl Dialog {
     pub fn form(title: &str, help: &str, method: &str, path: String, body: Value) -> Self {
         Self::Form(FormDialog {
             settings_baseline: None,
+            draft_delete: None,
             id: RequestId::new(),
             title: title.into(),
             help: help.into(),
@@ -451,6 +455,18 @@ impl Dialog {
             return false;
         }
         if let Self::Task(task) = self {
+            if let Some(confirmation) = &mut task.delete_confirmation {
+                if confirmation.show(ctx, app) {
+                    let Self::Form(form) = confirmation.as_ref() else { unreachable!() };
+                    let submitted = form.request.is_some_and(|id| {
+                        app.settings.pending.iter().any(|r| r.id == id)
+                            || app.responses.get(&id).is_some_and(Result::is_ok)
+                    });
+                    task.delete_confirmation = None;
+                    return submitted;
+                }
+                return false;
+            }
             task.restore_submission(app);
             if !task.read_only
                 && (task.local_done || task.request.is_some_and(|id| app.responses.get(&id).is_some_and(Result::is_ok)))
@@ -2235,13 +2251,25 @@ impl TaskDialog {
             ui.add_space(8.0);
         }
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 24.0;
             let advanced = design::icon_button(ui, egui_phosphor::regular::SLIDERS_HORIZONTAL,
                 if self.advanced { crate::tr!("Erweiterte Optionen ausblenden") } else { crate::tr!("Erweiterte Optionen anzeigen") }, None);
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-advanced", self.id)), advanced.rect));
             if advanced.clicked() { self.advanced = !self.advanced; }
+            if let Some((ticket, deletion)) = app.snapshot.as_deref().and_then(|s| {
+                let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket && t.status == TicketState::Draft)?;
+                Some((ticket, crate::views::intent_deletion(s, ticket)?))
+            }) {
+                let delete = design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Intent löschen"),
+                    app.intent_delete_blocker(ticket.id).or(design::pending(self.request.is_some())));
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-draft-delete", self.id)), delete.rect));
+                if delete.clicked() {
+                    self.delete_confirmation = Some(Box::new(deletion.confirmation(ticket)));
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+             ui.spacing_mut().item_spacing.x = 24.0;
             let local = !app.online || self.local_task.is_some();
             let queued = self.keep_queued;
             let taken = queued && self.draft.ticket.is_some_and(|id| app.snapshot.as_ref()
@@ -3591,9 +3619,12 @@ impl FormDialog {
                 None => Some(crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")),
             }
         }).flatten();
-        design::dialog_footer(ui, |ui| {
-            let blocked = design::offline(app.online).or(design::incompatible(incompatible))
-                .or(design::pending(self.request.is_some())).or(state_blocked);
+         design::dialog_footer(ui, |ui| {
+             let draft_changed = self.draft_delete.is_some_and(|id| app.snapshot.as_deref().is_none_or(|s|
+                 !s.tickets.iter().any(|t| t.id == id && t.status == TicketState::Draft)));
+             let blocked = design::offline(app.online).or(design::incompatible(incompatible))
+                 .or(design::pending(self.request.is_some())).or(state_blocked).or(draft_changed.then(||
+                     crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")));
             let confirm = design::accent_button(ui, egui::Button::new(action), blocked, color.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(_test_id), confirm.rect));

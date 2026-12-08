@@ -27,6 +27,57 @@ struct SessionListLayout {
     list: egui_virtual_list::VirtualList,
 }
 
+pub(crate) enum IntentDeletion {
+    Full,
+    Inactive,
+    Failed(CommandId),
+}
+
+pub(crate) fn intent_deletion(s: &Snapshot, t: &Ticket) -> Option<IntentDeletion> {
+    if server_supports(s, DELETE_TASK_CAPABILITY) {
+        return Some(IntentDeletion::Full);
+    }
+    let command = task_command(s, t);
+    if server_supports(s, DELETE_INACTIVE_TASK_CAPABILITY) {
+        return (t.execution_command.is_none() || command.is_some_and(|c|
+            matches!(c.state, CommandState::Succeeded | CommandState::Failed)))
+            .then_some(IntentDeletion::Inactive);
+    }
+    t.execution_command.filter(|_| server_supports(s, DELETE_FAILED_TASK_CAPABILITY)
+        && matches!(t.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+        && command.is_some_and(|c| c.state == CommandState::Failed
+            && matches!(c.kind, CommandKind::PrepareWorkspace | CommandKind::RunAgent | CommandKind::TargetGit)))
+        .map(IntentDeletion::Failed)
+}
+
+impl IntentDeletion {
+    pub(crate) fn confirmation(self, t: &Ticket) -> Dialog {
+        let request_id = RequestId::new();
+        let (suffix, body) = match self {
+            Self::Full => ("/intent", json!(DeleteTask { request_id })),
+            Self::Inactive => ("/inactive", json!(DeleteInactiveTask {
+                request_id, expected_revision: t.revision, execution_command: t.execution_command,
+            })),
+            Self::Failed(failed_command) => ("", json!(DeleteFailedTask {
+                request_id, expected_revision: t.revision, failed_command,
+            })),
+        };
+        let name = task_intent_text(t);
+        let help = if t.status == TicketState::Draft {
+            crate::tr!("Entwurf „{}“ endgültig löschen?", name)
+        } else if suffix == "/intent" {
+            crate::tr!("Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.", name)
+        } else {
+            crate::tr!("Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.", name)
+        };
+        let mut dialog = Dialog::form(crate::tr!("Intent löschen"), &help, "DELETE", format!("/v1/tasks/{}{suffix}", t.id), body);
+        if let Dialog::Form(form) = &mut dialog {
+            form.draft_delete = (t.status == TicketState::Draft).then_some(t.id);
+        }
+        dialog
+    }
+}
+
 pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
     match action {
         IntentAction::Requeue => crate::tr!("Neu einreihen"),
@@ -1301,24 +1352,13 @@ impl App {
                             analysis_gear_angle(ui, self.online && self.factory_flow.motion)
                         } else { 0.0 });
                         let draft = t.status == TicketState::Draft;
-                        let mut manage_draft = false;
                         let card = design::intent_list_card(ui, border, true, |ui| {
                             let status = task_display_status(&s, t);
                              let tokens = if draft { None } else { task_tokens(&s, t) };
                              let (_title, _pills) = design::intent_list_header(ui, &task_intent_text(t), tokens,
-                                 draft || t.status.permits("accept"),
+                                  t.status.permits("accept"),
                                  |ui, width| design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, width),
-                                 |ui| {
-                                     if draft {
-                                         let manage = design::intent_card_pill_action(ui, egui_phosphor::regular::DOTS_THREE,
-                                             crate::tr!("Entwurf verwalten"), None);
-                                         #[cfg(test)]
-                                         ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-draft-manage", t.id)), manage.rect));
-                                         manage_draft = manage.clicked();
-                                     } else {
-                                         self.intent_accept_button(ui, &s, t);
-                                     }
-                                 });
+                                  |ui| self.intent_accept_button(ui, &s, t));
                              #[cfg(test)]
                              ui.ctx().data_mut(|d| {
                                  d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect);
@@ -1337,10 +1377,17 @@ impl App {
                         });
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-card", t.id)), card.rect));
-                        if manage_draft || (draft && !self.online && card.clicked()) {
-                            self.detail = Some(t.id);
-                        } else if card.clicked() {
-                            if draft { self.edit_task(t.id); } else { self.view_intent(t.id); }
+                        if card.clicked() {
+                            if !draft {
+                                self.view_intent(t.id);
+                            } else if !self.online || self.settings.task_drafts.iter().any(|d|
+                                d.server == self.server && d.ticket == Some(t.id) && d.queue_resolution.is_some())
+                            {
+                                // Keep the conflict recovery actions reachable even without a card menu.
+                                self.detail = Some(t.id);
+                            } else {
+                                self.edit_task(t.id);
+                            }
                         }
                     });
                     scroll.record(&t.id.to_string(),start,ui.next_widget_position().y-start);
@@ -3144,24 +3191,8 @@ impl App {
             self.take_out_of_queue(t.id);
         }
 
-        let command = task_command(s, t);
-        let full_delete = server_supports(s, DELETE_TASK_CAPABILITY);
-        let inactive_delete = server_supports(s, DELETE_INACTIVE_TASK_CAPABILITY);
-        let deletable = if full_delete { true }
-            else if inactive_delete {
-                t.execution_command.is_none() || command.is_some_and(|c| matches!(c.state, CommandState::Succeeded | CommandState::Failed))
-            } else {
-                t.execution_command.is_some() && command.is_some_and(|c|
-                    c.state == CommandState::Failed && matches!(c.kind, CommandKind::PrepareWorkspace | CommandKind::RunAgent | CommandKind::TargetGit))
-                    && matches!(t.status.lifecycle(), TicketState::InProgress | TicketState::Blocked) && !draft
-                    && server_supports(s, DELETE_FAILED_TASK_CAPABILITY)
-            };
-        let path = format!("/v1/tasks/{}", t.id);
-        let retry_path = format!("{path}/retry");
-        let delete_path = if full_delete { format!("{path}/intent") }
-            else if inactive_delete { format!("{path}/inactive") } else { path };
-        let busy = offline.or(design::pending(self.settings.pending.iter().any(|r| r.server == self.server
-            && (r.path == retry_path || (r.method == "DELETE" && r.path == delete_path)))));
+        let deletion = intent_deletion(s, t);
+        let busy = self.intent_delete_blocker(t.id);
         let retryable = retryable_task(s, t);
         if retryable && item(ui, crate::tr!("Erneut einreihen"), busy).clicked() {
             self.requeue_task(t);
@@ -3174,25 +3205,24 @@ impl App {
                 self.confirm_intent_state(t, TicketState::Cancelled);
             }
         }
-        if deletable || retryable && command.is_some_and(|c| c.state == CommandState::Failed) {
-            let delete = item(ui, crate::tr!("Intent löschen"), busy.or(design::incompatible(!deletable)));
+        if deletion.is_some() || retryable && task_command(s, t).is_some_and(|c| c.state == CommandState::Failed) {
+            let delete = item(ui, crate::tr!("Intent löschen"), busy.or(design::incompatible(deletion.is_none())));
             #[cfg(test)]
             ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-task-detail-delete", t.id)), delete.rect));
             if delete.clicked() {
-                let request_id = RequestId::new();
-                let body = if full_delete { json!(DeleteTask { request_id }) }
-                    else if inactive_delete { json!(DeleteInactiveTask {
-                        request_id, expected_revision: t.revision, execution_command: t.execution_command,
-                    }) } else { json!(DeleteFailedTask {
-                        request_id, expected_revision: t.revision, failed_command: t.execution_command.expect("Legacy delete requires execution"),
-                    }) };
-                self.dialog = Some(Dialog::form(crate::tr!("Intent löschen"), &if full_delete {
-                    crate::tr!("Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.", task_intent_text(t))
-                } else {
-                    crate::tr!("Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.", task_intent_text(t))
-                }, "DELETE", delete_path, body));
+                self.dialog = deletion.map(|mode| mode.confirmation(t));
             }
         }
+    }
+
+    pub(crate) fn intent_delete_blocker(&self, id: TicketId) -> Option<&'static str> {
+        let path = format!("/v1/tasks/{id}");
+        let pending = self.settings.pending.iter().any(|r| r.server == self.server && match r.path.strip_prefix(&path) {
+            Some("/retry") => true,
+            Some("" | "/intent" | "/inactive") => r.method == "DELETE",
+            _ => false,
+        });
+        design::offline(self.online).or(design::pending(pending))
     }
 
     fn session_more_menu(&mut self, ui: &mut egui::Ui, index: usize, intent: Option<(&Snapshot, &Ticket)>) -> bool {

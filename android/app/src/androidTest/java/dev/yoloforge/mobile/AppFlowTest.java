@@ -2021,9 +2021,7 @@ public final class AppFlowTest {
     }
 
     private void openAndDismissCompactIntentDeleteDialog()throws Exception{
-        click("Weitere Intent-Aktionen");
-        Rect item=new Rect();dialogNode("Intent löschen").getBoundsInScreen(item);
-        tap(new int[]{item.centerX(),item.centerY()});
+        click("Intent löschen");
         dialogNode("Löschen");
         assertCompactConfirmationBounds();
         assertTrue(dialogNode("Zurück").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
@@ -2036,7 +2034,7 @@ public final class AppFlowTest {
         assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<display.widthPixels);
     }
 
-    @Test public void draftCardOpensPrefilledEditorAndManagementRemainsSeparate()throws Exception{
+    @Test public void draftCardOpensPrefilledEditorWithDirectConfirmedDeletion()throws Exception{
         withDelayedFactory((factory,vault)->{
             String draftNote="Entwurf — noch nicht freigegeben";
             JSONObject fixture=new JSONObject(snapshot(false));
@@ -2048,52 +2046,40 @@ public final class AppFlowTest {
             click("Anmelden");click("Navigation öffnen");click("Intents");click("Entwurf");
             ViewGroup card=(ViewGroup)waitView("Testintent",false);
             View[] title={null};
-            instrument.runOnMainSync(()->title[0]=findLabel(card.getChildAt(1),"Testintent"));
+            instrument.runOnMainSync(()->{
+                title[0]=findLabel(card.getChildAt(1),"Testintent");
+                assertFalse(hasLabel(card,"Entwurf verwalten"));
+            });
             assertNotNull(title[0]);
-            String editResponse=new JSONObject().put("ticket",ticket).put("edit_token","test-edit-token").toString();
-            try(var request=factory.hold("POST /v1/tasks/intent/edit",200,editResponse)){
+            try(var request=factory.hold("POST /v1/tasks/intent/edit",500,"{}")){
                 tap(center(title[0]));
                 request.await();
                 JSONObject body=new JSONObject(request.body);
                 assertEquals(ticket.getLong("revision"),body.getLong("expected_revision"));
                 assertFalse(body.optBoolean("keep_queued"));
+                request.replyWith(200,new JSONObject().put("ticket",ticket).put("edit_token",body.getString("request_id")).toString());
                 request.assertSingleRequest();
             }
             EditText editor=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{
                 assertEquals("Testintent",editor.getText().toString());
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"Verlauf"));
+                assertFalse(hasLabel(activity.getWindow().getDecorView(),"Weitere Intent-Aktionen"));
+                editor.setText("Nicht gespeicherte Änderung");
             });
             assertEquals(0,factory.count("POST /v1/tasks/submit"));
-            click("Zurück");
-            click("Entwurf verwalten");
-            View edit=windowControl("Entwurf bearbeiten",false);
-            View more=windowControl("Weitere Intent-Aktionen",false);
-            View back=windowControl("Zurück",false);
-            String status=new IntentFlow(fixture).status(ticket);
-            instrument.runOnMainSync(()->{
-                assertTrue(edit instanceof android.widget.ImageButton);
-                ViewGroup header=(ViewGroup)back.getParent();
-                assertSame(back,header.getChildAt(0));
-                assertSame(header,edit.getParent());
-                assertSame(header,more.getParent());
-                assertTrue(header.indexOfChild(edit)<header.indexOfChild(more));
-                View root=activity.getWindow().getDecorView();
-                assertFalse(hasLabel(root,"Intent löschen"));
-                assertFalse(hasLabel(root,draftNote));
-                assertNotNull(findLabel(root,"DEMO-1 · Testintent"));
-                assertNotNull(findLabel(root,status));
-                for(String metadata:new String[]{"Modell: Default","Runner: Auto Runner"}){
-                    View view=findLabel(root,metadata);
-                    assertTrue("Missing intent metadata: "+metadata,view instanceof TextView);
-                    TextView label=(TextView)view;
-                    assertEquals(FactoryStyle.MUTED,label.getCurrentTextColor());
-                    assertTrue(label.getTypeface().isItalic());
-                }
-            });
-            assertEquals(1,factory.count("POST /v1/tasks/intent/edit"));
             openAndDismissCompactIntentDeleteDialog();
+            instrument.runOnMainSync(()->assertEquals("Nicht gespeicherte Änderung",editor.getText().toString()));
             assertEquals(0,factory.count("DELETE /v1/tasks/intent/intent"));
+            JSONObject deleted=new JSONObject(ticket.toString()).put("draft",false).put("status","cancelled");
+            try(var request=factory.hold("DELETE /v1/tasks/intent/intent",200,deleted.toString())){
+                click("Intent löschen");
+                assertTrue(dialogNode("Löschen").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+                request.await();request.assertSingleRequest();
+                factory.reply(SNAPSHOT,200,fixture.put("tickets",new org.json.JSONArray()).toString());
+            }
+            waitForDetach(editor);
+            assertNull(vault.get(MainActivity.editDraftKey(factory.endpoint(),"intent")));
         });
     }
     @Test public void projectOverlayAndManagementAgainstRustServer()throws Exception{
@@ -2141,8 +2127,8 @@ public final class AppFlowTest {
             click("Zurück");click("Android draft parity");
             EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->assertEquals("Unsent Android edit",restored.getText().toString()));
-            click("Zurück");click("Entwurf verwalten");openAndDismissCompactIntentDeleteDialog();
-            waitView("Entwurf bearbeiten",false);
+            openAndDismissCompactIntentDeleteDialog();
+            instrument.runOnMainSync(()->assertEquals("Unsent Android edit",restored.getText().toString()));
         }finally{instrument.runOnMainSync(()->activity.finish());}
     }
     @Test public void draftLockAndConfirmedReleaseAgainstRustServer()throws Exception{
