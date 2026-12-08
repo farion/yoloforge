@@ -215,6 +215,25 @@ fn remote_tool_adapter(name:&str)->Option<&str> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn openart_generation_inputs_preserve_the_observed_closed_shapes() {
+        for (tool,input) in [
+            ("openart_model_form_get",serde_json::json!({"model":"image-model","mode":"text2image"})),
+            ("openart_generate_image",serde_json::json!({"model":"image-model","mode":"text2image",
+                "params":{"background":"transparent","aspectRatio":"21:9","prompt":"A driftwood sprite"}})),
+            ("openart_creation_wait",serde_json::json!({"historyId":"history","timeoutSeconds":120})),
+        ] {
+            let value=serde_json::json!({"type":"assistant","content":[{"type":"tool",
+                "name":format!("yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_{tool}"),
+                "state":{"status":"completed","input":input,"content":[{"type":"text","text":"{\"status\":\"COMPLETED\"}"}]}}]});
+            let parsed=super::NativeArchiveMessage::from_wire(&value).unwrap();
+            assert!(crate::native_value_exact_eq(parsed.as_wire(),&value));
+            let mut unknown=value;
+            unknown["content"][0]["state"]["input"]["unexpected"]=serde_json::json!(true);
+            assert!(super::NativeArchiveMessage::from_wire(&unknown).is_err());
+        }
+    }
+
+    #[test]
     fn remote_openart_model_list_keeps_runtime_name_input_and_full_result() {
         for collection in ["content","parts"] {
             for status in ["streaming","running","completed","error"] {

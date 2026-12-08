@@ -1826,12 +1826,28 @@ mod tests {
             session_id:"ses_openart".into(),revision:1,captured_unix_ms:1,
             final_scan_complete:true,messages:vec![message.clone()],
         });
+        for (tool,input) in [
+            ("openart_model_form_get",json!({"model":"image-model","mode":"text2image"})),
+            ("openart_generate_image",json!({"model":"image-model","mode":"text2image",
+                "params":{"background":"transparent","aspectRatio":"21:9","prompt":"Driftwood\u{0}界"}})),
+            ("openart_creation_wait",json!({"historyId":"history","timeoutSeconds":120})),
+        ] {
+            record.archive.pending.as_mut().unwrap().messages.push(json!({
+                "id":format!("msg_{tool}"),"type":"assistant","content":[{
+                    "type":"tool","name":format!("yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_{tool}"),
+                    "state":{"status":"completed","input":input,
+                        "content":[{"type":"text","text":"{\"status\":\"COMPLETED\"}"}]}
+                }]}));
+        }
         let tx=db.transaction().unwrap();
         save(&tx,&record).unwrap();
         tx.commit().unwrap();
         let loaded=load(&db,id).unwrap();
-        assert!(factory_core::native_value_exact_eq(
-            &loaded.pending.unwrap().messages[0],&message));
+        let messages=loaded.pending.unwrap().messages;
+        assert_eq!(messages.len(),4);
+        for (actual,expected) in messages.iter().zip(&record.archive.pending.as_ref().unwrap().messages) {
+            assert!(factory_core::native_value_exact_eq(actual,expected));
+        }
     }
 
     #[test]
