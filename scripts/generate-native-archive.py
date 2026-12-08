@@ -59,6 +59,9 @@ tool_inputs = {
     "generate_image":["prompt","images","model","path"],
     "generate_video":["prompt","start","end","references","duration","aspect","resolution","sound","model","path"],
     "factory_handoff":[], "factory_save_intent":["title","prompt","enqueue"],
+    # OpenArt's model-discovery call has no input parameters. The runtime
+    # server/revision prefix is resolved without changing the archived name.
+    "openart_model_list":[],
 }
 # Closed fields additionally evidenced by the complete rs9tm schema-72 census:
 # 60,166 messages / 2,018,233 nodes; no scalar payloads were retrieved.

@@ -152,7 +152,8 @@ fn validate_cell(column:&ArchiveColumn,value:&Value,path:&str)->Result<(),Adapte
 fn validate_tool(part:&Value,path:&str)->Result<(),AdapterError> {
     let name=part.get("name").or_else(||part.get("tool")).and_then(Value::as_str)
         .ok_or_else(||missing(path,"tool name"))?;
-    let allowed=schema::TOOL_INPUT_FIELDS.iter().find(|(tool,_)|*tool==name)
+    let adapter=remote_tool_adapter(name).unwrap_or(name);
+    let allowed=schema::TOOL_INPUT_FIELDS.iter().find(|(tool,_)|*tool==adapter)
         .map(|(_,fields)|*fields).ok_or_else(||missing(path,&format!("tool {name}")))?;
     for input in [part.pointer("/state/input"),part.get("input")].into_iter().flatten() {
         if let Some(object)=input.as_object() {
@@ -194,8 +195,51 @@ fn validate_tool(part:&Value,path:&str)->Result<(),AdapterError> {
     Ok(())
 }
 
+// Runtime names include the MCP installation and its revision. Keep that
+// original name in the archive; only select the closed input adapter by suffix.
+// Unknown servers/tools do not become arbitrary builtin tools through stripping.
+fn remote_tool_adapter(name:&str)->Option<&str> {
+    let remote=name.strip_prefix("yfr-mcp-")?;
+    let (identity,tool)=remote.split_once('_')?;
+    let (id,revision)=identity.rsplit_once('-')?;
+    let _=id.parse::<uuid::Uuid>().ok()?;
+    let revision=revision.parse::<u64>().ok()?;
+    if revision==0 {return None;}
+    match tool {
+        "openart_model_list"=>Some("openart_model_list"),
+        _=>None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remote_openart_model_list_keeps_runtime_name_input_and_full_result() {
+        for collection in ["content","parts"] {
+            for status in ["streaming","running","completed","error"] {
+                let mut value=serde_json::json!({"id":"msg_openart","type":"assistant"});
+                value[collection]=serde_json::json!([{
+                    "type":"tool",
+                    "name":"yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_openart_model_list",
+                    "state":{"status":status,"input":if status=="streaming" {serde_json::json!("")} else {serde_json::json!({})},
+                        "content":[{"type":"text","text":"{\"models\":[{\"id\":\"model\",\"credits\":2}]}"}],
+                        "metadata":{"truncated":false}}
+                }]);
+                let parsed=super::NativeArchiveMessage::from_wire(&value).unwrap();
+                assert!(crate::native_value_exact_eq(parsed.as_wire(),&value));
+            }
+        }
+        for name in [
+            "yfr-mcp-invalid-1_openart_model_list",
+            "yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-0_openart_model_list",
+            "yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_unregistered",
+            "yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_shell",
+        ] {
+            let value=serde_json::json!({"type":"assistant","content":[
+                {"type":"tool","name":name,"state":{"status":"completed","input":{}}}]});
+            assert!(super::NativeArchiveMessage::from_wire(&value).is_err());
+        }
+    }
     #[test]
     fn historical_factory_publication_preserves_original_type() {
         let value = serde_json::json!({"id":"factory_publication_fixture",
