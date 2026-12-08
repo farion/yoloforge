@@ -20,9 +20,11 @@ fn arbitrary_mcp_payloads_persist_once_and_keep_file_access_and_updates() {
     let count:u64=tx.query_row("SELECT COUNT(*) FROM archive_native_content_tool_payload WHERE sequence=$1",
         [seq],|r|r.get(0)).unwrap();
     assert!(count>20);
-    let legacy_state:i64=tx.query_row("SELECT state_state::bigint FROM archive_native_content WHERE sequence=$1",
-        [seq],|r|r.get(0)).unwrap();
-    assert_eq!(legacy_state,0,"tool data must not be duplicated in the historical typed columns");
+    let legacy_columns:u64=tx.query_row("SELECT COUNT(*) FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='archive_native_content'
+            AND (column_name LIKE 'state_%' OR column_name LIKE 'input_%')",
+        [],|r|r.get(0)).unwrap();
+    assert_eq!(legacy_columns,0,"obsolete tool-specific columns must not exist in new schemas");
     let found:bool=tx.query_row(&super::super::archive_file_reference_query(),
         params![seq,b"file:///mcp-result".to_vec()],|r|r.get(0)).unwrap();
     assert!(found);
