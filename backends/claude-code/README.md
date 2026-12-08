@@ -26,6 +26,8 @@ cd backends/claude-code
 npm ci          # exakt gepinnte Versionen aus package-lock.json
 npm run check   # Typprüfung (tsc --noEmit)
 npm test        # schnelle Tests ohne Modell und ohne Netz
+# Rust-Client gegen echten Sidecar mit Mock-Modell (aus dem Repository-Wurzelordner):
+# cargo test -p factory-agent-backend --test claude_code_smoke
 ```
 
 `npm ci` installiert nur das Binary der eigenen Plattform. Für Container das

@@ -549,3 +549,76 @@ Risiken:
   Anthropic-Messages-Streaming-Protokoll so weit nachbilden, dass das
   Claude-Code-Binary einen Tool-Aufruf auslöst; Aufwand und Stabilität sind
   ungeprüft. Fallback: Mock auf Ebene der SDK-Query im Sidecar.
+
+## 9. Abschlussbericht (Phasen 0–5)
+
+### 9.1 Ergebnis
+
+- `--agent-backend claude-code --claude-sidecar backends/claude-code` lässt
+  den Runner Agenten über den Claude-Code-Sidecar ausführen. Ohne die Option
+  bleibt OpenCode der Standard, und dafür ist kein Codepfad verändert: Alle
+  OpenCode-Aufrufe laufen über `Backend::OpenCode` mit unverändertem
+  Verhalten.
+- Smoke-Test: `cargo test -p factory-agent-backend --test claude_code_smoke`
+  (unter 1 s; ohne Modell, Netz und Datenbank). Er startet den echten
+  Sidecar-Server mit geskriptetem Modell (`backends/claude-code/test/mock-sidecar.ts`)
+  und spielt über den Rust-Client durch: Session anlegen (inkl. Ablehnung
+  eines Nicht-Anthropic-Modells und Idempotenz), Prompt, Baseline-Freigabe
+  für Bash, Permission-Anfrage für WebFetch (abgewiesene und gültige
+  Antwort), verweigertes `git push`, `factory_handoff`, Abschluss mit
+  `finish: "stop"`, Archivseiten im Schema, Excerpt, Archivieren, Löschen.
+  Fehlen Node.js oder `node_modules`, meldet er `SKIP` und besteht.
+
+### 9.2 Geänderte Upstream-Dateien
+
+Neu (konfliktfrei beim Rebase): `backends/claude-code/**`,
+`crates/factory-agent-backend/**`, `crates/factory-runner/src/claude_sidecar.rs`,
+`crates/factory-gui/src/agent_backend.rs`, `prompts/shared/claude-code-tools.md`,
+`docs/agent-backends.md`.
+
+Geändert:
+
+| Datei | Änderung |
+| --- | --- |
+| `Cargo.lock` | neues Crate |
+| `crates/factory-opencode/src/lib.rs`, `excerpt.rs` | Excerpt-Helfer `pub` (4 Zeilen) |
+| `crates/factory-protocol/src/lib.rs` | Konstante `AGENT_BACKEND_CLAUDE_CODE_CAPABILITY` |
+| `crates/factory-runner/Cargo.toml` | Abhängigkeit `factory-agent-backend` |
+| `crates/factory-runner/src/main.rs` | Modul, drei CLI-Optionen, Sidecar-Start/-Überwachung, Capability-Anpassung |
+| `crates/factory-runner/src/compaction.rs` | `Rejected` ohne Compaction-Capability |
+| `crates/factory-runner/src/{agent,archive,attach,containment,direct_cleanup,draft_reset,input_files,input_purges,local_mcp,presence,questions,recovery,setup}.rs` | `OpenCodeClient` → `Backend` plus Trait-Import (mechanisch); in `agent.rs`, `questions.rs`, `compaction.rs` zusätzlich drei Felder in Test-Initialisierern von `Args` |
+| `crates/factory-gui/src/main.rs`, `infrastructure.rs` | Modul und Backend-Name in der Infrastrukturansicht |
+
+Nicht geändert: `managed_opencode.rs`, Factory-Server, Datenbank,
+`.github/workflows/release.yml`, bestehende Prompts, Android.
+
+### 9.3 Verifiziert
+
+- `cargo check --workspace --all-targets` (GUI mit lokal bereitgestelltem
+  `cmake`), gezielte Runner-Tests ohne `project_sync` (Test-DB), Tests von
+  `factory-agent-backend`, GUI-Tests `agent_backend::`/`infrastructure::`.
+- Sidecar: `tsc --noEmit`, `npm test` (9 Tests), Smoke-Test oben.
+- Echter Runner-Start mit `--agent-backend claude-code`: Sidecar startet,
+  Registrierung `0600`, Verzeichnisse `0700`, Status „bereit“, Sidecar endet
+  mit dem Runner.
+
+### 9.4 Nicht verifiziert und bekannte Lücken
+
+- **Kein Lauf mit echtem Claude-Code-Binary und Modell.** Offen sind
+  insbesondere: ob die Hook-Entscheidung `ask` bei Tools, die Claude Code
+  sonst selbst erlaubt, `canUseTool` auslöst; das Verhalten des angehängten
+  Systemprompts; Resume nach Sidecar-Neustart mit echtem Transkript.
+- **Kein Ende-zu-Ende-Lauf mit factoryd** (Intent → Runner → Sidecar → GUI).
+- **Sicherheit:** Die Baseline erlaubt `bash` mit `*`, wie bisher bei
+  OpenCode. Bash ist nicht auf den Worktree beschränkt, der Git-Schutz ist
+  lexikalisch. `--containment` ist mit dem Claude-Backend nicht kombinierbar,
+  der Agent läuft also ohne Docker-Isolation. Datei-Tools bleiben unabhängig
+  von Regeln auf den Worktree beschränkt.
+- **Funktionsumfang:** keine Prompt-Warteschlange/Steering-Capability, keine
+  manuelle Compaction, kein MCP aus der Factory, keine Repo-/Factory-Skills,
+  kein Terminal-Attach, keine Direct-Tools, nur Anthropic-Modelle mit
+  direkter Authentifizierung (E2, kein Factory-Gateway).
+- **GUI:** Gesprächs- und Dialogtexte nennen weiter OpenCode (§6.1).
+  **Android:** Parität nur dokumentiert (§6.1).
+- **Lizenz:** Das SDK ist proprietär und wird nicht mitgeliefert; vor jeder
+  Weitergabe von Paketen mit SDK klären.
