@@ -157,11 +157,15 @@ final class Infrastructure {
             case "local" -> "Externer Runner";
             default -> "";
         };
+        boolean releasing=runner.optBoolean("release_running");
+        String work=activity==null?"Leerlauf":activity.text();
+        if(releasing)work=(fresh?"Release läuft":"Release läuft (letzter Stand)")
+            +(activity==null?"":" · "+work);
         return new Node(Kind.RUNNER,runner.optString("name","Runner"),R.drawable.ic_cpu,status,color,
             fresh&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
             List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
                 "OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
-                 (activity==null?new Activity():activity).text()),observed,fresh&&activity!=null&&activity.active>0);
+                  work),observed,fresh&&(releasing||activity!=null&&activity.active>0));
     }
 
     private static long age(long now,long observed){return observed<=0?Long.MAX_VALUE:Math.max(0,now-observed)/1000;}

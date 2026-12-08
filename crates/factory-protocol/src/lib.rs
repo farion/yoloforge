@@ -241,6 +241,9 @@ pub struct Registration {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunnerView {
+    /// Set in desktop presence while this runner has an active release.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub release_running: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<factory_core::resources::ResourceUsage>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

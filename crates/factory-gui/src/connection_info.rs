@@ -90,6 +90,10 @@ impl RunnerDetails<'_> {
         self.connection == ConnectionState::Online
     }
 
+    fn working(&self) -> bool {
+        self.online() && (self.runner.release_running || self.activity.running > 0)
+    }
+
     fn icon(&self) -> &'static str {
         match self.runner.location {
             RunnerLocation::Local => icons::DESKTOP,
@@ -112,7 +116,16 @@ impl RunnerDetails<'_> {
             _ if self.online() => crate::tr!("Abgleich ausstehend"),
             _ => crate::tr!("Offline"),
         };
-        let activity = self.activity.text();
+        let activity = if self.runner.release_running {
+            let release = crate::tr!("Release läuft");
+            if self.activity.running + self.activity.waiting + self.activity.queued > 0 {
+                format!("{release} · {}", self.activity.text())
+            } else {
+                release.into()
+            }
+        } else {
+            self.activity.text()
+        };
         let activity = if self.online() { activity } else {
             crate::tr!("{activity} (letzter Stand)", activity = activity)
         };
@@ -143,7 +156,9 @@ impl RunnerDetails<'_> {
             ConnectionState::Suspect => return AMBER,
             ConnectionState::Online => {}
         }
-        if self.sync == Some(RunnerSync::Blocked) || matches!(self.runner.opencode,
+        if self.runner.release_running {
+            BLUE
+        } else if self.sync == Some(RunnerSync::Blocked) || matches!(self.runner.opencode,
             OpenCodeStatus::Unavailable | OpenCodeStatus::Unsupported { .. })
         {
             RED
@@ -204,7 +219,7 @@ pub(crate) fn header_runners(ui: &egui::Ui, app: &App, project: Option<ProjectId
             _ => SyncBar::Unknown,
         };
         (details.runner.id, HeaderItem { icon: details.icon(), icon_color: details.icon_color(), detail_color: MUTED,
-            pulse_icon: details.online() && details.activity.running > 0,
+             pulse_icon: details.working(),
             sync: project.map(|_| sync), name, detail, tooltip: details.tooltip() })
     }).collect()
 }
@@ -302,6 +317,51 @@ mod tests {
         ctx.style_mut(|style| style.animation_time = animation_time);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
         assert_eq!(icon_at(&app, 6.3), (bounds, GREEN));
+    }
+
+    #[test]
+    fn runner_header_pulses_for_a_release_independent_of_intent_commands() {
+        let mut app = crate::tests::fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.commands.clear();
+        let mut runners = snapshot.runners.clone();
+        let assigned = runners[0].id;
+        let idle = RunnerId::new();
+        runners.push(RunnerView { id: idle, ..runners[0].clone() });
+        runners[0].release_running = true;
+        runners[0].opencode = OpenCodeStatus::Unavailable;
+        let release = DesktopPresence {
+            server_resources: None, instances: vec![], clients: vec![], runners, project_sync: None,
+        };
+        app.backend.emit_for_test(Event::Presence(release.clone()));
+        app.receive();
+
+        let ctx = app.backend.context().clone();
+        let check = |app: &App, active| {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let header = header_runners(ui, app, Some(ProjectId::new()));
+                    let assigned = &header.iter().find(|(id, _)| *id == assigned).unwrap().1;
+                    let idle = &header.iter().find(|(id, _)| *id == idle).unwrap().1;
+                    assert_eq!(assigned.pulse_icon, active);
+                    assert!(!idle.pulse_icon);
+                    if active {
+                        assert_eq!(assigned.icon_color, BLUE);
+                        assert!(assigned.tooltip.contains(crate::tr!("Release läuft")));
+                    }
+                });
+            });
+        };
+        check(&app, true);
+        app.online = false;
+        check(&app, false);
+        app.online = true;
+
+        let mut finished = release;
+        finished.runners[0].release_running = false;
+        app.backend.emit_for_test(Event::Presence(finished));
+        app.receive();
+        check(&app, false);
     }
 
     #[test]

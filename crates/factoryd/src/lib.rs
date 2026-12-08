@@ -75,6 +75,7 @@ impl Entry {
                     id == project && oid == head && seen.elapsed() < SYNC_ACTIVITY_LEASE))
         });
         RunnerView {
+            release_running: false,
             resources: self.resources.as_ref().filter(|usage|
                 connection == ConnectionState::Online && unix_ms().saturating_sub(usage.captured_unix_ms) < 30_000).cloned(),
             project_sync_status: overview.map(|overview| {
