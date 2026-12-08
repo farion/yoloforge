@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, deleteSession, tool } from "@anthropic-ai/claude-agent-sdk";
 import type { HookCallback, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { decide, actionOf, resourceOf, isValidRule, HANDOFF_ACTION, type Rule } from "./policy.ts";
 import { Requests, type Outcome } from "./requests.ts";
@@ -23,6 +23,7 @@ export class HttpError extends Error {
 
 const SAFE_ID = /^[A-Za-z0-9_]{1,199}$/;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const TOOL_NAMES = fs.readFileSync(new URL("../../../prompts/shared/claude-code-tools.md", import.meta.url), "utf8").trimEnd();
 const HANDOFF_DESCRIPTION = fs.readFileSync(new URL("../../../prompts/shared/factory-handoff-tool.md", import.meta.url), "utf8").trimEnd();
 const HANDOFF_RESULT = "The Factory saved the handoff request for this Intent. Report actual changes and tests and end the turn. Review starts only after the Runner confirms the completed review snapshot. Nothing has been merged, released or deployed by this tool.";
 
@@ -31,8 +32,9 @@ type Prompt = { id: string; text: string; metadata: Json; images: Image[]; uuid:
 type Meta = {
   id: string; claudeId: string; directory: string; root: string; branch: string | null; command: string;
   provider: string; model: string; permissions: Json; direct: boolean; created: number; started: boolean;
-  running: boolean; outcome: string | null; spec: string;
+  running: boolean; outcome: string | null; spec: string; baseline?: Rule[]; archived?: number | null;
 };
+export type RemoveTranscript = (claudeId: string, directory: string) => Promise<void>;
 type Stored = { meta: Meta; prompts: Record<string, string>; inbox: Prompt[]; messages: JsonObject[] };
 type Live = { query: LiveQuery; push: (p: Prompt) => void; close: () => void; interrupted: boolean; closing: boolean; pulled: number };
 
@@ -71,12 +73,15 @@ export class Sessions {
   private readonly queryFn: QueryFn;
   private readonly env: Record<string, string>;
   private readonly claudePath: string | undefined;
+  private readonly removeTranscript: RemoveTranscript;
 
-  constructor(stateDir: string, queryFn: QueryFn, env: Record<string, string>, claudePath?: string) {
+  constructor(stateDir: string, queryFn: QueryFn, env: Record<string, string>, claudePath?: string,
+    removeTranscript: RemoveTranscript = (claudeId, dir) => deleteSession(claudeId, { dir })) {
     this.dir = path.join(stateDir, "sessions");
     this.queryFn = queryFn;
     this.env = env;
     this.claudePath = claudePath;
+    this.removeTranscript = removeTranscript;
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     this.load();
   }
@@ -84,7 +89,7 @@ export class Sessions {
   create(body: Record<string, unknown>): string {
     const id = str(body.id, "id");
     if (!SAFE_ID.test(id)) throw new HttpError(400, "Ungültige Session-ID");
-    const spec = JSON.stringify([body.id, body.directory, body.command, body.provider, body.model, body.permissions ?? null, body.direct === true]);
+    const spec = JSON.stringify([body.id, body.directory, body.command, body.provider, body.model, body.permissions ?? null, body.direct === true, body.baseline ?? []]);
     const existing = this.stored.get(id);
     if (existing) {
       if (existing.meta.spec !== spec) throw new HttpError(409, "Session existiert mit anderer Konfiguration");
@@ -96,11 +101,13 @@ export class Sessions {
     }
     const permissions = (body.permissions ?? null) as Json;
     if (permissions !== null && !(Array.isArray(permissions) && permissions.every(isValidRule))) throw new HttpError(400, "Ungültige permissions");
+    const baseline = body.baseline ?? [];
+    if (!(Array.isArray(baseline) && baseline.every(isValidRule))) throw new HttpError(400, "Ungültige baseline");
     const root = fs.realpathSync(directory);
     const meta: Meta = {
       id, claudeId: claudeSessionId(id), directory, root, branch: currentBranch(root), command: str(body.command, "command"),
       provider: str(body.provider, "provider"), model: str(body.model, "model"), permissions, direct: body.direct === true,
-      created: Date.now(), started: false, running: false, outcome: null, spec,
+      created: Date.now(), started: false, running: false, outcome: null, spec, baseline: baseline as Rule[], archived: null,
     };
     this.stored.set(id, { meta, prompts: {}, inbox: [], messages: [] });
     this.transcripts.set(id, new Transcript(id));
@@ -116,7 +123,35 @@ export class Sessions {
     const session: JsonObject = { id, location: { directory: meta.directory }, model: { providerID: meta.provider, id: meta.model },
       metadata, permissions: meta.permissions, time: { created: meta.created } };
     if (meta.outcome !== null) session.outcome = meta.outcome;
+    if (meta.archived) (session.time as JsonObject).archived = meta.archived;
     return session;
+  }
+
+  archive(id: string, archived: unknown): JsonObject {
+    if (typeof archived !== "boolean") throw new HttpError(400, "archived muss true oder false sein");
+    const meta = this.require(id).meta;
+    meta.archived = archived ? (meta.archived || Date.now()) : null;
+    this.save(id);
+    return this.session(id) as JsonObject;
+  }
+
+  /** Only idle sessions; the Claude transcript goes first so a failure leaves the session retryable. */
+  async delete(id: string): Promise<void> {
+    const stored = this.require(id);
+    if (stored.meta.running || stored.inbox.length > 0 || this.requests.hasPending(id) || this.live.has(id)) {
+      throw new HttpError(409, "Session ist aktiv und kann nicht gelöscht werden");
+    }
+    if (stored.meta.started) {
+      try {
+        await this.removeTranscript(stored.meta.claudeId, stored.meta.root);
+      } catch (error) {
+        if (!/not found/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      }
+    }
+    fs.rmSync(path.join(this.dir, `${id}.json`), { force: true });
+    this.stored.delete(id);
+    this.transcripts.delete(id);
+    this.startFailures.delete(id);
   }
 
   activeSessions(): JsonObject {
@@ -314,7 +349,8 @@ export class Sessions {
 
   private options(id: string): Options {
     const meta = this.require(id).meta;
-    const rules = Array.isArray(meta.permissions) ? meta.permissions as Rule[] : [];
+    const own = Array.isArray(meta.permissions) ? meta.permissions as Rule[] : [];
+    const rules = [...(meta.baseline ?? []), ...own];
     const handoff = !meta.direct && rules.some((r) => r.action === HANDOFF_ACTION && r.resource === "*" && r.effect === "ask");
     const preToolUse: HookCallback = async (input) => {
       if (input.hook_event_name !== "PreToolUse") return {};
@@ -324,6 +360,7 @@ export class Sessions {
     };
     return {
       cwd: meta.root, model: meta.model, settingSources: [], permissionMode: "default", env: this.env,
+      systemPrompt: { type: "preset", preset: "claude_code", append: TOOL_NAMES },
       pathToClaudeCodeExecutable: this.claudePath,
       hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
       canUseTool: async (toolName, input, { toolUseID }) => toPermission(await this.ask(id, toolName, input, toolUseID), input),

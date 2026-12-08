@@ -45,11 +45,14 @@ if (!values.registration || !values.state) {
 const stateDir = path.resolve(values.state);
 fs.mkdirSync(path.join(stateDir, "claude"), { recursive: true, mode: 0o700 });
 const token = randomBytes(32).toString("base64url");
-const sessions = new Sessions(stateDir, query, childEnv(stateDir), values.claude);
+const env = childEnv(stateDir);
+// In-process SDK helpers such as deleteSession resolve transcripts through this variable.
+process.env.CLAUDE_CONFIG_DIR = env.CLAUDE_CONFIG_DIR;
+const sessions = new Sessions(stateDir, query, env, values.claude);
 const sdkVersion = packageVersion(new URL("../node_modules/@anthropic-ai/claude-agent-sdk/package.json", import.meta.url));
 const server = createServer(sessions, token, {
   backend: "claude-code", version: packageVersion(new URL("../package.json", import.meta.url)) ?? "0", sdk_version: sdkVersion,
-  capabilities: [],
+  capabilities: ["session_archive", "session_lifecycle"],
 });
 server.listen(Number(values.port), "127.0.0.1", () => {
   const port = (server.address() as { port: number }).port;

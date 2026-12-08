@@ -64,7 +64,8 @@ test("sidecar flow: session, prompt, Runner-decided permission, blocked push, ha
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "cc-state-"));
   const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "cc-work-"));
   execFileSync("git", ["init", "-q", "-b", "factory/stream", worktree]);
-  const server = createServer(new Sessions(state, scripted, {}), TOKEN, { backend: "claude-code", version: "t", sdk_version: "t", capabilities: [] });
+  const removed: string[] = [];
+  const server = createServer(new Sessions(state, scripted, {}, undefined, async (claudeId) => { removed.push(claudeId); }), TOKEN, { backend: "claude-code", version: "t", sdk_version: "t", capabilities: [] });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => server.close());
   const port = (server.address() as { port: number }).port;
@@ -125,4 +126,23 @@ test("sidecar flow: session, prompt, Runner-decided permission, blocked push, ha
   assert.equal(reloaded.session(SESSION)?.outcome, "succeeded");
   assert.equal(reloaded.message(SESSION, "msg_factory_1")?.text, "Implementiere X");
   assert.equal(fs.statSync(path.join(state, "sessions", `${SESSION}.json`)).mode & 0o077, 0);
+
+  const archived = (await call("POST", `/v1/sessions/${SESSION}/archive`, { archived: true })).json.data;
+  assert.equal(typeof (archived.time as JsonObject).archived, "number");
+  assert.equal((await call("POST", `/v1/sessions/${SESSION}/archive`, { archived: "ja" })).status, 400);
+  assert.equal((await call("DELETE", `/v1/sessions/${SESSION}`)).status, 200);
+  assert.deepEqual(removed, ["01234567-89ab-cdef-0123-456789abcdef"]);
+  assert.equal((await call("GET", `/v1/sessions/${SESSION}`)).status, 404);
+  assert.equal(fs.existsSync(path.join(state, "sessions", `${SESSION}.json`)), false);
+
+  const auto = "ses_factory_fedcba9876543210fedcba9876543210";
+  const baseline = [{ action: "bash", resource: "*", effect: "allow" }];
+  await call("POST", "/v1/sessions", { ...spec, id: auto, permissions: null, baseline });
+  assert.equal((await call("POST", "/v1/sessions", { ...spec, id: auto, permissions: null })).status, 409);
+  await call("POST", `/v1/sessions/${auto}/prompts`, prompt);
+  await until(async () => (await call("GET", `/v1/sessions/${auto}`)).json.data.outcome);
+  const autoAll = JSON.stringify((await call("GET", `/v1/sessions/${auto}/messages?limit=64`)).json.data);
+  assert.match(autoAll, /bash:allow/);
+  assert.match(autoAll, /push:deny/);
+  assert.equal((await call("GET", `/v1/sessions/${auto}`)).json.data.permissions, null);
 });

@@ -67,6 +67,8 @@ export function createServer(sessions: Sessions, token: string, info: Info): htt
       }
       return { data: { id: m[2] } };
     }],
+    ["DELETE", /^\/v1\/sessions\/([^/]+)$/, async (m) => { await sessions.delete(m[1]); return { data: true }; }],
+    ["POST", /^\/v1\/sessions\/([^/]+)\/archive$/, async (m, _u, req) => ({ data: sessions.archive(m[1], (await readJson(req)).archived) })],
     ["POST", /^\/v1\/sessions\/([^/]+)\/interrupt$/, async (m) => { await sessions.interrupt(m[1]); return { data: true }; }],
   ];
   return http.createServer(async (req, res) => {
