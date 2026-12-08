@@ -1550,6 +1550,9 @@ mod tests {
         db.execute_batch(&old_ddl).unwrap();
         let id=CommandId::new();
         insert_command(&db,id);
+        let tx=db.transaction().unwrap();
+        save(&tx,&record(id)).unwrap();
+        tx.commit().unwrap();
         db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id)
             VALUES(?1,0,1,'original')",[id.to_string()]).unwrap();
         let tx=db.transaction().unwrap();
