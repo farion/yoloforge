@@ -8,7 +8,7 @@ const handoffDescription = await readFile(new URL("../../../prompts/shared/facto
 const root = "00000000-0000-4000-8000-000000000001"
 const sessionID = `ses_factory_${root.replaceAll("-", "")}`
 
-async function fixture(session, permission = async () => {}) {
+async function fixture(session, permission = async () => {}, pluginSource = source) {
   const tools = new Map()
   let hook
   const context = {
@@ -19,7 +19,7 @@ async function fixture(session, permission = async () => {}) {
     FACTORY_HANDOFF_ACTION: "factory_handoff",
     TextEncoder,
   }
-  vm.runInNewContext(source.replace(/^import .*\n/u, "")
+  vm.runInNewContext(pluginSource.replace(/^import [^\r\n]*\r?\n/u, "")
     .replace("export default Plugin.define", "globalThis.plugin = Plugin.define"), context)
   await context.plugin.setup({
     tool: { transform: async callback => callback({ add: tool => tools.set(tool.name, tool) }) },
@@ -36,6 +36,13 @@ const implementation = {
   metadata: { factory_command: root },
   permissions: [{ action: "factory_handoff", resource: "*", effect: "ask" }],
 }
+
+test("the plugin fixture supports LF and Windows CRLF checkouts", async () => {
+  for (const newline of ["\n", "\r\n"]) {
+    const f = await fixture(implementation, async () => {}, source.replace(/\r?\n/gu, newline))
+    assert.match((await f.call()).content, /saved the handoff request/u)
+  }
+})
 
 test("handoff is visible only in an explicitly pinned top-level implementation", async () => {
   for (const [session, visible] of [

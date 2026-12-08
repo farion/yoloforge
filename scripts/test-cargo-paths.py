@@ -30,7 +30,7 @@ class CargoPathsTests(unittest.TestCase):
 
     def test_real_cargo_honors_config_environment_and_default(self):
         with tempfile.TemporaryDirectory(prefix="cargo-paths-", dir=os.environ.get("TMPDIR")) as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             home = root / "cargo-home"
             home.mkdir()
             repo = root / "repo"
