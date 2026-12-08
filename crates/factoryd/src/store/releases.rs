@@ -90,7 +90,10 @@ impl Store {
                 .into_iter()
                 .filter(|r| checkout(&p, r.id).as_ref() == Some(&r.checkout))
                 .collect(),
-            history: rows.into_iter().map(|(r, _, _)| r).collect(),
+            history: rows.into_iter().map(|(mut release, log, _)| {
+                release.tag = reported_tag(&log).map(str::to_owned);
+                release
+            }).collect(),
         })
     }
 
@@ -136,7 +139,7 @@ impl Store {
                 definition.manifest.validate().map_err(StoreError::Invalid)?;
                 let run = Release { id: body.request_id, project: id, runner, status: Status::Running, cancel_requested: false,
                     started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: observed_commit,
-                    checkout_dirty: None, attributes: definition.manifest.values(body.attributes.clone()).map_err(StoreError::Invalid)? };
+                     checkout_dirty: None, tag: None, attributes: definition.manifest.values(body.attributes.clone()).map_err(StoreError::Invalid)? };
                 super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + LEASE_MS, &run)?;
                 event(tx, "release.started", run.id.to_string(), &run)?;
                 dispatch = Some((registration, Job { run: run.clone(), checkout, definition }));
@@ -259,12 +262,38 @@ pub(crate) fn valid_object(s: &str) -> bool {
 }
 
 fn detail(db: &Connection, project: ProjectId, id: RequestId) -> Result<Detail> {
-    let (release, log, _) = super::catalog_storage::query_releases(
+    let (mut release, log, _) = super::catalog_storage::query_releases(
         db,
         "WHERE project_id=$1 AND id=$2",
         params![project.to_string(), id.to_string()],
     )?.pop().ok_or(StoreError::NotFound)?;
+    release.tag = reported_tag(&log).map(str::to_owned);
     Ok(Detail { release, log })
+}
+
+// Match the existing YoloForge release script's explicit tag announcement, not
+// arbitrary versions mentioned by build output. The log remains the source of truth.
+fn reported_tag(log: &str) -> Option<&str> {
+    log.lines().find_map(|line| {
+        let (tag, resume) = line.strip_prefix("Release ")?.split_once(
+            ": Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=",
+        )?;
+        let version = tag.strip_prefix('v')?;
+        (resume.strip_suffix(" wiederholen.") == Some(tag)
+            && version.split('.').count() == 3
+            && version.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
+        .then_some(tag)
+    })
+}
+
+#[test]
+fn stateless_release_tag_is_read_only_from_an_explicit_matching_announcement() {
+    assert_eq!(reported_tag(concat!(
+        "building v9.9.9\n",
+        "Release v1.2.3: Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=v4.5.6 wiederholen.\n",
+        "Release v2.3.4: Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=v2.3.4 wiederholen.\n",
+    )), Some("v2.3.4"));
+    assert_eq!(reported_tag("building v9.9.9"), None);
 }
 
 fn append(log: &mut String, chunk: &str) {

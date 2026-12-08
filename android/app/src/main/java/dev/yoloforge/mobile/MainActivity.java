@@ -115,6 +115,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final java.util.concurrent.ExecutorService conversationWorker=Executors.newSingleThreadExecutor();
     private final Map<String,JSONObject> releaseCache=new HashMap<>();
     private String releaseDetail;
+    private ReleaseOutput releaseOutput;
+    private LinearLayout releaseList;
     private final List<Runnable> inlineDrafts=new ArrayList<>();
     private record SentSessionPrompt(String command,String draftKey,JSONObject body){}
     private final Map<String,SentSessionPrompt> sentSessionPrompts=new LinkedHashMap<>(); // keyed by OpenCode message ID
@@ -243,7 +245,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     @Override public void onNewIntent(Intent intent) { super.onNewIntent(intent);setIntent(intent);readIntent(intent);refresh(); }
     @Override protected void onStart(){super.onStart();foreground=true;startSnapshotEvents(true);connectionHandler.post(connectionProbe);if(liveConversation!=null)liveConversation.request(false);}
     @Override protected void onStop(){foreground=false;stopSnapshotEvents();connectionWatch++;connectionHandler.removeCallbacks(connectionProbe);if(liveConversation!=null)liveConversation.stop();super.onStop();}
-    @Override public void onDestroy() { if(globalInbox!=null)globalInbox.dismiss();if(archiveImageDialog!=null)archiveImageDialog.dismiss();if(liveConversation!=null)liveConversation.close();worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
+    @Override public void onDestroy() { if(releaseOutput!=null)releaseOutput.dialog.dismiss();if(globalInbox!=null)globalInbox.dismiss();if(archiveImageDialog!=null)archiveImageDialog.dismiss();if(liveConversation!=null)liveConversation.close();worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
     private void stopSnapshotEvents(){
         eventWatch++;connectionHandler.removeCallbacks(eventRefresh);
         eventRefreshScheduled=false;
@@ -297,12 +299,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         JSONObject cached=snapshot;
         boolean topologyOpen=infrastructureView!=null||logView!=null;
-        String releasePath=releaseDetail!=null&&projectId!=null?"/v1/projects/"+projectId+"/releases/"+releaseDetail:null;
-        boolean pollRelease=releasePath!=null&&releaseCache.entrySet().stream().anyMatch(entry->entry.getKey().endsWith(releasePath)
-            &&"running".equals(IntentFlow.field(IntentFlow.child(entry.getValue(),"release"),"status")));
+        ReleaseOutput output=releaseOutput;
+        String releasePath=output!=null&&!output.loading&&(output.data==null||output.running())?output.path:null;
+        JSONObject previousRelease=output==null?null:output.data;
+        String overviewPath=releaseList==null?null:"/v1/projects/"+projectId+"/releases";
         if(!online){connecting=true;renderConnectionState();}
         worker.execute(()->{
-            boolean reachable, internet=false;JSONObject notices=null, release=null;String base="";
+            boolean reachable, internet=false;JSONObject notices=null, release=null, releases=null;String base="";
             List<JSONObject> clients=null;
             try{
                 Api client=api();base=client.base;
@@ -316,11 +319,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
                 catch(Exception e){android.util.Log.d("YoloForge","Infrastructure clients unavailable",e);}
                 if(reachable)syncNotificationReads(client);
-                if(reachable&&pollRelease)try{release=client.request("GET",releasePath,null);}
+                if(reachable&&releasePath!=null)try{release=client.request("GET",releasePath,null);}
                 catch(Exception e){android.util.Log.d("YoloForge","Release status unavailable",e);}
+                if(reachable&&overviewPath!=null)try{releases=client.request("GET",overviewPath,null);}
+                catch(Exception e){android.util.Log.d("YoloForge","Release history unavailable",e);}
             }
             catch(Exception e){reachable=false;}
-            boolean result=reachable, viaInternet=internet;JSONObject notificationSnapshot=notices, observedRelease=release;String endpoint=base;
+            boolean result=reachable, viaInternet=internet;JSONObject notificationSnapshot=notices, observedRelease=release, observedReleases=releases;String endpoint=base;
             List<JSONObject> observedClients=clients;
             ui(()->{
                 if(watch!=connectionWatch)return;
@@ -343,10 +348,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     }
                     if(result&&snapshot==null){refresh();}
                     else if(result&&!reconciling&&(changed||snapshotDirty))markSnapshotDirty();
-                    if(observedRelease!=null){
-                        JSONObject old=releaseCache.put(endpoint+releasePath,observedRelease);
-                        if(!ProjectRelease.status(IntentFlow.child(old,"release")).equals(ProjectRelease.status(IntentFlow.child(observedRelease,"release"))))
-                            releaseDetail(releaseDetail,observedRelease);
+                    if(observedReleases!=null){
+                        JSONObject old=releaseCache.put(endpoint+overviewPath,observedReleases);
+                        if(changed||old==null||!old.toString().equals(observedReleases.toString()))renderReleases(observedReleases);
+                    }
+                    if(observedRelease!=null&&releaseOutput==output&&!output.loading&&output.data==previousRelease){
+                        releaseCache.put(endpoint+releasePath,observedRelease);
+                        if(changed||output.failed||output.data==null||!output.data.toString().equals(observedRelease.toString())){
+                            output.failed=false;output.render(observedRelease);
+                        }
+                    }else if(changed&&releaseOutput!=null){
+                        if(result)releaseOutput.load();else releaseOutput.render(releaseOutput.data);
                     }
                 }
                 connectionHandler.postDelayed(connectionProbe,10000);
@@ -409,6 +421,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void conversationScreen(String title,Runnable back,JSONObject project){screen(title,true,back,project,true);}
     private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project,boolean conversation) {
+        if(releaseOutput!=null){releaseOutput.dialog.dismiss();releaseOutput=null;}
+        releaseList=null;
         if(globalInbox!=null)globalInbox.dismiss();
         inboxBadgeView=null;inboxButton=null;
         if(liveConversation!=null){liveConversation.close();liveConversation=null;}
@@ -1086,7 +1100,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(archiveCommand!=null){archive(archiveCommand,archiveAfter,archiveRevision);return;}
             JSONObject direct=openDirect==null?null:find("directs",openDirect);
             if(direct!=null){directSession(direct);return;}
-            if(releaseDetail!=null&&projectId!=null){releaseDetail(releaseDetail);return;}
+            if(releaseOutput!=null&&releaseList!=null){loading(false);return;}
+            if(releaseDetail!=null&&projectId!=null){openRelease(releaseDetail,null);return;}
             JSONObject ticket=openTicket==null?null:find("tickets",openTicket);
             JSONObject run=openRun==null?null:find("commands",openRun);
             if(run!=null&&following){
@@ -2528,6 +2543,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void releases(){
         section=Section.RELEASES;sectionScreen("Releases");
         if(projectId==null){text("Projekt auswählen");return;}
+        releaseList=new LinearLayout(this);releaseList.setOrientation(LinearLayout.VERTICAL);
+        addControl(page,releaseList,true);
         readRelease("/v1/projects/"+projectId+"/releases",this::renderReleases);
     }
     private void readRelease(String path,java.util.function.Consumer<JSONObject> render){
@@ -2548,20 +2565,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }catch(Exception e){message("Release-Daten konnten nicht geladen werden.");}
     }
     private void renderReleases(JSONObject data){
+        if(releaseList==null)return;
+        LinearLayout list=releaseList;list.removeAllViews();
         String project=projectId;
         List<JSONObject> runners=records(data.optJSONArray("runners"));
-        JSONObject existing=records(array("directs")).stream().filter(d->d.optBoolean("release_agent")&&project.equals(d.optString("project_id"))).findFirst().orElse(null);
-        button("Projekt-Engineer",()->openProjectEngineer(project));
+        releaseButton(list,"Projekt-Engineer",()->openProjectEngineer(project));
         JSONObject definition=runners.stream().map(ProjectRelease::definition).filter(Objects::nonNull).findFirst().orElse(null);
-        if(online&&definition!=null&&!data.optBoolean("busy"))button("Neues Release",()->releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition)));
-        else if(data.optBoolean("busy"))text("Projekt ist pausiert oder beschäftigt. Projektstatus prüfen, bevor ein Release gestartet wird.");
-        else if(online&&definition==null)text("Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner.");
-        sectionLabel(page,"Release-Verlauf");
+        if(online&&definition!=null&&!data.optBoolean("busy"))releaseButton(list,"Neues Release",()->releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition)));
+        else if(data.optBoolean("busy"))releaseText(list,"Projekt ist pausiert oder beschäftigt. Projektstatus prüfen, bevor ein Release gestartet wird.");
+        else if(online&&definition==null)releaseText(list,"Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner.");
+        sectionLabel(list,"Release-Verlauf");
         List<JSONObject> history=records(data.optJSONArray("history"));
-        if(history.isEmpty())emptyList(page,"Noch keine Releases.");
+        if(history.isEmpty())emptyList(list,"Noch keine Releases.");
         for(JSONObject release:history){
             String status=ProjectRelease.status(release);
-            inboxEntry(page,R.drawable.ic_play,"",date(release.optLong("started_unix_ms")),IntentFlow.field(release,"script"),status,IntentFlow.pillColor(status),()->releaseDetail(release.optString("id")));
+            inboxEntry(list,R.drawable.ic_play,"",ProjectRelease.title(release),date(release.optLong("started_unix_ms")),status,IntentFlow.pillColor(status),()->openRelease(release.optString("id"),release));
         }
     }
     private void releaseEditor(String project,JSONObject definition,List<JSONObject> runners){
@@ -2630,33 +2648,91 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Spinner spinner=new Spinner(this);spinner.setContentDescription(title);
         spinner.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,items));addControl(target,spinner,true);return spinner;
     }
-    private void releaseDetail(String id){
-        releaseDetail(id,null);
+    private void releaseText(LinearLayout target,String value){addControl(target,label(this,value,15,TEXT),true);}
+    private void releaseButton(LinearLayout target,String title,Runnable action){
+        Button button=FactoryStyle.button(this,title,false);addControl(target,button,true);
+        button.setOnClickListener(v->action.run());
     }
-    private void releaseDetail(String id,JSONObject observed){
-        screen("Release",this::releases);releaseDetail=id;
-        LinearLayout header=(LinearLayout)surface.getChildAt(0);
-        iconButton(header,R.drawable.ic_arrow_clockwise,"Release aktualisieren",()->releaseDetail(id));
-        String path="/v1/projects/"+projectId+"/releases/"+id;
-        java.util.function.Consumer<JSONObject> render=data->{
-            JSONObject run=data.optJSONObject("release");if(run==null)return;
-            String status=ProjectRelease.status(run);
-            addControl(page,statusPill(this,status,IntentFlow.pillColor(status)),false);
-            text(date(run.optLong("started_unix_ms")));
-            JSONObject runner=find("runners",run.optString("runner"));text("Runner: "+(runner==null?run.optString("runner"):runner.optString("name")));
-            text("Skriptversion: "+run.optString("script"));
-            if(!run.isNull("checkout_commit"))text("Ausgangscommit: "+run.optString("checkout_commit"));
-            if(run.optBoolean("checkout_dirty"))text("Der Checkout enthielt lokale Änderungen.");
-            JSONObject values=run.optJSONObject("attributes");if(values!=null)values.keys().forEachRemaining(key->text(key+": "+values.optString(key)));
-            if(online&&"running".equals(run.optString("status"))&&!run.optBoolean("cancel_requested"))button("Release abbrechen",()->compactConfirmation("Release abbrechen",
-                "Bereits ausgeführte Schritte werden nicht rückgängig gemacht.","Abbrechen",()->releaseWrite("DELETE",path,null)));
-            String log=IntentFlow.field(data,"log");
-            if("failed".equals(run.optString("status"))&&log.contains("Runner connection lost."))
-                text("Runner nicht erreichbar. Das Skript kann noch laufen.");
-            if("failed".equals(run.optString("status")))button("Projekt-Engineer öffnen",()->openProjectEngineer(projectId));
-            sectionLabel(page,"Release-Log");text(log);
-        };
-        if(observed==null)readRelease(path,render);else render.accept(observed);
+    private void openRelease(String id,JSONObject summary){
+        if(projectId==null||id.isEmpty())return;
+        if(releaseList==null)releases();
+        if(releaseOutput!=null)releaseOutput.dialog.dismiss();
+        releaseDetail=id;
+        ReleaseOutput output=new ReleaseOutput(id,summary);releaseOutput=output;
+        output.dialog.show();output.load();
+    }
+    private final class ReleaseOutput {
+        final String project=projectId,path;
+        final JSONObject summary;
+        final AlertDialog dialog;
+        final LinearLayout content;
+        final TextView title;
+        final ScrollView scroll;
+        JSONObject data;
+        boolean loading,failed;
+        ReleaseOutput(String id,JSONObject summary){
+            this.summary=summary;path="/v1/projects/"+project+"/releases/"+id;
+            LinearLayout header=new LinearLayout(MainActivity.this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(24),dp(12),dp(8),0);
+            title=label(MainActivity.this,"Release",20,TEXT);
+            header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            content=new LinearLayout(MainActivity.this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(12),0,dp(12),dp(12));
+            scroll=new ScrollView(MainActivity.this);scroll.addView(content);
+            dialog=new AlertDialog.Builder(MainActivity.this).setCustomTitle(header).setView(scroll).create();
+            iconButton(header,R.drawable.ic_arrow_clockwise,"Release aktualisieren",this::load);
+            iconButton(header,R.drawable.ic_x,"Release-Log schließen",dialog::dismiss);
+            dialog.setOnDismissListener(d->{if(releaseOutput==this){releaseOutput=null;releaseDetail=null;}});
+        }
+        boolean running(){return "running".equals(IntentFlow.field(IntentFlow.child(data,"release"),"status"));}
+        void load(){
+            if(loading)return;
+            try{
+                Api client=api();String key=client.base+path;
+                loading=online;failed=false;render(releaseCache.get(key));
+                if(!online)return;
+                background(()->{
+                    JSONObject fresh=null;
+                    try{fresh=client.request("GET",path,null);}catch(Exception e){android.util.Log.d("YoloForge","Release log unavailable",e);}
+                    JSONObject result=fresh;
+                    ui(()->{
+                        if(releaseOutput!=this)return;
+                        loading=false;failed=result==null;
+                        if(result!=null)releaseCache.put(key,result);
+                        render(result==null?data:result);
+                    });
+                });
+            }catch(Exception e){loading=false;failed=true;render(data);}
+        }
+        void render(JSONObject observed){
+            int position=scroll.getScrollY();
+            data=observed;content.removeAllViews();
+            JSONObject run=data==null?summary:data.optJSONObject("release");
+            title.setText(run==null?"Release":ProjectRelease.title(run));
+            if(run!=null){
+                String status=ProjectRelease.status(run);
+                addControl(content,statusPill(MainActivity.this,status,IntentFlow.pillColor(status)),false);
+                releaseText(content,date(run.optLong("started_unix_ms")));
+                JSONObject runner=find("runners",run.optString("runner"));releaseText(content,"Runner: "+(runner==null?run.optString("runner"):runner.optString("name")));
+                releaseText(content,"Skriptversion: "+run.optString("script"));
+                if(!run.isNull("checkout_commit"))releaseText(content,"Ausgangscommit: "+run.optString("checkout_commit"));
+                if(run.optBoolean("checkout_dirty"))releaseText(content,"Der Checkout enthielt lokale Änderungen.");
+                JSONObject values=run.optJSONObject("attributes");if(values!=null)values.keys().forEachRemaining(key->releaseText(content,key+": "+values.optString(key)));
+                if(online&&"running".equals(run.optString("status"))&&!run.optBoolean("cancel_requested"))releaseButton(content,"Release abbrechen",()->compactConfirmation("Release abbrechen",
+                    "Bereits ausgeführte Schritte werden nicht rückgängig gemacht.","Abbrechen",()->releaseWrite("DELETE",path,null)));
+                String log=IntentFlow.field(data,"log");
+                if("failed".equals(run.optString("status"))&&log.contains("Runner connection lost."))
+                    releaseText(content,"Runner nicht erreichbar. Das Skript kann noch laufen.");
+                if("failed".equals(run.optString("status")))releaseButton(content,"Projekt-Engineer öffnen",()->{dialog.dismiss();openProjectEngineer(project);});
+            }
+            sectionLabel(content,"Release-Log");
+            if(!online)releaseText(content,"Keine Verbindung zur Factory.");
+            else if(failed)releaseText(content,"Release-Log konnte nicht geladen werden.");
+            else if(loading&&data==null)releaseText(content,"Release-Log wird geladen …");
+            if(data!=null){
+                TextView log=label(MainActivity.this,IntentFlow.field(data,"log"),14,TEXT);
+                log.setTypeface(android.graphics.Typeface.MONOSPACE);log.setTextIsSelectable(true);addControl(content,log,true);
+            }
+            scroll.post(()->scroll.scrollTo(0,position));
+        }
     }
     private void compactConfirmation(String title,String message,String action,Runnable confirm){
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(24),dp(8),dp(24),dp(8));
@@ -4510,7 +4586,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void openInboxDestination(FactoryInbox.Entry row){
         if(row.release()!=null||row.kind()==FactoryInbox.Kind.SYNC){
             selectProject(row.project());
-            if(row.release()!=null){section=Section.RELEASES;releaseDetail(row.release());}
+            if(row.release()!=null){openRelease(row.release(),null);}
             else projectSync();
             return;
         }
@@ -5066,8 +5142,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     directSession(result);
                     return;
                 }
-                if("POST".equals(method))releaseDetail=result.optString("id");
-                refresh();
+                if("POST".equals(method)&&generation==started&&path.equals("/v1/projects/"+projectId+"/releases")){
+                    loading(false);openRelease(result.optString("id"),result);
+                }else if("DELETE".equals(method)&&releaseOutput!=null&&releaseOutput.path.equals(path)){
+                    loading(false);releaseOutput.load();
+                }else refresh();
                 if(releaseMutation&&path.endsWith("/releases")&&"running".equals(result.optString("status")))toast("Release-Auftrag angenommen.");
             });return;
         }

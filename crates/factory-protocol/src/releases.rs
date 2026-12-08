@@ -190,7 +190,19 @@ pub struct Release {
     pub script: String,
     pub checkout_commit: Option<String>,
     pub checkout_dirty: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     pub attributes: Values,
+}
+
+impl Release {
+    pub fn display_tag(&self) -> Option<&str> {
+        self.tag.as_deref().or_else(|| {
+            ["RESUME_TAG", "RELEASE_TAG", "TAG"].into_iter().find_map(|key| {
+                self.attributes.get(key)?.as_str().filter(|tag| !tag.trim().is_empty())
+            })
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
