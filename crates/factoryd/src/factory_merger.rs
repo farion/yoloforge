@@ -332,6 +332,7 @@ pub async fn run(store: Store, client: factory_agent_backend::OpenCodeClient, cl
         for execution in jobs {
             if stopping.load(Ordering::Relaxed) {break;}
             let claude_code=execution.command.agent_spec.as_ref().is_some_and(|a|a.profile.provider_id==CLAUDE_CODE_ACCESS);
+            let missing=claude_code && claude.is_none();
             let result=match if claude_code {claude.as_ref()} else {Some(&opencode)} {
                 Some(client)=>run_command(&store,client,&execution,&api).await,
                 None=>Err(anyhow::anyhow!("Merger-Modell aus Claude Code (Abo) braucht factoryd --claude-sidecar backends/claude-code")),
@@ -341,8 +342,11 @@ pub async fn run(store: Store, client: factory_agent_backend::OpenCodeClient, cl
                 let blocker=if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
                 let _=store.factory_merger_receipt(execution.command.id,execution.prompt_admitted,
                     execution.archive_cursor.as_deref(),Some(blocker));
-                let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,
-                    "Factory-Merger blockiert. Verbindung, Modellzugang und Merger-Arbeitsstand prüfen; automatischer Wiederholungsversuch folgt.");
+                let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,if missing {
+                    "Factory-Merger blockiert: Der Claude-Code-Sidecar der Factory läuft nicht. factoryd mit --claude-sidecar neu starten oder ein anderes Merger-Modell wählen."
+                } else {
+                    "Factory-Merger blockiert. Verbindung, Modellzugang und Merger-Arbeitsstand prüfen; automatischer Wiederholungsversuch folgt."
+                });
             }
         }
     }

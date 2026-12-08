@@ -730,9 +730,15 @@ impl Store {
         save_oauth_outcome(&db, access, attempt, result)
     }
 
-    /// Models the runner-side roles of a new intent resolve to; an implementer override replaces that role.
-    pub(crate) fn intent_models(&self, id: ProjectId, implementer: Option<ModelSelection>) -> Result<Vec<ModelSelection>> {
+    /// Models the runner-side roles of an intent resolve to. `choice` follows `for_task`:
+    /// None keeps the saved implementer override of `task`, Some(None) is the project default.
+    pub(crate) fn intent_models(&self, id: ProjectId, task: Option<TicketId>, choice: Option<Option<ModelSelection>>) -> Result<Vec<ModelSelection>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let implementer = match (choice, task) {
+            (Some(implementer), _) => implementer,
+            (None, Some(task)) => ticket(&db, task)?.and_then(|m| m.implementer_override),
+            (None, None) => None,
+        };
         let Some(factory) = factory(&db)? else { return Ok(implementer.into_iter().collect()) };
         let roles = project(&db, id)?.roles;
         let implementer_role = implementer.is_none().then_some("implementer");

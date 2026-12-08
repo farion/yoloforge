@@ -49,7 +49,7 @@ pub(super) async fn convert(State(app): State<App>, Path((id,source,mode)): Path
     Json(body): Json<factory_protocol::models::SubmitTaskWithModel>) -> Response {
     let source = if source == "none" { None } else if let Ok(source) = source.parse() { Some(source) } else { return invalid(); };
     let with_changes = match mode.as_str() { "with-changes" => true, "without-changes" => false, _ => return invalid() };
-    if let Some(response) = crate::backend_match::reject_mismatch(&app, &body.submission, body.implementer.clone()).await {
+    if let Some(response) = crate::backend_match::reject_mismatch(&app, &body.submission, Some(body.implementer.clone())).await {
         return response;
     }
     db_call(body.submission.task.request_id, move || app.store.submit_direct_conversion(id,source,with_changes,body)).await

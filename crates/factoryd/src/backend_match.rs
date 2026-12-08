@@ -16,20 +16,27 @@ fn mismatch(claude_runner: bool, models: &[ModelSelection]) -> Option<&'static s
 }
 
 /// Only a chosen (or kept), currently registered runner is checked; Auto, offline runners and drafts are left alone.
-pub(crate) async fn reject_mismatch(app: &App, submission: &SubmitTask, implementer: Option<ModelSelection>) -> Option<Response> {
+/// `implementer` follows `for_task`: None keeps the saved override, Some(None) is the project default.
+pub(crate) async fn reject_mismatch(app: &App, submission: &SubmitTask, implementer: Option<Option<ModelSelection>>) -> Option<Response> {
     if submission.draft {
         return None;
     }
     let store = app.store.clone();
     let runner = match (submission.runner_selection, submission.task.id) {
         (Some(selection), _) => selection.runner_id?,
-        (None, Some(id)) => tokio::task::spawn_blocking(move || store.requested_runner(id)).await.ok()?.ok()??,
+        (None, Some(id)) => match tokio::task::spawn_blocking(move || store.requested_runner(id)).await {
+            Ok(Ok(runner)) => runner?,
+            failed => { eprintln!("Runner/model check skipped, saved runner unavailable: {failed:?}"); return None; }
+        },
         (None, None) => return None,
     };
     let claude_runner = app.registry.read().await.entries.get(&runner)?.input.capabilities.iter()
         .any(|c| c == AGENT_BACKEND_CLAUDE_CODE_CAPABILITY);
-    let (store, project) = (app.store.clone(), submission.task.project_id);
-    let models = tokio::task::spawn_blocking(move || store.intent_models(project, implementer)).await.ok()?.ok()?;
+    let (store, project, task) = (app.store.clone(), submission.task.project_id, submission.task.id);
+    let models = match tokio::task::spawn_blocking(move || store.intent_models(project, task, implementer)).await {
+        Ok(Ok(models)) => models,
+        failed => { eprintln!("Runner/model check skipped, models unavailable: {failed:?}"); return None; }
+    };
     mismatch(claude_runner, &models).map(|message| error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, message))
 }
 

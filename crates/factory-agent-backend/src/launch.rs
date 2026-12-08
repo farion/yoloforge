@@ -9,9 +9,11 @@ use std::{path::Path, time::{Duration, Instant}};
 const PASS_THROUGH: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TERM",
     "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL",
     "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "AWS_REGION", "AWS_PROFILE", "CLOUD_ML_REGION", "ANTHROPIC_VERTEX_PROJECT_ID",
-    "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+    "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "LC_CTYPE", "LC_MESSAGES",
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CONFIG_FILE", "GOOGLE_APPLICATION_CREDENTIALS",
     "FACTORY_CLAUDE_BIN", "DEBUG_CLAUDE_AGENT_SDK", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
-const PASS_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_"];
+const PASS_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_", "XDG_"];
 
 fn passed(key: &str) -> bool {
     PASS_THROUGH.contains(&key) || PASS_PREFIXES.iter().any(|prefix| key.starts_with(prefix))

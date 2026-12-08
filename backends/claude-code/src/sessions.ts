@@ -36,7 +36,7 @@ type Meta = {
 };
 export type RemoveTranscript = (claudeId: string, directory: string) => Promise<void>;
 type Stored = { meta: Meta; prompts: Record<string, string>; inbox: Prompt[]; messages: JsonObject[] };
-type Live = { query: LiveQuery; push: (p: Prompt) => void; close: () => void; interrupted: boolean; closing: boolean; pulled: number };
+type Live = { query: LiveQuery; close: () => void; interrupted: boolean; closing: boolean; pulled: number };
 
 export function claudeSessionId(id: string): string {
   const hex = /([0-9a-f]{32})$/.exec(id)?.[1];
@@ -179,7 +179,7 @@ export class Sessions {
     const prompt: Prompt = { id: promptId, text: body.text, metadata, images, uuid: randomUUID() };
     stored.inbox.push(prompt);
     this.save(id);
-    this.deliver(id, prompt);
+    this.deliver(id);
     return { id: promptId, text: body.text };
   }
 
@@ -204,9 +204,22 @@ export class Sessions {
   }
 
   async interrupt(id: string): Promise<void> {
-    this.require(id);
+    const stored = this.require(id);
     const live = this.live.get(id);
     this.requests.cancel(id, "Die Factory hat den Turn unterbrochen.");
+    // Waiting prompts would otherwise start a new turn right after the interrupted one.
+    if (stored.inbox.length > 0) {
+      const now = Date.now();
+      const t = this.transcript(id);
+      for (const prompt of stored.inbox) t.addUser(prompt.id, prompt.text, now, prompt.metadata);
+      t.addSynthetic("Die Factory hat unterbrochen; dieser Prompt wurde nicht ausgeführt.", now);
+      stored.inbox = [];
+      if (!stored.meta.running) {
+        stored.meta.outcome = "interrupted";
+        stored.meta.idle = now;
+      }
+      this.save(id);
+    }
     if (!live) return;
     live.interrupted = true;
     await live.query.interrupt();
@@ -218,16 +231,15 @@ export class Sessions {
     return stored;
   }
 
-  private deliver(id: string, prompt: Prompt): void {
-    const live = this.live.get(id);
-    if (!live) this.start(id, [...this.require(id).inbox]);
-    else if (!live.closing && !this.require(id).meta.running) live.push(prompt);
-    // During a turn the prompt stays in the inbox: the query closes after its result and a new
-    // query takes it as its own turn, so time.idle never covers a prompt that has not run yet.
+  /** One prompt per query: the SDK pulls its input eagerly, so a second prompt in the same query
+   * would be taken before time.idle of the first turn. Later prompts wait in the inbox. */
+  private deliver(id: string): void {
+    if (!this.live.has(id)) this.start(id, this.require(id).inbox[0]);
   }
 
-  private start(id: string, initial: Prompt[]): void {
-    const queue: Prompt[] = [...initial];
+  private start(id: string, first: Prompt | undefined): void {
+    if (!first) return;
+    const queue: Prompt[] = [first];
     let wake: (() => void) | null = null;
     let closed = false;
     let pulled = 0;
@@ -259,7 +271,6 @@ export class Sessions {
     live = {
       query, interrupted: false, closing: false,
       get pulled() { return pulled; },
-      push: (p) => { queue.push(p); wake?.(); },
       close: () => { live.closing = true; closed = true; wake?.(); },
     };
     this.live.set(id, live);
@@ -271,6 +282,7 @@ export class Sessions {
     stored.inbox = stored.inbox.filter((p) => p.id !== prompt.id);
     stored.meta.running = true;
     stored.meta.outcome = null;
+    this.startFailures.delete(id);
     this.transcript(id).addUser(prompt.id, prompt.text, Date.now(), prompt.metadata);
     this.save(id);
     const content = [{ type: "text" as const, text: prompt.text }, ...prompt.images.map((i) => ({
@@ -303,7 +315,7 @@ export class Sessions {
     const failures = pulled > 0 ? 0 : (this.startFailures.get(id) ?? 0) + 1;
     this.startFailures.set(id, failures);
     if (failures < 3) {
-      setTimeout(() => { if (!this.live.has(id)) this.start(id, [...stored.inbox]); }, failures * 2000).unref();
+      setTimeout(() => { if (!this.live.has(id)) this.start(id, stored.inbox[0]); }, failures * 2000).unref();
       return;
     }
     this.startFailures.delete(id);
@@ -422,7 +434,7 @@ export class Sessions {
       if (stored.meta.running) {
         this.fail(id, "Der Sidecar wurde während eines laufenden Turns beendet; der Turn ist abgebrochen.");
       }
-      if (stored.inbox.length > 0) this.start(id, [...stored.inbox]);
+      this.start(id, stored.inbox[0]);
     }
   }
 }

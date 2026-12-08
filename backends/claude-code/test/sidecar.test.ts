@@ -168,7 +168,7 @@ test("the real SDK pulls the first prompt inside query(): the input stream must 
   assert.ok(typeof time.idle === "number" && time.idle >= (time.created as number), "the Factory merger detects the turn end by time.idle");
 });
 
-test("a prompt that arrives during a turn gets its own turn; time.idle never covers it early", async () => {
+function gatedSessions(): { sessions: Sessions; turns: string[][]; release: () => void } {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "cc-state-"));
   const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "cc-work-"));
   execFileSync("git", ["init", "-q", "-b", "factory/stream", worktree]);
@@ -189,14 +189,38 @@ test("a prompt that arrives during a turn gets its own turn; time.idle never cov
   };
   const sessions = new Sessions(state, gated, {});
   sessions.create({ id: SESSION, directory: worktree, command: "cmd-1", provider: "claude-code", model: "haiku", permissions: null, direct: false });
+  return { sessions, turns, release };
+}
+
+test("prompts that arrive during a turn each get their own turn; idle never covers a waiting prompt", async () => {
+  const { sessions, turns, release } = gatedSessions();
   sessions.prompt(SESSION, { id: "msg_factory_1", text: "erster" });
   await until(async () => turns.length === 1 || undefined);
   sessions.prompt(SESSION, { id: "msg_factory_2", text: "zweiter" });
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(turns[0].length, 1, "the running turn must not take the second prompt");
+  sessions.prompt(SESSION, { id: "msg_factory_3", text: "dritter" });
   release();
-  await until(async () => turns.length === 2 && sessions.session(SESSION)?.outcome === "succeeded" && !sessions.activeSessions()[SESSION] || undefined);
-  assert.equal(turns[0].length, 1);
-  assert.match(turns[1][0], /zweiter/);
-  assert.ok(sessions.session(SESSION)?.time && (sessions.session(SESSION)?.time as JsonObject).idle);
+  for (let i = 0; ; i += 1) {
+    assert.ok(i < 1000, "timeout");
+    await new Promise((r) => setTimeout(r, 2));
+    const time = sessions.session(SESSION)?.time as JsonObject;
+    if (time.idle !== undefined && sessions.inbox(SESSION).length > 0) assert.ok(sessions.activeSessions()[SESSION], "idle with waiting prompts must stay active");
+    if (turns.length === 3 && !sessions.activeSessions()[SESSION]) break;
+  }
+  assert.deepEqual(turns.map((t) => t.length), [1, 1, 1]);
+  assert.match(turns[2][0], /dritter/);
+  assert.equal(sessions.session(SESSION)?.outcome, "succeeded");
+});
+
+test("an interrupt drops prompts waiting behind the running turn", async () => {
+  const { sessions, turns, release } = gatedSessions();
+  sessions.prompt(SESSION, { id: "msg_factory_1", text: "erster" });
+  await until(async () => turns.length === 1 || undefined);
+  sessions.prompt(SESSION, { id: "msg_factory_2", text: "zweiter" });
+  await sessions.interrupt(SESSION);
+  release();
+  await until(async () => !sessions.activeSessions()[SESSION] || undefined);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(turns.length, 1);
+  assert.equal(sessions.session(SESSION)?.outcome, "interrupted");
+  assert.equal(sessions.inbox(SESSION).length, 0);
 });

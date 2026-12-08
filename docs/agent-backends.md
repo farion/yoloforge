@@ -804,8 +804,9 @@ Kein kritischer Fund. Behoben:
 
 - Ein Prompt, der während eines laufenden Turns ankam, wurde in denselben
   Query geschoben; `time.idle` des ersten Turns deckte ihn dann schon ab.
-  Jetzt bleibt er in der Inbox, der Query endet nach seinem Ergebnis und ein
-  neuer Query führt ihn als eigenen Turn aus (Sidecar-Test mit Gegenprobe).
+  Jetzt bekommt jeder Query genau einen Prompt (das SDK liest seine Eingabe
+  sofort); weitere warten in der Inbox und laufen danach als eigene Turns
+  (Sidecar-Tests mit drei Prompts und mit Interrupt).
 - Scheitert der Start eines Queries, nachdem das SDK den ersten Prompt schon
   gelesen hat, wird der Turn als gescheitert gemeldet statt still verworfen.
 - factoryd bricht nicht mehr ab, wenn sein Claude-Sidecar nicht startet, und
@@ -825,3 +826,36 @@ Kein kritischer Fund. Behoben:
   `store/models.rs` und der Test in `model_gateway.rs`, weil sie private
   Helfer dieser Dateien nutzen; eine neue Datei bräuchte dort zusätzliche
   `pub`-Änderungen und wäre kein kleinerer Upstream-Eingriff.
+
+Abschließendes Review durch Fable (nach den Korrekturen oben). Behoben:
+
+- Mehrere wartende Prompts landeten trotzdem im selben Query (siehe oben,
+  jetzt ein Prompt pro Query).
+- Ein Interrupt verwirft wartende Prompts (im Transcript als „nicht
+  ausgeführt“ vermerkt) und meldet `outcome = interrupted`, auch zwischen
+  zwei Turns. Sonst lief nach einer Pause des Runners der nächste Prompt los.
+- Erneutes Absenden über `/v1/tasks/submit` prüft das gespeicherte
+  Implementierer-Modell des Intents statt des Projekt-Standards.
+- Läuft der Claude-Sidecar der Factory nicht, nennt der Merger-Fortschritt
+  die Ursache statt einer allgemeinen Meldung.
+- Veralteter Neustart-Timer startet keinen leeren Query mehr;
+  Startfehler-Zähler wird nach erfolgreichem Start zurückgesetzt.
+- Allowlist ergänzt: Proxy-Variablen (auch kleingeschrieben), `SSL_CERT_DIR`,
+  `LC_CTYPE`/`LC_MESSAGES`, `XDG_*`, Bedrock-/Vertex-Zugangsdaten des Nutzers.
+- Fehler bei der Prüfung beim Absenden werden geloggt statt still
+  übersprungen.
+
+Bekannte Einschränkungen (nicht behoben):
+
+- „Steer“ wirkt bei Claude Code erst nach dem laufenden Turn, nicht vor dem
+  nächsten Modellaufruf wie bei OpenCode. Nichts bleibt hängen (die Session
+  bleibt aktiv, solange die Inbox nicht leer ist).
+- Beendet Claude Code einen Query nach dem Ergebnis nicht (z. B. wegen
+  Hintergrund-Tasks), warten weitere Prompts ohne Timeout; die Session bleibt
+  sichtbar aktiv.
+- Der Claude-Sidecar von factoryd wird nach einem Absturz nicht neu
+  gestartet; factoryd wartet beim Start bis zu 30 s auf ihn.
+- Die Umwandlung einer Direct-Session in einen Intent ohne Runner-Angabe wird
+  beim Absenden nicht geprüft; dann greift die Ablehnung im Runner.
+- Windows: nicht getestet; `childEnv()` reicht Windows-Variablen nicht an
+  `claude` weiter.

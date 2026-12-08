@@ -12,8 +12,10 @@ import { createServer, PROTOCOL } from "./server.ts";
 const PASS_THROUGH = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TERM",
   "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL",
   "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "AWS_REGION", "AWS_PROFILE", "CLOUD_ML_REGION", "ANTHROPIC_VERTEX_PROJECT_ID",
-  "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"];
-const PASS_PREFIXES = ["CARGO_", "RUSTUP_"];
+  "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "LC_CTYPE", "LC_MESSAGES",
+  "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CONFIG_FILE", "GOOGLE_APPLICATION_CREDENTIALS"];
+const PASS_PREFIXES = ["CARGO_", "RUSTUP_", "XDG_"];
 
 /** Explicit allow-list: Factory credentials and unrelated secrets never reach the agent. */
 function childEnv(): Record<string, string> {
