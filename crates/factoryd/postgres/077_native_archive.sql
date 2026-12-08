@@ -1,4 +1,4 @@
--- Closed native archive adapter v1. Original UTF-8 scalar bytes preserve NUL.
+-- Native archive v1: fixed envelope and open relational tool payloads. UTF-8 scalars preserve NUL.
 -- Schema/data removal belongs to the transactional Rust migration after verification.
 CREATE TABLE IF NOT EXISTS archive_native (
     sequence bigint NOT NULL,
