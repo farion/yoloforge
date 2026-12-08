@@ -1384,7 +1384,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         all.setOnClickListener(v->confirmSyncRepair(project,sync,targets,true));
         LinearLayout factoryCard=syncCard("Factory","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
         if(!sync.validationDetail().isEmpty())
-            factoryCard.addView(label(this,sync.validationDetail(),13,sync.validationColor()));
+            factoryCard.addView(label(this,sync.validationDetail(),LIST_CARD_DETAIL_SIZE,sync.validationColor()));
         JSONObject check=IntentFlow.child(IntentFlow.child(sync.state,"integration"),"check");
         if(check!=null){
             Button checks=FactoryStyle.button(this,"Prüfprotokoll öffnen",false);
@@ -1407,7 +1407,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     LinearLayout card=syncCard(copy.optString("name","Client")+" ("+(os.isEmpty()?"OS nicht gemeldet":os)+")",
                         IntentFlow.field(copy,"path"),status,commit,sync.distance(commit,IntentFlow.child(sync.copies,"comparison")),null);
                     if(status==ProjectSync.Status.LOCAL_CHANGES)
-                        card.addView(label(this,"Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.",13,MUTED));
+                        card.addView(label(this,"Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.",LIST_CARD_DETAIL_SIZE,MUTED));
                 }
                 String next=IntentFlow.field(sync.copies,"next");
                 if(!syncStatus.targetCursor().isEmpty())button("Erste lokale Kopien",()->showSyncCopiesAfter(""));
@@ -1424,11 +1424,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}}
                     openInfrastructureNode(Infrastructure.runner(runner,online,System.currentTimeMillis()),this::projectSync);
                 });
-            if(row.pending()&&!row.connected())card.addView(label(this,"Reparatur gespeichert. Sie startet nach Wiederverbindung des Runners.",13,MUTED));
+            if(row.pending()&&!row.connected())card.addView(label(this,"Reparatur gespeichert. Sie startet nach Wiederverbindung des Runners.",LIST_CARD_DETAIL_SIZE,MUTED));
             String error=IntentFlow.field(IntentFlow.child(sync.state,"blocked"),row.id());
-            if(!error.isEmpty())card.addView(label(this,error,13,MUTED));
+            if(!error.isEmpty())card.addView(label(this,error,LIST_CARD_DETAIL_SIZE,MUTED));
             else if(row.status()==ProjectSync.Status.RETRYING)
-                card.addView(label(this,"Der Sync wird automatisch wiederholt. Details stehen im Log.",13,MUTED));
+                card.addView(label(this,"Der Sync wird automatisch wiederholt. Details stehen im Log.",LIST_CARD_DETAIL_SIZE,MUTED));
             if(row.status()!=ProjectSync.Status.CURRENT){
                 Button repair=FactoryStyle.button(this,"Factory-Stand übernehmen",false);addControl(card,repair,false);
                 actionAvailability(repair,common!=null?common:!row.supported()?"Dieser Runner unterstützt keine bestätigte Sync-Reparatur. Bitte aktualisiere diesen Runner."
@@ -1472,17 +1472,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         header.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(0,-2,1);right.setMarginStart(dp(10));
         header.addView(stand,right);
-        TextView name=label(this,title,14,TEXT);name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        TextView name=label(this,title,LIST_CARD_TITLE_SIZE,TEXT);name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setTooltipText(title);
         identity.addView(name);
         if(!subtitle.isEmpty()){
-            TextView detail=label(this,subtitle,12,MUTED);
+            TextView detail=label(this,subtitle,LIST_CARD_DETAIL_SIZE,MUTED);
             detail.setMaxLines(2);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);detail.setTooltipText(subtitle);
             identity.addView(detail);
         }
-        TextView oid=label(this,commit.isEmpty()?"Kein Commit gemeldet":commit.length()>8?commit.substring(0,8)+"…":commit,13,TEXT);
+        TextView oid=label(this,commit.isEmpty()?"Kein Commit gemeldet":commit.length()>8?commit.substring(0,8)+"…":commit,LIST_CARD_DETAIL_SIZE,TEXT);
         if(!commit.isEmpty()){oid.setTypeface(android.graphics.Typeface.MONOSPACE);oid.setTooltipText(commit);oid.setContentDescription(commit);}
-        TextView distanceLabel=label(this,distance,12,MUTED);
+        TextView distanceLabel=label(this,distance,LIST_CARD_DETAIL_SIZE,MUTED);
         oid.setGravity(Gravity.END);distanceLabel.setGravity(Gravity.END);
         stand.addView(oid,new LinearLayout.LayoutParams(-1,-2));
         stand.addView(distanceLabel,new LinearLayout.LayoutParams(-1,-2));
@@ -2285,7 +2285,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         badge.setFocusable(false);
     }
     private TextView addIntentCardTitle(LinearLayout card,String title,boolean overview){
-        TextView body=label(this,title,overview?FLOW_TITLE_SIZE:INTENT_LIST_TITLE_SIZE,TEXT);truncate(body);
+        TextView body=label(this,title,overview?FLOW_TITLE_SIZE:LIST_CARD_TITLE_SIZE,TEXT);truncate(body);
         var bodyParams=new LinearLayout.LayoutParams(-1,-2);
         bodyParams.topMargin=dp(4);
         card.addView(body,bodyParams);
@@ -2319,7 +2319,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void addIntentListPreview(LinearLayout card,String text){
         String prompt=IntentFlow.listPreview(text);
         if(!prompt.isEmpty()){
-            TextView preview=label(this,prompt,INTENT_LIST_PREVIEW_SIZE,TEXT);
+            TextView preview=label(this,prompt,LIST_CARD_DETAIL_SIZE,TEXT);
             preview.setMaxLines(3);preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
             card.addView(preview);
         }

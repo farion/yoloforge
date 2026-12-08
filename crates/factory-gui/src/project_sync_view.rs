@@ -245,18 +245,18 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         clickable: false, commit: state.head.as_deref(), distance: Some(crate::tr!("Referenzstand")),
     }, |ui| {
         if let Some(check)=&state.integration.check {
-            ui.add(egui::Label::new(RichText::new(check_message(check)).color(color)).wrap());
+            ui.add(egui::Label::new(RichText::new(check_message(check)).size(design::LIST_CARD_DETAIL_SIZE).color(color)).wrap());
             let button=design::button(ui,egui::Button::new(crate::tr!("Prüfprotokoll öffnen")),design::offline(app.online));
             #[cfg(test)]
             ui.data_mut(|d|d.insert_temp(egui::Id::new("test-open-validation-log"),button.rect));
             open_check=button.clicked();
-        } else if waiting || working { ui.colored_label(color, status); }
+        } else if waiting || working { ui.label(RichText::new(status).size(design::LIST_CARD_DETAIL_SIZE).color(color)); }
         if supports_integration && !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
-            ui.label(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."));
+            ui.label(RichText::new(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren.")).size(design::LIST_CARD_DETAIL_SIZE));
         }
         if let Some(row)=&active {
             if row.merger_retry_available {
-                ui.label(crate::tr!("Der Merger hat keine Lösung gespeichert. Runner und Merger-Modell prüfen, dann erneut versuchen."));
+                ui.label(RichText::new(crate::tr!("Der Merger hat keine Lösung gespeichert. Runner und Merger-Modell prüfen, dann erneut versuchen.")).size(design::LIST_CARD_DETAIL_SIZE));
                 if design::button(ui, egui::Button::new(crate::tr!("Merge erneut starten")),
                     design::offline(app.online).or(design::pending(app.sync_details.writing))).clicked() { retry = Some(row.sequence); }
             } else if let Some(reason)=&row.blocker {
@@ -272,7 +272,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
                     "project_merger_failed"=>crate::tr!("Vorherigen Merge im Projekt-Merger-Tab fortsetzen. Sein Arbeitsstand bleibt erhalten."),
                     _=>crate::tr!("Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot."),
                 };
-                ui.label(message);
+                ui.label(RichText::new(message).size(design::LIST_CARD_DETAIL_SIZE));
                 }
             }
         }
@@ -333,7 +333,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             if app.backend.desktop_id==Some(target.desktop) {
                 if let Some(copy)=own.as_ref().filter(|_| !current || target.phase != wire::TargetPhase::Current) {
                     if target.phase==wire::TargetPhase::Unavailable {
-                        ui.label(crate::tr!("Pfad, Dateirechte und laufende Git-Vorgänge prüfen; der Abgleich wird automatisch erneut versucht."));
+                        ui.label(RichText::new(crate::tr!("Pfad, Dateirechte und laufende Git-Vorgänge prüfen; der Abgleich wird automatisch erneut versucht.")).size(design::LIST_CARD_DETAIL_SIZE));
                         if design::button(ui, egui::Button::new(crate::tr!("Lokale Kopie")), None).clicked() {
                             app.dialog = Some(crate::dialogs::Dialog::local_copy(project));
                         }
@@ -353,7 +353,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
                     }
                 }
             } else if target.phase==wire::TargetPhase::LocalChanges {
-                ui.label(crate::tr!("Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein."));
+                ui.label(RichText::new(crate::tr!("Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.")).size(design::LIST_CARD_DETAIL_SIZE));
             }
             });
         });
@@ -739,15 +739,15 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                 color: row.status.color(), working: row.status == Status::Syncing, clickable: true,
                 commit: row.applied.as_deref(), distance: Some(&distance),
             }, |ui| {
-                if let Some(error) = &row.error { ui.label(error); }
+                if let Some(error) = &row.error { ui.label(RichText::new(error).size(design::LIST_CARD_DETAIL_SIZE)); }
                 if row.pending && row.status != Status::Syncing {
-                    ui.label(if !row.connected {
+                    ui.label(RichText::new(if !row.connected {
                         crate::tr!("Reparatur gespeichert. Der Runner führt sie nach der Wiederverbindung aus.")
                     } else if row.error.is_some() {
                         crate::tr!("Reparatur bleibt eingereiht und wird automatisch erneut versucht.")
                     } else {
                         crate::tr!("Reparatur gespeichert. Der Runner hat noch nicht begonnen.")
-                    });
+                    }).size(design::LIST_CARD_DETAIL_SIZE));
                 }
                 if row.status == Status::Retrying || row.pending {
                     let blocked = common_blocker
@@ -822,6 +822,18 @@ mod tests {
             if r.rect == local && r.fill == design::FLOW_TASK_FILL.lerp_to_gamma(BLUE, 0.19).gamma_multiply(0.8))));
         assert!(factory.bottom() < local.top() && local.bottom() < bounds.top());
         assert!(shows(&output, "/my/checkout") && shows(&output, "192.0.2.14"));
+        for (area, label, size) in [
+            (factory, "Factory", design::LIST_CARD_TITLE_SIZE),
+            (factory, "aaaaaaaa…", design::LIST_CARD_DETAIL_SIZE),
+            (factory, crate::tr!("Referenzstand"), design::LIST_CARD_DETAIL_SIZE),
+            (local, "/my/checkout", design::LIST_CARD_DETAIL_SIZE),
+            (bounds, "192.0.2.14", design::LIST_CARD_DETAIL_SIZE),
+        ] {
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+                if area.contains(text.pos) && text.galley.job.text == label
+                    && text.galley.job.sections[0].format.font_id.size == size)),
+                "{label} must use the shared list-card font size {size}");
+        }
         let gear_angle = |output: &egui::FullOutput| output.shapes.iter().find_map(|s| match &s.shape {
             egui::Shape::Text(text) if local.contains(text.pos)
                 && text.galley.job.text == egui_phosphor::regular::GEAR_SIX => Some(text.angle),
