@@ -2,7 +2,7 @@ use anyhow::{ensure, Context, Result};
 use factory_core::{ExcerptMessage, SESSION_ACTIVITY_MAX_CHARS};
 use serde_json::Value;
 
-pub(super) fn prompt_may_be_on_older_page(page: &Value) -> bool {
+pub fn prompt_may_be_on_older_page(page: &Value) -> bool {
     page["cursor"]["next"].is_string()
         && page["data"].as_array().is_some_and(|items| {
             !items.is_empty() && items.iter().all(|item| item["type"] != "user")
@@ -10,7 +10,7 @@ pub(super) fn prompt_may_be_on_older_page(page: &Value) -> bool {
 }
 
 /// The current turn only. Do not expose prompts, reasoning, tool inputs or outputs.
-pub(super) fn activity(page: &Value, prompt_id: &str, older_prompt_confirmed: bool) -> Option<String> {
+pub fn activity(page: &Value, prompt_id: &str, older_prompt_confirmed: bool) -> Option<String> {
     let items = page["data"].as_array()?;
     let turn = items.iter().take_while(|item| item["type"] != "user");
     // A continuation may initially return the previous turn. Require proof that
@@ -73,7 +73,7 @@ pub(super) fn activity(page: &Value, prompt_id: &str, older_prompt_confirmed: bo
     Some(rows.join("\n"))
 }
 
-pub(super) fn project(value: Value) -> Result<(Vec<ExcerptMessage>, bool)> {
+pub fn project(value: Value) -> Result<(Vec<ExcerptMessage>, bool)> {
     let items = value["data"]
         .as_array()
         .context("Invalid messages response")?;

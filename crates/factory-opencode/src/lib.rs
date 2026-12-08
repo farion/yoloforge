@@ -26,7 +26,7 @@ fn native_v2_versions_are_not_pinned_to_one_patch() {
         assert!(!supported_version(version), "{version}");
     }
 }
-mod excerpt;
+pub mod excerpt;
 mod admission;
 
 #[derive(Deserialize)]
