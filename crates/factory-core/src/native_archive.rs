@@ -1,11 +1,12 @@
-//! Versioned, closed OpenCode native message adapter.
+//! Versioned OpenCode envelope with schema-independent relational tool payloads.
 //!
 //! JSON is a transport representation only. The public layout describes fixed
 //! domain columns/relations shared by the Factory and Runner SQL adapters.
 //! Root `id` is supplied by the owning message header, not duplicated in TABLES.
 //! The owner stores its presence separately (`native_id_present` in Factory),
 //! because legacy internal captures can omit the native identity.
-//! Unknown fields never disappear through serde's default unknown-key handling.
+//! Unknown envelope fields never disappear. Tool names, arguments, results and
+//! metadata are open and are preserved without per-tool adapters.
 //!
 //! Coverage boundary: the published V2 API leaves `Session.Message.Native`
 //! open. A read-only rs9tm schema-72 census confirms five native text attributes:
@@ -36,6 +37,7 @@ pub struct ArchiveTable {
     pub columns: &'static [ArchiveColumn],
 }
 mod schema;
+mod tool_payload;
 /// Number-bearing kinds use these ordered scalar slots. `negative_zero` is
 /// nullable and may only be true alongside a real zero. It is not a second
 /// numeric variant; it restores IEEE-754's sign on engines which normalize -0.
@@ -52,7 +54,7 @@ impl std::error::Error for AdapterError {}
 pub struct NativeArchiveMessage(Value);
 impl NativeArchiveMessage {
     pub fn from_wire(value:&Value)->Result<Self,AdapterError> {
-        validate_record(0,value,"message")?;
+        validate_record(0,&tool_payload::encode(value),"message")?;
         if let Some(kind)=value.get("type").and_then(Value::as_str) {
             if !["agent-switched","model-switched","location-switched","user","synthetic",
                 "system","skill","shell","assistant","compaction","idle",crate::PUBLICATION_ARCHIVE_TYPE].contains(&kind) {
@@ -79,6 +81,12 @@ impl NativeArchiveMessage {
     pub fn as_wire(&self)->&Value {&self.0}
     pub fn into_wire(self)->Value {self.0}
     pub fn adapter_version(&self)->u16 {ADAPTER_VERSION}
+    /// Internal relational representation. Never send this instead of native wire data.
+    pub fn to_storage(&self)->Value {tool_payload::encode(&self.0)}
+    pub fn from_storage(value:&Value)->Result<Self,AdapterError> {
+        validate_record(0,value,"stored message")?;
+        Self::from_wire(&tool_payload::decode(value)?)
+    }
 }
 
 fn missing(path:&str,adapter:&str)->AdapterError {
@@ -150,70 +158,20 @@ fn validate_cell(column:&ArchiveColumn,value:&Value,path:&str)->Result<(),Adapte
 }
 
 fn validate_tool(part:&Value,path:&str)->Result<(),AdapterError> {
-    let name=part.get("name").or_else(||part.get("tool")).and_then(Value::as_str)
+    part.get("name").or_else(||part.get("tool")).and_then(Value::as_str).filter(|name|!name.is_empty())
         .ok_or_else(||missing(path,"tool name"))?;
-    let adapter=remote_tool_adapter(name).unwrap_or(name);
-    let allowed=schema::TOOL_INPUT_FIELDS.iter().find(|(tool,_)|*tool==adapter)
-        .map(|(_,fields)|*fields).ok_or_else(||missing(path,&format!("tool {name}")))?;
-    for input in [part.pointer("/state/input"),part.get("input")].into_iter().flatten() {
-        if let Some(object)=input.as_object() {
-            for key in object.keys() {
-                if !allowed.contains(&key.as_str()) {
-                    return Err(missing(&format!("{path}.input.{key}"),&format!("tool {name} input")));
-                }
-            }
-        }
-    }
-    if matches!(name,crate::FACTORY_HANDOFF_ACTION|"factory_save_intent") {
-        let input=part.pointer("/state/input").or_else(||part.get("input"))
-            .ok_or_else(||missing(&format!("{path}.state.input"),name))?;
-        if part.pointer("/state/status").and_then(Value::as_str)==Some("streaming") {
-            if !input.is_string() {return Err(missing(&format!("{path}.state.input"),"Factory tool streaming string"));}
-        } else {
-            if !input.is_object() {return Err(missing(&format!("{path}.state.input"),"Factory tool input object"));}
-            if name=="factory_save_intent" {
-                for field in ["title","prompt","enqueue"] {
-                    let valid=input.get(field).is_some_and(|v|
-                        if field=="enqueue" {v.is_boolean()} else {v.is_string()});
-                    if !valid {return Err(missing(&format!("{path}.state.input.{field}"),"factory_save_intent required input"));}
-                }
-            }
-        }
-    }
-    if let Some(status)=part.pointer("/state/status").and_then(Value::as_str) {
-        if !["streaming","running","completed","error"].contains(&status) {
-            return Err(missing(path,&format!("tool state {status}")));
-        }
-    }
-    if let Some(contents)=part.pointer("/state/content").and_then(Value::as_array) {
-        for item in contents {
-            if !matches!(item.get("type").and_then(Value::as_str),Some("text"|"file")) {
-                return Err(missing(path,"Tool.Content variant"));
-            }
-        }
-    }
     Ok(())
-}
-
-// Runtime names include the MCP installation and its revision. Keep that
-// original name in the archive; only select the closed input adapter by suffix.
-// Unknown servers/tools do not become arbitrary builtin tools through stripping.
-fn remote_tool_adapter(name:&str)->Option<&str> {
-    let remote=name.strip_prefix("yfr-mcp-")?;
-    let (identity,tool)=remote.split_once('_')?;
-    let (id,revision)=identity.rsplit_once('-')?;
-    let _=id.parse::<uuid::Uuid>().ok()?;
-    let revision=revision.parse::<u64>().ok()?;
-    if revision==0 {return None;}
-    match tool {
-        "openart_model_list"|"openart_model_form_get"|"openart_model_cost"|"openart_generate_image"|
-            "openart_creation_wait"=>Some(tool),
-        _=>None,
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    fn assert_tool_roundtrip(value:&serde_json::Value) {
+        let parsed=super::NativeArchiveMessage::from_wire(value).unwrap();
+        let stored=parsed.to_storage();
+        let restored=super::NativeArchiveMessage::from_storage(&stored).unwrap().into_wire();
+        assert!(crate::native_value_exact_eq(value,&restored));
+    }
+
     #[test]
     fn recorded_malformed_execute_arguments_are_preserved_not_reexecuted() {
         for collection in ["content","parts"] {
@@ -244,7 +202,7 @@ mod tests {
             assert!(crate::native_value_exact_eq(parsed.as_wire(),&value));
             let mut unknown=value;
             unknown["content"][0]["state"]["input"]["unexpected"]=serde_json::json!(true);
-            assert!(super::NativeArchiveMessage::from_wire(&unknown).is_err());
+            assert_tool_roundtrip(&unknown);
         }
     }
 
@@ -292,7 +250,7 @@ mod tests {
         ] {
             let value=serde_json::json!({"type":"assistant","content":[
                 {"type":"tool","name":name,"state":{"status":"completed","input":{}}}]});
-            assert!(super::NativeArchiveMessage::from_wire(&value).is_err());
+            assert_tool_roundtrip(&value);
         }
     }
     #[test]
@@ -309,7 +267,7 @@ mod tests {
         assert!(super::NativeArchiveMessage::from_wire(&unknown).unwrap().as_wire().get("type").is_none());
     }
     #[test]
-    fn census_backed_shapes_preserve_order_presence_and_unknown_rejection() {
+    fn census_backed_shapes_and_new_tool_fields_round_trip_without_field_adapters() {
         let value: serde_json::Value = serde_json::from_str(include_str!(
             "../tests/fixtures/native_archive_census.json")).unwrap();
         let parsed = super::NativeArchiveMessage::from_wire(&value).unwrap();
@@ -319,14 +277,14 @@ mod tests {
         assert!(super::NativeArchiveMessage::from_wire(&parts).is_ok());
         let mut malformed = value.clone();
         malformed["content"][1]["state"]["metadata"]["answers"][0][0] = serde_json::json!({"unexpected":true});
-        assert!(super::NativeArchiveMessage::from_wire(&malformed).is_err());
+        assert_tool_roundtrip(&malformed);
         let mut malformed_namespace = value.clone();
         malformed_namespace["content"][2]["state"]["metadata"]["toolCalls"][0]["input"]["namespace"] =
             serde_json::json!({"unexpected":true});
-        assert!(super::NativeArchiveMessage::from_wire(&malformed_namespace).is_err());
+        assert_tool_roundtrip(&malformed_namespace);
         let mut unknown = value;
         unknown["content"][2]["state"]["metadata"]["toolCalls"][0]["input"]["unknown"] = serde_json::json!(true);
-        assert!(super::NativeArchiveMessage::from_wire(&unknown).is_err());
+        assert_tool_roundtrip(&unknown);
     }
     use super::*;
     use serde_json::json;
@@ -344,7 +302,7 @@ mod tests {
                 let restored=NativeArchiveMessage::from_wire(&value).unwrap().into_wire();
                 assert!(crate::native_value_exact_eq(&value,&restored));
                 value[collection][0]["state"]["metadata"]["provider"]=json!({"unsupported":"object"});
-                assert!(NativeArchiveMessage::from_wire(&value).is_err());
+                assert_tool_roundtrip(&value);
             }
         }
     }
@@ -398,11 +356,11 @@ mod tests {
             json!({"title":"t","prompt":"p","enqueue":"true"})] {
             let value=json!({"id":"msg","content":[{"type":"tool","name":"factory_save_intent",
                 "state":{"status":"running","input":input}}]});
-            assert!(NativeArchiveMessage::from_wire(&value).is_err());
+            assert_tool_roundtrip(&value);
         }
         let extra=json!({"id":"msg","content":[{"type":"tool","name":crate::FACTORY_HANDOFF_ACTION,
             "state":{"status":"running","input":{"title":"not allowed"}}}]});
-        assert!(NativeArchiveMessage::from_wire(&extra).is_err());
+        assert_tool_roundtrip(&extra);
     }
     #[test]
     fn closed_contract_preserves_native_scalars_and_empty_shapes() {
@@ -431,7 +389,7 @@ mod tests {
         }
         for (name,max) in [("shell",json!("2000")),("read",json!(2000))] {
             let value=json!({"content":[{"type":"tool","name":name,"state":{"input":{"max":max}}}]});
-            assert!(NativeArchiveMessage::from_wire(&value).is_err());
+            assert_tool_roundtrip(&value);
         }
     }
     #[test]
@@ -444,8 +402,6 @@ mod tests {
                 "state":{"status":"streaming","input":"original"}}]}),
             json!({"id":"msg","metadata":{"unknown":true}}),
             json!({"id":"msg","type":"future"}),
-            json!({"id":"msg","content":[{"type":"tool","name":"unknown","state":{"input":{}}}]}),
-            json!({"id":"msg","content":[{"type":"tool","name":"read","state":{"input":{"command":"bad"}}}]}),
         ] {
             let original=value.clone();
             assert!(NativeArchiveMessage::from_wire(&value).unwrap_err().to_string().contains("missing adapter"));

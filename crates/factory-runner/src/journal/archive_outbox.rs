@@ -91,6 +91,13 @@ pub(super) fn migrate_execute_x(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn migrate_tool_payload(tx: &Transaction<'_>) -> Result<()> {
+    let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content')
+        WHERE name='tool_payload_state')",[],|row|row.get(0))?;
+    if !present {tx.execute_batch(include_str!("archive_tool_payload.sql"))?;}
+    Ok(())
+}
+
 pub(super) fn migrate_tool_namespace(tx: &Transaction<'_>) -> Result<()> {
     let present: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content_state_metadata_tool_calls')
@@ -322,6 +329,12 @@ fn put(value: &mut Value, path: &[&str], item: Value) -> Result<()> {
 }
 
 fn save_native(tx: &Transaction<'_>, command: CommandId, messages: &[Value]) -> Result<()> {
+    let messages=messages.iter().map(|message|NativeArchiveMessage::from_wire(message)
+        .map(|message|message.to_storage())).collect::<std::result::Result<Vec<_>,_>>()?;
+    save_native_storage(tx,command,&messages)
+}
+
+fn save_native_storage(tx: &Transaction<'_>, command: CommandId, messages: &[Value]) -> Result<()> {
     let mut groups: Vec<Vec<StoredRow>> = Vec::with_capacity(TABLES.len());
     for table in TABLES {
         let rows = match table.parent {
@@ -548,7 +561,11 @@ fn load_native(db: &Connection, command: CommandId) -> Result<Vec<StoredRow>> {
             items.push(child.value);
         }
     }
-    Ok(std::mem::take(&mut groups[0]))
+    let mut messages=std::mem::take(&mut groups[0]);
+    for row in &mut messages {
+        row.value=NativeArchiveMessage::from_storage(&row.value)?.into_wire();
+    }
+    Ok(messages)
 }
 
 // ============================================================================
@@ -1543,7 +1560,79 @@ mod tests {
         tx.commit().unwrap();
         let restored = load(&db, id).unwrap();
         assert_eq!(serde_json::to_vec(&restored.pending).unwrap(), serde_json::to_vec(&original.archive.pending).unwrap());
+        // Existing archives used the typed namespace relation. Keep that read
+        // path and its constraints covered, although new tool writes are open.
+        let tx=db.transaction().unwrap();
+        tx.execute("DELETE FROM archive_native WHERE command_id=?1",[id.to_string()]).unwrap();
+        save_native_storage(&tx,id,&original.archive.pending.as_ref().unwrap().messages).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(serde_json::to_vec(&load(&db,id).unwrap().pending).unwrap(),
+            serde_json::to_vec(&original.archive.pending).unwrap());
         assert!(db.execute("UPDATE archive_native_content_state_metadata_tool_calls SET input_namespace_state=2,input_namespace_utf8=NULL", []).is_err());
+    }
+
+    #[test]
+    fn generic_tool_payload_upgrade_keeps_legacy_rows_and_persists_unregistered_tools() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("archive.db");
+        let mut db=Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
+        let mut old_lines=vec![];
+        let mut skipping=false;
+        for line in DDL.lines() {
+            if line.starts_with("CREATE TABLE archive_native_content_tool_payload ")
+                || line.starts_with("CREATE TABLE archive_native_parts_tool_payload ") {skipping=true;}
+            if skipping {
+                if line==");" {skipping=false;}
+            } else if !line.contains("tool_payload") {old_lines.push(line);}
+        }
+        db.execute_batch(&old_lines.join("\n")).unwrap();
+        let legacy=CommandId::new();
+        insert_command(&db,legacy);
+        let tx=db.transaction().unwrap();
+        save(&tx,&record(legacy)).unwrap();
+        tx.commit().unwrap();
+        db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id,content_state)
+            VALUES(?1,0,1,'legacy',2)",[legacy.to_string()]).unwrap();
+        db.execute("INSERT INTO archive_native_content(command_id,message_ordinal,position_0,
+            type_state,type_utf8,name_state,name_utf8,state_state,state_input_state,state_input_path_state,state_input_path_utf8)
+            VALUES(?1,0,0,2,?2,2,?3,2,2,2,?4)",
+            params![legacy.to_string(),b"tool".as_slice(),b"read".as_slice(),b"legacy".as_slice()]).unwrap();
+        let tx=db.transaction().unwrap();
+        migrate_tool_payload(&tx).unwrap();
+        migrate_tool_payload(&tx).unwrap();
+        tx.commit().unwrap();
+        let old_expected=json!({"id":"legacy","content":[{"type":"tool","name":"read",
+            "state":{"input":{"path":"legacy"}}}]});
+        assert!(factory_core::native_value_exact_eq(&load_native(&db,legacy).unwrap()[0].value,&old_expected));
+
+        let id=CommandId::new();
+        insert_command(&db,id);
+        let mut original=record(id);
+        let message=json!({"id":"new_mcp","type":"assistant","content":[{
+            "type":"tool","name":"mcp_never_registered_before",
+            "state":{"status":"completed","input":{"unseen":[null,{},[],false,
+                {"nested":["\u{0}界",u64::MAX,i64::MIN,-0.0,0.0]}]},
+                "structuredContent":{"new":{"fields":[{"anything":true}]}},
+                "metadata":{"arbitrary":["provider-specific",null]}}
+        }]});
+        original.archive.pending=Some(ArchiveBatch {session_id:"ses_generic".into(),revision:1,captured_unix_ms:1,
+            final_scan_complete:true,messages:vec![message.clone()]});
+        let tx=db.transaction().unwrap();
+        save(&tx,&original).unwrap();
+        tx.commit().unwrap();
+        let count:i64=db.query_row("SELECT COUNT(*) FROM archive_native_content_tool_payload
+            WHERE command_id=?1",[id.to_string()],|r|r.get(0)).unwrap();
+        assert!(count>20);
+        let legacy_state:i64=db.query_row("SELECT state_state FROM archive_native_content
+            WHERE command_id=?1",[id.to_string()],|r|r.get(0)).unwrap();
+        assert_eq!(legacy_state,0,"new tool values must not also be stored in legacy columns");
+        assert!(db.execute("UPDATE archive_native_content_tool_payload SET parent_signed=position_1
+            WHERE command_id=?1 AND parent_state=2",[id.to_string()]).is_err());
+        drop(db);
+        let db=Connection::open(&path).unwrap();
+        assert!(factory_core::native_value_exact_eq(&load(&db,id).unwrap().pending.unwrap().messages[0],&message));
+        assert!(factory_core::native_value_exact_eq(&load_native(&db,legacy).unwrap()[0].value,&old_expected));
     }
 
     #[test]

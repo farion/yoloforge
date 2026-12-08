@@ -48,16 +48,12 @@ for line in args.inventory.read_text().splitlines():
     total += int(count)
     if tool != "-":
         tool_names.add(tool)
-        if tool not in contract["tool_inputs"]:
-            unknown.append((path, tool, "missing-tool-adapter", count))
-        else:
-            parts=path.split(".")
-            for prefix in [("content","[]","state","input"),("parts","[]","state","input"),
-                           ("content","[]","input"),("parts","[]","input")]:
-                if tuple(parts[:len(prefix)])==prefix and len(parts)>len(prefix):
-                    field=parts[len(prefix)]
-                    if field!="[]" and field not in contract["tool_inputs"][tool]:
-                        unknown.append((path, tool, "missing-tool-input-field", count))
+        parts=path.split(".")
+        if len(parts)>2 and parts[:2] in [["content","[]"],["parts","[]"]] \
+                and parts[2] not in contract["tool_header_fields"]:
+            if kind not in {"object","array","text","int","uint","float","bool","null"}:
+                unknown.append((path,tool,kind,count))
+            continue
     if kind not in expected.get(path, set()):
         unknown.append((path, tool, kind, count))
 print(f"Observed nodes: {total}; tools: {', '.join(sorted(tool_names))}")
@@ -65,4 +61,4 @@ for row in unknown:
     print("UNSUPPORTED " + "|".join(row))
 if unknown:
     raise SystemExit(f"{len(unknown)} unsupported path/type combinations")
-print("All observed structural paths and value kinds have fixed adapters.")
+print("All observed envelope fields and schema-independent tool payloads are supported.")

@@ -13,6 +13,9 @@ fn invalid(message: impl std::fmt::Display) -> StoreError {
 fn at<'a>(mut value:&'a serde_json::Value,path:&[&str])->Option<&'a serde_json::Value> {
     for key in path {value=value.get(*key)?;} Some(value)
 }
+fn at_mut<'a>(mut value:&'a mut serde_json::Value,path:&[&str])->Option<&'a mut serde_json::Value> {
+    for key in path {value=value.get_mut(*key)?;} Some(value)
+}
 fn put(value:&mut serde_json::Value,path:&[&str],item:serde_json::Value) {
     if path.is_empty() {*value=item;return;}
     if !value.is_object() {*value=serde_json::json!({});}
@@ -74,7 +77,8 @@ pub(super) fn save(tx:&Transaction<'_>,sequence:u64,value:&serde_json::Value)->R
 fn save_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<()> {
     if messages.len()>16 {return Err(StoreError::Invalid("Native archive batch exceeds 16 messages"));}
     if messages.is_empty() {return Ok(());}
-    for (_,value) in messages {NativeArchiveMessage::from_wire(value).map_err(invalid)?;}
+    let messages=messages.iter().map(|(sequence,value)|NativeArchiveMessage::from_wire(value)
+        .map(|message|(*sequence,message.to_storage())).map_err(invalid)).collect::<Result<Vec<_>>>()?;
     let mut groups=Vec::<Vec<Record>>::new();
     for table in TABLES {
         let rows=if let Some(parent)=table.parent {
@@ -203,17 +207,15 @@ pub(super) fn load(db:&Connection,sequences:&[u64])->Result<BTreeMap<u64,serde_j
             let position=positions.pop().ok_or(StoreError::Internal)?;
             let i=*parents.get(&(row.sequence,positions)).ok_or(StoreError::Internal)?;
             let target=&mut groups[parent][i].value;
-            let mut items=at(target,table.path).cloned().ok_or(StoreError::Internal)?;
-            let items_vec=items.as_array_mut().ok_or(StoreError::Internal)?;
+            let items_vec=at_mut(target,table.path).and_then(serde_json::Value::as_array_mut)
+                .ok_or(StoreError::Internal)?;
             if position!=items_vec.len() as i64 {return Err(StoreError::Internal);}
             items_vec.push(row.value);
-            put(target,table.path,items);
         }
     }
     let mut result=BTreeMap::new();
     for row in std::mem::take(&mut groups[0]) {
-        NativeArchiveMessage::from_wire(&row.value).map_err(invalid)?;
-        result.insert(row.sequence,row.value);
+        result.insert(row.sequence,NativeArchiveMessage::from_storage(&row.value).map_err(invalid)?.into_wire());
     }
     if result.len()!=sequences.len() {return Err(StoreError::Internal);}
     Ok(result)
