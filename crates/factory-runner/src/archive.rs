@@ -822,9 +822,9 @@ mod tests {
         record.archive.pending = Some(ArchiveBatch {
             session_id:record.command.session_id(),revision:1,captured_unix_ms:1,
             final_scan_complete:false,
-            messages:vec![serde_json::json!({"id":"msg_bad","content":[{
-                "type":"tool","name":"shell","state":{"input":{"future_field":1}}
-            }]})],
+            // A malformed native envelope still retries; arbitrary MCP input
+            // fields are valid and must never trigger this recovery path.
+            messages:vec![serde_json::json!({"id":"msg_bad","content":"not an array"})],
         });
         let error = journal.save(&record).unwrap_err();
         let retry = deferred_backfill(&journal,id,100,&error).unwrap();
