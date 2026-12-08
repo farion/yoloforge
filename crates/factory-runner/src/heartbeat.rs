@@ -302,10 +302,10 @@ mod tests {
     #[tokio::test]
     async fn missing_registration_is_returned_to_the_work_loop() {
         let mut server = Server::start().await;
-        let registration = registration();
-        let mut lease = server.lease(&registration);
+        let initial_registration = registration();
+        let mut lease = server.lease(&initial_registration);
         server
-            .next(&registration)
+            .next(&initial_registration)
             .await
             .send(Err(StatusCode::NOT_FOUND))
             .unwrap();
