@@ -1,5 +1,5 @@
 //! Client for the `agent-backend-v1` sidecar protocol (backends/claude-code).
-use crate::{AgentBackend, BackendKind, Capability, Unsupported, LATEST_ASSISTANT};
+use crate::{AgentBackend, BackendKind, Capability, Rejected, Unsupported, LATEST_ASSISTANT};
 use anyhow::{bail, ensure, Context, Result};
 use factory_core::{native_archive::NativeArchiveMessage, ExcerptMessage, OpenCodeStatus, PromptFile, PromptImage, QuestionKind, QuestionState};
 use factory_opencode::{excerpt, ObservationReadFailed};
@@ -150,8 +150,10 @@ impl AgentBackend for SidecarClient {
     async fn create_session(&self, id: &str, directory: &str, command: &str, provider: &str, model: &str,
         permissions: Option<Value>, direct: bool) -> Result<()> {
         safe_id(id)?;
-        ensure!(anthropic(provider),
-            "Modell {provider}/{model} ist im Claude-Code-Backend nicht verfügbar; für diesen Runner ein Anthropic-Modell wählen");
+        if !anthropic(provider) {
+            return Err(Rejected(format!(
+                "Modell {provider}/{model} ist im Claude-Code-Backend nicht verfügbar; für diesen Runner ein Anthropic-Modell wählen")).into());
+        }
         let body = json!({"id":id,"directory":directory,"command":command,"provider":provider,"model":model,
             "permissions":permissions,"baseline":baseline_rules(),"direct":direct});
         let data = self.request(Method::POST, "/v1/sessions", Some(body)).await?;

@@ -82,6 +82,17 @@ impl fmt::Display for Unsupported {
 }
 impl std::error::Error for Unsupported {}
 
+/// The backend can never run this request (e.g. a model it cannot serve); retrying will not help.
+#[derive(Debug)]
+pub struct Rejected(pub String);
+
+impl fmt::Display for Rejected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Rejected {}
+
 /// Contract shared by all agent backends. Method names and semantics follow the
 /// established OpenCode adapter so that Runner reconciliation stays unchanged.
 pub trait AgentBackend {

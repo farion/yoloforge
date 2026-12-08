@@ -67,7 +67,8 @@ async fn session_prompt_permission_and_handoff_through_the_sidecar() {
 
     let rules = json!([{"action":"factory_handoff","resource":"*","effect":"ask"}]);
     let directory = worktree.to_str().unwrap();
-    assert!(backend.create_session(SESSION, directory, "cmd-1", "factory-openai-x", "gpt", None, false).await.is_err());
+    let rejected = backend.create_session(SESSION, directory, "cmd-1", "factory-openai-x", "gpt", None, false).await.unwrap_err();
+    assert!(rejected.downcast_ref::<factory_agent_backend::Rejected>().is_some());
     for _ in 0..2 {
         backend.create_session(SESSION, directory, "cmd-1", "anthropic", "claude-mock", Some(rules.clone()), false).await.unwrap();
     }
