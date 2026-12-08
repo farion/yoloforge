@@ -228,12 +228,13 @@ export class Sessions {
     const queue: Prompt[] = [...initial];
     let wake: (() => void) | null = null;
     let closed = false;
+    let pulled = 0;
     const self = this;
     async function* input(): AsyncGenerator<SDKUserMessage> {
       for (;;) {
         const next = queue.shift();
         if (next) {
-          live.pulled += 1;
+          pulled += 1;
           yield self.pulled(id, next);
           continue;
         }
@@ -252,7 +253,8 @@ export class Sessions {
       return;
     }
     live = {
-      query, interrupted: false, closing: false, pulled: 0,
+      query, interrupted: false, closing: false,
+      get pulled() { return pulled; },
       push: (p) => { queue.push(p); wake?.(); },
       close: () => { live.closing = true; closed = true; wake?.(); },
     };
@@ -279,6 +281,7 @@ export class Sessions {
         if (message.type === "result" && this.require(id).inbox.length === 0) live.close();
       }
     } catch (error) {
+      console.error(`agent-backend: ${id}:`, error);
       this.fail(id, `Claude-Code-Ausführung abgebrochen: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       this.live.delete(id);
@@ -372,6 +375,7 @@ export class Sessions {
       cwd: meta.root, model: meta.model, settingSources: [], permissionMode: "default", env: this.env,
       systemPrompt: { type: "preset", preset: "claude_code", append: TOOL_NAMES },
       pathToClaudeCodeExecutable: this.claudePath,
+      stderr: (data) => process.stderr.write(`claude-code[${id}]: ${data}`),
       hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
       canUseTool: async (toolName, input, { toolUseID }) => toPermission(await this.ask(id, toolName, input, toolUseID), input),
       mcpServers: handoff ? { factory: createSdkMcpServer({ name: "factory", version: "1", tools: [

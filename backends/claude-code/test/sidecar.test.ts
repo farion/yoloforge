@@ -146,3 +146,22 @@ test("sidecar flow: session, prompt, Runner-decided permission, blocked push, ha
   assert.match(autoAll, /push:deny/);
   assert.equal((await call("GET", `/v1/sessions/${auto}`)).json.data.permissions, null);
 });
+
+test("the real SDK pulls the first prompt inside query(): the input stream must already work then", async () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "cc-state-"));
+  const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "cc-work-"));
+  execFileSync("git", ["init", "-q", "-b", "factory/stream", worktree]);
+  const eager: QueryFn = ({ prompt }) => {
+    const first = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next();
+    async function* run(): AsyncGenerator<SDKMessage> {
+      assert.equal((await first).done, false);
+      yield msg({ type: "result", subtype: "success", is_error: false });
+    }
+    return Object.assign(run(), { interrupt: async () => undefined });
+  };
+  const sessions = new Sessions(state, eager, {});
+  sessions.create({ id: SESSION, directory: worktree, command: "cmd-1", provider: "claude-code", model: "haiku", permissions: null, direct: false });
+  sessions.prompt(SESSION, { id: "msg_factory_1", text: "Titel?" });
+  await until(async () => sessions.session(SESSION)?.outcome ?? undefined);
+  assert.equal(sessions.session(SESSION)?.outcome, "succeeded");
+});

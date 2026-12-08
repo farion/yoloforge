@@ -715,3 +715,26 @@ nur der Runner.
   `model_settings`, Sidecar-Test `only_anthropic…`. Der neue factoryd-Test
   `claude_code_access_is_keyless_and_stays_out_of_the_opencode_catalog` braucht
   `TEST_DATABASE_URL` und wurde nur kompiliert, nicht ausgeführt.
+
+### 9.9 Erster Intent über die Factory mit Claude Code (Abo)
+
+Lokal mit factoryd, einem Runner mit `--agent-backend claude-code` und dem
+Zugang „Claude Code (Abo)“, alles über die Factory-API wie in der GUI. Ein
+Projekt auf einem lokalen Test-Repo; Intent „Lege die Datei hello.txt an“,
+Implementierer `haiku`, alle anderen Rollen über das Standardmodell `sonnet`.
+
+- Durchgelaufen: Arbeitsbereich vorbereiten, Titel (Orchestrator, nur
+  lesend), Implementierung mit Handoff, Review (`approve`), Merger
+  (auf dem Runner, ohne Konflikt), Memorizer. Ergebnis
+  `target_main_confirmed`; der Commit mit `hello.txt` liegt im Git-Stand der
+  Factory.
+- Gefundener Fehler, behoben: Das echte Agent SDK liest den ersten Prompt
+  schon innerhalb von `query()`. Der Eingabe-Generator des Sidecars griff
+  dabei auf eine noch nicht zugewiesene Variable zu, warf, und Claude Code
+  bekam eine geschlossene Eingabe („Operation aborted“). Neuer Test in
+  `test/sidecar.test.ts` stellt dieses Verhalten nach. Der Sidecar schreibt
+  jetzt stderr von Claude Code und den Fehler eines abgebrochenen Laufs ins
+  Runner-Log.
+- Nicht geprüft: Übernahme in das lokale Repository (erledigt sonst die GUI),
+  der Factory-eigene Merger bei Konflikten, OpenCode- und Claude-Runner
+  nebeneinander, Neustart während einer laufenden Session.
