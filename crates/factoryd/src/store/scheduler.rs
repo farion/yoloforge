@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
+mod logic;
 
 // Follow only the proposed dependency closure. UNION (not UNION ALL) also
 // terminates for an already-corrupt cycle without loading historical inputs.
@@ -459,8 +460,7 @@ fn restart_source_runner(tx: &Transaction<'_>, project: &Project, ticket: &Ticke
 }
 
 pub(super) fn offline_restart_available(db: &Connection, ticket: &factory_protocol::desktop_reads::IntentRow) -> Result<bool> {
-    if ticket.draft || ticket.execution_command.is_none()
-        || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked) {
+    if !logic::offline_restart_eligible(ticket.draft, ticket.execution_command.is_some(), ticket.status) {
         return Ok(false);
     }
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN streams s ON s.id=r.stream_id
@@ -488,8 +488,8 @@ impl Store {
             let since = super::super::unix_ms().saturating_sub(30_000);
             let offline: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM automatic_runner_contacts WHERE runner_id=$1 AND seen_ms<$2)",
                 params![owner.runner_id.to_string(),since], |r|r.get(0))?;
-            if !offline || ticket.draft || owner.ticket_ids.as_slice() != [ticket.id]
-                || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+            if !offline || !logic::offline_restart_eligible(ticket.draft, true, ticket.status)
+                || owner.ticket_ids.as_slice() != [ticket.id]
                 || super::manual_sessions::held(tx,owner.id)? {
                 return Err(StoreError::WorkConflict);
             }
@@ -506,14 +506,24 @@ impl Store {
             };
             let stopped = latest.state == CommandState::Failed
                 && super::termination::load(tx, latest.id)?.is_some_and(|t|t.state==TerminationState::Stopped && t.proof.is_some());
-            let pending = if checkpoint.is_some_and(|checkpoint| latest.id == checkpoint.id) || stopped
-                || (latest.kind == CommandKind::PrepareWorkspace && matches!(latest.state, CommandState::Succeeded | CommandState::Failed)) { None }
-                else if latest.id == ticket.execution_command.ok_or(StoreError::WorkConflict)?
-                    && (latest.kind == CommandKind::RunAgent || latest.kind == CommandKind::PrepareWorkspace && latest.state == CommandState::Pending)
-                    && matches!(latest.state, CommandState::Pending | CommandState::Accepted)
-                    && (latest.state == CommandState::Pending || super::checkpoints::native_reboot_stopped(tx, &latest)?)
-                    && super::termination::binding(tx, latest.id)?.is_none() { Some(latest) }
-                else { return Err(StoreError::Invalid("Bisherige Ausführung zuerst am Original-Runner sicher beenden.")); };
+            let baseline = checkpoint.is_some_and(|checkpoint| latest.id == checkpoint.id);
+            let safe = logic::restart_disposition(logic::RestartFacts {
+                kind: latest.kind, state: latest.state, baseline, stopped,
+                current_execution: false, reboot_stopped: false, runtime_bound: false,
+            }) == logic::RestartDisposition::Safe;
+            let pending = if safe { None } else {
+                let current_execution = latest.id == ticket.execution_command.ok_or(StoreError::WorkConflict)?;
+                let disposition = logic::restart_disposition(logic::RestartFacts {
+                    kind: latest.kind, state: latest.state, baseline, stopped, current_execution,
+                    reboot_stopped: latest.state == CommandState::Accepted
+                        && super::checkpoints::native_reboot_stopped(tx, &latest)?,
+                    runtime_bound: super::termination::binding(tx, latest.id)?.is_some(),
+                });
+                match disposition {
+                    logic::RestartDisposition::FencePending => Some(latest),
+                    _ => return Err(StoreError::Invalid("Bisherige Ausführung zuerst am Original-Runner sicher beenden.")),
+                }
+            };
             if !restart_on_runner(tx, owner, &ticket, checkpoint, pending, target)? {
                 return Err(StoreError::WorkConflict);
             }
@@ -633,12 +643,10 @@ pub(super) fn has_runner_repository_source(
         "SELECT local_source,server_runner FROM live_automatic_runners WHERE runner_id=$1",
         [runner.to_string()], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?;
-    Ok(match registration {
-        Some((local_source, server_runner)) => !server_runner && local_source,
-        // Preserve explicit offline/local bindings when no newer registration
-        // is known; an unknown host cannot claim someone else's local path.
-        None => project.setup.as_ref().is_none_or(|setup| setup.runner_id == runner),
-    })
+    Ok(logic::repository_source_available(
+        &project.repository, false, registration,
+        project.setup.as_ref().is_none_or(|setup| setup.runner_id == runner),
+    ))
 }
 
 fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, ticket: TicketId) -> Result<()> {

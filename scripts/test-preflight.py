@@ -65,7 +65,7 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("--all-targets", gui)
         self.assertNotIn("--skip", gui)
 
-    def test_postgres_tests_are_only_excluded_from_the_local_runner_partition(self):
+    def test_legacy_postgres_fixtures_are_excluded_from_the_shared_partition(self):
         commands = [command for _, command in preflight.checks(["native"])]
         runner = next(command for command in commands if "factory-runner" in command)
         self.assertEqual(runner.count("--skip"), 2)
@@ -74,6 +74,16 @@ class PreflightTests(unittest.TestCase):
         server = next(command for command in commands if "factoryd" in command)
         self.assertEqual(server[-1], "stateless_")
         self.assertNotIn("with-test-postgres.py", str(commands))
+
+    def test_ci_cannot_add_a_second_native_test_plan_or_start_a_test_database(self):
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        native = (workflows / "build.yml").read_text()
+        self.assertIn('python scripts/preflight.py --scope native --target "$BUILD_TARGET"', native)
+        for path in workflows.glob("*.yml"):
+            text = path.read_text()
+            for forbidden in ("with-test-postgres", "TEST_DATABASE_URL", "initdb", "pg_ctl",
+                              "cargo +stable test", "cargo test"):
+                self.assertNotIn(forbidden, text, f"{path.name}: use the shared preflight")
 
     def test_push_checks_outgoing_tips_not_head_and_ignores_deletions(self):
         a, b = "a" * 40, "b" * 40

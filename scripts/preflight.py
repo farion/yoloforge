@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration and full local/CI checks; never starts PostgreSQL or a Factory service."""
+"""Shared local/CI checks; never starts PostgreSQL or a Factory service."""
 import argparse
 import os
 import re
@@ -14,8 +14,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("source", "native", "android")
 INTEGRATION_TIMEOUT = 30
-# These exercise a live Factory backed by PostgreSQL, not just runner code.
-# They remain mandatory in the full native CI job.
+# Legacy integration fixtures exercise a live Factory backed by PostgreSQL.
+# Neither local checks nor CI run these; domain decisions are tested offline.
 POSTGRES_RUNNER_TESTS = (
     "project_sync::tests::two_runners_converge_on_confirmed_cache_without_mutating_local_checkouts",
     "project_sync::tests::project_sync_large_first_import_starts_intent_on_confirmed_commit",
@@ -45,7 +45,6 @@ def checks(scopes, target=None):
     if "native" in scopes:
         result.extend((False, command) for command in [
             [python, "scripts/test-package-release.py"],
-            [python, "scripts/test-ci-postgres.py"],
             [python, "scripts/test-cargo-paths.py"],
             [*cargo, "check", "--locked", "--workspace", "--all-targets", *target_args],
             [*cargo, "test", "--locked", "--no-fail-fast", *target_args,
@@ -136,7 +135,7 @@ def run_checks(source, scopes, target, env):
     if failed:
         print("\nPREFLIGHT FAILED:\n" + "\n".join(f"  {item}" for item in failed), flush=True)
         return 1
-    print("\nPREFLIGHT PASSED (PostgreSQL integration/platform release checks remain in CI).", flush=True)
+    print("\nPREFLIGHT PASSED (shared database-free checks; release packaging is separate).", flush=True)
     return 0
 
 

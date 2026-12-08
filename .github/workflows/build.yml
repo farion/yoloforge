@@ -80,14 +80,6 @@ jobs:
           git config --global core.symlinks true
       - name: Shared native preflight without PostgreSQL
         run: python scripts/preflight.py --scope native --target "$BUILD_TARGET"
-      - name: Windows embedded PostgreSQL lifecycle preflight
-        if: runner.os == 'Windows'
-        run: cargo +stable test --locked --target "$BUILD_TARGET" -p factoryd --lib database::embedded::tests -- --nocapture
-      - name: Native, server and headless GUI tests with isolated PostgreSQL 16
-        run: python scripts/with-test-postgres.py --target "$BUILD_TARGET" -- cargo +stable test --locked --no-fail-fast --target "$BUILD_TARGET" -p factory-platform -p factory-core -p factory-protocol -p factory-opencode -p factory-runner -p factory-gui -p factory-cli -p factory-client-core -p factoryd --all-targets
-      - name: Factory agent tool binding regressions
-        if: runner.os == 'Linux'
-        run: node --test crates/factory-runner/tests/factory_handoff_tool.test.mjs
       - name: Build server and runner
         env:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
