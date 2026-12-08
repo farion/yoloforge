@@ -72,6 +72,10 @@ pub(super) fn decode(value: &Value) -> Result<Value, AdapterError> {
             let mut children = vec![vec![]; nodes.len()];
             let mut roots = vec![];
             for (index, node) in nodes.iter().enumerate() {
+                if !node.as_object().is_some_and(|object|object.keys().all(|key|
+                    ["parent","key","kind","text","number","boolean"].contains(&key.as_str()))) {
+                    return Err(invalid("invalid stored value record"));
+                }
                 match node.get("parent") {
                     None => roots.push(index),
                     Some(parent) => {

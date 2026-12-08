@@ -37,11 +37,14 @@ pub struct ArchiveTable {
     pub columns: &'static [ArchiveColumn],
 }
 mod schema;
+mod legacy_schema;
 mod tool_payload;
 /// Number-bearing kinds use these ordered scalar slots. `negative_zero` is
 /// nullable and may only be true alongside a real zero. It is not a second
 /// numeric variant; it restores IEEE-754's sign on engines which normalize -0.
 pub use schema::{NUMBER_SLOTS,TABLES};
+/// Migration metadata only; never used to validate or store new tool calls.
+pub use legacy_schema::TABLES as LEGACY_TABLES;
 
 #[derive(Debug, Clone)]
 pub struct AdapterError(pub String);
@@ -84,7 +87,6 @@ impl NativeArchiveMessage {
     /// Internal relational representation. Never send this instead of native wire data.
     pub fn to_storage(&self)->Value {tool_payload::encode(&self.0)}
     pub fn from_storage(value:&Value)->Result<Self,AdapterError> {
-        validate_record(0,value,"stored message")?;
         Self::from_wire(&tool_payload::decode(value)?)
     }
 }
