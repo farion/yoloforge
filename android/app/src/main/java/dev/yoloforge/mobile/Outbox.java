@@ -53,7 +53,7 @@ final class Outbox {
                     clear(pending,false);return run;
                 }
             }
-            Object result=api.requestJson(method,path,body);
+            Object result=api.requestJson(method,path,ProjectAutomation.mergerRetry(path)?body.getString("request_id"):body);
             if("POST".equals(method)&&path.startsWith("/v1/commands/")&&path.endsWith("/queued-prompt")
                 &&(!(result instanceof JSONObject receipt)||!body.getString("request_id").equals(receipt.optString("request_id"))
                 ||!path.equals("/v1/commands/"+receipt.optString("root")+"/queued-prompt")||receipt.optString("command_id").isEmpty()))

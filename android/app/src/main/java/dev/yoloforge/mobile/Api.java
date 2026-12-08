@@ -29,6 +29,10 @@ final class Api {
             throw new Exception("HTTPS-Adresse ohne Zugangsdaten eingeben (HTTP nur fuer lokalen Test)");
         return value.trim().replaceAll("/+$", "");
     }
+    static boolean retrySignIn(Exception failure){
+        if(failure instanceof HttpFailure http)return http.status==408||http.status==429||http.status>=500&&http.status<600;
+        return failure instanceof java.io.IOException&&!(failure instanceof javax.net.ssl.SSLException);
+    }
     HttpURLConnection open(String path) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URI(base + path).toURL().openConnection();
         connection.setInstanceFollowRedirects(false); connection.setConnectTimeout(10000); connection.setReadTimeout(20000);
@@ -98,7 +102,7 @@ final class Api {
     JSONArray array(String path) throws Exception {
         return (JSONArray) requestJson("GET",path,null);
     }
-    Object requestJson(String method,String path,JSONObject body) throws Exception {
+    Object requestJson(String method,String path,Object body) throws Exception {
         try{
             Object result=exchange(method,path,body);
             validateIntentResponse(method,path,result);
@@ -140,12 +144,12 @@ final class Api {
             }
         }else if(editResponse)throw new IntentFlow.IncompatibleServer();
     }
-    private Object exchange(String method,String path,JSONObject body) throws Exception {
+    private Object exchange(String method,String path,Object body) throws Exception {
         HttpURLConnection connection = open(path);
         try {
             connection.setRequestMethod(method);
             if (body != null) {
-                byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+                byte[] bytes = (body instanceof String value?JSONObject.quote(value):body.toString()).getBytes(StandardCharsets.UTF_8);
                 connection.setDoOutput(true); connection.setRequestProperty("Content-Type", "application/json"); connection.setFixedLengthStreamingMode(bytes.length);
                 try (var stream = connection.getOutputStream()) { stream.write(bytes); }
             }

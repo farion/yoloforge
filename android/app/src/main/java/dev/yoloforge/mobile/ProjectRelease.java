@@ -5,6 +5,12 @@ import org.json.*;
 
 final class ProjectRelease {
     private ProjectRelease(){}
+    static boolean hasRunningRelease(JSONObject overview){
+        JSONArray history=overview==null?null:overview.optJSONArray("history");
+        if(history!=null)for(int i=0;i<history.length();i++)
+            if("running".equals(IntentFlow.field(history.optJSONObject(i),"status")))return true;
+        return false;
+    }
     static String title(JSONObject release){
         String tag=IntentFlow.field(release,"tag");
         if(!tag.trim().isEmpty())return tag;

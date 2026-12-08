@@ -37,4 +37,28 @@ public class ProjectAutomationTest {
         assertEquals("validations",ProjectAutomation.timeline(view).get(1).kind);
         assertEquals("integration_events",ProjectAutomation.timeline(view).get(2).kind);
     }
+    @Test public void validationShortcutSelectsNewestRunOfTheDisplayedIntegration() throws Exception {
+        JSONObject expected=new JSONObject().put("id","expected").put("integration",4).put("started_ms",20);
+        JSONObject view=new JSONObject().put("validations",new JSONArray()
+            .put(new JSONObject().put("id","unrelated").put("integration",5).put("started_ms",30))
+            .put(expected)
+            .put(new JSONObject().put("id","older").put("integration",4).put("started_ms",10)));
+        assertSame(expected,ProjectAutomation.validationToOpen(view,4));
+        assertNull(ProjectAutomation.validationToOpen(view,6));
+    }
+    @Test public void gitLogUsesExactArgumentsAndDoesNotTreatAncestryAsAProcessError() throws Exception {
+        JSONObject git=new JSONObject().put("arguments",new JSONArray().put("merge-base").put("--is-ancestor").put("a b'c").put(""))
+            .put("directory","/worktree").put("exit_code",1).put("started_ms",10).put("finished_ms",25);
+        assertEquals("$ git merge-base --is-ancestor 'a b'\\''c' ''\n/worktree\nKein Vorfahr (Exit 1) · 15 ms",ProjectAutomation.gitDetails(git));
+        assertEquals("Git konnte nicht gestartet werden.",ProjectAutomation.gitStatus(git.put("spawn_failed",true)));
+        assertEquals("Durch Signal beendet",ProjectAutomation.gitStatus(git.put("spawn_failed",false).put("exit_code",JSONObject.NULL)));
+    }
+    @Test public void completedProgressIsOnlyHiddenWhenItsOwnAdoptionEventIsVisible() throws Exception {
+        JSONObject progress=new JSONObject().put("integration",4).put("status","integrated");
+        JSONArray events=new JSONArray().put(new JSONObject().put("integration",5).put("step","factory_merged"));
+        JSONObject view=new JSONObject().put("integration_progress",progress).put("integration_events",events);
+        assertSame(progress,ProjectAutomation.integrationProgress(view));
+        events.put(new JSONObject().put("integration",4).put("step","factory_merged"));
+        assertNull(ProjectAutomation.integrationProgress(view));
+    }
 }

@@ -35,7 +35,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private String activeApiBase, activeApiToken;
     private int eventWatch;
     private final Runnable eventRefresh=this::refreshFromEvents;
-    private View releasesMenuRow;
+    private LinearLayout releasesMenuRow;
+    private boolean releaseMenuRunning;
+    private SignInAttempt signInAttempt;
+    private MergerTimeline mergerTimeline;
     private LinearLayout syncMenuRow;
     private ImageView syncIndicator;
     private ProjectSync.Status syncIndicatorStatus;
@@ -243,8 +246,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         } catch(Exception error){login();message(error.getMessage());}
     }
     @Override public void onNewIntent(Intent intent) { super.onNewIntent(intent);setIntent(intent);readIntent(intent);refresh(); }
-    @Override protected void onStart(){super.onStart();foreground=true;startSnapshotEvents(true);connectionHandler.post(connectionProbe);if(liveConversation!=null)liveConversation.request(false);}
-    @Override protected void onStop(){foreground=false;stopSnapshotEvents();connectionWatch++;connectionHandler.removeCallbacks(connectionProbe);if(liveConversation!=null)liveConversation.stop();super.onStop();}
+    @Override protected void onStart(){super.onStart();foreground=true;startSnapshotEvents(true);connectionHandler.post(connectionProbe);if(liveConversation!=null)liveConversation.request(false);
+        if(signInAttempt!=null)signInAttempt.schedule(0);if(mergerTimeline!=null)mergerTimeline.schedule(0);}
+    @Override protected void onStop(){foreground=false;stopSnapshotEvents();connectionWatch++;connectionHandler.removeCallbacks(connectionProbe);if(liveConversation!=null)liveConversation.stop();
+        if(signInAttempt!=null)connectionHandler.removeCallbacks(signInAttempt);if(mergerTimeline!=null)connectionHandler.removeCallbacks(mergerTimeline);super.onStop();}
     @Override public void onDestroy() { if(releaseOutput!=null)releaseOutput.dialog.dismiss();if(globalInbox!=null)globalInbox.dismiss();if(archiveImageDialog!=null)archiveImageDialog.dismiss();if(liveConversation!=null)liveConversation.close();worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
     private void stopSnapshotEvents(){
         eventWatch++;connectionHandler.removeCallbacks(eventRefresh);
@@ -302,7 +307,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ReleaseOutput output=releaseOutput;
         String releasePath=output!=null&&!output.loading&&(output.data==null||output.running())?output.path:null;
         JSONObject previousRelease=output==null?null:output.data;
-        String overviewPath=releaseList==null?null:"/v1/projects/"+projectId+"/releases";
+        String releaseProject=projectId;
+        String overviewPath=releaseProject!=null&&new IntentFlow(cached).supports("project-releases-v1")?releasesPath(releaseProject):null;
         if(!online){connecting=true;renderConnectionState();}
         worker.execute(()->{
             boolean reachable, internet=false;JSONObject notices=null, release=null, releases=null;String base="";
@@ -348,8 +354,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     }
                     if(result&&snapshot==null){refresh();}
                     else if(result&&!reconciling&&(changed||snapshotDirty))markSnapshotDirty();
-                    if(observedReleases!=null){
+                    if(observedReleases!=null&&Objects.equals(releaseProject,projectId)){
                         JSONObject old=releaseCache.put(endpoint+overviewPath,observedReleases);
+                        renderReleaseMenu(observedReleases);
                         if(changed||old==null||!old.toString().equals(observedReleases.toString()))renderReleases(observedReleases);
                     }
                     if(observedRelease!=null&&releaseOutput==output&&!output.loading&&output.data==previousRelease){
@@ -390,7 +397,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             caption.setText(status);caption.setTextColor(connectionColor());
         }
         if(connectionView!=null)connectionView.render(connectionStatus(),connectionColor(),online||connecting,viaInternet(),snapshot,vault);
-        if(releasesMenuRow!=null)actionAvailability(releasesMenuRow,online?null:"Keine Verbindung zur Factory.","Releases");
+        if(releasesMenuRow!=null){
+            JSONObject data=null;
+            if(online&&projectId!=null)try{data=releaseCache.get(api().base+releasesPath(projectId));}catch(Exception ignored){}
+            renderReleaseMenu(data);
+        }
         renderInfrastructure();
         if(logView!=null)logView.availability(componentLog,online,logLoading);
         if(flyout!=null){
@@ -421,6 +432,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void conversationScreen(String title,Runnable back,JSONObject project){screen(title,true,back,project,true);}
     private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project,boolean conversation) {
+        if(signInAttempt!=null){connectionHandler.removeCallbacks(signInAttempt);signInAttempt=null;}
+        if(mergerTimeline!=null){connectionHandler.removeCallbacks(mergerTimeline);mergerTimeline=null;}
         if(releaseOutput!=null){releaseOutput.dialog.dismiss();releaseOutput=null;}
         releaseList=null;
         if(globalInbox!=null)globalInbox.dismiss();
@@ -572,7 +585,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         navigationRow(rows,R.drawable.ic_pulse,"Projektaktivität",section==Section.ACTIVITY,0,()->sessionList(true));
         if(flow.supports("project-releases-v1")){
             releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",section==Section.RELEASES,0,AMBER,this::releases);
-            actionAvailability(releasesMenuRow,online?null:"Keine Verbindung zur Factory.","Releases");
+            releaseMenuRunning=false;
         }
         if(project!=null){
             navigationRow(rows,R.drawable.ic_terminal_window,"Projekt-Merger öffnen",false,0,PURPLE,()->{
@@ -611,6 +624,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         syncIndicator.setTooltipText(status.label);
         syncMenuRow.setContentDescription("Synchronisierung · "+status.label);
         animateNavigationGear(syncIndicator,status==ProjectSync.Status.RUNNING);
+    }
+    private static String releasesPath(String project){return "/v1/projects/"+project+"/releases";}
+    private void renderReleaseMenu(JSONObject data){
+        if(releasesMenuRow==null)return;
+        boolean running=online&&ProjectRelease.hasRunningRelease(data);
+        ImageView icon=(ImageView)releasesMenuRow.getChildAt(1);
+        if(running!=releaseMenuRunning){
+            releaseMenuRunning=running;
+            icon.setImageResource(running?R.drawable.ic_gear_six:R.drawable.ic_play);
+            icon.setColorFilter(running?BLUE:releasesMenuRow.isSelected()?TEXT:MUTED);
+            animateNavigationGear(icon,running);
+        }
+        actionAvailability(releasesMenuRow,online?null:"Keine Verbindung zur Factory.",running?"Release läuft":"Releases");
+        if(running&&android.os.Build.VERSION.SDK_INT>=30)releasesMenuRow.setStateDescription("Release läuft");
     }
     private void addConnectionMenuRow(LinearLayout rows){
         connectionMenuRow=navigationRow(rows,R.drawable.ic_plugs_connected,connectionStatus(),false,0,AMBER,this::connectionDetails);
@@ -970,41 +997,74 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         EditText key=input("Zugangsschlüssel","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setSaveEnabled(false);
         Button signIn=FactoryStyle.button(this,"Anmelden",true);addControl(page,signIn,false);
+        TextView status=label(this,"",14,MUTED);addControl(page,status,true);status.setVisibility(View.GONE);
+        Button cancel=FactoryStyle.button(this,"Abbrechen",false);addControl(page,cancel,false);cancel.setVisibility(View.GONE);
         signIn.setOnClickListener(v->{
             String base=endpoint.getText().toString(), secret=key.getText().toString().trim();
             if(base.trim().isEmpty()){endpoint.setError("Factory-Adresse eingeben");return;}
             if(secret.isEmpty()){key.setError("Zugangsschlüssel eingeben");return;}
-            int started=generation;
-            String inProgress="Die Anmeldung läuft bereits.";
-            actionAvailability(signIn,inProgress,null);loading(inProgress);
+            if(signInAttempt!=null)return;
+            try{signInAttempt=new SignInAttempt(new Api(base,secret),secret,endpoint,key,signIn,cancel,status);}
+            catch(Exception failure){endpoint.setError("Gültige Factory-Adresse eingeben.");return;}
+            signInAttempt.active(true);
+            signInAttempt.run();
+        });
+        cancel.setOnClickListener(v->{if(signInAttempt!=null)signInAttempt.finish("");});
+    }
+    private final class SignInAttempt implements Runnable {
+        final Api candidate;
+        final String secret;
+        final EditText endpoint,key;
+        final Button signIn,cancel;
+        final TextView status;
+        boolean reading;
+        SignInAttempt(Api candidate,String secret,EditText endpoint,EditText key,Button signIn,Button cancel,TextView status){
+            this.candidate=candidate;this.secret=secret;this.endpoint=endpoint;this.key=key;this.signIn=signIn;this.cancel=cancel;this.status=status;
+        }
+        void active(boolean active){
+            endpoint.setEnabled(!active);key.setEnabled(!active);
+            actionAvailability(signIn,active?"Die Anmeldung läuft bereits.":null,null);
+            cancel.setVisibility(active?View.VISIBLE:View.GONE);
+        }
+        void show(String text){status.setText(text);status.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);}
+        void finish(String reason){
+            if(signInAttempt!=this)return;
+            connectionHandler.removeCallbacks(this);signInAttempt=null;active(false);show(reason);toast(reason);
+        }
+        void schedule(long delay){if(foreground&&!reading&&signInAttempt==this){connectionHandler.removeCallbacks(this);connectionHandler.postDelayed(this,delay);}}
+        @Override public void run(){
+            if(!foreground||reading||signInAttempt!=this)return;
+            reading=true;show("Die Verbindung zur Factory wird aufgebaut …");
             worker.execute(()->{
-                try {
-                    Api candidate=new Api(base,secret); JSONObject pending=vault.get("pending");
-                    if(pending!=null && !pending.getString("base").equals(candidate.base)){
-                        ui(()->loginFailed(started,signIn,"Ein ausstehender Auftrag gehört zu einer anderen Factory."));
-                        return;
+                try{
+                    JSONObject pending=vault.get("pending");
+                    if(pending!=null&&!candidate.base.equals(pending.getString("base"))){
+                        ui(()->finish("Ein ausstehender Auftrag gehört zu einer anderen Factory."));return;
                     }
                     JSONObject fresh=candidate.view(new JSONObject().put("view","overview"));
-                    JSONObject previous=vault.get("credentials");
-                    boolean newFactory=previous==null||!candidate.base.equals(previous.optString("base"));
-                    InboxPush.login(this,new JSONObject().put("base",candidate.base).put("token",secret));
-                    ui(()->{if(generation==started){if(newFactory){selectProject(null);section=Section.OVERVIEW;}refresh(fresh);}});
-                } catch(Api.HttpFailure e) {
-                    android.util.Log.w("YoloForge","Factory sign-in failed: HTTP "+e.status);
-                    ui(()->loginFailed(started,signIn,e.status==401 || e.status==403
-                        ?"Zugang abgelehnt. Prüfe den Zugangsschlüssel."
-                        :"Anmeldung fehlgeschlagen. Prüfe die Factory-Adresse."));
-                } catch(Exception e) {
-                    android.util.Log.w("YoloForge","Factory sign-in failed: "+e.getClass().getSimpleName());
-                    ui(()->loginFailed(started,signIn,"Anmeldung fehlgeschlagen. Prüfe die Factory-Adresse und Verbindung."));
-                }
+                    ui(()->{
+                        if(signInAttempt!=this)return;
+                        try{
+                            JSONObject previous=vault.get("credentials");
+                            boolean newFactory=previous==null||!candidate.base.equals(previous.optString("base"));
+                            InboxPush.login(MainActivity.this,new JSONObject().put("base",candidate.base).put("token",secret));
+                            finish("");
+                            if(newFactory){selectProject(null);section=Section.OVERVIEW;}
+                            refresh(fresh);
+                        }catch(Exception failure){finish("Die Factory-Anmeldung konnte nicht gespeichert werden.");}
+                    });
+                }catch(Exception failure){ui(()->{
+                    if(signInAttempt!=this)return;
+                    reading=false;
+                    if(Api.retrySignIn(failure)){
+                        show("Die Factory antwortet gerade nicht. Die Anmeldung wird automatisch wiederholt.");schedule(10000);
+                    }else if(failure instanceof Api.HttpFailure http&&(http.status==401||http.status==403)){
+                        finish("Zugang abgelehnt. Prüfe den Zugangsschlüssel.");
+                    }else if(failure instanceof IntentFlow.IncompatibleServer){finish(failure.getMessage());}
+                    else finish("Anmeldung fehlgeschlagen. Prüfe die Factory-Adresse und Verbindung.");
+                });}
             });
-        });
-    }
-    private void loginFailed(int started, Button signIn, String reason) {
-        if(generation!=started)return;
-        actionAvailability(signIn,null,null); message("");
-        android.widget.Toast.makeText(this,reason,android.widget.Toast.LENGTH_LONG).show();
+        }
     }
     private void refresh() {
         if(liveConversation!=null&&!showQuestions&&deepQuestion==null&&deepProblem==null){loading(false);liveConversation.request(true);}
@@ -1046,7 +1106,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(fromEvent){snapshotDirty=true;return;} // The health check owns connection transitions.
                     setOnline(false);
                     if(failure instanceof Api.HttpFailure e && (e.status==401||e.status==403)){
-                        login();toast("Zugang abgelehnt. Prüfe den Zugangsschlüssel.");return;
+                        login(activeApiBase==null?"":activeApiBase);toast("Zugang abgelehnt. Prüfe den Zugangsschlüssel.");return;
                     }
                     if(connectionView!=null){loading(false);return;}
                     if(restoreCompose&&restoreEdit==null&&projectId!=null&&snapshot!=null){restoreCompose=false;compose();}
@@ -1321,9 +1381,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout factoryCard=syncCard("Factory","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
         if(!sync.validationDetail().isEmpty())
             factoryCard.addView(label(this,sync.validationDetail(),13,sync.validationColor()));
-        if(IntentFlow.child(IntentFlow.child(sync.state,"integration"),"check")!=null){
+        JSONObject check=IntentFlow.child(IntentFlow.child(sync.state,"integration"),"check");
+        if(check!=null){
             Button checks=FactoryStyle.button(this,"Prüfprotokoll öffnen",false);
-            factoryCard.addView(checks);checks.setOnClickListener(v->projectMerger(project));
+            factoryCard.addView(checks);checks.setOnClickListener(v->projectMerger(project,check.optLong("integration",-1)));
         }
         if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
             if(sync.copiesReadFailed)text("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
@@ -2443,88 +2504,158 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         target.addView(label(this,".factory/validate.sh · "+(repairing?"Wird repariert":checking?"Wird geprüft":validationReady?"Bereit":waiting),13,MUTED));
         if(!validations.isEmpty())target.addView(label(this,ProjectAutomation.action(validations.get(0).optString("next_action")),13,TEXT));
     }
-    private void projectMerger(String project){
+    private void projectMerger(String project){projectMerger(project,-1);}
+    private void projectMerger(String project,long validationIntegration){
         screen("Projekt-Merger",this::showSection,find("projects",project));
-        int started=generation;
+        if(!new IntentFlow(snapshot).supports(ProjectAutomation.MERGER_CAPABILITY)){
+            text("Diese Factory-Version unterstützt den Projekt-Merger noch nicht.");return;
+        }
         LinearLayout timeline=new LinearLayout(this);timeline.setOrientation(LinearLayout.VERTICAL);addControl(page,timeline,true);
+        TextView status=label(this,"Der Projekt-Merger wird geladen …",14,MUTED);addControl(page,status,true);
+        Button retryMerger=FactoryStyle.button(this,"Merger-Vorbereitung erneut starten",false);
+        addControl(page,retryMerger,false);retryMerger.setVisibility(View.GONE);
+        retryMerger.setOnClickListener(v->{try{write("/v1/projects/"+project+"/merger/retry",newRequest());}
+            catch(Exception failure){toast("Merger-Wiederholung konnte nicht vorbereitet werden.");}});
         EditText prompt=new EditText(this);FactoryStyle.input(prompt,"Projekt-Merger unterstützen …");
         prompt.setMinLines(2);addControl(page,prompt,true);
+        String path="/v1/projects/"+project+"/merger/prompt";
+        try{
+            String key=sessionDraftKey(api().base,path);
+            prompt.setText(IntentFlow.field(vault.get(key),"prompt"));
+            prompt.addTextChangedListener(new android.text.TextWatcher(){
+                @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                @Override public void onTextChanged(CharSequence s,int start,int before,int count){
+                    try{vault.put(key,s.length()==0?null:new JSONObject().put("prompt",s.toString()));}
+                    catch(Exception failure){toast("Merger-Prompt-Entwurf konnte nicht gespeichert werden.");}
+                }
+                @Override public void afterTextChanged(android.text.Editable s){}
+            });
+        }catch(Exception failure){toast("Merger-Prompt-Entwurf konnte nicht geladen werden.");}
         button("Senden",()->{
             if(prompt.getText().toString().trim().isEmpty())return;
-            try{
-                JSONObject body=newRequest().put("prompt",prompt.getText().toString());
-                background(()->{try{
-                    api().request("POST","/v1/projects/"+project+"/merger/prompt",body);
-                    ui(()->{if(generation==started){prompt.setText("");toast("Prompt für den Projekt-Merger eingereiht.");}});
-                }catch(Exception failure){ui(()->toast("Merger-Prompt konnte nicht eingereiht werden."));}});
-            }catch(Exception failure){toast("Merger-Prompt konnte nicht vorbereitet werden.");}
+            if(!online){toast("Keine Verbindung zur Factory. Der Prompt bleibt als Entwurf erhalten.");return;}
+            try{write(path,newRequest().put("prompt",prompt.getText().toString()));}
+            catch(Exception failure){toast("Merger-Prompt konnte nicht vorbereitet werden.");}
         });
         button("Projekt-Engineer öffnen",()->openProjectEngineer(project));
-        Set<String> expanded=new HashSet<>();
-        Set<String> seenValidations=new HashSet<>();
-        long[] before={0};
-        Runnable poll=new Runnable(){
-            @Override public void run(){
-                if(generation!=started||!foreground)return;
-                if(!online){connectionHandler.postDelayed(this,2000);return;}
-                background(()->{try{
+        mergerTimeline=new MergerTimeline(project,validationIntegration,timeline,status,retryMerger,prompt);
+        mergerTimeline.schedule(0);
+    }
+    private final class MergerTimeline implements Runnable {
+        final String project;
+        final LinearLayout timeline;
+        final TextView status;
+        final Button retryMerger;
+        final EditText prompt;
+        final Set<String> expanded=new HashSet<>();
+        long before,focusIntegration;
+        boolean reading;
+        String renderedPage;
+        MergerTimeline(String project,long focusIntegration,LinearLayout timeline,TextView status,Button retryMerger,EditText prompt){
+            this.project=project;this.focusIntegration=focusIntegration;this.timeline=timeline;this.status=status;this.retryMerger=retryMerger;this.prompt=prompt;
+        }
+        void schedule(long delay){if(foreground&&!reading&&mergerTimeline==this){connectionHandler.removeCallbacks(this);connectionHandler.postDelayed(this,delay);}}
+        void page(long cursor){before=cursor;schedule(0);}
+        @Override public void run(){
+            if(mergerTimeline!=this||!foreground||reading)return;
+            if(!online){retryMerger.setEnabled(false);notice("Keine Verbindung zur Factory. Der Abruf wird nach der Wiederverbindung fortgesetzt.");schedule(3000);return;}
+            long cursor=before;
+            reading=true;
+            background(()->{try{
                     JSONObject body=new JSONObject().put("timeline",true);
-                    if(before[0]>0)body.put("git_before",before[0]);
+                    if(cursor>0)body.put("git_before",cursor);
                     JSONObject view=api().request("POST","/v1/projects/"+project+"/merger/open",body);
-                    ui(()->{if(generation!=started)return;
-                        timeline.removeAllViews();
-                        for(ProjectAutomation.TimelineEntry entry:ProjectAutomation.timeline(view)){
-                            JSONObject operation=entry.value;
-                            if("git_operations".equals(entry.kind)){
-                            automationBlock(timeline,"git/"+operation.optLong("sequence"),
-                                "Factory · Git · "+(operation.optInt("exit_code",-1)==0?"Erfolgreich":"Exit "+operation.optInt("exit_code",-1)),
-                                "$ git "+operation.optJSONArray("arguments")+"\n"+operation.optString("directory"),
-                                operation.optInt("exit_code",-1)==0?GREEN:RED,expanded);
-                            }else if("validations".equals(entry.kind)){
-                             JSONObject run=entry.value;
-                             String validationKey="validation/"+run.optString("id");
-                             if(seenValidations.add(validationKey)&&"running".equals(run.optString("state")))
-                                 expanded.add(validationKey);
-                            automationBlock(timeline,"validation/"+run.optString("id"),
+                    ui(()->complete(cursor,view,null));
+                }catch(Exception failure){
+                    String reason=failure instanceof Api.HttpFailure http?"HTTP "+http.status:failure.getClass().getSimpleName();
+                    ui(()->complete(cursor,null,reason));
+                }});
+        }
+        void notice(String text){status.setText(text);status.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);}
+        void complete(long cursor,JSONObject view,String error){
+            reading=false;
+            if(mergerTimeline!=this)return;
+            if(cursor!=before){schedule(0);return;}
+            if(error!=null){notice("Merger-Daten konnten nicht geladen werden ("+error+"). Der Abruf wird wiederholt.");schedule(10000);return;}
+            render(view);schedule(3000);
+        }
+        void render(JSONObject view){
+            JSONObject focus=focusIntegration<0?null:ProjectAutomation.validationToOpen(view,focusIntegration);
+            String focusKey=focus==null?null:"validation/"+focus.optString("id");
+            if(focusKey!=null){focusIntegration=-1;expanded.add(focusKey);}
+            String pageKey=before+":"+view;
+            String blocker=IntentFlow.field(view,"blocker");
+            List<ProjectAutomation.TimelineEntry> entries=ProjectAutomation.timeline(view);
+            JSONObject progress=ProjectAutomation.integrationProgress(view);
+            boolean retry=List.of("workspace_failed","prompt_unconfirmed").contains(blocker);
+            retryMerger.setVisibility(retry?View.VISIBLE:View.GONE);retryMerger.setEnabled(online);
+            retryMerger.setText("prompt_unconfirmed".equals(blocker)?"Prüfen und bei fehlender Zustellung erneut senden":"Merger-Vorbereitung erneut starten");
+            notice(!blocker.isEmpty()?ProjectAutomation.blocker(blocker)
+                :focusIntegration>=0?"Für diese Integration liegt noch kein Prüfprotokoll vor."
+                :view.optBoolean("preparing")?"Der Projekt-Merger bereitet seinen Arbeitsbereich vor."
+                :entries.isEmpty()&&progress==null&&IntentFlow.field(view,"root").isEmpty()?"Noch keine Merger-Schritte vorhanden.":"");
+            if(pageKey.equals(renderedPage)&&focusKey==null)return;
+            renderedPage=pageKey;
+            Map<String,Integer> logOffsets=new HashMap<>();
+            for(int i=0;i<timeline.getChildCount();i++){
+                View item=timeline.getChildAt(i);
+                if(item.getTag() instanceof String key&&item instanceof LinearLayout block
+                    &&block.getChildAt(1) instanceof ScrollView log&&log.getVisibility()==View.VISIBLE)logOffsets.put(key,log.getScrollY());
+            }
+            timeline.removeAllViews();
+            View focusRow=null;
+            for(ProjectAutomation.TimelineEntry entry:entries){
+                JSONObject operation=entry.value;
+                switch(entry.kind){
+                    case "git_operations" -> automationBlock(timeline,"git/"+operation.optLong("sequence"),
+                        "Factory · Git · "+ProjectAutomation.gitStatus(operation),ProjectAutomation.gitDetails(operation),
+                        operation.optInt("exit_code",-1)==0&&!operation.optBoolean("spawn_failed")?GREEN:RED,expanded);
+                    case "validations" -> {
+                        JSONObject run=operation;
+                        String key="validation/"+run.optString("id");
+                        View row=automationBlock(timeline,key,
                                 "Factory · Integrationsvalidierung · "+ProjectAutomation.status(run.optString("state")),
                                 ProjectAutomation.details(run),ProjectAutomation.color(run.optString("state")),expanded);
-                            }else{
-                            JSONObject event=entry.value;
-                            String step=event.optString("step");
-                            automationBlock(timeline,"integration/"+event.optLong("sequence"),
-                                "Factory · "+("factory_merged".equals(step)?"Geprüften Commit übernommen":step),
-                                event.optString("commit")+"\n"+IntentFlow.field(event,"blocker"),PURPLE,expanded);
-                            }
+                        if(key.equals(focusKey))focusRow=row;
+                    }
+                    default -> {
+                        String step=operation.optString("step");
+                        List<String> details=new ArrayList<>(List.of("#"+operation.optLong("integration")+" · "+operation.optString("commit")));
+                        for(String key:List.of("branch","directory","blocker")){
+                            String value=IntentFlow.field(operation,key);if(!value.isEmpty())details.add(value);
                         }
-                        if(before[0]>0){
-                            TextView latest=label(MainActivity.this,"Neueste Schritte",14,BLUE);
-                            latest.setOnClickListener(v->before[0]=0);timeline.addView(latest);
-                        }
-                        long next=view.optLong("git_next_before");
-                        if(next>0){
-                            TextView older=label(MainActivity.this,"Ältere Schritte",14,BLUE);
-                            older.setOnClickListener(v->before[0]=next);timeline.addView(older);
-                        }
-                        String root=IntentFlow.field(view,"root");
-                        if(!root.isEmpty()){
-                            TextView history=label(MainActivity.this,"Merger-Unterhaltung öffnen",14,BLUE);
-                            history.setOnClickListener(v->archive(root,0,null,()->projectMerger(project)));timeline.addView(history);
-                        }
-                        if(timeline.getChildCount()==0)timeline.addView(label(MainActivity.this,
-                            "Der Projekt-Merger bereitet seinen Arbeitsbereich vor.",14,MUTED));
-                        connectionHandler.postDelayed(this,1000);
-                    });
-                }catch(Exception failure){ui(()->{if(generation==started){
-                    timeline.removeAllViews();timeline.addView(label(MainActivity.this,
-                        "Merger-Daten konnten nicht geladen werden. Verbindung wird erneut geprüft.",14,RED));
-                    connectionHandler.postDelayed(this,3000);
-                }});}});
+                        automationBlock(timeline,"integration/"+operation.optLong("sequence"),
+                            "Factory · "+("factory_merged".equals(step)?"Geprüften Commit übernommen":step),
+                            String.join("\n",details),PURPLE,expanded);
+                    }
+                }
             }
-        };
-        poll.run();
+            if(progress!=null){
+                String state=ProjectAutomation.integrationStatus(progress), blocked=IntentFlow.field(progress,"blocker");
+                String reason=blocked.isEmpty()||"target_main".equals(blocked)?IntentFlow.field(progress,"delivery_reason"):ProjectAutomation.blocker(blocked);
+                long integration=progress.optLong("integration");
+                automationBlock(timeline,"progress/"+integration,"Factory · Git Merge · "+(blocked.isEmpty()?state:"Blockiert"),
+                    "#"+integration+" · "+(reason.isEmpty()?state:reason),blocked.isEmpty()?PURPLE:AMBER,expanded);
+            }
+            if(before>0)button(timeline,"Neueste Schritte",()->page(0));
+            long next=view.optLong("git_next_before");
+            if(next>0)button(timeline,"Ältere Schritte",()->page(next));
+            String root=IntentFlow.field(view,"root");
+            if(!root.isEmpty())button(timeline,"Merger-Unterhaltung öffnen",()->archive(root,0,null,()->projectMerger(project)));
+            for(Map.Entry<String,Integer> saved:logOffsets.entrySet()){
+                View item=timeline.findViewWithTag(saved.getKey());
+                if(item instanceof LinearLayout block&&block.getChildAt(1) instanceof ScrollView log)
+                    log.post(()->log.scrollTo(0,saved.getValue()));
+            }
+            if(focusRow!=null){
+                View row=focusRow;
+                row.post(()->row.requestRectangleOnScreen(new android.graphics.Rect(0,0,row.getWidth(),row.getHeight()),true));
+            }
+        }
     }
-    private void automationBlock(LinearLayout target,String key,String title,String details,int statusColor,Set<String> expanded){
+    private View automationBlock(LinearLayout target,String key,String title,String details,int statusColor,Set<String> expanded){
         LinearLayout block=new LinearLayout(this);block.setOrientation(LinearLayout.VERTICAL);
+        block.setTag(key);
         block.setPadding(dp(12),dp(6),dp(12),dp(6));block.setBackground(fill(this,0xff231930,0));
         int separator=title.lastIndexOf(" · ");
         String heading=separator>0?title.substring(0,separator):title;
@@ -2533,12 +2664,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         headingRow.addView(header,new LinearLayout.LayoutParams(0,-2,1));
         if(separator>0)headingRow.addView(statusPill(this,title.substring(separator+3),statusColor));
         block.addView(headingRow);
-        TextView output=label(this,details,14,TEXT);output.setTypeface(android.graphics.Typeface.MONOSPACE);
-        output.setTextIsSelectable(true);output.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);block.addView(output);
+        ScrollView output=new ScrollView(this){
+            @Override protected void onMeasure(int width,int height){
+                int cap=dp(320);
+                if(MeasureSpec.getMode(height)!=MeasureSpec.UNSPECIFIED)cap=Math.min(cap,MeasureSpec.getSize(height));
+                super.onMeasure(width,MeasureSpec.makeMeasureSpec(cap,MeasureSpec.AT_MOST));
+            }
+            @Override public boolean dispatchTouchEvent(MotionEvent event){
+                if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&(canScrollVertically(1)||canScrollVertically(-1)))
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                return super.dispatchTouchEvent(event);
+            }
+        };
+        TextView log=label(this,details,14,TEXT);log.setTypeface(android.graphics.Typeface.MONOSPACE);log.setTextIsSelectable(true);
+        output.addView(log);output.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);block.addView(output);
         header.setContentDescription(title);
         headingRow.setOnClickListener(v->{if(expanded.contains(key))expanded.remove(key);else expanded.add(key);
             output.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);});
         target.addView(block,new LinearLayout.LayoutParams(-1,-2));
+        return block;
     }
     private void releases(){
         section=Section.RELEASES;sectionScreen("Releases");
@@ -2565,6 +2709,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }catch(Exception e){message("Release-Daten konnten nicht geladen werden.");}
     }
     private void renderReleases(JSONObject data){
+        renderReleaseMenu(data);
         if(releaseList==null)return;
         LinearLayout list=releaseList;list.removeAllViews();
         String project=projectId;
@@ -4968,6 +5113,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String reason=path.equals("/v1/projects")?"Das Projekt wird gerade angelegt."
                 :path.endsWith("/pause")?body.optBoolean("paused")?"Das Projekt wird gerade pausiert.":"Das Projekt wird gerade fortgesetzt."
                 :releaseMutationPath(path)?"Der Release-Auftrag wird gerade übermittelt."
+                :ProjectAutomation.mergerPrompt(path)||ProjectAutomation.mergerRetry(path)?"Der Merger-Auftrag wird gerade übermittelt."
                 :"DELETE".equals(method)?"Das Projekt wird gerade gelöscht.":"Die Projekteinstellungen werden gerade gespeichert.";
             retry(reason);
         }else retry(sessionPromptPath(path)||liveConversation!=null&&path.startsWith("/v1/questions/")
@@ -5015,7 +5161,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!client.base.equals(pending.getString("base")))return;
         String path=pending.getString("path"), method=pending.optString("method","POST");
         boolean create=path.equals("/v1/projects"), releaseMutation=releaseMutationPath(path);
-        boolean projectMutation=create||path.startsWith("/v1/projects/")&&!releaseMutation;
+        boolean mergerPrompt=ProjectAutomation.mergerPrompt(path),mergerRetry=ProjectAutomation.mergerRetry(path);
+        boolean projectMutation=create||path.startsWith("/v1/projects/")&&!releaseMutation&&!mergerPrompt&&!mergerRetry;
         JSONObject result;
         try{result=new Outbox(vault).send(client,reconcile);}
         catch(Exception failure){
@@ -5033,7 +5180,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         toast("Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an.");
                     }
                 }else if(rejected){
-                    toast(projectMutation?"Öffne die Projekteinstellungen und prüfe den aktuellen Projektstatus."
+                    toast(mergerPrompt?"Die Factory hat den Merger-Prompt abgelehnt ("+failure.getMessage()+"). Der Entwurf bleibt erhalten."
+                        :mergerRetry?"Die Factory hat die Merger-Wiederholung abgelehnt ("+failure.getMessage()+")."
+                        :projectMutation?"Öffne die Projekteinstellungen und prüfe den aktuellen Projektstatus."
                         :releaseMutation?"Öffne Releases und prüfe Lauf und Runner-Verbindung."
                         :sessionPromptPath(path)?"Öffne die Session erneut und prüfe die Steuerung. Der Prompt-Entwurf bleibt erhalten."
                         :path.startsWith("/v1/questions/")?"Öffne die Frage erneut und prüfe, ob sie noch offen ist."
@@ -5046,6 +5195,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }else if(!reconcile)deliveryNotice();
             });
             return;
+        }
+        if(mergerPrompt||mergerRetry){
+            JSONObject submitted=pending.getJSONObject("body");
+            ui(()->{
+                if(generation==started&&reason!=null)loading(false);
+                try{
+                    if(!client.base.equals(api().base))return;
+                    MergerTimeline active=mergerTimeline;
+                    if(mergerPrompt&&clearSentDraft(sessionDraftKey(client.base,path),submitted,submitted,"prompt")&&active!=null
+                        &&path.equals("/v1/projects/"+active.project+"/merger/prompt")&&submitted.optString("prompt").contentEquals(active.prompt.getText()))
+                        active.prompt.setText("");
+                    if(active!=null&&path.startsWith("/v1/projects/"+active.project+"/merger/"))active.schedule(0);
+                    toast(mergerPrompt?"Prompt für den Projekt-Merger eingereiht.":"Merger-Wiederholung angefordert.");
+                }catch(Exception failure){toast("Auftrag übermittelt. Der lokale Merger-Entwurf konnte nicht abgeglichen werden.");}
+            });return;
         }
         if(path.startsWith("/v1/questions/")){
             ui(()->{
@@ -5149,6 +5313,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ui(()->{
                 if(reconcile&&generation!=started)return;
                 if(path.endsWith("/release-agent")||path.endsWith("/project-engineer")||path.equals("/v1/directs")){
+                    if(generation!=started||!Objects.equals(projectId,IntentFlow.field(result,"project_id"))){
+                        if(generation==started)loading(false);
+                        markSnapshotDirty();return;
+                    }
                     openDirect=result.optString("id");
                     directSession(result);
                     return;
