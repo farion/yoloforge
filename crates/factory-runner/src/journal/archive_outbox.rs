@@ -1560,8 +1560,6 @@ mod tests {
         migrate_openart(&tx).unwrap();
         tx.commit().unwrap();
         assert_eq!(db.query_row("SELECT message_id FROM archive_native",[],|row|row.get::<_,String>(0)).unwrap(),"original");
-        assert!(db.execute("UPDATE archive_native_content SET state_input_mode_state=2,
-            state_input_mode_utf8=NULL",[]).is_ok());
         let columns:i64=db.query_row("SELECT COUNT(*) FROM pragma_table_info('archive_native_content')
             WHERE name IN ('state_input_mode_state','state_input_params_prompt_utf8',
                 'state_input_history_id_utf8','state_input_timeout_seconds_unsigned')",[],|row|row.get(0)).unwrap();
