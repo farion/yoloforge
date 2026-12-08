@@ -34,6 +34,16 @@ fn submission(project: ProjectId, draft: bool) -> SubmitTask {
     }
 }
 
+fn assert_no_implementation(store: &Store, ticket: TicketId) {
+    let snapshot=store.snapshot().unwrap();
+    assert!(snapshot.tickets.iter().find(|t|t.id==ticket).unwrap().execution_command.is_none());
+    // Draft naming is independent of implementation and may prepare its
+    // read-only controller while the draft itself remains unassigned.
+    assert!(snapshot.streams.iter().all(|s|s.ticket_ids.is_empty()));
+    assert!(snapshot.commands.iter().all(|c|c.kind==CommandKind::PrepareWorkspace
+        || c.agent_spec.as_ref().is_some_and(|s|s.role=="orchestrator" && s.read_only)));
+}
+
 #[test]
 fn opening_a_queued_editor_does_not_block_the_scheduler_or_change_the_revision() {
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
@@ -103,7 +113,7 @@ fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release
     );
     store.autostart_runner(RunnerId::new()).unwrap();
     store.scheduler_tick().unwrap();
-    assert!(store.snapshot().unwrap().commands.is_empty());
+    assert_no_implementation(&store,original.id);
     assert!(store
         .create_stream(CreateStream {
             request_id: RequestId::new(),
@@ -337,7 +347,7 @@ fn drafts_survive_restart_cannot_be_scheduled_or_manually_assigned_and_release_i
     assert_eq!(store.submit_task(draft).unwrap(), ticket);
     store.autostart_runner(runner).unwrap();
     store.scheduler_tick().unwrap();
-    assert!(store.snapshot().unwrap().commands.is_empty());
+    assert_no_implementation(&store,ticket.id);
     assert!(matches!(
         store.create_stream(CreateStream {
             request_id: RequestId::new(),

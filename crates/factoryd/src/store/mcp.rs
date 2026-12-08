@@ -483,6 +483,10 @@ mod tests {
             )
             .unwrap());
         }
+        // Naming is tested separately. These saved drafts already have titles
+        // so the pending workspace below belongs to the MCP-selected intent.
+        store.0.get().unwrap().execute("UPDATE tickets SET intent_title=title
+            WHERE project_id=$1",[project.id.to_string()]).unwrap();
         store.autostart_runner(runner).unwrap();
         store.autostart_runner(another).unwrap();
         store.observe_mcp_runner(another, true, false).unwrap();

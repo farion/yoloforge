@@ -112,6 +112,9 @@ fn recovery_only_turn_returns_to_review_but_an_interview_stays_manual() {
     for prompt in ["continue","interviewe mich weiter"] {
         let (dir,s,ticket,first)=handoff_fixture();
         handoff_start(&s,&first);
+        s.set_session_manual(first.id,SetSessionManual {
+            request_id:RequestId::new(),manual:true,
+        }).unwrap();
         agent_reply(&s,&first,&format!("{PUBLICATION_PREPARED_PREFIX}\nInitial work"));
         final_archive(&s,&first);
         let next=s.prompt_manual_session(first.id,PromptSession {
@@ -2886,7 +2889,8 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_intents_not_assig
         include_project_knowledge: false,
         task: submission("Draft only"), draft: true, files: vec![], edit_token: None,
     }).unwrap();
-    assert!(wakeup.notified().now_or_never().is_none());
+    assert!(wakeup.notified().now_or_never().is_some(),
+        "Saving a draft wakes the independent title generator, not implementation");
     assert!(store.save_task(submission("")).is_err());
     assert!(wakeup.notified().now_or_never().is_none());
     let task = store.save_task(submission("Route this intent")).unwrap();

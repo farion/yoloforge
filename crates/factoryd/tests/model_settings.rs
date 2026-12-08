@@ -249,7 +249,8 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
         phase: AgentPhase::Succeeded, summary: r#"{"action":"approve"}"#.into(),
     }});
     store.scheduler_tick().unwrap();
-    let publication = store.pending(runner).unwrap().pop().unwrap();
+    let publication = store.pending(runner).unwrap().into_iter()
+        .find(|c|direct_merge_source(c)==Some(work.id)).unwrap();
     assert_eq!(publication.agent_spec.as_ref().unwrap().role, MERGER_ROLE);
     assert_eq!(direct_merge_source(&publication), Some(work.id));
     assert_eq!(publication.workspace_spec, work.workspace_spec);

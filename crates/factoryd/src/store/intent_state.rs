@@ -381,8 +381,8 @@ mod tests {
             assert_eq!(loaded.status,TicketState::DiscussionQueued);
             assert!(!loaded.status.permits("close"));
             assert!(!loaded.status.completed());
-        assert!(tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
-              [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
+            assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+                [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
         }
         for &state in TicketState::ALL {
             let (phase,attention):(String,bool)=tx.query_row(
@@ -563,7 +563,7 @@ mod tests {
         migrate(&tx).unwrap();
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainConfirmed);
         tx.execute("UPDATE tickets SET routing_note='arbitrary prose' WHERE id=$1",[ticket.id.to_string()]).unwrap();
-        assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+        assert!(tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
              [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
         // Simulate pre-86 rows in this one isolated schema. The one-time
         // classifier must retain the original prose, never replay the work.

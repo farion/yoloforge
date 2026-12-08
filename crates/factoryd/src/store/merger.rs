@@ -1007,9 +1007,9 @@ mod tests {
             let inbox=store.desktop_view(&factory_protocol::desktop_reads::ViewQuery {
                 view:"questions".into(),project:Some(project.id),..Default::default()
             }).unwrap();
-            assert!(inbox.inbox_order.iter().any(|row|
-                row.id==format!("unresolved/{}",earlier.id) || row.id==format!("problem/{}",earlier.id)),
-                "The typed checkout blocker must stay actionable: {:?}",inbox.inbox_order);
+            assert_eq!(store.task_payload(earlier.id).unwrap().status,TicketState::IntegrationCheckoutBlocked);
+            assert!(!inbox.snapshot.intent_problems.iter().any(|problem|problem.ticket_id==earlier.id),
+                "Automatic Merger recovery must not request a generic user decision");
             let request=ReturnIntentToDraft {
                 expected_revision:store.task_payload(earlier.id).unwrap().revision,..request
             };

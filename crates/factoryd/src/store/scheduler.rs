@@ -917,12 +917,8 @@ mod automatic_runner_tests {
                     path: "/target/orchestrator".into(), branch: controller_spec.branch.clone(), base_commit: "b".repeat(40),
                 }});
                 store.scheduler_tick().unwrap();
-                let baseline = store.pending(target).unwrap().into_iter()
-                    .find(|c| c.stream_id == controller.stream_id).unwrap();
-                assert_eq!(baseline.kind,CommandKind::Checkpoint);
-                store.acknowledge(target, baseline.id, ack(&baseline)).unwrap();
-                complete(&baseline, CommandOutput::CheckpointError {checkpoint_error:"Optional backup unavailable".into()});
-                store.scheduler_tick().unwrap();
+                // Title-only controllers read the imported source directly;
+                // they do not create an Implementer's baseline checkpoint.
                 let title = store.pending(target).unwrap().into_iter().find(|c|
                     c.stream_id == controller.stream_id && c.agent_spec.as_ref()
                         .is_some_and(|spec| spec.role == "orchestrator")).unwrap();
@@ -1171,6 +1167,7 @@ mod automatic_runner_tests {
         submit.task.expected_revision = draft.revision;
         let queued = store.submit_task(submit).unwrap();
         assert_eq!(queued.requested_runner, Some(chosen));
+        store.autostart_runner(default).unwrap();
         store.scheduler_tick().unwrap();
         let waiting = store.snapshot().unwrap().tickets.into_iter().find(|t| t.id == queued.id).unwrap();
         assert_eq!(waiting.status, TicketState::WaitingRunner);
