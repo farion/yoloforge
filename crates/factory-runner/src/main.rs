@@ -1314,10 +1314,6 @@ async fn run(mut args: Args) -> Result<()> {
                             // Dispatch can discover an expired lease before the
                             // independent heartbeat does. Keep the journal and
                             // reacquire the lease before polling the same work.
-                            registration = None;
-                            delay = Duration::from_secs(3);
-                        }
-                        Some(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, code: None, .. }) => {
                             eprintln!("Factory returned an unstructured 404 during command processing; renewing runner registration, journal retained: {error:#}");
                             registration = None;
                             delay = Duration::from_secs(3);
@@ -1368,22 +1364,9 @@ async fn run(mut args: Args) -> Result<()> {
                 delay = Duration::from_secs(3);
             }
             Err(error) if heartbeat::registration_lost(&error) => {
+                eprintln!("Factory runner registration expired or returned 404; renewing registration: {error}");
                 registration = None;
                 delay = Duration::from_millis(100);
-            }
-            Err(ClientError::Http { status, code: None, .. })
-                if status.as_u16() == 404 =>
-            {
-                // A proxy or older Factory can lose the registration without
-                // returning the structured NotFound error. Discard the lease,
-                // not the process or its journal.
-                if registration.is_some() {
-                    eprintln!("Factory heartbeat returned an unstructured 404; renewing runner registration");
-                } else {
-                    eprintln!("Factory registration returned an unstructured 404; retrying without starting work");
-                }
-                registration = None;
-                delay = Duration::from_secs(3);
             }
             Err(ClientError::Http { status, .. }) if status.is_server_error() => {
                 delay = Duration::from_secs(3);
