@@ -107,6 +107,14 @@ fn handoff_ack(s: &Store, command: &RunnerCommand, question: &Question) {
     }).unwrap();
 }
 
+// Exercise explicit review actions at their supported decision point. Automatic
+// queued reviews intentionally do not offer Validate/Merge in the state contract.
+fn blocked_review_fixture(path:&std::path::Path,ticket:TicketId) {
+    let db=factoryd::database::Connection::open_test(path).unwrap();
+    assert_eq!(db.execute("UPDATE tickets SET status='validation_blocked'
+        WHERE id=$1 AND status='validation_queued'",[ticket.to_string()]).unwrap(),1);
+}
+
 #[test]
 fn recovery_only_turn_returns_to_review_but_an_interview_stays_manual() {
     for prompt in ["continue","interviewe mich weiter"] {
@@ -338,7 +346,9 @@ fn configure_models(s: &Store) {
 
 #[tokio::test]
 async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work() {
-    let s = Store::open_test(std::path::Path::new(":memory:")).unwrap();
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("db");
+    let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Explicit actions".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -383,6 +393,10 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
     assert_ne!(s.task_payload(normal.id).unwrap().execution_command, Some(implementer.id));
     agent_reply(&s, &implementer, &format!("{PUBLICATION_PREPARED_PREFIX}\nImplementation report"));
     let current = s.task_payload(ticket.id).unwrap();
+    assert!(s.run_intent_action(ticket.id,RunIntentAction {
+        request_id:RequestId::new(),expected_revision:current.revision,action:IntentAction::Validate,
+    },None).is_err(),"Do not duplicate an automatically queued review");
+    blocked_review_fixture(&path,ticket.id);
     let validating = s.run_intent_action(ticket.id, RunIntentAction { request_id: RequestId::new(),
         expected_revision: current.revision, action: IntentAction::Validate }, None).unwrap();
     assert_eq!((validating.status, validating.execution_command), (TicketState::ValidationManualQueued, Some(implementer.id)));
@@ -422,7 +436,9 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
 
 #[test]
 fn explicit_merge_uses_only_the_confirmed_snapshot_and_does_not_require_a_reviewer() {
-    let s = Store::open_test(std::path::Path::new(":memory:")).unwrap();
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("db");
+    let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Manual approval".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -440,6 +456,7 @@ fn explicit_merge_uses_only_the_confirmed_snapshot_and_does_not_require_a_review
     let implementer = s.pending(runner).unwrap().pop().unwrap();
     let stale = s.task_payload(ticket.id).unwrap().revision;
     agent_reply(&s, &implementer, &format!("{PUBLICATION_PREPARED_PREFIX}\nImplementation report"));
+    blocked_review_fixture(&path,ticket.id);
     let current = s.task_payload(ticket.id).unwrap();
     let device = DeviceId::new();
     let merge = |revision| RunIntentAction { request_id: RequestId::new(), expected_revision: revision, action: IntentAction::Merge };
