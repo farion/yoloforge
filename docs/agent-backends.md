@@ -691,7 +691,9 @@ damit Handoffs nicht auf eine Freigabe warten.
 Intents brauchen einen Anbieter und ein Modell aus dem Factory-Katalog. Dafür
 gibt es den schlüssellosen Zugang `claude-code`
 (`factory_protocol::models::CLAUDE_CODE_ACCESS`) mit den festen Modellen
-`sonnet`, `opus` und `haiku`. Claude Code löst diese Aliase selbst auf.
+`sonnet`, `fable`, `opus` und `haiku`. Claude Code löst diese Aliase selbst
+auf. Ein bereits angelegter Zugang behält seine Modellliste; neue Modelle
+erscheinen erst nach Löschen und erneutem Hinzufügen.
 Hinzufügen in der GUI unter Einstellungen → Modelle → „Claude Code (Abo)“
 (Endpunkt `POST /v1/model-settings/claude-code`, Admin wie bei OpenCode
 Free). Die Factory speichert keinen Schlüssel; der Status ist `ready`, sobald
