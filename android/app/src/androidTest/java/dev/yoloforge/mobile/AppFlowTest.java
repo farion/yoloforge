@@ -2036,7 +2036,7 @@ public final class AppFlowTest {
         assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<display.widthPixels);
     }
 
-    @Test public void draftCardOpensDetailsAndEditingRequiresItsOwnAction()throws Exception{
+    @Test public void draftCardOpensPrefilledEditorAndManagementRemainsSeparate()throws Exception{
         withDelayedFactory((factory,vault)->{
             String draftNote="Entwurf — noch nicht freigegeben";
             JSONObject fixture=new JSONObject(snapshot(false));
@@ -2048,23 +2048,25 @@ public final class AppFlowTest {
             click("Anmelden");click("Navigation öffnen");click("Intents");click("Entwurf");
             ViewGroup card=(ViewGroup)waitView("Testintent",false);
             View[] title={null};
-            instrument.runOnMainSync(()->title[0]=findLabel(card.getChildAt(0),"Testintent"));
+            instrument.runOnMainSync(()->title[0]=findLabel(card.getChildAt(1),"Testintent"));
             assertNotNull(title[0]);
-            tap(center(title[0]));
-            windowControl("Entwurf bearbeiten",false);
-            assertEquals(0,factory.count("POST /v1/tasks/intent/edit"));
             String editResponse=new JSONObject().put("ticket",ticket).put("edit_token","test-edit-token").toString();
             try(var request=factory.hold("POST /v1/tasks/intent/edit",200,editResponse)){
-                click("Entwurf bearbeiten");
+                tap(center(title[0]));
                 request.await();
                 JSONObject body=new JSONObject(request.body);
                 assertEquals(ticket.getLong("revision"),body.getLong("expected_revision"));
                 assertFalse(body.optBoolean("keep_queued"));
                 request.assertSingleRequest();
             }
-            waitView("Was soll bearbeitet werden?",true);
+            EditText editor=(EditText)waitView("Was soll bearbeitet werden?",true);
+            instrument.runOnMainSync(()->{
+                assertEquals("Testintent",editor.getText().toString());
+                assertFalse(hasLabel(activity.getWindow().getDecorView(),"Verlauf"));
+            });
             assertEquals(0,factory.count("POST /v1/tasks/submit"));
             click("Zurück");
+            click("Entwurf verwalten");
             View edit=windowControl("Entwurf bearbeiten",false);
             View more=windowControl("Weitere Intent-Aktionen",false);
             View back=windowControl("Zurück",false);
@@ -2079,9 +2081,8 @@ public final class AppFlowTest {
                 View root=activity.getWindow().getDecorView();
                 assertFalse(hasLabel(root,"Intent löschen"));
                 assertFalse(hasLabel(root,draftNote));
-                View number=findLabel(root,"DEMO-1"),badge=findLabel(root,status);
-                assertNotNull(number);assertNotNull(badge);
-                assertEquals(FactoryStyle.dp(activity,8),badge.getTop()-number.getBottom());
+                assertNotNull(findLabel(root,"DEMO-1 · Testintent"));
+                assertNotNull(findLabel(root,status));
                 for(String metadata:new String[]{"Modell: Default","Runner: Auto Runner"}){
                     View view=findLabel(root,metadata);
                     assertTrue("Missing intent metadata: "+metadata,view instanceof TextView);
@@ -2090,6 +2091,7 @@ public final class AppFlowTest {
                     assertTrue(label.getTypeface().isItalic());
                 }
             });
+            assertEquals(1,factory.count("POST /v1/tasks/intent/edit"));
             openAndDismissCompactIntentDeleteDialog();
             assertEquals(0,factory.count("DELETE /v1/tasks/intent/intent"));
         });
@@ -2136,10 +2138,10 @@ public final class AppFlowTest {
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"Verlauf"));
                 edited.setText("Unsent Android edit");
             });
-            click("Zurück");click("Entwurf bearbeiten");
+            click("Zurück");click("Android draft parity");
             EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->assertEquals("Unsent Android edit",restored.getText().toString()));
-            click("Zurück");openAndDismissCompactIntentDeleteDialog();
+            click("Zurück");click("Entwurf verwalten");openAndDismissCompactIntentDeleteDialog();
             waitView("Entwurf bearbeiten",false);
         }finally{instrument.runOnMainSync(()->activity.finish());}
     }
@@ -2190,7 +2192,7 @@ public final class AppFlowTest {
             click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");
             EditText reopened=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{assertEquals("Draft lock fixture",reopened.getText().toString());reopened.setText("Android after lock expiry");});
-            click("Speichern");waitView("Android after lock expiry",false);
+            selectIntentMode("Entwurf");click("Senden");waitView("Android after lock expiry",false);
         }finally{instrument.runOnMainSync(()->activity.finish());}
     }
     private void waitForProjectPause(String endpoint,String key,boolean paused)throws Exception{

@@ -6370,7 +6370,7 @@ fn check_intent_trash(state: CommandState) {
 }
 
 #[test]
-fn every_task_bucket_opens_the_unified_intent_view() {
+fn task_buckets_open_the_intent_view_or_draft_editor() {
     for (bucket, state) in [
         (TaskBucket::Current, TicketState::ImplementationNeedsReply),
         (TaskBucket::Current, TicketState::DiscussionQueued),
@@ -6435,12 +6435,13 @@ fn every_task_bucket_opens_the_unified_intent_view() {
                 },
             ],
         );
-        assert!(app.dialog.is_none());
-        assert!(app.settings.pending.is_empty());
         if draft {
-            assert_eq!(app.detail, Some(id));
+            assert!(matches!(app.dialog, Some(Dialog::TaskEditing { id: edited, enqueue: false, .. }) if edited == id));
+            assert!(app.detail.is_none());
             continue;
         }
+        assert!(app.dialog.is_none());
+        assert!(app.settings.pending.is_empty());
         let tab = &app.tabs[app.active_tab - 1];
         assert_eq!(tab.intent, Some(id));
         assert_eq!(tab.awaiting_session, no_run);
@@ -8619,9 +8620,10 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         };
         for _ in 0..3 { assert!(!draft_list_is_empty(&mut app)); }
         let open_draft = |app: &mut App| {
-            let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", draft.id)))).unwrap();
-            let _ = draw(app, click_events(card.left_center() + egui::vec2(6.0, 0.0)));
+            let manage: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-draft-manage", draft.id)))).unwrap();
+            let _ = draw(app, click_events(manage.center()));
             let _ = draw(app, vec![]);
+            assert_eq!(app.detail, Some(draft.id));
         };
         open_draft(&mut app);
         let queue: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-detail-queue", draft.id)))).unwrap();
@@ -8966,13 +8968,13 @@ fn pages_keep_the_breadcrumb_without_repeating_the_page_heading() {
 }
 
 #[test]
-fn drafts_offer_editing_without_optional_editable_task_metadata() {
+fn draft_cards_open_the_prefilled_editor_without_optional_editable_task_metadata() {
     for target in ["test-task-row-title", "test-task-row-prompt", "test-task-card"] {
-        assert_draft_details_offer_editing(target);
+        assert_draft_card_opens_editor(target);
     }
 }
 
-fn assert_draft_details_offer_editing(target: &str) {
+fn assert_draft_card_opens_editor(target: &str) {
     let mut app = fixture();
     app.online = true;
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -8985,6 +8987,7 @@ fn assert_draft_details_offer_editing(target: &str) {
     ticket.status = TicketState::Draft;
     ticket.execution_command = None;
     ticket.prompt = Some("This is the draft prompt".into());
+    let mut ticket = ticket.clone();
     let id = ticket.id;
     app.task_filter = TaskBucket::Draft.index();
     let ctx = app.backend.context().clone();
@@ -9007,12 +9010,11 @@ fn assert_draft_details_offer_editing(target: &str) {
     let rect: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new((target, id)))).unwrap();
     let pos = if target == "test-task-card" { rect.left_center() + egui::vec2(6.0, 0.0) } else { rect.center() };
     let _ = draw(&mut app, click_events(pos));
-    assert_eq!(app.detail, Some(id));
-    assert!(app.settings.pending.is_empty());
-    let _ = draw(&mut app, vec![]);
-    let edit: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-detail-edit", id)))).unwrap();
-    let _ = draw(&mut app, click_events(edit.center()));
-    assert!(matches!(app.dialog,Some(Dialog::TaskEditing {id:edited,..}) if edited==id), "{target}");
+    assert!(app.detail.is_none());
+    let Some(Dialog::TaskEditing { id: edited, request, enqueue: false }) = app.dialog else {
+        panic!("{target} must reserve the draft for editing");
+    };
+    assert_eq!(edited, id);
     assert!(app.tabs.is_empty());
     assert_eq!(app.settings.pending.len(), 1);
     assert_eq!(app.settings.pending[0].path, format!("/v1/tasks/{id}/edit"));
@@ -9020,6 +9022,21 @@ fn assert_draft_details_offer_editing(target: &str) {
         app.settings.task_drafts.is_empty(),
         "Never bypass the server reservation"
     );
+    let file = PromptFile::from_bytes("draft.txt".into(), b"Full attachment").unwrap();
+    ticket.files.push(file.clone());
+    ticket.revision.0 += 1;
+    let edit_token = serde_json::from_value(app.settings.pending[0].body["request_id"].clone()).unwrap();
+    app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(TaskEdit {
+        ticket, edit_token, local_mcps: vec![], include_project_knowledge: true,
+    }))));
+    app.receive();
+    let Some(Dialog::Task(task)) = &app.dialog else { panic!("Expected the shared intent composer"); };
+    assert!(!task.read_only);
+    assert_eq!(task.draft.ticket, Some(id));
+    assert_eq!(task.draft.prompt, "This is the draft prompt");
+    assert_eq!(task.draft.files, [file]);
+    assert!(task.draft.include_project_knowledge);
+    assert!(app.settings.pending.is_empty(), "Opening a draft does not submit it");
 }
 
 pub(crate) fn shape_text(shape: &egui::epaint::Shape, text: &mut Vec<String>) {

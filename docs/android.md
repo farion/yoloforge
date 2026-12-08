@@ -38,8 +38,10 @@ lokale Intent- und Antwortentwürfe bleiben erhalten.
   Technisch abgeschlossene Intents bleiben bis zur Abnahme sichtbar. Die Abnahme
   ist per Häkchen auf der Kachel und in der Liste oder über das Detailmenü möglich.
   Danach ist der Intent als „Abgeschlossen“ im Archiv auffindbar.
-- **Intents und Inbox:** Entwürfe öffnen ohne Verlauf; laufende und archivierte
-  Intents zeigen den Originalprompt und ihre Läufe. Für Probleme zeigt die App
+- **Intents und Inbox:** Ein Tipp auf einen Entwurf öffnet online direkt das
+  vorausgefüllte Intent-Formular ohne Verlauf. Weitere Aktionen bleiben über
+  **Entwurf verwalten** erreichbar. Laufende und archivierte Intents zeigen
+  den Originalprompt und ihre Läufe. Für Probleme zeigt die App
   serverseitig angebotene Lösungen, Wiederholung oder die Rückkehr zum Entwurf.
   Eine Diskussion hat ab der ersten OpenCode-Rückfrage einen Inbox-Eintrag.
   Er ist nur bei benötigter Eingabe offen und öffnet direkt die OpenCode-Session.
