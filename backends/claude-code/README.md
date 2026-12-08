@@ -96,7 +96,7 @@ factory-runner … --agent-backend claude-code --claude-sidecar backends/claude-
 - Nur Anthropic-Modelle: Andere Modellzugänge scheitern beim Anlegen der
   Session mit einer klaren Meldung.
 - Baseline-Regeln des Runners: `read`, `glob`, `grep`, `list`, `edit`, `bash`,
-  `todowrite`, `task` erlaubt; alles andere wird gefragt. Die Regeln der
+  `todowrite`, `task`, `toolsearch` erlaubt; alles andere wird gefragt. Die Regeln der
   Factory-Session (z. B. Read-only `* deny`) folgen danach und gewinnen.
 - Prompts aus `prompts/` bleiben unverändert. Zusätzlich hängt der Sidecar
   `prompts/shared/claude-code-tools.md` an den Claude-Code-Systemprompt an

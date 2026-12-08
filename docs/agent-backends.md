@@ -673,3 +673,15 @@ mit einer Anleitung ab. Tokens wie `CLAUDE_CODE_OAUTH_TOKEN` und
 `ANTHROPIC_AUTH_TOKEN` reicht er nicht mehr weiter. Rechtliche Einordnung im
 Sidecar-README. Geprüft: Start mit Claude Code 2.1.339, `/v1/info`; kein
 Modellaufruf.
+
+### 9.7 Erster Lauf mit echtem Claude Code (Abo)
+
+Manuell gegen den Sidecar (ohne Runner-Baseline, alle Tools fragen), Claude
+Code 2.1.339 mit claude.ai-Login: Write, Read und `factory_handoff` kamen
+als Permission-Anfragen an und liefen nach Freigabe; `outcome: succeeded`,
+letzte Assistant-Nachricht mit `finish: "stop"`, Datei korrekt angelegt.
+Damit ist bestätigt, dass die Hook-Entscheidung `ask` auch bei Tools, die
+Claude Code sonst selbst erlaubt, beim Runner ankommt. Claude lädt das
+Handoff-Tool vorher über das interne `ToolSearch`; es erscheint im
+Transkript als Klartext und ist jetzt Teil der Baseline (`toolsearch`),
+damit Handoffs nicht auf eine Freigabe warten.

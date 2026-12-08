@@ -15,7 +15,8 @@ const CAPABILITIES: &[Capability] = &[Capability::SessionArchive, Capability::Se
 /// worktree, everything else goes to the Factory. Session rules are appended
 /// after it and win (last matching rule), e.g. read-only `* deny`.
 pub fn baseline_rules() -> Value {
-    let allow = ["read", "glob", "grep", "list", "edit", "bash", "todowrite", "task"];
+    // toolsearch only loads deferred tool schemas (e.g. factory_handoff); asking would stall every handoff.
+    let allow = ["read", "glob", "grep", "list", "edit", "bash", "todowrite", "task", "toolsearch"];
     Value::Array(allow.iter().map(|action| json!({"action":action,"resource":"*","effect":"allow"})).collect())
 }
 
