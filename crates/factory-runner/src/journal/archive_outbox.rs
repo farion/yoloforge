@@ -1512,7 +1512,8 @@ mod tests {
         db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
         let mut old_lines=vec![];
         let mut skipping=false;
-        for line in DDL.lines() {
+        db.execute_batch(include_str!("archive_outbox.sql")).unwrap();
+        for line in include_str!("archive_native_legacy.sql").lines() {
             if line.starts_with("CREATE TABLE archive_native_content_tool_payload ")
                 || line.starts_with("CREATE TABLE archive_native_parts_tool_payload ") {skipping=true;}
             if skipping {
@@ -1532,8 +1533,8 @@ mod tests {
             VALUES(?1,0,0,2,?2,2,?3,2,2,2,?4)",
             params![legacy.to_string(),b"tool".as_slice(),b"read".as_slice(),b"legacy".as_slice()]).unwrap();
         let tx=db.transaction().unwrap();
-        migrate_tool_payload(&tx).unwrap();
-        migrate_tool_payload(&tx).unwrap();
+        migrate_generic_storage(&tx).unwrap();
+        migrate_generic_storage(&tx).unwrap();
         tx.commit().unwrap();
         let old_expected=json!({"id":"legacy","content":[{"type":"tool","name":"read",
             "state":{"input":{"path":"legacy"}}}]});
@@ -1557,9 +1558,13 @@ mod tests {
         let count:i64=db.query_row("SELECT COUNT(*) FROM archive_native_content_tool_payload
             WHERE command_id=?1",[id.to_string()],|r|r.get(0)).unwrap();
         assert!(count>20);
-        let legacy_state:i64=db.query_row("SELECT state_state FROM archive_native_content
-            WHERE command_id=?1",[id.to_string()],|r|r.get(0)).unwrap();
-        assert_eq!(legacy_state,0,"new tool values must not also be stored in legacy columns");
+        let legacy_columns:i64=db.query_row("SELECT COUNT(*) FROM pragma_table_info('archive_native_content')
+            WHERE name LIKE 'state_%' OR name LIKE 'input_%'",[],|r|r.get(0)).unwrap();
+        assert_eq!(legacy_columns,0,"obsolete adapter columns must be removed, not retained empty");
+        let legacy_tables:i64=db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+            AND (name LIKE 'archive_native_content_state_%' OR name LIKE 'archive_native_parts_state_%')",
+            [],|r|r.get(0)).unwrap();
+        assert_eq!(legacy_tables,0);
         assert!(db.execute("UPDATE archive_native_content_tool_payload SET parent_signed=position_1
             WHERE command_id=?1 AND parent_state=2",[id.to_string()]).is_err());
         drop(db);
