@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 27;
+pub(crate) const SCHEMA_VERSION: u32 = 28;
 
 mod storage;
 mod checkpoints;
@@ -174,33 +174,9 @@ impl Journal {
         if version < 19 {records::migrate(&tx)?;}
         if version == 19 {tx.execute_batch(executions::LEGACY_PRESENCE_DDL)?;}
         if version < 20 {tx.execute_batch(include_str!("journal/records_finalize20.sql"))?;}
-        if version < 21 {
-            archive_outbox::migrate_shell_max(&tx)?;
-            tx.execute_batch("PRAGMA user_version=21")?;
-        }
-        if version < 22 {
-            archive_outbox::migrate_tool_namespace(&tx)?;
-            tx.execute_batch("PRAGMA user_version=22")?;
-        }
-        if version < 23 {
-            archive_outbox::migrate_search_provider(&tx)?;
-            tx.execute_batch("PRAGMA user_version=23")?;
-        }
-        if version < 24 {
-            archive_outbox::migrate_grep_ignore_case(&tx)?;
-            tx.execute_batch("PRAGMA user_version=24")?;
-        }
-        if version < 25 {
-            archive_outbox::migrate_openart(&tx)?;
-            tx.execute_batch("PRAGMA user_version=25")?;
-        }
-        if version < 26 {
-            archive_outbox::migrate_execute_x(&tx)?;
-            tx.execute_batch("PRAGMA user_version=26")?;
-        }
-        if version < 27 {
-            archive_outbox::migrate_tool_payload(&tx)?;
-            tx.execute_batch("PRAGMA user_version=27")?;
+        if version < 28 {
+            archive_outbox::migrate_generic_storage(&tx)?;
+            tx.execute_batch("PRAGMA user_version=28")?;
         }
         let json_artifacts: i64 = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",
