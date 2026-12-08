@@ -2675,9 +2675,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             LinearLayout header=new LinearLayout(MainActivity.this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(24),dp(12),dp(8),0);
             title=label(MainActivity.this,"Release",20,TEXT);
             header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-            content=new LinearLayout(MainActivity.this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(12),0,dp(12),dp(12));
-            scroll=new ScrollView(MainActivity.this);scroll.addView(content);
+            content=new LinearLayout(MainActivity.this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(12),dp(8),dp(12),dp(12));
+            scroll=new ScrollView(MainActivity.this);scroll.setBackgroundColor(android.graphics.Color.BLACK);
+            scroll.addView(content);
             dialog=new AlertDialog.Builder(MainActivity.this).setCustomTitle(header).setView(scroll).create();
+            dialog.setOnShowListener(d->{
+                View viewport=MainActivity.this.findViewById(android.R.id.content);
+                int width=viewport.getWidth(),height=viewport.getHeight();
+                if(width==0)width=getResources().getDisplayMetrics().widthPixels;
+                if(height==0)height=getResources().getDisplayMetrics().heightPixels;
+                int dialogHeight=Math.max(1,height-dp(32));
+                // AlertDialog measures the custom panel with the space left below its header.
+                scroll.setMinimumHeight(dialogHeight);
+                dialog.getWindow().setLayout(Math.min(dp(1100),Math.max(1,width-dp(32))),dialogHeight);
+            });
             iconButton(header,R.drawable.ic_arrow_clockwise,"Release aktualisieren",this::load);
             iconButton(header,R.drawable.ic_x,"Release-Log schließen",dialog::dismiss);
             dialog.setOnDismissListener(d->{if(releaseOutput==this){releaseOutput=null;releaseDetail=null;}});

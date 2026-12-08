@@ -477,8 +477,12 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
 }
 
 fn show_output(ctx: &egui::Context, app: &mut App, project: ProjectId, id: RequestId) {
-    let size = design::dialog_content_size(ctx.content_rect().size());
+    let outer = ctx.content_rect().shrink(design::DIALOG_OUTER_GAP);
+    let outer = egui::Rect::from_center_size(
+        outer.center(), egui::vec2(outer.width().min(1100.0), outer.height()),
+    );
     let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
+    let size = (outer.size() - frame.total_margin().sum()).max(egui::Vec2::ZERO);
     let unavailable = blocked(app);
     let stopping = design::pending(pending_write(app, "DELETE", &detail_path(project, id)));
     let detail = app.releases.details.get(&(project, id));
@@ -486,12 +490,17 @@ fn show_output(ctx: &egui::Context, app: &mut App, project: ProjectId, id: Reque
         app.releases.overviews.get(&project)?.history.iter().find(|r| r.id == id)
     });
     let mut cancel = false;
-    let modal = egui::Modal::new(egui::Id::new(("release-output", project, id)))
+    let modal_id = egui::Id::new(("release-output", project, id));
+    let modal = egui::Modal::new(modal_id)
+        .area(egui::Modal::default_area(modal_id)
+            .anchor(egui::Align2::LEFT_TOP, egui::Vec2::ZERO)
+            .constrain_to(outer).default_size(outer.size()).fade_in(false))
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_width(size.x.min(840.0));
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("output").max_rect(rect));
             let title = run.and_then(Release::display_tag).unwrap_or(crate::tr!("Release-Log"));
-            let close = design::dialog_header(ui, title).clicked();
+            let close = design::dialog_header(&mut ui, title).clicked();
             if let Some(run) = run {
                 let runner = app
                     .snapshot
@@ -500,7 +509,7 @@ fn show_output(ctx: &egui::Context, app: &mut App, project: ProjectId, id: Reque
                     .map_or_else(|| run.runner.to_string(), |r| r.name.clone());
                 ui.horizontal_wrapped(|ui| {
                     let (status, color) = pill(run.status, run.cancel_requested);
-                    ui.vertical(|ui| crate::app::status_badge(ui, status, color));
+                    crate::app::status_badge(ui, status, color);
                     ui.label(runner);
                     if run.status == Status::Running && !run.cancel_requested {
                         cancel = design::button(
@@ -512,44 +521,50 @@ fn show_output(ctx: &egui::Context, app: &mut App, project: ProjectId, id: Reque
                 });
             }
             ui.separator();
-            let height = (size.y - ui.min_rect().height() - ui.spacing().item_spacing.y).max(24.0);
+            let console = egui::Rect::from_min_max(ui.next_widget_position(), rect.max);
+            ui.painter().rect_filled(console, 0, egui::Color32::BLACK);
             egui::ScrollArea::vertical()
                 .id_salt("release-log")
-                .max_height(height)
+                .max_height(console.height().max(0.0))
                 .min_scrolled_height(0.0)
+                .scroll_source(egui::scroll_area::ScrollSource { drag: false, ..Default::default() })
                 .stick_to_bottom(run.is_some_and(|run| run.status == Status::Running))
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    let Some(detail) = detail else {
-                        if let Some(reason) = unavailable {
-                            ui.label(reason);
-                        } else if app.releases.errors.contains(&Operation::Detail(project, id)) {
-                            ui.label(crate::tr!("Release-Log konnte nicht geladen werden."));
-                        } else {
-                            ui.spinner();
+                .auto_shrink([false, false])
+                .show(&mut ui, |ui| {
+                    egui::Frame::new().inner_margin(10).show(ui, |ui| {
+                        let Some(detail) = detail else {
+                            if let Some(reason) = unavailable {
+                                ui.label(reason);
+                            } else if app.releases.errors.contains(&Operation::Detail(project, id)) {
+                                ui.label(crate::tr!("Release-Log konnte nicht geladen werden."));
+                            } else {
+                                ui.spinner();
+                            }
+                            return;
+                        };
+                        let run = &detail.release;
+                        ui.label(crate::tr!("Script-Version: {}", run.script));
+                        if let Some(commit) = &run.checkout_commit {
+                            ui.label(crate::tr!("Checkout beim Start: {}", commit));
+                            if run.checkout_dirty == Some(true) {
+                                ui.label(crate::tr!("Der Checkout enthielt lokale Änderungen."));
+                            }
                         }
-                        return;
-                    };
-                    let run = &detail.release;
-                    ui.label(crate::tr!("Script-Version: {}", run.script));
-                    if let Some(commit) = &run.checkout_commit {
-                        ui.label(crate::tr!("Checkout beim Start: {}", commit));
-                        if run.checkout_dirty == Some(true) {
-                            ui.label(crate::tr!("Der Checkout enthielt lokale Änderungen."));
+                        if run.status == Status::Failed && detail.log.contains("Runner connection lost.") {
+                            ui.label(crate::tr!("Runner nicht erreichbar. Das Skript kann noch laufen."));
                         }
-                    }
-                    if run.status == Status::Failed && detail.log.contains("Runner connection lost.") {
-                        ui.label(crate::tr!("Runner nicht erreichbar. Das Skript kann noch laufen."));
-                    }
-                    for (key, value) in &run.attributes {
-                        ui.label(format!("{key}: {value}"));
-                    }
-                    ui.separator();
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(&detail.log).monospace())
-                            .wrap()
-                            .selectable(true),
-                    );
+                        for (key, value) in &run.attributes {
+                            ui.label(format!("{key}: {value}"));
+                        }
+                        ui.separator();
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&detail.log)
+                                .font(egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE))
+                                .color(crate::conversation::TEXT))
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
                 });
             close
         });
@@ -792,6 +807,48 @@ fn compact_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_output_has_a_large_black_console_even_for_a_short_log() {
+        let log = "Compiling release\nDone";
+        for (window, expected_width) in [((500.0, 360.0), 436.0), ((1440.0, 900.0), 1100.0)] {
+            let mut app = crate::tests::fixture();
+            let project = app.settings.project.unwrap();
+            let id = RequestId::new();
+            let runner = app.snapshot.as_ref().unwrap().runners[0].id;
+            app.releases.details.insert((project, id), Detail {
+                release: Release {
+                    id, project, runner, tag: None, status: Status::Running,
+                    cancel_requested: false, started_unix_ms: 0, script: "test-script".into(),
+                    checkout_commit: None, checkout_dirty: None, attributes: Values::new(),
+                },
+                log: log.into(),
+            });
+            let ctx = egui::Context::default();
+            crate::app::configure_style(&ctx);
+            let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(window.0, window.1));
+            let (output, console) = (0..2).find_map(|_| {
+                let output = ctx.run(egui::RawInput { screen_rect: Some(viewport), ..Default::default() },
+                    |ctx| show_output(ctx, &mut app, project, id));
+                let console = output.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill == egui::Color32::BLACK => Some(r.rect),
+                    _ => None,
+                });
+                console.map(|rect| (output, rect))
+            }).expect("black console must be painted as soon as the modal is visible");
+            assert!(viewport.shrink(design::DIALOG_OUTER_GAP).contains_rect(console));
+            assert!((console.center().x - viewport.center().x).abs() <= 1.0);
+            assert!(console.width() >= expected_width - 52.0, "{console:?}");
+            assert!(console.height() >= viewport.height() - 270.0, "{console:?}");
+            let text = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == log => Some(t),
+                _ => None,
+            }).expect("short log must be visible");
+            assert!(console.contains_rect(text.visual_bounding_rect()));
+            assert_eq!(text.galley.job.sections[0].format.font_id,
+                egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE));
+        }
+    }
 
     #[test]
     fn project_menu_opens_engineer_from_any_page_with_or_without_cached_direct() {
