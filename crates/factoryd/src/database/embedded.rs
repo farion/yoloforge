@@ -353,7 +353,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn postgres_tools_receive_drive_or_unc_paths_without_verbatim_prefix() {
+    fn stateless_postgres_tools_receive_drive_or_unc_paths_without_verbatim_prefix() {
         for (input, expected) in [
             (r"\\?\C:\Users\runneradmin\AppData\Local\Temp\factory.postgres", r"C:\Users\runneradmin\AppData\Local\Temp\factory.postgres"),
             (r"\\?\UNC\server\share\Projekt Grüße\factory.postgres", r"\\server\share\Projekt Grüße\factory.postgres"),
@@ -364,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn configured_errors_never_initialize_a_local_cluster() {
+    fn stateless_configured_errors_never_initialize_a_local_cluster() {
         let directory = tempfile::tempdir().unwrap();
         let prefix = directory.path().join("factory");
         for value in ["", "  ", "not a connection string"] {
@@ -419,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn log_diagnostics_are_bounded_and_survive_deleted_tempdirs() {
+    fn stateless_log_diagnostics_are_bounded_and_survive_deleted_tempdirs() {
         let directory = tempfile::tempdir().unwrap();
         let log = directory.path().join("postgres.log");
         fs::write(&log, format!("{}fatal startup detail", "x".repeat(20000))).unwrap();

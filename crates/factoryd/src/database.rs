@@ -155,7 +155,7 @@ pub use crate::pg_params as params;
 mod array_parameter_tests {
     use super::*;
     #[test]
-    fn text_arrays_preserve_literal_null_quotes_backslashes_and_delimiters() {
+    fn stateless_text_arrays_preserve_literal_null_quotes_backslashes_and_delimiters() {
         assert_eq!(Vec::<String>::new().to_value().0.as_deref(),Some("{}"));
         let values:Vec<String>=vec!["NULL".into(),"a,b".into(),"{x}".into(),"a\"b".into(),"a\\b".into(),"".into(),"λ".into()];
         assert_eq!(values.to_value().0.as_deref(),Some(r#"{"NULL","a,b","{x}","a\"b","a\\b","","λ"}"#));

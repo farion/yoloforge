@@ -274,8 +274,37 @@ pub(super) fn native_reboot_stopped(tx: &Transaction<'_>, command: &RunnerComman
         [command.id.to_string()], |row| Ok(NativeRunnerBoot {
             machine: row.get(0)?, boot: row.get(1)?,
         })).optional()?;
-    let Some(original) = original else { return Ok(false); };
-    Ok(original.machine == current.machine && original.boot != current.boot)
+    Ok(native_boot_replaced(original.as_ref(), Some(&current)))
+}
+
+fn native_boot_replaced(original: Option<&NativeRunnerBoot>, current: Option<&NativeRunnerBoot>) -> bool {
+    match (original, current) {
+        (Some(original), Some(current)) =>
+            original.machine == current.machine && original.boot != current.boot,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod restart_logic_tests {
+    use super::*;
+
+    #[test]
+    fn stateless_only_a_new_boot_on_the_same_machine_fences_the_original_execution() {
+        let original = NativeRunnerBoot { machine: "a".repeat(64), boot: "1".repeat(64) };
+        let rebooted = NativeRunnerBoot { machine: original.machine.clone(), boot: "2".repeat(64) };
+        let other_host = NativeRunnerBoot { machine: "b".repeat(64), boot: rebooted.boot.clone() };
+        for (before, after, expected) in [
+            (None, None, false),
+            (Some(&original), None, false),
+            (None, Some(&rebooted), false),
+            (Some(&original), Some(&original), false),
+            (Some(&original), Some(&other_host), false),
+            (Some(&original), Some(&rebooted), true),
+        ] {
+            assert_eq!(native_boot_replaced(before, after), expected);
+        }
+    }
 }
 
 impl Store {

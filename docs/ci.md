@@ -55,15 +55,12 @@ oder der bloße Start eines Workflows sind kein Windows-Buildnachweis.
 Das Artefakt `packages-windows-x86_64` kann schon vor dem Release zum Testen
 heruntergeladen werden. Keine Tests überspringen, um ein Paket zu erzeugen.
 
-Die Windows-Matrix prüft den eingebetteten PostgreSQL-Lebenszyklus vorab.
-Der produktive Start läuft über `pg_ctl`: PostgreSQL lehnt unter Windows
-einen direkten Start mit Administratorrechten ab; `pg_ctl` erzeugt dafür
-einen eingeschränkten Token. Die Regression prüft Start und Neustart aus
-einem Pfad mit Leerzeichen, Datenerhalt, die Sperre gegen einen zweiten
-Besitzer sowie Diagnose und Wiederanlauf nach einem Startfehler.
-Fehler enthalten einen begrenzten Log-Auszug, bevor temporäre Testordner
-gelöscht werden. Die komplette Testsuite nutzt `--no-fail-fast`, damit
-Fehler in weiteren Test-Binaries im selben Lauf sichtbar werden.
+Lokal und in der nativen GitHub-Matrix laufen dieselben datenbankfreien
+Tests ausschließlich über `scripts/preflight.py --scope native`.
+Es gibt keinen zweiten Testplan und keinen PostgreSQL-Lebenszyklustest in CI.
+Windows-Pfadnormalisierung und Fehlerdiagnosen werden ohne Serverstart geprüft.
+Der produktive eingebettete PostgreSQL-Server bleibt unverändert Bestandteil
+der Pakete. Sein Start läuft unter Windows über `pg_ctl`.
 
 Beispiel bei Workspace-Version `1.2.3`: Nach erfolgreicher nativer Prüfung
 genau den geprüften Release-Commit taggen:
@@ -92,11 +89,17 @@ Er prüft generierte Quellen, kompiliert alle Rust-Targets und führt die
 Unit-Tests einschließlich der vollständigen Headless-GUI-Suite, der
 Runner-Journaltests und der Android-Unit-Tests samt Build und Lint aus.
 Er startet keinen PostgreSQL-Server und keine Factory-Dienste. Runner-Journale
-nutzen temporäre SQLite-Dateien; PostgreSQL-Integrationstests und die
-eingebetteten PostgreSQL-Lebenszyklustests bleiben im vollständigen CI-Lauf.
-Beim Runner sind genau zwei PostgreSQL-Integrationstests ausgeschlossen,
-beim Server werden die ausdrücklich zustandslosen `stateless_`-Tests ausgeführt.
-Alle Server-Integrationstests werden trotzdem mitkompiliert.
+nutzen temporäre SQLite-Dateien. PostgreSQL-Integrationstests und eingebettete
+PostgreSQL-Lebenszyklustests laufen weder lokal noch in CI.
+Beim Runner sind zwei alte PostgreSQL-Integrationsfixtures ausgeschlossen;
+beim Server laufen die datenbankfreien `stateless_`-Tests.
+Scheduler-Entscheidungen für Offline-Neustarts, Befehlszustände,
+Ownership-Fencing, Runtime-Bindungen und lokale Repository-Quellen werden
+direkt an den produktiv verwendeten Entscheidungsfunktionen getestet.
+Boot-Wechsel benötigen dieselbe Maschine und eine neue Boot-ID.
+Alte Server-Integrationsfixtures werden weiterhin kompiliert, sind aber
+keine ausgeführten Logiktests. Die datenbankfreie Suite prüft weder SQL-Ausführung
+noch Migrationen oder Transaktionsisolation.
 Ein leerer Rust-Testfilter zählt nicht als Erfolg. Fehler werden gesammelt,
 damit ein Durchlauf alle betroffenen Prüfgruppen zeigt.
 
@@ -119,7 +122,7 @@ python3 scripts/preflight.py --commit HEAD
 CI teilt dieselbe Prüfdefinition über `--scope source`, `--scope native`
 und `--scope android` auf; lokal laufen standardmäßig alle drei Gruppen.
 Der Vorabcheck ist keine Freigabe der anderen Zielplattformen oder der
-PostgreSQL-Integration. Factory-Pushes mit `--no-verify` umgehen Git-Hooks;
+Release-Pakete. Factory-Pushes mit `--no-verify` umgehen Git-Hooks;
 sie benötigen einen zusätzlichen festen Prüfschritt im Integrationsablauf.
 
 Die Factory-Integration nutzt `python3 scripts/preflight.py --integration`:
