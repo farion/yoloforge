@@ -3,6 +3,7 @@
 import importlib.util
 import io
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -81,8 +82,10 @@ class PreflightTests(unittest.TestCase):
         self.assertIn('python scripts/preflight.py --scope native --target "$BUILD_TARGET"', native)
         for path in workflows.glob("*.yml"):
             text = path.read_text()
+            self.assertIsNone(re.search(r"\bcargo(?:\s+\+\S+)?\s+test\b", text),
+                              f"{path.name}: use the shared preflight")
             for forbidden in ("with-test-postgres", "TEST_DATABASE_URL", "initdb", "pg_ctl",
-                              "cargo +stable test", "cargo test"):
+                              "image: postgres", "postgresql://"):
                 self.assertNotIn(forbidden, text, f"{path.name}: use the shared preflight")
 
     def test_push_checks_outgoing_tips_not_head_and_ignores_deletions(self):

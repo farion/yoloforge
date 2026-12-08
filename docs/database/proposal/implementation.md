@@ -1,5 +1,10 @@
 # Umsetzungsstand
 
+> Historische Prüfprotokolle: Die unten erwähnten PostgreSQL-Testläufe und
+> `with-test-postgres.py` gehören zum früheren Prüfplan. Der Launcher wurde
+> entfernt. Aktuell laufen lokal und in GitHub ausschließlich die gemeinsamen
+> datenbankfreien Prüfungen aus `scripts/preflight.py`; siehe [CI](../../ci.md).
+
 ## Lokaler Startfix: Runner-Journal 20
 
 Ein lokales Journal 11 enthielt das historische Feld
