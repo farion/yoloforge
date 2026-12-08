@@ -35,8 +35,8 @@ fn refresh(app:&mut App,project:ProjectId) {
     app.backend.project_merger(project,requests(app,project),before);
 }
 
-pub(crate) fn open_validation(app:&mut App,project:ProjectId) {
-    app.backend.context().data_mut(|d|d.insert_temp(egui::Id::new("validation-log-project"),project));
+pub(crate) fn open_validation(app:&mut App,project:ProjectId,integration:u64) {
+    app.backend.context().data_mut(|d|d.insert_temp(egui::Id::new("validation-log-project"),(project,integration)));
     if let Some(tab)=app.tabs.iter_mut().find(|t|t.merger && t.project==project) {
         tab.merger_git_before=None;
         tab.merger_git_next=None;
@@ -51,12 +51,12 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
     match result {
         Ok(view)=>{
             app.tabs[index].merger_read_error=None;
-            let focus=app.backend.context().data(|d|d.get_temp::<ProjectId>(egui::Id::new("validation-log-project")));
-            if focus==Some(project) {
-                if let Some(run)=view.validations.iter().max_by_key(|run|run.started_ms) {
+            let focus=app.backend.context().data(|d|d.get_temp::<(ProjectId,u64)>(egui::Id::new("validation-log-project")));
+            if let Some((_,integration))=focus.filter(|(owner,_)|*owner==project && view.git_before.is_none()) {
+                if let Some(run)=view.validations.iter().filter(|run|run.integration==integration).max_by_key(|run|run.started_ms) {
                     app.backend.context().data_mut(|d|{
-                        d.remove::<ProjectId>(egui::Id::new("validation-log-project"));
-                        d.insert_temp(egui::Id::new("validation-log-run"),run.id);
+                        d.remove::<(ProjectId,u64)>(egui::Id::new("validation-log-project"));
+                        d.insert_temp(script_dialog_id(),run.clone());
                     });
                 }
             }
@@ -93,6 +93,7 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
                     tab.merger_blocker=old.merger_blocker.take();
                     tab.merger_git=std::mem::take(&mut old.merger_git);
                     tab.merger_events=std::mem::take(&mut old.merger_events);
+                    tab.merger_handoffs=std::mem::take(&mut old.merger_handoffs);
                     tab.merger_validations=std::mem::take(&mut old.merger_validations);
                     tab.merger_git_next=old.merger_git_next;
                     tab.merger_integration=old.merger_integration.take();
@@ -104,6 +105,7 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
             if app.tabs[index].merger_git_before==view.git_before {
                 app.tabs[index].merger_git=view.git_operations.into_iter().map(std::sync::Arc::new).collect();
                 app.tabs[index].merger_events=view.integration_events.into_iter().map(std::sync::Arc::new).collect();
+                app.tabs[index].merger_handoffs=view.handoffs;
                 app.tabs[index].merger_validations=view.validations.into_iter().map(std::sync::Arc::new).collect();
                 app.tabs[index].merger_integration=view.integration_progress;
                 app.tabs[index].merger_git_next=view.git_next_before;
@@ -252,14 +254,27 @@ fn shell_argument(argument: &str) -> String {
 }
 
 pub(crate) fn timeline_steps(tab: &crate::app::SessionTab) -> Vec<TimelineStep> {
+    tab.merger_git.iter().cloned().map(TimelineStep::Git)
+        .chain(validation_steps(tab.merger_validations.iter().cloned()))
+        .chain(tab.merger_events.iter().cloned().map(TimelineStep::Integration))
+        .chain(tab.merger_handoffs.iter().cloned().map(TimelineStep::Handoff)).collect()
+}
+
+pub(crate) fn show_progress(ui:&mut egui::Ui, tab:&crate::app::SessionTab) {
     let progress=tab.merger_integration.as_ref().filter(|progress| {
         progress.status!=IntegrationStatus::Integrated || !tab.merger_events.iter().any(|event|event.integration==progress.integration
             && matches!(event.step,MergerIntegrationStep::FactoryMerged))
     });
-    tab.merger_git.iter().cloned().map(TimelineStep::Git)
-        .chain(tab.merger_validations.iter().cloned().map(TimelineStep::Validation))
-        .chain(tab.merger_events.iter().cloned().map(TimelineStep::Integration))
-        .chain(progress.cloned().map(TimelineStep::Progress)).collect()
+    if let Some(progress)=progress { TimelineStep::Progress(progress.clone()).show(ui); }
+}
+
+pub(crate) fn validation_steps(runs:impl Iterator<Item=std::sync::Arc<factory_protocol::project_checks::Run>>)
+    -> impl Iterator<Item=TimelineStep> {
+    runs.flat_map(|run| {
+        let handoff=(matches!(run.state.as_str(),"failed"|"script_error") && run.finished_ms.is_some())
+            .then(||TimelineStep::ValidationHandoff(run.clone()));
+        std::iter::once(TimelineStep::Validation(run)).chain(handoff)
+    })
 }
 
 pub(crate) fn page_controls(ui: &mut egui::Ui, app: &mut App, index: usize) {
@@ -295,19 +310,27 @@ use factory_protocol::project_sync::{IntegrationStatus, MergerGitOperation, Merg
 #[derive(Clone)]
 pub(crate) enum TimelineStep {
     Validation(std::sync::Arc<factory_protocol::project_checks::Run>),
+    ValidationHandoff(std::sync::Arc<factory_protocol::project_checks::Run>),
+    Handoff(factory_protocol::project_checks::Handoff),
+    Release(factory_protocol::releases::Release),
+    NativeScript(std::sync::Arc<factory_core::ArchivedMessage>,usize,u64),
     Git(std::sync::Arc<MergerGitOperation>),
     Integration(std::sync::Arc<MergerIntegrationEvent>),
     Progress(MergerIntegrationProgress),
 }
 
 impl TimelineStep {
-    pub(crate) fn order(&self) -> (u64, u64) {
+    pub(crate) fn order(&self) -> (u64, u8, u64) {
         match self {
-            Self::Validation(run)=>(run.started_ms,run.integration),
-            Self::Git(git)=>(git.started_ms,git.sequence),
-            Self::Integration(event)=>(event.at_ms,event.sequence),
+            Self::Validation(run)=>(run.queued_ms.unwrap_or(run.started_ms),2,run.integration),
+            Self::ValidationHandoff(run)=>(run.finished_ms.unwrap_or(run.started_ms),3,run.integration),
+            Self::Handoff(event)=>(event.at_ms,1,event.sequence),
+            Self::Release(run)=>(run.started_unix_ms,2,0),
+            Self::NativeScript(_,_,time)=>(*time,2,0),
+            Self::Git(git)=>(git.started_ms,2,git.sequence),
+            Self::Integration(event)=>(event.at_ms,2,event.sequence),
             // Current state is not a historical event with an invented timestamp.
-            Self::Progress(progress)=>(u64::MAX,progress.integration),
+            Self::Progress(progress)=>(u64::MAX,0,progress.integration),
         }
     }
 
@@ -317,21 +340,51 @@ impl TimelineStep {
             Self::Integration(value)=>(1,value.sequence.to_string()),
             Self::Progress(value)=>(2,value.integration.to_string()),
             Self::Validation(value)=>(3,value.id.to_string()),
+            Self::ValidationHandoff(value)=>(4,value.id.to_string()),
+            Self::Handoff(value)=>(5,value.sequence.to_string()),
+            Self::Release(value)=>(6,value.id.to_string()),
+            Self::NativeScript(entry,index,_)=>(7,format!("{}/{}",entry.message["id"].as_str().map(str::to_owned)
+                .unwrap_or_else(||entry.sequence.to_string()),index)),
         }
     }
 
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> bool {
         let (title,status,details)=match self {
             Self::Validation(run)=>{
-                let runner=run.runner.map(|id|id.to_string()).unwrap_or_else(||crate::tr!("Noch kein Runner").into());
-                let duration=run.finished_ms.map(|end|format!("{} ms",end.saturating_sub(run.started_ms)))
-                    .unwrap_or_else(||if run.state=="running" {
-                        format!("{} ms",crate::overview::now_ms().saturating_sub(run.started_ms))
-                    } else {crate::tr!("Noch nicht gestartet").into()});
-                let details=format!("$ bash .factory/validate.sh\nCommit: {}\nRunner: {}\n{} · Exit: {}\n{}\n\n{}",
-                    run.commit,runner,duration,run.exit_code.map(|code|code.to_string()).unwrap_or_else(||"—".into()),
-                    validation_action(&run.next_action),run.log);
-                (crate::tr!("Integrationsvalidierung").into(),validation_status(&run.state).into(),details)
+                if ui.link(format!("Factory · {} #{} · {}",crate::tr!("Integrationsvalidierung"),run.integration,
+                    validation_status(&run.state))).clicked() {
+                    ui.data_mut(|d|d.insert_temp(script_dialog_id(),run.as_ref().clone()));
+                }
+                return false;
+            },
+            Self::ValidationHandoff(run)=>{
+                if ui.link(format!("#{} · {}",run.integration,crate::tr!("Factory → Projekt-Engineer: Validierung fehlgeschlagen; Skript und Fehlerursache prüfen.")))
+                    .on_hover_text(crate::tr!("Prüfprotokoll öffnen")).clicked() {
+                    ui.data_mut(|d|d.insert_temp(script_dialog_id(),run.as_ref().clone()));
+                }
+                return false;
+            },
+            Self::Handoff(event)=>{
+                let text=handoff_label(event.reason);
+                ui.label(if let Some(integration)=event.integration {format!("#{integration} · {text}")} else {text.into()});
+                return false;
+            },
+            Self::Release(run)=>return ui.link(format!("Factory · {} · {}",
+                run.display_tag().unwrap_or("Release"),crate::releases::pill(run.status,run.cancel_requested).0)).clicked(),
+            Self::NativeScript(entry,index,_)=>{
+                let Some(tool)=crate::conversation::archived_tool(entry,*index) else {return false;};
+                let Some(command)=crate::conversation::project_script_command(tool) else {return false;};
+                let state=match crate::conversation::tool_status(tool) {
+                    "running"|"streaming"=>validation_status("running"),
+                    "pending"=>crate::tr!("Noch nicht gestartet"),
+                    "completed"|"success"=>validation_status("succeeded"),
+                    "failed"|"error"=>validation_status("failed"),
+                    other=>other,
+                };
+                if ui.link(format!("OpenCode · $ {} · {state}",design::elide_first_line(command,100))).clicked() {
+                    ui.data_mut(|d|d.insert_temp(native_dialog_id(),(entry.clone(),*index)));
+                }
+                return false;
             },
             Self::Git(git)=>{
                 let action=git.arguments.get(if git.arguments.first().is_some_and(|s|s=="-c") {6} else {0});
@@ -356,9 +409,9 @@ impl TimelineStep {
             Self::Integration(event)=>{
                 use MergerIntegrationStep::*;
                 let (title,status)=match event.step {
-                    Handoff=>(crate::tr!("Merger-Übergabe"),crate::tr!("Ergebnis an Factory übergeben")),
+                    Handoff=>(crate::tr!("Projekt-Merger → Factory"),crate::tr!("Merge-Kandidat zur Validierung übergeben")),
                     FactoryMerged=>(crate::tr!("Git Merge"),crate::tr!("Im Factory-Stand übernommen")),
-                    Conflict=>(crate::tr!("Git Merge"),crate::tr!("Merge-Konflikt erkannt")),
+                    Conflict=>(crate::tr!("Factory → Projekt-Merger"),crate::tr!("Git-Konflikt auflösen")),
                     TargetConfirmed|TargetBlocked=>(target_title(event.branch.as_deref()),
                         if matches!(event.step,TargetConfirmed) {crate::tr!("Im Zielbranch bestätigt")} else {crate::tr!("Übernahme blockiert")}),
                 };
@@ -370,26 +423,106 @@ impl TimelineStep {
                 (title.into(),status.into(),details)
             }
             Self::Progress(progress)=>{
-                let (title,status)=match progress.status {
-                    IntegrationStatus::Integrated=>(crate::tr!("Git Merge"),crate::tr!("Im Factory-Stand übernommen")),
-                    IntegrationStatus::Proposed=>(crate::tr!("Git Merge"),crate::tr!("Integrationskandidat wartet auf erfolgreiche Validierung")),
-                    IntegrationStatus::Queued=>(crate::tr!("Git Merge"),if progress.working {crate::tr!("Factory führt den Git Merge aus")}
-                        else {crate::tr!("Factory übernimmt automatisch")}),
-                    IntegrationStatus::Conflict=>(crate::tr!("Git Merge"),crate::tr!("Factory bereitet den Merger vor oder führt ihn aus")),
+                let status=match progress.status {
+                    IntegrationStatus::Integrated=>crate::tr!("Im Factory-Stand übernommen"),
+                    IntegrationStatus::Proposed=>crate::tr!("Integrationskandidat wartet auf erfolgreiche Validierung"),
+                    IntegrationStatus::Queued=>if progress.working {crate::tr!("Factory führt den Git Merge aus")}
+                        else {crate::tr!("Factory übernimmt automatisch")},
+                    IntegrationStatus::Conflict=>crate::tr!("Factory bereitet den Merger vor oder führt ihn aus"),
                 };
                 let reason=match progress.blocker.as_deref() {
                     Some("target_main")|None=>progress.delivery_reason.as_deref(),
                     Some(code)=>Some(blocker_label(code)),
                 };
-                (title.into(),if progress.blocker.is_some() {crate::tr!("Blockiert")} else {status}.into(),
+                (crate::tr!("Aktueller Integrationsstatus").into(),if progress.blocker.is_some() {crate::tr!("Blockiert")} else {status}.into(),
                     format!("#{} · {}",progress.integration,reason.unwrap_or(status)))
             }
         };
-        let focus=matches!(self,Self::Validation(run) if ui.data(|d|
-            d.get_temp::<RequestId>(egui::Id::new("validation-log-run")))==Some(run.id));
-        if focus {ui.data_mut(|d|d.remove::<RequestId>(egui::Id::new("validation-log-run")));}
-        crate::conversation::factory_step_expanded(ui,self.key(),&format!("Factory · {title} · {status}"),&details,
-            false,focus)
+        crate::conversation::factory_step(ui,self.key(),&format!("Factory · {title} · {status}"),&details)
+    }
+}
+
+fn handoff_label(reason:factory_protocol::project_checks::HandoffReason) -> &'static str {
+    use factory_protocol::project_checks::HandoffReason::*;
+    match reason {
+        ReleaseFailed=>crate::tr!("Factory → Projekt-Engineer: Fehlgeschlagenes Release untersuchen."),
+        EngineerRelease=>crate::tr!("Projekt-Engineer → Factory: Release-Skript ausführen."),
+        ScriptChanges=>crate::tr!("Projekt-Engineer → Factory: Skriptänderungen integrieren und validieren."),
+        ScriptConflict=>crate::tr!("Projekt-Engineer → Projekt-Merger: Konflikt beim Integrieren der Skriptänderungen auflösen."),
+        ValidationRetry=>crate::tr!("Projekt-Engineer → Factory: Validierung nach der Diagnose erneut ausführen."),
+        ProductRepair=>crate::tr!("Projekt-Engineer → Projekt-Merger: Fehlgeschlagenen Integrationskandidaten reparieren."),
+    }
+}
+
+fn script_dialog_id()->egui::Id {egui::Id::new("project-validation-output")}
+fn native_dialog_id()->egui::Id {egui::Id::new("project-native-script-output")}
+
+pub(crate) fn show_script_dialog(ctx:&egui::Context,app:&App) {
+    show_native_dialog(ctx,app);
+    let Some(cached)=ctx.data(|d|d.get_temp::<factory_protocol::project_checks::Run>(script_dialog_id())) else {return;};
+    let tab=app.active_tab.checked_sub(1).and_then(|i|app.tabs.get(i));
+    let observed=tab.filter(|tab|tab.project==cached.project).and_then(|tab|if tab.merger {
+        tab.merger_validations.iter().find(|r|r.id==cached.id).map(|r|r.as_ref())
+    } else {
+        app.releases.overviews.get(&cached.project)?.validations.iter().find(|r|r.id==cached.id)
+    });
+    let run=observed.unwrap_or(&cached);
+    let state=validation_status(&run.state);
+    let size=crate::design::dialog_content_size(ctx.content_rect().size());
+    let modal=egui::Modal::new(script_dialog_id().with(run.id))
+        .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
+        .show(ctx,|ui| {
+            ui.set_width(size.x.min(1050.0));
+            let close=design::dialog_header(ui,&format!("{} #{}",crate::tr!("Integrationsvalidierung"),run.integration)).clicked();
+            ui.label(format!("{state} · {}",validation_action(&run.next_action)));
+            if !app.online {ui.label(crate::tr!("Keine Verbindung zur Factory."));}
+            ui.separator();
+            egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(10).show(ui,|ui| {
+                let height=(size.y-ui.min_rect().height()-88.0).max(24.0);
+                egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height)
+                    .auto_shrink([false,false]).stick_to_bottom(run.state=="running")
+                    .scroll_source(egui::scroll_area::ScrollSource {drag:false,..Default::default()})
+                    .show(ui,|ui| {
+                        let runner=run.runner.map(|id|id.to_string()).unwrap_or_else(||crate::tr!("Noch kein Runner").into());
+                        let exit=run.exit_code.map(|code|code.to_string()).unwrap_or_else(||"—".into());
+                        let details=format!("$ bash .factory/validate.sh\nCommit: {}\nRunner: {runner}\nExit: {exit}\n\n{}",run.commit,run.log);
+                        ui.add(egui::Label::new(egui::RichText::new(details).monospace()).wrap().selectable(true));
+                    });
+            });
+            close
+        });
+    let close=modal.inner || modal.should_close();
+    ctx.data_mut(|d|if close {d.remove::<factory_protocol::project_checks::Run>(script_dialog_id());}
+        else if observed.is_some() && (cached.state!=run.state || cached.log!=run.log || cached.next_action!=run.next_action) {
+            d.insert_temp(script_dialog_id(),run.clone());
+        });
+}
+
+fn show_native_dialog(ctx:&egui::Context,app:&App) {
+    type Selection=(std::sync::Arc<factory_core::ArchivedMessage>,usize);
+    let Some((cached,index))=ctx.data(|d|d.get_temp::<Selection>(native_dialog_id())) else {return;};
+    let tab=app.active_tab.checked_sub(1).and_then(|i|app.tabs.get(i));
+    let current=cached.message["id"].as_str().and_then(|id|tab?.archives.values().flatten()
+        .filter(|entry|entry.message["id"]==id && crate::conversation::archived_tool(entry,index).is_some())
+        .max_by_key(|entry|entry.sequence)).unwrap_or(&cached);
+    let Some(tool)=crate::conversation::archived_tool(current,index) else {return;};
+    let size=design::dialog_content_size(ctx.content_rect().size());
+    let modal=egui::Modal::new(native_dialog_id())
+        .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
+        .show(ctx,|ui| {
+            ui.set_width(size.x.min(1050.0));
+            let close=design::dialog_header(ui,crate::tr!("OpenCode-Skriptlog")).clicked();
+            if !app.online {ui.label(crate::tr!("Keine Verbindung zur Factory."));}
+            ui.separator();
+            egui::ScrollArea::vertical().max_height((size.y-80.0).max(24.0)).auto_shrink([false,false])
+                .stick_to_bottom(matches!(crate::conversation::tool_status(tool),"running"|"streaming"))
+                .show(ui,|ui|crate::conversation::tool_row(ui,tool));
+            close
+        });
+    let close=modal.inner || modal.should_close();
+    if close {ctx.data_mut(|d|d.remove::<Selection>(native_dialog_id()));}
+    else if !std::sync::Arc::ptr_eq(current,&cached) {
+        ctx.data_mut(|d|d.insert_temp(native_dialog_id(),(current.clone(),index)));
     }
 }
 
@@ -431,11 +564,11 @@ mod tests {
     fn validation_steps_have_their_own_identity_and_show_real_script_output() {
         let run=factory_protocol::project_checks::Run {id:RequestId::new(),integration:7,
             project:ProjectId::new(),commit:"a".repeat(40),state:"failed".into(),runner:None,
-            started_ms:10,finished_ms:Some(20),exit_code:Some(1),
+            started_ms:15,queued_ms:Some(10),finished_ms:Some(20),exit_code:Some(1),
             log:"test unit::actual_product_contract ... FAILED".into(),engineer:None,
             next_action:"repair_product".into()};
         let step=TimelineStep::Validation(std::sync::Arc::new(run.clone()));
-        assert_eq!(step.order(),(10,7));
+        assert_eq!(step.order(),(10,2,7));
         assert_eq!(step.key(),(3,run.id.to_string()));
         assert_eq!(validation_status(&run.state),crate::tr!("Fehlgeschlagen"));
         assert_eq!(validation_action(&run.next_action),crate::tr!("Merger repariert den Produktfehler"));
@@ -458,13 +591,12 @@ mod tests {
         for value in &output.shapes {collect(&value.shape,&mut text);}
         assert!(text.iter().any(|text|text.contains(crate::tr!("Integrationsvalidierung"))));
         assert!(text.iter().any(|text|text.contains(crate::tr!("Fehlgeschlagen"))));
-        // The direct log action must reopen a previously collapsed script block.
-        ctx.data_mut(|d|d.insert_temp(egui::Id::new("validation-log-run"),run.id));
-        let _=ctx.run(egui::RawInput {time:Some(1.0),..Default::default()},|ctx|{
-            egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
-        });
+        assert!(!text.iter().any(|text|text.contains(&run.log)));
+        ctx.data_mut(|d|d.insert_temp(script_dialog_id(),run.clone()));
+        let app=crate::tests::fixture();
+        let _=ctx.run(egui::RawInput {time:Some(1.0),..Default::default()},|ctx|show_script_dialog(ctx,&app));
         let output=ctx.run(egui::RawInput {time:Some(2.0),..Default::default()},|ctx|{
-            egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
+            show_script_dialog(ctx,&app);
         });
         let mut text=Vec::new();
         for value in &output.shapes {collect(&value.shape,&mut text);}
@@ -474,14 +606,17 @@ mod tests {
     fn long_validation_log_opens_without_a_transcript_discard_loop() {
         let mut app=crate::tests::fixture();
         let project=app.settings.project.unwrap();
-        open_validation(&mut app,project);
+        open_validation(&mut app,project,7);
         let root=app.snapshot.as_ref().unwrap().commands[0].id;
         let run=factory_protocol::project_checks::Run {id:RequestId::new(),integration:7,
             project,commit:"a".repeat(40),state:"running".into(),runner:None,
-            started_ms:10,finished_ms:None,exit_code:None,
+            started_ms:10,queued_ms:None,finished_ms:None,exit_code:None,
             log:"Compiling factory-runner: checking validation output\n".repeat(4000),
             engineer:None,next_action:"running".into()};
-        receive(&mut app,project,Ok(MergerView {root:Some(root),validations:vec![run],..Default::default()}));
+        let run_id=run.id;
+        let unrelated=factory_protocol::project_checks::Run {id:RequestId::new(),integration:8,started_ms:99,
+            log:"unrelated validation".into(),..run.clone()};
+        receive(&mut app,project,Ok(MergerView {root:Some(root),validations:vec![unrelated,run],..Default::default()}));
         let ctx=app.backend.context().clone();
         let mut discarded_frames=0;
         for frame in 0..24 {
@@ -493,7 +628,7 @@ mod tests {
             if frame>8 && ctx.cumulative_pass_nr()>passes+1 {discarded_frames+=1;}
         }
         assert!(discarded_frames<=1,"large script output keeps discarding settled frames: {discarded_frames}");
-        assert!(!app.tabs[0].follow,"opening the log must stop the parent transcript from chasing its end");
+        assert_eq!(ctx.data(|d|d.get_temp::<factory_protocol::project_checks::Run>(script_dialog_id())).map(|selected|selected.id),Some(run_id));
     }
 
     #[test]
@@ -547,6 +682,27 @@ mod tests {
             TranscriptRow::Message(..),TranscriptRow::Factory(TimelineStep::Integration(b))] if a.sequence==2 && b.sequence==4));
         assert!(matches!(crate::conversation::display_rows(&rows,false).as_slice(),[DisplayRow::Activity(_),
             DisplayRow::Original(TranscriptRow::Factory(_)),DisplayRow::Activity(_),DisplayRow::Original(TranscriptRow::Factory(_))]));
+    }
+
+    #[test]
+    fn project_script_uses_tool_start_between_factory_events_without_duplicate_inline_output() {
+        use crate::conversation::{DisplayRow,TranscriptRow};
+        let command=CommandId::new();
+        let entry=std::sync::Arc::new(factory_core::ArchivedMessage {sequence:8,sample_revision:1,captured_unix_ms:90,
+            message:serde_json::json!({"id":"m","role":"assistant","time":{"created":10},"parts":[{
+                "type":"tool","tool":"bash","state":{"status":"running","time":{"start":25},
+                    "input":{"command":"bash .factory/validate.sh"},"output":"long live log"}
+            }]})});
+        let mut steps=crate::conversation::project_script_steps(&[(command,entry.clone())]);
+        assert_eq!(steps[0].order().0,25);
+        steps.extend([event(3,MergerIntegrationStep::FactoryMerged),event(2,MergerIntegrationStep::Handoff)]
+            .into_iter().map(|event|TimelineStep::Integration(std::sync::Arc::new(event))));
+        let rows=crate::conversation::interleave_factory_steps(vec![TranscriptRow::Message(command,entry)],steps);
+        let visible=crate::conversation::display_rows(&rows,false);
+        assert!(visible.iter().all(|row|!matches!(row,DisplayRow::Activity(_))));
+        assert!(matches!(visible.as_slice(),[DisplayRow::Original(TranscriptRow::Factory(TimelineStep::Integration(_))),
+            DisplayRow::Original(TranscriptRow::Factory(TimelineStep::NativeScript(..))),
+            DisplayRow::Original(TranscriptRow::Factory(TimelineStep::Integration(_)))]));
     }
 
     #[test]

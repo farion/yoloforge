@@ -295,6 +295,7 @@ pub struct SessionTab {
     pub(crate) merger_preparing: bool,
     pub(crate) merger_git: Vec<std::sync::Arc<factory_protocol::project_sync::MergerGitOperation>>,
     pub(crate) merger_events: Vec<std::sync::Arc<factory_protocol::project_sync::MergerIntegrationEvent>>,
+    pub(crate) merger_handoffs: Vec<factory_protocol::project_checks::Handoff>,
     pub(crate) merger_validations: Vec<std::sync::Arc<factory_protocol::project_checks::Run>>,
     pub(crate) merger_integration: Option<factory_protocol::project_sync::MergerIntegrationProgress>,
     pub(crate) merger_git_before: Option<u64>,
@@ -1300,6 +1301,7 @@ impl App {
             merger_preparing:true,
             merger_git:Vec::new(),
             merger_events:Vec::new(),
+            merger_handoffs:Vec::new(),
             merger_validations:Vec::new(),
             merger_integration:None,
             merger_git_before:None,
@@ -4280,6 +4282,7 @@ impl App {
         self.handle_file_drop(ctx);
         self.draw_dialog(ctx);
         if self.dialog.is_none() && self.image_preview.is_none() { crate::releases::show_dialog(ctx, self); }
+        if self.dialog.is_none() && self.image_preview.is_none() { crate::project_merger_view::show_script_dialog(ctx,self); }
         crate::design::file_drop_overlay(
             ctx,
             self.clipboard_image_target().is_some(),

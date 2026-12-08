@@ -39,6 +39,7 @@ final class OpenCodeTranscript {
     private final JSONObject spec;
     private final java.util.Set<String> expanded;
     private final java.util.function.Consumer<JSONObject> preview;
+    private final boolean projectedScripts;
     private String messageKey="";
     private int blockOrdinal;
     private TextView answerFooter;
@@ -53,7 +54,14 @@ final class OpenCodeTranscript {
         this(rows,spec,expanded,null);
     }
     OpenCodeTranscript(LinearLayout rows,JSONObject spec,java.util.Set<String> expanded,java.util.function.Consumer<JSONObject> preview){
-        this.rows=rows;context=rows.getContext();this.spec=spec;this.expanded=expanded;this.preview=preview;
+        this(rows,spec,expanded,preview,false);
+    }
+    OpenCodeTranscript(LinearLayout rows,JSONObject spec,java.util.Set<String> expanded,java.util.function.Consumer<JSONObject> preview,boolean projectedScripts){
+        this.rows=rows;context=rows.getContext();this.spec=spec;this.expanded=expanded;this.preview=preview;this.projectedScripts=projectedScripts;
+    }
+    static JSONArray nativeParts(JSONObject message){
+        JSONArray content=message.optJSONArray("content");
+        return content==null?message.optJSONArray("parts"):content;
     }
 
     void append(JSONObject message){
@@ -105,8 +113,7 @@ final class OpenCodeTranscript {
             }
             return;
         }
-        JSONArray parts=message.optJSONArray("content");
-        if(parts==null)parts=message.optJSONArray("parts");
+        JSONArray parts=nativeParts(message);
         if("shell".equals(role)){
             Object output=message.opt("output");
             activities.add(new Activity("command",message,string(message,"command"),output instanceof JSONObject?string((JSONObject)output,"output"):string(message,"output"),key));
@@ -151,6 +158,7 @@ final class OpenCodeTranscript {
             switch(part.optString("type")){
                 case "tool","tool-call","tool_call","tool-result","tool_result" -> {
                     thinking=false;
+                    if(projectedScripts&&!ProjectAutomation.scriptCommand(part).isEmpty()){flushTools();continue;}
                     activities.add(new Activity(java.util.Arrays.asList("bash","shell").contains(part.optString("tool",part.optString("name")))
                         ?"command":"tool",part,"",null,key+"/"+i));
                     String question=OpenCodeQuestion.archivedText(part);
@@ -594,6 +602,14 @@ final class OpenCodeTranscript {
         }
         line(block," ",MUTED);
         target.addView(block);
+    }
+
+    void scriptOutput(JSONObject part){
+        tool(rows,part);
+        JSONObject state=part.optJSONObject("state");
+        String error=string(state,"error");
+        if(error.isEmpty())error=string(part,"error");
+        if(!error.isEmpty())line(rows,error,RED);
     }
 
     private static boolean fileRead(String name,String output){

@@ -492,6 +492,12 @@ und committet seine Änderungen; Factory integriert die validierte Lösung ohne
 zusätzliche manuelle Bestätigung. Technische Fehler stehen in der Diagnose,
 konkrete Blocker und nächste Aktionen in der Oberfläche.
 
+Projekt-Merger und Projekt-Engineer zeigen OpenCode, Git-Schritte und
+Factory-Aktionen nach Zeit im selben Verlauf. Skriptläufe belegen eine eigene
+Zeile, ihre Ausgabe öffnet sich in einem Logdialog. Übergaben nennen Absender,
+Empfänger und Grund; Loglinks öffnen den zugehörigen Lauf. Der aktuelle
+Integrationsstatus steht separat und wird nicht als Verlaufsereignis einsortiert.
+
 ### Aufgaben
 
 Schlägt die Orchestrator-Vorbereitung fehl, zeigt **Orchestrator → Aktiv**

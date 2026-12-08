@@ -24,6 +24,7 @@ fn running_release_shows_a_standard_pill_before_the_runner() {
         project,
         Overview {
             validations:vec![],
+            handoffs:vec![],
             runners: vec![],
             history: vec![release.clone()],
             busy: true,

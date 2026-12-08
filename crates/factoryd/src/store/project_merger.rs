@@ -99,7 +99,10 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
     } else {None};
     let mut view=wire::MergerView {root,preparing:preparing && blocker.is_none(),blocker,prompts,
         integration_progress,git_before:query.git_before,..Default::default()};
-    if query.timeline {view.validations=super::project_checks::runs(db,project)?;}
+    if query.timeline {
+        view.validations=super::project_checks::runs(db,project)?;
+        view.handoffs=super::project_checks::handoffs(db,project,false)?;
+    }
     super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
     Ok(view)
 }

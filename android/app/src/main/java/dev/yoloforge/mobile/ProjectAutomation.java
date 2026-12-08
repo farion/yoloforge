@@ -33,20 +33,127 @@ final class ProjectAutomation {
         final String kind;
         final JSONObject value;
         final long time;
-        TimelineEntry(String kind,JSONObject value,long time){this.kind=kind;this.value=value;this.time=time;}
+        final String key;
+        TimelineEntry(String kind,JSONObject value,long time){this(kind,value,time,"");}
+        TimelineEntry(String kind,JSONObject value,long time,String key){this.kind=kind;this.value=value;this.time=time;this.key=key;}
     }
     static List<TimelineEntry> timeline(JSONObject view) {
         List<TimelineEntry> entries=new ArrayList<>();
-        for(String kind:new String[]{"git_operations","validations","integration_events"}){
+        for(String kind:new String[]{"git_operations","validations","integration_events","handoffs","history"}){
             JSONArray values=view.optJSONArray(kind);
             if(values==null)continue;
             for(int i=0;i<values.length();i++){
                 JSONObject value=values.optJSONObject(i);if(value==null)continue;
-                entries.add(new TimelineEntry(kind,value,value.optLong("integration_events".equals(kind)?"at_ms":"started_ms")));
+                if("history".equals(kind)&&entries.stream().noneMatch(entry->"handoffs".equals(entry.kind)
+                    &&"engineer_release".equals(entry.value.optString("reason"))
+                    &&value.optString("id").equals(entry.value.optString("release"))))continue;
+                long time=value.optLong(switch(kind){
+                    case "integration_events","handoffs" -> "at_ms";
+                    case "history" -> "started_unix_ms";
+                    default -> "started_ms";
+                });
+                if("validations".equals(kind))time=value.optLong("queued_ms",time);
+                entries.add(new TimelineEntry(kind,value,time));
+                if("validations".equals(kind)&&List.of("failed","script_error").contains(value.optString("state"))&&!value.isNull("finished_ms"))
+                    entries.add(new TimelineEntry("validation_handoff",value,value.optLong("finished_ms")));
             }
         }
-        entries.sort(Comparator.comparingLong((TimelineEntry entry)->entry.time).thenComparing(entry->entry.kind));
+        sort(entries);
         return entries;
+    }
+    private static void sort(List<TimelineEntry> entries){
+        entries.sort(Comparator.comparingLong((TimelineEntry entry)->entry.time)
+            .thenComparingInt(entry->switch(entry.kind){case "handoffs" -> 1;case "validation_handoff" -> 3;default -> 2;})
+            .thenComparingLong(entry->switch(entry.kind){
+                case "git_operations","integration_events","handoffs" -> entry.value.optLong("sequence");
+                case "validations","validation_handoff" -> entry.value.optLong("integration");
+                default -> 0;
+            })
+            .thenComparingInt(entry->switch(entry.kind){
+                case "git_operations" -> 0; case "integration_events" -> 1;
+                case "validations" -> 3; case "validation_handoff" -> 4;
+                case "handoffs" -> 5; case "history" -> 6; default -> 7;
+            })
+            .thenComparing(entry->"native_script".equals(entry.kind)?entry.key:entry.value.optString("id")));
+    }
+    static List<TimelineEntry> withNativeScripts(List<TimelineEntry> factory,List<ConversationHistory.Message> rows){
+        List<TimelineEntry> entries=new ArrayList<>(factory);
+        for(var row:rows){
+            if(!"assistant".equals(row.value().optString("type",row.value().optString("role"))))continue;
+            JSONArray parts=OpenCodeTranscript.nativeParts(row.value());
+            if(parts==null)continue;
+            for(int i=0;i<parts.length();i++){
+                JSONObject part=parts.optJSONObject(i);
+                if(scriptCommand(part).isEmpty())continue;
+                long time=timestamp(IntentFlow.child(part,"state"),"start",messageTime(row));
+                entries.add(new TimelineEntry("native_script",part,time,row.value().optString("id",row.source()+"/"+row.position())+"/"+i));
+            }
+        }
+        sort(entries);
+        return entries;
+    }
+    static String scriptCommand(JSONObject tool){
+        if(tool==null||!List.of("tool","tool-call","tool_call","tool-result","tool_result").contains(tool.optString("type"))
+            ||!List.of("bash","shell").contains(tool.optString("tool",tool.optString("name"))))return "";
+        JSONObject state=tool.optJSONObject("state");
+        String status=state==null?tool.optString("status"):state.optString("status",tool.optString("status"));
+        if("pending".equals(status)&&timestamp(state,"start",-1)<0)return "";
+        Object input=state==null?null:state.opt("input");
+        if(input==null||input==JSONObject.NULL)input=tool.opt("input");
+        String command=input instanceof JSONObject object?IntentFlow.field(object,"command"):input instanceof String s?s:"";
+        for(String segment:command.split("[;|&\n]")){
+            String[] words=segment.trim().split("\\s+");
+            String executable=unquote(words[0]);
+            if(List.of("bash","sh","/bin/bash","/bin/sh").contains(executable)){
+                executable="";
+                for(int i=1;i<words.length;i++)if(!words[i].startsWith("-")){executable=unquote(words[i]);break;}
+            }
+            if(List.of(".factory/validate.sh","./.factory/validate.sh",".factory/release.sh","./.factory/release.sh").contains(executable))return command;
+        }
+        return "";
+    }
+    private static String unquote(String word){return word.replaceAll("^[\"']+|[\"']+$","");}
+    static String nativeScriptStatus(JSONObject tool){
+        JSONObject details=tool.optJSONObject("state");
+        String state=details==null?tool.optString("status"):details.optString("status",tool.optString("status"));
+        return switch(state){
+            case "running","streaming" -> status("running");
+            case "pending" -> "Noch nicht gestartet";
+            case "completed","success" -> status("succeeded");
+            case "failed","error" -> status("failed");
+            default -> state;
+        };
+    }
+    static String scriptCaption(JSONObject tool){
+        String command=scriptCommand(tool);
+        String first=command.split("\\r\\n|\\r|\\n",2)[0];
+        if(first.length()>100)return first.substring(0,100)+"…";
+        return command.equals(first)?first:first+"…";
+    }
+    static long messageTime(ConversationHistory.Message message){
+        JSONObject value=message.value();
+        return timestamp(value,"created",timestamp(value.optJSONObject("info"),"created",message.capturedMs()));
+    }
+    private static long timestamp(JSONObject value,String field,long fallback){
+        JSONObject time=value==null?null:value.optJSONObject("time");
+        return time==null?fallback:time.optLong(field,fallback);
+    }
+    static List<ConversationHistory.Message> chronological(List<ConversationHistory.Message> messages){
+        List<ConversationHistory.Message> rows=new ArrayList<>(messages);
+        rows.sort(Comparator.comparingLong(ProjectAutomation::messageTime));
+        return rows;
+    }
+    static String handoff(String reason){
+        return switch(reason){
+            case "release_failed" -> "Factory → Projekt-Engineer: Fehlgeschlagenes Release untersuchen.";
+            case "engineer_release" -> "Projekt-Engineer → Factory: Release-Skript ausführen.";
+            case "script_changes" -> "Projekt-Engineer → Factory: Skriptänderungen integrieren und validieren.";
+            case "script_conflict" -> "Projekt-Engineer → Projekt-Merger: Konflikt beim Integrieren der Skriptänderungen auflösen.";
+            case "validation_retry" -> "Projekt-Engineer → Factory: Validierung nach der Diagnose erneut ausführen.";
+            case "product_repair" -> "Projekt-Engineer → Projekt-Merger: Fehlgeschlagenen Integrationskandidaten reparieren.";
+            case "validation_failed" -> "Factory → Projekt-Engineer: Validierung fehlgeschlagen; Skript und Fehlerursache prüfen.";
+            default -> reason;
+        };
     }
     static String status(String state) {
         return switch(state) {

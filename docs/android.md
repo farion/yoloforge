@@ -53,17 +53,20 @@ lokale Intent- und Antwortentwürfe bleiben erhalten.
   Promptfeld „Zum aktuellsten Eintrag“. Das Promptfeld wächst bis zu fünf Zeilen
   und scrollt danach.
   Der Sendepfeil sitzt rechts am Feld, die Anhangsauswahl im Kopfmenü.
-- **Releases:** Release-Verlauf, Logs, Projekt-Engineer und Start mit den vom
+- **Releases:** Release-Verlauf, Logs und Start mit den vom
   Runner gemeldeten Attributen stehen über die [Projekt-Release-API](project-releases.md)
   zur Verfügung. Ein Start muss bestätigt werden. Der Code läuft auf dem Runner,
   nicht auf dem Android-Gerät. Ein blaues, drehendes Zahnrad markiert ein
   laufendes Release des ausgewählten Projekts im Menü.
-- **Projekt-Merger:** Die Ansicht zeigt Git-Schritte, Integrationsfortschritt
-  und Prüfprotokolle. In der Synchronisierung öffnet „Prüfprotokoll öffnen“
-  den jüngsten Lauf der angezeigten Integration. Lange Protokolle scrollen im
-  aufgeklappten Block. Bei einem Ladefehler bleiben die letzten Daten sichtbar,
-  während die App erneut abruft. Merger-Prompts bleiben lokal als Entwurf
-  erhalten und werden über die verschlüsselte Zustellung eingereiht.
+- **Projekt-Merger und Projekt-Engineer:** Beide Ansichten verbinden OpenCode
+  und Factory-Schritte chronologisch. Validierungen, vom Engineer beauftragte
+  Releases und Läufe der Projektskripte aus OpenCode stehen als eigene Zeilen
+  im Verlauf; die Ausgabe öffnet sich in einem Logdialog. Übergaben nennen die
+  beteiligten Rollen und den Grund. In der Synchronisierung öffnet „Prüfprotokoll
+  öffnen“ den jüngsten Lauf der angezeigten Integration. Bei einem Ladefehler
+  bleiben die letzten Daten sichtbar, während die App erneut abruft.
+  Merger-Prompts bleiben lokal als Entwurf erhalten und werden über die
+  verschlüsselte Zustellung eingereiht.
 - **Infrastructure:** Factory-Server, Clients und Runner stehen in einer
   vertikalen Liste mit Adressen, Versionen, Status und verfügbaren Betriebsdaten.
   Das rechte Drittel zeigt die Verbindungen zum Server; Rundbögen markieren

@@ -68,8 +68,8 @@ fn append_output(log:&mut Vec<u8>,input:&wire::Update) -> Result<bool> {
 
 pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Result<()> {
     if succeeded(db,integration,commit)? {return Ok(());}
-    db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms)
-        SELECT $1,$2,$3,'queued',$4 WHERE NOT EXISTS(SELECT 1 FROM project_validation_runs
+    db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
+        SELECT $1,$2,$3,'queued',$4,$4 WHERE NOT EXISTS(SELECT 1 FROM project_validation_runs
             WHERE integration=$2 AND commit_oid=$3 AND state<>'interrupted')
         ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
         params![RequestId::new().to_string(),integration,commit,crate::unix_ms()])?;
@@ -96,7 +96,7 @@ pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>
     let rows=db.prepare("SELECT v.id,v.integration,v.commit_oid,v.state,v.runner_id,v.started_ms,
         v.finished_ms,v.exit_code,v.log_utf8,d.direct_id,v.repair_command,v.engineer_command,
         (i.status='integrated' OR EXISTS(SELECT 1 FROM project_validation_runs newer
-            WHERE newer.integration=v.integration AND newer.sequence>v.sequence))
+            WHERE newer.integration=v.integration AND newer.sequence>v.sequence)),v.queued_ms
         FROM project_validation_runs v JOIN project_integrations i ON i.sequence=v.integration
         LEFT JOIN release_agents d ON d.project_id=i.project_id
         WHERE i.project_id=$1 ORDER BY v.sequence DESC LIMIT 32")?
@@ -121,7 +121,7 @@ pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>
             Ok(wire::Run {id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 integration:r.get(1)?,project,commit:r.get(2)?,state,
                 runner:r.get::<_,Option<String>>(4)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
-                started_ms:r.get(5)?,finished_ms:r.get(6)?,exit_code:r.get(7)?,
+                 started_ms:r.get(5)?,queued_ms:r.get(13)?,finished_ms:r.get(6)?,exit_code:r.get(7)?,
                 log:String::from_utf8_lossy(&r.get::<_,Vec<u8>>(8)?).into_owned(),
                 engineer:engineer.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,next_action})
         })?.collect::<pg::Result<Vec<_>>>()?;
@@ -133,7 +133,33 @@ pub(super) fn request_engineer(db: &Transaction<'_>, project: ProjectId, reason:
 }
 
 pub(super) fn request_release_repair(db:&Transaction<'_>,project:ProjectId,release:RequestId) -> Result<()> {
+    record_handoff(db,project,"release_failed",Some(release),None)?;
     request_source(db,project,None,None,Some(release))
+}
+
+pub(super) fn record_handoff(db:&Transaction<'_>,project:ProjectId,reason:&str,
+    release:Option<RequestId>,integration:Option<u64>) -> Result<()> {
+    db.execute("INSERT INTO project_handoffs(project_id,at_ms,reason,release_id,integration)
+        VALUES($1,$2,$3,$4,$5)",params![project.to_string(),crate::unix_ms(),reason,
+        release.map(|id|id.to_string()),integration])?;
+    Ok(())
+}
+
+pub(super) fn handoffs(db:&Connection,project:ProjectId,include_releases:bool) -> Result<Vec<wire::Handoff>> {
+    use wire::HandoffReason::*;
+    Ok(db.prepare("SELECT sequence,at_ms,reason,release_id,integration FROM project_handoffs
+        WHERE project_id=$1 AND ($2 OR release_id IS NULL) ORDER BY sequence DESC LIMIT 64")?
+        .query_map(params![project.to_string(),include_releases],|r| {
+            let reason=match r.get::<_,String>(2)?.as_str() {
+                "release_failed"=>ReleaseFailed,"engineer_release"=>EngineerRelease,
+                "script_changes"=>ScriptChanges,"script_conflict"=>ScriptConflict,
+                "validation_retry"=>ValidationRetry,"product_repair"=>ProductRepair,
+                _=>return Err(pg::Error::Conversion),
+            };
+            Ok(wire::Handoff {sequence:r.get(0)?,at_ms:r.get(1)?,reason,
+                release:r.get::<_,Option<String>>(3)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
+                integration:r.get(4)?})
+        })?.collect::<pg::Result<Vec<_>>>()?)
 }
 
 fn request_source(db:&Transaction<'_>,project:ProjectId,reason:Option<&[u8]>,
@@ -247,6 +273,7 @@ impl Store {
                 if db.execute("UPDATE project_integrations SET resolution_oid=$1
                     WHERE sequence=$2 AND status='proposed' AND resolution_oid=$3",
                     params![replacement,sequence,candidate])?!=1 {return Err(StoreError::WorkConflict);}
+                record_handoff(&db,project,"script_changes",None,Some(sequence))?;
                 queue(&db,sequence,&replacement)?;
             } else if merge_conflict {
                 // Preserve both tips. The Merger receives the Engineer's script
@@ -258,6 +285,7 @@ impl Store {
                 db.execute("UPDATE project_validation_runs SET engineer_command=$1,repair_command=$1
                     WHERE integration=$2 AND commit_oid=$3",
                     params![input.command.to_string(),sequence,candidate])?;
+                record_handoff(&db,project,"script_conflict",None,Some(sequence))?;
             } else {
                 // A diagnosis without changes must trigger the appropriate repair,
                 // not falsely revalidate the same failing tree.
@@ -294,8 +322,9 @@ impl Store {
                     params![project.to_string(),input.command.to_string(),sequence],|r|r.get(0))?;
                 let action=diagnosis_action(product,tooling_retry,failed_checks,previous_diagnosis);
                 if action==DiagnosisAction::Retry {
-                    db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms)
-                        SELECT $1,$2,$3,'queued',$4 WHERE NOT EXISTS(SELECT 1 FROM project_validation_runs
+                    record_handoff(&db,project,"validation_retry",None,Some(sequence))?;
+                    db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
+                        SELECT $1,$2,$3,'queued',$4,$4 WHERE NOT EXISTS(SELECT 1 FROM project_validation_runs
                             WHERE integration=$2 AND commit_oid=$3 AND state IN ('queued','running','succeeded'))
                         ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
                         params![RequestId::new().to_string(),sequence,candidate,crate::unix_ms()])?;
@@ -305,6 +334,7 @@ impl Store {
                     db.execute("UPDATE project_validation_runs SET repair_command=$1 WHERE integration=$2
                         AND commit_oid=$3 AND state IN ('failed','script_error')",
                         params![input.command.to_string(),sequence,candidate])?;
+                    record_handoff(&db,project,"product_repair",None,Some(sequence))?;
                 } else {
                     request_engineer(&db,project,"The validation still fails and the last Engineer turn made no script change. \
                         Inspect the failing candidate, repair tooling and request FACTORY_CHECK_RETRY:<run-id>, or identify a product defect with FACTORY_CHECK_PRODUCT_ERROR:<run-id>. \
@@ -315,7 +345,8 @@ impl Store {
             let head=db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
                 [project.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
             if head.as_deref()!=Some(&input.oid) {
-                Self::queue_integration(&db,project,&format!("engineer/{}",input.command),None,&input.oid)?;
+                let integration=Self::queue_integration(&db,project,&format!("engineer/{}",input.command),None,&input.oid)?;
+                record_handoff(&db,project,"script_changes",None,Some(integration))?;
             }
         }
         db.execute("INSERT INTO project_engineer_publications(command_id,commit_oid) VALUES($1,$2)",
@@ -362,7 +393,7 @@ impl Store {
                 commit:r.get(2)?,branch:r.get(3)?})).optional()?;
         if let Some(job)=&row {
             db.execute("UPDATE project_validation_runs SET state='running',runner_id=$1,registration=$2,
-                lease_until=$3,started_ms=$4 WHERE id=$5",
+                 lease_until=$3,queued_ms=COALESCE(queued_ms,started_ms),started_ms=$4 WHERE id=$5",
                 params![runner.to_string(),registration.to_string(),crate::unix_ms()+LEASE,crate::unix_ms(),job.id.to_string()])?;
         }
         db.commit()?;
