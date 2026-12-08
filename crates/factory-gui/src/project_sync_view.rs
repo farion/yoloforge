@@ -950,6 +950,9 @@ mod tests {
         finished.state="running".into();finished.exit_code=None;finished.repair_state=None;
         assert_eq!(check_status(&finished),crate::tr!("Projektprüfung läuft"));
         assert!(!check_message(&finished).contains("Exit"));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.check=None;
+        let output=frame(&mut app,egui::vec2(820.0,720.0),vec![]);
+        assert!(shows(&output,crate::tr!("Projekt-Merger synchronisiert.")));
     }
 
     #[test]
