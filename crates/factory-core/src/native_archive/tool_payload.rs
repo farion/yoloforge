@@ -46,9 +46,12 @@ pub(super) fn encode(value: &Value) -> Value {
     let mut stored = value.clone();
     for collection in ["content", "parts"] {
         for part in stored.get_mut(collection).and_then(Value::as_array_mut).into_iter().flatten() {
-            if part.get("type").and_then(Value::as_str) != Some("tool") { continue; }
+            let tool=part.get("type").and_then(Value::as_str)==Some("tool");
+            if !part.is_object() {continue;}
             let object = part.as_object_mut().expect("tool part is an object");
-            let keys = object.keys().filter(|key| !HEADER.contains(&key.as_str())).cloned().collect::<Vec<_>>();
+            let keys = object.keys().filter(|key| !HEADER.contains(&key.as_str())
+                && (tool || !["text","uri","mime","data","status","sha256","output"].contains(&key.as_str())))
+                .cloned().collect::<Vec<_>>();
             let mut nodes = vec![];
             for key in keys {
                 let value = object.remove(&key).expect("key collected above");
@@ -64,7 +67,7 @@ pub(super) fn decode(value: &Value) -> Result<Value, AdapterError> {
     let mut wire = value.clone();
     for collection in ["content", "parts"] {
         for part in wire.get_mut(collection).and_then(Value::as_array_mut).into_iter().flatten() {
-            if part.get("type").and_then(Value::as_str) != Some("tool") { continue; }
+            if !part.is_object() {continue;}
             let object = part.as_object_mut().ok_or_else(|| invalid("part is not an object"))?;
             let Some(payload) = object.remove(FIELD) else { continue; }; // Historical typed rows.
             let nodes = payload.as_array().ok_or_else(|| invalid("values are not an array"))?;

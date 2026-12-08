@@ -1,6 +1,6 @@
 //! Fixed relational native message storage, shared layout with the runner.
 use super::*;
-use factory_core::native_archive::{ArchiveColumn, ArchiveKind as K, NativeArchiveMessage, TABLES};
+use factory_core::native_archive::{ArchiveColumn, ArchiveKind as K, ArchiveTable, NativeArchiveMessage, TABLES, LEGACY_TABLES};
 
 #[cfg(test)]
 #[path = "native_archive_tests.rs"]
@@ -159,10 +159,13 @@ fn decode(row:&pg::Row,column:&ArchiveColumn)->pg::Result<Option<serde_json::Val
     Ok(Some(value))
 }
 pub(super) fn load(db:&Connection,sequences:&[u64])->Result<BTreeMap<u64,serde_json::Value>> {
+    load_layout(db,sequences,TABLES)
+}
+fn load_layout(db:&Connection,sequences:&[u64],tables:&[ArchiveTable])->Result<BTreeMap<u64,serde_json::Value>> {
     if sequences.is_empty() {return Ok(BTreeMap::new());}
     let ids=sequences.iter().map(ToString::to_string).collect::<Vec<_>>();
     let mut groups=Vec::<Vec<Record>>::new();
-    for table in TABLES {
+    for table in tables {
         if table.parent.is_some_and(|parent|!groups[parent].iter().any(|r|
             at(&r.value,table.path).is_some_and(serde_json::Value::is_array))) {
             groups.push(vec![]);
@@ -197,8 +200,8 @@ pub(super) fn load(db:&Connection,sequences:&[u64])->Result<BTreeMap<u64,serde_j
                 positions:table.positions.iter().map(|p|row.get(*p)).collect::<pg::Result<_>>()?,value})
         })?.collect::<pg::Result<_>>()?);
     }
-    for index in (1..TABLES.len()).rev() {
-        let table=&TABLES[index];
+    for index in (1..tables.len()).rev() {
+        let table=&tables[index];
         let parent=table.parent.ok_or(StoreError::Internal)?;
         let children=std::mem::take(&mut groups[index]);
         let parents=groups[parent].iter().enumerate().map(|(i,r)|((r.sequence,r.positions.clone()),i)).collect::<BTreeMap<_,_>>();
