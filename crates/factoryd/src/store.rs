@@ -121,7 +121,7 @@ impl Store {
         }
         let mut version: u32 = tx.query_row("SELECT version FROM factory_schema", [], |row| row.get(0))?;
         if (77..=105).contains(&version) {
-            native_archive_storage::ensure_legacy_columns(&tx)
+            structured_storage::prepare_legacy_archive(&tx)
                 .map_err(|error|anyhow::anyhow!("Legacy archive preparation failed: {error:?}"))?;
         }
         // Older upgrade steps already use the current typed ticket/replay code.
@@ -385,7 +385,7 @@ impl Store {
             version=105;
         }
         if version == 105 {
-            native_archive_storage::remove_legacy_tool_storage(&tx)
+            structured_storage::remove_legacy_archive(&tx)
                 .map_err(|error|anyhow::anyhow!("Generic archive migration failed: {error:?}"))?;
             tx.execute_batch("UPDATE factory_schema SET version=106")?;
             version=106;

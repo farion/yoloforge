@@ -565,6 +565,12 @@ pub(super) fn archive_file_reference_query() -> String {
 pub(super) fn migrate_native_archive(tx: &Transaction<'_>) -> anyhow::Result<()> {
     native_archive_storage::migrate(tx)
 }
+pub(super) fn prepare_legacy_archive(tx:&Transaction<'_>)->Result<bool> {
+    native_archive_storage::ensure_legacy_columns(tx)
+}
+pub(super) fn remove_legacy_archive(tx:&Transaction<'_>)->Result<()> {
+    native_archive_storage::remove_legacy_tool_storage(tx)
+}
 
 pub(super) fn insert_archive_message(
     tx: &Transaction<'_>,

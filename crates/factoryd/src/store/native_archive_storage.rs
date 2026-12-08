@@ -298,7 +298,7 @@ pub(super) fn remove_legacy_tool_storage(tx:&Transaction<'_>)->Result<()> {
 
 pub(super) fn migrate(tx:&Transaction<'_>)->anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/077_native_archive.sql"))?;
-    let legacy=ensure_legacy_columns(tx)?;
+    let legacy=ensure_legacy_columns(tx).map_err(|error|anyhow::anyhow!("Legacy archive preparation failed: {error:?}"))?;
     let mut after=0u64;
     loop {
         let headers=tx.prepare("SELECT sequence,command_id,message_id FROM archive_messages
