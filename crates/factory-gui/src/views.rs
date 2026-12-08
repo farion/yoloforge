@@ -1096,6 +1096,7 @@ impl App {
         ui.ctx().data_mut(|data| {
             data.insert_temp(egui::Id::new("test-project-menu-rows"), [create.rect, settings.rect, pause.rect, usage.rect, delete.rect]);
             data.insert_temp(egui::Id::new("test-project-menu-local-copy"), local_copy.rect);
+            data.insert_temp(egui::Id::new("test-project-menu-engineer"), engineer.rect);
         });
         let Some(p)=project else {return;};
         if merger.clicked() {
