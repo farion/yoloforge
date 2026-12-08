@@ -18,6 +18,7 @@ mod archive_blobs;
 mod archive_files;
 mod attach;
 mod checkpoint;
+mod claude_sidecar;
 mod compaction;
 mod containment;
 mod control;
@@ -90,6 +91,16 @@ struct Args {
     /// Factory-owned OpenCode v2.4.1 runtime; JSON with binary, port, and optional config.
     #[arg(long, conflicts_with = "opencode_registration")]
     managed_opencode: Option<PathBuf>,
+    /// Agent backend; claude-code starts the sidecar from --claude-sidecar (docs/agent-backends.md).
+    #[arg(long, value_enum, default_value = "opencode")]
+    agent_backend: claude_sidecar::Kind,
+    /// backends/claude-code directory with installed node_modules.
+    #[arg(long, required_if_eq("agent_backend", "claude-code"),
+        conflicts_with_all = ["opencode_registration", "managed_opencode", "containment"])]
+    claude_sidecar: Option<PathBuf>,
+    /// Loopback port for the Claude Code sidecar; 0 picks a free port.
+    #[arg(long, default_value_t = 0)]
+    claude_sidecar_port: u16,
     #[arg(long)]
     journal: Option<PathBuf>,
     /// Private loopback control descriptor for a desktop-managed runner.
@@ -901,6 +912,9 @@ async fn run(mut args: Args) -> Result<()> {
     if args.managed_opencode.is_some() {
         args.opencode_registration = Some(managed_opencode::registration(&path, args.id));
     }
+    if args.agent_backend == claude_sidecar::Kind::ClaudeCode {
+        args.opencode_registration = Some(claude_sidecar::registration(&path, args.id));
+    }
     if let Some(id) = args.fetch_repository {
         return attach::fetch_repository(&args, id).await;
     }
@@ -1016,6 +1030,11 @@ async fn run(mut args: Args) -> Result<()> {
     } else {
         None
     };
+    let mut sidecar_child = match (args.agent_backend, args.claude_sidecar.as_deref()) {
+        (claude_sidecar::Kind::ClaudeCode, Some(dir)) => Some(claude_sidecar::start(dir, args.claude_sidecar_port,
+            args.opencode_registration.as_deref().expect("sidecar registration configured")).await?),
+        _ => None,
+    };
     let instance_id = args.instance_id.unwrap_or_else(InstanceId::new);
     let mut registration: Option<heartbeat::Lease> = None;
     let mut waiting_for_registration = false;
@@ -1034,6 +1053,9 @@ async fn run(mut args: Args) -> Result<()> {
     let mut next_project_sync = std::time::Instant::now();
     let mut next_external_sync = std::time::Instant::now();
     loop {
+        if let Some(child) = &mut sidecar_child {
+            anyhow::ensure!(child.try_wait()?.is_none(), "Claude-Code-Sidecar wurde beendet");
+        }
         if let Some(child) = &mut managed_child {
             anyhow::ensure!(child.try_wait()?.is_none(), "Verwaltetes OpenCode wurde beendet");
             if std::time::Instant::now() >= next_model_catalog {
@@ -1078,6 +1100,9 @@ async fn run(mut args: Args) -> Result<()> {
             }
             let checkout_verification = factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY;
             input.capabilities.push(checkout_verification.into());
+            if args.agent_backend == claude_sidecar::Kind::ClaudeCode {
+                claude_sidecar::adjust_capabilities(&mut input.capabilities);
+            }
             let workspace = args.workspace_root.as_deref();
             let mut result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {

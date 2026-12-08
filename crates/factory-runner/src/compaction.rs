@@ -145,6 +145,9 @@ async fn advance(
             && execution.matches_session_directory(&record.command, &session),
         "Compaction session identity changed"
     );
+    if !client.supports(factory_agent_backend::Capability::Compaction) {
+        return Ok(CompactionState::Rejected);
+    }
     let observed = client
         .compaction_state(&receipt.request.session_id, &receipt.request.message_id)
         .await?;
@@ -300,6 +303,9 @@ mod tests {
             location: crate::Location::Local,
             opencode_registration: Some(registration),
             managed_opencode: None,
+            agent_backend: crate::claude_sidecar::Kind::Opencode,
+            claude_sidecar: None,
+            claude_sidecar_port: 0,
             journal: Some(path.clone()),
             repositories: None,
             workspace_root: None,
