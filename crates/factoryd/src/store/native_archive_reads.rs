@@ -25,6 +25,14 @@ fn attachment_predicate()->String {
                     mimes.join(" "),data.name));
             }
         }
+        if table.name.ends_with("_tool_payload") {
+            terms.push(format!("(f.key_utf8=convert_to('data','UTF8') AND octet_length(f.text_utf8)>0
+                AND EXISTS(SELECT 1 FROM {} mime WHERE mime.sequence=f.sequence
+                    AND mime.position_0=f.position_0
+                    AND mime.parent_signed IS NOT DISTINCT FROM f.parent_signed
+                    AND mime.key_utf8 IN (convert_to('mime','UTF8'),convert_to('mimeType','UTF8'),convert_to('mediaType','UTF8'))
+                    AND mime.text_utf8 IS NOT NULL))",table.name));
+        }
         if !terms.is_empty() {
             relations.push(format!("EXISTS(SELECT 1 FROM {} f WHERE f.sequence=h.sequence AND ({}))",table.name,terms.join(" OR ")));
         }
@@ -56,7 +64,7 @@ pub(super) fn query(sql:&str)->String {
 }
 
 pub(super) fn file_reference_sql()->String {
-    let selects=TABLES.iter().filter(|t|!t.path.contains(&"__yoloforge_files_v1") && t.columns.iter().any(|c|c.path==["uri"])
+    let mut selects=TABLES.iter().filter(|t|!t.path.contains(&"__yoloforge_files_v1") && t.columns.iter().any(|c|c.path==["uri"])
         && t.columns.iter().any(|c|c.path==["mime"]))
         .map(|t| {
             let mut root=t;
@@ -74,7 +82,27 @@ pub(super) fn file_reference_sql()->String {
             AND substring(uri_utf8 from 1 for 5)<>convert_to('data:','UTF8')",t.name)
         })
         .collect::<Vec<_>>();
-    format!("WITH candidates AS ({}), first_occurrences AS (
+    let tool_sources=TABLES.iter().filter(|t|t.name.ends_with("_tool_payload")).map(|table| {
+        let rank=if table.path==["tool_payload"] && table.name.contains("_content_") {0} else {3};
+        format!("SELECT {rank} AS source_order,position_0 AS outer_position,position_1 AS node_position,
+            parent_signed,key_utf8,text_utf8 FROM {} WHERE sequence=$1",table.name)
+    }).collect::<Vec<_>>().join(" UNION ALL ");
+    selects.push("SELECT uri.text_utf8 AS uri_utf8,uri.source_order,uri.outer_position,
+        uri.node_position AS inner_position FROM tool_values uri
+        JOIN tool_values mime ON mime.source_order=uri.source_order AND mime.outer_position=uri.outer_position
+            AND mime.parent_signed IS NOT DISTINCT FROM uri.parent_signed
+        WHERE uri.key_utf8=convert_to('uri','UTF8') AND mime.key_utf8=convert_to('mime','UTF8')
+            AND mime.text_utf8 IS NOT NULL AND uri.text_utf8 IS NOT NULL
+            AND octet_length(uri.text_utf8)<=8192 AND octet_length(mime.text_utf8)<=200
+            AND substring(uri.text_utf8 from 1 for 5)<>convert_to('data:','UTF8')".into());
+    format!("WITH RECURSIVE raw_tool_values AS ({tool_sources}), tool_values AS (
+        SELECT v.*,3 AS depth FROM raw_tool_values v WHERE parent_signed IS NULL
+            AND key_utf8 IS DISTINCT FROM convert_to('__yoloforge_files_v1','UTF8')
+        UNION ALL SELECT child.*,parent.depth+1 FROM raw_tool_values child
+            JOIN tool_values parent ON parent.source_order=child.source_order
+                AND parent.outer_position=child.outer_position AND child.parent_signed=parent.node_position
+            WHERE parent.depth<33 AND child.key_utf8 IS DISTINCT FROM convert_to('__yoloforge_files_v1','UTF8')
+        ), candidates AS ({}), first_occurrences AS (
         SELECT uri_utf8,source_order,outer_position,inner_position,
           ROW_NUMBER() OVER(PARTITION BY uri_utf8 ORDER BY source_order,outer_position,inner_position) AS occurrence
         FROM candidates), retained_refs AS (
