@@ -686,11 +686,15 @@ fn evaluate(
     // prepared this controller on a live checkpoint-capable Runner while the
     // project's original source Runner is offline. The background naming pass
     // must not replace it with an unprepared controller on that offline source.
-    let live_title_runner = if title_only {
-        controller.as_ref().map(|owner|tx.query_row(
+    let live_title_runner = if let Some(owner) = controller.as_ref().filter(|_|title_only) {
+        let online=tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms>=$2)",
-            params![owner.runner_id.to_string(),now.saturating_sub(30_000)],|r|r.get::<_,bool>(0)))
-            .transpose()?.unwrap_or(false)
+            params![owner.runner_id.to_string(),now.saturating_sub(30_000)],|r|r.get::<_,bool>(0))?;
+        online && match orchestrator.filter(|model|
+            model.access_id==factory_protocol::models::CLAUDE_AGENT_ACCESS) {
+            Some(model)=>super::models::claude_model_ready(tx,owner.runner_id,&model.model_id)?,
+            None=>true,
+        }
     } else {false};
     let owner = if let Some(owner) = controller.filter(|owner|
         (p.runner_ids.contains(&owner.runner_id) || live_title_runner)
