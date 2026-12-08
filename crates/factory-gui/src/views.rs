@@ -1301,13 +1301,24 @@ impl App {
                             analysis_gear_angle(ui, self.online && self.factory_flow.motion)
                         } else { 0.0 });
                         let draft = t.status == TicketState::Draft;
+                        let mut manage_draft = false;
                         let card = design::intent_list_card(ui, border, true, |ui| {
                             let status = task_display_status(&s, t);
                              let tokens = if draft { None } else { task_tokens(&s, t) };
                              let (_title, _pills) = design::intent_list_header(ui, &task_intent_text(t), tokens,
-                                 t.status.permits("accept"),
+                                 draft || t.status.permits("accept"),
                                  |ui, width| design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, width),
-                                 |ui| self.intent_accept_button(ui, &s, t));
+                                 |ui| {
+                                     if draft {
+                                         let manage = design::intent_card_pill_action(ui, egui_phosphor::regular::DOTS_THREE,
+                                             crate::tr!("Entwurf verwalten"), None);
+                                         #[cfg(test)]
+                                         ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-draft-manage", t.id)), manage.rect));
+                                         manage_draft = manage.clicked();
+                                     } else {
+                                         self.intent_accept_button(ui, &s, t);
+                                     }
+                                 });
                              #[cfg(test)]
                              ui.ctx().data_mut(|d| {
                                  d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect);
@@ -1326,8 +1337,10 @@ impl App {
                         });
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-card", t.id)), card.rect));
-                        if card.clicked() {
-                            if draft { self.detail = Some(t.id); } else { self.view_intent(t.id); }
+                        if manage_draft || (draft && !self.online && card.clicked()) {
+                            self.detail = Some(t.id);
+                        } else if card.clicked() {
+                            if draft { self.edit_task(t.id); } else { self.view_intent(t.id); }
                         }
                     });
                     scroll.record(&t.id.to_string(),start,ui.next_widget_position().y-start);

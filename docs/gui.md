@@ -547,7 +547,9 @@ der Overview und den Session-Bezügen. Der vollständige Ergebnistext ist im
 schreibgeschützten Intent-Dialog neben dem unveränderten Originalprompt verfügbar.
 Die Liste zeigt den Status rechts oben als Pill und darunter die Anzahl der Anhänge
 (Bilder und Dateien) sowie in einer eigenen Zeile das Erstellungsdatum.
-Entwürfe tragen die Pill **Draft**. Rechts unten erscheint **OpenCode anzeigen**,
+Entwürfe tragen die Pill **Draft**. Ein Klick auf die Karte öffnet online direkt
+das vorausgefüllte Formular für Intents. **Entwurf verwalten** öffnet die
+Detailansicht mit weiteren Aktionen. Rechts unten erscheint **OpenCode anzeigen**,
 sobald eine Session nachgewiesen ist; andernfalls **Bearbeiten**, solange die
 Factory noch keine Verarbeitung begonnen hat. Details, Prompt-Auszüge und
 Anhangvorschauen werden in der Liste nicht zusätzlich eingeblendet.

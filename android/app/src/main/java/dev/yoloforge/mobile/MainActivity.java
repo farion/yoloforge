@@ -528,9 +528,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static void truncate(TextView label){label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);}
     private ImageView icon(int resource,int color){ImageView icon=new ImageView(this);icon.setImageResource(resource);icon.setColorFilter(color);return icon;}
     private ImageButton iconButton(LinearLayout target,int resource,String label,Runnable action){
+        ImageButton button=iconButton(resource,label,action);
+        target.addView(button,new LinearLayout.LayoutParams(dp(46),dp(46)));
+        return button;
+    }
+    private ImageButton iconButton(int resource,String label,Runnable action){
         ImageButton button=new ImageButton(this);button.setImageResource(resource);button.setColorFilter(TEXT);
         button.setContentDescription(label);button.setTooltipText(label);button.setBackground(interactive(this,0x00000000,4));
-        target.addView(button,new LinearLayout.LayoutParams(dp(46),dp(46)));
         if(action!=null)button.setOnClickListener(v->action.run());
         return button;
     }
@@ -2220,12 +2224,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(profile==null)profile=IntentFlow.child(flow.find("projects",ticket.optString("project_id")),"profile");
         String model=intentModel(profile,"provider_id");
         LinearLayout card=newIntentCard(statusColor);
-        ImageButton accept=null;
-        if(IntentFlow.permits(ticket,"accept")){
-            accept=intentAcceptButton();
-            bindIntentAcceptButton(accept,flow,ticket);
+        ImageButton action=null;
+        if(!overview&&IntentFlow.state(ticket)==IntentState.Draft){
+            action=iconButton(R.drawable.ic_dots_three,"Entwurf verwalten",()->intentDetails(ticket));
+            action.setLayoutParams(new FrameLayout.LayoutParams(dp(46),dp(46)));
+        }else if(IntentFlow.permits(ticket,"accept")){
+            action=intentAcceptButton();
+            bindIntentAcceptButton(action,flow,ticket);
         }
-        addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,accept);
+        addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,action);
         TextView body=addIntentCardTitle(card,"",overview);
         bindIntentTitle(body,ticket,false,card);
         card.setTooltipText(inboxPreview(intentPrompt(ticket)));
@@ -2297,7 +2304,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void openIntentCard(JSONObject ticket){
         if(IntentFlow.state(ticket)==IntentState.Draft){
-            intentDetails(ticket);
+            if(online)beginDraftEdit(ticket);else intentDetails(ticket);
             return;
         }
         String id=ticket.optString("id");
@@ -3129,7 +3136,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void compose(JSONObject ticket,String token,JSONObject direct,String source,String summary) {
         boolean queued=ticket!=null&&IntentFlow.state(ticket)!=IntentState.Draft;
-        Runnable back=direct!=null?()->directSession(direct):ticket==null?this::showSection:()->intentDetails(ticket);
+        Runnable back=direct!=null?()->directSession(direct):queued?()->intentDetails(ticket):this::showSection;
         LinearLayout header=screen(ticket==null?"neuer Intent":queued?"Intent bearbeiten":"Entwurf bearbeiten",back,
             find("projects",ticket==null?projectId:ticket.optString("project_id")));images.clear();promptFiles.clear();
         convertingDirect=direct==null?null:direct.optString("id");convertingSource=source;
