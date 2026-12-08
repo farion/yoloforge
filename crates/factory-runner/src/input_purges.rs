@@ -1,7 +1,7 @@
 use crate::{journal::Journal, Args};
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::{client::FactoryClient, input_purges::*};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, path::{Path, PathBuf}};
@@ -71,7 +71,7 @@ async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<(
             let effective = crate::setup::effective(args, &record.command)?;
             if let Some(execution) = &record.agent {
                 if !receipt.verified_roots.contains(&item.root) {
-                    let api = OpenCodeClient::from_registration(effective.opencode_registration.as_ref()
+                    let api = Backend::from_registration(effective.opencode_registration.as_ref()
                         .context("OpenCode-Registrierung fehlt; die ursprüngliche Runtime-Zuordnung wiederherstellen")?)?;
                     ensure!(api.endpoint() == execution.endpoint, "OpenCode-Endpunkt wurde ersetzt; ursprüngliche Runtime-Zuordnung wiederherstellen");
                     let id = record.command.session_id();
@@ -96,7 +96,7 @@ async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<(
                     }
                 } else {
                     // A verification marker is not a deletion receipt. Always confirm absence.
-                    let api = OpenCodeClient::from_registration(effective.opencode_registration.as_ref().context("OpenCode-Registrierung fehlt")?)?;
+                    let api = Backend::from_registration(effective.opencode_registration.as_ref().context("OpenCode-Registrierung fehlt")?)?;
                     ensure!(api.endpoint() == execution.endpoint, "OpenCode-Endpunkt wurde ersetzt");
                     let id = record.command.session_id();
                     if let Some(session) = api.session(&id).await? {

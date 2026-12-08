@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::client::FactoryClient;
 use factory_protocol::{queued_prompt_message_id, ObserveAgent, QueuedSessionPrompt, SessionPromptQueuePoll, SessionPromptSteeringPoll};
 use serde::{Deserialize, Serialize};
@@ -145,7 +145,7 @@ pub(crate) async fn seal_followups(factory: &FactoryClient, registration: Regist
     Ok(poll_followup(factory, registration, record, true).await?.is_none())
 }
 
-async fn deliver_followup(client: &OpenCodeClient, session: &str, next: &QueuedSessionPrompt, prompt: &str) -> Result<()> {
+async fn deliver_followup(client: &Backend, session: &str, next: &QueuedSessionPrompt, prompt: &str) -> Result<()> {
     let input = &next.input;
     let id = queued_prompt_message_id(input.request_id);
     // A receipt may have been lost after OpenCode took custody of the prompt.
@@ -178,7 +178,7 @@ async fn deliver_followup(client: &OpenCodeClient, session: &str, next: &QueuedS
     Ok(())
 }
 
-async fn steer_followup(client: &OpenCodeClient, session: &str, request: RequestId) -> Result<()> {
+async fn steer_followup(client: &Backend, session: &str, request: RequestId) -> Result<()> {
     let id = queued_prompt_message_id(request);
     let inbox = client.session_items(session, "inbox").await?;
     if let Some(item) = inbox.as_array().unwrap().iter().find(|item| item["id"] == id) {
@@ -201,7 +201,7 @@ async fn steer_followup(client: &OpenCodeClient, session: &str, request: Request
 
 async fn process_steering(
     factory: &FactoryClient, registration: RegistrationId, record: &Record,
-    client: &OpenCodeClient, session: &str,
+    client: &Backend, session: &str,
 ) {
     let Some((after, _)) = record.agent.as_ref().and_then(|e| e.queued_prompt) else { return };
     let command = &record.command;
@@ -286,7 +286,7 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             "OpenCode registration not configured",
         ));
     };
-    let client = OpenCodeClient::from_registration(path)
+    let client = Backend::from_registration(path)
         .map_err(|error| factory_opencode::ObservationReadFailed(format!("OpenCode-Registrierung nicht lesbar ({error}); letzter bestätigter Ausführungszustand bleibt erhalten")))?;
     // Transport/health observations are not native execution outcomes. Returning
     // an error here keeps the existing business state and retries the same read;
@@ -461,7 +461,7 @@ pub async fn capture(record: &mut Record, args: &Args) -> Result<()> {
     if !execution.prompt_attempted {
         return Ok(());
     }
-    let client = OpenCodeClient::from_registration(
+    let client = Backend::from_registration(
         args.opencode_registration
             .as_ref()
             .context("No OpenCode registration")?,
@@ -537,7 +537,7 @@ pub async fn pause(
             "OpenCode registration unavailable; stop unverified".into(),
         ));
     };
-    let client = OpenCodeClient::from_registration(path)?;
+    let client = Backend::from_registration(path)?;
     ensure!(
         matches!(client.status().await, OpenCodeStatus::Ready { .. }),
         "Supported OpenCode service unavailable"
@@ -598,7 +598,7 @@ pub async fn pause(
 }
 
 async fn advance(
-    client: &OpenCodeClient,
+    client: &Backend,
     journal: &Journal,
     record: &mut Record,
     args: &Args,
@@ -1313,7 +1313,7 @@ fn rollout_provider_errors_are_recoverable_but_model_and_auth_errors_are_not() {
 }
 
 async fn settle_inactive(
-    journal: &Journal, record: &mut Record, client: &OpenCodeClient, command: &RunnerCommand,
+    journal: &Journal, record: &mut Record, client: &Backend, command: &RunnerCommand,
 ) -> Result<AgentProgress> {
     // A confirmed answer can briefly disappear before execution becomes active.
     if crate::questions::recently_answered(record) {
@@ -1493,7 +1493,7 @@ mod tests {
         let registration = dir.path().join("registration.json");
         std::fs::write(&registration, json!({"url":format!("http://{}", listener.local_addr().unwrap()),"password":"test"}).to_string()).unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = OpenCodeClient::from_registration(&registration).unwrap();
+        let client = Backend::from_registration(&registration).unwrap();
         let next = QueuedSessionPrompt { sequence: 1, input };
         crate::workspace::git(dir.path(), &["init"]).unwrap();
         let command = CommandId::new();

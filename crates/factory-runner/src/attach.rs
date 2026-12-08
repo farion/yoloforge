@@ -2,7 +2,7 @@
 use crate::{journal::Record, Args};
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use rusqlite::{Connection, OpenFlags};
 use std::path::PathBuf;
 
@@ -80,7 +80,7 @@ pub async fn open(args: &Args, id: CommandId) -> Result<()> {
         let registration = effective
             .opencode_registration
             .context("OpenCode registration missing")?;
-        let client = OpenCodeClient::from_registration(&registration)?;
+        let client = Backend::from_registration(&registration)?;
         if args.session_readiness {
             let (provider, model) = args
                 .inspect_model
@@ -114,7 +114,7 @@ pub async fn open(args: &Args, id: CommandId) -> Result<()> {
     let registration = effective
         .opencode_registration
         .context("OpenCode registration missing; use --opencode-registration")?;
-    let client = OpenCodeClient::from_registration(&registration)?;
+    let client = Backend::from_registration(&registration)?;
     ensure!(
         client.endpoint() == execution.endpoint,
         "Recorded OpenCode endpoint changed"

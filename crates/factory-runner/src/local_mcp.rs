@@ -1,6 +1,6 @@
 use anyhow::{ensure, Result};
 use factory_core::{valid_repo_skill_id, LocalMcp, RegistrationId, RemoteMcpRef, RunnerCommand};
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::client::{ClientError, FactoryClient};
 use factory_protocol::mcp::{LocalMcpProbeStatus as ProbeStatus, LocalMcpProbeView};
 use sha2::{Digest, Sha256};
@@ -46,7 +46,7 @@ async fn test_program(registration: Option<&Path>, command: &[String]) -> ProbeS
     let Some(registration) = registration else {
         return ProbeStatus::Unavailable;
     };
-    let Ok(client) = OpenCodeClient::from_registration(registration) else {
+    let Ok(client) = Backend::from_registration(registration) else {
         return ProbeStatus::Unavailable;
     };
     let Some(parent) = registration.parent() else {
@@ -104,7 +104,7 @@ impl std::fmt::Display for RemoteAccessDenied {
 impl std::error::Error for RemoteAccessDenied {}
 
 pub async fn prepare_remote(
-    client: &OpenCodeClient,
+    client: &Backend,
     factory: &FactoryClient,
     registration: RegistrationId,
     command: &RunnerCommand,
@@ -155,7 +155,7 @@ pub async fn prepare_remote(
 
 /// Returns the first incomplete connection. No tools are invoked here.
 pub async fn prepare(
-    client: &OpenCodeClient,
+    client: &Backend,
     directory: &str,
     mcps: &[LocalMcp],
     names: &[String],

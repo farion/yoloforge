@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::{
     client::{ClientError, FactoryClient},
     ErrorCode, ReportControl,
@@ -325,7 +325,7 @@ async fn current(record: &Record, args: &Args) -> Result<Option<Value>> {
     if let Some(id) = &saved.daemon_id {
         ensure!(&daemon(&config).await? == id, "Docker daemon changed");
     }
-    let api = OpenCodeClient::from_registration(
+    let api = Backend::from_registration(
         args.opencode_registration
             .as_ref()
             .context("Registration missing")?,

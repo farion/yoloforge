@@ -1,7 +1,7 @@
 use crate::{journal::Journal, Args};
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::{client::FactoryClient, DraftReset};
 
 pub(crate) async fn step(client: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<()> {
@@ -29,7 +29,7 @@ async fn discard(journal: &Journal, args: &Args, reset: &DraftReset) -> Result<(
     let execution = record.agent.as_ref().context("Draft reset has no OpenCode execution")?;
     let workspace = execution.workspace.clone();
     let root = effective.workspace_root.as_ref().context("Worktree root missing")?;
-    let api = OpenCodeClient::from_registration(effective.opencode_registration.as_ref().context("OpenCode registration missing")?)?;
+    let api = Backend::from_registration(effective.opencode_registration.as_ref().context("OpenCode registration missing")?)?;
     ensure!(execution.runtime.is_none() && execution.endpoint == api.endpoint(), "OpenCode runtime or endpoint changed");
     let id = command.session_id();
     let verified = record.draft_reset_verified == Some(reset.request_id);

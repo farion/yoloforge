@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::Result;
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::{client::FactoryClient, *};
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +25,7 @@ pub struct Receipt {
 }
 
 pub(crate) async fn retain_waiting_questions(
-    record: &Record, api: &OpenCodeClient, observed: &mut Vec<ExternalQuestion>,
+    record: &Record, api: &Backend, observed: &mut Vec<ExternalQuestion>,
 ) -> Result<()> {
     for question in record.question_snapshot.iter().flatten() {
         if observed.iter().any(|q| q.kind == question.kind && q.external_id == question.external_id)
@@ -52,7 +52,7 @@ fn continuation_prompt(question: &Question) -> String {
         serde_json::json!({"question": question.external.payload, "answer": question.answer}))
 }
 
-async fn continuation_admitted(api: &OpenCodeClient, receipt: &Receipt) -> bool {
+async fn continuation_admitted(api: &Backend, receipt: &Receipt) -> bool {
     let Some(prompt) = &receipt.continuation_prompt else { return false; };
     let id = queued_prompt_message_id(receipt.question.answer_request.unwrap());
     // Read the inbox before history, matching normal queued prompt recovery.
@@ -100,7 +100,7 @@ impl Receipt {
     }
 }
 
-async fn reconcile(api: &OpenCodeClient, receipt: &Receipt) -> QuestionState {
+async fn reconcile(api: &Backend, receipt: &Receipt) -> QuestionState {
     let q = &receipt.question;
     if receipt.continuation_prompt.is_some() {
         return if continuation_admitted(api, receipt).await {
@@ -114,7 +114,7 @@ async fn reconcile(api: &OpenCodeClient, receipt: &Receipt) -> QuestionState {
     QuestionState::Unknown
 }
 
-async fn confirmed_form_answer(api: &OpenCodeClient, q: &Question) -> bool {
+async fn confirmed_form_answer(api: &Backend, q: &Question) -> bool {
     if q.external.kind != QuestionKind::Form || q.answer.is_none() {
         return false;
     }
@@ -151,7 +151,7 @@ pub async fn process(
     let Some(path) = args.opencode_registration.as_ref() else {
         return Ok(());
     };
-    let Ok(api) = OpenCodeClient::from_registration(path) else {
+    let Ok(api) = Backend::from_registration(path) else {
         return Ok(());
     };
     if record
@@ -508,7 +508,7 @@ mod tests {
             stored.state = QuestionState::Unknown;
             stored.answer = Some(json!({"token":"different"}));
             drop(stored);
-            let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
+            let api = Backend::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
             assert!(!confirmed_form_answer(&api, &question).await);
             fake.question.lock().unwrap().answer = question.answer.clone();
             record.question_snapshot = Some(vec![]);

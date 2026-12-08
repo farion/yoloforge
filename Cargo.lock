@@ -1007,6 +1007,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-agent-backend"
+version = "0.2.49"
+dependencies = [
+ "anyhow",
+ "factory-core",
+ "factory-opencode",
+ "serde_json",
+]
+
+[[package]]
 name = "factory-cli"
 version = "0.2.52"
 dependencies = [
@@ -1145,6 +1155,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "clap",
+ "factory-agent-backend",
  "factory-core",
  "factory-opencode",
  "factory-platform",

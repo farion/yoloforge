@@ -3,7 +3,7 @@
 use crate::{journal::Record, Args};
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 
 pub async fn observe(record: &Record, args: &Args) -> AgentProgress {
     let detail = match inspect(record, args).await {
@@ -28,7 +28,7 @@ async fn inspect(record: &Record, args: &Args) -> Result<String> {
         !spec.profile.provider_id.is_empty() && !spec.profile.model_id.is_empty(),
         "Explicit model missing"
     );
-    let client = OpenCodeClient::from_registration(
+    let client = Backend::from_registration(
         args.opencode_registration
             .as_ref()
             .context("Registration missing")?,

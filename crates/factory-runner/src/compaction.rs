@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::{client::FactoryClient, ReportCompaction};
 use serde::{Deserialize, Serialize};
 
@@ -126,7 +126,7 @@ async fn advance(
 ) -> Result<CompactionState> {
     let execution = record.agent.as_ref().context("No session execution")?;
     ensure!(execution.prompt_attempted, "No agent prompt admitted yet");
-    let client = OpenCodeClient::from_registration(
+    let client = Backend::from_registration(
         args.opencode_registration
             .as_ref()
             .context("No OpenCode registration")?,

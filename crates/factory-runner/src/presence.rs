@@ -2,12 +2,12 @@
 use crate::{journal::Journal, setup, Args};
 use anyhow::Result;
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::{client::FactoryClient, *};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 type ServiceSessions = (
-    OpenCodeClient,
+    Backend,
     Vec<(CommandId, String, String)>,
     Vec<CommandId>,
 );
@@ -43,7 +43,7 @@ pub async fn sync(
         let Some(path) = effective.opencode_registration else {
             continue;
         };
-        let Ok(oc) = OpenCodeClient::from_registration(&path) else {
+        let Ok(oc) = Backend::from_registration(&path) else {
             continue;
         };
         if oc.endpoint() != execution.endpoint {
@@ -62,7 +62,7 @@ pub async fn sync(
     }) {
         let effective = setup::effective(args, c)?;
         if let Some(path) = effective.opencode_registration {
-            if let Ok(oc) = OpenCodeClient::from_registration(&path) {
+            if let Ok(oc) = Backend::from_registration(&path) {
                 services
                     .entry(oc.endpoint().to_string())
                     .or_insert_with(|| (oc, vec![], vec![]))
@@ -72,7 +72,7 @@ pub async fn sync(
         }
     }
     if let Some(path) = &args.opencode_registration {
-        if let Ok(oc) = OpenCodeClient::from_registration(path) {
+        if let Ok(oc) = Backend::from_registration(path) {
             services
                 .entry(oc.endpoint().to_string())
                 .or_insert((oc, vec![], vec![]));

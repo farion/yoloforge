@@ -11,6 +11,7 @@ clap.workspace = true
 factory-core.workspace = true
 factory-protocol = { workspace = true, features = ["client"] }
 factory-opencode.workspace = true
+factory-agent-backend = { path = "../factory-agent-backend" }
 factory-platform.workspace = true
 tokio = { workspace = true, features = ["process"] }
 serde.workspace = true

@@ -1,6 +1,7 @@
 use crate::{journal::Journal, workspace, Args};
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
+use factory_agent_backend::AgentBackend;
 use std::{
     fs,
     io::Write,
@@ -127,7 +128,7 @@ pub async fn prepare(
             .as_ref()
             .context("OpenCode registration missing")?;
         let status = async {
-            match factory_opencode::OpenCodeClient::from_registration(path) {
+            match factory_agent_backend::Backend::from_registration(path) {
                 Ok(client) => client.status().await,
                 Err(_) => OpenCodeStatus::Unavailable,
             }

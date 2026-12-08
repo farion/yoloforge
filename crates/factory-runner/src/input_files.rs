@@ -3,6 +3,7 @@ use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use factory_core::{files_digest, validate_files, CommandId, PromptFile};
 use std::{fs, io::Write, path::Path};
+use factory_agent_backend::AgentBackend;
 
 const ROOT: &str = ".factory-inputs";
 const MARKER: &str = "Factory runner input cache v1\n";
@@ -139,7 +140,7 @@ pub async fn collect(
     if journal.has_live_input_neighbor(Path::new(&execution.workspace.path),record.command.id)? {
         return Ok(());
     }
-    let client = factory_opencode::OpenCodeClient::from_registration(
+    let client = factory_agent_backend::Backend::from_registration(
         args.opencode_registration.as_ref().context("OpenCode registration missing for input cleanup")?,
     )?;
     ensure!(execution.endpoint == client.endpoint(), "Input cleanup endpoint changed");

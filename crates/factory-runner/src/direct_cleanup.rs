@@ -1,7 +1,7 @@
 use crate::{journal::Journal, Args};
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::{client::FactoryClient, directs::{DirectWorktreeDiscard, ROLE}};
 
 pub(crate) async fn step(client: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<()> {
@@ -25,7 +25,7 @@ async fn discard(client: &FactoryClient, journal: &Journal, args: &Args, registr
     if last.command.id!=prepare.command.id {
         let effective=crate::setup::effective(args,&last.command)?;
         let execution=last.agent.as_ref().context("Direct execution is not journaled")?;
-        let api=OpenCodeClient::from_registration(effective.opencode_registration.as_ref().context("Missing Direct OpenCode registration")?)?;
+        let api=Backend::from_registration(effective.opencode_registration.as_ref().context("Missing Direct OpenCode registration")?)?;
         ensure!(execution.runtime.is_none() && execution.endpoint==api.endpoint() && execution.workspace==workspace,
             "Direct runtime or worktree binding changed");
         crate::archive::delete_final_children(client,&api,&last,&effective,registration).await?;

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::{
     client::{ClientError, FactoryClient},
     *,
@@ -782,7 +782,7 @@ async fn opencode_status(path: &Option<PathBuf>) -> OpenCodeStatus {
     let Some(path) = path else {
         return OpenCodeStatus::NotConfigured;
     };
-    match OpenCodeClient::from_registration(path) {
+    match Backend::from_registration(path) {
         Ok(client) => client.status().await,
         Err(_) => OpenCodeStatus::Unavailable,
     }

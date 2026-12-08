@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend, Backend};
 use factory_protocol::{client::FactoryClient, ReportArchive};
 use serde::{Deserialize, Serialize};
 
@@ -120,7 +120,7 @@ pub async fn archive_decision(journal: &Journal, record: &mut Record, args: &Arg
         return Ok(());
     }
     let execution = record.agent.as_ref().context("Decision execution missing")?;
-    let client = OpenCodeClient::from_registration(
+    let client = Backend::from_registration(
         args.opencode_registration.as_ref().context("Decision registration missing")?,
     )?;
     ensure!(execution.endpoint == client.endpoint(), "Decision endpoint changed");
@@ -261,7 +261,7 @@ pub async fn step(
         return Ok(true);
     }
     let execution = record.agent.as_ref().context("Archive execution missing")?;
-    let client = OpenCodeClient::from_registration(
+    let client = Backend::from_registration(
         args.opencode_registration
             .as_ref()
             .context("Archive registration missing")?,
@@ -326,7 +326,7 @@ pub async fn step(
         || !final_result)
 }
 
-async fn require_idle(client: &OpenCodeClient, id: &str) -> Result<()> {
+async fn require_idle(client: &Backend, id: &str) -> Result<()> {
     ensure!(!client.active(id).await?, "Native session still active");
     for kind in ["inbox", "form", "permission"] {
         ensure!(client.session_items(id, kind).await?.as_array().is_some_and(Vec::is_empty),
@@ -335,7 +335,7 @@ async fn require_idle(client: &OpenCodeClient, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn verify_native_idle(client: &OpenCodeClient, record: &Record) -> Result<bool> {
+pub(crate) async fn verify_native_idle(client: &Backend, record: &Record) -> Result<bool> {
     let id = record.command.session_id();
     let Some(session) = client.session(&id).await? else { return Ok(false); };
     let execution = record.agent.as_ref().context("Archive execution missing")?;
@@ -345,7 +345,7 @@ pub(crate) async fn verify_native_idle(client: &OpenCodeClient, record: &Record)
     Ok(true)
 }
 
-pub(crate) async fn delete_final_children(factory: &FactoryClient, client: &OpenCodeClient, record: &Record,
+pub(crate) async fn delete_final_children(factory: &FactoryClient, client: &Backend, record: &Record,
     args: &Args, registration: RegistrationId) -> Result<()> {
     ensure!(record.reported && record.result.is_some() && record.archive.finished
         && record.archive.blobs.iter().all(|b|b.offset==b.file.bytes),"No final archive and result receipt");
@@ -363,7 +363,7 @@ pub(crate) async fn delete_final_children(factory: &FactoryClient, client: &Open
     client.ensure_no_session_children(&record.command.session_id()).await
 }
 
-async fn archive_children(factory: &FactoryClient, client: &OpenCodeClient, record: &Record, args: &Args,
+async fn archive_children(factory: &FactoryClient, client: &Backend, record: &Record, args: &Args,
     registration: RegistrationId, verify_only: bool) -> Result<Vec<String>> {
     use factory_protocol::subagents::{SubagentScanPage, Subagent};
     let command=&record.command;
@@ -713,7 +713,7 @@ mod tests {
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint=format!("http://{}",listener.local_addr().unwrap());
         let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
-        let native=OpenCodeClient::from_credentials(endpoint.clone(),"mock-password".into()).unwrap();
+        let native=Backend::from_credentials(endpoint.clone(),"mock-password".into()).unwrap();
         let factory=FactoryClient::new(&endpoint,"test-archive-token-0123456789abcdef").unwrap();
         let dir=tempfile::tempdir().unwrap();
         let journal=Journal::open(&dir.path().join("journal"),&endpoint,runner).unwrap();
