@@ -150,6 +150,8 @@ fn retryable(error: &ClientError) -> bool {
 pub(crate) fn registration_lost(error: &ClientError) -> bool {
     matches!(error, ClientError::Http {
         code: Some(ErrorCode::NotFound | ErrorCode::RegistrationExpired), ..
+    } | ClientError::Http {
+        status: reqwest::StatusCode::NOT_FOUND, code: None, ..
     })
 }
 
@@ -300,10 +302,10 @@ mod tests {
     #[tokio::test]
     async fn missing_registration_is_returned_to_the_work_loop() {
         let mut server = Server::start().await;
-        let registration = registration();
-        let mut lease = server.lease(&registration);
+        let initial_registration = registration();
+        let mut lease = server.lease(&initial_registration);
         server
-            .next(&registration)
+            .next(&initial_registration)
             .await
             .send(Err(StatusCode::NOT_FOUND))
             .unwrap();
@@ -316,11 +318,21 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert!(matches!(
-            error,
+            &error,
             ClientError::Http {
                 status: StatusCode::NOT_FOUND,
                 ..
             }
         ));
+        assert!(registration_lost(&error));
+
+        // A rolling restart/proxy can return a bare 404 on any runner route.
+        // The work loop must reacquire a lease instead of terminating the process.
+        let replacement = registration();
+        drop(lease);
+        let mut lease = server.lease(&replacement);
+        server.next(&replacement).await.send(Ok(replacement.clone())).unwrap();
+        let current = timeout(TEST_TIMEOUT, lease.ready()).await.unwrap().unwrap();
+        assert_eq!(current.registration_id, replacement.registration_id);
     }
 }
