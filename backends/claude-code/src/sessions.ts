@@ -1,0 +1,388 @@
+// Durable sessions on top of the Claude Agent SDK. Factory IDs are kept; prompts
+// are idempotent by ID; tool decisions go through the policy and the Runner.
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { decide, actionOf, resourceOf, isValidRule, HANDOFF_ACTION, type Rule } from "./policy.ts";
+import { Requests, type Outcome } from "./requests.ts";
+import { Transcript, plain, type Json, type JsonObject } from "./transcript.ts";
+
+export type LiveQuery = AsyncIterable<SDKMessage> & { interrupt(): Promise<unknown> };
+export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => LiveQuery;
+
+export class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const SAFE_ID = /^[A-Za-z0-9_]{1,199}$/;
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const HANDOFF_DESCRIPTION = fs.readFileSync(new URL("../../../prompts/shared/factory-handoff-tool.md", import.meta.url), "utf8").trimEnd();
+const HANDOFF_RESULT = "The Factory saved the handoff request for this Intent. Report actual changes and tests and end the turn. Review starts only after the Runner confirms the completed review snapshot. Nothing has been merged, released or deployed by this tool.";
+
+type Image = { mime: string; data: string };
+type Prompt = { id: string; text: string; metadata: Json; images: Image[]; uuid: string };
+type Meta = {
+  id: string; claudeId: string; directory: string; root: string; branch: string | null; command: string;
+  provider: string; model: string; permissions: Json; direct: boolean; created: number; started: boolean;
+  running: boolean; outcome: string | null; spec: string;
+};
+type Stored = { meta: Meta; prompts: Record<string, string>; inbox: Prompt[]; messages: JsonObject[] };
+type Live = { query: LiveQuery; push: (p: Prompt) => void; close: () => void; interrupted: boolean; closing: boolean; pulled: number };
+
+export function claudeSessionId(id: string): string {
+  const hex = /([0-9a-f]{32})$/.exec(id)?.[1];
+  if (!hex) return randomUUID();
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function str(value: unknown, name: string): string {
+  if (typeof value !== "string" || value === "") throw new HttpError(400, `${name} fehlt`);
+  return value;
+}
+
+function currentBranch(directory: string): string | null {
+  try {
+    return execFileSync("git", ["-C", directory, "symbolic-ref", "--quiet", "--short", "HEAD"], { encoding: "utf8" }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function writePrivate(file: string, data: string): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, data, { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+export class Sessions {
+  readonly requests = new Requests();
+  private stored = new Map<string, Stored>();
+  private transcripts = new Map<string, Transcript>();
+  private live = new Map<string, Live>();
+  private startFailures = new Map<string, number>();
+  private readonly dir: string;
+  private readonly queryFn: QueryFn;
+  private readonly env: Record<string, string>;
+  private readonly claudePath: string | undefined;
+
+  constructor(stateDir: string, queryFn: QueryFn, env: Record<string, string>, claudePath?: string) {
+    this.dir = path.join(stateDir, "sessions");
+    this.queryFn = queryFn;
+    this.env = env;
+    this.claudePath = claudePath;
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    this.load();
+  }
+
+  create(body: Record<string, unknown>): string {
+    const id = str(body.id, "id");
+    if (!SAFE_ID.test(id)) throw new HttpError(400, "Ungültige Session-ID");
+    const spec = JSON.stringify([body.id, body.directory, body.command, body.provider, body.model, body.permissions ?? null, body.direct === true]);
+    const existing = this.stored.get(id);
+    if (existing) {
+      if (existing.meta.spec !== spec) throw new HttpError(409, "Session existiert mit anderer Konfiguration");
+      return id;
+    }
+    const directory = str(body.directory, "directory");
+    if (!path.isAbsolute(directory) || !fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new HttpError(400, "directory muss ein vorhandener absoluter Ordner sein");
+    }
+    const permissions = (body.permissions ?? null) as Json;
+    if (permissions !== null && !(Array.isArray(permissions) && permissions.every(isValidRule))) throw new HttpError(400, "Ungültige permissions");
+    const root = fs.realpathSync(directory);
+    const meta: Meta = {
+      id, claudeId: claudeSessionId(id), directory, root, branch: currentBranch(root), command: str(body.command, "command"),
+      provider: str(body.provider, "provider"), model: str(body.model, "model"), permissions, direct: body.direct === true,
+      created: Date.now(), started: false, running: false, outcome: null, spec,
+    };
+    this.stored.set(id, { meta, prompts: {}, inbox: [], messages: [] });
+    this.transcripts.set(id, new Transcript(id));
+    this.save(id);
+    return id;
+  }
+
+  session(id: string): JsonObject | null {
+    const meta = this.stored.get(id)?.meta;
+    if (!meta) return null;
+    const metadata: JsonObject = { factory_command: meta.command };
+    if (meta.direct) metadata.factory_direct = true;
+    const session: JsonObject = { id, location: { directory: meta.directory }, model: { providerID: meta.provider, id: meta.model },
+      metadata, permissions: meta.permissions, time: { created: meta.created } };
+    if (meta.outcome !== null) session.outcome = meta.outcome;
+    return session;
+  }
+
+  activeSessions(): JsonObject {
+    const result: JsonObject = {};
+    for (const [id, stored] of this.stored) if (stored.meta.running || stored.inbox.length > 0 || this.requests.hasPending(id)) result[id] = true;
+    return result;
+  }
+
+  prompt(id: string, body: Record<string, unknown>): JsonObject {
+    const stored = this.require(id);
+    const promptId = str(body.id, "id");
+    if (!SAFE_ID.test(promptId)) throw new HttpError(400, "Ungültige Prompt-ID");
+    if (typeof body.text !== "string") throw new HttpError(400, "text fehlt");
+    if ((body.delivery ?? "steer") !== "steer") throw new HttpError(400, "Nur delivery=steer wird unterstützt (keine Prompt-Warteschlange)");
+    const images = parseImages(body.images);
+    const metadata = (body.metadata ?? null) as Json;
+    const fingerprint = JSON.stringify([body.text, metadata, images]);
+    const known = stored.prompts[promptId];
+    if (known !== undefined) {
+      if (known !== fingerprint) throw new HttpError(409, "Prompt-ID mit anderer Payload");
+      return { id: promptId, text: body.text };
+    }
+    stored.prompts[promptId] = fingerprint;
+    const prompt: Prompt = { id: promptId, text: body.text, metadata, images, uuid: randomUUID() };
+    stored.inbox.push(prompt);
+    this.save(id);
+    this.deliver(id, prompt);
+    return { id: promptId, text: body.text };
+  }
+
+  inbox(id: string): JsonObject[] {
+    return this.require(id).inbox.map((p) => ({ id: p.id, type: "user", delivery: "steer", payload: { text: p.text, metadata: p.metadata } }));
+  }
+
+  messages(id: string, query: URLSearchParams): JsonObject {
+    let list = this.require(id).messages;
+    const type = query.get("type");
+    if (type) list = list.filter((m) => m.type === type);
+    const limit = Math.min(Math.max(Number(query.get("limit") ?? 16) || 16, 1), 64);
+    const offset = Number(query.get("cursor") ?? 0) || 0;
+    const ordered = query.get("order") === "desc" ? [...list].reverse() : list;
+    const page = ordered.slice(offset, offset + limit);
+    const next = offset + limit < ordered.length ? String(offset + limit) : null;
+    return { data: page, cursor: { next } };
+  }
+
+  message(id: string, messageId: string): JsonObject | null {
+    return this.require(id).messages.find((m) => m.id === messageId) ?? null;
+  }
+
+  async interrupt(id: string): Promise<void> {
+    this.require(id);
+    const live = this.live.get(id);
+    this.requests.cancel(id, "Die Factory hat den Turn unterbrochen.");
+    if (!live) return;
+    live.interrupted = true;
+    await live.query.interrupt();
+  }
+
+  require(id: string): Stored {
+    const stored = this.stored.get(id);
+    if (!stored) throw new HttpError(404, "Session unbekannt");
+    return stored;
+  }
+
+  private deliver(id: string, prompt: Prompt): void {
+    const live = this.live.get(id);
+    if (!live) this.start(id, [prompt]);
+    else if (!live.closing) live.push(prompt);
+    // A closing query hands remaining inbox prompts to a new query when it ends.
+  }
+
+  private start(id: string, initial: Prompt[]): void {
+    const queue: Prompt[] = [...initial];
+    let wake: (() => void) | null = null;
+    let closed = false;
+    const self = this;
+    async function* input(): AsyncGenerator<SDKUserMessage> {
+      for (;;) {
+        const next = queue.shift();
+        if (next) {
+          live.pulled += 1;
+          yield self.pulled(id, next);
+          continue;
+        }
+        if (closed) return;
+        await new Promise<void>((resolve) => { wake = resolve; });
+        wake = null;
+      }
+    }
+    let live: Live;
+    const query = this.queryFn({ prompt: input(), options: this.options(id) });
+    live = {
+      query, interrupted: false, closing: false, pulled: 0,
+      push: (p) => { queue.push(p); wake?.(); },
+      close: () => { live.closing = true; closed = true; wake?.(); },
+    };
+    this.live.set(id, live);
+    void this.consume(id, live);
+  }
+
+  private pulled(id: string, prompt: Prompt): SDKUserMessage {
+    const stored = this.require(id);
+    stored.inbox = stored.inbox.filter((p) => p.id !== prompt.id);
+    stored.meta.running = true;
+    stored.meta.outcome = null;
+    this.transcript(id).addUser(prompt.id, prompt.text, Date.now(), prompt.metadata);
+    this.save(id);
+    const content = [{ type: "text" as const, text: prompt.text }, ...prompt.images.map((i) => ({
+      type: "image" as const, source: { type: "base64" as const, media_type: i.mime as "image/png", data: i.data } }))];
+    return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, uuid: prompt.uuid as `${string}-${string}-${string}-${string}-${string}` };
+  }
+
+  private async consume(id: string, live: Live): Promise<void> {
+    try {
+      for await (const message of live.query) {
+        this.apply(id, message, live);
+        if (message.type === "result" && this.require(id).inbox.length === 0) live.close();
+      }
+    } catch (error) {
+      this.fail(id, `Claude-Code-Ausführung abgebrochen: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.live.delete(id);
+      this.requests.cancel(id, "Die Claude-Code-Ausführung wurde beendet.");
+      const stored = this.require(id);
+      if (stored.meta.running) this.fail(id, "Claude-Code-Ausführung endete ohne Ergebnis.");
+      this.restartPending(id, live);
+    }
+  }
+
+  /** Admitted prompts are never dropped silently: retry, then report them as failed. */
+  private restartPending(id: string, live: Live): void {
+    const stored = this.require(id);
+    if (stored.inbox.length === 0) return;
+    const failures = live.pulled > 0 ? 0 : (this.startFailures.get(id) ?? 0) + 1;
+    this.startFailures.set(id, failures);
+    if (failures < 3) {
+      setTimeout(() => { if (!this.live.has(id)) this.start(id, [...stored.inbox]); }, failures * 2000).unref();
+      return;
+    }
+    this.startFailures.delete(id);
+    const now = Date.now();
+    for (const prompt of stored.inbox) this.transcript(id).addUser(prompt.id, prompt.text, now, prompt.metadata);
+    stored.inbox = [];
+    stored.meta.running = true;
+    this.fail(id, "Claude Code konnte nicht gestartet werden (Installation und Anmeldung prüfen); der Prompt wurde nicht ausgeführt.");
+  }
+
+  private apply(id: string, message: SDKMessage, live: Live): void {
+    const stored = this.require(id);
+    const t = this.transcript(id);
+    const now = Date.now();
+    if (!stored.meta.started && "session_id" in message) stored.meta.started = true;
+    if (message.type === "assistant") {
+      const m = message.message;
+      t.assistant(m.id, m.model, stored.meta.provider, m.content as unknown as { type: string }[], m.usage, message.parent_tool_use_id, now);
+    } else if (message.type === "user") {
+      this.applyUser(t, message, now);
+    } else if (message.type === "system" && message.subtype === "compact_boundary") {
+      t.addCompaction(message.compact_metadata.trigger, now);
+    } else if (message.type === "result") {
+      const success = message.subtype === "success" && !message.is_error && !live.interrupted;
+      const error = success ? null : live.interrupted ? "Unterbrochen" : `Claude Code: ${message.subtype}`;
+      t.finish(success, now, message.total_cost_usd, error);
+      stored.meta.running = false;
+      stored.meta.outcome = live.interrupted ? "interrupted" : success ? "succeeded" : "failed";
+      live.interrupted = false;
+    } else {
+      return;
+    }
+    this.save(id);
+  }
+
+  private applyUser(t: Transcript, message: Extract<SDKMessage, { type: "user" }>, now: number): void {
+    const content = message.message.content;
+    if (typeof content === "string") {
+      if (message.isSynthetic) t.addSynthetic(content, now);
+      return;
+    }
+    for (const block of content) {
+      if (block.type === "tool_result") t.toolResult(block.tool_use_id, block.content, block.is_error === true, now);
+      else if (message.isSynthetic || message.parent_tool_use_id !== null) t.addSynthetic(plain(block.type, block).text as string, now);
+    }
+  }
+
+  private fail(id: string, text: string): void {
+    const stored = this.require(id);
+    const t = this.transcript(id);
+    t.addSynthetic(text, Date.now());
+    if (stored.meta.running) t.finish(false, Date.now(), null, text);
+    stored.meta.running = false;
+    stored.meta.outcome = "failed";
+    this.save(id);
+  }
+
+  private options(id: string): Options {
+    const meta = this.require(id).meta;
+    const rules = Array.isArray(meta.permissions) ? meta.permissions as Rule[] : [];
+    const handoff = !meta.direct && rules.some((r) => r.action === HANDOFF_ACTION && r.resource === "*" && r.effect === "ask");
+    const preToolUse: HookCallback = async (input) => {
+      if (input.hook_event_name !== "PreToolUse") return {};
+      const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
+      const decision = decide({ rules, root: meta.root, branch: meta.branch, tool: input.tool_name, input: toolInput });
+      return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision.effect, permissionDecisionReason: decision.reason } };
+    };
+    return {
+      cwd: meta.root, model: meta.model, settingSources: [], permissionMode: "default", env: this.env,
+      pathToClaudeCodeExecutable: this.claudePath,
+      hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
+      canUseTool: async (toolName, input, { toolUseID }) => toPermission(await this.ask(id, toolName, input, toolUseID), input),
+      mcpServers: handoff ? { factory: createSdkMcpServer({ name: "factory", version: "1", tools: [
+        tool(HANDOFF_ACTION, HANDOFF_DESCRIPTION, {}, async () => ({ content: [{ type: "text", text: HANDOFF_RESULT }] })),
+      ] }) } : {},
+      ...(meta.started ? { resume: meta.claudeId } : { sessionId: meta.claudeId }),
+    };
+  }
+
+  private ask(id: string, toolName: string, input: Record<string, unknown>, toolUseId: string): Promise<Outcome> {
+    const messageId = this.transcript(id).openMessageId ?? "";
+    if (toolName === "AskUserQuestion") return this.requests.form(id, input, toolUseId, messageId);
+    const summary = `${toolName}: ${JSON.stringify(input)}`.slice(0, 4000);
+    return this.requests.permission(id, actionOf(toolName), resourceOf(toolName, input), toolUseId, messageId, summary);
+  }
+
+  private transcript(id: string): Transcript {
+    let t = this.transcripts.get(id);
+    if (!t) {
+      t = new Transcript(id, this.require(id).messages);
+      this.transcripts.set(id, t);
+    }
+    return t;
+  }
+
+  // shortcut: rewrites the whole session file per change; fine for typical session sizes, switch to an append log if files grow large.
+  private save(id: string): void {
+    const stored = this.require(id);
+    stored.messages = this.transcript(id).messages;
+    writePrivate(path.join(this.dir, `${id}.json`), JSON.stringify(stored));
+  }
+
+  private load(): void {
+    for (const name of fs.readdirSync(this.dir).filter((n) => n.endsWith(".json"))) {
+      const stored = JSON.parse(fs.readFileSync(path.join(this.dir, name), "utf8")) as Stored;
+      const id = stored.meta.id;
+      this.stored.set(id, stored);
+      if (stored.meta.running) {
+        this.fail(id, "Der Sidecar wurde während eines laufenden Turns beendet; der Turn ist abgebrochen.");
+      }
+      if (stored.inbox.length > 0) this.start(id, [...stored.inbox]);
+    }
+  }
+}
+
+function parseImages(value: unknown): Image[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new HttpError(400, "images muss ein Array sein");
+  return value.map((item) => {
+    const image = item as { mime?: unknown; data?: unknown };
+    if (typeof image.mime !== "string" || !IMAGE_TYPES.has(image.mime) || typeof image.data !== "string") {
+      throw new HttpError(400, "Bild benötigt mime (png/jpeg/gif/webp) und Base64-data");
+    }
+    return { mime: image.mime, data: image.data };
+  });
+}
+
+function toPermission(outcome: Outcome, input: Record<string, unknown>) {
+  if (outcome.behavior === "deny") return { behavior: "deny" as const, message: outcome.message };
+  return { behavior: "allow" as const, updatedInput: outcome.answers ? { ...input, answers: outcome.answers } : input };
+}
