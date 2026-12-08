@@ -63,6 +63,20 @@ fn busy(db: &Connection, id: ProjectId) -> Result<bool> {
 }
 
 impl Store {
+    pub(crate) fn active_release_runners(&self) -> Result<std::collections::BTreeSet<(RunnerId, RegistrationId)>> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut stmt = db.prepare("SELECT DISTINCT runner_id, registration FROM project_releases
+            WHERE active=1 AND lease_until>$1")?;
+        let rows = stmt.query_map([crate::unix_ms()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (runner, registration) = row?;
+            Ok((runner.parse().map_err(|_| StoreError::Internal)?,
+                registration.parse().map_err(|_| StoreError::Internal)?))
+        }).collect()
+    }
+
     pub(crate) fn release_checkouts(&self, runner: RunnerId) -> Result<Vec<Checkout>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted AND EXISTS(
@@ -357,6 +371,7 @@ mod tests {
             .start_release(project.id, &request, candidates())
             .unwrap();
         assert_eq!(dispatch.unwrap().1.run.id, run.id);
+        assert_eq!(store.active_release_runners().unwrap(), [(runner, registration)].into());
         assert!(
             store
                 .start_release(project.id, &request, vec![])
@@ -419,12 +434,14 @@ mod tests {
         assert!(stopping.cancel_requested);
         assert!(store.release_overview(project.id, vec![]).unwrap().history[0].cancel_requested);
         assert_eq!(update(Update::default()), Directive::Cancel);
+        assert_eq!(store.active_release_runners().unwrap(), [(runner, registration)].into());
         update(Update {
             finish: Some(Status::Cancelled),
             ..Default::default()
         });
         let cancelled = store.release_detail(project.id, run.id).unwrap().release;
         assert_eq!(cancelled.status, Status::Cancelled);
+        assert!(store.active_release_runners().unwrap().is_empty());
         assert!(!cancelled.cancel_requested);
         assert_eq!(cancelled.checkout_dirty, Some(true));
         let (retry, _) = store
@@ -448,6 +465,7 @@ mod tests {
                 [retry.id.to_string()],
             )
             .unwrap();
+        assert!(store.active_release_runners().unwrap().is_empty());
         store.expire_releases().unwrap();
         assert_eq!(
             store

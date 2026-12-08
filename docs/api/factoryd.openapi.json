@@ -33840,6 +33840,9 @@
       "protocol.RunnerView": {
         "type": "object",
         "properties": {
+          "release_running": {
+            "type": "boolean"
+          },
           "resources": {
             "anyOf": [
               {

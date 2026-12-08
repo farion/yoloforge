@@ -104,6 +104,17 @@ public final class InfrastructureTest {
         assertSame(snapshot.getJSONArray("commands"),merged.getJSONArray("commands"));
     }
 
+    @Test public void activeReleaseMarksOnlyTheAssignedOnlineRunner()throws Exception{
+        var runner=new JSONObject("{\"id\":\"release\",\"connection\":\"online\",\"last_seen_unix_ms\":100000,\"release_running\":true}");
+        var idle=new JSONObject("{\"id\":\"idle\",\"connection\":\"online\",\"last_seen_unix_ms\":100000}");
+        assertTrue(Infrastructure.runner(runner,true,100100).working());
+        assertTrue(Infrastructure.runner(runner,true,100100).facts().contains("Release läuft"));
+        assertFalse(Infrastructure.runner(idle,true,100100).working());
+        assertFalse(Infrastructure.runner(runner,false,100100).working());
+        runner.remove("release_running");
+        assertFalse(Infrastructure.runner(runner,true,100100).working());
+    }
+
     @Test public void narrowAndWideCardsShareAGutterWithRealRoundOverpasses(){
         var instrument=InstrumentationRegistry.getInstrumentation();
         var context=instrument.getTargetContext();
