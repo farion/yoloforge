@@ -2280,15 +2280,20 @@ pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash
         .inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {
             ui.set_min_width((width-24.0).max(1.0));
             egui::CollapsingHeader::new(RichText::new(title).monospace().color(Color32::from_rgb(218,190,250)))
-                .id_salt(("factory-step",key)).default_open(expanded).open(focus.then_some(true)).show(ui,|ui| {
-                    ui.add(egui::Label::new(RichText::new(details).monospace()).wrap());
+                .id_salt(("factory-step",&key)).default_open(expanded).open(focus.then_some(true)).show(ui,|ui| {
+                    // A growing script log must not turn a single virtual
+                    // transcript row into a many-thousand-line scroll target.
+                    egui::ScrollArea::vertical().id_salt(("factory-step-output",&key))
+                        .max_height(420.0).auto_shrink([false,true]).show(ui,|ui|{
+                            ui.add(egui::Label::new(RichText::new(details).monospace()).wrap());
+                        });
                 })
         });
     copy_block(ui,&block.response,||format!("{title}\n{details}"));
     if focus {block.response.scroll_to_me(Some(egui::Align::BOTTOM));}
     #[cfg(test)]
     ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-step-header"),block.inner.header_response.rect));
-    block.inner.header_response.clicked()
+    focus || block.inner.header_response.clicked()
 }
 
 fn activity_block(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {

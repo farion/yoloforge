@@ -371,7 +371,7 @@ impl TimelineStep {
             d.get_temp::<RequestId>(egui::Id::new("validation-log-run")))==Some(run.id));
         if focus {ui.data_mut(|d|d.remove::<RequestId>(egui::Id::new("validation-log-run")));}
         crate::conversation::factory_step_expanded(ui,self.key(),&format!("Factory · {title} · {status}"),&details,
-            matches!(self,Self::Validation(run) if run.state=="running"),focus)
+            false,focus)
     }
 }
 
@@ -452,6 +452,32 @@ mod tests {
         for value in &output.shapes {collect(&value.shape,&mut text);}
         assert!(text.iter().any(|text|text.contains(&run.log)),"{text:?}");
     }
+    #[test]
+    fn long_validation_log_opens_without_a_transcript_discard_loop() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();
+        open_validation(&mut app,project);
+        let root=app.snapshot.as_ref().unwrap().commands[0].id;
+        let run=factory_protocol::project_checks::Run {id:RequestId::new(),integration:7,
+            project,commit:"a".repeat(40),state:"running".into(),runner:None,
+            started_ms:10,finished_ms:None,exit_code:None,
+            log:"Compiling factory-runner: checking validation output\n".repeat(4000),
+            engineer:None,next_action:"running".into()};
+        receive(&mut app,project,Ok(MergerView {root:Some(root),validations:vec![run],..Default::default()}));
+        let ctx=app.backend.context().clone();
+        let mut discarded_frames=0;
+        for frame in 0..24 {
+            let passes=ctx.cumulative_pass_nr();
+            let _=ctx.run(egui::RawInput {
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(820.0,720.0))),
+                time:Some(frame as f64/10.0),..Default::default()
+            },|ctx|app.draw_shell(ctx));
+            if frame>8 && ctx.cumulative_pass_nr()>passes+1 {discarded_frames+=1;}
+        }
+        assert!(discarded_frames<=1,"large script output keeps discarding settled frames: {discarded_frames}");
+        assert!(!app.tabs[0].follow,"opening the log must stop the parent transcript from chasing its end");
+    }
+
     #[test]
     fn merger_timeline_keeps_exact_arguments_and_ignores_late_pages() {
         assert_eq!(shell_argument("a b'c"),"'a b'\\''c'");
