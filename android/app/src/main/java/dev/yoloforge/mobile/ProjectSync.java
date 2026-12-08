@@ -134,7 +134,8 @@ final class ProjectSync {
 
     String validationDetail(){
         JSONObject check=child(child(state,"integration"),"check");
-        if(check==null)return "";
+        if(check==null)return child(state,"integration")!=null&&child(state,"integration").optBoolean("working")
+            ?"Projekt-Merger synchronisiert.":"";
         String phase=field(check,"state");
         String status=switch(phase){
             case "running" -> "Projektprüfung läuft";
@@ -150,7 +151,8 @@ final class ProjectSync {
             case "failed" -> "Reparatur fehlgeschlagen; automatischer Neustart ausstehend";
             case "succeeded" -> "Reparatur beendet; erneute Projektprüfung ausstehend";
             default -> phase.equals("failed")||phase.equals("script_error")?
-                "Automatische Fehlerbehebung wartet auf Start":"Vollständiges Protokoll im Merger";
+                "Automatische Fehlerbehebung wartet auf Start":phase.equals("running")?
+                "Runner führt .factory/validate.sh aus (kein Agent-Auftrag)":"Vollständiges Protokoll im Merger";
         };
         return "#"+check.optLong("integration")+" · "+status+
             (check.has("exit_code")&&!check.isNull("exit_code")?" · Exit "+check.optInt("exit_code"):"")+" · "+action;

@@ -1306,6 +1306,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout factoryCard=syncCard("Factory","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
         if(!sync.validationDetail().isEmpty())
             factoryCard.addView(label(this,sync.validationDetail(),13,sync.validationColor()));
+        if(IntentFlow.child(IntentFlow.child(sync.state,"integration"),"check")!=null){
+            Button checks=FactoryStyle.button(this,"Prüfprotokoll öffnen",false);
+            factoryCard.addView(checks);checks.setOnClickListener(v->projectMerger(project));
+        }
         if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
             if(sync.copiesReadFailed)text("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
             else if(sync.copies==null)text(online?"Lokale Kopien werden geladen.":"Keine Verbindung zur Factory.");
@@ -2442,6 +2446,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
         button("Projekt-Engineer öffnen",()->openProjectEngineer(project));
         Set<String> expanded=new HashSet<>();
+        Set<String> seenValidations=new HashSet<>();
         long[] before={0};
         Runnable poll=new Runnable(){
             @Override public void run(){
@@ -2461,7 +2466,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                                 "$ git "+operation.optJSONArray("arguments")+"\n"+operation.optString("directory"),
                                 operation.optInt("exit_code",-1)==0?GREEN:RED,expanded);
                             }else if("validations".equals(entry.kind)){
-                            JSONObject run=entry.value;
+                             JSONObject run=entry.value;
+                             String validationKey="validation/"+run.optString("id");
+                             if(seenValidations.add(validationKey)&&"running".equals(run.optString("state")))
+                                 expanded.add(validationKey);
                             automationBlock(timeline,"validation/"+run.optString("id"),
                                 "Factory · Integrationsvalidierung · "+ProjectAutomation.status(run.optString("state")),
                                 ProjectAutomation.details(run),ProjectAutomation.color(run.optString("state")),expanded);

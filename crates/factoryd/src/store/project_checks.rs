@@ -67,6 +67,7 @@ fn append_output(log:&mut Vec<u8>,input:&wire::Update) -> Result<bool> {
 }
 
 pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Result<()> {
+    if succeeded(db,integration,commit)? {return Ok(());}
     db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms)
         SELECT $1,$2,$3,'queued',$4 WHERE NOT EXISTS(SELECT 1 FROM project_validation_runs
             WHERE integration=$2 AND commit_oid=$3 AND state<>'interrupted')
@@ -75,10 +76,20 @@ pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Res
     Ok(())
 }
 
+// Validation belongs to the immutable candidate, not to the submission that
+// happened to introduce it. Reuse its latest completed result within this
+// project; a later failure invalidates an earlier success. Keep the original
+// run and log rather than manufacturing duplicate successful runs.
+const CANDIDATE_SUCCEEDED:&str="SELECT COALESCE((SELECT v.state='succeeded'
+    FROM project_integrations candidate
+    JOIN project_integrations checked ON checked.project_id=candidate.project_id
+    JOIN project_validation_runs v ON v.integration=checked.sequence
+    WHERE candidate.sequence=$1 AND v.commit_oid=$2
+        AND v.state IN ('succeeded','failed','script_error')
+    ORDER BY v.sequence DESC LIMIT 1),false)";
+
 pub(super) fn succeeded(db: &Connection, integration: u64, commit: &str) -> Result<bool> {
-    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM project_validation_runs
-        WHERE integration=$1 AND commit_oid=$2 AND state='succeeded')",
-        params![integration,commit],|r|r.get(0))?)
+    Ok(db.query_row(CANDIDATE_SUCCEEDED,params![integration,commit],|r|r.get(0))?)
 }
 
 pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>> {
@@ -491,6 +502,15 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_candidate_validation_reuse_requires_exact_commit_same_project_and_latest_result() {
+        assert!(CANDIDATE_SUCCEEDED.contains("checked.project_id=candidate.project_id"));
+        assert!(CANDIDATE_SUCCEEDED.contains("candidate.sequence=$1 AND v.commit_oid=$2"));
+        assert!(CANDIDATE_SUCCEEDED.contains("v.state='succeeded'"));
+        assert!(CANDIDATE_SUCCEEDED.contains("v.state IN ('succeeded','failed','script_error')"));
+        assert!(CANDIDATE_SUCCEEDED.contains("ORDER BY v.sequence DESC LIMIT 1"));
+        assert!(!CANDIDATE_SUCCEEDED.contains("log_utf8"));
+    }
     #[test]
     fn stateless_validation_log_retries_are_idempotent_and_cannot_rewrite_output() {
         let mut log=Vec::new();

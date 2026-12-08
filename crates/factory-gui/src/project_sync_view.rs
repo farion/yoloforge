@@ -188,6 +188,7 @@ fn check_message(check:&wire::IntegrationCheck) -> String {
         (_,Some("succeeded"))=>crate::tr!("Reparatur beendet; erneute Projektprüfung ausstehend"),
         _ if matches!(check.state.as_str(),"failed"|"script_error")=>
             crate::tr!("Automatische Fehlerbehebung wartet auf Start"),
+        _ if check.state=="running"=>crate::tr!("Runner führt .factory/validate.sh aus (kein Agent-Auftrag)"),
         _=>crate::tr!("Vollständiges Protokoll im Merger"),
     };
     let result=check.exit_code.map(|code|format!(" · Exit {code}")).unwrap_or_default();
@@ -237,6 +238,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         else {crate::tr!("Wartet auf Integration")}
     })};
     let mut retry = None;
+    let mut open_check=false;
     design::sync_status_tile(ui, design::SyncTile {
         title: "Factory", subtitle: None, status,
         icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working,
@@ -244,7 +246,11 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
     }, |ui| {
         if let Some(check)=&state.integration.check {
             ui.add(egui::Label::new(RichText::new(check_message(check)).color(color)).wrap());
-        } else if waiting && !working { ui.colored_label(color, status); }
+            let button=design::button(ui,egui::Button::new(crate::tr!("Prüfprotokoll öffnen")),design::offline(app.online));
+            #[cfg(test)]
+            ui.data_mut(|d|d.insert_temp(egui::Id::new("test-open-validation-log"),button.rect));
+            open_check=button.clicked();
+        } else if waiting || working { ui.colored_label(color, status); }
         if supports_integration && !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."));
         }
@@ -271,6 +277,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
             }
         }
     });
+    if open_check {crate::project_merger_view::open_validation(app,project);}
     if let Some(id) = retry {
         app.sync_details.writing = true;
         app.backend.retry_personal_merger(project, id);
@@ -955,6 +962,18 @@ mod tests {
         finished.state="running".into();finished.exit_code=None;finished.repair_state=None;
         assert_eq!(check_status(&finished),crate::tr!("Projektprüfung läuft"));
         assert!(!check_message(&finished).contains("Exit"));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.check=None;
+        let output=frame(&mut app,egui::vec2(820.0,720.0),vec![]);
+        assert!(shows(&output,crate::tr!("Projekt-Merger synchronisiert.")));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.check=Some(finished);
+        frame(&mut app,egui::vec2(820.0,720.0),vec![]);
+        let output=frame(&mut app,egui::vec2(820.0,720.0),vec![]);
+        assert!(shows(&output,crate::tr!("Prüfprotokoll öffnen")));
+        let button=app.backend.context().data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-open-validation-log"))).unwrap();
+        frame(&mut app,egui::vec2(820.0,720.0),crate::tests::click_events(button.center()));
+        assert!(app.active_tab>0);
+        assert!(app.tabs[app.active_tab-1].merger);
+        assert_eq!(app.tabs[app.active_tab-1].project,project);
     }
 
     #[test]
