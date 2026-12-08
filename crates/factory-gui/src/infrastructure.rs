@@ -1,5 +1,6 @@
 //! Live topology and explicit management of desktop-owned runners.
 use crate::{
+    agent_backend,
     app::{App, AMBER, BLUE, GREEN, MUTED, RED},
     model::{command_project, server_supports, session_title, timestamp},
 };
@@ -430,6 +431,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         let version = version_text(Some(&r.version),None);
         let version = opencode_version(&r.opencode).map_or(version.clone(), |runtime|
             crate::tr!("{version} · OpenCode {runtime}", version = version, runtime = runtime));
+        let (service, version) = (agent_backend::relabel(service, &r.capabilities), agent_backend::relabel(version, &r.capabilities));
         runners.push(Node {version,compatibility:Some(compatibility::runner(s,r,healthy)),
             resources:Some(resource_display(r.resources.as_ref(), healthy)),
             service:Some(service),address:Some(address_with_ping(r.ip,r.ping_ms.filter(|_| healthy))),id:runner_key(r.id),icon:crate::design::RUNNER_ICON,title:r.name.clone(),status:status.into(),activity:a.text(),
@@ -447,14 +449,14 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
             let color = if fresh { a.color() } else { MUTED };
             let key = instance_key(r.id, &instance.id);
             nodes.push(Node {resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
-                service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:format!("OpenCode · {}",crate::design::elide(&instance.id,6)),status:if fresh {crate::tr!("Präsenz bestätigt")} else {crate::tr!("Präsenz veraltet")}.into(),activity:a.text(),
+                service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:format!("{} · {}",agent_backend::name(&r.capabilities),crate::design::elide(&instance.id,6)),status:if fresh {crate::tr!("Präsenz bestätigt")} else {crate::tr!("Präsenz veraltet")}.into(),activity:a.text(),
                 detail:crate::tr!("Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}\nPräsenz meldet den Dienst, nicht den Fortschritt einzelner Aufträge.", instance.id,r.name,timestamp(instance.observed_unix_ms),a.text(),activity_details(s,&commands)),color});
             edges.push((runner_key(r.id), key, color));
         }
         if !has_instances {
             let key = format!("unknown:{}", r.id);
             nodes.push(Node {resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
-                service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:"OpenCode".into(),status:crate::tr!("Präsenz unbekannt").into(),activity:crate::tr!("Keine Instanz bestätigt").into(),detail:crate::tr!("Für {} liegt keine Instanzmeldung vor. Das bedeutet nicht zwingend, dass OpenCode nicht läuft.", r.name),color:MUTED});
+                service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:agent_backend::name(&r.capabilities).into(),status:crate::tr!("Präsenz unbekannt").into(),activity:crate::tr!("Keine Instanz bestätigt").into(),detail:crate::tr!("Für {} liegt keine Instanzmeldung vor. Das bedeutet nicht zwingend, dass OpenCode nicht läuft.", r.name),color:MUTED});
             edges.push((runner_key(r.id), key, MUTED));
         }
     }

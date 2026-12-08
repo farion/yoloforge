@@ -1,4 +1,5 @@
 //! Native, read-only OpenCode observation and dialog-driven Factory management.
+mod agent_backend;
 mod app;
 mod backend;
 mod connection_info;
