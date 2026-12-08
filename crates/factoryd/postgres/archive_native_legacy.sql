@@ -1,4 +1,4 @@
--- Native archive v1: fixed envelope and open relational tool payloads. UTF-8 scalars preserve NUL.
+-- Historical relational layout, read only during transactional migration.
 -- Schema/data removal belongs to the transactional Rust migration after verification.
 CREATE TABLE IF NOT EXISTS archive_native (
     sequence bigint NOT NULL,
