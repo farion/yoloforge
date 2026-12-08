@@ -61,6 +61,15 @@ pub fn release_request(text: &str) -> Option<crate::releases::Values> {
 mod tests {
     use super::*;
     #[test]
+    fn engineer_instructions_require_fast_integration_and_complete_release_gates_for_every_project() {
+        let instructions=crate::releases::AGENT_INSTRUCTIONS;
+        for rule in ["For every project", "TWO separate validation paths", "30 seconds",
+            "BEFORE tagging", "Do not invoke the full release validation",
+            "moving expensive coverage", "measure", "continuation turns"] {
+            assert!(instructions.contains(rule),"missing Engineer policy: {rule}");
+        }
+    }
+    #[test]
     fn chat_release_requests_require_an_explicit_typed_control_line() {
         assert!(release_request("Please create a release").is_none());
         assert!(release_request("`FACTORY_RELEASE_REQUEST:{}`").is_none());

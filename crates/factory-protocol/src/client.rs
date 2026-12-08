@@ -5,6 +5,24 @@ use std::{env, fmt, time::Duration};
 mod live;
 pub use live::EventFeed;
 
+fn management_timeout(method:&str,path:&str)->Option<Duration> {
+    let seconds=if method=="POST" && path.starts_with("/v1/model-settings/accesses/")
+        && path.ends_with("/openai/oauth/complete") {310}
+    else if method=="PUT" && path.starts_with("/v1/projects/") && path.ends_with("/mirror") {25}
+    else if method=="POST" && path.starts_with("/v1/projects/") && path.ends_with("/merger/open") {30}
+    else {return None;};
+    Some(Duration::from_secs(seconds))
+}
+
+#[test]
+fn slow_merger_reads_do_not_change_runner_or_write_timeouts() {
+    assert_eq!(management_timeout("POST","/v1/projects/p/merger/open"),Some(Duration::from_secs(30)));
+    assert_eq!(management_timeout("POST","/v1/projects/p/merger/prompt"),None);
+    assert_eq!(management_timeout("POST","/v1/runners/r/heartbeat"),None);
+    assert_eq!(management_timeout("PUT","/v1/projects/p/mirror"),Some(Duration::from_secs(25)));
+    assert_eq!(management_timeout("POST","/v1/model-settings/accesses/a/openai/oauth/complete"),Some(Duration::from_secs(310)));
+}
+
 #[derive(Clone)]
 pub struct FactoryClient {
     http: Client,
@@ -352,10 +370,12 @@ impl FactoryClient {
     }
     pub async fn desktop_view(&self, query: &desktop_reads::ViewQuery) -> Result<(desktop_reads::ViewResponse,Option<std::net::IpAddr>),ClientError> {
         // Never fall back to the legacy full snapshot.
-        let response = self.http.post(format!("{}/v1/desktop/view",self.base)).json(query).send().await;
+        let response = self.http.post(format!("{}/v1/desktop/view",self.base)).json(query)
+            .timeout(Duration::from_secs(15)).send().await;
         let peer = response.as_ref().ok().and_then(reqwest::Response::remote_addr).map(|addr| addr.ip());
         let mut response=match response {
             Ok(response) if response.status().is_success()=>response,
+            Err(error) if error.is_timeout()=>return Err(ClientError::DesktopSnapshotTimeout),
             other=>return Self::decode(other).await.map(|view|(view,peer)),
         };
         if response.content_length().is_some_and(|size|size>desktop_reads::RESPONSE_LIMIT as u64) {
@@ -458,11 +478,8 @@ impl FactoryClient {
             "DELETE" => self.http.delete(format!("{}{path}", self.base)).json(body),
             _ => return Err(ClientError::InvalidResponse.into()),
         };
-        let request = if method == "POST" && path.starts_with("/v1/model-settings/accesses/")
-            && path.ends_with("/openai/oauth/complete") {
-            request.timeout(Duration::from_secs(310))
-        } else if method == "PUT" && path.starts_with("/v1/projects/") && path.ends_with("/mirror") {
-            request.timeout(Duration::from_secs(25))
+        let request = if let Some(timeout)=management_timeout(method,path) {
+            request.timeout(timeout)
         } else {
             request
         };

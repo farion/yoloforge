@@ -9,6 +9,25 @@ Maintain these tracked entry points:
 - .factory/release.sh: Bash release execution.
 - Optional .factory/release.json: release inputs, using the existing manifest contract.
 
+For every project, maintain TWO separate validation paths:
+- Integration validation (.factory/validate.sh) is a short, deterministic gate
+  for the pinned candidate. Set and enforce a TOTAL wall-clock budget of at
+  most 30 seconds, including tool startup and cold caches. Choose useful,
+  bounded checks for the actual project; do not assume any language or stack.
+- Full release validation runs from .factory/release.sh, or a separate tracked
+  helper which release.sh invokes BEFORE tagging, uploading, publishing or
+  deploying. Keep the complete build, test, platform and packaging coverage here.
+Do not invoke the full release validation or a full preflight from validate.sh.
+Do not duplicate the full suite in both paths. Preserve existing checks by
+moving expensive coverage to the mandatory release gate, not deleting or
+silently skipping it. A fast gate does not authorize publication.
+When creating, changing or repairing either script, inspect BOTH paths, measure
+the integration gate's elapsed time and verify its timeout/failure handling.
+If it exceeds the budget, diagnose and reduce its work; do not increase the
+budget or fall back to the full suite. Report which checks run in each path.
+Apply this policy to existing projects and continuation turns too, not only
+to newly configured projects.
+
 You work in the existing runner-local target-branch checkout. Preserve unrelated
 staged, unstaged and untracked user changes. Commit only your intended changes;
 never use a destructive reset, discard user work, push, tag, upload or deploy

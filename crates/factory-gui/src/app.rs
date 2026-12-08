@@ -289,6 +289,8 @@ pub struct SessionTab {
     pub(crate) merger_prompt_request: Option<u64>,
     pub(crate) merger_sent_prompt: Option<String>,
     pub(crate) merger_poll: Instant,
+    pub(crate) merger_reading: bool,
+    pub(crate) merger_read_error: Option<String>,
     pub(crate) merger_blocker: Option<String>,
     pub(crate) merger_preparing: bool,
     pub(crate) merger_git: Vec<std::sync::Arc<factory_protocol::project_sync::MergerGitOperation>>,
@@ -1292,6 +1294,8 @@ impl App {
             merger_prompt_request:None,
             merger_sent_prompt:None,
             merger_poll:Instant::now(),
+            merger_reading:false,
+            merger_read_error:None,
             merger_blocker:None,
             merger_preparing:true,
             merger_git:Vec::new(),
@@ -2577,6 +2581,9 @@ impl App {
                     }
                 }
                 Event::SnapshotAuthRejected => {
+                    if !self.online && self.pending_credential.take().is_some() {
+                        self.backend.disconnect();
+                    }
                     if (self.online || self.error.is_none()) && self.settings.pending.iter().any(|r| r.server == self.server) {
                         self.notice_error(crate::tr!("Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an."));
                     }
@@ -2589,9 +2596,9 @@ impl App {
                         self.backend.cancel_intent_archive_read();
                     }
                     self.server_peer = None;
-                    if self.pending_credential.take().is_some() && !self.online {
-                        self.backend.disconnect();
-                    }
+                    // A slow first snapshot must not stop automatic reconnects
+                    // or discard credentials awaiting successful confirmation.
+                    // Rejected credentials are handled by SnapshotAuthRejected.
                     self.connection_lost(e);
                 }
                 Event::Presence(presence) => {
@@ -4610,15 +4617,16 @@ mod remembered_connection_tests {
         app.settings.credential_file = Some("old.token".into());
         app.server = "https://remote.example".into();
         app.online = false;
+        app.backend.connect(&app.server, &"x".repeat(32)).unwrap();
         app.pending_credential = Some(ConnectionCredential::Existing("remote.token".into()));
 
         app.backend.emit_for_test(Event::Snapshot(Err("not connected".into())));
         app.receive();
         assert_eq!(app.settings.server, "https://old.example");
         assert_eq!(app.settings.credential_file.as_deref(), Some(std::path::Path::new("old.token")));
-        assert!(!app.connection_active());
+        assert!(app.connection_active(), "initial network failures must keep automatic reconnects active");
+        assert!(app.pending_credential.is_some());
 
-        app.pending_credential = Some(ConnectionCredential::Existing("remote.token".into()));
         app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
         app.receive();
         assert_eq!(app.settings.server, app.server);
@@ -4626,6 +4634,19 @@ mod remembered_connection_tests {
         app.disconnect();
         assert_eq!(app.settings.server, "https://remote.example");
         assert!(app.settings.credential_file.is_some());
+    }
+
+    #[test]
+    fn rejected_startup_credentials_stop_retries_without_replacing_saved_credentials() {
+        let mut app=crate::tests::fixture();
+        app.online=false;
+        app.backend.connect("https://remote.example",&"x".repeat(32)).unwrap();
+        app.pending_credential=Some(ConnectionCredential::Existing("rejected.token".into()));
+        app.backend.emit_for_test(Event::SnapshotAuthRejected);
+        app.backend.emit_for_test(Event::Snapshot(Err("HTTP 401".into())));
+        app.receive();
+        assert!(!app.connection_active());
+        assert!(app.pending_credential.is_none());
     }
 
     #[test]

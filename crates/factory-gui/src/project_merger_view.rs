@@ -22,8 +22,17 @@ pub(crate) fn open(app: &mut App, project: ProjectId) {
             .map(|d|d.prompt.clone()).unwrap_or_default();
     }
     if supported(app) {
-        app.backend.project_merger(project,requests(app,project),app.tabs[app.active_tab-1].merger_git_before);
+        refresh(app,project);
     }
+}
+
+fn refresh(app:&mut App,project:ProjectId) {
+    let Some(tab)=app.tabs.iter_mut().find(|tab|tab.merger && tab.project==project) else {return;};
+    if tab.merger_reading {return;}
+    tab.merger_reading=true;
+    tab.merger_poll=Instant::now();
+    let before=tab.merger_git_before;
+    app.backend.project_merger(project,requests(app,project),before);
 }
 
 pub(crate) fn open_validation(app:&mut App,project:ProjectId) {
@@ -37,8 +46,11 @@ pub(crate) fn open_validation(app:&mut App,project:ProjectId) {
 
 pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerView,Failure>) {
     let Some(index)=app.tabs.iter().position(|t|t.merger && t.project==project) else {return;};
+    app.tabs[index].merger_reading=false;
+    app.tabs[index].merger_poll=Instant::now();
     match result {
         Ok(view)=>{
+            app.tabs[index].merger_read_error=None;
             let focus=app.backend.context().data(|d|d.get_temp::<ProjectId>(egui::Id::new("validation-log-project")));
             if focus==Some(project) {
                 if let Some(run)=view.validations.iter().max_by_key(|run|run.started_ms) {
@@ -98,9 +110,12 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
             }
         },
         Err(error)=>{
-            app.action_errors.push((crate::overview::now_ms(),error.message));
-            if app.action_errors.len()>50 {app.action_errors.remove(0);}
-            app.notice_error(crate::tr!("Projekt-Merger konnte nicht geladen werden. Verbindung und Factory-Worker prüfen."));
+            if app.tabs[index].merger_read_error.as_deref()!=Some(&error.message) {
+                app.action_errors.push((crate::overview::now_ms(),error.message.clone()));
+                if app.action_errors.len()>50 {app.action_errors.remove(0);}
+                app.notice_error(crate::tr!("Projekt-Merger konnte nicht geladen werden: {}",error.message));
+            }
+            app.tabs[index].merger_read_error=Some(error.message);
         },
     }
 }
@@ -131,10 +146,10 @@ pub(crate) fn tick(app: &mut App) {
             app.tabs[index].merger_sent_prompt=None;
         }
     }
-    if app.tabs[index].merger_poll.elapsed()>=Duration::from_secs(3) {
-        app.tabs[index].merger_poll=Instant::now();
+    let interval=if app.tabs[index].merger_read_error.is_some() {10} else {3};
+    if !app.tabs[index].merger_reading && app.tabs[index].merger_poll.elapsed()>=Duration::from_secs(interval) {
         let project=app.tabs[index].project;
-        app.backend.project_merger(project,requests(app,project),app.tabs[index].merger_git_before);
+        refresh(app,project);
     }
 }
 
@@ -249,6 +264,9 @@ pub(crate) fn timeline_steps(tab: &crate::app::SessionTab) -> Vec<TimelineStep> 
 
 pub(crate) fn page_controls(ui: &mut egui::Ui, app: &mut App, index: usize) {
     let tab=&app.tabs[index];
+    if let Some(error)=&tab.merger_read_error {
+        ui.colored_label(crate::app::AMBER,crate::tr!("Projekt-Merger konnte nicht geladen werden: {}",error));
+    }
     let project=tab.project;
     let (older,newest)=(tab.merger_git_next,tab.merger_git_before.is_some());
     if older.is_none() && !newest {return;}
@@ -267,7 +285,7 @@ pub(crate) fn page_controls(ui: &mut egui::Ui, app: &mut App, index: usize) {
     if let Some(before)=page {
         app.tabs[index].merger_git_before=before;
         app.tabs[index].merger_git_next=None;
-        app.backend.project_merger(project,requests(app,project),before);
+        refresh(app,project);
     }
 }
 
@@ -602,5 +620,30 @@ mod tests {
             let button=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit",root)))).unwrap();
             assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(button));
         }
+    }
+    #[test]
+    fn slow_merger_reads_do_not_overlap_or_repeat_the_same_error_toast() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities
+            .push(factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY.into());
+        open(&mut app,project);
+        assert!(app.tabs[0].merger_reading);
+        app.tabs[0].merger_poll=Instant::now()-Duration::from_secs(30);
+        let before=app.tabs[0].merger_poll;
+        tick(&mut app);
+        open(&mut app,project);
+        assert_eq!(app.tabs[0].merger_poll,before,"an in-flight read must not be queued again");
+        let error=Failure {message:"Factory request timed out".into(),uncertain:false};
+        receive(&mut app,project,Err(error.clone()));
+        receive(&mut app,project,Err(error));
+        assert!(!app.tabs[0].merger_reading);
+        assert_eq!(app.action_errors.len(),1);
+        assert_eq!(app.tabs[0].merger_read_error.as_deref(),Some("Factory request timed out"));
+        receive(&mut app,project,Ok(MergerView::default()));
+        assert!(app.tabs[0].merger_read_error.is_none());
+        app.tabs[0].merger_poll=Instant::now()-Duration::from_secs(30);
+        tick(&mut app);
+        assert!(app.tabs[0].merger_reading);
     }
 }
