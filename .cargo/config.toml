@@ -1,3 +1,8 @@
 [resolver]
 # Keep dependency updates compatible with the Rust toolchain running Cargo.
 incompatible-rust-versions = "fallback"
+
+[env]
+# Build-script outputs must follow the checkout when validation and desktop
+# builds share a target directory.
+YOLOFORGE_BUILD_SOURCE = { value = ".", relative = true }

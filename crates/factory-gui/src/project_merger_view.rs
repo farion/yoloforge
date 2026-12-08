@@ -426,10 +426,7 @@ mod tests {
             working:false,blocker:None,delivery_reason:None}).key());
         let ctx=egui::Context::default();
         crate::app::configure_style(&ctx);
-        ctx.run(egui::RawInput {time:Some(1.0),..Default::default()},|ctx|{
-            egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
-        });
-        let output=ctx.run(egui::RawInput {time:Some(2.0),..Default::default()},|ctx|{
+        let output=ctx.run(egui::RawInput {time:Some(0.0),..Default::default()},|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
         });
         fn collect(shape:&egui::Shape,text:&mut Vec<String>) {
@@ -445,7 +442,10 @@ mod tests {
         assert!(text.iter().any(|text|text.contains(crate::tr!("Fehlgeschlagen"))));
         // The direct log action must reopen a previously collapsed script block.
         ctx.data_mut(|d|d.insert_temp(egui::Id::new("validation-log-run"),run.id));
-        let output=ctx.run(egui::RawInput::default(),|ctx|{
+        let _=ctx.run(egui::RawInput {time:Some(1.0),..Default::default()},|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
+        });
+        let output=ctx.run(egui::RawInput {time:Some(2.0),..Default::default()},|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{step.show(ui);});
         });
         let mut text=Vec::new();

@@ -2,6 +2,7 @@
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=YOLOFORGE_BUILD_SOURCE");
     embed_factory_runtime();
     let mut messages = read_catalog("locales/messages.json");
     // The shared catalog takes precedence if it already defines a release message.
