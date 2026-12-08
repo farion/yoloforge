@@ -436,6 +436,9 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
         Ok(value) => Ok(value),
         Err(error) if error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some() =>
             Err(error.context("OpenCode-Beobachtung wird erneut versucht; letzter bestätigter Ausführungszustand bleibt erhalten")),
+        Err(error) if error.downcast_ref::<factory_agent_backend::Unsupported>().is_some()
+            || error.downcast_ref::<factory_agent_backend::Rejected>().is_some() =>
+            Ok(progress(&command, AgentPhase::Failed, error.to_string().chars().take(240).collect::<String>())),
         Err(error) if command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
             && record.agent.as_ref().is_some_and(|execution| !execution.prompt_attempted) =>
         {
@@ -623,7 +626,8 @@ async fn advance(
     if spec.discussion {
         permissions = Some(factory_opencode::discussion_permissions());
     }
-    if args.managed_opencode.is_some() && agent_can_handoff(&command) {
+    if (args.managed_opencode.is_some() || client.kind() == factory_agent_backend::BackendKind::ClaudeCode)
+        && agent_can_handoff(&command) {
         let rules = permissions.get_or_insert_with(|| serde_json::json!([]));
         rules.as_array_mut().context("Session permissions must be an array")?
             .push(serde_json::json!({"action":FACTORY_HANDOFF_ACTION,"resource":"*","effect":"ask"}));

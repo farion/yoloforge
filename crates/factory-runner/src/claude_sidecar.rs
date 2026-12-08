@@ -24,6 +24,7 @@ pub(crate) fn registration(journal: &Path, runner: factory_core::RunnerId) -> Pa
 }
 
 /// Starts `node <sidecar>/src/main.ts` and waits until its fresh registration answers as Ready.
+/// Port 0 reuses the port of the previous start: journaled executions pin the endpoint URL.
 pub(crate) async fn start(sidecar: &Path, port: u16, registration: &Path) -> Result<tokio::process::Child> {
     let sidecar = sidecar.canonicalize().with_context(|| format!("Claude-Code-Sidecar fehlt: {}", sidecar.display()))?;
     let entry = sidecar.join("src").join("main.ts");
@@ -35,6 +36,10 @@ pub(crate) async fn start(sidecar: &Path, port: u16, registration: &Path) -> Res
     factory_platform::private_dir(root)?;
     let state = root.join("state");
     factory_platform::private_dir(&state)?;
+    let port_file = root.join("port");
+    let port = if port != 0 { port } else {
+        std::fs::read_to_string(&port_file).ok().and_then(|p| p.trim().parse().ok()).unwrap_or(0)
+    };
     match std::fs::remove_file(registration) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
         _ => {}
@@ -45,8 +50,9 @@ pub(crate) async fn start(sidecar: &Path, port: u16, registration: &Path) -> Res
         .arg("--registration").arg(registration)
         .arg("--state").arg(&state)
         .arg("--port").arg(port.to_string())
+        .arg("--exit-on-stdin-eof")
         .current_dir(&sidecar)
-        .stdin(std::process::Stdio::null())
+        .stdin(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .context("Node.js für den Claude-Code-Sidecar nicht startbar (FACTORY_NODE_BIN oder PATH prüfen)")?;
@@ -55,7 +61,9 @@ pub(crate) async fn start(sidecar: &Path, port: u16, registration: &Path) -> Res
         if let Some(status) = child.try_wait()? {
             bail!("Claude-Code-Sidecar beendet beim Start: {status}");
         }
-        if ready(registration, child.id()).await {
+        if let Some(url) = ready(registration, child.id()).await {
+            let port = reqwest::Url::parse(&url)?.port().context("Sidecar-URL ohne Port")?;
+            std::fs::write(&port_file, port.to_string())?;
             return Ok(child);
         }
         ensure!(Instant::now() < deadline, "Claude-Code-Sidecar nicht rechtzeitig bereit");
@@ -63,17 +71,15 @@ pub(crate) async fn start(sidecar: &Path, port: u16, registration: &Path) -> Res
     }
 }
 
-async fn ready(registration: &Path, pid: Option<u32>) -> bool {
-    let Ok(bytes) = std::fs::read(registration) else { return false };
-    let own = serde_json::from_slice::<serde_json::Value>(&bytes)
-        .is_ok_and(|value| value["pid"].as_u64().is_some() && value["pid"].as_u64() == pid.map(u64::from));
-    if !own {
-        return false;
+async fn ready(registration: &Path, pid: Option<u32>) -> Option<String> {
+    let value = serde_json::from_slice::<serde_json::Value>(&std::fs::read(registration).ok()?).ok()?;
+    if value["pid"].as_u64().is_none() || value["pid"].as_u64() != pid.map(u64::from) {
+        return None;
     }
     match Backend::from_registration(registration) {
-        Ok(backend) => backend.kind() == BackendKind::ClaudeCode
-            && matches!(backend.status().await, OpenCodeStatus::Ready { .. }),
-        Err(_) => false,
+        Ok(backend) => (backend.kind() == BackendKind::ClaudeCode
+            && matches!(backend.status().await, OpenCodeStatus::Ready { .. })).then(|| backend.endpoint().to_owned()),
+        Err(_) => None,
     }
 }
 
