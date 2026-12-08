@@ -106,6 +106,9 @@ pub(super) async fn submit_task(
             "Invalid task submission",
         );
     };
+    if let Some(response) = crate::backend_match::reject_mismatch(&app, &b, None).await {
+        return response;
+    }
     db_call(b.task.request_id, move || app.store.submit_task(b)).await
 }
 pub(super) async fn hosted(

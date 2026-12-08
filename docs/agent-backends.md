@@ -712,8 +712,14 @@ nur der Runner.
   Speicher, der Scheduler arbeitet in Datenbank-Transaktionen). Stattdessen
   lehnt ein OpenCode-Runner `claude-code`-Modelle beim Anlegen der Session
   mit einer klaren Meldung ab (`Backend::create_session`), so wie der
-  Claude-Runner andere Anbieter ablehnt. Der Intent scheitert sichtbar und
-  kann einem passenden Runner zugewiesen werden.
+  Claude-Runner andere Anbieter ablehnt. Weil die Factory einen gescheiterten
+  Titel-Auftrag alle 15 Sekunden wiederholt, bliebe ein falsch zugeordneter
+  Intent sonst in `backlog` stehen. Deshalb prüft factoryd beim Absenden
+  (`/v1/tasks/submit` und `/v1/tasks/submit-with-model`, neue Datei
+  `factoryd/src/backend_match.rs`): Ist ein Runner ausdrücklich gewählt und
+  online, müssen alle Rollenmodelle des Intents zu seinem Backend passen,
+  sonst antwortet die Factory mit 400 und einer klaren Meldung. Bei „Auto“
+  greift nur die Ablehnung im Runner.
 - Factory-Merger: siehe §9.10.
 - Geprüft: `cargo check --workspace --all-targets`, GUI-Tests
   `model_settings`, Sidecar-Test `only_anthropic…`. Der neue factoryd-Test
@@ -770,3 +776,21 @@ installiert und angemeldet sein.
 - Nicht geprüft: Konfliktauflösung zwischen zwei echten Intents, Neustart
   von factoryd während eines laufenden Merger-Turns, ein abgestürzter
   Factory-Sidecar (wird nicht neu gestartet).
+
+### 9.11 Gesamttest lokal (beide Backends)
+
+factoryd mit `--claude-sidecar`, ein Claude-Runner und ein OpenCode-Runner
+gleichzeitig (`FACTORY_LOCAL_STATE=/Users/Shared/yoloforge-local`, weil
+`~/.opencode` existiert), alles über die Factory-API.
+
+| Test | Ergebnis |
+|---|---|
+| Claude-Modell auf OpenCode-Runner und umgekehrt | sofort 400 mit klarer Meldung |
+| Claude-Intent parallel zum OpenCode-Projekt | `target_main_confirmed` |
+| OpenCode-Projekt mit OpenCode Free | Session, Prompt und Fehlerrückmeldung korrekt; Anbieter meldet „Free usage limit reached“ (429), daher kein vollständiger Lauf |
+| Runner-Neustart während `sleep 90` | Turn als gescheitert gemeldet, Orchestrator setzt in derselben Claude-Session fort (`resume`), `target_main_confirmed` |
+| Zwei Intents ändern dieselbe Zeile | Factory-Merger löst den Konflikt mit Claude (`sonnet`) im Factory-Sidecar, Merge-Commit mit beiden Eltern |
+| Prompt im Merger-Tab | siehe §9.10 |
+
+Nicht geprüft: ein vollständiger OpenCode-Lauf (Limit des kostenlosen
+Anbieters), Android, Abstürze des Factory-Sidecars.

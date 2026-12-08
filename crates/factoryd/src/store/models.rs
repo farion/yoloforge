@@ -730,6 +730,16 @@ impl Store {
         save_oauth_outcome(&db, access, attempt, result)
     }
 
+    /// Models the runner-side roles of a new intent resolve to; an implementer override replaces that role.
+    pub(crate) fn intent_models(&self, id: ProjectId, implementer: Option<ModelSelection>) -> Result<Vec<ModelSelection>> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let Some(factory) = factory(&db)? else { return Ok(implementer.into_iter().collect()) };
+        let roles = project(&db, id)?.roles;
+        let implementer_role = implementer.is_none().then_some("implementer");
+        Ok(implementer.into_iter().chain(["orchestrator", "reviewer", "memorizer"].into_iter().chain(implementer_role)
+            .filter_map(|name| resolve(&factory, &roles, name))).collect())
+    }
+
     pub fn factory_models(&self) -> Result<FactoryModelSettings> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         Ok(factory(&db)?.unwrap_or(FactoryModelSettings {

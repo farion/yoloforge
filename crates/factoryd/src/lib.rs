@@ -23,6 +23,7 @@ pub mod store;
 use store::{Store, StoreError};
 mod access;
 mod archive_routes;
+mod backend_match;
 mod checkpoint_routes;
 mod compaction_routes;
 mod direct_routes;

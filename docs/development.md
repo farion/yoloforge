@@ -24,6 +24,13 @@ gesetzte `FACTORY_TOKEN`-/`FACTORY_TOKEN_FILE`-Werte werden für diesen isoliert
 Test überschrieben. Der bestehende Server auf Port 7432 wird nicht verwendet.
 
 Ein JSON-Verbindungstest ist `bash scripts/dev-local.sh snapshot`.
+Liegt oberhalb des Repositorys ein `.opencode`-Ordner (z. B. `~/.opencode`),
+verweigern `factoryd` und der OpenCode-Runner den Start. Dann Datenbank,
+Journale und Worktrees für alle Terminals gemeinsam auslagern, z. B.
+`export FACTORY_LOCAL_STATE=/Users/Shared/yoloforge-local`. Token und
+Runner-IDs bleiben unter `.factory-data/local-test/`.
+Mit `--claude-sidecar backends/claude-code` (an `server` angehängt) nutzt der
+Factory-Merger Claude Code für Modelle aus „Claude Code (Abo)“.
 `factoryd` startet immer ein separates OpenCode mit persistentem Zustand, auch
 beim Start über `dev-local.sh server`. `runner` startet sein eigenes
 OpenCode. Beide benötigen das Binary **2.4.1** im `PATH` oder als

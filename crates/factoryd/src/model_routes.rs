@@ -88,6 +88,9 @@ pub(super) async fn submit(
     let Ok(Json(body)) = body else {
         return invalid();
     };
+    if let Some(response) = crate::backend_match::reject_mismatch(&app, &body.submission, body.implementer.clone()).await {
+        return response;
+    }
     db_call(body.submission.task.request_id, move || {
         app.store.submit_task_with_model(body)
     })
