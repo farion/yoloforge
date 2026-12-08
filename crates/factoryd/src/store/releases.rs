@@ -50,13 +50,20 @@ pub(super) fn failure_notices(db: &Connection) -> Result<Vec<FailureNotice>> {
     .collect()
 }
 
+const COMMANDS_BUSY_SQL:&str="SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+          LEFT JOIN command_progress p ON p.command_id=c.id
+          LEFT JOIN command_results r ON r.command_id=c.id
+          WHERE s.project_id=$1 AND (c.state IN ('pending','accepted') OR COALESCE(r.agent_phase,p.phase)='unknown')
+          AND (c.kind IN ('target_git','integrate_review')
+            OR NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.stream_id=s.id)
+            OR EXISTS(SELECT 1 FROM stream_tickets st WHERE st.stream_id=s.id
+                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=st.ticket_id))))";
+
 fn busy(db: &Connection, id: ProjectId) -> Result<bool> {
-    Ok(locked(db, id)? || db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-         LEFT JOIN command_progress p ON p.command_id=c.id
-         LEFT JOIN command_results r ON r.command_id=c.id
-         WHERE s.project_id=$1 AND (c.state IN ('pending','accepted') OR COALESCE(r.agent_phase,p.phase)='unknown'))
-         OR EXISTS(SELECT 1 FROM draft_resets d JOIN streams s ON s.id=d.stream_id WHERE s.project_id=$1 AND d.completed=0)
+    let commands:bool=db.query_row(COMMANDS_BUSY_SQL,[id.to_string()],|r|r.get(0))?;
+    Ok(locked(db, id)? || commands || db.query_row(
+        "SELECT
+          EXISTS(SELECT 1 FROM draft_resets d JOIN streams s ON s.id=d.stream_id WHERE s.project_id=$1 AND d.completed=0)
           OR EXISTS(SELECT 1 FROM runtime_terminations r JOIN streams s ON s.id=r.stream_id WHERE s.project_id=$1 AND r.state<>'stopped')
           OR EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1 AND i.status<>'integrated')",
         [id.to_string()], |r| r.get(0))?)
@@ -335,6 +342,34 @@ fn save(tx: &Transaction<'_>, run: &Release, log: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_busy_ignores_deleted_intent_history_but_keeps_live_and_target_writes() {
+        let dir=tempfile::tempdir().unwrap();
+        let store=Store::open_test(&dir.path().join("factory.db")).unwrap();
+        let db=store.0.read().unwrap();
+        for (kind,has_ticket,deleted,second_live,expected) in [
+            ("run_agent",true,true,false,false),
+            ("run_agent",true,false,false,true),
+            ("run_agent",true,true,true,true),
+            ("run_agent",false,false,false,true),
+            ("target_git",true,true,false,true),
+            ("integrate_review",true,true,false,true),
+        ] {
+            let query=format!("WITH
+                streams(id,project_id) AS (VALUES ('stream','project')),
+                commands(id,stream_id,state,kind) AS (VALUES ('command','stream','accepted','{kind}')),
+                command_progress(command_id,phase) AS (VALUES ('command','finalizing')),
+                command_results(command_id,agent_phase) AS (SELECT 'command',NULL::text WHERE false),
+                stream_tickets(stream_id,ticket_id) AS (
+                    SELECT 'stream','ticket' WHERE {has_ticket}
+                    UNION ALL SELECT 'stream','other' WHERE {second_live}),
+                deleted_intents(ticket_id) AS (SELECT 'ticket' WHERE {deleted})
+                {COMMANDS_BUSY_SQL}");
+            let actual:bool=db.query_row(&query,["project"],|row|row.get(0)).unwrap();
+            assert_eq!(actual,expected,"kind={kind}, ticket={has_ticket}, deleted={deleted}, live={second_live}");
+        }
+    }
 
     #[test]
     fn releases_fence_project_work_and_never_redispatch() {
