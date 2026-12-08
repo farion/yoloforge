@@ -7,6 +7,20 @@ import static org.junit.Assert.*;
 
 /** Admission validation runs before a delivery may be acknowledged or rendered. */
 public final class ApiIntentStateTest {
+    @Test public void releaseWaitNamesTheAutomaticGateWithoutAskingForAnAnswer() throws Exception {
+        IntentState state=IntentState.parse("waiting_release");
+        JSONObject ticket=new JSONObject().put("status",state.code);
+        IntentFlow flow=new IntentFlow(new JSONObject().put("tickets",new JSONArray().put(ticket)));
+        assertEquals("Wartet auf Release",flow.status(ticket));
+        assertEquals("Waiting for release",state.label(false));
+        assertEquals("Orchestrator",state.column);
+        assertEquals("backlog",state.lifecycle);
+        assertEquals(FactoryStyle.PURPLE,IntentFlow.intentColor(ticket));
+        assertFalse(state.requiresAttention());
+        assertFalse(state.permits("answer"));
+        Api.validateIntentResponse("POST","/v1/tasks",ticket);
+    }
+
     @Test public void concreteExecutionActionIsAlsoUsedInTheSessionHeader() throws Exception {
         JSONObject run=new JSONObject().put("id","run").put("kind","run_agent").put("state","accepted")
             .put("agent_spec",new JSONObject()).put("agent_progress",new JSONObject().put("phase","unknown"));
