@@ -219,7 +219,7 @@ mod tests {
         for collection in ["content","parts"] {
             for x in [serde_json::Value::Null,serde_json::json!(""),serde_json::json!("retained\u{0}界")] {
                 let value=serde_json::json!({"id":"msg_execute","type":"assistant",
-                    collection:[{"type":"tool","name":"execute","state":{"status":"completed",
+                    (collection):[{"type":"tool","name":"execute","state":{"status":"completed",
                         "input":{"code":"return search({query:\"example\",","x":x},
                         "content":[{"type":"text","text":"SyntaxError: Unexpected end of input"}]}}]});
                 assert!(crate::native_value_exact_eq(

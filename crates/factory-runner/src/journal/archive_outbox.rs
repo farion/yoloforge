@@ -1547,6 +1547,46 @@ mod tests {
     }
 
     #[test]
+    fn execute_x_upgrade_preserves_existing_history_and_argument_shapes() {
+        let mut db=Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
+        let old_ddl=DDL.lines().filter(|line|!line.contains("input_x_")).collect::<Vec<_>>().join("\n");
+        db.execute_batch(&old_ddl).unwrap();
+        let id=CommandId::new();
+        insert_command(&db,id);
+        let tx=db.transaction().unwrap();
+        save(&tx,&record(id)).unwrap();
+        tx.commit().unwrap();
+        db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id)
+            VALUES(?1,0,1,'original')",[id.to_string()]).unwrap();
+        let tx=db.transaction().unwrap();
+        migrate_execute_x(&tx).unwrap();
+        migrate_execute_x(&tx).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(db.query_row("SELECT message_id FROM archive_native",[],|row|row.get::<_,String>(0)).unwrap(),"original");
+        let next=CommandId::new();
+        insert_command(&db,next);
+        let mut record=record(next);
+        let mut messages=vec![];
+        for collection in ["content","parts"] {
+            for input in [json!({"code":"return 1"}),json!({"code":"return 1","x":null}),
+                json!({"code":"return 1","x":""}),json!({"code":"return 1","x":"original\u{0}界"})] {
+                messages.push(json!({"id":format!("msg_{}",messages.len()),"type":"assistant",
+                    (collection):[{"type":"tool","name":"execute","state":{"status":"completed",
+                        "input":input,"content":[{"type":"text","text":"retained tool output"}]}}]}));
+            }
+        }
+        record.archive.pending=Some(ArchiveBatch {session_id:"ses_execute".into(),revision:1,captured_unix_ms:1,
+            final_scan_complete:true,messages});
+        let tx=db.transaction().unwrap();
+        save(&tx,&record).unwrap();
+        tx.commit().unwrap();
+        assert!(factory_core::native_value_exact_eq(
+            &serde_json::to_value(load(&db,next).unwrap().pending).unwrap(),
+            &serde_json::to_value(record.archive.pending).unwrap()));
+    }
+
+    #[test]
     fn openart_upgrade_is_additive_idempotent_and_preserves_existing_messages() {
         let mut db=Connection::open_in_memory().unwrap();
         db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
