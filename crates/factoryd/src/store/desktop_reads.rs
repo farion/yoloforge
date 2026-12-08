@@ -18,7 +18,12 @@ const ROW_SQL: &str = "t.id,t.project_id,t.revision,t.key,
     t.prompt IS NOT NULL AS has_prompt,
     CASE WHEN char_length(text.preview)>320 THEN left(text.preview,319)||'…'
         ELSE text.preview END AS preview,
-     t.status,t.state_changed_ms,t.draft,t.execution_command,t.requested_session,t.requested_runner,
+     CASE WHEN t.status IN ('backlog','ready','dispatch_waiting','dispatch_retry',
+         'waiting_runner','waiting_source','waiting_session','discussion_queued','implementation_queued','recovery_queued')
+         AND EXISTS(SELECT 1 FROM project_releases release
+             WHERE release.project_id=t.project_id AND release.active=1)
+         THEN 'waiting_release' ELSE t.status END AS status,
+     t.state_changed_ms,t.draft,t.execution_command,t.requested_session,t.requested_runner,
     CASE WHEN t.status='state_unresolved' THEN
         'Altzustand nicht eindeutig. Originalverlauf und gespeicherten Arbeitsstand öffnen und prüfen; anschließend ausdrücklich Zustand klären oder abbrechen. Originalnotiz bleibt in den Details erhalten.'
         WHEN char_length(t.routing_note)>320 THEN left(t.routing_note,319)||'…'
