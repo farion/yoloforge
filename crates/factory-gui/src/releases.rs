@@ -240,7 +240,7 @@ pub(crate) fn response(
                     directs.retain(|d| d.id != direct.id);
                     directs.push(direct.clone());
                 }
-                if app.settings.project == Some(project) && app.page() == Page::Releases {
+                if app.settings.project == Some(project) {
                     app.open_direct(&direct);
                 }
                 true
@@ -760,6 +760,51 @@ fn compact_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_menu_opens_engineer_from_any_page_with_or_without_cached_direct() {
+        use factory_protocol::directs::{Direct,DirectState};
+        for page in [Page::Tasks,Page::Overview,Page::Synchronization,Page::Releases] {
+            for cached in [false,true] {
+                let mut app=crate::tests::fixture();
+                app.settings.page=page;
+                let project=app.settings.project.unwrap();
+                let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+                snapshot.server_capabilities.push(CAPABILITY.into());
+                snapshot.directs.clear();
+                let command=&snapshot.commands[0];
+                let direct=Direct {id:factory_core::CommandId::new(),project_id:project,
+                    release_agent:true,reference:None,state:DirectState::Open,created_unix_ms:1,
+                    stream_id:Some(command.stream_id),selection:None,root_command_id:Some(command.id),
+                    current_command_id:Some(command.id),preparation_failed:false};
+                if cached {snapshot.directs.push(direct.clone());}
+                let ctx=app.backend.context().clone();
+                let draw=|app:&mut App,events|{
+                    ctx.run(egui::RawInput {
+                        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1360.,900.))),
+                        events,..Default::default()
+                    },|ctx|app.draw_shell(ctx))
+                };
+                for _ in 0..3 {let _=draw(&mut app,vec![]);}
+                let (_,menu)=ctx.data(|d|d.get_temp::<(egui::Rect,egui::Rect)>(
+                    egui::Id::new("test-project-controls"))).unwrap();
+                let _=draw(&mut app,crate::tests::click_events(menu.center()));
+                for _ in 0..2 {let _=draw(&mut app,vec![]);}
+                let engineer=ctx.data(|d|d.get_temp::<egui::Rect>(
+                    egui::Id::new("test-project-menu-engineer"))).unwrap();
+                let _=draw(&mut app,crate::tests::click_events(engineer.center()));
+                if !cached {
+                    let request=*app.releases.pending.iter().find(|(_,op)|**op==Operation::Agent(project))
+                        .expect("menu must request the Engineer").0;
+                    assert!(response(&mut app,request,&Ok(json!(direct))));
+                }
+                assert!(app.active_tab>0,"Engineer did not open from {page:?}, cached={cached}");
+                assert_eq!(app.tabs[app.active_tab-1].direct_id,Some(direct.id));
+                open_engineer(&mut app,project);
+                assert_eq!(app.tabs.len(),1,"existing Engineer tab must be reused");
+            }
+        }
+    }
 
     #[test]
     fn release_navigation_gear_tracks_the_selected_project_from_other_pages() {
