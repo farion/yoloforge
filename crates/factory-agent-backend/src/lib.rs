@@ -224,6 +224,10 @@ impl AgentBackend for Backend {
     async fn status(&self) -> OpenCodeStatus { each!(self, b => b.status().await) }
     async fn create_session(&self, id: &str, directory: &str, command: &str, provider: &str, model: &str,
         permissions: Option<Value>, direct: bool) -> Result<()> {
+        if matches!(self, Self::OpenCode(_)) && provider == factory_protocol::models::CLAUDE_CODE_ACCESS {
+            return Err(Rejected(format!(
+                "Modell {provider}/{model} braucht einen Runner mit Claude-Code-Backend; den Intent einem solchen Runner zuweisen")).into());
+        }
         each!(self, b => b.create_session(id, directory, command, provider, model, permissions, direct).await)
     }
     async fn session(&self, id: &str) -> Result<Option<Value>> { each!(self, b => b.session(id).await) }
@@ -287,5 +291,18 @@ impl AgentBackend for Backend {
     }
     async fn readiness(&self, directory: &str, provider: &str, model: &str) -> Result<String> {
         each!(self, b => b.readiness(directory, provider, model).await)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn opencode_runners_reject_the_claude_code_subscription_before_any_request() {
+        let backend = Backend::OpenCode(OpenCodeClient::from_credentials("http://127.0.0.1:1".into(), "x".repeat(32)).unwrap());
+        let error = backend.create_session("ses_x", "/tmp", "cmd", factory_protocol::models::CLAUDE_CODE_ACCESS, "haiku", None, false)
+            .await.unwrap_err();
+        assert!(error.downcast_ref::<Rejected>().is_some(), "{error:#}");
     }
 }
