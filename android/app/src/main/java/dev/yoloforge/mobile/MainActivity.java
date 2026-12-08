@@ -2475,8 +2475,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 String state=ProjectAutomation.integrationStatus(progress), blocked=IntentFlow.field(progress,"blocker");
                 String reason=blocked.isEmpty()||"target_main".equals(blocked)?IntentFlow.field(progress,"delivery_reason"):ProjectAutomation.blocker(blocked);
                 long integration=progress.optLong("integration");
-                automationBlock(timeline,"progress/"+integration,"Factory · Aktueller Integrationsstatus · "+(blocked.isEmpty()?state:"Blockiert"),
-                     "#"+integration+" · "+(reason.isEmpty()?state:reason),blocked.isEmpty()?PURPLE:AMBER,expanded);
+                 String commit=IntentFlow.field(progress,"commit");
+                 automationBlock(timeline,"progress/"+integration,"Factory · Aktueller Integrationsstatus #"+integration+" · "+(blocked.isEmpty()?state:"Blockiert"),
+                      (reason.isEmpty()?state:reason)+(commit.isEmpty()?"":"\nCommit: "+commit),blocked.isEmpty()?PURPLE:AMBER,expanded);
             }
             AutomationRows factoryRows=new AutomationRows(entries,timeline,expanded,project);
             String source=null;

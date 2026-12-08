@@ -268,6 +268,25 @@ pub(crate) fn show_progress(ui:&mut egui::Ui, tab:&crate::app::SessionTab) {
     if let Some(progress)=progress { TimelineStep::Progress(progress.clone()).show(ui); }
 }
 
+fn progress_status(progress:&MergerIntegrationProgress) -> &'static str {
+    match progress.status {
+        IntegrationStatus::Integrated=>crate::tr!("Im Factory-Stand übernommen"),
+        IntegrationStatus::Queued if progress.working=>crate::tr!("Factory führt den Git Merge aus"),
+        IntegrationStatus::Queued=>crate::tr!("Wartet auf Git Merge"),
+        IntegrationStatus::Conflict if progress.working=>crate::tr!("Factory arbeitet am Git-Konflikt"),
+        IntegrationStatus::Conflict=>crate::tr!("Wartet auf Bearbeitung des Git-Konflikts"),
+        IntegrationStatus::Proposed=>match progress.validation_state.as_deref() {
+            Some("running")=>crate::tr!("Validierung läuft"),
+            Some("queued")=>crate::tr!("Validierung wartet auf geeigneten Projekt-Runner"),
+            Some("succeeded")=>crate::tr!("Validiert · wartet auf Übernahme in den Factory-Stand"),
+            Some("failed"|"script_error")=>crate::tr!("Validierung fehlgeschlagen"),
+            Some("interrupted")=>crate::tr!("Validierung unterbrochen · wartet auf Wiederholung"),
+            _ if progress.working=>crate::tr!("Validierung läuft"),
+            _=>crate::tr!("Integrationskandidat wartet auf erfolgreiche Validierung"),
+        },
+    }
+}
+
 pub(crate) fn validation_steps(runs:impl Iterator<Item=std::sync::Arc<factory_protocol::project_checks::Run>>)
     -> impl Iterator<Item=TimelineStep> {
     runs.flat_map(|run| {
@@ -423,19 +442,15 @@ impl TimelineStep {
                 (title.into(),status.into(),details)
             }
             Self::Progress(progress)=>{
-                let status=match progress.status {
-                    IntegrationStatus::Integrated=>crate::tr!("Im Factory-Stand übernommen"),
-                    IntegrationStatus::Proposed=>crate::tr!("Integrationskandidat wartet auf erfolgreiche Validierung"),
-                    IntegrationStatus::Queued=>if progress.working {crate::tr!("Factory führt den Git Merge aus")}
-                        else {crate::tr!("Factory übernimmt automatisch")},
-                    IntegrationStatus::Conflict=>crate::tr!("Factory bereitet den Merger vor oder führt ihn aus"),
-                };
+                let status=progress_status(progress);
                 let reason=match progress.blocker.as_deref() {
                     Some("target_main")|None=>progress.delivery_reason.as_deref(),
                     Some(code)=>Some(blocker_label(code)),
                 };
-                (crate::tr!("Aktueller Integrationsstatus").into(),if progress.blocker.is_some() {crate::tr!("Blockiert")} else {status}.into(),
-                    format!("#{} · {}",progress.integration,reason.unwrap_or(status)))
+                let mut details=reason.unwrap_or(status).to_owned();
+                if let Some(commit)=&progress.commit {details.push_str(&format!("\nCommit: {commit}"));}
+                (format!("{} #{}",crate::tr!("Aktueller Integrationsstatus"),progress.integration),
+                    if progress.blocker.is_some() {crate::tr!("Blockiert")} else {status}.into(),details)
             }
         };
         crate::conversation::factory_step(ui,self.key(),&format!("Factory · {title} · {status}"),&details)
@@ -574,7 +589,7 @@ mod tests {
         assert_eq!(validation_action(&run.next_action),crate::tr!("Merger repariert den Produktfehler"));
         assert_ne!(step.key(),TimelineStep::Progress(MergerIntegrationProgress {
             integration:7,status:IntegrationStatus::Proposed,branch:None,target_confirmed:false,
-            working:false,blocker:None,delivery_reason:None}).key());
+            working:false,blocker:None,delivery_reason:None,commit:None,validation_state:None}).key());
         let ctx=egui::Context::default();
         crate::app::configure_style(&ctx);
         let output=ctx.run(egui::RawInput {time:Some(0.0),..Default::default()},|ctx|{
@@ -656,6 +671,21 @@ mod tests {
     }
 
     #[test]
+    fn current_progress_distinguishes_running_work_from_waiting() {
+        let mut progress=MergerIntegrationProgress {integration:505,status:IntegrationStatus::Conflict,
+            branch:None,commit:Some("a".repeat(40)),validation_state:None,target_confirmed:false,
+            working:true,blocker:None,delivery_reason:None};
+        assert_eq!(progress_status(&progress),crate::tr!("Factory arbeitet am Git-Konflikt"));
+        progress.working=false;
+        assert_eq!(progress_status(&progress),crate::tr!("Wartet auf Bearbeitung des Git-Konflikts"));
+        progress.status=IntegrationStatus::Proposed;
+        progress.validation_state=Some("queued".into());
+        assert_eq!(progress_status(&progress),crate::tr!("Validierung wartet auf geeigneten Projekt-Runner"));
+        progress.validation_state=Some("running".into());
+        assert_eq!(progress_status(&progress),crate::tr!("Validierung läuft"));
+    }
+
+    #[test]
     fn merger_timeline_orders_factory_steps_between_native_rows_and_keeps_real_confirmation() {
         use crate::conversation::{TranscriptRow, DisplayRow};
         let mut app=crate::tests::fixture();
@@ -667,7 +697,8 @@ mod tests {
             message:serde_json::json!({"id":format!("message-{sequence}"),"type":"shell","time":{"created":time}}),
         }));
         let progress=MergerIntegrationProgress {integration:5,status:IntegrationStatus::Integrated,branch:Some("main".into()),
-            target_confirmed:false,working:false,blocker:Some("target_main".into()),delivery_reason:Some("Ziel-Runner starten".into())};
+            target_confirmed:false,working:false,blocker:Some("target_main".into()),delivery_reason:Some("Ziel-Runner starten".into()),
+            commit:None,validation_state:None};
         let staged=event(2,MergerIntegrationStep::FactoryMerged);
         let confirmed=event(4,MergerIntegrationStep::TargetConfirmed);
         receive(&mut app,project,Ok(MergerView {integration_events:vec![staged.clone()],

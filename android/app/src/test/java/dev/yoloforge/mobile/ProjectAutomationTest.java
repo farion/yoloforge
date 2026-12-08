@@ -80,4 +80,12 @@ public class ProjectAutomationTest {
         events.put(new JSONObject().put("integration",4).put("step","factory_merged"));
         assertNull(ProjectAutomation.integrationProgress(view));
     }
+    @Test public void currentProgressDistinguishesRunningWorkFromWaiting() throws Exception {
+        JSONObject progress=new JSONObject().put("status","conflict").put("working",true);
+        assertEquals("Factory arbeitet am Git-Konflikt",ProjectAutomation.integrationStatus(progress));
+        assertEquals("Wartet auf Bearbeitung des Git-Konflikts",ProjectAutomation.integrationStatus(progress.put("working",false)));
+        progress.put("status","proposed");
+        assertEquals("Validierung wartet auf geeigneten Projekt-Runner",ProjectAutomation.integrationStatus(progress.put("validation_state","queued")));
+        assertEquals("Validierung läuft",ProjectAutomation.integrationStatus(progress.put("validation_state","running")));
+    }
 }

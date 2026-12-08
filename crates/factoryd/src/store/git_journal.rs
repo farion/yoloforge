@@ -199,7 +199,7 @@ mod tests {
             sequence:1,integration:Some(1),started_ms:1,finished_ms:2,directory:"/repo".into(),
             arguments,exit_code:Some(1),spawn_failed:false,
         }],integration_progress:Some(MergerIntegrationProgress {integration:1,status:IntegrationStatus::Integrated,
-            branch:Some("main".into()),target_confirmed:false,working:false,
+            branch:Some("main".into()),target_confirmed:false,working:false,commit:Some(commit),validation_state:None,
             blocker:Some("target_main".into()),delivery_reason:Some(format!("{directory}: {blocker}"))}),..Default::default()};
         assert!(serde_json::to_vec(&view).unwrap().len()<200_000);
         assert_eq!(view.integration_progress.unwrap().status,IntegrationStatus::Integrated);

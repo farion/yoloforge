@@ -235,9 +235,16 @@ final class ProjectAutomation {
     static String integrationStatus(JSONObject progress){
         return switch(progress.optString("status")){
             case "integrated" -> "Im Factory-Stand übernommen";
-            case "proposed" -> "Integrationskandidat wartet auf erfolgreiche Validierung";
-            case "queued" -> progress.optBoolean("working")?"Factory führt den Git Merge aus":"Factory übernimmt automatisch";
-            case "conflict" -> "Factory bereitet den Merger vor oder führt ihn aus";
+            case "proposed" -> switch(progress.optString("validation_state")){
+                case "running" -> "Validierung läuft";
+                case "queued" -> "Validierung wartet auf geeigneten Projekt-Runner";
+                case "succeeded" -> "Validiert · wartet auf Übernahme in den Factory-Stand";
+                case "failed","script_error" -> "Validierung fehlgeschlagen";
+                case "interrupted" -> "Validierung unterbrochen · wartet auf Wiederholung";
+                default -> progress.optBoolean("working")?"Validierung läuft":"Integrationskandidat wartet auf erfolgreiche Validierung";
+            };
+            case "queued" -> progress.optBoolean("working")?"Factory führt den Git Merge aus":"Wartet auf Git Merge";
+            case "conflict" -> progress.optBoolean("working")?"Factory arbeitet am Git-Konflikt":"Wartet auf Bearbeitung des Git-Konflikts";
             default -> progress.optString("status");
         };
     }

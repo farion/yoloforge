@@ -37118,6 +37118,26 @@
           "status": {
             "$ref": "#/components/schemas/protocol.project_sync.IntegrationStatus"
           },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validation_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "branch": {
             "anyOf": [
               {
