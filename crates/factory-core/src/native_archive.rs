@@ -206,7 +206,8 @@ fn remote_tool_adapter(name:&str)->Option<&str> {
     let revision=revision.parse::<u64>().ok()?;
     if revision==0 {return None;}
     match tool {
-        "openart_model_list"=>Some("openart_model_list"),
+        "openart_model_list"|"openart_model_form_get"|"openart_generate_image"|
+            "openart_creation_wait"=>Some(tool),
         _=>None,
     }
 }

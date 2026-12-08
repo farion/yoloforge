@@ -35,8 +35,9 @@ metadata = {"instruction":{"paths":arr(T)}, "factory_command":T,
 tool_input = dict(texts("command","workdir","description","filePath","path","pattern","include",
     "query","url","format","content","oldString","newString","patchText","patch","code",
     "language","prompt","subagent_type","session_id","task_id","skill","name","topic",
-    "recipient_name","model","start","end","aspect","resolution","id","title","glob"),
-    **nums("offset","limit","timeout","duration","max"), replaceAll=B, recursive=B,
+    "recipient_name","model","start","end","aspect","resolution","id","title","glob","mode","historyId"),
+    **nums("offset","limit","timeout","duration","max","timeoutSeconds"), replaceAll=B, recursive=B,
+    params=texts("background","aspectRatio","prompt"),
     caseSensitive=B, ignoreCase=B, literal=B, hidden=B, background=B, sound=B, enqueue=B,
     paths=arr(T), images=arr(T), references=arr(T),
     questions=arr(dict(texts("header","question"), multiple=B,custom=B,
@@ -62,6 +63,9 @@ tool_inputs = {
     # OpenArt's model-discovery call has no input parameters. The runtime
     # server/revision prefix is resolved without changing the archived name.
     "openart_model_list":[],
+    "openart_model_form_get":["model","mode"],
+    "openart_generate_image":["model","mode","params"],
+    "openart_creation_wait":["historyId","timeoutSeconds"],
 }
 # Closed fields additionally evidenced by the complete rs9tm schema-72 census:
 # 60,166 messages / 2,018,233 nodes; no scalar payloads were retrieved.
@@ -269,6 +273,12 @@ outputs[ROOT/"crates/factoryd/postgres/102_archive_grep_ignore_case.sql"]=shell_
     "\n".join(sql),prefixes=("state_input_ignore_case","input_ignore_case"),description="lossless grep ignoreCase extension")
 outputs[ROOT/"crates/factory-runner/src/journal/archive_grep_ignore_case.sql"]=shell_max_upgrade(
     runner_ddl(),sqlite=True,prefixes=("state_input_ignore_case","input_ignore_case"),description="lossless grep ignoreCase extension")
+openart_prefixes=tuple(prefix+field for prefix in ("state_input_","input_")
+                      for field in ("mode","history_id","timeout_seconds","params"))
+outputs[ROOT/"crates/factoryd/postgres/103_archive_openart.sql"]=shell_max_upgrade(
+    "\n".join(sql),prefixes=openart_prefixes,description="lossless OpenArt input extension")
+outputs[ROOT/"crates/factory-runner/src/journal/archive_openart.sql"]=shell_max_upgrade(
+    runner_ddl(),sqlite=True,prefixes=openart_prefixes,description="lossless OpenArt input extension")
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check",action="store_true",help="Read-only: fail if any shared Rust/Factory SQL/Runner SQL output is stale")
 args=parser.parse_args()
