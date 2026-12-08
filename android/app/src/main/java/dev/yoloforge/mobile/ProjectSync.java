@@ -134,7 +134,8 @@ final class ProjectSync {
 
     String validationDetail(){
         JSONObject check=child(child(state,"integration"),"check");
-        if(check==null)return "";
+        if(check==null)return child(state,"integration")!=null&&child(state,"integration").optBoolean("working")
+            ?"Projekt-Merger synchronisiert.":"";
         String phase=field(check,"state");
         String status=switch(phase){
             case "running" -> "Projektprüfung läuft";

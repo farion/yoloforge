@@ -244,7 +244,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
     }, |ui| {
         if let Some(check)=&state.integration.check {
             ui.add(egui::Label::new(RichText::new(check_message(check)).color(color)).wrap());
-        } else if waiting && !working { ui.colored_label(color, status); }
+        } else if waiting || working { ui.colored_label(color, status); }
         if supports_integration && !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."));
         }
