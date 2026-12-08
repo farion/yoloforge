@@ -682,8 +682,19 @@ fn evaluate(
             return Ok(Route::Pending);
         }
     }
+    // Naming is independent of Implementer placement. A dispatch pass may have
+    // prepared this controller on a live checkpoint-capable Runner while the
+    // project's original source Runner is offline. The background naming pass
+    // must not replace it with an unprepared controller on that offline source.
+    let live_title_runner = if title_only {
+        controller.as_ref().map(|owner|tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms>=$2)",
+            params![owner.runner_id.to_string(),now.saturating_sub(30_000)],|r|r.get::<_,bool>(0)))
+            .transpose()?.unwrap_or(false)
+    } else {false};
     let owner = if let Some(owner) = controller.filter(|owner|
-        p.runner_ids.contains(&owner.runner_id) && (title_only || owner.checkpoint.as_ref() == seed)
+        (p.runner_ids.contains(&owner.runner_id) || live_title_runner)
+        && (title_only || owner.checkpoint.as_ref() == seed)
         && Some(owner.id) != failed_workspace
     ) {
         owner

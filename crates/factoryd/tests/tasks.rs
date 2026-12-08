@@ -403,6 +403,17 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
     s.scheduler_tick().unwrap();
     for c in s.pending(runner).unwrap().iter().filter(|c| c.kind == CommandKind::PrepareWorkspace) { prepare(&s, c); }
     s.scheduler_tick().unwrap();
+    // The ordinary queued intent also owns a title-only turn on the shared
+    // controller. Simulate its Runner response before expecting a Reviewer;
+    // review must never overlap an outstanding controller command.
+    let naming=s.pending(runner).unwrap().into_iter().filter(|c|c.agent_spec.as_ref()
+        .is_some_and(|spec|spec.role=="orchestrator" && spec.prompt.contains("title-only request")))
+        .collect::<Vec<_>>();
+    assert_eq!(naming.len(),1);
+    for command in naming {
+        decide(&s,&command,r#"{"intent_title":"Ordinary queued intent"}"#);
+    }
+    s.scheduler_tick().unwrap();
     let review = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
         .is_some_and(|spec| spec.review_of == Some(ticket.id))).unwrap();
     assert_eq!(review.agent_spec.as_ref().unwrap().review_source, Some(implementer.id));

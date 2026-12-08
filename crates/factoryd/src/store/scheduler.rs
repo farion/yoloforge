@@ -917,6 +917,10 @@ mod automatic_runner_tests {
                     path: "/target/orchestrator".into(), branch: controller_spec.branch.clone(), base_commit: "b".repeat(40),
                 }});
                 store.scheduler_tick().unwrap();
+                assert_eq!(store.0.get().unwrap().query_row(
+                    "SELECT stream_id FROM orchestrators WHERE project_id=$1",
+                    [project.id.to_string()],|r|r.get::<_,String>(0)).unwrap(),controller.stream_id.to_string(),
+                    "Background naming must retain the live imported controller, not recreate it on the offline source");
                 // Title-only controllers read the imported source directly;
                 // they do not create an Implementer's baseline checkpoint.
                 let title = store.pending(target).unwrap().into_iter().find(|c|
