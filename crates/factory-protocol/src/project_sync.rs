@@ -304,6 +304,10 @@ pub struct MergerIntegrationEvent {
 pub struct MergerIntegrationProgress {
     pub integration: u64,
     pub status: IntegrationStatus,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub validation_state: Option<String>,
     pub branch: Option<String>,
     pub target_confirmed: bool,
     pub working: bool,

@@ -52,32 +52,54 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
 pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>)
     -> Result<Option<wire::MergerIntegrationProgress>> {
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
-    let item=db.query_row(&format!("SELECT {fields},(i.processing_until_ms>$2 OR EXISTS(
-        SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.state='running')),i.processing_failed,
+    // Prefer actual work over queued entries. If nothing runs, show the head
+    // of the queue, not the newest submission behind it.
+    let item=db.query_row(&format!("WITH candidates AS (
+        SELECT * FROM project_integrations WHERE project_id=$1 AND status<>'integrated'
+        UNION ALL (SELECT * FROM project_integrations WHERE project_id=$1 AND status='integrated'
+            ORDER BY sequence DESC LIMIT 1))
+        SELECT {fields},activity.working,i.processing_failed,
         EXISTS(SELECT 1 FROM project_sync s WHERE s.project_id=i.project_id AND s.head IS NOT NULL)
             AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id),
-        ({PERSONAL_RETRYABLE}),p.base_branch
-        FROM (SELECT sequence FROM project_integrations WHERE project_id=$1 ORDER BY sequence DESC LIMIT 1) latest
-        JOIN project_integrations i ON i.sequence=latest.sequence JOIN projects p ON p.id=i.project_id"),
+        ({PERSONAL_RETRYABLE}),p.base_branch,v.state,COALESCE(ce.blocker,pe.blocker)
+        FROM candidates i JOIN projects p ON p.id=i.project_id
+        LEFT JOIN LATERAL (SELECT state FROM project_validation_runs
+            WHERE integration=i.sequence AND commit_oid=i.resolution_oid AND i.status='proposed'
+            ORDER BY sequence DESC LIMIT 1) v ON true
+        LEFT JOIN commands mc ON mc.id=i.merger_command
+        LEFT JOIN commands mp ON mp.id=i.merger_prepare
+        LEFT JOIN factory_merger_executions ce ON ce.command_id=mc.id
+        LEFT JOIN factory_merger_executions pe ON pe.command_id=mp.id
+        CROSS JOIN LATERAL (SELECT COALESCE(CASE i.status
+            WHEN 'queued' THEN i.processing_until_ms>$2
+            WHEN 'proposed' THEN v.state='running'
+            WHEN 'conflict' THEN (mc.state='accepted' AND ce.command_id IS NOT NULL AND ce.blocker IS NULL)
+                OR (mp.state='accepted' AND pe.command_id IS NOT NULL AND pe.blocker IS NULL)
+            ELSE false END,false) AS working) activity
+        ORDER BY activity.working DESC, (i.status='integrated'), i.sequence ASC LIMIT 1"),
         params![project.to_string(),crate::unix_ms()], |row| {
             let item=decode(row)?;
-            let working=item.status!=Status::Integrated && row.get::<_,bool>(8)?;
+            let working:bool=row.get(8)?;
             let failed:bool=row.get(9)?;
             let sync_ready:bool=row.get(10)?;
             let retryable:bool=row.get(11)?;
+            let execution_blocker:Option<String>=row.get(14)?;
             let reason=if item.factory_integrated() {None}
                 else if paused {Some("paused")}
                 else if !sync_ready {Some("factory_state")}
                 else if item.status==Status::Integrated {item.blocker.as_deref()}
                 else if failed {Some("git_failed")}
-                else if item.status==Status::Conflict {blocker.or(retryable.then_some("agent_failed"))}
+                else if item.status==Status::Conflict && !working {
+                    execution_blocker.as_deref().or(blocker).or(retryable.then_some("agent_failed"))
+                }
                 else {None};
             Ok(wire::MergerIntegrationProgress {integration:item.sequence,status:item.status,
+                commit:Some(item.result.or(item.resolution).unwrap_or(item.oid)),validation_state:row.get(13)?,
                 branch:row.get(12)?,target_confirmed:item.target_confirmed,working,
                 blocker:reason.map(str::to_owned),delivery_reason:item.delivery_reason})
         }).optional()?;
     let mut item=item;
-    if let Some(item)=item.as_mut().filter(|item|item.status==Status::Conflict && item.blocker.is_none()) {
+    if let Some(item)=item.as_mut().filter(|item|item.status==Status::Conflict && !item.working && item.blocker.is_none()) {
         let available=models::role_selection(db,project,MERGER_ROLE).and_then(|selection| {
             if let Some(model)=&selection {models::require_available(db,model)?;}
             Ok(selection.is_some())
@@ -86,6 +108,11 @@ pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool,
             Ok(true)=>{},
             Ok(false)|Err(StoreError::Invalid(_))=>item.blocker=Some("model_missing".into()),
             Err(error)=>return Err(error),
+        }
+    }
+    if let Some(item)=item.as_mut().filter(|item|item.status==Status::Proposed && item.validation_state.is_none()) {
+        if super::project_checks::succeeded(db,item.integration,item.commit.as_deref().ok_or(StoreError::Internal)?)? {
+            item.validation_state=Some("succeeded".into());
         }
     }
     Ok(item)
@@ -552,4 +579,46 @@ fn delivery_command(db: &Transaction<'_>, project: ProjectId, runner: RunnerId, 
         return Err(StoreError::WorkConflict);
     }
     Ok(cmd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "Requires explicit permission to start a test database"]
+    fn postgres_merger_progress_prefers_running_work_then_the_queue_head() {
+        let directory=tempfile::tempdir().unwrap();
+        let store=Store::open_test(&directory.path().join("merger-progress.db")).unwrap();
+        let project=store.create_project(CreateProject {request_id:RequestId::new(),name:"Merger progress".into(),
+            key:None,logo:None,repository:"factory:managed".into(),base_branch:"main".into(),runner_mapping:None}).unwrap();
+        let id=project.id.to_string();
+        let db=store.0.get().unwrap();
+        let head="a".repeat(40);
+        let source="b".repeat(40);
+        let candidate="c".repeat(40);
+        db.execute("INSERT INTO project_sync(project_id,head,revision,bootstrap_ms) VALUES($1,$2,1,0)
+            ON CONFLICT(project_id) DO UPDATE SET head=excluded.head",params![id,head]).unwrap();
+        let older:u64=db.query_row("INSERT INTO project_integrations(project_id,source,oid) VALUES($1,'older',$2) RETURNING sequence",
+            params![id,head],|r|r.get(0)).unwrap();
+        let active:u64=db.query_row("INSERT INTO project_integrations(project_id,source,oid,status,base_oid,resolution_oid)
+            VALUES($1,'active',$2,'proposed',$3,$4) RETURNING sequence",params![id,source,head,candidate],|r|r.get(0)).unwrap();
+        db.execute("INSERT INTO project_integrations(project_id,source,oid) VALUES($1,'newer',$2)",params![id,source]).unwrap();
+        let run=RequestId::new().to_string();
+        db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,registration)
+            VALUES($1,$2,$3,'running',1,$4)",params![run,active,candidate,RegistrationId::new().to_string()]).unwrap();
+        let read=||merger_progress(&db,project.id,false,None).unwrap().unwrap();
+        let progress=read();
+        assert_eq!(progress.integration,active);
+        assert_eq!(progress.commit.as_deref(),Some(candidate.as_str()));
+        assert_eq!(progress.validation_state.as_deref(),Some("running"));
+        assert!(progress.working);
+
+        // The old run must not count as active once the candidate changes.
+        db.execute("UPDATE project_integrations SET resolution_oid=$1 WHERE sequence=$2",params![source,active]).unwrap();
+        let progress=read();
+        assert_eq!(progress.integration,older);
+        assert_eq!(progress.status,Status::Queued);
+        assert!(!progress.working);
+    }
 }
