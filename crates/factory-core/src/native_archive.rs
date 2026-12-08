@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn openart_generation_inputs_preserve_the_observed_closed_shapes() {
+    fn openart_generation_inputs_and_new_options_are_preserved() {
         for (tool,input) in [
             ("openart_model_form_get",serde_json::json!({"model":"image-model","mode":"text2image"})),
             ("openart_generate_image",serde_json::json!({"model":"image-model","mode":"text2image",
