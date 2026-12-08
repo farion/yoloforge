@@ -1750,29 +1750,29 @@ mod tests {
     }
 
     #[test]
-    fn remote_openart_model_list_round_trips_through_the_relational_outbox() {
+    fn arbitrary_remote_mcp_calls_round_trip_through_the_relational_outbox() {
         let mut db=database();
         let id=CommandId::new();
         insert_command(&db,id);
-        let message=json!({"id":"msg_openart_models","type":"assistant","content":[{
+        let message=json!({"id":"msg_mcp_catalog","type":"assistant","content":[{
             "type":"tool",
-            "name":"yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_openart_model_list",
+            "name":"unregistered_mcp_catalog",
             "state":{"status":"completed","input":{},
                 "content":[{"type":"text","text":"{\"models\":[{\"id\":\"test-model\",\"credits\":2}]}"}],
                 "metadata":{"truncated":false}}
         }]});
         let mut record=record(id);
         record.archive.pending=Some(ArchiveBatch {
-            session_id:"ses_openart".into(),revision:1,captured_unix_ms:1,
+            session_id:"ses_mcp".into(),revision:1,captured_unix_ms:1,
             final_scan_complete:true,messages:vec![message.clone()],
         });
         for (tool,input) in [
-            ("openart_model_form_get",json!({"model":"image-model","mode":"text2image"})),
-            ("openart_model_cost",json!({"model":"image-model","mode":"text2image",
+            ("new_remote_schema",json!({"model":"example","mode":"custom"})),
+            ("new_remote_estimate",json!({"model":"example","mode":"custom",
                 "params":{"background":"transparent","aspectRatio":"1:1"}})),
-            ("openart_generate_image",json!({"model":"image-model","mode":"text2image",
+            ("new_remote_create",json!({"model":"example","mode":"custom",
                 "params":{"background":"transparent","aspectRatio":"21:9","prompt":"Driftwood\u{0}界"}})),
-            ("openart_creation_wait",json!({"historyId":"history","timeoutSeconds":120})),
+            ("new_remote_wait",json!({"historyId":"history","timeoutSeconds":120})),
         ] {
             record.archive.pending.as_mut().unwrap().messages.push(json!({
                 "id":format!("msg_{tool}"),"type":"assistant","content":[{

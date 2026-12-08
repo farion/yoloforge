@@ -190,12 +190,12 @@ mod tests {
     }
 
     #[test]
-    fn openart_generation_inputs_and_new_options_are_preserved() {
+    fn arbitrary_remote_inputs_and_new_options_are_preserved() {
         for (tool,input) in [
-            ("openart_model_form_get",serde_json::json!({"model":"image-model","mode":"text2image"})),
-            ("openart_generate_image",serde_json::json!({"model":"image-model","mode":"text2image",
+            ("unregistered_schema",serde_json::json!({"model":"example","mode":"custom"})),
+            ("unregistered_create",serde_json::json!({"model":"example","mode":"custom",
                 "params":{"background":"transparent","aspectRatio":"21:9","prompt":"A driftwood sprite"}})),
-            ("openart_creation_wait",serde_json::json!({"historyId":"history","timeoutSeconds":120})),
+            ("unregistered_wait",serde_json::json!({"historyId":"history","timeoutSeconds":120})),
         ] {
             let value=serde_json::json!({"type":"assistant","content":[{"type":"tool",
                 "name":format!("yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_{tool}"),
@@ -209,17 +209,17 @@ mod tests {
     }
 
     #[test]
-    fn openart_model_cost_preserves_default_and_configured_quotes() {
+    fn arbitrary_remote_optional_arguments_are_preserved() {
         for collection in ["content","parts"] {
             for input in [
                 serde_json::json!({}),
-                serde_json::json!({"model":"byte-plus-seedream-5-5","mode":"text2image"}),
-                serde_json::json!({"model":"byte-plus-seedream-5-5","mode":"text2image",
+                serde_json::json!({"model":"example","mode":"custom"}),
+                serde_json::json!({"model":"example","mode":"custom",
                     "params":{"background":"transparent","aspectRatio":"1:1"}}),
             ] {
                 let value=serde_json::json!({"id":"msg_cost","type":"assistant",
                     (collection):[{"type":"tool",
-                        "name":"yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_openart_model_cost",
+                        "name":"new_remote_method",
                         "state":{"status":"completed","input":input,"metadata":{"truncated":false},
                             "content":[{"type":"text","text":"{\"totalCredits\":2,\"affordable\":true}"}]}}]});
                 assert!(crate::native_value_exact_eq(
@@ -229,13 +229,13 @@ mod tests {
     }
 
     #[test]
-    fn remote_openart_model_list_keeps_runtime_name_input_and_full_result() {
+    fn arbitrary_remote_names_keep_input_output_and_status() {
         for collection in ["content","parts"] {
             for status in ["streaming","running","completed","error"] {
-                let mut value=serde_json::json!({"id":"msg_openart","type":"assistant"});
+                let mut value=serde_json::json!({"id":"msg_remote","type":"assistant"});
                 value[collection]=serde_json::json!([{
                     "type":"tool",
-                    "name":"yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_openart_model_list",
+                    "name":"new_remote_method",
                     "state":{"status":status,"input":if status=="streaming" {serde_json::json!("")} else {serde_json::json!({})},
                         "content":[{"type":"text","text":"{\"models\":[{\"id\":\"model\",\"credits\":2}]}"}],
                         "metadata":{"truncated":false}}
@@ -245,8 +245,8 @@ mod tests {
             }
         }
         for name in [
-            "yfr-mcp-invalid-1_openart_model_list",
-            "yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-0_openart_model_list",
+            "mcp_bare_method",
+            "server:namespace/new-method",
             "yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_unregistered",
             "yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_shell",
         ] {
