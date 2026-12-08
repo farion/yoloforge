@@ -13,6 +13,8 @@ bash scripts/dev-local.sh gui
 
 # Terminal 3 (optional): lokalen Runner anzeigen
 bash scripts/dev-local.sh runner
+# oder stattdessen den Runner mit Claude Code (docs/agent-backends.md)
+bash scripts/dev-local.sh claude-runner
 ```
 
 Das Skript baut die benötigten Programme, erzeugt einmalig einen gemeinsamen

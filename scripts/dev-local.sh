@@ -4,9 +4,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 mode="${1:-help}"
 case "$mode" in
-  server|gui|runner|snapshot) shift ;;
-  *) echo "Usage: bash scripts/dev-local.sh {server|gui|runner|snapshot} [extra arguments]"
-     echo "Start server in terminal 1, gui in terminal 2, optionally runner in terminal 3."
+  server|gui|runner|claude-runner|snapshot) shift ;;
+  *) echo "Usage: bash scripts/dev-local.sh {server|gui|runner|claude-runner|snapshot} [extra arguments]"
+     echo "Start server in terminal 1, gui in terminal 2, optionally runner or claude-runner in terminal 3."
      exit 0 ;;
 esac
 data="$PWD/.factory-data/local-test"
@@ -15,7 +15,7 @@ chmod 700 "$data"
 python3 - "$data" <<'PY'
 import os, secrets, sys, tempfile, uuid
 directory = sys.argv[1]
-for name, value in [('access.token', secrets.token_hex(32)), ('runner-id', str(uuid.uuid4()))]:
+for name, value in [('access.token', secrets.token_hex(32)), ('runner-id', str(uuid.uuid4())), ('claude-runner-id', str(uuid.uuid4()))]:
     fd, temporary = tempfile.mkstemp(dir=directory)
     try:
         with os.fdopen(fd, 'w') as f:
@@ -53,4 +53,12 @@ PY
       --id "$(cat "$data/runner-id")" --name Local-Test --location local \
       --journal "$data/runner.sqlite3" --workspace-root "$data/worktrees" \
       --managed-opencode "$data/runner-opencode.json" "$@" ;;
+  claude-runner)
+    # Installed Claude Code with its own login (docs/agent-backends.md §9.6).
+    [[ -d backends/claude-code/node_modules ]] || (cd backends/claude-code && npm ci)
+    [[ -z "${ANTHROPIC_API_KEY:-}" ]] || echo "Hinweis: ANTHROPIC_API_KEY ist gesetzt und hat Vorrang vor dem Claude-Abo." >&2
+    exec cargo run --locked --bin factory-runner -- --server "$url" \
+      --id "$(cat "$data/claude-runner-id")" --name Claude-Test --location local \
+      --journal "$data/claude-runner.sqlite3" --workspace-root "$data/claude-worktrees" \
+      --agent-backend claude-code --claude-sidecar backends/claude-code "$@" ;;
 esac
