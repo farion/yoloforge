@@ -1904,6 +1904,8 @@ mod tests {
         });
         for (tool,input) in [
             ("openart_model_form_get",json!({"model":"image-model","mode":"text2image"})),
+            ("openart_model_cost",json!({"model":"image-model","mode":"text2image",
+                "params":{"background":"transparent","aspectRatio":"1:1"}})),
             ("openart_generate_image",json!({"model":"image-model","mode":"text2image",
                 "params":{"background":"transparent","aspectRatio":"21:9","prompt":"Driftwood\u{0}界"}})),
             ("openart_creation_wait",json!({"historyId":"history","timeoutSeconds":120})),
@@ -1920,7 +1922,7 @@ mod tests {
         tx.commit().unwrap();
         let loaded=load(&db,id).unwrap();
         let messages=loaded.pending.unwrap().messages;
-        assert_eq!(messages.len(),4);
+        assert_eq!(messages.len(),5);
         for (actual,expected) in messages.iter().zip(&record.archive.pending.as_ref().unwrap().messages) {
             assert!(factory_core::native_value_exact_eq(actual,expected));
         }

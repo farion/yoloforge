@@ -206,7 +206,7 @@ fn remote_tool_adapter(name:&str)->Option<&str> {
     let revision=revision.parse::<u64>().ok()?;
     if revision==0 {return None;}
     match tool {
-        "openart_model_list"|"openart_model_form_get"|"openart_generate_image"|
+        "openart_model_list"|"openart_model_form_get"|"openart_model_cost"|"openart_generate_image"|
             "openart_creation_wait"=>Some(tool),
         _=>None,
     }
@@ -245,6 +245,26 @@ mod tests {
             let mut unknown=value;
             unknown["content"][0]["state"]["input"]["unexpected"]=serde_json::json!(true);
             assert!(super::NativeArchiveMessage::from_wire(&unknown).is_err());
+        }
+    }
+
+    #[test]
+    fn openart_model_cost_preserves_default_and_configured_quotes() {
+        for collection in ["content","parts"] {
+            for input in [
+                serde_json::json!({}),
+                serde_json::json!({"model":"byte-plus-seedream-5-5","mode":"text2image"}),
+                serde_json::json!({"model":"byte-plus-seedream-5-5","mode":"text2image",
+                    "params":{"background":"transparent","aspectRatio":"1:1"}}),
+            ] {
+                let value=serde_json::json!({"id":"msg_cost","type":"assistant",
+                    (collection):[{"type":"tool",
+                        "name":"yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-1_openart_model_cost",
+                        "state":{"status":"completed","input":input,"metadata":{"truncated":false},
+                            "content":[{"type":"text","text":"{\"totalCredits\":2,\"affordable\":true}"}]}}]});
+                assert!(crate::native_value_exact_eq(
+                    super::NativeArchiveMessage::from_wire(&value).unwrap().as_wire(),&value));
+            }
         }
     }
 

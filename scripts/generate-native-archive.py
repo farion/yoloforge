@@ -66,6 +66,7 @@ tool_inputs = {
     # server/revision prefix is resolved without changing the archived name.
     "openart_model_list":[],
     "openart_model_form_get":["model","mode"],
+    "openart_model_cost":["model","mode","params"],
     "openart_generate_image":["model","mode","params"],
     "openart_creation_wait":["historyId","timeoutSeconds"],
 }
