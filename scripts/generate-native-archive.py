@@ -35,7 +35,7 @@ metadata = {"instruction":{"paths":arr(T)}, "factory_command":T,
 tool_input = dict(texts("command","workdir","description","filePath","path","pattern","include",
     "query","url","format","content","oldString","newString","patchText","patch","code",
     "language","prompt","subagent_type","session_id","task_id","skill","name","topic",
-    "recipient_name","model","start","end","aspect","resolution","id","title","glob","mode","historyId"),
+    "recipient_name","model","start","end","aspect","resolution","id","title","glob","mode","historyId","x"),
     **nums("offset","limit","timeout","duration","max","timeoutSeconds"), replaceAll=B, recursive=B,
     params=texts("background","aspectRatio","prompt"),
     caseSensitive=B, ignoreCase=B, literal=B, hidden=B, background=B, sound=B, enqueue=B,
@@ -53,7 +53,9 @@ tool_inputs = {
     "glob":["pattern","path","hidden","limit"],
     "grep":["pattern","path","include","literal","caseSensitive","ignoreCase","limit","glob","hidden"],
     "webfetch":["url","format","timeout"], "websearch":["query"],
-    "execute":["code"],
+    # Recorded malformed execute arguments are still native history, not a
+    # request for this archive adapter to execute or repair the tool call.
+    "execute":["code","x"],
     "task":["description","prompt","subagent_type","session_id","task_id","model"],
     "skill":["id","name","skill"], "question":["questions"],
     "todowrite":["todos"], "todoread":["todos"],
@@ -279,6 +281,10 @@ outputs[ROOT/"crates/factoryd/postgres/103_archive_openart.sql"]=shell_max_upgra
     "\n".join(sql),prefixes=openart_prefixes,description="lossless OpenArt input extension")
 outputs[ROOT/"crates/factory-runner/src/journal/archive_openart.sql"]=shell_max_upgrade(
     runner_ddl(),sqlite=True,prefixes=openart_prefixes,description="lossless OpenArt input extension")
+outputs[ROOT/"crates/factoryd/postgres/104_archive_execute_x.sql"]=shell_max_upgrade(
+    "\n".join(sql),prefixes=("state_input_x","input_x"),description="lossless recorded execute x argument")
+outputs[ROOT/"crates/factory-runner/src/journal/archive_execute_x.sql"]=shell_max_upgrade(
+    runner_ddl(),sqlite=True,prefixes=("state_input_x","input_x"),description="lossless recorded execute x argument")
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check",action="store_true",help="Read-only: fail if any shared Rust/Factory SQL/Runner SQL output is stale")
 args=parser.parse_args()

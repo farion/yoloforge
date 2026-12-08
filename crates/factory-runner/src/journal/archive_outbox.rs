@@ -84,6 +84,13 @@ pub(super) fn migrate_openart(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn migrate_execute_x(tx: &Transaction<'_>) -> Result<()> {
+    let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content')
+        WHERE name='state_input_x_state')",[],|row|row.get(0))?;
+    if !present {tx.execute_batch(include_str!("archive_execute_x.sql"))?;}
+    Ok(())
+}
+
 pub(super) fn migrate_tool_namespace(tx: &Transaction<'_>) -> Result<()> {
     let present: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content_state_metadata_tool_calls')

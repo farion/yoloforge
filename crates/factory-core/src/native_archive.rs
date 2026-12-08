@@ -215,6 +215,20 @@ fn remote_tool_adapter(name:&str)->Option<&str> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn recorded_malformed_execute_arguments_are_preserved_not_reexecuted() {
+        for collection in ["content","parts"] {
+            for x in [serde_json::Value::Null,serde_json::json!(""),serde_json::json!("retained\u{0}界")] {
+                let value=serde_json::json!({"id":"msg_execute","type":"assistant",
+                    collection:[{"type":"tool","name":"execute","state":{"status":"completed",
+                        "input":{"code":"return search({query:\"example\",","x":x},
+                        "content":[{"type":"text","text":"SyntaxError: Unexpected end of input"}]}}]});
+                assert!(crate::native_value_exact_eq(
+                    super::NativeArchiveMessage::from_wire(&value).unwrap().as_wire(),&value));
+            }
+        }
+    }
+
+    #[test]
     fn openart_generation_inputs_preserve_the_observed_closed_shapes() {
         for (tool,input) in [
             ("openart_model_form_get",serde_json::json!({"model":"image-model","mode":"text2image"})),
