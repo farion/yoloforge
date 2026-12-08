@@ -221,6 +221,7 @@ mod tests {
                 let value=serde_json::json!({"id":"msg_execute","type":"assistant",
                     (collection):[{"type":"tool","name":"execute","state":{"status":"completed",
                         "input":{"code":"return search({query:\"example\",","x":x},
+                        "metadata":{"error":true,"toolCalls":[],"truncated":false},
                         "content":[{"type":"text","text":"SyntaxError: Unexpected end of input"}]}}]});
                 assert!(crate::native_value_exact_eq(
                     super::NativeArchiveMessage::from_wire(&value).unwrap().as_wire(),&value));

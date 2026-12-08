@@ -76,7 +76,7 @@ tool_inputs = {
 tool_metadata = dict(texts("title","output","description","preview","sessionID","taskId","formID",
     "filepath","filePath","directory","diff","contentType","name","outputPath","shellID","status","provider"),
     **nums("exit","exitCode","count","matches","total","duration","truncatedLines","pid"),
-    truncated=B, answers=arr(arr(T)),
+    truncated=B, error=B, answers=arr(arr(T)),
     toolCalls=arr(dict(texts("tool","status"),
         input=dict(texts("method","query","url","namespace"),**nums("limit")))),
     files=arr(dict(texts("file","path","patch","type","movePath","status"),**nums("additions","deletions"))))
@@ -282,9 +282,11 @@ outputs[ROOT/"crates/factoryd/postgres/103_archive_openart.sql"]=shell_max_upgra
 outputs[ROOT/"crates/factory-runner/src/journal/archive_openart.sql"]=shell_max_upgrade(
     runner_ddl(),sqlite=True,prefixes=openart_prefixes,description="lossless OpenArt input extension")
 outputs[ROOT/"crates/factoryd/postgres/104_archive_execute_x.sql"]=shell_max_upgrade(
-    "\n".join(sql),prefixes=("state_input_x","input_x"),description="lossless recorded execute x argument")
+    "\n".join(sql),prefixes=("state_input_x","input_x","state_metadata_error"),
+    description="lossless recorded execute x argument and error metadata")
 outputs[ROOT/"crates/factory-runner/src/journal/archive_execute_x.sql"]=shell_max_upgrade(
-    runner_ddl(),sqlite=True,prefixes=("state_input_x","input_x"),description="lossless recorded execute x argument")
+    runner_ddl(),sqlite=True,prefixes=("state_input_x","input_x","state_metadata_error"),
+    description="lossless recorded execute x argument and error metadata")
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check",action="store_true",help="Read-only: fail if any shared Rust/Factory SQL/Runner SQL output is stale")
 args=parser.parse_args()

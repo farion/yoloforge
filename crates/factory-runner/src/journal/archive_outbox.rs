@@ -1550,7 +1550,8 @@ mod tests {
     fn execute_x_upgrade_preserves_existing_history_and_argument_shapes() {
         let mut db=Connection::open_in_memory().unwrap();
         db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
-        let old_ddl=DDL.lines().filter(|line|!line.contains("input_x_")).collect::<Vec<_>>().join("\n");
+        let old_ddl=DDL.lines().filter(|line|!line.contains("input_x_") && !line.contains("state_metadata_error_"))
+            .collect::<Vec<_>>().join("\n");
         db.execute_batch(&old_ddl).unwrap();
         let id=CommandId::new();
         insert_command(&db,id);
@@ -1573,7 +1574,8 @@ mod tests {
                 json!({"code":"return 1","x":""}),json!({"code":"return 1","x":"original\u{0}界"})] {
                 messages.push(json!({"id":format!("msg_{}",messages.len()),"type":"assistant",
                     (collection):[{"type":"tool","name":"execute","state":{"status":"completed",
-                        "input":input,"content":[{"type":"text","text":"retained tool output"}]}}]}));
+                        "input":input,"metadata":{"error":true,"toolCalls":[],"truncated":false},
+                        "content":[{"type":"text","text":"retained tool output"}]}}]}));
             }
         }
         record.archive.pending=Some(ArchiveBatch {session_id:"ses_execute".into(),revision:1,captured_unix_ms:1,
