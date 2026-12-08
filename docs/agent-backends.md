@@ -396,7 +396,7 @@ Der Sidecar journalisiert in seinem privaten Zustandsverzeichnis:
 Factory-Session-ID ↔ Claude-Session-UUID (deterministisch aus den 32 Hex-
 Zeichen der Factory-ID abgeleitet und als `sessionId` übergeben), angenommene
 Prompt-IDs samt Payload-Hash, Arbeitsverzeichnis, Modell und Regelsatz.
-Transkripte liefert das SDK selbst (`CLAUDE_CONFIG_DIR` privat pro Runner).
+Transkripte liefert das SDK selbst (unter `~/.claude/projects/` des Nutzers, siehe §9.6).
 Offene `canUseTool`-Callbacks überleben einen Sidecar-Neustart **nicht** –
 das entspricht dem im OpenCode-Labor beobachteten Verhalten und wird vom
 bestehenden Rekonziliationspfad (Zustand `unknown`, kein blindes Wiederholen)
@@ -503,7 +503,8 @@ Worktrees ab, bevor überhaupt eine Frage an den Runner geht.
   (und ggf. `count_tokens`) mit eigenen `anthropic-beta`-Headern auf, das
   Gateway setzt `anthropic-version` fest. Empfehlung: Phase 2/3 mit direkter
   Authentifizierung des Sidecars (`ANTHROPIC_API_KEY` oder Claude-Login in
-  privatem `CLAUDE_CONFIG_DIR`), Gateway-Anbindung als spätere, eigene Phase
+  privatem `CLAUDE_CONFIG_DIR`; **nach der Umsetzung geändert:** der Login des
+  installierten Claude Code, siehe §9.6), Gateway-Anbindung als spätere, eigene Phase
   mit factoryd-Änderung.
 - **E3 Lizenz des SDK** (Abschnitt 2): Freigabe, dass der Sidecar als
   separates, nicht vendortes Node-Projekt im Fork liegt.
@@ -660,3 +661,15 @@ weil die Queue-Capability fehlt); `--claude-sidecar` ohne
   **Android:** Parität nur dokumentiert (§6.1).
 - **Lizenz:** Das SDK ist proprietär und wird nicht mitgeliefert; vor jeder
   Weitergabe von Paketen mit SDK klären.
+
+### 9.6 Änderung: installiertes Claude Code mit eigenem Login
+
+Damit das Claude-Abo wie bei T3 Code oder Zed genutzt wird, startet der
+Sidecar nicht mehr die im SDK mitgelieferte Binary mit privatem
+`CLAUDE_CONFIG_DIR`. Er sucht `claude` im `PATH` (oder `--claude`), nutzt
+den Login, den der Nutzer mit `claude auth login` gemacht hat, und meldet
+dessen Version in `/v1/info` (`claude_version`). Fehlt die CLI, bricht er
+mit einer Anleitung ab. Tokens wie `CLAUDE_CODE_OAUTH_TOKEN` und
+`ANTHROPIC_AUTH_TOKEN` reicht er nicht mehr weiter. Rechtliche Einordnung im
+Sidecar-README. Geprüft: Start mit Claude Code 2.1.339, `/v1/info`; kein
+Modellaufruf.

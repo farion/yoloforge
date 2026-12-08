@@ -8,8 +8,9 @@ das Protokoll `agent-backend-v1` bereitstellt (Entwurf und Abbildung:
 **Lizenzhinweis:** Dieser Ordner steht unter GPLv3. Das npm-Paket
 `@anthropic-ai/claude-agent-sdk` ist **nicht** Teil des Repositorys, sondern
 proprietär („© Anthropic PBC. All rights reserved", Anthropic Commercial Terms
-of Service) und bringt ein natives Claude-Code-Binary mit. Es wird bei der
-Installation von npm geladen. Vor jeder Weitergabe von Paketen, die das SDK
+of Service). Es wird bei der Installation von npm geladen. Der Sidecar startet
+**nicht** die im SDK mitgelieferte Binary, sondern das installierte,
+unveränderte Claude Code des Nutzers. Vor jeder Weitergabe von Paketen, die das SDK
 enthalten, die Lizenzlage klären.
 
 ## Voraussetzungen
@@ -17,7 +18,9 @@ enthalten, die Lizenzlage klären.
 - Node.js ≥ 22.18 (TypeScript wird per Type-Stripping direkt ausgeführt;
   entwickelt und getestet mit Node 26.14). Kein Build-Schritt.
 - Git im `PATH` (Ermittlung des Stream-Branches).
-- Zugang zu Claude: API-Schlüssel oder Claude-Anmeldung (siehe unten).
+- Installiertes Claude Code (`claude` im `PATH` oder `--claude <pfad>`),
+  Version mindestens die `claudeCodeVersion` des SDK (derzeit 2.1.337).
+- Angemeldet mit `claude auth login` (Abo) oder `ANTHROPIC_API_KEY`.
 
 ## Installation
 
@@ -35,20 +38,36 @@ Image auf derselben Plattform bauen, auf der es läuft.
 
 ## Authentifizierung
 
-Der Sidecar gibt dem Claude-Code-Prozess eine **explizit gefilterte Umgebung**
-weiter (keine Factory-Tokens). Übernommen werden u. a. `PATH`, `HOME`, `LANG`,
-`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
-`ANTHROPIC_BASE_URL`, die Bedrock-/Vertex-Schalter sowie `CARGO_*`/`RUSTUP_*`
-(vollständige Liste in `src/main.ts`).
+Wie T3 Code oder Zed: Der Sidecar steuert über das Agent SDK das
+**installierte Claude Code** und nutzt den Login, den du dort selbst
+gemacht hast. Der Sidecar fragt keine Zugangsdaten ab, speichert keine
+Tokens und reicht keine weiter.
 
-Claude Code verwendet ein **privates Konfigurationsverzeichnis**
-`<state>/claude` (`CLAUDE_CONFIG_DIR`); persönliche `~/.claude`-Einstellungen,
-Skills und Logins werden nicht übernommen. Varianten:
+1. **Claude-Abo:** einmalig `claude auth login` ausführen
+   (`claude auth status` zeigt den Stand). Für den Runner dann **kein**
+   `ANTHROPIC_API_KEY` setzen, sonst hat der API-Schlüssel Vorrang.
+2. **API-Schlüssel:** `ANTHROPIC_API_KEY` in der Umgebung des Runners bzw.
+   Sidecars setzen (Abrechnung über die API).
 
-1. API-Schlüssel: `ANTHROPIC_API_KEY` in der Umgebung des Sidecars setzen.
-2. Claude-Abo: einmalig im privaten Verzeichnis anmelden, z. B.
-   `CLAUDE_CONFIG_DIR=<state>/claude node_modules/@anthropic-ai/claude-agent-sdk-<plattform>/claude`
-   und dort `/login` ausführen.
+Der Claude-Code-Prozess bekommt eine **explizit gefilterte Umgebung** (keine
+Factory-Tokens): u. a. `PATH`, `HOME`, `LANG`, `CLAUDE_CONFIG_DIR` (falls du
+ihn selbst nutzt), `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, die
+Bedrock-/Vertex-Schalter und `CARGO_*`/`RUSTUP_*` (Liste in `src/main.ts`).
+Eigene Einstellungen, Hooks und `CLAUDE.md` aus `~/.claude` werden wegen
+`settingSources: []` nicht geladen. Die Freigaben entscheidet allein die
+Factory. Die Session-Transkripte liegen wie bei jeder Claude-Code-Sitzung
+unter `~/.claude/projects/`.
+
+**Rechtlicher Rahmen (keine Rechtsberatung):** Laut
+[Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance.md)
+ist das Abo-Login für die normale Nutzung von Claude Code gedacht und
+hindert Endnutzer nicht daran, sich im unveränderten Claude-Code-Binary mit
+dem eigenen Abo anzumelden. Drittanbietern ist es ohne Genehmigung
+untersagt, Claude.ai-Login in eigenen Produkten anzubieten oder Abo-Anfragen
+für ihre Nutzer durchzureichen. Das schließt ausdrücklich Agenten auf Basis
+des Agent SDK ein. Für die eigene Nutzung auf dem eigenen Rechner entspricht
+dieser Aufbau dem von T3 Code. Wer den Fork Dritten als Produkt anbietet,
+sollte API-Schlüssel nutzen oder Anthropic fragen.
 
 Das Factory-Modell-Gateway wird noch nicht genutzt (Entscheidung E2 im
 Entwurf): Seine Anthropic-Route passt nicht zum Pfadschema von Claude Code.

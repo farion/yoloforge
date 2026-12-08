@@ -7,7 +7,7 @@ import { ReplyError, type Kind } from "./requests.ts";
 export const PROTOCOL = "agent-backend-v1";
 const BODY_LIMIT = 8 * 1024 * 1024;
 
-export type Info = { backend: string; version: string; sdk_version: string; capabilities: string[] };
+export type Info = { backend: string; version: string; sdk_version: string; claude_version?: string; capabilities: string[] };
 
 function authorized(header: string | undefined, token: string): boolean {
   const expected = Buffer.from(`Bearer ${token}`);

@@ -140,7 +140,7 @@ impl AgentBackend for SidecarClient {
     async fn status(&self) -> OpenCodeStatus {
         match self.call(Method::GET, "/v1/info", None).await {
             Ok((status, info)) if status.is_success() && info["protocol"] == PROTOCOL => OpenCodeStatus::Ready {
-                version: format!("claude-code/{}", info["sdk_version"].as_str().unwrap_or("?")) },
+                version: format!("claude-code/{}", info["claude_version"].as_str().or(info["sdk_version"].as_str()).unwrap_or("?")) },
             Ok((status, info)) if status.is_success() => OpenCodeStatus::Unsupported {
                 version: info["protocol"].as_str().unwrap_or("?").chars().take(80).collect() },
             _ => OpenCodeStatus::Unavailable,
