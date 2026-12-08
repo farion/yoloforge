@@ -103,6 +103,17 @@ factory-runner … --agent-backend claude-code --claude-sidecar backends/claude-
   `prompts/shared/claude-code-tools.md` an den Claude-Code-Systemprompt an
   (Zuordnung der OpenCode-Toolnamen, z. B. `question` → `AskUserQuestion`).
 
+## Betrieb mit factoryd (Factory-Merger)
+
+```sh
+factoryd … --claude-sidecar backends/claude-code
+```
+
+factoryd startet dann einen eigenen Sidecar für den Projekt-Merger
+(Laufzeitdateien in `<database>.claude-code/`). Er wird nur genutzt, wenn das
+Merger-Modell aus „Claude Code (Abo)“ stammt. Claude Code muss auf dem
+Rechner mit factoryd installiert und angemeldet sein.
+
 ## Start (eigenständig)
 
 ```sh

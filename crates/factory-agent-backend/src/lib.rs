@@ -15,6 +15,7 @@ use std::{collections::BTreeMap, fmt, path::Path};
 mod opencode;
 pub mod sidecar;
 
+pub mod launch;
 pub use sidecar::SidecarClient;
 
 /// Allowed `session_items` kinds besides `inbox`, `form` and `permission`.

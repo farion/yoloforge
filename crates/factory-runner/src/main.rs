@@ -1031,7 +1031,7 @@ async fn run(mut args: Args) -> Result<()> {
         None
     };
     let mut sidecar_child = match (args.agent_backend, args.claude_sidecar.as_deref()) {
-        (claude_sidecar::Kind::ClaudeCode, Some(dir)) => Some(claude_sidecar::start(dir, args.claude_sidecar_port,
+        (claude_sidecar::Kind::ClaudeCode, Some(dir)) => Some(factory_agent_backend::launch::start(dir, args.claude_sidecar_port,
             args.opencode_registration.as_deref().expect("sidecar registration configured")).await?),
         _ => None,
     };

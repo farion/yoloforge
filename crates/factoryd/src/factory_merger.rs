@@ -3,7 +3,8 @@
 use anyhow::{Context,Result,ensure};
 use factory_core::*;
 use factory_protocol::{ReportArchive,QuestionSnapshot,AnswerDelivery,queued_prompt_message_id};
-use factory_opencode::OpenCodeClient;
+use factory_agent_backend::{AgentBackend,Backend,BackendKind};
+use factory_protocol::models::CLAUDE_CODE_ACCESS;
 use factoryd::store::{Store,factory_merger::Execution};
 use std::{path::Path,sync::{Arc,atomic::{AtomicBool,Ordering}},time::Duration};
 
@@ -27,7 +28,7 @@ fn turn_ended(prompt: Option<f64>, idle: Option<f64>) -> bool {
 /// Final native reconciliation immediately before retrying a durable message
 /// ID. Reads must all succeed; absence or activity is never inferred from an
 /// HTTP failure. OpenCode also deduplicates admission by this same ID.
-async fn deliver_missing(client: &OpenCodeClient, session: &str, message: &str,
+async fn deliver_missing(client: &Backend, session: &str, message: &str,
     prompt: &str, queue: bool) -> Result<bool> {
     let projected=client.message(session,message).await?;
     let inbox=client.session_items(session,"inbox").await?;
@@ -38,7 +39,7 @@ async fn deliver_missing(client: &OpenCodeClient, session: &str, message: &str,
     }
     if client.active(session).await? {return Ok(false);}
     if queue {client.queue_prompt_with_files(session,message,prompt,&[],&[]).await?;}
-    else {client.prompt(session,message,prompt).await?;}
+    else {client.prompt_with_materialized_files(session,message,prompt,&[],&[],false).await?;}
     Ok(true)
 }
 
@@ -127,7 +128,7 @@ fn configure(execution: &Execution, api: &str) -> Result<()> {
     Ok(())
 }
 
-async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str) -> Result<()> {
+async fn run_command(store: &Store, client: &Backend, execution: &Execution, api: &str) -> Result<()> {
     let command=&execution.command;
     let spec=command.workspace_spec.as_ref().context("Merger workspace missing")?;
     let project=spec.project_id;
@@ -140,7 +141,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         store.factory_merger_finished(command.id,CommandOutput::Workspace {workspace},None).map_err(store_error)?;
         return Ok(());
     }
-    configure(execution,api)?;
+    if client.kind()==BackendKind::OpenCode {configure(execution,api)?;}
     let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
     let session=command.session_id();
     let message=agent_message_id(command.id);
@@ -317,7 +318,9 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
 }
 
 
-pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>) {
+/// `claude`: the Factory's Claude Code sidecar for Merger models of the Claude Code subscription.
+pub async fn run(store: Store, client: factory_agent_backend::OpenCodeClient, claude: Option<Backend>, api: String, stopping: Arc<AtomicBool>) {
+    let opencode=Backend::OpenCode(client);
     let mut interval=tokio::time::interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut after=None;
@@ -328,7 +331,12 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
         after=jobs.last().map(|e|(e.rowid,e.command.id.to_string()));
         for execution in jobs {
             if stopping.load(Ordering::Relaxed) {break;}
-            if let Err(error)=run_command(&store,&client,&execution,&api).await {
+            let claude_code=execution.command.agent_spec.as_ref().is_some_and(|a|a.profile.provider_id==CLAUDE_CODE_ACCESS);
+            let result=match if claude_code {claude.as_ref()} else {Some(&opencode)} {
+                Some(client)=>run_command(&store,client,&execution,&api).await,
+                None=>Err(anyhow::anyhow!("Merger-Modell aus Claude Code (Abo) braucht factoryd --claude-sidecar backends/claude-code")),
+            };
+            if let Err(error)=result {
                 eprintln!("Factory Merger {}: {error:#}",execution.command.id);
                 let blocker=if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
                 let _=store.factory_merger_receipt(execution.command.id,execution.prompt_admitted,
@@ -387,7 +395,7 @@ mod tests {
         }
         let state=Native::default();
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
+        let client=Backend::OpenCode(factory_agent_backend::OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap());
         let app=Router::new().fallback(native).with_state(state.clone());
         let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
         for queue in [false,true] {

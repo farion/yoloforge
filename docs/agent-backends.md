@@ -707,10 +707,14 @@ nur der Runner.
 - Der Zugang erscheint nicht im Katalog des Modell-Gateways
   (`/v1/model-gateway/catalog`), verwaltete OpenCode-Runner konfigurieren ihn
   also nicht.
-- Offen: Die Factory weist Intents noch nicht gezielt Runnern mit
-  `agent-backend-claude-code-v1` zu. Ein OpenCode-Runner, der einen Intent mit
-  `claude-code` bekommt, scheitert am unbekannten Anbieter. Der Factory-Merger
-  (`factory_merger.rs`) unterstützt `claude-code` nicht.
+- Die Factory weist Intents nicht gezielt Runnern mit
+  `agent-backend-claude-code-v1` zu (die Runner-Capabilities liegen nur im
+  Speicher, der Scheduler arbeitet in Datenbank-Transaktionen). Stattdessen
+  lehnt ein OpenCode-Runner `claude-code`-Modelle beim Anlegen der Session
+  mit einer klaren Meldung ab (`Backend::create_session`), so wie der
+  Claude-Runner andere Anbieter ablehnt. Der Intent scheitert sichtbar und
+  kann einem passenden Runner zugewiesen werden.
+- Factory-Merger: siehe §9.10.
 - Geprüft: `cargo check --workspace --all-targets`, GUI-Tests
   `model_settings`, Sidecar-Test `only_anthropic…`. Der neue factoryd-Test
   `claude_code_access_is_keyless_and_stays_out_of_the_opencode_catalog` braucht
@@ -738,3 +742,31 @@ Implementierer `haiku`, alle anderen Rollen über das Standardmodell `sonnet`.
 - Nicht geprüft: Übernahme in das lokale Repository (erledigt sonst die GUI),
   der Factory-eigene Merger bei Konflikten, OpenCode- und Claude-Runner
   nebeneinander, Neustart während einer laufenden Session.
+
+### 9.10 Factory-Merger mit Claude Code
+
+Der Projekt-Merger läuft auf der Factory selbst. Mit
+`factoryd --claude-sidecar backends/claude-code` startet factoryd einen
+eigenen Sidecar (Laufzeitdateien in `<database>.claude-code/`). Ist das
+Merger-Modell aus „Claude Code (Abo)“, nutzt der Merger diesen Sidecar,
+sonst wie bisher das Factory-eigene OpenCode. Ohne die Option scheitern
+solche Merger-Läufe mit einem Hinweis im factoryd-Log und werden
+automatisch wiederholt. Auf dem Rechner mit factoryd muss Claude Code
+installiert und angemeldet sein.
+
+- Startlogik des Sidecars gemeinsam für Runner und factoryd:
+  `factory-agent-backend/src/launch.rs` (aus dem Runner verschoben).
+- Upstream-Eingriffe: `factoryd/src/main.rs` (Option, Start), 
+  `factory_merger.rs` (Typ `Backend` statt `OpenCodeClient`, Auswahl je
+  Modell, `opencode.json` nur für OpenCode), `factoryd/Cargo.toml`. Neue
+  Datei `factoryd/src/claude_sidecar.rs`.
+- Der Sidecar meldet jetzt `time.idle` einer Session; daran erkennt der
+  Merger das Turn-Ende.
+- Geprüft: die 7 bestehenden Merger-Tests (`cargo test -p factoryd --bin
+  factoryd factory_merger`), Sidecar-Tests, `cargo check --workspace
+  --all-targets`. Lokal mit echtem Claude Code: Prompt im Merger-Tab
+  (`/v1/projects/{id}/merger/prompt`) mit `sonnet` aus dem Abo; der Merger
+  hat committet, der Commit wurde an die Factory übergeben.
+- Nicht geprüft: Konfliktauflösung zwischen zwei echten Intents, Neustart
+  von factoryd während eines laufenden Merger-Turns, ein abgestürzter
+  Factory-Sidecar (wird nicht neu gestartet).

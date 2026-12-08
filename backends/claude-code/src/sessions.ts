@@ -32,7 +32,7 @@ type Prompt = { id: string; text: string; metadata: Json; images: Image[]; uuid:
 type Meta = {
   id: string; claudeId: string; directory: string; root: string; branch: string | null; command: string;
   provider: string; model: string; permissions: Json; direct: boolean; created: number; started: boolean;
-  running: boolean; outcome: string | null; spec: string; baseline?: Rule[]; archived?: number | null;
+  running: boolean; outcome: string | null; spec: string; baseline?: Rule[]; archived?: number | null; idle?: number;
 };
 export type RemoveTranscript = (claudeId: string, directory: string) => Promise<void>;
 type Stored = { meta: Meta; prompts: Record<string, string>; inbox: Prompt[]; messages: JsonObject[] };
@@ -124,6 +124,7 @@ export class Sessions {
       metadata, permissions: meta.permissions, time: { created: meta.created } };
     if (meta.outcome !== null) session.outcome = meta.outcome;
     if (meta.archived) (session.time as JsonObject).archived = meta.archived;
+    if (meta.idle && !meta.running) (session.time as JsonObject).idle = meta.idle;
     return session;
   }
 
@@ -331,6 +332,7 @@ export class Sessions {
       t.finish(success, now, message.total_cost_usd, error);
       stored.meta.running = false;
       stored.meta.outcome = live.interrupted ? "interrupted" : success ? "succeeded" : "failed";
+      stored.meta.idle = now;
       live.interrupted = false;
     } else {
       return;
@@ -357,6 +359,7 @@ export class Sessions {
     if (stored.meta.running) t.finish(false, Date.now(), null, text);
     stored.meta.running = false;
     stored.meta.outcome = "failed";
+    stored.meta.idle = Date.now();
     this.save(id);
   }
 

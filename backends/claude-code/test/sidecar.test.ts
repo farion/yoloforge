@@ -164,4 +164,6 @@ test("the real SDK pulls the first prompt inside query(): the input stream must 
   sessions.prompt(SESSION, { id: "msg_factory_1", text: "Titel?" });
   await until(async () => sessions.session(SESSION)?.outcome ?? undefined);
   assert.equal(sessions.session(SESSION)?.outcome, "succeeded");
+  const time = sessions.session(SESSION)?.time as JsonObject;
+  assert.ok(typeof time.idle === "number" && time.idle >= (time.created as number), "the Factory merger detects the turn end by time.idle");
 });
