@@ -83,6 +83,29 @@ async fn claude_catalog_uses_the_registered_opencode_server() {
     assert_eq!(result.unwrap(), ["runner-model"]);
 }
 
+#[tokio::test]
+async fn switches_model_and_checks_the_native_session_receipt() {
+    use axum::{http::StatusCode, routing::get, Json, Router};
+    use std::sync::{Arc, Mutex};
+    let active = Arc::new(Mutex::new(serde_json::json!({"providerID":"old","id":"old"})));
+    let read = Arc::clone(&active);
+    let server = Router::new().route("/api/session/ses_test/model", axum::routing::post(
+        move |Json(body): Json<serde_json::Value>| async move {
+            if body["model"]["id"] != "ignored" { *active.lock().unwrap() = body["model"].clone(); }
+            StatusCode::NO_CONTENT
+        },
+    )).route("/api/session/ses_test",get(move || async move {
+        Json(serde_json::json!({"data":{"id":"ses_test","model":*read.lock().unwrap()}}))
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let client = OpenCodeClient::from_credentials(url,"test".into()).unwrap();
+    client.set_session_model("ses_test","provider","selected").await.unwrap();
+    assert!(client.set_session_model("ses_test","provider","ignored").await.is_err());
+    server.abort();
+}
+
 impl OpenCodeClient {
     /// A local, user-facing entry into OpenCode's provider and MCP sign-in UI.
     pub async fn project_terminal_command(
@@ -642,6 +665,17 @@ impl OpenCodeClient {
         ensure!(updated.as_ref().is_some_and(|session|
             session["id"] == id && session.get("permissions") == Some(permissions)),
             "OpenCode did not confirm the session permissions");
+        Ok(())
+    }
+
+    pub async fn set_session_model(&self, id: &str, provider: &str, model: &str) -> Result<()> {
+        safe_id(id)?;
+        self.request(Method::POST, &format!("/api/session/{id}/model"),
+            Some(serde_json::json!({"model":{"providerID":provider,"id":model}}))).await?
+            .context("OpenCode session missing while updating model")?;
+        let updated = self.session(id).await?;
+        ensure!(updated.is_some_and(|session| session["id"] == id && session["model"]["providerID"] == provider
+            && session["model"]["id"] == model), "OpenCode did not confirm the session model");
         Ok(())
     }
 

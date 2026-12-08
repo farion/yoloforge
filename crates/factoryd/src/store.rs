@@ -25,7 +25,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 106;
+pub const SCHEMA_VERSION: u32 = 107;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -389,6 +389,11 @@ impl Store {
                 .map_err(|error|anyhow::anyhow!("Generic archive migration failed: {error:?}"))?;
             tx.execute_batch("UPDATE factory_schema SET version=106")?;
             version=106;
+        }
+        if version == 106 {
+            tx.execute_batch(include_str!("../postgres/107_session_options.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=107")?;
+            version=107;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
@@ -1078,6 +1083,7 @@ mod project_sync_storage;
 mod validation;
 mod sessions;
 mod directs;
+mod session_options;
 mod manual_sessions;
 mod agent_handoff;
 mod session_prompt_queue;

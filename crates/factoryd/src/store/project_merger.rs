@@ -35,6 +35,7 @@ pub(super) fn prepared(db: &Transaction<'_>, project: ProjectId) -> Result<Optio
 pub(super) fn enqueue(db: &Transaction<'_>, project: ProjectId, prompt: String) -> Result<Option<RunnerCommand>> {
     let previous=db.query_row("SELECT command_id FROM project_mergers WHERE project_id=$1",
         [project.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
+    let mut model_override = None;
     if let Some(previous)=previous {
         let previous=command_storage::load(db,previous.parse().map_err(|_|StoreError::Internal)?)?;
         if previous.state==CommandState::Failed && prompt.starts_with(PERSONAL_MERGER_PREFIX)
@@ -42,9 +43,10 @@ pub(super) fn enqueue(db: &Transaction<'_>, project: ProjectId, prompt: String) 
                 prompt.starts_with(&format!("{PERSONAL_MERGER_PREFIX}{sequence} "))) {
             return Err(StoreError::Invalid("Vorherigen Merger im Projekt-Merger-Tab fortsetzen; dessen Arbeitsstand bleibt geschützt"));
         }
+        model_override = super::session_options::model(db, previous.session_root())?;
     }
     let Some((owner,prepare))=prepared(db,project)? else {return Ok(None);};
-    let model=match models::role_selection(db,project,MERGER_ROLE) {
+    let model=match model_override.map_or_else(|| models::role_selection(db,project,MERGER_ROLE), |model| Ok(Some(model))) {
         Err(StoreError::Invalid(_))=>return Err(StoreError::Invalid("Merger-Modellzugang ist nicht bereit; Default-Modelle und Provider prüfen")),
         other=>other?,
     }

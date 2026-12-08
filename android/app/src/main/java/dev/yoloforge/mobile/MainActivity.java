@@ -2513,7 +2513,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void projectMerger(String project){projectMerger(project,-1);}
     private void projectMerger(String project,long validationIntegration){
-        screen("Projekt-Merger",this::showSection,find("projects",project));
+        LinearLayout header=screen("Projekt-Merger",this::showSection,find("projects",project));
         if(!new IntentFlow(snapshot).supports(ProjectAutomation.MERGER_CAPABILITY)){
             text("Diese Factory-Version unterstützt den Projekt-Merger noch nicht.");return;
         }
@@ -2546,6 +2546,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
         button("Projekt-Engineer öffnen",()->openProjectEngineer(project));
         mergerTimeline=new MergerTimeline(project,validationIntegration,timeline,status,retryMerger,prompt);
+        MergerTimeline active=mergerTimeline;
+        ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"OpenCode-Aktionen",null);
+        OverflowMenu.bind(actions,menu->{
+            String blocked=!online?"Keine Verbindung zur Factory.":!new IntentFlow(snapshot).supports("session-options-v1")?
+                "Factory aktualisieren.":active.root.isEmpty()?"Die OpenCode-Session wurde noch nicht gestartet.":null;
+            menu.action("Modell ändern",0,blocked,()->loadSessionOptions(null,true,project,active.root,()->mergerTimeline==active));
+            menu.action("MCPs ändern",0,blocked,()->loadSessionOptions(null,false,project,active.root,()->mergerTimeline==active));
+        });
         mergerTimeline.schedule(0);
     }
     private final class MergerTimeline implements Runnable {
@@ -2557,7 +2565,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final Set<String> expanded=new HashSet<>();
         long before,focusIntegration;
         boolean reading;
-        String renderedPage;
+        String renderedPage,root="";
         MergerTimeline(String project,long focusIntegration,LinearLayout timeline,TextView status,Button retryMerger,EditText prompt){
             this.project=project;this.focusIntegration=focusIntegration;this.timeline=timeline;this.status=status;this.retryMerger=retryMerger;this.prompt=prompt;
         }
@@ -2587,6 +2595,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             render(view);schedule(3000);
         }
         void render(JSONObject view){
+            root=IntentFlow.field(view,"root");
             JSONObject focus=focusIntegration<0?null:ProjectAutomation.validationToOpen(view,focusIntegration);
             String focusKey=focus==null?null:"validation/"+focus.optString("id");
             if(focusKey!=null){focusIntegration=-1;expanded.add(focusKey);}
@@ -2948,6 +2957,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout transcript=conversationTranscript();
         LiveConversation live=new LiveConversation(null,id,this::showSection,transcript,true);
         bindSessionMenu(header,live);
+        if(!agent)live.directTrash=iconButton(header,R.drawable.ic_trash,"Direct löschen",()->{
+            if(live.direct!=null)compactConfirmation("Direct löschen",
+                "Diesen Direct löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten.","Löschen",()->{
+                    try{write("DELETE","/v1/directs/"+id,newRequest());}catch(Exception e){toast("Direct konnte nicht gelöscht werden.");}
+                });
+        });
         liveConversation=live;live.update(flow,run,null,direct);live.requestSnapshot();
         String state=direct.optString("state");
         if(!online||!"open".equals(state)||!direct.isNull("selection"))return;
@@ -2974,41 +2989,38 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(!"open".equals(IntentFlow.field(live.direct,"state"))||!live.direct.isNull("selection"))return;
                     List<JSONObject> choices=DirectOptions.runners(new IntentFlow(snapshot),detail,release);
                     if(choices.isEmpty()){
-                        LinearLayout actions=conversationControls();
+                        LinearLayout actions=live.startOptions();
                         addControl(actions,label(this,"Kein geeigneter Runner verfügbar. Projektbindung und OpenCode des Runners prüfen.",14,TEXT),true);
                         Button retry=FactoryStyle.button(this,"Runner erneut prüfen",false);addControl(actions,retry,false);
-                        retry.setOnClickListener(v->{page.removeView(actions);directRunnerPicker(live,direct);});
-                    }else renderDirectOptions(path,choices,IntentFlow.field(IntentFlow.child(detail,"setup"),"runner_id"),options);
+                        retry.setOnClickListener(v->{live.viewport.startPanel.removeView(actions);directRunnerPicker(live,direct);});
+                    }else renderDirectOptions(live,path,choices,IntentFlow.field(IntentFlow.child(detail,"setup"),"runner_id"),options);
                 });
             }catch(Exception e){
                 android.util.Log.w("YoloForge","Direct options failed",e);
                 ui(()->{if(generation==started){loading(false);toast("Session-Optionen konnten nicht geladen werden.");
-                    LinearLayout actions=conversationControls();
+                    LinearLayout actions=live.startOptions();
                     Button retry=FactoryStyle.button(this,"Optionen erneut laden",false);addControl(actions,retry,false);
-                    retry.setOnClickListener(v->{page.removeView(actions);directRunnerPicker(live,direct);});}});
+                    retry.setOnClickListener(v->{live.viewport.startPanel.removeView(actions);directRunnerPicker(live,direct);});}});
             }
         });
     }
-    private void renderDirectOptions(String path,List<JSONObject> choices,String preferred,DirectOptions options){
-        LinearLayout optionsPanel=conversationControls();
-        liveConversation.directOptions=optionsPanel;
-        sectionLabel(optionsPanel,"Runner für diese Session");
+    private void renderDirectOptions(LiveConversation live,String path,List<JSONObject> choices,String preferred,DirectOptions options){
+        LinearLayout optionsPanel=live.startOptions();
+        live.initialOptions=options;
         Spinner select=spinner(optionsPanel,"Runner",choices.stream().map(r->r.optString("name","Runner")).collect(java.util.stream.Collectors.toList()));
         for(int i=0;i<choices.size();i++)if(preferred.equals(choices.get(i).optString("id")))select.setSelection(i);
-        sectionLabel(optionsPanel,"Modell für diese Session");
-        Spinner model=spinner(optionsPanel,"Modell",options.models.stream().map(DirectOptions.Model::label).collect(java.util.stream.Collectors.toList()));
-        Set<String> checked=new LinkedHashSet<>();
-        if(!options.mcps.isEmpty())sectionLabel(optionsPanel,"MCPs für diese Session");
-        for(DirectOptions.Mcp m:options.mcps){
-            CheckBox box=new CheckBox(this);box.setText(m.name()+(m.required()?" · erforderlich":""));
-            box.setCompoundDrawablePadding(dp(12));box.setChecked(true);
-            actionAvailability(box,m.required()?"Dieses MCP ist für das Projekt erforderlich.":null,null);
-            if(!m.required())checked.add(m.id());
-            box.setOnCheckedChangeListener((v,on)->{if(on)checked.add(m.id());else checked.remove(m.id());});addControl(optionsPanel,box,true);
-        }
-        liveConversation.editor=sessionComposer(path,path,
-            ()->options.selection(choices.get(select.getSelectedItemPosition()).getString("id"),model.getSelectedItemPosition(),checked),null);
-        liveConversation.updateDirect(new IntentFlow(snapshot));
+        for(DirectOptions.Mcp m:options.mcps)if(!m.required())live.initialMcps.add(m.id());
+        LinearLayout buttons=new LinearLayout(this);buttons.setGravity(Gravity.CENTER);optionsPanel.addView(buttons);
+        live.initialModelButton=FactoryStyle.button(this,"Modell: Default",false);
+        live.initialModelButton.setSingleLine(true);
+        live.initialModelButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        buttons.addView(live.initialModelButton,new LinearLayout.LayoutParams(0,-2,1));
+        live.initialModelButton.setOnClickListener(v->openSessionOptions(live,true));
+        Button mcps=FactoryStyle.button(this,"MCPs",false);buttons.addView(mcps);
+        mcps.setOnClickListener(v->openSessionOptions(live,false));
+        live.editor=sessionComposer(path,path,
+            ()->options.selection(choices.get(select.getSelectedItemPosition()).getString("id"),live.initialModel,live.initialMcps),null);
+        live.updateDirect(new IntentFlow(snapshot));
     }
     private void infrastructure(){
         section=Section.INFRASTRUCTURE;
@@ -3434,6 +3446,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void bindSessionMenu(LinearLayout header,LiveConversation live){
         ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"OpenCode-Aktionen",null);
         OverflowMenu.bind(actions,menu->{
+            String optionsBlocked=!online?"Keine Verbindung zur Factory.":live.initialOptions!=null&&live.direct!=null&&live.direct.isNull("selection")?null:
+                !new IntentFlow(snapshot).supports("session-options-v1")?"Factory aktualisieren.":
+                live.run==null||live.direct!=null&&!"open".equals(live.direct.optString("state"))?
+                    "Für diese Ansicht können keine Session-Einstellungen gespeichert werden.":null;
+            menu.action("Modell ändern",0,optionsBlocked,()->openSessionOptions(live,true));
+            menu.action("MCPs ändern",0,optionsBlocked,()->openSessionOptions(live,false));
             menu.action("Aktualisieren",()->live.request(true));
             SessionEditor editor=live.editor;
             if(editor!=null&&editor.answerAction==null&&editor.input.isEnabled()&&editor.container.getVisibility()==View.VISIBLE)
@@ -3471,6 +3489,87 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
 
+    private void openSessionOptions(LiveConversation live,boolean model){
+        if(live.initialOptions!=null&&live.direct!=null&&live.direct.isNull("selection")){
+            showSessionOptions(live,model,live.initialOptions,null,null,()->liveConversation==live);return;
+        }
+        String root=live.direct!=null?IntentFlow.field(live.direct,"root_command_id"):IntentFlow.root(live.run);
+        if(root.isEmpty()){toast("Die OpenCode-Session wurde noch nicht gestartet.");return;}
+        String project=live.direct!=null?live.direct.optString("project_id"):live.ticket!=null?live.ticket.optString("project_id"):projectId;
+        loadSessionOptions(live,model,project,root,()->liveConversation==live);
+    }
+
+    private void loadSessionOptions(LiveConversation live,boolean model,String project,String root,java.util.function.BooleanSupplier active){
+        String path="/v1/commands/"+root+"/session-options";
+        loading("Session-Einstellungen werden geladen …");
+        background(()->{try{
+            Api client=api();
+            JSONObject current=client.request("GET",path,null);
+            DirectOptions options=!model&&!current.optBoolean("mcp_editable")?null:DirectOptions.load(client,project);
+            ui(()->{
+                if(!active.getAsBoolean())return;
+                loading(false);
+                if(options!=null)showSessionOptions(live,model,options,path,current,active);
+                else new AlertDialog.Builder(this).setTitle("MCPs ändern").setMessage("Diese Session erlaubt keine MCP-Tools.")
+                    .setPositiveButton("OK",null).show();
+            });
+        }catch(Exception e){ui(()->{if(active.getAsBoolean()){loading(false);
+            toast("Session-Einstellungen konnten nicht geladen werden: "+e.getMessage());}});}});
+    }
+
+    private void showSessionOptions(LiveConversation live,boolean model,DirectOptions options,String path,JSONObject current,
+                                    java.util.function.BooleanSupplier stillActive){
+        boolean initial=current==null;
+        LinearLayout fields=column();fields.setPadding(dp(24),dp(8),dp(24),dp(8));
+        ScrollView scroll=new ScrollView(this);scroll.addView(fields);
+        if(!initial)fields.addView(label(this,"Gilt ab dem nächsten OpenCode-Turn.",14,MUTED));
+        Selection value;
+        if(model){
+            List<DirectOptions.Model> models=new ArrayList<>(options.models);
+            int active=initial?live.initialModel:-1;
+            if(!initial){
+                models.remove(0);
+                JSONObject selected=current.optJSONObject("model");
+                active=-1;
+                for(int i=0;i<models.size();i++)if(Objects.equals(IntentFlow.field(models.get(i).value(),"access_id"),IntentFlow.field(selected,"access_id"))
+                    &&Objects.equals(IntentFlow.field(models.get(i).value(),"model_id"),IntentFlow.field(selected,"model_id")))active=i;
+                if(active<0){models.add(0,new DirectOptions.Model(IntentFlow.field(selected,"model_id")+" / "+IntentFlow.field(selected,"access_id"),selected));active=0;}
+            }
+            Spinner picker=spinner(fields,"Modell",models.stream().map(DirectOptions.Model::label).collect(java.util.stream.Collectors.toList()));
+            picker.setSelection(active);
+            value=()->{
+                int chosen=picker.getSelectedItemPosition();
+                if(initial){live.initialModel=chosen;live.initialModelButton.setText("Modell: "+models.get(chosen).label());return null;}
+                return newRequest().put("change",new JSONObject().put("model",models.get(chosen).value()));
+            };
+        }else{
+            Set<String> selected=new LinkedHashSet<>();
+            if(initial)selected.addAll(live.initialMcps);
+            else{
+                JSONArray ids=current.optJSONArray("optional_mcps");
+                if(ids!=null)for(int i=0;i<ids.length();i++)selected.add(ids.optString(i));
+                selected.retainAll(options.mcps.stream().filter(m->!m.required()).map(DirectOptions.Mcp::id).collect(java.util.stream.Collectors.toSet()));
+            }
+            if(options.mcps.isEmpty())fields.addView(label(this,"Für dieses Projekt sind keine MCPs freigegeben.",14,MUTED));
+            for(DirectOptions.Mcp m:options.mcps){
+                CheckBox box=new CheckBox(this);box.setText(m.name()+(m.required()?" · erforderlich":""));
+                box.setCompoundDrawablePadding(dp(12));box.setChecked(m.required()||selected.contains(m.id()));
+                actionAvailability(box,m.required()?"Dieses MCP ist für das Projekt erforderlich.":null,null);
+                box.setOnCheckedChangeListener((v,on)->{if(on)selected.add(m.id());else selected.remove(m.id());});addControl(fields,box,true);
+            }
+            value=()->{
+                if(initial){live.initialMcps.clear();live.initialMcps.addAll(selected);return null;}
+                return newRequest().put("change",new JSONObject().put("optional_mcps",new JSONArray(selected)));
+            };
+        }
+        new AlertDialog.Builder(this).setTitle(model?"Modell ändern":"MCPs ändern").setView(scroll)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",(dialog,which)->{
+                if(!stillActive.getAsBoolean()||initial&&!live.direct.isNull("selection"))return;
+                try{JSONObject body=value.get();if(path!=null)write("PUT",path,body);}
+                catch(Exception e){toast("Session-Einstellungen konnten nicht gespeichert werden.");}
+            }).show();
+    }
+
     private final class LiveConversation {
         private String selected;
         private final String directId;
@@ -3500,6 +3599,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         };
         private final List<Runnable> questionDrafts=new ArrayList<>();
         private LinearLayout info,directOptions;
+        private ImageButton directTrash;
+        private DirectOptions initialOptions;
+        private Button initialModelButton;
+        private int initialModel;
+        private final Set<String> initialMcps=new LinkedHashSet<>();
         private TextView titleStatus;
         private ImageButton titleAccept;
         private JSONObject run,ticket,direct;
@@ -3546,6 +3650,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             subagents.setGravity(Gravity.END);
             subagents.setVisibility(View.GONE);
             thinking.setVisibility(View.GONE);
+        }
+        LinearLayout startOptions(){
+            if(directOptions!=null)viewport.startPanel.removeView(directOptions);
+            directOptions=column();directOptions.setPadding(dp(16),dp(8),dp(16),0);
+            viewport.startPanel.addView(directOptions,new LinearLayout.LayoutParams(-1,-2));
+            return directOptions;
         }
         void stop(){connectionHandler.removeCallbacks(poll);connectionHandler.removeCallbacks(animateOlder);}
         void close(){stop();if(pendingRead!=null)pendingRead.cancel(true);saveReplyDraft();}
@@ -4026,6 +4136,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String path="/v1/directs/"+directId+"/prompt",root=IntentFlow.root(run);
             boolean queued=flow.nativePromptQueue(run);
             boolean pinned=!direct.isNull("selection");
+            if(directTrash!=null)actionAvailability(directTrash,!online?"Keine Verbindung zur Factory.":
+                !flow.supports("direct-delete-v1")?"Factory aktualisieren.":
+                IntentFlow.live(run)||run==null&&!direct.isNull("current_command_id")?"Warte, bis der laufende OpenCode-Turn beendet ist.":null,null);
             if(directOptions!=null)directOptions.setVisibility(open&&!pinned?View.VISIBLE:View.GONE);
             if(pinned&&editor!=null)editor.selection=null;
             if(pinned||editor!=null)updateEditor(path,open?(queued?queuedPromptPath(root):path):null,
@@ -4453,7 +4566,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return find("projects",IntentFlow.field(stream,"project_id"));
     }
     private void archive(String id,long after,Long revision,Runnable back) {
-        screen("Archiv",back,commandProject(find("commands",id)));archiveCommand=id;archiveAfter=after;archiveRevision=revision;
+        LinearLayout header=screen("Archiv",back,commandProject(find("commands",id)));
+        archiveCommand=id;archiveAfter=after;archiveRevision=revision;
+        ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"OpenCode-Aktionen",null);
+        OverflowMenu.bind(actions,menu->{
+            String blocked="Der archivierte OpenCode-Verlauf ist schreibgeschützt.";
+            menu.action("Modell ändern",0,blocked,()->{});
+            menu.action("MCPs ändern",0,blocked,()->{});
+        });
         loading(revision!=null?"Die Archivseite wird gerade geladen.":"Das Archiv wird gerade geladen.");
         int started=generation;
         background(()->{
@@ -5201,6 +5321,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         :mergerRetry?"Die Factory hat die Merger-Wiederholung abgelehnt ("+failure.getMessage()+")."
                         :projectMutation?"Öffne die Projekteinstellungen und prüfe den aktuellen Projektstatus."
                         :releaseMutation?"Öffne Releases und prüfe Lauf und Runner-Verbindung."
+                        :path.endsWith("/session-options")?"Session-Einstellungen wurden nicht gespeichert: "+failure.getMessage()
+                        :"DELETE".equals(method)&&path.startsWith("/v1/directs/")?"Direct konnte nicht gelöscht werden: "+failure.getMessage()
                         :sessionPromptPath(path)?"Öffne die Session erneut und prüfe die Steuerung. Der Prompt-Entwurf bleibt erhalten."
                         :path.startsWith("/v1/questions/")?"Öffne die Frage erneut und prüfe, ob sie noch offen ist."
                          :"Öffne den betroffenen Intent oder die Session erneut und prüfe den aktuellen Status. Entwürfe bleiben erhalten.");
@@ -5326,6 +5448,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
             });return;
         }
+        if("DELETE".equals(method)&&path.matches("/v1/directs/[^/]+")&&result!=null){
+            ui(()->{
+                try{if(!client.base.equals(api().base))return;}catch(Exception ignored){return;}
+                if(generation==started&&reason!=null)loading(false);
+                markSnapshotDirty();
+                if(generation==started&&Objects.equals(openDirect,result.optString("id"))){openDirect=null;showSection();}
+                toast("Direct gelöscht.");
+            });return;
+        }
+        if(path.endsWith("/session-options")&&result!=null){ui(()->{
+            if(generation==started&&reason!=null)loading(false);
+            toast("Session-Einstellungen gespeichert.");
+        });return;}
         if((releaseMutation||path.equals("/v1/directs"))&&result!=null){
             ui(()->{
                 if(reconcile&&generation!=started)return;

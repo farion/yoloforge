@@ -7,6 +7,35 @@ pub const CAPABILITY: &str = "direct-sessions-v1";
 pub const INTENT_APPROVAL: &str = "factory_direct_intent";
 pub const COMPLETION_CAPABILITY: &str = "direct-confirmed-close-v1";
 pub const PROPOSE_FINISH: &str = "factory_direct_propose_finish";
+pub const SESSION_OPTIONS_CAPABILITY: &str = "session-options-v1";
+pub const DELETE_CAPABILITY: &str = "direct-delete-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionOptions {
+    pub model: ModelSelection,
+    pub optional_mcps: Vec<String>,
+    pub mcp_editable: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetSessionOptions {
+    pub request_id: RequestId,
+    pub change: SessionOptionChange,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionOptionChange {
+    Model(ModelSelection),
+    OptionalMcps(Vec<String>),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteDirect {
+    pub request_id: RequestId,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DirectWorktreeDiscard {

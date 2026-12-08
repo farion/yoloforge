@@ -1067,6 +1067,7 @@ async fn run(mut args: Args) -> Result<()> {
             input.capabilities.push(INTENT_RECOVERY_CAPABILITY.into());
             input.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
             input.capabilities.push(factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY.into());
+            input.capabilities.push(factory_protocol::directs::SESSION_OPTIONS_CAPABILITY.into());
             input.capabilities.push(factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY.into());
             if args.containment.is_none() {
                 input.capabilities.push(factory_protocol::releases::CAPABILITY.into());

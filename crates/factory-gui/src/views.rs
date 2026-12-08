@@ -2840,6 +2840,8 @@ impl App {
         let status = status.as_ref().map(|(label, color)| (label.as_ref(), *color));
         let accept = intent.and_then(|(s, ticket)| self.intent_accept_control(s, ticket));
         let more_action = (egui_phosphor::regular::DOTS_THREE, crate::tr!("Weitere OpenCode-Aktionen"));
+        let direct = tab.direct_id.and_then(|id| snapshot.as_ref()?.directs.iter().find(|d| d.id == id)).filter(|d| !d.release_agent);
+        let delete_blocked = direct.and_then(|direct| crate::directs::delete_blocker(self, snapshot.as_deref()?, direct));
         let title = tab.display_title(snapshot.as_deref());
         let project = snapshot.as_ref().and_then(|s| s.projects.iter().find(|p| p.id == tab.project));
         let controls = ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), design::ICON_BUTTON_SIZE),
@@ -2852,15 +2854,22 @@ impl App {
                     }
                     ui.label(RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED));
                 }
-                if tab.direct_id.is_none() {
-                    let (_, [more], accept) = design::content_header(ui, &title, [more_action], status, accept, true, false);
-                    Some((more, accept))
+                if direct.is_some() {
+                    let (_, [trash, more], _) = design::content_header(ui, &title,
+                        [(egui_phosphor::regular::TRASH, crate::tr!("Direct löschen")), more_action], status, None, true, false);
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect));
+                    let trash = trash.on_hover_text(delete_blocked.unwrap_or(crate::tr!("Direct löschen")));
+                    Some((more, None, trash.clicked() && delete_blocked.is_none()))
                 } else {
-                    design::content_header(ui, &title, [], status, None, true, false);
-                    None
+                    let (_, [more], accept) = design::content_header(ui, &title, [more_action], status, accept, true, false);
+                    Some((more, accept, false))
                 }
             }).inner;
-        if let Some((more, accept)) = controls {
+        if let Some((more, accept, delete)) = controls {
+            if let Some(direct) = direct.filter(|_| delete) {
+                crate::directs::confirm_delete(self, direct);
+            }
             if let (Some(response), Some((_, ticket))) = (accept, intent) {
                 self.handle_intent_accept(ui, ticket, response);
             }
@@ -3198,7 +3207,20 @@ impl App {
     fn session_more_menu(&mut self, ui: &mut egui::Ui, index: usize, intent: Option<(&Snapshot, &Ticket)>) -> bool {
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
-        if let Some(direct) = self.tabs[index].direct_id.and_then(|id|self.snapshot.as_ref()?.directs.iter().find(|d|d.id==id)).cloned() {
+        let direct = self.tabs[index].direct_id.and_then(|id|self.snapshot.as_ref()?.directs.iter().find(|d|d.id==id)).cloned();
+        let initial = direct.as_ref().filter(|d|d.selection.is_none() && d.state == factory_protocol::directs::DirectState::Open);
+        let blocked = design::offline(self.online).or_else(|| if initial.is_some() { None } else {
+            design::incompatible(!self.snapshot.as_ref().is_some_and(|s| server_supports(s, factory_protocol::directs::SESSION_OPTIONS_CAPABILITY)))
+                .or(direct.as_ref().is_some_and(|d|d.root_command_id.is_none() || d.state != factory_protocol::directs::DirectState::Open)
+                    .then_some(crate::tr!("Für diese Ansicht können keine Session-Einstellungen gespeichert werden.")))
+        });
+        for kind in [crate::directs::OptionKind::Model,crate::directs::OptionKind::Mcps] {
+            if session_menu_item(ui,kind.title(),blocked).clicked() {
+                self.dialog = Some(Dialog::SessionOptions(crate::directs::OptionsDialog::open(self,index,initial,kind)));
+                return true;
+            }
+        }
+        if let Some(direct) = direct {
             crate::directs::finish_menu(ui,self,&direct);
             if direct.state==factory_protocol::directs::DirectState::Archived {
                 if session_menu_item(ui,crate::tr!("Verknüpften Intent öffnen"),design::offline(self.online)).clicked() {
@@ -3274,8 +3296,6 @@ impl App {
         } else if takeover || manual {
             if intent.is_some() { ui.separator(); }
             self.manual_session_action(ui, root, manual);
-        } else if intent.is_none() {
-            ui.label(crate::tr!("Keine weiteren Aktionen verfügbar."));
         }
         false
     }
@@ -3756,9 +3776,18 @@ impl App {
                     ui.colored_label(MUTED, crate::tr!("OpenCode-Verlauf wird geladen …"));
                 });
             } else {
-                status.centered_and_justified(|ui| {
-                    ui.colored_label(MUTED, crate::tr!("Starte mit prompten ..."));
-                });
+                if let Some(direct) = direct.as_ref().filter(|d| d.selection.is_none() && d.state == factory_protocol::directs::DirectState::Open) {
+                    let rect = status.max_rect();
+                    let width = rect.width().min(470.0);
+                    let mut choices = status.new_child(egui::UiBuilder::new().id_salt("direct-initial-choices")
+                        .max_rect(egui::Rect::from_min_size(egui::pos2(rect.center().x-width/2.0,rect.center().y-24.0),egui::vec2(width,60.0)))
+                        .layout(egui::Layout::top_down(egui::Align::Center)));
+                    choices.colored_label(MUTED, crate::tr!("Starte mit prompten ..."));
+                    choices.add_space(8.0);
+                    crate::directs::initial_choices(Some(&mut choices),self,index,direct);
+                } else {
+                    status.centered_and_justified(|ui| { ui.colored_label(MUTED, crate::tr!("Starte mit prompten ...")); });
+                }
             }
         }
         #[cfg(test)]

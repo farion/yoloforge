@@ -112,7 +112,7 @@ pub(super) fn list_directs(db: &Connection, project: Option<ProjectId>) -> Resul
         db,
         &format!(
             "SELECT {DIRECT_COLS} FROM directs d JOIN active_projects p ON p.id=d.project_id
-             WHERE ($1::text IS NULL OR d.project_id=$1) ORDER BY d.rowid DESC NULLS LAST"
+             WHERE NOT d.deleted AND ($1::text IS NULL OR d.project_id=$1) ORDER BY d.rowid DESC NULLS LAST"
         ),
         [project.map(|p| p.to_string())],
     )
@@ -120,13 +120,13 @@ pub(super) fn list_directs(db: &Connection, project: Option<ProjectId>) -> Resul
 
 pub(super) fn directs_for_ids(db: &Connection, ids: Vec<String>) -> Result<Vec<Direct>> {
     if ids.is_empty() { return Ok(Vec::new()); }
-    query_directs(db, &format!("SELECT {DIRECT_COLS} FROM directs d WHERE d.id=ANY($1::text[])"), [ids])
+    query_directs(db, &format!("SELECT {DIRECT_COLS} FROM directs d WHERE NOT d.deleted AND d.id=ANY($1::text[])"), [ids])
 }
 
 pub(super) fn load_direct(db: &Connection, id: CommandId) -> Result<Direct> {
     query_directs(
         db,
-        &format!("SELECT {DIRECT_COLS} FROM directs d JOIN active_projects p ON p.id=d.project_id WHERE d.id=$1"),
+        &format!("SELECT {DIRECT_COLS} FROM directs d JOIN active_projects p ON p.id=d.project_id WHERE d.id=$1 AND NOT d.deleted"),
         [id.to_string()],
     )?.pop().ok_or(StoreError::NotFound)
 }

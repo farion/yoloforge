@@ -224,6 +224,7 @@ pub enum Dialog {
         enqueue: bool,
     },
     Form(FormDialog),
+    SessionOptions(crate::directs::OptionsDialog),
     ProjectSettings(Box<crate::project_settings::ProjectSettings>),
     LocalCopy { project: ProjectId, confirm_remove: bool },
     FactorySettings,
@@ -480,6 +481,7 @@ impl Dialog {
                 content_size.x = content_size.x.min(if form.method == "DELETE" || form.path.ends_with("/action") { 440.0 } else { 520.0 });
             }
         }
+        if matches!(self, Self::SessionOptions(_)) { content_size.x = content_size.x.min(440.0); }
         if matches!(self, Self::Read { path, .. } if is_project_usage(path)) {
             content_size.x = content_size.x.min(460.0);
         }
@@ -522,6 +524,7 @@ impl Dialog {
             Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!("Task admission uses a window overlay"),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
+            Self::SessionOptions(options) => options.kind.title().into(),
              Self::ProjectSettings(settings) => settings.title(app),
              Self::LocalCopy { confirm_remove: true, .. } => crate::tr!("Zuordnung entfernen").into(),
              Self::LocalCopy { .. } => crate::tr!("Lokale Kopie").into(),
@@ -576,6 +579,10 @@ impl Dialog {
                   header_close = design::dialog_header(ui, &title).clicked();
                   ui.separator();
                   let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
+                  if let Self::SessionOptions(options) = self {
+                      close = options.show(ui, app, body_height);
+                      return;
+                  }
                   if let Self::IntentHistory { task, .. } = self {
                       close = egui::ScrollArea::vertical().max_height(body_height).show(ui, |ui| {
                           task.show_history_body(ui, app, true)
@@ -843,6 +850,7 @@ impl Dialog {
                  Self::ModelDefaultsConfigured { .. }=>{},
                   Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!(),
                 Self::Form(form) => close = form.show(ui, app, if form.is_project_editor() { body_height } else { height }),
+                Self::SessionOptions(_) => unreachable!("Session settings use a fixed footer"),
                 Self::Read { request, path, .. } if path.starts_with("/v1/directs/") && path.ends_with("/finish") => {
                     use factory_protocol::directs::{DirectFinishAction,DirectFinishPreview,FinishDirect};
                     match app.responses.get(request).map(|result|result.as_ref().ok()
@@ -3244,6 +3252,9 @@ impl FormDialog {
     }
 
     fn intent_confirmation(&self) -> Option<(&'static str, egui::Color32, &'static str)> {
+        if self.method == "DELETE" && self.path.starts_with("/v1/directs/") {
+            return Some((crate::tr!("Löschen"),RED,"test-direct-delete-confirm"));
+        }
         if self.method == "PATCH" && self.path.starts_with("/v1/tickets/") {
             if self.body["status"] == "cancelled" {
                 return Some((crate::tr!("Intent abbrechen"), RED, "test-intent-cancel-confirm"));
@@ -3569,10 +3580,12 @@ impl FormDialog {
 
     fn show_intent_confirmation(&mut self, ui: &mut egui::Ui, app: &mut App, action: &str, color: egui::Color32, _test_id: &str) -> bool {
         // Do not silently retarget the confirmation if the Intent changed.
+        let direct_delete = self.method == "DELETE" && self.path.starts_with("/v1/directs/");
         let rejected = self.request.is_some_and(|id| app.responses.get(&id)
             .is_some_and(|r| r.as_ref().is_err_and(|error| !error.uncertain)));
         let capability = if self.path.ends_with("/action") { Some(INTENT_ACTION_CAPABILITY) }
             else if self.method != "DELETE" { None }
+            else if direct_delete { Some(factory_protocol::directs::DELETE_CAPABILITY) }
             else if self.path.ends_with("/intent") { Some(DELETE_TASK_CAPABILITY) }
             else if self.path.ends_with("/inactive") { Some(DELETE_INACTIVE_TASK_CAPABILITY) }
             else { Some(DELETE_FAILED_TASK_CAPABILITY) };
@@ -3590,7 +3603,15 @@ impl FormDialog {
                 Some((snapshot, ticket, action)) => crate::views::intent_action_blocker(snapshot, ticket, action),
                 None => Some(crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")),
             }
-        }).flatten();
+        }).flatten().or_else(|| {
+            if !direct_delete { return None; }
+            let snapshot = app.snapshot.as_deref()?;
+            let id: CommandId = self.path.strip_prefix("/v1/directs/")?.parse().ok()?;
+            match snapshot.directs.iter().find(|direct| direct.id == id) {
+                Some(direct) => crate::directs::delete_blocker(app, snapshot, direct),
+                None => Some(crate::tr!("Dieser Direct ist nicht mehr verfügbar.")),
+            }
+        });
         design::dialog_footer(ui, |ui| {
             let blocked = design::offline(app.online).or(design::incompatible(incompatible))
                 .or(design::pending(self.request.is_some())).or(state_blocked);

@@ -3285,6 +3285,21 @@ impl App {
                         (r.path == "/v1/directs" || r.path.starts_with("/v1/directs/"))).cloned()
                     {
                         match &result {
+                            Ok(value) if request.method == "DELETE" => {
+                                if request.server == self.server {
+                                    if let Ok(direct) = serde_json::from_value::<CommandId>(value["id"].clone()) {
+                                        if let Some(s) = &mut self.snapshot {
+                                            std::sync::Arc::make_mut(s).directs.retain(|d| d.id != direct);
+                                        }
+                                        if let Some(index) = self.tabs.iter().position(|tab| tab.direct_id == Some(direct)) {
+                                            self.tabs.remove(index);
+                                            if self.active_tab == index + 1 { self.active_tab = 0; }
+                                            else if self.active_tab > index + 1 { self.active_tab -= 1; }
+                                        }
+                                        self.session_prompts.remove(&direct);
+                                    }
+                                }
+                            }
                             Ok(value) => {
                                 if let Ok(direct) = serde_json::from_value::<directs::Direct>(value.clone()) {
                                     if let Some(s) = &mut self.snapshot {

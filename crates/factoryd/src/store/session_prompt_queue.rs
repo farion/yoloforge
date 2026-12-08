@@ -13,6 +13,7 @@ impl Store {
             validate_images(&body.images).map_err(StoreError::Invalid)?;
             validate_files(&body.files).map_err(StoreError::Invalid)?;
             let (command, owner) = if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {
+                super::workflow_storage::load_direct(tx, direct.id)?;
                 if direct.state != factory_protocol::directs::DirectState::Open {
                     return Err(StoreError::WorkConflict);
                 }
@@ -66,9 +67,11 @@ impl Store {
                 .map_err(|error|match error {StoreError::NotFound=>StoreError::WorkConflict,other=>other})?;
             let owner = super::work::stream(tx, command.stream_id)?;
             check_poll(tx, command.runner_id, command.id, command.ownership_epoch, 0)?;
-            if super::workflow_storage::direct_by_root(tx, root)?
-                .is_some_and(|direct| direct.state != factory_protocol::directs::DirectState::Open) {
-                return Err(StoreError::WorkConflict);
+            if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {
+                super::workflow_storage::load_direct(tx, direct.id)?;
+                if direct.state != factory_protocol::directs::DirectState::Open {
+                    return Err(StoreError::WorkConflict);
+                }
             }
             if command.session_root() != root || !supported.contains(&command.runner_id)
                 || !command.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput))

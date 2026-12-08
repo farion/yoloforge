@@ -588,7 +588,7 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
             LEFT JOIN command_progress progress ON progress.command_id=c.id
             WHERE s.project_id=$1 AND c.kind='run_agent' AND c.state IN ('pending','accepted')
                 AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
-                AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id AND (d.release_agent OR d.state='archived'))
+                AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id AND (d.deleted OR d.release_agent OR d.state='archived'))
         ) SELECT count(DISTINCT root) FILTER(WHERE working),
             count(DISTINCT root) FILTER(WHERE activity AND working),
             count(DISTINCT root) FILTER(WHERE activity AND NOT working) FROM live",
@@ -830,7 +830,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
             =$3::boolean
         UNION ALL
         SELECT 'direct',d.id,d.created_ms
-        FROM directs d WHERE d.project_id=$1 AND $2 IN ('all','directs')
+        FROM directs d WHERE NOT d.deleted AND d.project_id=$1 AND $2 IN ('all','directs')
             AND NOT d.release_agent
             AND (d.state='archived')=$3::boolean
         ) page WHERE true");
