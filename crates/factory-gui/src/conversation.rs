@@ -263,6 +263,11 @@ impl ActivityKind {
 /// across prose, answers, or execution boundaries.
 pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_>> {
     let mut display = Vec::new();
+    let projected_scripts=rows.iter().filter_map(|row| match row {
+        TranscriptRow::Factory(crate::project_merger_view::TimelineStep::NativeScript(entry,index,_))=>
+            Some((message_identity(entry),*index)),
+        _=>None,
+    }).collect::<BTreeSet<_>>();
     let mut pending: Vec<Activity<'_>> = Vec::new();
     fn flush<'a>(display: &mut Vec<DisplayRow<'a>>, pending: &mut Vec<Activity<'a>>) {
         if !pending.is_empty() {
@@ -317,7 +322,9 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                                     flush(&mut display, &mut pending);
                                     display.push(DisplayRow::MessageSlice(*command, entry, start..index, false));
                                 }
-                                if matches!(tool_name(tool),"question" | "form" | "permission") {
+                                if projected_scripts.contains(&(message_identity(entry),index)) {
+                                    flush(&mut display,&mut pending);
+                                } else if matches!(tool_name(tool),"question" | "form" | "permission") {
                                     // A native question and its result belong in the
                                     // transcript, not inside a collapsed generic tool group.
                                     flush(&mut display,&mut pending);
@@ -437,14 +444,53 @@ impl TranscriptRow {
     }
 }
 
-/// Merge independent clocks without changing native message/question adjacency.
+pub(crate) fn automation_message_time(entry:&ArchivedMessage)->u64 {
+    entry.message["time"]["created"].as_u64()
+        .or_else(||entry.message["info"]["time"]["created"].as_u64())
+        .unwrap_or(entry.captured_unix_ms)
+}
+
+pub(crate) fn project_script_steps(entries:&[(CommandId,Arc<ArchivedMessage>)]) -> Vec<crate::project_merger_view::TimelineStep> {
+    let mut steps=Vec::new();
+    for (_,entry) in entries {
+        if entry.message["type"].as_str().or(entry.message["role"].as_str())!=Some("assistant") {continue;}
+        for (index,part) in parts(&entry.message).into_iter().enumerate() {
+            let Part::Tool(tool)=part else {continue;};
+            if project_script_command(tool).is_some() {
+                steps.push(crate::project_merger_view::TimelineStep::NativeScript(entry.clone(),index,
+                    tool["state"]["time"]["start"].as_u64().unwrap_or_else(||automation_message_time(entry))));
+            }
+        }
+    }
+    steps
+}
+
+pub(crate) fn project_script_command(tool:&Value)->Option<&str> {
+    if !matches!(tool_name(tool),"shell"|"bash") {return None;}
+    if tool_status(tool)=="pending" && tool["state"]["time"]["start"].as_u64().is_none() {return None;}
+    let input=tool_input(tool);
+    input["command"].as_str().or(input.as_str()).filter(|command|command.split([';','|','&','\n']).any(|segment| {
+        let mut words=segment.split_whitespace().map(|word|word.trim_matches(['\'', '"']));
+        let mut executable=words.next();
+        if matches!(executable,Some("bash"|"sh"|"/bin/bash"|"/bin/sh")) {
+            executable=words.find(|word|!word.starts_with('-'));
+        }
+        matches!(executable,Some(".factory/validate.sh"|"./.factory/validate.sh"|".factory/release.sh"|"./.factory/release.sh"))
+    }))
+}
+
+pub(crate) fn archived_tool(entry:&ArchivedMessage,index:usize)->Option<&Value> {
+    match parts(&entry.message).into_iter().nth(index)? {Part::Tool(tool)=>Some(tool),_=>None}
+}
+
+/// Native rows arrive in timestamp order here, with tool questions still anchored to their message.
 pub(crate) fn interleave_factory_steps(rows: Vec<TranscriptRow>, mut steps: Vec<crate::project_merger_view::TimelineStep>) -> Vec<TranscriptRow> {
-    steps.sort_by_key(|step| step.order());
+    steps.sort_by_cached_key(|step| (step.order(),step.key()));
     let mut steps=steps.into_iter().peekable();
     let mut merged=Vec::with_capacity(rows.len()+steps.len());
     for row in rows {
         if let TranscriptRow::Message(_, message)=&row {
-            let time=message.message["time"]["created"].as_u64().unwrap_or(message.captured_unix_ms);
+            let time=automation_message_time(message);
             while steps.peek().is_some_and(|step|step.order().0<time) {
                 merged.push(TranscriptRow::Factory(steps.next().unwrap()));
             }
@@ -1742,13 +1788,17 @@ pub fn show_display_row(
             ui.push_id(("question", q.id), |ui| question(ui, q, (!preview).then_some(app)));
         }
         DisplayRow::Original(TranscriptRow::Factory(step)) => {
-            let clicked=step.show(ui);
-            if !preview {
-                if let crate::project_merger_view::TimelineStep::Validation(run)=step {
-                    if ui.link(crate::tr!("Projekt-Engineer öffnen")).clicked() {
-                        crate::releases::open_engineer(app,run.project);
-                    }
+            let clicked=ui.push_id(step.key(),|ui|step.show(ui)).inner;
+            if clicked && !preview {
+                if let crate::project_merger_view::TimelineStep::Release(run)=step {
+                    crate::releases::output_in_session(app,run.project,run.id);
+                    return false;
                 }
+            }
+            if !preview && let crate::project_merger_view::TimelineStep::Handoff(event)=step
+                && let Some(id)=event.release && let Some(tab)=app.active_tab.checked_sub(1).and_then(|i|app.tabs.get(i))
+                && ui.link(crate::tr!("Zugehöriges Release-Log öffnen")).clicked() {
+                crate::releases::output_in_session(app,tab.project,id);
             }
             return clicked;
         },
@@ -2319,7 +2369,7 @@ fn transcript_block(ui: &mut egui::Ui, fill: Color32, contents: impl FnOnce(&mut
         }).response
 }
 
-fn tool_row(ui: &mut egui::Ui, part: &Value) {
+pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
     if native_blocks::question(ui,part) {return;}
     let status = tool_status(part);
     let state = match status {

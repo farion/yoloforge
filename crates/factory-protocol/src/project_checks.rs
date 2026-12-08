@@ -21,11 +21,35 @@ pub struct Run {
     pub state: String,
     pub runner: Option<RunnerId>,
     pub started_ms: u64,
+    /// Stable timeline anchor for runs first published in the queue.
+    #[serde(default)]
+    pub queued_ms: Option<u64>,
     pub finished_ms: Option<u64>,
     pub exit_code: Option<i32>,
     pub log: String,
     pub engineer: Option<CommandId>,
     pub next_action: String,
+}
+
+/// A recorded transfer of responsibility, not the current progress of either agent.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Handoff {
+    pub sequence: u64,
+    pub at_ms: u64,
+    pub reason: HandoffReason,
+    pub release: Option<RequestId>,
+    pub integration: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffReason {
+    ReleaseFailed,
+    EngineerRelease,
+    ScriptChanges,
+    ScriptConflict,
+    ValidationRetry,
+    ProductRepair,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

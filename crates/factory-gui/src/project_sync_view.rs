@@ -238,7 +238,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         else {crate::tr!("Wartet auf Integration")}
     })};
     let mut retry = None;
-    let mut open_check=false;
+    let mut open_check=None;
     design::sync_status_tile(ui, design::SyncTile {
         title: "Factory", subtitle: None, status,
         icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working,
@@ -249,7 +249,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
             let button=design::button(ui,egui::Button::new(crate::tr!("Prüfprotokoll öffnen")),design::offline(app.online));
             #[cfg(test)]
             ui.data_mut(|d|d.insert_temp(egui::Id::new("test-open-validation-log"),button.rect));
-            open_check=button.clicked();
+            if button.clicked() {open_check=Some(check.integration);}
         } else if waiting || working { ui.label(RichText::new(status).size(design::LIST_CARD_DETAIL_SIZE).color(color)); }
         if supports_integration && !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(RichText::new(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren.")).size(design::LIST_CARD_DETAIL_SIZE));
@@ -277,7 +277,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
             }
         }
     });
-    if open_check {crate::project_merger_view::open_validation(app,project);}
+    if let Some(integration)=open_check {crate::project_merger_view::open_validation(app,project,integration);}
     if let Some(id) = retry {
         app.sync_details.writing = true;
         app.backend.retry_personal_merger(project, id);
@@ -986,6 +986,8 @@ mod tests {
         assert!(app.active_tab>0);
         assert!(app.tabs[app.active_tab-1].merger);
         assert_eq!(app.tabs[app.active_tab-1].project,project);
+        assert_eq!(app.backend.context().data(|d| d.get_temp::<(ProjectId, u64)>(egui::Id::new("validation-log-project"))),
+            Some((project, 380)));
     }
 
     #[test]

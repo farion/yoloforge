@@ -214,6 +214,8 @@ pub struct Detail {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Overview {
     #[serde(default)]
+    pub handoffs: Vec<crate::project_checks::Handoff>,
+    #[serde(default)]
     pub validations: Vec<crate::project_checks::Run>,
     pub runners: Vec<AvailableRunner>,
     pub history: Vec<Release>,

@@ -169,7 +169,7 @@ pub(crate) fn poll(app: &mut App) {
         Value::Null,
     );
     if let Some((owner, id)) = app.releases.output {
-        if owner == project && open_release_project(app) == Some(project) {
+        if owner == project && foreground_project(app) == Some(project) {
             let needs_read = app
                 .releases
                 .details
@@ -321,7 +321,7 @@ fn decode<T: serde::de::DeserializeOwned>(
     serde_json::from_value(result.as_ref().ok()?.clone()).ok()
 }
 
-fn pill(status: Status, cancel_requested: bool) -> (&'static str, egui::Color32) {
+pub(crate) fn pill(status: Status, cancel_requested: bool) -> (&'static str, egui::Color32) {
     match status {
         Status::Running if cancel_requested => (crate::tr!("Wird abgebrochen …"), BLUE),
         Status::Running => (crate::tr!("In Ausführung"), BLUE),
@@ -367,32 +367,19 @@ pub(crate) fn open_engineer(app:&mut App,project:ProjectId) {
     }
 }
 
-pub(crate) fn engineer_status(ui:&mut egui::Ui,app:&App,project:ProjectId) {
-    let Some(overview)=app.releases.overviews.get(&project) else {
-        ui.colored_label(MUTED,crate::tr!("Skriptstatus wird geladen."));
-        return;
-    };
-    let repairing=overview.validations.first().is_some_and(|run|run.state=="script_error" && run.next_action=="repair_scripts");
-    let checking=overview.validations.first().is_some_and(|run|
-        matches!(run.state.as_str(),"queued"|"running") || run.next_action=="diagnosing");
-    let release_ready=overview.runners.iter().any(|r|matches!(r.configuration,Configuration::Ready(_)));
-    let validation_ready=overview.runners.iter().any(|r|r.checks.validation.is_some());
-    for (path,ready) in [(".factory/release.sh",release_ready),(".factory/validate.sh",validation_ready)] {
-        let label=if path.ends_with("validate.sh") && repairing {crate::tr!("Wird repariert")}
-            else if path.ends_with("validate.sh") && checking {crate::tr!("Wird geprüft")}
-            else if ready {crate::tr!("Bereit")}
-            else if overview.runners.is_empty() {crate::tr!("Wartet auf geeigneten Projekt-Runner")}
-            else {crate::tr!("Wird eingerichtet")};
-        ui.label(format!("{path} · {label}"));
-    }
-    if let Some(run)=overview.validations.first() {
-        ui.label(crate::project_merger_view::validation_action(&run.next_action));
-        if let Some(runner)=run.runner {
-            let name=app.snapshot.as_ref().and_then(|s|s.runners.iter().find(|r|r.id==runner))
-                .map(|r|r.name.as_str()).unwrap_or("Runner");
-            ui.label(format!("Runner: {name}"));
-        }
-    }
+pub(crate) fn engineer_steps(app:&App,project:ProjectId) -> Vec<crate::project_merger_view::TimelineStep> {
+    use crate::project_merger_view::{TimelineStep, validation_steps};
+    let Some(overview)=app.releases.overviews.get(&project) else {return Vec::new();};
+    validation_steps(overview.validations.iter().cloned().map(std::sync::Arc::new))
+        .chain(overview.handoffs.iter().cloned().map(TimelineStep::Handoff))
+        .chain(overview.history.iter().filter(|run|overview.handoffs.iter().any(|event|
+            event.release==Some(run.id) && event.reason==factory_protocol::project_checks::HandoffReason::EngineerRelease))
+            .cloned().map(TimelineStep::Release)).collect()
+}
+
+pub(crate) fn output_in_session(app:&mut App,project:ProjectId,id:RequestId) {
+    app.releases.output=Some((project,id));
+    app.releases.next=None;
 }
 
 pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
@@ -415,13 +402,6 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         Some(_) => None,
     });
     ui.horizontal_wrapped(|ui| {
-        if design::button(ui, egui::Button::new(crate::tr!("Projekt-Engineer")), unavailable
-            .or(design::pending(app.releases.pending.values().any(|o| *o == Operation::Agent(project)))))
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            open_engineer(app,project);
-        }
         let button = design::button(
             ui,
             egui::Button::new(crate::tr!("Neues Release")),
@@ -604,7 +584,7 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
     }
     let Some(project) = app.releases.modal else {
         if let Some((project, id)) = app.releases.output {
-            if open_release_project(app) == Some(project) {
+            if foreground_project(app) == Some(project) {
                 show_output(ctx, app, project, id);
             } else {
                 app.releases.output = None;
@@ -944,7 +924,7 @@ mod tests {
             let request = app.next_request;
             poll(app);
             assert!(app.releases.pending.get(&request) == Some(&Operation::Overview(project)));
-            assert!(response(app, request, &Ok(json!(Overview { runners: vec![], history, busy,validations:vec![] }))));
+            assert!(response(app, request, &Ok(json!(Overview { runners: vec![], history, busy,validations:vec![],handoffs:vec![] }))));
         };
 
         let _ = draw(&mut app, 0.0);
@@ -1035,6 +1015,7 @@ mod tests {
             project,
             Overview {
                 validations:vec![],
+                handoffs:vec![],
                 runners: vec![runner.clone()],
                 history: vec![],
                 busy: true,

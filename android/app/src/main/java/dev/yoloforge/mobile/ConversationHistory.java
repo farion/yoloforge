@@ -5,7 +5,9 @@ import org.json.JSONObject;
 
 /** A recent conversation window, with independent forward and backward cursors. */
 final class ConversationHistory {
-    record Message(String source, JSONObject value, long sequence, long position) {}
+    record Message(String source, JSONObject value, long sequence, long position,long capturedMs) {
+        Message(String source,JSONObject value,long sequence,long position){this(source,value,sequence,position,0);}
+    }
     record Page(List<Message> messages, boolean hasOlder, boolean confirmedEmpty) {}
     private record Window(long sequence, long before, boolean complete, List<Message> messages) {}
     private record Older(String id, long before) {}
@@ -137,7 +139,7 @@ final class ConversationHistory {
                     int i=ids.get(sample.value().optString("id"));
                     Message row=rows.get(i);
                     if(extendsPlainAssistantText(row.value(),sample.value()))
-                         rows.set(i,new Message(row.source(),sample.value(),row.sequence(),row.position()));
+                          rows.set(i,new Message(row.source(),sample.value(),row.sequence(),row.position(),row.capturedMs()));
                 }
                 rows.addAll(liveTail.subList(start,liveTail.size()));
             }
@@ -213,7 +215,10 @@ final class ConversationHistory {
         for(JSONObject entry:IntentFlow.records(page.optJSONArray("entries"))){
             JSONObject value=entry.optJSONObject("message");
             long sequence=entry.optLong("sequence");
-            if(value!=null)all.add(message(id,value,sequence,positions==null?sequence:positions.optLong(Long.toString(sequence),sequence)));
+            if(value!=null){
+                value.remove(ArchiveContent.KEY);
+                all.add(new Message(id,value,sequence,positions==null?sequence:positions.optLong(Long.toString(sequence),sequence),entry.optLong("captured_unix_ms")));
+            }
         }
         return all;
     }
@@ -240,7 +245,7 @@ final class ConversationHistory {
                 // New commands can archive the same native messages. Keep the
                 // original command's prompt metadata and the conversation position.
                 rows.set(position,new Message(first.source(),row.value(),row.sequence(),
-                    first.source().equals(row.source())?Math.min(first.position(),row.position()):first.position()));
+                     first.source().equals(row.source())?Math.min(first.position(),row.position()):first.position(),row.capturedMs()));
             }
         }
         return rows;

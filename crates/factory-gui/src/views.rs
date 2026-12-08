@@ -3608,11 +3608,23 @@ impl App {
         let loading_older = tab.loading_older();
         let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
         let older_blocked = design::offline(self.online);
+        let engineer_tab=direct.as_ref().is_some_and(|d|d.release_agent);
+        if merger_tab || engineer_tab {
+            entries.sort_by_key(|(_, entry)|conversation::automation_message_time(entry));
+        }
+        let native_scripts=if (merger_tab || engineer_tab) && !show_versions {conversation::project_script_steps(&entries)} else {Vec::new()};
         let mut rows = conversation::transcript_rows_with_history(entries, self.snapshot.as_deref(), root, None,
             &tab.question_details);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
         if merger_tab {
-            rows=conversation::interleave_factory_steps(rows,crate::project_merger_view::timeline_steps(tab));
+            let mut steps=crate::project_merger_view::timeline_steps(tab);
+            steps.extend(native_scripts);
+            rows=conversation::interleave_factory_steps(rows,steps);
+            crate::project_merger_view::show_progress(ui,tab);
+        } else if engineer_tab {
+            let mut steps=crate::releases::engineer_steps(self,project);
+            steps.extend(native_scripts);
+            rows=conversation::interleave_factory_steps(rows,steps);
         }
         let mut submitted = self.submitted_session_prompts(index);
         if self.tabs[index].merger {submitted.extend(crate::project_merger_view::pending_entries(self,index));}

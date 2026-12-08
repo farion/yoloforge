@@ -37238,6 +37238,61 @@
         },
         "x-rust-source": "crates/factory-protocol/src/models.rs"
       },
+      "protocol.project_checks.Handoff": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "at_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "$ref": "#/components/schemas/protocol.project_checks.HandoffReason"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RequestId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "integration": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "sequence",
+          "at_ms",
+          "reason"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_checks.rs"
+      },
+      "protocol.project_checks.HandoffReason": {
+        "type": "string",
+        "enum": [
+          "release_failed",
+          "engineer_release",
+          "script_changes",
+          "script_conflict",
+          "validation_retry",
+          "product_repair"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_checks.rs"
+      },
       "protocol.project_checks.Job": {
         "type": "object",
         "properties": {
@@ -37316,6 +37371,17 @@
           "started_ms": {
             "type": "integer",
             "minimum": 0
+          },
+          "queued_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "finished_ms": {
             "anyOf": [
@@ -38297,6 +38363,12 @@
       "protocol.project_sync.MergerView": {
         "type": "object",
         "properties": {
+          "handoffs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.project_checks.Handoff"
+            }
+          },
           "validations": {
             "type": "array",
             "items": {

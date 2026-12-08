@@ -105,6 +105,7 @@ impl Store {
             [id.to_string()],
         )?;
         Ok(Overview {
+            handoffs:super::project_checks::handoffs(&db,id,true)?,
             validations:super::project_checks::runs(&db,id)?,
             busy: p.paused || busy(&db, id)?,
             runners: runners
@@ -162,6 +163,11 @@ impl Store {
                     started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: observed_commit,
                      checkout_dirty: None, tag: None, attributes: definition.manifest.values(body.attributes.clone()).map_err(StoreError::Invalid)? };
                 super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + LEASE_MS, &run)?;
+                if tx.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_release_requests q
+                     JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id
+                     WHERE q.command_id=$1 AND s.project_id=$2)",params![run.id.to_string(),id.to_string()],|r|r.get::<_,bool>(0))? {
+                    super::project_checks::record_handoff(tx,id,"engineer_release",Some(run.id),None)?;
+                }
                 event(tx, "release.started", run.id.to_string(), &run)?;
                 dispatch = Some((registration, Job { run: run.clone(), checkout, definition }));
                 return Ok(run);

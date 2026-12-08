@@ -37,6 +37,25 @@ public class ProjectAutomationTest {
         assertEquals("validations",ProjectAutomation.timeline(view).get(1).kind);
         assertEquals("integration_events",ProjectAutomation.timeline(view).get(2).kind);
     }
+    @Test public void nativeScriptStartAndValidationHandoffUseTheirOwnTimestamps() throws Exception {
+        JSONObject tool=new JSONObject("{\"type\":\"tool\",\"tool\":\"bash\",\"state\":{\"status\":\"running\",\"input\":{\"command\":\"bash .factory/validate.sh\"},\"time\":{\"start\":25}}}");
+        JSONObject message=new JSONObject().put("id","native").put("role","assistant")
+            .put("time",new JSONObject().put("created",10)).put("parts",new JSONArray().put(tool));
+        var nativeRow=new ConversationHistory.Message("command",message,2,2,99);
+        var later=new ConversationHistory.Message("command",new JSONObject(),1,1,80);
+        assertEquals(java.util.List.of(nativeRow,later),ProjectAutomation.chronological(java.util.List.of(later,nativeRow)));
+        JSONObject run=new JSONObject().put("state","script_error").put("queued_ms",20).put("started_ms",27).put("finished_ms",30);
+        JSONObject view=new JSONObject().put("validations",new JSONArray().put(run));
+        var rows=ProjectAutomation.withNativeScripts(ProjectAutomation.timeline(view),java.util.List.of(nativeRow));
+        assertEquals(java.util.List.of("validations","native_script","validation_handoff"),rows.stream().map(row->row.kind).collect(java.util.stream.Collectors.toList()));
+        assertEquals(25,rows.get(1).time);
+        assertEquals("In Ausführung",ProjectAutomation.nativeScriptStatus(tool));
+        tool.getJSONObject("state").put("status","completed").getJSONObject("time").put("end",50);
+        assertEquals(25,ProjectAutomation.withNativeScripts(ProjectAutomation.timeline(view),java.util.List.of(nativeRow)).get(1).time);
+        tool.getJSONObject("state").getJSONObject("input").put("command","cat .factory/validate.sh");
+        assertEquals("",ProjectAutomation.scriptCommand(tool));
+        assertTrue(ProjectAutomation.handoff("product_repair").contains("→ Projekt-Merger"));
+    }
     @Test public void validationShortcutSelectsNewestRunOfTheDisplayedIntegration() throws Exception {
         JSONObject expected=new JSONObject().put("id","expected").put("integration",4).put("started_ms",20);
         JSONObject view=new JSONObject().put("validations",new JSONArray()
