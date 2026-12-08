@@ -371,7 +371,7 @@ impl TimelineStep {
             d.get_temp::<RequestId>(egui::Id::new("validation-log-run")))==Some(run.id));
         if focus {ui.data_mut(|d|d.remove::<RequestId>(egui::Id::new("validation-log-run")));}
         crate::conversation::factory_step_expanded(ui,self.key(),&format!("Factory · {title} · {status}"),&details,
-            matches!(self,Self::Validation(run) if run.state=="running"),focus)
+            false,focus)
     }
 }
 
