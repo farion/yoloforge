@@ -114,6 +114,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private String releaseDetail;
     private ReleaseOutput releaseOutput;
     private LinearLayout releaseList;
+    private boolean releaseOverviewFailed;
     private final List<Runnable> inlineDrafts=new ArrayList<>();
     private record SentSessionPrompt(String command,String draftKey,JSONObject body){}
     private final Map<String,SentSessionPrompt> sentSessionPrompts=new LinkedHashMap<>(); // keyed by OpenCode message ID
@@ -330,7 +331,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(observedReleases!=null&&Objects.equals(releaseProject,projectId)){
                         JSONObject old=releaseCache.put(endpoint+overviewPath,observedReleases);
                         renderReleaseMenu(observedReleases);
-                        if(changed||old==null||!old.toString().equals(observedReleases.toString()))renderReleases(observedReleases);
+                         if(changed||releaseOverviewFailed||old==null||!old.toString().equals(observedReleases.toString()))renderReleases(observedReleases,false);
+                     }else if(result&&overviewPath!=null&&releaseList!=null&&Objects.equals(releaseProject,projectId)&&!releaseOverviewFailed){
+                         renderReleases(releaseCache.get(endpoint+overviewPath),true);
                     }
                     if(observedRelease!=null&&releaseOutput==output&&!output.loading&&output.data==previousRelease){
                         releaseCache.put(endpoint+releasePath,observedRelease);
@@ -411,6 +414,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(nativeScriptOutput!=null)nativeScriptOutput.dialog.dismiss();
         if(releaseOutput!=null){releaseOutput.dialog.dismiss();releaseOutput=null;}
         releaseList=null;
+        releaseOverviewFailed=false;
 
         if(liveConversation!=null){liveConversation.close();liveConversation=null;}
         rememberOverviewScroll();overviewScrolls=null;
@@ -2681,9 +2685,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(projectId==null){text("Projekt auswählen");return;}
         releaseList=new LinearLayout(this);releaseList.setOrientation(LinearLayout.VERTICAL);
         addControl(page,releaseList,true);
-        readRelease("/v1/projects/"+projectId+"/releases",this::renderReleases);
+        readRelease(releasesPath(projectId),data->renderReleases(data,false),data->renderReleases(data,true));
     }
     private void readRelease(String path,java.util.function.Consumer<JSONObject> render){
+        readRelease(path,render,null);
+    }
+    private void readRelease(String path,java.util.function.Consumer<JSONObject> render,java.util.function.Consumer<JSONObject> renderFailure){
         int started=generation;
         try{
             Api client=api();String key=client.base+path;
@@ -2695,21 +2702,33 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     ui(()->{if(generation==started){releaseCache.put(key,data);loading(false);render.accept(data);}});
                 }catch(Exception failure){
                     android.util.Log.w("YoloForge","Release data read failed",failure);
-                    ui(()->{if(generation==started){loading(false);JSONObject cached=releaseCache.get(key);if(cached!=null)render.accept(cached);toast("Release-Daten konnten nicht geladen werden.");}});
+                    ui(()->{if(generation==started){
+                        loading(false);JSONObject cached=releaseCache.get(key);
+                        if(renderFailure!=null)renderFailure.accept(cached);
+                        else{if(cached!=null)render.accept(cached);toast("Release-Daten konnten nicht geladen werden.");}
+                    }});
                 }
             });
-        }catch(Exception e){message("Release-Daten konnten nicht geladen werden.");}
+        }catch(Exception e){
+            if(renderFailure!=null){android.util.Log.w("YoloForge","Release data read failed",e);renderFailure.accept(null);}
+            else message("Release-Daten konnten nicht geladen werden.");
+        }
     }
-    private void renderReleases(JSONObject data){
+    private void renderReleases(JSONObject data,boolean failed){
         renderReleaseMenu(data);
         if(releaseList==null)return;
+        releaseOverviewFailed=failed;
         LinearLayout list=releaseList;list.removeAllViews();
+        if(failed)releaseText(list,"Release-Übersicht konnte nicht aktualisiert werden. Die App versucht es erneut.");
+        if(data==null)return;
         String project=projectId;
         List<JSONObject> runners=records(data.optJSONArray("runners"));
         JSONObject definition=runners.stream().map(ProjectRelease::definition).filter(Objects::nonNull).findFirst().orElse(null);
-        if(online&&definition!=null&&!data.optBoolean("busy"))releaseButton(list,"Neues Release",()->releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition)));
-        else if(data.optBoolean("busy"))releaseText(list,"Projekt ist pausiert oder beschäftigt. Projektstatus prüfen, bevor ein Release gestartet wird.");
-        else if(online&&definition==null)releaseText(list,"Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner.");
+        if(!failed){
+            if(online&&definition!=null&&!data.optBoolean("busy"))releaseButton(list,"Neues Release",()->releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition)));
+            else if(data.optBoolean("busy"))releaseText(list,"Projekt ist pausiert oder beschäftigt. Projektstatus prüfen, bevor ein Release gestartet wird.");
+            else if(online&&definition==null)releaseText(list,"Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner.");
+        }
         sectionLabel(list,"Release-Verlauf");
         List<JSONObject> history=records(data.optJSONArray("history"));
         if(history.isEmpty())emptyList(list,"Noch keine Releases.");

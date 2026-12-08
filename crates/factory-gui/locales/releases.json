@@ -26,7 +26,7 @@
   "Release-Abbruch konnte nicht bestätigt werden.": ["Release-Abbruch konnte nicht bestätigt werden.", "Release cancellation could not be confirmed."],
   "Release-Agent": ["Release-Agent", "Release Agent"],
   "Release-Agent nicht verfügbar. Verbinde einen OpenCode-Runner mit einem vorhandenen Zielbranch-Checkout.": ["Release-Agent nicht verfügbar. Verbinde einen OpenCode-Runner mit einem vorhandenen Zielbranch-Checkout.", "Release Agent unavailable. Connect an OpenCode runner with an existing target-branch checkout."],
-  "Release-Konfiguration konnte nicht geladen werden.": ["Release-Konfiguration konnte nicht geladen werden.", "Could not load the release configuration."],
+  "Release-Übersicht konnte nicht aktualisiert werden. Die App versucht es erneut.": ["Release-Übersicht konnte nicht aktualisiert werden. Die App versucht es erneut.", "Could not refresh the release overview. The app will retry."],
   "Release-Log konnte nicht geladen werden.": ["Release-Log konnte nicht geladen werden.", "Could not load the release log."],
   "Release-Log": ["Release-Log", "Release log"],
   "Release ohne Tag": ["Release ohne Tag", "Release without a tag"],
