@@ -23,6 +23,22 @@ pub(super) async fn create(State(app): State<App>, body: Result<Json<CreateDirec
     db_call(body.request_id, move || app.store.create_direct(body)).await
 }
 
+pub(super) async fn delete(State(app): State<App>, Path(id): Path<CommandId>, Json(body): Json<DeleteDirect>) -> Response {
+    db_call(body.request_id, move || app.store.delete_direct(id, body)).await
+}
+
+pub(super) async fn session_options(State(app): State<App>, Path(root): Path<CommandId>) -> Response {
+    db_call(RequestId::new(), move || app.store.session_options(root)).await
+}
+
+pub(super) async fn set_session_options(State(app): State<App>, Path(root): Path<CommandId>, Json(body): Json<SetSessionOptions>) -> Response {
+    let runners: Vec<_> = app.registry.read().await.entries.iter()
+        .filter(|(_, runner)| ConnectionState::from_age(runner.seen.elapsed()) == ConnectionState::Online
+            && runner.input.capabilities.iter().any(|c| c == SESSION_OPTIONS_CAPABILITY))
+        .map(|(id, _)| *id).collect();
+    db_call(body.request_id, move || app.store.set_session_options(root, body, &runners).map(|saved|serde_json::json!({"saved":saved}))).await
+}
+
 pub(super) async fn prompt(State(app): State<App>, Path(id): Path<CommandId>, body: Result<Json<PromptDirect>, JsonRejection>) -> Response {
     let Ok(Json(body)) = body else { return invalid(); };
     let registry = app.registry.read().await;

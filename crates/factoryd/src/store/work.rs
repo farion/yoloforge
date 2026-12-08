@@ -443,7 +443,15 @@ impl Store {
         let mut previous=super::command_storage::select(tx,"SELECT c.id FROM project_mergers m JOIN commands c ON c.id=m.command_id
             JOIN archive_status a ON a.command_id=c.id AND a.final_scan_complete
             WHERE m.stream_id=$1 AND c.state IN ('succeeded','failed')",
-            [owner.id.to_string()])?.pop().filter(|c|c.agent_spec.as_ref().is_some_and(|s|s.profile==profile));
+            [owner.id.to_string()])?.pop();
+        if let Some(command) = &previous {
+            let selected = super::session_options::model(tx,command.session_root())?;
+            if !command.agent_spec.as_ref().is_some_and(|spec| {
+                let mut prior = spec.profile.clone();
+                if let Some(model) = &selected {super::models::apply(&mut prior,model);}
+                prior == profile
+            }) {previous=None;}
+        }
         if let Some(command)=&previous {
             if super::sessions::closed(tx,command.session_root())? {previous=None;}
         }
@@ -799,6 +807,9 @@ impl Store {
                 if super::termination::load(tx, parent.id)?.is_some() {
                     return Err(StoreError::WorkConflict);
                 }
+                let settings_root = (direct || manual_turn || project_merger).then(|| parent.session_root());
+                let model_override = settings_root.map(|root|super::session_options::model(tx,root)).transpose()?.flatten();
+                let mcp_override = settings_root.map(|root|super::session_options::mcps(tx,root,owner.project_id)).transpose()?.flatten();
                 if !(can_continue_after(&parent, direct || intent_recovery || project_merger)
                         || deferred && matches!(parent.state, CommandState::Pending | CommandState::Accepted))
                     || parent.runner_id != owner.runner_id
@@ -806,7 +817,14 @@ impl Store {
                     || parent
                         .agent_spec
                         .as_ref()
-                        .is_none_or(|s| s.profile != project.profile || !repo_skills.can_continue(s) || !local_mcps.matches(s))
+                        .is_none_or(|s| {
+                            // Only the explicit session settings path may change
+                            // a continuation's model or MCP profile.
+                            let mut prior = s.profile.clone();
+                            if let Some(model) = &model_override {super::models::apply(&mut prior, model);}
+                            prior != project.profile || !repo_skills.can_continue(s)
+                                || (!local_mcps.matches(s) && mcp_override.as_ref() != Some(&local_mcps))
+                        })
                 {
                     return Err(StoreError::WorkConflict);
                 }

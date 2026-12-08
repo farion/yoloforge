@@ -144,7 +144,8 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
     let session=command.session_id();
     let message=agent_message_id(command.id);
-    if client.session(&session).await?.is_none() {
+    let observed = client.session(&session).await?;
+    if observed.is_none() {
         client.create_session(&session,path,&command.id.to_string(),&agent.profile.provider_id,&agent.profile.model_id,
             Some(serde_json::json!([{"action":"*","resource":"*","effect":"allow"},
                 {"action":"shell","resource":"git push *","effect":"deny"}])),false).await?;
@@ -171,6 +172,14 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             store.factory_merger_progress(command.id,AgentPhase::Unknown,
                 "OpenCode bearbeitet noch einen Turn; die Zustellung wird automatisch erneut geprüft, ohne einen zweiten Turn zu starten.").map_err(store_error)?;
             return Ok(());
+        }
+        if let Some(observed) = observed.as_ref() {
+            ensure!(observed["metadata"]["factory_command"] == command.session_root().to_string(),
+                "Merger session identity differs");
+            if observed["model"]["providerID"] != agent.profile.provider_id || observed["model"]["id"] != agent.profile.model_id {
+                ensure!(agent.continuation.is_some(), "Merger model differs from its pinned profile");
+                client.set_session_model(&session,&agent.profile.provider_id,&agent.profile.model_id).await?;
+            }
         }
         tokio::task::block_in_place(|| -> Result<()> {
             let mut commits=Vec::new();

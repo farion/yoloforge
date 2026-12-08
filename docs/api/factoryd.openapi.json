@@ -15071,6 +15071,297 @@
         }
       }
     },
+    "/v1/directs/{id}": {
+      "delete": {
+        "operationId": "delete_v1_directs_id",
+        "tags": [
+          "direct_routes"
+        ],
+        "summary": "Delete",
+        "description": "Implemented by `direct_routes::delete` in `crates/factoryd/src/direct_routes.rs`.",
+        "x-rust-handler": "direct_routes::delete",
+        "x-rust-source": "crates/factoryd/src/direct_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.directs.Direct"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.directs.DeleteDirect"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/commands/{id}/session-options": {
+      "get": {
+        "operationId": "get_v1_commands_id_session_options",
+        "tags": [
+          "direct_routes"
+        ],
+        "summary": "Session options",
+        "description": "Implemented by `direct_routes::session_options` in `crates/factoryd/src/direct_routes.rs`.",
+        "x-rust-handler": "direct_routes::session_options",
+        "x-rust-source": "crates/factoryd/src/direct_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.directs.SessionOptions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_v1_commands_id_session_options",
+        "tags": [
+          "direct_routes"
+        ],
+        "summary": "Set session options",
+        "description": "Implemented by `direct_routes::set_session_options` in `crates/factoryd/src/direct_routes.rs`.",
+        "x-rust-handler": "direct_routes::set_session_options",
+        "x-rust-source": "crates/factoryd/src/direct_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.directs.SetSessionOptions"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/directs/{id}/finish": {
       "get": {
         "operationId": "get_v1_directs_id_finish",
@@ -35099,6 +35390,19 @@
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/directs.rs"
       },
+      "protocol.directs.DeleteDirect": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/directs.rs"
+      },
       "protocol.directs.Direct": {
         "type": "object",
         "properties": {
@@ -35397,6 +35701,61 @@
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/directs.rs"
       },
+      "protocol.directs.SessionOptionChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "model": {
+                "$ref": "#/components/schemas/protocol.models.ModelSelection"
+              }
+            },
+            "required": [
+              "model"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "optional_mcps": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "optional_mcps"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "x-rust-source": "crates/factory-protocol/src/directs.rs"
+      },
+      "protocol.directs.SessionOptions": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/protocol.models.ModelSelection"
+          },
+          "optional_mcps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mcp_editable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model",
+          "optional_mcps",
+          "mcp_editable"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/directs.rs"
+      },
       "protocol.directs.SetDirectArchived": {
         "type": "object",
         "properties": {
@@ -35410,6 +35769,23 @@
         "required": [
           "request_id",
           "archived"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/directs.rs"
+      },
+      "protocol.directs.SetSessionOptions": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "change": {
+            "$ref": "#/components/schemas/protocol.directs.SessionOptionChange"
+          }
+        },
+        "required": [
+          "request_id",
+          "change"
         ],
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/directs.rs"

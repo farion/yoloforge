@@ -40,6 +40,19 @@ impl Store {
         self.prompt_direct_with_runner_support(id, body, true)
     }
 
+    pub fn delete_direct(&self, id: CommandId, body: DeleteDirect) -> Result<Direct> {
+        self.mutate(body.request_id, &format!("direct.delete/{id}"), &body, |tx| {
+            let direct = load(tx, id)?;
+            if direct.release_agent { return Err(StoreError::Invalid("Der Projekt-Engineer kann hier nicht gelöscht werden.")); }
+            if busy(tx, &direct)? {
+                return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
+            }
+            tx.execute("UPDATE directs SET deleted=true WHERE id=$1", [id.to_string()])?;
+            event(tx, "direct.deleted", id.to_string(), &direct)?;
+            Ok(direct)
+        })
+    }
+
     pub(crate) fn prompt_direct_with_runner_support(&self, id: CommandId, body: PromptDirect, runner_supports_directs: bool) -> Result<Direct> {
         self.mutate(body.request_id, &format!("direct.prompt/{id}"), &body, |tx| {
             let mut direct = load(tx, id)?;
@@ -385,7 +398,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     let selection = direct.selection.as_ref().ok_or(StoreError::Internal)?;
     let previous = direct.root_command_id.and(direct.current_command_id);
     let mut skills = super::skills::selected(tx, direct.project_id)?;
-    let mcps = if let Some(root) = direct.root_command_id {
+    let mut mcps = if let Some(root) = direct.root_command_id {
         let first=super::command_storage::load(tx,root)?;
         let spec = first.agent_spec.ok_or(StoreError::Internal)?;
         skills = skills.for_session_prompt(&spec).ok_or(StoreError::Invalid("Direct skills are no longer granted"))?;
@@ -393,6 +406,11 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     } else {
         turn.mcps.ok_or(StoreError::Internal)?
     };
+    let mut model = selection.model.clone();
+    if let Some(root) = direct.root_command_id {
+        model = super::session_options::model(tx, root)?.or(model);
+        mcps = super::session_options::mcps(tx, root, direct.project_id)?.unwrap_or(mcps);
+    }
     let user_prompt = if turn.prompt.trim().is_empty() { String::new() } else { turn.prompt };
     let prompt = if user_prompt.is_empty() { embedded_prompt!("shared/direct-attachments.md") } else { &user_prompt };
     // Include the current role on continuations too: existing Release-Agent
@@ -406,7 +424,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
         expected_revision: owner.revision,
         kind: CommandKind::RunAgent,
         prompt: Some(prompt),
-    }, previous, role(direct), selection.model.as_ref(), Some((&skills, &mcps)), None, false, None)?;
+    }, previous, role(direct), model.as_ref(), Some((&skills, &mcps)), None, false, None)?;
     let agent = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
     agent.user_prompt = original;
     agent.files = turn.files;

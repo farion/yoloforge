@@ -477,17 +477,15 @@ impl Store {
             take_over(tx, &previous, &owner, &mut ticket)?;
         }
         let spec = previous.agent_spec.as_ref().ok_or(StoreError::Internal)?;
-        let model = ModelSelection {
+        let model = super::session_options::model(tx, root)?.unwrap_or_else(|| ModelSelection {
             access_id: spec.profile.provider_id.clone(),
             model_id: spec.profile.model_id.clone(),
-        };
+        });
         let skills = super::skills::selected(tx, owner.project_id)?
             .for_session_prompt(spec)
             .ok_or(StoreError::Invalid("Previous session skills are no longer available"))?;
-        let mcps = McpProfile {
-            local: spec.local_mcps.clone(),
-            remote: spec.remote_mcps.clone(),
-        };
+        let mcps = super::session_options::mcps(tx, root, owner.project_id)?
+            .unwrap_or_else(|| McpProfile::from_agent(spec));
         let mut command = Store::enqueue_manual_turn(
             tx,
             owner.id,

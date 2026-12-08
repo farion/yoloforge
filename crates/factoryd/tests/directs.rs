@@ -11,7 +11,8 @@ fn postgres_prompt_schema_survives_restart() {
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     let version: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0)).unwrap();
     assert_eq!(version, factoryd::store::SCHEMA_VERSION);
-    for table in ["deferred_manual_turns", "session_prompt_queue", "session_prompt_queue_seals"] {
+    for table in ["deferred_manual_turns", "session_prompt_queue", "session_prompt_queue_seals",
+        "session_model_overrides", "session_mcp_overrides", "session_optional_mcps"] {
         db.prepare(&format!("SELECT * FROM {table}")).unwrap();
     }
 }
@@ -43,6 +44,7 @@ fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
         images: vec![], files: vec![],
     };
     let prepare = store.prompt_direct(direct.id, first.clone()).unwrap().current_command_id.unwrap();
+    assert!(store.delete_direct(direct.id, DeleteDirect {request_id:RequestId::new()}).is_err());
     assert_eq!(store.prompt_direct(direct.id, first.clone()).unwrap().current_command_id, Some(prepare));
     assert!(store.prompt_direct(direct.id, PromptDirect { request_id: RequestId::new(), ..first }).is_err());
     let archive = |archived| SetDirectArchived { request_id: RequestId::new(), archived };
@@ -66,6 +68,11 @@ fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
     let state = store.list_directs(project.id).unwrap().pop().unwrap();
     assert_eq!(state.root_command_id, Some(agent.id));
     assert_eq!(state.state, DirectState::Open);
+    let options = store.session_options(agent.id).unwrap();
+    assert_eq!(options.model.model_id, "model");
+    assert!(options.optional_mcps.is_empty());
+    assert!(store.set_session_options(agent.id, SetSessionOptions {request_id:RequestId::new(),
+        change:SessionOptionChange::OptionalMcps(vec![])}, &[runner]).is_err());
     assert!(store.snapshot().unwrap().tickets.is_empty());
     assert!(store.set_direct_archived(direct.id, archive(false)).is_err());
     store.acknowledge(runner, agent.id, ack()).unwrap();
@@ -216,4 +223,12 @@ fn empty_direct_requires_confirmation_without_commands() {
     let snapshot = store.snapshot().unwrap();
     assert!(snapshot.commands.is_empty() && snapshot.tickets.is_empty());
     assert_eq!(snapshot.directs[0].id, direct.id);
+    let delete = DeleteDirect { request_id: RequestId::new() };
+    assert_eq!(store.delete_direct(direct.id, delete.clone()).unwrap().id, direct.id);
+    assert_eq!(store.delete_direct(direct.id, delete).unwrap().id, direct.id);
+    assert!(store.snapshot().unwrap().directs.is_empty());
+    assert!(store.list_directs(project.id).unwrap().is_empty());
+    assert!(matches!(store.set_direct_archived(direct.id, SetDirectArchived {
+        request_id: RequestId::new(), archived: false,
+    }), Err(factoryd::store::StoreError::NotFound)));
 }

@@ -731,11 +731,11 @@ async fn advance(
             "Session created; prompt not submitted yet",
         ));
     };
+    let model_matches = session["model"]["providerID"] == *provider && session["model"]["id"] == *model;
     ensure!(
         session["id"] == session_id
             && session["metadata"]["factory_command"] == command.session_root().to_string()
-            && session["model"]["providerID"] == *provider
-            && session["model"]["id"] == *model,
+            && (model_matches || spec.continuation.is_some() && !execution.prompt_attempted),
         "Session identity changed"
     );
     if !execution.matches_session_directory(&command, &session) {
@@ -751,14 +751,33 @@ async fn advance(
         }
         anyhow::bail!("OpenCode session directory no longer matches the pinned worktree");
     }
+    let mut scoped_mcp_update = false;
     if !execution.prompt_attempted {
         let observed = session.get("permissions").filter(|value| !value.is_null());
+        let scope = managed_mcp_denials();
+        let guarded = observed.and_then(|rules| rules.as_array()).is_some_and(|rules| rules.starts_with(&scope));
+        if guarded && args.managed_opencode.is_some() && !spec.read_only && !spec.discussion {
+            prepend_mcp_denials(&mut permissions, &scope);
+        }
         if !spec.discussion && (args.managed_opencode.is_some() || spec.repo_skills.is_some() || !skill_names.is_empty() || !mcp_names.is_empty())
             && permissions.as_ref() != observed
         {
-            if args.managed_opencode.is_some()
-                && continuation_permission_upgrade(spec, &skill_names, &mcp_names, observed)
-            {
+            let mcp_change = if let Some(continuation) = &spec.continuation {
+                let previous = journal.record(continuation.previous_command_id)?;
+                let prior = previous.as_ref().filter(|prior| prior.command.session_root() == command.session_root()
+                    && prior.command.stream_id == command.stream_id && prior.command.runner_id == command.runner_id
+                    && prior.command.ownership_epoch == command.ownership_epoch && prior.archive.finished)
+                    .and_then(|prior| prior.command.agent_spec.as_ref());
+                if let Some(prior) = prior.filter(|prior| !prior.read_only && !spec.read_only) {
+                    let mut old = prior.local_mcps.iter().map(crate::local_mcp::name).collect::<Result<Vec<_>>>()?;
+                    old.extend(prior.remote_mcps.iter().map(crate::local_mcp::remote_name).collect::<Result<Vec<_>>>()?);
+                    mcp_permission_change(&old, &mcp_names, observed, permissions.as_ref())
+                } else { false }
+            } else { false };
+            if args.managed_opencode.is_some() && mcp_change {
+                if !guarded { prepend_mcp_denials(&mut permissions, &scope); }
+                scoped_mcp_update = true;
+            } else if args.managed_opencode.is_some() && continuation_permission_upgrade(spec, &skill_names, &mcp_names, observed) {
                 client.set_session_permissions(&session_id, permissions.as_ref().context("Managed permissions missing")?).await?;
             } else {
                 return Ok(progress(&command, AgentPhase::Failed, "OpenCode meldet abweichende Integrationsfreigaben; kein Prompt gesendet"));
@@ -911,6 +930,16 @@ async fn advance(
                 "Previous assistant missing"
             );
             record.agent.as_mut().unwrap().previous_assistant = previous_assistant;
+            if scoped_mcp_update {
+                client.set_session_permissions(&session_id, permissions.as_ref().context("Managed permissions missing")?).await?;
+            }
+            if !model_matches {
+                let prior_spec = previous.command.agent_spec.as_ref().context("Previous model missing")?;
+                ensure!(session["model"]["providerID"] == prior_spec.profile.provider_id
+                    && session["model"]["id"] == prior_spec.profile.model_id,
+                    "OpenCode model is neither the previous nor the selected model");
+                client.set_session_model(&session_id, provider, model).await?;
+            }
         }
         if spec.discussion && session.get("permissions") != permissions.as_ref() {
             ensure!(spec.continuation.is_some(), "OpenCode did not apply discussion permissions");
@@ -1385,6 +1414,37 @@ fn final_response_follows_form(message: &serde_json::Value, summary: &str, bound
     })
 }
 
+fn managed_mcp_denials() -> Vec<serde_json::Value> {
+    ["yf-", "yfr-"].into_iter().flat_map(|prefix| [
+        serde_json::json!({"action":format!("{prefix}*_*"),"resource":"*","effect":"deny"}),
+        serde_json::json!({"action":"opencode_list_mcp_resources","resource":format!("{prefix}*"),"effect":"deny"}),
+        serde_json::json!({"action":"opencode_read_mcp_resource","resource":format!("{prefix}*"),"effect":"deny"}),
+    ]).collect()
+}
+
+fn prepend_mcp_denials(permissions: &mut Option<serde_json::Value>, scope: &[serde_json::Value]) {
+    let mut rules = scope.to_vec();
+    if let Some(serde_json::Value::Array(existing)) = permissions.take() { rules.extend(existing); }
+    *permissions = Some(serde_json::Value::Array(rules));
+}
+
+fn mcp_permission_change(old: &[String], new: &[String], observed: Option<&serde_json::Value>, desired: Option<&serde_json::Value>) -> bool {
+    fn split(names: &[String], rules: Option<&serde_json::Value>) -> Option<Vec<serde_json::Value>> {
+        let scope = factory_opencode::session_permissions(false, None, &[], names, false);
+        let rules = match rules { Some(rules) => rules.as_array()?.as_slice(), None => &[] };
+        let denials = managed_mcp_denials();
+        let mut rules = rules.strip_prefix(denials.as_slice()).unwrap_or(rules).to_vec();
+        if let Some(scope) = scope.as_ref().and_then(|rules| rules.as_array()) {
+            for rule in scope {
+                let position = rules.iter().position(|candidate| candidate == rule)?;
+                rules.remove(position);
+            }
+        }
+        Some(rules)
+    }
+    old != new && split(old,observed).zip(split(new,desired)).is_some_and(|(old,new)| old == new)
+}
+
 fn continuation_permission_upgrade(
     spec: &AgentSpec,
     skills: &[String],
@@ -1422,6 +1482,28 @@ fn continuation_permission_upgrade(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_change_requires_known_prior_scope_and_preserves_other_rules() {
+        let names = |name: &str| vec![name.to_owned()];
+        let old = names("old");
+        let new = names("new");
+        let extra = serde_json::json!({"action":"shell","resource":"*","effect":"ask"});
+        let permissions = |names: &[String]| {
+            let mut rules = factory_opencode::session_permissions(false,None,&[],names,true).unwrap();
+            rules.as_array_mut().unwrap().push(extra.clone());
+            rules
+        };
+        assert!(mcp_permission_change(&old,&new,Some(&permissions(&old)),Some(&permissions(&new))));
+        assert!(mcp_permission_change(&old,&[],Some(&permissions(&old)),Some(&permissions(&[]))));
+        let mut guarded = Some(permissions(&old));
+        prepend_mcp_denials(&mut guarded, &managed_mcp_denials());
+        assert!(mcp_permission_change(&old,&[],guarded.as_ref(),Some(&permissions(&[]))));
+        assert!(!mcp_permission_change(&old,&new,Some(&permissions(&new)),Some(&permissions(&new))));
+        let mut unrelated = permissions(&old);
+        unrelated.as_array_mut().unwrap().pop();
+        assert!(!mcp_permission_change(&old,&new,Some(&unrelated),Some(&permissions(&new))));
+    }
     use axum::{
         extract::{Request, State},
         response::IntoResponse,

@@ -6,8 +6,8 @@ use serde_json::json;
 #[derive(Default)]
 pub(crate) struct Options {
     runner: Option<RunnerId>,
-    model: Option<ModelSelection>,
-    mcps: Option<Vec<String>>,
+    pub(crate) model: Option<ModelSelection>,
+    pub(crate) mcps: Option<Vec<String>>,
 }
 
 fn pending(app: &App, path: &str) -> bool {
@@ -79,20 +79,9 @@ pub(crate) fn finish_menu(ui: &mut egui::Ui, app: &mut App, direct: &Direct) {
     }
 }
 
-pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct, prompt_blocked: bool,
-    footer: &mut crate::dialogs::SessionPromptFooter) -> Option<u64> {
-    let s = app.snapshot.clone()?;
-    let current = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id));
-    let busy = direct.current_command_id.is_some()
-        && current.is_none_or(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted));
-    if direct.state == DirectState::Archiving { ui.colored_label(MUTED,crate::tr!("Abschluss offen")); }
-    if prompt_blocked || direct.state != DirectState::Open {
-        return None;
-    }
-    let prompt_pending = pending(app, &format!("/v1/directs/{}/prompt", direct.id));
-    let archive_pending = pending(app, &format!("/v1/directs/{}/archive", direct.id));
-    let mut selection = None;
-    if direct.selection.is_none() {
+pub(crate) fn initial_choices(ui: Option<&mut egui::Ui>, app: &mut App, index: usize, direct: &Direct) -> Option<DirectSelection> {
+        if direct.selection.is_some() || direct.state != DirectState::Open { return None; }
+        let s = app.snapshot.clone()?;
         let project = s.projects.iter().find(|p| p.id == direct.project_id)?;
         let runners = s.runners.iter().filter(|r| project.runner_bindings.contains_key(&r.id)
             && r.connection == ConnectionState::Online && matches!(r.opencode, OpenCodeStatus::Ready { .. })
@@ -103,7 +92,9 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
             .or_else(|| runners.first().map(|r| r.id));
         let mut options = std::mem::take(&mut app.tabs[index].direct_options);
         let selected = options.runner.or(default);
-        ui.add_enabled_ui(!prompt_pending, |ui| ui.horizontal_wrapped(|ui| {
+        if let Some(ui) = ui {
+            let blocked = design::offline(app.online).or(design::pending(pending(app, &format!("/v1/directs/{}/prompt", direct.id))));
+            ui.add_enabled_ui(blocked.is_none(), |ui| ui.horizontal(|ui| {
             let runner = egui::ComboBox::from_id_salt(("direct-runner", direct.id))
                 .selected_text(runners.iter().find(|r| Some(r.id) == selected).map_or(crate::tr!("Kein verfügbarer Runner"), |r| r.name.as_str()))
                 .show_ui(ui, |ui| {
@@ -114,20 +105,157 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
                         }
                     }
                 }).response.on_hover_text("Runner").on_hover_cursor(egui::CursorIcon::PointingHand);
-            crate::model_settings::choice(ui, ("direct-model", direct.id), &app.models.ready_catalog(), &mut options.model, "Default", design::pending(prompt_pending));
-            design::disabled_tooltip(runner, design::pending(prompt_pending));
+            ui.allocate_ui(egui::vec2(ui.available_width().min(190.0), 0.0), |ui| {
+                crate::model_settings::choice(ui, ("direct-model", direct.id), &app.models.ready_catalog(), &mut options.model, "Default", blocked);
+            });
+            design::disabled_tooltip(runner, blocked);
             let mcps = egui::containers::menu::MenuButton::new("MCPs")
                 .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
                 .ui(ui, |ui| {
                     crate::mcp_settings::task_choices(ui, app, direct.project_id, &mut options.mcps);
                 }).0.on_hover_cursor(egui::CursorIcon::PointingHand);
-            design::disabled_tooltip(mcps, design::pending(prompt_pending));
-        }));
-        selection = options.runner.or(default).filter(|id| runners.iter().any(|r| r.id == *id))
+            design::disabled_tooltip(mcps, blocked);
+            }));
+        }
+        let selection = options.runner.or(default).filter(|id| runners.iter().any(|r| r.id == *id))
             .map(|runner_id| DirectSelection { runner_id, model: options.model.clone(), optional_mcps: options.mcps.clone() });
         app.tabs[index].direct_options = options;
+        selection
+}
+
+pub(crate) fn busy(s: &Snapshot, direct: &Direct) -> bool {
+    direct.current_command_id.is_some_and(|id| s.commands.iter().find(|c| c.id == id)
+        .is_none_or(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted)))
+}
+
+pub(crate) fn delete_blocker(app: &App, s: &Snapshot, direct: &Direct) -> Option<&'static str> {
+    let path = format!("/v1/directs/{}",direct.id);
+    design::offline(app.online).or(design::incompatible(!server_supports(s,DELETE_CAPABILITY)))
+        .or(design::pending(pending(app,&path) || pending(app,&format!("{path}/prompt"))))
+        .or(busy(s,direct).then_some(crate::tr!("Warte, bis der laufende OpenCode-Turn beendet ist.")))
+}
+
+pub(crate) fn confirm_delete(app: &mut App, direct: &Direct) {
+    app.dialog = Some(Dialog::form(crate::tr!("Direct löschen"),
+        crate::tr!("Diesen Direct löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten."),
+        "DELETE",format!("/v1/directs/{}",direct.id),json!(DeleteDirect {request_id:RequestId::new()})));
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum OptionKind { Model, Mcps }
+
+impl OptionKind {
+    pub(crate) fn title(self) -> &'static str { match self {
+        Self::Model => crate::tr!("Modell ändern"), Self::Mcps => crate::tr!("MCPs ändern"),
+    } }
+}
+
+pub(crate) struct OptionsDialog {
+    pub(crate) kind: OptionKind,
+    project: ProjectId,
+    initial: Option<CommandId>,
+    root: CommandId,
+    read: Option<u64>,
+    write: Option<u64>,
+    loaded: bool,
+    mcp_editable: bool,
+    model: Option<ModelSelection>,
+    mcps: Option<Vec<String>>,
+    error: Option<String>,
+}
+
+impl OptionsDialog {
+    pub(crate) fn open(app: &mut App, index: usize, initial: Option<&Direct>, kind: OptionKind) -> Self {
+        let tab = &app.tabs[index];
+        let mut dialog = Self { kind, project:tab.project, initial:initial.map(|d|d.id),
+            root:initial.map_or(tab.root,|d|d.root_command_id.unwrap_or(tab.root)), read:None, write:None,
+            loaded:initial.is_some(),mcp_editable:true,model:tab.direct_options.model.clone(),mcps:tab.direct_options.mcps.clone(),error:None };
+        if initial.is_none() {
+            if let Some(root) = tab.direct_id.and_then(|id|app.snapshot.as_ref()?.directs.iter().find(|d|d.id==id)?.root_command_id) {
+                dialog.root = root;
+            }
+            app.read(kind.title(),dialog.path());
+            if let Some(Dialog::Read {request,..})=app.dialog.take() { dialog.read = Some(request); }
+        }
+        dialog
     }
-    let blocked = design::pending(archive_pending || prompt_pending)
+
+    fn path(&self) -> String { format!("/v1/commands/{}/session-options",self.root) }
+
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
+        if let Some(result) = self.read.and_then(|id|app.responses.get(&id)) {
+            self.read = None;
+            match result.as_ref().ok().and_then(|value|serde_json::from_value::<SessionOptions>(value.clone()).ok()) {
+                Some(options) => {
+                    self.loaded = true;
+                    self.mcp_editable = options.mcp_editable;
+                    self.model = Some(options.model);
+                    self.mcps = Some(options.optional_mcps);
+                }
+                None => self.error = Some(result.as_ref().err().map(|error| error.message.clone())
+                    .unwrap_or_else(|| crate::tr!("Diese Session kann keine neuen Einstellungen annehmen.").into())),
+            }
+        }
+        if let Some(result) = self.write.and_then(|id|app.responses.get(&id)) {
+            if result.is_ok() { return true; }
+            self.error = result.as_ref().err().map(|error| error.message.clone());
+            self.write = None;
+        }
+        let blocked = design::offline(app.online).or(design::pending(self.write.is_some() || pending(app,&self.path())));
+        egui::ScrollArea::vertical().max_height((height-66.0).max(0.0)).show(ui, |ui| {
+            if self.read.is_some() {ui.spinner();}
+            if let Some(error) = &self.error {ui.colored_label(RED,error);}
+            if !self.loaded { return; }
+            if self.initial.is_none() {ui.label(crate::tr!("Gilt ab dem nächsten OpenCode-Turn."));}
+            match self.kind {
+                OptionKind::Model => design::settings_field(ui,crate::tr!("Modell"),|ui| {
+                    if self.initial.is_some() {
+                        crate::model_settings::choice(ui,"session-model",&app.models.ready_catalog(),&mut self.model,"Default",blocked);
+                    } else if let Some(current) = self.model.clone() {
+                        let catalog = app.models.ready_catalog();
+                        let label = crate::model_settings::label(&catalog,&current);
+                        crate::model_settings::choice(ui,"session-model",&catalog,&mut self.model,&label,blocked);
+                        if self.model.is_none() { self.model = Some(current); }
+                    }
+                }),
+                OptionKind::Mcps if self.mcp_editable => {
+                    ui.add_enabled_ui(blocked.is_none(), |ui|crate::mcp_settings::task_choices(ui,app,self.project,&mut self.mcps));
+                }
+                OptionKind::Mcps => {ui.label(crate::tr!("Diese Session erlaubt keine MCP-Tools."));}
+            }
+        });
+        if !self.loaded || matches!(self.kind, OptionKind::Mcps) && !self.mcp_editable {return false;}
+        let bottom = ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT;
+        if !design::settings_footer(ui,bottom,|ui| design::button(ui,egui::Button::new(crate::tr!("Speichern")),blocked).clicked()) {return false;}
+        if let Some(id) = self.initial {
+            if let Some(tab) = app.tabs.iter_mut().find(|t|t.direct_id == Some(id)) {
+                match self.kind {
+                    OptionKind::Model => tab.direct_options.model = self.model.clone(),
+                    OptionKind::Mcps => tab.direct_options.mcps = self.mcps.clone(),
+                }
+            }
+            return true;
+        }
+        let change = match self.kind {
+            OptionKind::Model => self.model.clone().map(SessionOptionChange::Model),
+            OptionKind::Mcps => self.mcps.clone().map(SessionOptionChange::OptionalMcps),
+        };
+        if let Some(change) = change {
+            self.write = Some(app.write(self.kind.title(),"PUT",self.path(),json!(SetSessionOptions {request_id:RequestId::new(),change})));
+        }
+        false
+    }
+}
+
+pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct, prompt_blocked: bool,
+    footer: &mut crate::dialogs::SessionPromptFooter) -> Option<u64> {
+    let s = app.snapshot.clone()?;
+    if direct.state == DirectState::Archiving { ui.colored_label(MUTED,crate::tr!("Abschluss offen")); }
+    if prompt_blocked || direct.state != DirectState::Open { return None; }
+    let path = format!("/v1/directs/{}",direct.id);
+    let busy = busy(&s,direct);
+    let selection = initial_choices(None, app, index, direct);
+    let blocked = design::pending(pending(app, &path) || pending(app, &format!("{path}/archive")) || pending(app, &format!("{path}/prompt")))
         .or((busy && !direct.root_command_id.is_some_and(|root| app.native_prompt_queue(root)))
             .then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
         .or((direct.selection.is_none() && selection.is_none()).then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")));
@@ -235,7 +363,22 @@ mod tests {
         app.backend.emit_for_test(crate::backend::Event::Request(request_id, Ok(json!(created))));
         app.receive();
         assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(created.id));
-        app.active_tab = 0;
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(DELETE_CAPABILITY.into());
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let trash = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-direct-trash"))).unwrap();
+        let _ = draw(&mut app, crate::tests::click_events(trash.center()));
+        assert!(matches!(app.dialog,Some(Dialog::Form(ref form)) if form.method == "DELETE"));
+        assert!(!app.settings.pending.iter().any(|r| r.method == "DELETE"));
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let confirm = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-direct-delete-confirm"))).unwrap();
+        let _ = draw(&mut app, crate::tests::click_events(confirm.center()));
+        let deletion = app.settings.pending.iter().find(|r| r.method == "DELETE").unwrap();
+        assert_eq!(deletion.path, format!("/v1/directs/{}", created.id));
+        let deletion = deletion.id;
+        app.backend.emit_for_test(crate::backend::Event::Request(deletion, Ok(json!(created))));
+        app.receive();
+        assert!(app.tabs.iter().all(|tab| tab.direct_id != Some(created.id)));
+        assert!(app.snapshot.as_ref().unwrap().directs.iter().all(|direct| direct.id != created.id));
         app.sessions_closed = true;
         let _ = draw(&mut app, vec![]);
         assert!(rect("test-manual-session-card", archived.id).is_some());
