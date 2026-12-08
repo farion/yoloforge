@@ -70,6 +70,18 @@ mod tests {
     }
 
     #[test]
+    fn release_wait_is_automatic_orchestrator_work_not_a_user_question() {
+        let state=TicketState::WaitingRelease;
+        assert_eq!(state.label_de(),"Wartet auf Release");
+        assert_eq!(state.label_en(),"Waiting for release");
+        assert_eq!(state.lifecycle(),TicketState::Backlog);
+        assert_eq!(state.overview(),IntentOverviewColumn::Orchestrator);
+        assert!(!state.requires_attention());
+        assert!(state.permits("cancel"));
+        assert!(!state.permits("answer"));
+    }
+
+    #[test]
     fn only_a_discussion_decision_permits_both_exits() {
         for &state in TicketState::ALL {
             assert_eq!(state.permits("implement") && state.permits("close"),
