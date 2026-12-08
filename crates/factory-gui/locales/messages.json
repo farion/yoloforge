@@ -1,4 +1,6 @@
 {
+  "Runner führt .factory/validate.sh aus (kein Agent-Auftrag)": ["Runner führt .factory/validate.sh aus (kein Agent-Auftrag)", "Runner is executing .factory/validate.sh (not an agent task)"],
+  "Prüfprotokoll öffnen": ["Prüfprotokoll öffnen", "Open validation log"],
   "Projektprüfung läuft": ["Projektprüfung läuft", "Project validation is running"],
   "Projektprüfung wartet auf Runner": ["Projektprüfung wartet auf Runner", "Project validation is waiting for a Runner"],
   "Projektprüfung fehlgeschlagen": ["Projektprüfung fehlgeschlagen", "Project validation failed"],

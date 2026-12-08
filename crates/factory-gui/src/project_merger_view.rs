@@ -26,6 +26,14 @@ pub(crate) fn open(app: &mut App, project: ProjectId) {
     }
 }
 
+pub(crate) fn open_validation(app:&mut App,project:ProjectId) {
+    if let Some(tab)=app.tabs.iter_mut().find(|t|t.merger && t.project==project) {
+        tab.merger_git_before=None;
+        tab.merger_git_next=None;
+    }
+    open(app,project);
+}
+
 pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerView,Failure>) {
     let Some(index)=app.tabs.iter().position(|t|t.merger && t.project==project) else {return;};
     match result {
@@ -349,7 +357,8 @@ impl TimelineStep {
                     format!("#{} · {}",progress.integration,reason.unwrap_or(status)))
             }
         };
-        crate::conversation::factory_step(ui,self.key(),&format!("Factory · {title} · {status}"),&details)
+        crate::conversation::factory_step_expanded(ui,self.key(),&format!("Factory · {title} · {status}"),&details,
+            matches!(self,Self::Validation(run) if run.state=="running"))
     }
 }
 

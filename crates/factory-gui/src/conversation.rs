@@ -2271,12 +2271,16 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
 }
 
 pub(crate) fn factory_step(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str) -> bool {
+    factory_step_expanded(ui,key,title,details,false)
+}
+
+pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str, expanded:bool) -> bool {
     let width=ui.available_width();
     let block=egui::Frame::new().fill(Color32::from_rgb(35,25,48))
         .inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {
             ui.set_min_width((width-24.0).max(1.0));
             egui::CollapsingHeader::new(RichText::new(title).monospace().color(Color32::from_rgb(218,190,250)))
-                .id_salt(("factory-step",key)).default_open(false).show(ui,|ui| {
+                .id_salt(("factory-step",key)).default_open(expanded).show(ui,|ui| {
                     ui.add(egui::Label::new(RichText::new(details).monospace()).wrap());
                 })
         });

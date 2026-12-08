@@ -151,7 +151,8 @@ final class ProjectSync {
             case "failed" -> "Reparatur fehlgeschlagen; automatischer Neustart ausstehend";
             case "succeeded" -> "Reparatur beendet; erneute Projektprüfung ausstehend";
             default -> phase.equals("failed")||phase.equals("script_error")?
-                "Automatische Fehlerbehebung wartet auf Start":"Vollständiges Protokoll im Merger";
+                "Automatische Fehlerbehebung wartet auf Start":phase.equals("running")?
+                "Runner führt .factory/validate.sh aus (kein Agent-Auftrag)":"Vollständiges Protokoll im Merger";
         };
         return "#"+check.optLong("integration")+" · "+status+
             (check.has("exit_code")&&!check.isNull("exit_code")?" · Exit "+check.optInt("exit_code"):"")+" · "+action;
