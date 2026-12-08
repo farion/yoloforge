@@ -1,6 +1,40 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn arbitrary_mcp_payloads_persist_once_and_keep_file_access_and_updates() {
+    let mut db=legacy_database();
+    let tx=db.transaction().unwrap();
+    migrate(&tx).unwrap();
+    let command=CommandId::new();
+    let mut message=json!({"id":"msg_unregistered","type":"assistant","content":[{
+        "type":"tool","name":"mcp_brand_new_server_and_method",
+        "state":{"status":"completed","input":{"new":{"values":[null,{},[],true,u64::MAX,i64::MIN,-0.0,0.0]}},
+            "metadata":{"arbitrary":{"provider":["new",null]}},
+            "content":[{"type":"resource","uri":"file:///mcp-result","mime":"text/plain",
+                "unknown":{"new":true}}],
+            "structuredContent":{"media":[{"mime":"image/png","data":"AA=="}]}}
+    }]});
+    let seq=super::super::insert_archive_message(&tx,command,"msg_unregistered","initial",1,1,&message,1000).unwrap();
+    assert!(native_value_exact_eq(&load(&tx,&[seq]).unwrap()[&seq],&message));
+    let count:u64=tx.query_row("SELECT COUNT(*) FROM archive_native_content_tool_payload WHERE sequence=$1",
+        [seq],|r|r.get(0)).unwrap();
+    assert!(count>20);
+    let legacy_state:i64=tx.query_row("SELECT state_state::bigint FROM archive_native_content WHERE sequence=$1",
+        [seq],|r|r.get(0)).unwrap();
+    assert_eq!(legacy_state,0,"tool data must not be duplicated in the historical typed columns");
+    let found:bool=tx.query_row(&super::super::archive_file_reference_query(),
+        params![seq,b"file:///mcp-result".to_vec()],|r|r.get(0)).unwrap();
+    assert!(found);
+    let inline:bool=tx.query_row(&super::super::archive_header_query(
+        "SELECT has_inline_attachment FROM archive_messages WHERE sequence=$1"),[seq],|r|r.get(0)).unwrap();
+    assert!(inline,"inline MIME/data siblings in open tool payloads must remain purgeable");
+    message["content"][0]["state"]["new_future_option"]=json!({"not_in_any_schema":[1,2,3]});
+    super::super::update_archive_message(&tx,seq,"updated",&message,1100).unwrap();
+    assert!(native_value_exact_eq(&load(&tx,&[seq]).unwrap()[&seq],&message));
+    tx.commit().unwrap();
+}
+
 fn legacy_database()->Connection {
     legacy_database_at(std::path::Path::new(":memory:"))
 }
