@@ -13,6 +13,9 @@ use serde_json::Value;
 use std::{collections::BTreeMap, fmt, path::Path};
 
 mod opencode;
+pub mod sidecar;
+
+pub use sidecar::SidecarClient;
 
 /// Allowed `session_items` kinds besides `inbox`, `form` and `permission`.
 pub const LATEST_ASSISTANT: &str = "message?type=assistant&order=desc&limit=1";
@@ -20,12 +23,14 @@ pub const LATEST_ASSISTANT: &str = "message?type=assistant&order=desc&limit=1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendKind {
     OpenCode,
+    ClaudeCode,
 }
 
 impl fmt::Display for BackendKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::OpenCode => "opencode",
+            Self::ClaudeCode => "claude-code",
         })
     }
 }
@@ -165,20 +170,30 @@ pub trait AgentBackend {
 /// Static dispatch over the available backends.
 pub enum Backend {
     OpenCode(OpenCodeClient),
+    Sidecar(SidecarClient),
 }
 
 macro_rules! each {
     ($self:ident, $b:ident => $e:expr) => {
         match $self {
             Backend::OpenCode($b) => $e,
+            Backend::Sidecar($b) => $e,
         }
     };
 }
 
 impl Backend {
-    /// Reads a private service registration file.
+    /// Reads a private service registration file; `protocol` selects the sidecar client.
     pub fn from_registration(path: &Path) -> Result<Self> {
-        OpenCodeClient::from_registration(path).map(Self::OpenCode)
+        let registration: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        match registration["protocol"].as_str() {
+            None => OpenCodeClient::from_registration(path).map(Self::OpenCode),
+            Some(sidecar::PROTOCOL) => SidecarClient::new(
+                registration["url"].as_str().unwrap_or_default().into(),
+                registration["token"].as_str().unwrap_or_default().into(),
+            ).map(Self::Sidecar),
+            Some(other) => anyhow::bail!("Unbekanntes Agenten-Backend-Protokoll {other}"),
+        }
     }
     pub fn from_credentials(url: String, password: String) -> Result<Self> {
         OpenCodeClient::from_credentials(url, password).map(Self::OpenCode)
