@@ -344,7 +344,8 @@ Upstream-Diff klein und das Verhalten unverändert zu halten:
 | `DELETE /v1/sessions/{id}` | nur mit Capability `SessionDelete` |
 | `GET /v1/active` | `{data:{"<id>":true}}` |
 | `POST /v1/sessions/{id}/prompts` | `{id,text,images,files,delivery}`; idempotent per Prompt-`id`, Antwort enthält `id` und `text` zur Read-back-Prüfung |
-| `GET /v1/sessions/{id}/messages?cursor&limit≤16&order` | Seite im Archivschema |
+| `GET /v1/sessions/{id}/inbox` | angenommene, noch nicht zugestellte Prompts `{id,type,delivery,payload:{text,metadata}}` |
+| `GET /v1/sessions/{id}/messages?cursor&limit≤64&order&type` | Seite im Archivschema; `type=assistant&order=desc&limit=1` ersetzt `LATEST_ASSISTANT` |
 | `GET /v1/sessions/{id}/messages/{mid}` | eine Nachricht oder 404 |
 | `GET /v1/sessions/{id}/requests?kind=permission\|form` | offene Anfragen |
 | `GET /v1/sessions/{id}/requests/{rid}` | Details oder 404 |
