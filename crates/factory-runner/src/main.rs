@@ -168,17 +168,20 @@ async fn report(
             "Factory bundle receipt differs"
         );
     }
-    if termination::process(client, journal, &mut record, args, registration).await? {
+    if termination::process(client, journal, &mut record, args, registration).await
+        .with_context(|| format!("Checking termination before reporting command {}", record.command.id))? {
         return Ok(());
     }
-    if containment::control(client, journal, &mut record, args, registration).await? {
+    if containment::control(client, journal, &mut record, args, registration).await
+        .with_context(|| format!("Checking runtime control before reporting command {}", record.command.id))? {
         return Ok(());
     }
     if containment::ready(&record, args).await.is_err() {
         client.observe_agent(record.command.runner_id,registration,record.command.id,&ObserveAgent {ownership_epoch:record.command.ownership_epoch,progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),phase:AgentPhase::Unknown,summary:"Contained runtime identity/state unavailable; local result retained and stream reserved".into()}}).await?;
         return Ok(());
     }
-    if !compaction::process(client, journal, &mut record, args, registration, false).await? {
+    if !compaction::process(client, journal, &mut record, args, registration, false).await
+        .with_context(|| format!("Checking compaction before reporting command {}", record.command.id))? {
         return Ok(());
     }
     let archived = if publication::is_approved_publication(&record.command) {
@@ -199,7 +202,8 @@ async fn report(
         archived?;
         return Ok(());
     }
-    sync_excerpt(client, registration, &record).await?;
+    sync_excerpt(client, registration, &record).await
+        .with_context(|| format!("Reporting session excerpt for command {}", record.command.id))?;
     if matches!(&record.result, Some(CommandOutput::Agent { agent })
         if publication_was_confirmed(&agent.summary))
     {
@@ -251,7 +255,7 @@ async fn report(
     {
         return Ok(());
     }
-    delivered?;
+    delivered.with_context(|| format!("Reporting result for command {}", record.command.id))?;
     record.reported = true;
     tokio::task::block_in_place(|| journal.save(&record))?;
     // Cleanup failure must not replay the result; idle backfill retries it.
@@ -1310,6 +1314,11 @@ async fn run(mut args: Args) -> Result<()> {
                             // Dispatch can discover an expired lease before the
                             // independent heartbeat does. Keep the journal and
                             // reacquire the lease before polling the same work.
+                            registration = None;
+                            delay = Duration::from_secs(3);
+                        }
+                        Some(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, code: None, .. }) => {
+                            eprintln!("Factory returned an unstructured 404 during command processing; renewing runner registration, journal retained: {error:#}");
                             registration = None;
                             delay = Duration::from_secs(3);
                         }
