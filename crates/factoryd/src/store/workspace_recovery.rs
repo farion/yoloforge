@@ -69,14 +69,23 @@ fn workspace_retry_due(now: u64, updated: u64, ready: bool) -> bool {
     ready && now.saturating_sub(updated) >= 60_000
 }
 
+fn reevaluate_recovery(state: TicketState, outcome: &str, now: u64, updated: u64) -> bool {
+    state == TicketState::RecoveryQueued
+        && !matches!(outcome, "pending" | "repair" | "awaiting clarification")
+        && now.saturating_sub(updated) >= 60_000
+}
+
 fn escalate_agent(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str) -> Result<()> {
     report_blocker(tx, ticket, why, None)
 }
 
 fn report_blocker(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str, solution: Option<IntentSolution>) -> Result<()> {
     ticket.status = TicketState::RecoveryQueued;
-    super::routing::note(tx, ticket, &format!("Orchestrator: Eingriff erforderlich. {why}"))?;
-    super::desktop::report_intent_problem(tx, ticket, why, solution)
+    super::routing::note(tx, ticket,
+        &format!("Orchestrator prüft die Wiederaufnahme erneut: {why}"))?;
+    // Keep the concrete cause in diagnostics, not as a manual retry demand.
+    let _ = solution;
+    Ok(())
 }
 
 impl Store {
@@ -305,8 +314,10 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             continue;
         }
         let clarified = previous.as_ref().is_some_and(|e| e.outcome == "clarified" && e.revision == t.revision);
+        let reevaluate = previous.as_ref().is_some_and(|e|
+            reevaluate_recovery(t.status, &e.outcome, super::super::unix_ms(), t.updated_unix_ms));
         let clarification = super::questions::clarification_answer(tx, &t, "Recovery")?;
-        if let Some(mut e) = previous.filter(|_| !clarified) {
+        if let Some(mut e) = previous.filter(|_| !clarified && !reevaluate) {
             if e.outcome != "pending" && e.outcome != "repair" {
                 continue;
             }
@@ -441,29 +452,6 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                 }
             }
             save(tx, failed.id, t.id, &e)?;
-            continue;
-        }
-        if agent && tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.session_recovered')",
-            [t.id.to_string()], |r| r.get::<_, bool>(0))?
-        {
-            escalate_agent(tx, &mut t, "Die automatische Fortsetzung ist fehlgeschlagen. Es wird kein weiterer Versuch gestartet.")?;
-            continue;
-        }
-        // No recursive repair storms, and at most three evaluated failures per intent.
-        let blocked: bool = tx.query_row(
-            "SELECT
-            (SELECT COUNT(*) FROM workspace_recoveries WHERE ticket_id=$1)>=3 OR
-            EXISTS(SELECT 1 FROM workspace_recoveries WHERE repair_ticket_id=$1)",
-            [t.id.to_string()],
-            |r| r.get(0),
-        )?;
-        if blocked && !clarified {
-            super::routing::note(
-                tx,
-                &mut t,
-                "Orchestrator: Recovery-Grenze erreicht; manuellen Eingriff prüfen",
-            )?;
-            super::desktop::require_intent_attention(tx, &t, "Die Grenze für automatische Reparaturversuche ist erreicht.")?;
             continue;
         }
         let Some(controller) = super::question_orchestrator::controller(tx, p)? else {
