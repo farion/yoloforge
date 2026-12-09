@@ -2576,7 +2576,7 @@ mod tests {
         let mut inbox_only = running.clone();
         inbox_only.id = TicketId::new();
         inbox_only.project_id = project.id;
-        inbox_only.status = TicketState::RecoveryQueued;
+        inbox_only.status = TicketState::HandoffBlocked;
         s.intent_problems.push(factory_protocol::IntentProblem {
             ticket_id: inbox_only.id,
             command_id: run.id,

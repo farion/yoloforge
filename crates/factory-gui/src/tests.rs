@@ -999,7 +999,7 @@ fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
     let project = app.settings.project.unwrap();
     let (ticket, command, question) = {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.tickets[0].status=TicketState::RecoveryQueued;
+        snapshot.tickets[0].status=TicketState::HandoffBlocked;
         let ticket = snapshot.tickets[0].id;
         let command = snapshot.commands[0].id;
         snapshot.questions[0].orchestration_note = QUESTION_AUTOMATION_PENDING.into();
@@ -7879,7 +7879,7 @@ fn task_tabs_show_project_counts_active_selection_and_separate_lists() {
     let mut failure = snapshot.tickets[0].clone();
     failure.id = TicketId::new();
     failure.title = "Fehler bleibt aktuell".into();
-    failure.status = TicketState::RecoveryQueued;
+    failure.status = TicketState::HandoffBlocked;
     failure.execution_command = None;
     snapshot.tickets.push(failure);
     let mut foreign = snapshot.tickets[0].clone();
@@ -12219,6 +12219,7 @@ fn automatic_progress_resolves_stale_intent_attention_without_reading_the_note()
         (TicketState::SnapshotRetry,0),
         (TicketState::InProgress,0),
         (TicketState::RecoveryQueued,1),
+        (TicketState::HandoffBlocked,1),
     ] {
         snapshot.tickets[0].status=state;
         snapshot.tickets[0].routing_note="An arbitrary explanation must not reopen an alert.".into();
