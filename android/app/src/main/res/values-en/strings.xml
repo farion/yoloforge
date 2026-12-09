@@ -4,6 +4,7 @@
     <string name="open_code_thinking">Thinking …</string>
     <string name="open_code_retry_scheduled">Model request: retry scheduled (attempt %1$d)</string>
     <string name="open_code_details">OpenCode details</string>
+    <string name="open_code_empty_assistant">Model response without text · %1$s</string>
     <string name="open_code_full_tool">… Show full tool call</string>
     <string name="open_code_tool_title">Tool call</string>
     <string name="open_code_close_tool">Close tool call</string>
