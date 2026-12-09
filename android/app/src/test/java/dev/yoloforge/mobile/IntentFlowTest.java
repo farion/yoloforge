@@ -452,23 +452,27 @@ public final class IntentFlowTest {
     }
 
     @Test public void overviewQuestionsTakePriorityOverWaitingAcceptance() throws Exception {
-        JSONObject ticket=new JSONObject().put("status","waiting_runner");
-        JSONObject other=new JSONObject().put("status","waiting_runner");
-        JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket).put(other));
+        JSONObject ticket=new JSONObject().put("status","waiting_runner").put("project_id","demo");
+        JSONObject other=new JSONObject().put("status","waiting_runner").put("project_id","demo");
+        JSONObject blockedElsewhere=new JSONObject().put("status","blocked").put("project_id","elsewhere");
+        JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket).put(other).put(blockedElsewhere));
         IntentFlow flow=new IntentFlow(snapshot);
-        assertEquals(R.drawable.ic_clock,flow.overviewAttention(null).icon());
+        assertNull(flow.overviewAttention(null));
+        assertEquals(R.drawable.ic_clock,flow.overviewAttention("demo").icon());
         ticket.put("status","waiting_acceptance");
-        assertEquals(R.drawable.ic_check_circle,flow.overviewAttention(null).icon());
+        assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("demo").icon());
         other.put("status","implementation_needs_reply");
-        assertEquals(R.drawable.ic_question,flow.overviewAttention(null).icon());
+        assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
         ticket.put("status","blocked");
-        assertEquals(R.drawable.ic_warning_circle,flow.overviewAttention(null).icon());
+        assertEquals(R.drawable.ic_warning_circle,flow.overviewAttention("demo").icon());
 
-        JSONObject navigation=new JSONObject().put("overview_attention","questions").put("overview_waiting_acceptance",true);
+        JSONObject navigation=new JSONObject().put("project_id","demo")
+            .put("overview_attention","questions").put("overview_waiting_acceptance",true);
         snapshot.put("_navigation",navigation);
-        assertEquals(R.drawable.ic_check_circle,flow.overviewAttention(null).icon());
+        assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("demo").icon());
+        assertEquals(R.drawable.ic_warning_circle,flow.overviewAttention("elsewhere").icon());
         navigation.put("overview_waiting_acceptance",false);
-        assertEquals(R.drawable.ic_question,flow.overviewAttention(null).icon());
+        assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
     }
 
     @Test public void automaticActivityHasNoOpenUserTaskAndTerminalRunsAreHistory() throws Exception {

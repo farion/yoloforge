@@ -90,7 +90,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private Section section=Section.OVERVIEW;
     private final SectionBackground sectionBackground=new SectionBackground();
     private boolean sessionArchive;
-    private boolean overviewOnlyProject;
     private boolean overviewPreview=true;
     private boolean overviewSession;
     private static final String[] OVERVIEW_STAGES={"Orchestrator","Implementer","Validierung","Warten auf Abnahme"};
@@ -196,7 +195,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         getOnBackPressedDispatcher().addCallback(this,detailNavigation);
         getOnBackPressedDispatcher().addCallback(this,drawerBack);
         if(saved!=null){restoreBase=saved.getString("factory");selectProject(saved.getString("project"));restoreCompose=saved.getBoolean("compose");archiveCommand=saved.getString("archive");archiveAfter=saved.getLong("archiveAfter");if(saved.containsKey("archiveRevision"))archiveRevision=saved.getLong("archiveRevision");}
-        if(saved!=null){String previous=saved.getString("section",Section.OVERVIEW.name());section=switch(previous){case "INBOX","NOTIFICATIONS" -> Section.OVERVIEW; case "DIAGNOSE" -> Section.LOG; default -> Section.valueOf(previous);};sessionArchive=saved.getBoolean("sessionArchive");overviewOnlyProject=saved.getBoolean("overviewOnlyProject");}
+        if(saved!=null){String previous=saved.getString("section",Section.OVERVIEW.name());section=switch(previous){case "INBOX","NOTIFICATIONS" -> Section.OVERVIEW; case "DIAGNOSE" -> Section.LOG; default -> Section.valueOf(previous);};sessionArchive=saved.getBoolean("sessionArchive");}
         if(saved!=null){openTicket=saved.getString("openTicket");openRun=saved.getString("openRun");overviewPreview=saved.getBoolean("overviewPreview",true);restoreEdit=saved.getString("editIntent");}
         if(saved!=null){
             overviewSession=saved.getBoolean("overviewSession");overviewStage=saved.getInt("overviewStage");
@@ -549,8 +548,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         addControl(rows,controls,true);
         navigationRow(rows,R.drawable.ic_list_checks,"Alle Projekte auswählen",false,0,()->projectPage(null));
         intentShortcut(rows,project);
-        navigationRow(rows,R.drawable.ic_list_checks,"Intents",section==Section.INTENTS,0,this::project);
         IntentFlow flow=new IntentFlow(snapshot);
+        LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",section==Section.OVERVIEW,0,AMBER,this::overview);
+        actionAvailability(overviewRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Overview");
+        overviewIndicator(flow,overviewRow);
+        navigationRow(rows,R.drawable.ic_list_checks,"Intents",section==Section.INTENTS,0,this::project);
         LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",section==Section.SESSIONS,0,BLUE,this::sessionList);
         ImageButton quickDirect=iconButton(directsRow,R.drawable.ic_plus,"Neues Direct",()->{
             closeFlyout();createDirect();
@@ -578,9 +580,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         View space=new View(this);rows.addView(space,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"FACTORY");
-        navigationRow(rows,R.drawable.ic_squares_four,"Overview",section==Section.OVERVIEW,0,this::overview);
-        LinearLayout overviewRow=(LinearLayout)rows.getChildAt(rows.getChildCount()-1);
-        overviewIndicator(flow,overviewRow);
         navigationRow(rows,R.drawable.ic_hard_drives,"Infrastructure",section==Section.INFRASTRUCTURE,0,this::infrastructure);
         navigationRow(rows,R.drawable.ic_chart_line,"Log",section==Section.LOG,0,this::showLog);
         View appSpace=new View(this);rows.addView(appSpace,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
@@ -669,8 +668,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         selectProject(id);
         try{vault.put("project-choice:"+api().base,new JSONObject().put("id",id));}
         catch(Exception ignored){toast("Projektauswahl konnte nicht gespeichert werden.");}
-        if(Arrays.asList(Section.INTENTS,Section.SESSIONS,Section.ACTIVITY,Section.RELEASES).contains(section)
-            || section==Section.OVERVIEW&&overviewOnlyProject){
+        if(section==Section.OVERVIEW){
+            closeFlyout();overview(true);
+        }else if(Arrays.asList(Section.INTENTS,Section.SESSIONS,Section.ACTIVITY,Section.RELEASES).contains(section)){
             Section current=section;
             closeFlyout();showSection();
             frame.post(()->{if(section==current)openFlyout();});
@@ -1019,7 +1019,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(pending!=null&&!candidate.base.equals(pending.getString("base"))){
                         ui(()->finish("Ein ausstehender Auftrag gehört zu einer anderen Factory."));return;
                     }
-                    JSONObject fresh=candidate.view(new JSONObject().put("view","overview"));
+                    JSONObject fresh=candidate.view(new JSONObject().put("view","metadata"));
                     ui(()->{
                         if(signInAttempt!=this)return;
                         try{
@@ -1154,7 +1154,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return loadSnapshot(client,query,true);
     }
     private JSONObject loadSnapshot(Api client,JSONObject query,boolean fullIntent)throws Exception{
-        if(!query.has("view"))query.put("view","overview");
+        if(!query.has("view"))query.put("view","metadata");
         JSONObject fresh=client.view(query);
         String intent=query.optString("intent","");
         if(!intent.isEmpty()){
@@ -1186,7 +1186,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void addNavigationScope(JSONObject query)throws org.json.JSONException{
         if(projectId!=null){
             query.put("navigation_project",projectId);
-            if(overviewOnlyProject)query.put("overview_project",projectId);
+            query.put("overview_project",projectId);
         }
     }
     /** A navigation/filter change reads one page. Never accumulate a history in memory. */
@@ -1194,7 +1194,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         try{
             JSONObject wanted=new JSONObject().put("view",view).put("q",query).put("role",role)
                 .put("closed",closed).put("bucket",bucket).put("page_size",25);
-            if(projectId!=null&&(!"overview".equals(view)||overviewOnlyProject))wanted.put("project",projectId);
+            if(projectId!=null)wanted.put("project",projectId);
             addNavigationScope(wanted);
             String key=wanted.toString();
             if(!key.equals(viewKey)){viewKey=key;viewQuery=wanted;}
@@ -1269,6 +1269,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static String syncPath(String project){return "/v1/projects/"+project+"/sync-repair";}
     private boolean separateSyncStatus(){return new IntentFlow(snapshot).supports(ProjectSync.STATUS_CAPABILITY);}
     private void selectProject(String project){
+        if(!Objects.equals(projectId,project)){
+            overviewScrolls=null;
+            Arrays.fill(overviewScrollY,0);
+            overviewStage=0;
+        }
         projectId=project;
         syncStatus.select(projectId,IntentFlow.field(snapshot,"boot_id"));
     }
@@ -2244,10 +2249,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(scroll.isLaidOut())overviewScrollY[i]=scroll.getScrollY();
         }
     }
-    private void overview(){
+    private void overview(){overview(false);}
+    private void overview(boolean reopenMenu){
         section=Section.OVERVIEW;
-        if(!scopedView("overview","","",false,"active",this::overview))return;
-        section=Section.OVERVIEW;sectionScreen("Overview",false);
+        if(projectId==null){
+            viewQuery=new JSONObject();viewKey="";
+            sectionScreen("Overview");
+            text("Wähle im Menü ein Projekt aus.");
+            return;
+        }
+        if(!scopedView("overview","","",false,"active",()->overview(reopenMenu)))return;
+        sectionScreen("Overview",false);
+        if(reopenMenu)frame.post(()->{if("Overview".equals(screenTitle))openFlyout();});
         pageNavigation(this::overview);
         int count=OVERVIEW_STAGES.length;
         OverviewLane[] lanes=new OverviewLane[count];
@@ -2292,9 +2305,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void showOverviewOptions(View anchor,Runnable render){
         OverflowMenu.open(anchor,menu->{
-            boolean hasProject=find("projects",projectId)!=null;
-            menu.toggle("Nur aktuelles Projekt",overviewOnlyProject&&hasProject,
-                hasProject?null:"Wähle zuerst ein Projekt aus.",checked->{overviewOnlyProject=checked;render.run();});
             menu.toggle("Aktuellen Session-Text in den Kacheln anzeigen",overviewPreview,null,
                 checked->{overviewPreview=checked;render.run();});
         });
@@ -2305,7 +2315,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         List<List<JSONObject>> lanes=new ArrayList<>();
         for(String title:OVERVIEW_STAGES)lanes.add(new ArrayList<>());
         for(JSONObject t:records(array("tickets"))){
-            if(overviewOnlyProject&&projectId!=null&&!projectId.equals(t.optString("project_id")))continue;
+            if(!Objects.equals(projectId,t.optString("project_id")))continue;
             int stage=flow.stage(t);
             if(stage>=0)lanes.get(stage).add(t);
         }
@@ -2320,8 +2330,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){
-        if(!online)return;
-        IntentFlow.OverviewAttention attention=flow.overviewAttention(overviewOnlyProject?projectId:null);
+        if(!online||projectId==null)return;
+        IntentFlow.OverviewAttention attention=flow.overviewAttention(projectId);
         if(attention==null)return;
         ImageView status=icon(attention.icon(),attention.color);
         status.setTooltipText(attention.hint);row.setContentDescription("Overview · "+attention.hint);

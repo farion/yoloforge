@@ -1,10 +1,10 @@
 //! Live task flow. Motion follows observed states, never simulated progress.
 use crate::{
-    app::{App, BLUE, GREEN, MUTED},
+    app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED},
     design,
     model::{
         command_project, current_intent_run, intent_analyzing, intent_run_role, needs_answer,
-        session_status, task_command, task_display_status, task_intent_source, task_intent_text,
+        session_status, task_command, task_display_status, task_intent_source, task_intent_text, Page,
     },
 };
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -37,12 +37,27 @@ pub(crate) enum FactoryAttention {
     Blocked,
 }
 
+pub(crate) fn navigation(ui: &mut egui::Ui, selected: bool, attention: Option<FactoryAttention>, motion: bool) -> egui::Response {
+    let page = Page::Overview;
+    let (icon, color, hint) = match attention {
+        Some(FactoryAttention::Working) => return design::navigation_row_with_activity(
+            ui, page.icon(), page.title(), selected, motion, BLUE, crate::tr!("Factory arbeitet")),
+        Some(FactoryAttention::Blocked) => (icons::WARNING_CIRCLE, RED, crate::tr!("Blockierte oder fehlgeschlagene Intents")),
+        Some(FactoryAttention::Waiting) => (icons::CLOCK, PURPLE, crate::tr!("Wartende Intents")),
+        Some(FactoryAttention::Questions) => (icons::QUESTION, AMBER, crate::tr!("Antwort oder Entscheidung erforderlich")),
+        Some(FactoryAttention::WaitingAcceptance) => (design::ACCEPTANCE_ICON, AMBER, crate::tr!("Warten auf Abnahme")),
+        Some(FactoryAttention::Completed) => (icons::CHECK_CIRCLE, GREEN, crate::tr!("Nur erledigte Intents")),
+        None => return design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected, None),
+    };
+    design::navigation_row_with_status_icon(ui, page.icon(), page.title(), selected, icon, color, hint)
+}
+
 pub(crate) fn factory_attention(
     s: &Snapshot,
     state: &FlowState,
     selected_project: Option<ProjectId>,
 ) -> Option<FactoryAttention> {
-    lanes(s, state, state.project_filter(selected_project))
+    lanes(s, state, Some(selected_project?))
         .iter()
         .flat_map(|lane| lane.cards.iter().take(lane.shown_count(state)))
         .map(|card| card.attention())
@@ -50,7 +65,6 @@ pub(crate) fn factory_attention(
 }
 
 pub struct FlowState {
-    pub project_only: bool,
     pub motion: bool,
     expanded: BTreeSet<String>,
     source: Option<(String, BootId)>,
@@ -74,7 +88,6 @@ struct ActivityPreview {
 impl Default for FlowState {
     fn default() -> Self {
         Self {
-            project_only: false,
             motion: true,
             expanded: BTreeSet::new(),
             source: None,
@@ -104,10 +117,6 @@ impl Motion {
 }
 
 impl FlowState {
-    pub(crate) fn project_filter(&self, selected_project: Option<ProjectId>) -> Option<ProjectId> {
-        selected_project.filter(|_| self.project_only)
-    }
-
     pub fn cancel_activity_requests(&mut self) {
         for preview in self.activity.values_mut() {
             preview.request = None;
@@ -126,10 +135,8 @@ impl FlowState {
     pub fn observe(&mut self, server: &str, s: &Snapshot, online: bool, wall: u64) {
         let source = (server.to_owned(), s.boot_id);
         if self.source.as_ref() != Some(&source) {
-            let project_only = self.project_only;
             let motion = self.motion;
             *self = Self {
-                project_only,
                 motion,
                 source: Some(source),
                 ..Self::default()
@@ -571,6 +578,7 @@ fn lanes<'a>(s: &'a Snapshot, _state: &FlowState, project: Option<ProjectId>) ->
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
+    let Some(project) = app.settings.project else { return };
     let _right = ui.available_rect_before_wrap().right();
     let mut show_activity = !app.settings.hide_overview_session_activity;
     ui.allocate_ui_with_layout(
@@ -587,19 +595,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 app.settings_dirty = true;
                 app.factory_flow.reset_card_positions();
             }
-            let _filter = ui.add_enabled(
-                app.settings.project.is_some(),
-                egui::Checkbox::new(&mut app.factory_flow.project_only, crate::tr!("Nur aktuelles Projekt")),
-            );
-            if _filter.changed() {
-                ui.ctx().request_repaint();
-            }
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::new("test-flow-session-activity"), activity.rect);
                 d.insert_temp(
                     egui::Id::new("test-flow-checkboxes"),
-                    (_filter.rect, _animation.rect, _right),
+                    (activity.rect, _animation.rect, _right),
                 )
             });
             if crate::connection_info::via_internet(app) {
@@ -616,7 +617,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Noch kein Factory-Stand empfangen. Nach dem Verbinden erscheint hier der Aufgabenfluss."));
         return;
     };
-    let project = app.factory_flow.project_filter(app.settings.project);
+    let project = Some(project);
     let page = app.desktop_window.as_ref().filter(|(query, _, _, _, _)|
         query.view == "overview" && query.project == project);
     let counts = page.and(app.overview_counts);
@@ -633,9 +634,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 }
             }
         });
-    }
-    if let Some(project) = project.and_then(|id| s.projects.iter().find(|p| p.id == id)) {
-        ui.label(crate::tr!("Projekt: {}", project.name));
     }
     let lanes = lanes(&s, &app.factory_flow, project);
     let runs: BTreeMap<_, _> = lanes.iter()
@@ -655,7 +653,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let mut task = None;
     let mut sync_project = None;
     egui::ScrollArea::both()
-        .id_salt(("factory-flow", page_anchor))
+        .id_salt(("factory-flow", project, page_anchor))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let inline_activity = |state: &FlowState, run: &RunnerCommand| {
@@ -2439,7 +2437,7 @@ mod tests {
         fn sidebar_icons(app: &mut App) -> Vec<String> {
             let output = frame(app, egui::vec2(1360.0, 900.0), vec![]);
             let row = app.backend.context().data(|d| {
-                d.get_temp::<Rect>(egui::Id::new(("test-factory-navigation", Page::Overview)))
+                d.get_temp::<Rect>(egui::Id::new(("test-project-navigation", Page::Overview)))
                     .unwrap()
             });
             output.shapes.iter().filter_map(|shape| match &shape.shape {
@@ -2471,7 +2469,7 @@ mod tests {
     }
 
     #[test]
-    fn overview_sidebar_matches_question_and_failure_cards_under_the_project_filter() {
+    fn overview_sidebar_and_cards_follow_the_selected_project() {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
         app.factory_flow.motion = false;
@@ -2531,11 +2529,16 @@ mod tests {
         let preview = "Factory · Fehlgeschlagen";
         let size = egui::vec2(1680.0, 900.0);
         let ctx = app.backend.context().clone();
-        let row = || ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-factory-navigation", Page::Overview))).unwrap());
+        let row = || ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-project-navigation", Page::Overview))).unwrap());
         let has_icon = |output: &egui::FullOutput, icon: &str, color| {
             output.shapes.iter().any(|entry| matches!(&entry.shape,
                 egui::Shape::Text(t) if row().contains(t.pos) && t.galley.job.text == icon && t.galley.job.sections[0].format.color == color))
         };
+        let selected = app.settings.project;
+        let output = frame(&mut app, size, vec![]);
+        assert!(has_icon(&output, icons::QUESTION, AMBER));
+        assert!(ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", running.id)))).is_none());
+        app.set_project(Some(running.project_id));
         // Let the shell observe the initial snapshot before populating the preview cache.
         let _ = frame(&mut app, size, vec![]);
         app.factory_flow.activity.entry(run.id).or_default().lines = vec![
@@ -2543,7 +2546,7 @@ mod tests {
         let output = frame(&mut app, size, vec![]);
         assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
             egui::Shape::Text(t) if t.galley.job.text == preview)));
-        assert!(has_icon(&output, icons::QUESTION, AMBER));
+        assert!(has_icon(&output, icons::GEAR_SIX, BLUE));
 
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.commands[1].state = CommandState::Failed;
@@ -2556,9 +2559,7 @@ mod tests {
         assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
             egui::Shape::Rect(r) if failed_card.contains_rect(r.rect) && r.fill == RED.gamma_multiply(0.45))));
 
-        let (filter, _, _): (Rect, Rect, f32) = ctx.data(|d| d.get_temp(egui::Id::new("test-flow-checkboxes"))).unwrap();
-        click(&mut app, size, filter);
-        assert!(app.factory_flow.project_only);
+        app.set_project(selected);
         assert!(has_icon(&frame(&mut app, size, vec![]), icons::QUESTION, AMBER));
     }
 
@@ -2595,7 +2596,8 @@ mod tests {
         use factory_protocol::desktop_reads::{OverviewCounts, PageCursor, ViewQuery, PAGE_SIZE};
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
-        let query = ViewQuery { view: "overview".into(), navigation_project: app.settings.project, ..Default::default() };
+        let query = ViewQuery { view: "overview".into(), project: app.settings.project,
+            navigation_project: app.settings.project, overview_project: app.settings.project, ..Default::default() };
         app.backend.set_desktop_scope(query.clone());
         let snapshot = (**app.snapshot.as_ref().unwrap()).clone();
         let publish = |app: &mut App, high, acceptance| {
@@ -2645,9 +2647,9 @@ mod tests {
         failed.routing_note = factory_protocol::DISCUSSION_OPEN_NOTE.into();
         failed.execution_command = None;
         s.tickets.push(failed);
-        assert_eq!(factory_attention(&s, &flow, None), Some(FactoryAttention::Questions));
+        assert_eq!(factory_attention(&s, &flow, Some(s.tickets[0].project_id)), Some(FactoryAttention::Questions));
         flow.expanded.insert("implementation".into());
-        assert_eq!(factory_attention(&s, &flow, None), Some(FactoryAttention::Blocked));
+        assert_eq!(factory_attention(&s, &flow, Some(s.tickets[0].project_id)), Some(FactoryAttention::Blocked));
     }
 
     fn click(app: &mut App, size: Vec2, rect: Rect) {
@@ -3084,13 +3086,12 @@ mod tests {
         for _ in 0..4 {
             frame(&mut app, size, vec![]);
         }
-        assert!(!app.factory_flow.project_only);
-        let (filter, animation, right): (Rect, Rect, f32) = ctx
+        let (activity, animation, right): (Rect, Rect, f32) = ctx
             .data_mut(|d| d.get_temp(egui::Id::new("test-flow-checkboxes")))
             .unwrap();
-        assert!(filter.right() < animation.left());
+        assert!(activity.right() < animation.left());
         assert!((animation.right() - right).abs() < 1.0);
-        assert!((animation.center().y - filter.center().y).abs() < 1.0);
+        assert!((animation.center().y - activity.center().y).abs() < 1.0);
 
         let output = frame(&mut app, size, vec![]);
         assert!(!output.shapes.iter().any(|shape| matches!(
@@ -3098,11 +3099,9 @@ mod tests {
             egui::epaint::Shape::Text(text) if ["weitere aktive Jobs", "erfolgreich gesamt", "Alle Projekte"]
                 .iter().any(|label| text.galley.job.text.contains(label))
         )));
-        click(&mut app, size, filter);
-        assert!(app.factory_flow.project_only);
-        assert_eq!(app.settings.project, selected);
-        click(&mut app, size, filter);
-        assert!(!app.factory_flow.project_only);
+        let was_hidden = app.settings.hide_overview_session_activity;
+        click(&mut app, size, activity);
+        assert_ne!(app.settings.hide_overview_session_activity, was_hidden);
         assert_eq!(app.settings.project, selected);
         click(&mut app, size, animation);
         assert!(app.factory_flow.motion);

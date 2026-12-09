@@ -581,7 +581,7 @@ fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
         ("test-project-navigation", Page::Releases),
         ("test-project-navigation", Page::Synchronization),
         ("test-factory-navigation", Page::Infrastructure),
-        ("test-factory-navigation", Page::Overview),
+        ("test-project-navigation", Page::Overview),
     ] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new((navigation, page)))).unwrap();
         assert_hover_tooltip(&ctx, rect.center(), crate::tr!("Keine Verbindung zum Server."), |events| render(&mut app, events));
@@ -3477,9 +3477,8 @@ fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
 }
 
 #[test]
-fn overview_filter_explains_missing_project_without_blocking_other_controls() {
+fn overview_navigation_requires_a_project_and_sits_above_intents() {
     let mut app = fixture();
-    app.settings.page = Page::Overview;
     let project = app.settings.project.take();
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(egui::RawInput {
@@ -3489,32 +3488,27 @@ fn overview_filter_explains_missing_project_without_blocking_other_controls() {
     }, |ctx| app.draw_shell(ctx));
 
     draw(&mut app, vec![]);
-    let (filter, animation, _): (egui::Rect, egui::Rect, f32) = ctx
-        .data_mut(|d| d.get_temp(egui::Id::new("test-flow-checkboxes"))).unwrap();
-    let reason = crate::tr!("Wähle zuerst ein Projekt aus.");
-    assert_hover_tooltip(&ctx, filter.center(), reason, |events| draw(&mut app, events));
-    draw(&mut app, click_events(filter.center()));
-    assert!(!app.factory_flow.project_only);
+    let row = |page| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", page)))).unwrap();
+    let overview = row(Page::Overview);
+    assert!(overview.bottom() <= row(Page::Tasks).top());
+    assert_hover_tooltip(&ctx, overview.center(), crate::tr!("Wähle zuerst ein Projekt aus."),
+        |events| draw(&mut app, events));
+    draw(&mut app, click_events(overview.center()));
+    assert_ne!(app.page(), Page::Overview);
+    app.settings.page = Page::Overview; // A saved destination can be restored before project selection.
+    let output = draw(&mut app, vec![]);
+    let mut labels = vec![];
+    for shape in &output.shapes { shape_text(&shape.shape, &mut labels); }
+    assert!(labels.iter().any(|label| label == crate::tr!("Noch kein Projekt")));
+    assert!(app.backend.desktop_query_is_current(&factory_protocol::desktop_reads::ViewQuery {
+        view: "metadata".into(), ..Default::default()
+    }));
 
-    assert_hover_tooltip(&ctx, animation.center(),
-        crate::tr!("Lichtimpulse, Heartbeat und Kartenbewegungen ein-/ausschalten"),
-        |events| {
-            let output = draw(&mut app, events);
-            if ctx.pointer_hover_pos() == Some(animation.center()) {
-                let mut labels = vec![];
-                for shape in &output.shapes { shape_text(&shape.shape, &mut labels); }
-                assert!(!labels.iter().any(|label| label == reason));
-            }
-            output
-        });
-    let was_animated = app.factory_flow.motion;
-    draw(&mut app, click_events(animation.center()));
-    assert_ne!(app.factory_flow.motion, was_animated);
-
+    app.settings.page = Page::Tasks;
     app.settings.project = project;
     draw(&mut app, vec![]);
-    draw(&mut app, click_events(filter.center()));
-    assert!(app.factory_flow.project_only);
+    draw(&mut app, click_events(row(Page::Overview).center()));
+    assert_eq!(app.page(), Page::Overview);
 }
 
 #[test]
@@ -3530,7 +3524,7 @@ fn overview_navigation_gear_rotates_only_during_factory_activity() {
             ..Default::default()
         }, |ctx| app.draw_shell(ctx));
         let row: egui::Rect = ctx.data_mut(|d| d.get_temp(
-            egui::Id::new(("test-factory-navigation", Page::Overview)),
+            egui::Id::new(("test-project-navigation", Page::Overview)),
         )).unwrap();
         let gear = output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX
@@ -3556,7 +3550,6 @@ fn overview_navigation_gear_rotates_only_during_factory_activity() {
     s.questions.clear();
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     s.tickets[0].status = TicketState::InProgress;
-    app.factory_flow.project_only = true;
 
     let (working_row, first_angle) = draw(&mut app, 0.2);
     let (_, second_angle) = draw(&mut app, 0.4);
@@ -3596,7 +3589,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     };
     let overview_row = || -> egui::Rect {
         ctx.data(|d| d.get_temp(
-            egui::Id::new(("test-factory-navigation", Page::Overview)),
+            egui::Id::new(("test-project-navigation", Page::Overview)),
         )).unwrap()
     };
     let status_icons = |output: egui::FullOutput| {
@@ -3645,7 +3638,6 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
     app.settings.page = Page::Overview;
-    app.factory_flow.project_only = false;
     let output = draw(&mut app, vec![]);
     let mut labels = vec![];
     for shape in &output.shapes {
@@ -3719,7 +3711,8 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
                 "The Overview warning must survive unrelated and empty pages");
             if page==Page::Overview {
                 assert!(app.backend.desktop_query_is_current(&factory_protocol::desktop_reads::ViewQuery {
-                    view:"overview".into(),navigation_project:Some(project),..Default::default()
+                    view:"overview".into(),project:Some(project),navigation_project:Some(project),
+                    overview_project:Some(project),..Default::default()
                 }));
             }
         }
@@ -9055,7 +9048,7 @@ fn empty_project_lists_center_the_matching_icon_and_short_message_below_the_tool
 }
 
 #[test]
-fn overview_menu_shows_activity_in_the_badge_slot_across_projects() {
+fn overview_menu_shows_activity_only_for_the_selected_project() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.tickets[0].status = TicketState::ImplementationNeedsReply;
@@ -9074,7 +9067,7 @@ fn overview_menu_shows_activity_in_the_badge_slot_across_projects() {
             time: Some(time),
             ..Default::default()
         }, |ctx| app.draw_shell(ctx));
-        let row = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-factory-navigation", Page::Overview)))).unwrap();
+        let row = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Overview)))).unwrap();
         let spinner = output.shapes.iter().find_map(|shape| {
             let egui::Shape::Text(text) = &shape.shape else { return None };
             (text.galley.job.text == egui_phosphor::regular::GEAR_SIX
@@ -9090,15 +9083,15 @@ fn overview_menu_shows_activity_in_the_badge_slot_across_projects() {
     snapshot.questions.clear();
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     snapshot.tickets[0].status = TicketState::InProgress;
+    let busy_project = snapshot.tickets[0].project_id;
+    assert!(draw(&mut app).1.is_none(), "Work in another project must not show the spinner");
+    app.set_project(Some(busy_project));
     let (busy_row, spinner) = draw(&mut app);
     assert!((busy_row.width() - idle_row.width()).abs() <= 2.0);
-    let spinner = spinner.expect("Active work in another project must show the spinner");
+    let spinner = spinner.expect("Active work in the selected project must show the spinner");
     assert_ne!(draw(&mut app).1.unwrap(), spinner, "The spinner should animate");
     assert_eq!(app.settings.page, Page::Tasks);
 
-    app.factory_flow.project_only = true;
-    assert!(draw(&mut app).1.is_none(), "Filtered work must not show the spinner");
-    app.factory_flow.project_only = false;
     app.online = false;
     assert!(draw(&mut app).1.is_none(), "Cached work must not animate offline");
 }
