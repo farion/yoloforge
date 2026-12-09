@@ -3108,12 +3108,18 @@ impl App {
         let target_started=implementation_wait&&waiting_intent.is_some_and(|(s,ticket)|
             ticket.execution_command.and_then(|id|s.commands.iter().find(|c|c.id==id))
                 .is_some_and(|c|c.kind==CommandKind::RunAgent&&c.state==CommandState::Accepted));
-        let transition_note=if self.queued_session_prompts.range((root, 0)..=(root, u64::MAX))
-            .any(|(_, (intent, _, _))| intent.is_some()) && implementation_wait {
+        let implementation_followup = self.waiting_for_implementation_followup(index);
+        let transition_note=if implementation_followup {
             crate::tr!("Folgeprompt eingereiht. Warte auf die Implementer-Session …")
         } else if target_started {
             crate::tr!("Der Implementierungsverlauf wird geladen. Die Diskussion bleibt sichtbar.")
         } else {crate::tr!("Die Umsetzung wird vorbereitet. Der Diskussionsverlauf bleibt sichtbar.")};
+        let followup_status = waiting_intent.filter(|(_, ticket)|
+            implementation_followup && ticket.status != TicketState::ImplementationQueued).map(|(s, ticket)| {
+            let note = (!ticket.routing_note.is_empty() && ticket.routing_note != "Folgeprompt zur Umsetzung eingereiht.")
+                .then(|| ticket.routing_note.clone());
+            (task_status(s, ticket), note)
+        });
         let starting = self.online && waiting_intent.is_some_and(|(s, ticket)| {
             // After a discussion handoff, task_status can still see the completed
             // discussion as the most recent command until a new one is assigned.
@@ -3252,7 +3258,12 @@ impl App {
         let history_prepended = std::mem::take(&mut self.tabs[index].history_prepended);
         let tab = &self.tabs[index];
         if implementation_wait {
-            ui.colored_label(MUTED,transition_note);
+            if let Some((status, note)) = followup_status {
+                ui.colored_label(MUTED, status);
+                if let Some(note) = note { ui.colored_label(MUTED, note); }
+            } else {
+                ui.colored_label(MUTED, transition_note);
+            }
         }
         let mut entries = conversation::ordered_messages(tab.archives.iter()
             .filter(|(id,_)|tab.archive_in_phase(self.snapshot.as_deref(),**id))

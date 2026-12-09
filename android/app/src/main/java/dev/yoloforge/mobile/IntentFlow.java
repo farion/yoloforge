@@ -580,6 +580,12 @@ final class IntentFlow {
         JSONObject run=find("commands",field(ticket,"execution_command"));
         return agent(run)&&!discussion(run)&&!"pending".equals(field(run,"state"))&&"Implementer".equals(runRole(run))?run:null;
     }
+    static String implementationFollowupStatus(JSONObject ticket,long revision){
+        if(ticket==null||ticket.optLong("revision",-1)<revision||state(ticket)==IntentState.ImplementationQueued)
+            return "Folgeprompt eingereiht. Warte auf die Implementer-Session …";
+        String note=visibleRoutingNote(ticket);
+        return state(ticket).label(true)+(note.isEmpty()||"Folgeprompt zur Umsetzung eingereiht.".equals(note)?"":"\n"+note);
+    }
     static boolean analyzing(JSONObject ticket){
         if(ticket==null||ticket.isNull("prompt")||!field(ticket,"intent_title").isEmpty())return false;
         return switch(state(ticket)){

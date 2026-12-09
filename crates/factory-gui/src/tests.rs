@@ -2757,16 +2757,27 @@ fn completed_intent_follows_prompt(implementation: bool) {
         assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))), Some(false));
 
         let mut updated = snapshot;
+        if implementation {
+            let mut waiting = updated.clone();
+            waiting.tickets[0] = receipt.clone();
+            waiting.tickets[0].revision.0 += 1;
+            waiting.tickets[0].status = TicketState::WaitingRunner;
+            waiting.tickets[0].routing_note = "Der gewählte Runner ist offline.".into();
+            app.backend.emit_for_test(Event::Snapshot(Ok(waiting)));
+            let text = draw(&mut app, vec![]);
+            assert!(text.iter().any(|text| text == "Der gewählte Runner ist offline."), "{text:?}");
+            assert_eq!(app.tabs[0].root, root);
+        }
         let mut discussion = updated.commands[0].clone();
         discussion.id = CommandId::new();
-        discussion.state = if implementation { CommandState::Succeeded } else { CommandState::Pending };
+        discussion.state = CommandState::Pending;
         discussion.agent_spec.as_mut().unwrap().discussion = !implementation;
         let new_root = discussion.id;
         updated.commands.push(discussion);
         if !implementation { updated.manual_sessions.push(new_root); }
         updated.tickets[0] = receipt;
-        updated.tickets[0].revision.0 += 1;
-        updated.tickets[0].status = TicketState::InProgress;
+        updated.tickets[0].revision.0 += 2;
+        updated.tickets[0].status = if implementation { TicketState::ImplementationStarting } else { TicketState::DiscussionPreparing };
         updated.tickets[0].execution_command = Some(new_root);
         app.backend.emit_for_test(Event::Snapshot(Ok(updated)));
         let _ = draw(&mut app, vec![]);
@@ -2776,6 +2787,7 @@ fn completed_intent_follows_prompt(implementation: bool) {
         assert!(app.dialog.is_none());
         assert_eq!(app.active_tab, 1);
         assert!(text.iter().any(|text| text == prompt), "{text:?}");
+        assert!(app.tabs[0].archives.get(&new_root).is_none());
     }
 }
 

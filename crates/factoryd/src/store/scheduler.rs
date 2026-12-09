@@ -1721,6 +1721,7 @@ impl Store {
                 let repo_skills = super::skills::for_ticket(&tx, tid, t.project_id)?;
                 let local_mcps = super::mcp::for_ticket(&tx, tid, t.project_id)?;
                 let followup = if discussion { None } else { super::intent_actions::implementation_followup(&tx, tid)? };
+                let has_followup = followup.is_some();
                 let prompt = if let Some(followup) = &followup {
                     format!("Continue this Intent from the current project state. The original request below is context; follow the latest user request where it differs.\n\nOriginal request:\n{prompt}\n\nLatest user request (including any attached files):\n{}", followup.prompt)
                 } else { prompt };
@@ -1756,7 +1757,6 @@ impl Store {
                              }
                              super::manual_sessions::start_discussion(&tx, &mut c, tid)?;
                          } else {
-                             let has_followup = followup.is_some();
                              if let Some(followup) = followup {
                                  spec.user_prompt = Some(followup.prompt);
                                  spec.images = followup.images;
@@ -1771,6 +1771,8 @@ impl Store {
                         if discussion {
                             ticket.status = TicketState::DiscussionPreparing;
                             ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
+                        } else if has_followup {
+                            ticket.routing_note.clear();
                         }
                         ticket.execution_command = Some(c.id);
                         save_ticket(&tx, &mut ticket)?;
@@ -1786,6 +1788,11 @@ impl Store {
                         tx.execute_batch("ROLLBACK TO scheduled_start")?;
                         let mut ticket = t.clone();
                         super::routing::note(&tx,&mut ticket,"Tokenbudget blockiert: Limit erreicht oder Verbrauch unvollstaendig. Projektverbrauch (u) und Tokenlimits (b) pruefen.")?;
+                    }
+                    Err(StoreError::Invalid(reason)) if has_followup => {
+                        tx.execute_batch("ROLLBACK TO scheduled_start")?;
+                        let mut ticket = t.clone();
+                        super::routing::note(&tx, &mut ticket, &format!("Implementer kann nicht starten: {reason}"))?;
                     }
                     Err(
                         StoreError::WorkConflict

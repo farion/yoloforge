@@ -373,6 +373,12 @@ pub(super) fn prepare_title(
     if t.prompt.is_none() || t.intent_title.is_some() {
         return Ok(true);
     }
+    // Naming is not a prerequisite for reopening existing work. In particular,
+    // a legacy Intent without a generated title must not wait on an Orchestrator
+    // before its explicitly requested Implementer run can be assigned.
+    if super::manual_sessions::pending_discussion_action(tx, t.id)?.as_deref() == Some("implementation.restart") {
+        return Ok(true);
+    }
     evaluate(tx, p, t, seed, Vec::new(), true)?;
     if t.intent_title.is_some() {
         return Ok(true);
