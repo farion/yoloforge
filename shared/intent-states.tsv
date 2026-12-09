@@ -63,7 +63,7 @@ execution_model_mismatch	ExecutionModelMismatch	InProgress	Implementer	Gespeiche
 execution_waiting_session	ExecutionWaitingSession	InProgress	Implementer	OpenCode-Session fehlt	OpenCode session missing	manual,cancel
 execution_waiting_prompt_receipt	ExecutionWaitingPromptReceipt	InProgress	Implementer	Wartet auf Prompt-Annahme durch OpenCode	Waiting for OpenCode prompt admission	cancel
 execution_waiting_runtime	ExecutionWaitingRuntime	InProgress	Implementer	Wartet auf OpenCode-Laufzeitumgebung	Waiting for OpenCode runtime	cancel
-manual_held	ManualHeld	InProgress	Implementer	Session wird manuell geführt	Session under manual control	prompt,manual,handoff,cancel
+manual_held	ManualHeld	InProgress	Implementer	Wartet auf Prompt oder Übergabe	Waiting for prompt or handoff	prompt,manual,handoff,cancel
 handoff_pending	HandoffPending	InProgress	Implementer	Übergabe an Factory läuft	Handing over to Factory	prompt,manual,cancel
 handoff_blocked	HandoffBlocked	Blocked	Orchestrator	Fehler bei der Übergabe	Handoff error	prompt,manual,retry,cancel
 snapshot_retry	SnapshotRetry	InProgress	Validation	Review-Snapshot wird erneut gesichert	Retrying review snapshot	manual,cancel

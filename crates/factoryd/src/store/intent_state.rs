@@ -93,6 +93,8 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     let handoff_pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM manual_sessions
         WHERE stream_id=$1 AND ticket_id=$2 AND held=1 AND review_source=$3)",
         params![command.stream_id.to_string(),ticket.id.to_string(),command.id.to_string()],|r|r.get(0))?;
+    let followup_queued = manually_held && command.state == CommandState::Succeeded
+        && manual_sessions::has_deferred(tx, command.session_root())?;
     ticket.status=if questions.needs_reply {
         if discussion {TicketState::DiscussionNeedsReply} else {TicketState::ImplementationNeedsReply}
     } else if command.state==CommandState::Accepted && recovery.is_some() {
@@ -122,17 +124,23 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
                 if unsent {TicketState::DiscussionNeedsDecision} else {TicketState::DiscussionWaitingRunner}
             },
         }
-    } else if manually_held && command.state!=CommandState::Failed {
-        TicketState::ManualHeld
     } else {
-        match (command.kind,command.state) {
-            (_,CommandState::Failed)=>TicketState::Blocked,
-            (CommandKind::PrepareWorkspace,_)=>TicketState::ImplementationPreparing,
-            (_,CommandState::Pending)=>TicketState::ImplementationStarting,
-            _=>TicketState::InProgress,
-        }
+        implementation_state(command.kind, command.state, manually_held, followup_queued)
     };
     Ok(())
+}
+
+fn implementation_state(
+    kind: CommandKind, state: CommandState, manually_held: bool, followup_queued: bool,
+) -> TicketState {
+    match (kind, state) {
+        (_, CommandState::Failed) => TicketState::Blocked,
+        (CommandKind::PrepareWorkspace, _) => TicketState::ImplementationPreparing,
+        (_, CommandState::Pending) => TicketState::ImplementationStarting,
+        (_, CommandState::Succeeded) if followup_queued => TicketState::ImplementationStarting,
+        (_, CommandState::Succeeded) if manually_held => TicketState::ManualHeld,
+        _ => TicketState::InProgress,
+    }
 }
 
 fn recovery_state(action:AgentRecoveryAction)->TicketState {
@@ -282,6 +290,22 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_manual_ownership_does_not_make_agent_work_user_attention() {
+        for (command, followup, expected, pill) in [
+            (CommandState::Pending, false, TicketState::ImplementationStarting, "working"),
+            (CommandState::Accepted, false, TicketState::InProgress, "working"),
+            (CommandState::Succeeded, true, TicketState::ImplementationStarting, "working"),
+            (CommandState::Succeeded, false, TicketState::ManualHeld, "user"),
+            (CommandState::Failed, false, TicketState::Blocked, "error"),
+        ] {
+            let state = implementation_state(CommandKind::RunAgent, command, true, followup);
+            assert_eq!(state, expected);
+            assert_eq!(state.pill_status(), pill);
+        }
+        assert_eq!(TicketState::ImplementationNeedsReply.pill_status(), "user");
+        assert!(TicketState::ManualHeld.permits("handoff"));
+    }
     #[test]
     fn stateless_execution_recovery_reports_the_operation_not_diagnostic_prose() {
         for action in [AgentRecoveryAction::ReconnectOpenCode,AgentRecoveryAction::RestoreSession,
@@ -471,12 +495,14 @@ mod tests {
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::InProgress);
         tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held)
             VALUES($1,$2,$3,1)",params![command.id.to_string(),owner.id.to_string(),ticket.id.to_string()]).unwrap();
-        original.status=TicketState::ManualHeld;
-        scheduler::save_ticket(&tx,&mut original).unwrap();
+        tx.execute("UPDATE tickets SET status='manual_held' WHERE id=$1",[ticket.id.to_string()]).unwrap();
+        manual_sessions::migrate_held_statuses(&tx).unwrap();
+        original=relational::load_ticket(&tx,ticket.id).unwrap();
+        assert_eq!(original.status,TicketState::InProgress);
         questions::request_clarification(&tx,&original,&command,"Manual","A typed manual question").unwrap();
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::ImplementationNeedsReply);
         questions::close(&tx,command.id).unwrap();
-        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::ManualHeld);
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::InProgress);
         tx.execute("DELETE FROM manual_sessions WHERE root_id=$1",[command.id.to_string()]).unwrap();
         original.status=TicketState::InProgress;
         scheduler::save_ticket(&tx,&mut original).unwrap();

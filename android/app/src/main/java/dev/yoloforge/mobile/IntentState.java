@@ -47,7 +47,7 @@ enum IntentState {
     ExecutionWaitingSession("execution_waiting_session","in_progress","Implementer","OpenCode-Session fehlt","OpenCode session missing","manual,cancel",true,"error","error",1,false),
     ExecutionWaitingPromptReceipt("execution_waiting_prompt_receipt","in_progress","Implementer","Wartet auf Prompt-Annahme durch OpenCode","Waiting for OpenCode prompt admission","cancel",false,"warning","technical",1,false),
     ExecutionWaitingRuntime("execution_waiting_runtime","in_progress","Implementer","Wartet auf OpenCode-Laufzeitumgebung","Waiting for OpenCode runtime","cancel",false,"warning","technical",1,false),
-    ManualHeld("manual_held","in_progress","Implementer","Session wird manuell geführt","Session under manual control","prompt,manual,handoff,cancel",false,"info","user",1,false),
+    ManualHeld("manual_held","in_progress","Implementer","Wartet auf Prompt oder Übergabe","Waiting for prompt or handoff","prompt,manual,handoff,cancel",false,"info","user",1,false),
     HandoffPending("handoff_pending","in_progress","Implementer","Übergabe an Factory läuft","Handing over to Factory","prompt,manual,cancel",false,"info","working",1,true),
     HandoffBlocked("handoff_blocked","blocked","Orchestrator","Fehler bei der Übergabe","Handoff error","prompt,manual,retry,cancel",true,"error","error",1,false),
     SnapshotRetry("snapshot_retry","in_progress","Validation","Review-Snapshot wird erneut gesichert","Retrying review snapshot","manual,cancel",false,"info","working",1,true),

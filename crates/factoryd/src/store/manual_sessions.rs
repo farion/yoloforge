@@ -1,7 +1,17 @@
 use super::*;
 use factory_protocol::models::ModelSelection;
 
-const HELD_NOTE: &str = "OpenCode-Session wird manuell geführt";
+pub(super) fn migrate_held_statuses(tx: &Transaction<'_>) -> Result<()> {
+    let mut tickets = super::relational::select_tickets(tx,
+        "SELECT t.id FROM tickets t WHERE t.status='manual_held'", [])?;
+    for ticket in &mut tickets {
+        if ticket.routing_note == "OpenCode-Session wird manuell geführt" {
+            ticket.routing_note.clear();
+        }
+        super::scheduler::save_ticket(tx, ticket)?;
+    }
+    Ok(())
+}
 
 fn discussion_spec(command: &mut RunnerCommand) -> Result<()> {
     let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
@@ -198,7 +208,7 @@ pub(super) fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Wo
         super::questions::close(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
     }
     ticket.status = TicketState::ManualHeld;
-    ticket.routing_note = HELD_NOTE.into();
+    ticket.routing_note.clear();
     // Admission below consults this same canonical row (including Review
     // fences), so the explicit takeover must be visible inside this transaction.
     super::scheduler::save_ticket(tx,ticket)?;
@@ -516,7 +526,7 @@ impl Store {
         if discussion {
             discussion_spec(&mut command)?;
         } else {
-            ticket.routing_note = HELD_NOTE.into();
+            ticket.routing_note.clear();
         }
         if deferred {
             super::workflow_storage::save_deferred_turn(tx, root, &command)?;

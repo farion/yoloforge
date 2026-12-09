@@ -47,7 +47,7 @@ pub(super) fn supersede(tx: &Transaction<'_>, root: CommandId) -> Result<()> {
         if let Some(mut ticket) = ticket {
             if ticket.status == TicketState::HandoffPending {
                 ticket.status = TicketState::ManualHeld;
-                ticket.routing_note = "OpenCode-Session wird manuell geführt".into();
+                ticket.routing_note.clear();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
             }
         }
