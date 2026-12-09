@@ -40,7 +40,7 @@ WITH classified AS (
        WHEN EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id
          AND q.state IN ('pending','answer_queued','rejected')) THEN 'discussion_needs_reply'
        WHEN c.kind='prepare_workspace' THEN
-         CASE WHEN c.state='failed' THEN 'blocked' ELSE 'discussion_preparing' END
+         CASE WHEN c.state='failed' THEN 'recovery_queued' ELSE 'discussion_preparing' END
       WHEN c.state='pending' THEN 'discussion_preparing'
       WHEN c.state='accepted' AND COALESCE(progress.phase,result.agent_phase) IN ('unknown','interrupted')
         THEN 'discussion_waiting_runner'
@@ -58,7 +58,7 @@ WITH classified AS (
        AND q.state IN ('pending','answer_queued','rejected')) THEN 'implementation_needs_reply'
        WHEN c.state='accepted' AND COALESCE(progress.phase,result.agent_phase) IN ('unknown','interrupted')
          THEN 'implementation_waiting_runner'
-       WHEN c.state='failed' THEN 'blocked'
+       WHEN c.state='failed' THEN 'recovery_queued'
        ELSE 'manual_held' END
    WHEN c.state='succeeded' AND result.publication_blocked AND a.defer_publication
      AND r.agent_id=c.id AND NOT EXISTS(SELECT 1 FROM validations v
@@ -86,7 +86,7 @@ WITH classified AS (
       AND q.state IN ('pending','answer_queued','rejected')) THEN 'implementation_needs_reply'
       WHEN c.state='accepted' AND COALESCE(progress.phase,result.agent_phase) IN ('unknown','interrupted')
         THEN 'implementation_waiting_runner'
-      WHEN c.state='failed' THEN 'blocked'
+      WHEN c.state='failed' THEN 'recovery_queued'
       WHEN c.kind='prepare_workspace' THEN 'implementation_preparing'
       WHEN c.state='pending' THEN 'implementation_starting'
       WHEN c.state='accepted' THEN 'in_progress'
@@ -104,7 +104,8 @@ WITH classified AS (
     'Rückfrage beantwortet — wartet auf Orchestrator','Fest an ausgewaehlte Session gebunden'))
     THEN t.status
   WHEN t.status IN ('backlog','ready') AND t.routing_note='Implementierung ohne Orchestrator eingereiht.' THEN 'implementation_queued'
-  WHEN t.status IN ('blocked','recovery_queued') AND t.routing_note='' THEN 'blocked'
+  WHEN t.status IN ('blocked','recovery_queued') THEN
+    CASE WHEN t.execution_command IS NULL THEN 'backlog' ELSE 'recovery_queued' END
   ELSE 'state_unresolved' END AS state
  FROM tickets t
  LEFT JOIN commands c ON c.id=t.execution_command
