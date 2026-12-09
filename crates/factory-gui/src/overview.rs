@@ -617,6 +617,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Noch kein Factory-Stand empfangen. Nach dem Verbinden erscheint hier der Aufgabenfluss."));
         return;
     };
+    let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted)
+        .map(|p| p.max_sessions);
     let project = Some(project);
     let page = app.desktop_window.as_ref().filter(|(query, _, _, _, _)|
         query.view == "overview" && query.project == project);
@@ -742,7 +744,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     Stage::Validation => counts.validation,
                     Stage::Result => counts.acceptance,
                 });
-                let title = format!("{} ({})", lane.title, total.unwrap_or(lane.cards.len()));
+                let count = total.unwrap_or(lane.cards.len());
+                let title = match (lane.stage, implementation_limit) {
+                    (Stage::Execution, Some(limit)) => format!("{} ({count}/{limit})", lane.title),
+                    _ => format!("{} ({count})", lane.title),
+                };
                 text(
                     ui,
                     header.min + egui::vec2(12.0, 17.0),
@@ -2599,10 +2605,11 @@ mod tests {
         let query = ViewQuery { view: "overview".into(), project: app.settings.project,
             navigation_project: app.settings.project, overview_project: app.settings.project, ..Default::default() };
         app.backend.set_desktop_scope(query.clone());
-        let snapshot = (**app.snapshot.as_ref().unwrap()).clone();
+        let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
+        snapshot.projects.iter_mut().find(|p| Some(p.id) == query.project).unwrap().max_sessions = 8;
         let publish = |app: &mut App, high, acceptance| {
             let mut page = crate::scroll_window::tests::page(&snapshot, high);
-            page.overview_counts = Some(OverviewCounts { acceptance, ..Default::default() });
+            page.overview_counts = Some(OverviewCounts { acceptance, implementer: 3, ..Default::default() });
             for row in &mut page.rows {
                 row.status = TicketState::WaitingAcceptance;
                 row.project_id = query.project.unwrap();
@@ -2616,7 +2623,7 @@ mod tests {
             publish(&mut app, high, acceptance);
             assert_eq!(app.snapshot.as_ref().unwrap().tickets.len(), PAGE_SIZE);
             let output = frame(&mut app, size, vec![]);
-            for expected in [format!("Warten auf Abnahme ({acceptance})"),
+            for expected in [format!("Warten auf Abnahme ({acceptance})"), "Implementer (3/8)".into(),
                 format!("{} weitere Intents insgesamt", acceptance - design::FLOW_VISIBLE_CARDS)] {
                 assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
                     egui::Shape::Text(t) if t.galley.job.text == expected)), "missing {expected}");
@@ -2782,6 +2789,7 @@ mod tests {
         app.factory_flow.motion = false;
         let size = egui::vec2(1340.0, 1100.0);
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.projects.iter_mut().find(|p| Some(p.id) == app.settings.project).unwrap().max_sessions = 5;
         let ticket = s.tickets[0].id;
         let runner = s.commands[0].runner_id;
         let mut other = s.runners[0].clone();
@@ -2846,7 +2854,7 @@ mod tests {
             egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
             _ => None,
         }).collect();
-        for label in ["Orchestrator (0)", "Implementer (3)", "Validierung (0)", "Warten auf Abnahme (0)"] {
+        for label in ["Orchestrator (0)", "Implementer (3/5)", "Validierung (0)", "Warten auf Abnahme (0)"] {
             assert!(labels.contains(&label), "Missing {label}: {labels:?}");
         }
         for label in ["Eingang (0)", "Reviewer (0)", "Integrator (0)", "Verteilung", "Ausführung", "Ergebnis", "Test-Runner (2)", "Idle-Runner (0)"] {
@@ -2879,7 +2887,7 @@ mod tests {
             egui::Shape::Text(text) if header.contains(text.pos) => Some(text),
             _ => None,
         }).collect();
-        assert!(header_text.iter().any(|text| text.galley.job.text == "Implementer (3)"));
+        assert!(header_text.iter().any(|text| text.galley.job.text == "Implementer (3/5)"));
         assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Circle(circle) if header.shrink(6.0).contains(circle.center))));
         assert!(second.right() < size.x && second.bottom() < size.y);

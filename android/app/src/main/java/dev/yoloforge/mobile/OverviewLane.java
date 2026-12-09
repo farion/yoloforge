@@ -69,8 +69,8 @@ final class OverviewLane extends FrameLayout {
         scroll.addView(cards);
     }
 
-    void setCount(int count) {
-        heading.setText(title+" ("+count+")");
+    void setCount(int count, int limit) {
+        heading.setText(title+" ("+count+(limit>0?"/"+limit:"")+")");
     }
 
     @Override protected void onDraw(Canvas canvas) {

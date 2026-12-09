@@ -1075,7 +1075,9 @@ public final class AppFlowTest {
     @Test public void overviewSnapsThroughFourColumnsAndOpensSessionsDirectly() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
-            sample.getJSONArray("projects").put(demo(false).put("id","other").put("name","Anderes Projekt"));
+            var projects=sample.getJSONArray("projects");
+            projects.getJSONObject(0).put("max_sessions",6);
+            projects.put(demo(false).put("id","other").put("name","Anderes Projekt").put("max_sessions",2));
             var tickets=sample.getJSONArray("tickets");
             for(int i=0;i<36;i++)tickets.put(new JSONObject().put("id","execute-"+i).put("project_id","demo")
                 .put("status","in_progress").put("created_unix_ms",i).put("execution_command","run")
@@ -1102,6 +1104,7 @@ public final class AppFlowTest {
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
 
             swipe(pager,.88f,.48f,.12f,.50f);assertSnapped(pager,1);
+            waitLabel("Implementer (36/6)");
             View first=windowControl("Implementierung 0",false);
             var executionScroll=ancestor(first,android.widget.ScrollView.class);
             swipe(executionScroll,.52f,.82f,.50f,.24f);assertSnapped(pager,1);
@@ -1162,8 +1165,11 @@ public final class AppFlowTest {
             }
             waitView("Intent-Verarbeitung pausieren",false);
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-            waitLabel("Anderer Intent");
+            View other=waitLabel("Anderer Intent");
             assertFalse(controlExists("Testintent"));
+            var otherPager=ancestor(other,androidx.viewpager.widget.ViewPager.class);
+            swipe(otherPager,.88f,.48f,.12f,.50f);assertSnapped(otherPager,1);
+            waitLabel("Implementer (0/2)");
         });
     }
 
