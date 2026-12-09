@@ -124,7 +124,7 @@ impl SubmittedPrompt {
             ui.add_space(height);
             if !self.text.is_empty() { read_text(ui, &self.text, true); }
             if marker == RED {
-                ui.label(RichText::new(crate::tr!("Fehlgeschlagener Versuch · Prompt prüfen und erneut senden.")).monospace().color(MUTED));
+                ui.label(RichText::new(crate::tr!("Nicht gesendet · Entwurf bleibt erhalten.")).monospace().color(MUTED));
             }
             for name in &self.attachments {
                 ui.colored_label(MUTED, crate::tr!("Anhang: {}", name));

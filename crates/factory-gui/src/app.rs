@@ -3539,7 +3539,7 @@ impl App {
                                     if error.uncertain {
                                         crate::tr!("Bestätigung fehlt. Die Anfrage wird erneut geprüft; bitte nicht nochmals absenden.")
                                     } else {
-                                        crate::tr!("Session-Prompt konnte nicht gesendet werden. Dein Entwurf bleibt erhalten. Details stehen im Log.")
+                                        crate::tr!("Session-Prompt nicht gesendet: {}", error.message)
                                     });
                             }
                         }
