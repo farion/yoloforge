@@ -3012,6 +3012,7 @@ mod tests {
             let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
                 message: native.clone() });
             let rows = [TranscriptRow::Message(command, entry.clone())];
+            assert!(display_rows(&rows, false).is_empty());
             let ctx = app.backend.context().clone();
             ctx.style_mut(|style| style.animation_time = 0.0);
             let mut render = |events| {
@@ -3021,9 +3022,7 @@ mod tests {
                     ..Default::default()
                 }, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        for row in display_rows(&rows, false) {
-                            show_display_row(ui, &mut app, &row, false, false);
-                        }
+                        show_display_row(ui, &mut app, &DisplayRow::Original(&rows[0]), false, false);
                     });
                 })
             };
