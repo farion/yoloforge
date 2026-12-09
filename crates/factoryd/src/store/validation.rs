@@ -24,7 +24,7 @@ pub(super) fn resume_legacy_snapshots(tx: &Transaction<'_>, project: ProjectId) 
          JOIN commands c ON c.id=r.agent_id
          JOIN command_results cr ON cr.command_id=c.id
          JOIN archive_status a ON a.command_id=c.id
-          WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status)='blocked' AND t.status<>'state_unresolved'
+          WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status)='recovery_queued' AND t.status<>'state_unresolved'
             AND t.execution_command=c.id AND c.state='succeeded'
            AND a.final_scan_complete
            AND cr.publication_blocked
@@ -159,8 +159,8 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
 }
 
 fn transition(tx: &Transaction<'_>, ticket: &mut Ticket, state: TicketState, kind: &str, reviewer: Option<CommandId>) -> Result<()> {
-    ticket.status = if state==TicketState::Blocked {TicketState::ValidationBlocked} else {state};
-    ticket.routing_note = if state == TicketState::Blocked { "Reviewer: Validierung blockiert".into() } else { String::new() };
+    ticket.status = if state==TicketState::RecoveryQueued {TicketState::ValidationBlocked} else {state};
+    ticket.routing_note = if state == TicketState::RecoveryQueued { "Reviewer: Validierung blockiert".into() } else { String::new() };
     super::scheduler::save_ticket(tx, ticket)?;
     event(tx, kind, ticket.id.to_string(), &serde_json::json!({
         "source_command_id": ticket.execution_command,
@@ -548,7 +548,7 @@ fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCom
 }
 
 pub(super) fn retry(tx: &Transaction<'_>, ticket: &mut Ticket, source: &RunnerCommand) -> Result<bool> {
-    if ticket.status.lifecycle() != TicketState::Blocked || source.state != CommandState::Succeeded
+    if ticket.status.lifecycle() != TicketState::RecoveryQueued || source.state != CommandState::Succeeded
         || response(source).is_none() {
         return Ok(false);
     }
@@ -586,7 +586,7 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
         if !super::delivery::ready(tx, ticket.id, "rework")? { continue; }
         let owner = super::work::stream(tx, previous.stream_id)?;
         if owner.ticket_ids.as_slice() != [ticket.id] {
-            ticket.status = TicketState::Blocked;
+            ticket.status = TicketState::RecoveryQueued;
             let reason = "Diese historische Session gehört mehreren Intents. Den Verlauf prüfen und den Auftrag ausdrücklich in einer eigenen Session neu starten.";
             super::routing::note(tx, &mut ticket, reason)?;
             super::desktop::require_intent_attention(tx, &ticket, reason)?;

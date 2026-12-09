@@ -74,7 +74,7 @@ fn escalate_agent(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str) -> Resul
 }
 
 fn report_blocker(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str, solution: Option<IntentSolution>) -> Result<()> {
-    ticket.status = TicketState::Blocked;
+    ticket.status = TicketState::RecoveryQueued;
     super::routing::note(tx, ticket, &format!("Orchestrator: Eingriff erforderlich. {why}"))?;
     super::desktop::report_intent_problem(tx, ticket, why, solution)
 }
@@ -116,7 +116,7 @@ impl Store {
                 event(tx, "intent.solution_accepted", id.to_string(), &problem)?;
                 return Ok(ticket);
             }
-            if !matches!(ticket.status.lifecycle(), TicketState::Blocked | TicketState::InProgress)
+            if !matches!(ticket.status.lifecycle(), TicketState::RecoveryQueued | TicketState::InProgress)
                 || ticket.execution_command != Some(body.previous_command) {
                 return Err(StoreError::WorkConflict);
             }
@@ -255,7 +255,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         }
         if t.draft || t.status==TicketState::StateUnresolved
             || !(t.status==TicketState::RecoveryQueued
-                || matches!(t.status.lifecycle(),TicketState::InProgress | TicketState::Blocked))
+                || matches!(t.status.lifecycle(),TicketState::InProgress | TicketState::RecoveryQueued))
             || t.execution_command != Some(failed.id)
             || (agent && (failed.requires_target_git() || failed.agent_spec.as_ref().is_none_or(|s| s.read_only)
                 || super::question_orchestrator::requests_interview(t.prompt.as_deref().unwrap_or(&t.description))))

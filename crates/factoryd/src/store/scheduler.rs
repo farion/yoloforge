@@ -558,7 +558,7 @@ fn export_portable_results(tx: &Transaction<'_>, project: ProjectId, since: u64)
         JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=r.agent_id
         JOIN command_workspaces w ON w.command_id=c.id
         WHERE t.project_id=$1 AND c.state='succeeded'
-          AND factory_intent_lifecycle(t.status) NOT IN ('validating','rework_queued','blocked','cancelled')
+          AND factory_intent_lifecycle(t.status) NOT IN ('validating','rework_queued','recovery_queued','cancelled')
           AND c.kind='run_agent'
           AND w.setup_source IN ($2,$3)
           AND c.rowid=(SELECT MAX(latest.rowid) FROM commands latest WHERE latest.stream_id=c.stream_id)

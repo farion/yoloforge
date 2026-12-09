@@ -92,7 +92,7 @@ fn answer_intent_clarification(tx: &Transaction<'_>, value: &mut Question, body:
          WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
         [payload["ticket_id"].as_str()])?.pop().ok_or(StoreError::WorkConflict)?;
     let source = ticket.execution_command.ok_or(StoreError::WorkConflict)?;
-    if value.state != QuestionState::Pending || ticket.draft || ticket.status.lifecycle() != TicketState::Blocked
+    if value.state != QuestionState::Pending || ticket.draft || ticket.status.lifecycle() != TicketState::RecoveryQueued
         || payload["source_command_id"] != source.to_string()
     {
         return Err(StoreError::WorkConflict);

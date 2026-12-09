@@ -30423,7 +30423,6 @@
           "backlog",
           "ready",
           "in_progress",
-          "blocked",
           "review",
           "validating",
           "validation_queued",
@@ -30525,20 +30524,6 @@
             "actions": [
               "prompt",
               "manual",
-              "cancel"
-            ]
-          },
-          {
-            "code": "blocked",
-            "overview": "Orchestrator",
-            "labels": {
-              "de": "Fehler",
-              "en": "Error"
-            },
-            "actions": [
-              "prompt",
-              "manual",
-              "retry",
               "cancel"
             ]
           },
@@ -31244,6 +31229,9 @@
               "en": "Recovery queued"
             },
             "actions": [
+              "prompt",
+              "manual",
+              "retry",
               "cancel"
             ]
           },

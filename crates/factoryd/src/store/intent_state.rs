@@ -105,7 +105,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         TicketState::HandoffPending
     } else if discussion && command.kind==CommandKind::PrepareWorkspace {
         // A prepared checkout is not a completed native discussion turn.
-        if command.state==CommandState::Failed {TicketState::Blocked}
+        if command.state==CommandState::Failed {TicketState::RecoveryQueued}
         else {TicketState::DiscussionPreparing}
     } else if discussion {
         match command.state {
@@ -134,7 +134,7 @@ fn implementation_state(
     kind: CommandKind, state: CommandState, manually_held: bool, followup_queued: bool,
 ) -> TicketState {
     match (kind, state) {
-        (_, CommandState::Failed) => TicketState::Blocked,
+        (_, CommandState::Failed) => TicketState::RecoveryQueued,
         (CommandKind::PrepareWorkspace, _) => TicketState::ImplementationPreparing,
         (_, CommandState::Pending) => TicketState::ImplementationStarting,
         (_, CommandState::Succeeded) if followup_queued => TicketState::ImplementationStarting,
@@ -258,20 +258,31 @@ pub(super) fn lifecycle_sql() -> String {
 }
 
 pub(super) fn install_contract(tx: &Transaction<'_>) -> Result<()> {
+    update_contract(tx, false)
+}
+
+fn update_contract(tx: &Transaction<'_>, classify_legacy: bool) -> Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS command_recovery_actions(
         command_id text PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE,
         action text NOT NULL CHECK(action IN ('reconnect_open_code','restore_session','deliver_prompt',
             'deliver_followup','model_missing','model_mismatch','wait_for_session','wait_for_prompt_receipt','wait_for_runtime')))")?;
     let codes=TicketState::ALL.iter().map(|state|format!("'{}'",state.code()))
         .collect::<Vec<_>>().join(",");
+    // Schema 86 must classify the original statuses before retiring the legacy code.
+    let (legacy_code, normalize) = if classify_legacy { (",'blocked'", "") } else {
+        ("", "UPDATE tickets SET status='recovery_queued' WHERE status='blocked';")
+    };
     tx.execute_batch(&lifecycle_sql())?;
     tx.execute_batch(&format!("
         SET CONSTRAINTS ALL IMMEDIATE;
+        DROP INDEX IF EXISTS tickets_project_lifecycle;
+        DROP INDEX IF EXISTS tickets_execution_lifecycle;
         ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_status_check;
-        ALTER TABLE tickets ADD CONSTRAINT tickets_status_check CHECK(status IN ({codes}));
-        CREATE INDEX IF NOT EXISTS tickets_project_lifecycle ON tickets
+        {normalize}
+        ALTER TABLE tickets ADD CONSTRAINT tickets_status_check CHECK(status IN ({codes}{legacy_code}));
+        CREATE INDEX tickets_project_lifecycle ON tickets
             (project_id,factory_intent_lifecycle(status),created_ms,id);
-        CREATE INDEX IF NOT EXISTS tickets_execution_lifecycle ON tickets
+        CREATE INDEX tickets_execution_lifecycle ON tickets
             (execution_command,factory_intent_lifecycle(status));
         SET CONSTRAINTS ALL DEFERRED;")).map_err(|error| {
                 eprintln!("Canonical state contract: {error:?}"); StoreError::Internal
@@ -280,11 +291,11 @@ pub(super) fn install_contract(tx: &Transaction<'_>) -> Result<()> {
 }
 
 pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
-    install_contract(tx)?;
+    update_contract(tx, true)?;
     tx.execute_batch(include_str!("../../postgres/086_canonical_intent_state.sql")).map_err(|error| {
         eprintln!("Canonical state migration: {error:?}"); StoreError::Internal
     })?;
-    Ok(())
+    install_contract(tx)
 }
 
 #[cfg(test)]
@@ -297,7 +308,7 @@ mod tests {
             (CommandState::Accepted, false, TicketState::InProgress, "working"),
             (CommandState::Succeeded, true, TicketState::ImplementationStarting, "working"),
             (CommandState::Succeeded, false, TicketState::ManualHeld, "user"),
-            (CommandState::Failed, false, TicketState::Blocked, "error"),
+            (CommandState::Failed, false, TicketState::RecoveryQueued, "technical"),
         ] {
             let state = implementation_state(CommandKind::RunAgent, command, true, followup);
             assert_eq!(state, expected);
@@ -508,7 +519,7 @@ mod tests {
         scheduler::save_ticket(&tx,&mut original).unwrap();
         command.state=CommandState::Failed;
         command_storage::save_observation(&tx,&command).unwrap();
-        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::Blocked);
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::RecoveryQueued);
         command.state=CommandState::Succeeded;
         command_storage::save_observation(&tx,&command).unwrap();
         original.status=TicketState::IntegrationQueued;

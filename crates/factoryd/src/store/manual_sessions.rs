@@ -178,7 +178,7 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<
             super::scheduler::save_ticket(tx,&mut ticket)?;
             event(tx,"session.manual",root.to_string(),&false)?;
         } else {
-            ticket.status=TicketState::Blocked;
+            ticket.status=TicketState::RecoveryQueued;
             ticket.routing_note="Automatische Fortsetzung beendet, aber kein erfolgreicher Review-Snapshot vorhanden. Fehler im Session-Verlauf prüfen und die Session fortsetzen oder „Jetzt implementieren“ wählen.".into();
             super::scheduler::save_ticket(tx,&mut ticket)?;
             super::desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;
@@ -272,7 +272,7 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
         if !super::work::can_continue_after(&previous, false) {
             command.state = CommandState::Failed;
             super::workflow_storage::save_deferred_turn(tx, root, &command)?;
-            ticket.status = TicketState::Blocked;
+            ticket.status = TicketState::RecoveryQueued;
             ticket.routing_note = "Der Chat-Prompt wurde nicht gesendet: Die bisherige Session kann nicht fortgesetzt werden. Kopiere den Prompt aus dem Verlauf und starte den Intent in der Desktop-App über „Jetzt implementieren“ neu.".into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;

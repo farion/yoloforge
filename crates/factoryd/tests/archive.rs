@@ -52,7 +52,7 @@ fn input_cleanup_retains_files_through_review_and_is_runner_fenced() {
     db.execute("INSERT INTO stream_tickets(stream_id,ticket_id) VALUES($1,$2)",
         factoryd::database::params![c.stream_id.to_string(), ticket.id.to_string()]).unwrap();
     for (state, allowed) in [("in_progress", false), ("review", false),
-        ("blocked", false), ("done", true), ("cancelled", true)] {
+        ("recovery_queued", false), ("done", true), ("cancelled", true)] {
         db.execute("UPDATE tickets SET status=$1 WHERE id=$2",
             factoryd::database::params![state, ticket.id.to_string()]).unwrap();
         assert_eq!(store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch).unwrap(), allowed);

@@ -820,7 +820,8 @@ mod tests {
             assert_eq!(sql.contains(&prefix),state.visible_overview_column().is_some(),"{}",state.code());
         }
         for (code,rank) in [("ready",1),("waiting_runner",2),("in_progress",4),
-            ("waiting_acceptance",3),("target_main_confirmed",3),("merger_exhausted",5),("blocked",6)] {
+            ("waiting_acceptance",3),("target_main_confirmed",3),("merger_exhausted",5),
+            ("recovery_queued",2),("handoff_blocked",6)] {
             assert!(sql.contains(&format!("WHEN '{code}' THEN {rank}")));
         }
         assert_eq!(overview_attention_from_rank(Some(3)), (Some(OverviewAttention::Questions), true));

@@ -104,7 +104,7 @@ WITH classified AS (
     'Rückfrage beantwortet — wartet auf Orchestrator','Fest an ausgewaehlte Session gebunden'))
     THEN t.status
   WHEN t.status IN ('backlog','ready') AND t.routing_note='Implementierung ohne Orchestrator eingereiht.' THEN 'implementation_queued'
-  WHEN t.status='blocked' AND t.routing_note='' THEN 'blocked'
+  WHEN t.status IN ('blocked','recovery_queued') AND t.routing_note='' THEN 'recovery_queued'
   ELSE 'state_unresolved' END AS state
  FROM tickets t
  LEFT JOIN commands c ON c.id=t.execution_command

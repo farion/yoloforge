@@ -108,7 +108,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         let mut stmt = tx.prepare("SELECT t.id,c.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
             JOIN commands c ON c.id=t.execution_command
             LEFT JOIN delivery_retries scan ON scan.ticket_id=t.id AND scan.step='main-confirmation'
-            WHERE factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND c.state IN ('succeeded','failed')
+            WHERE factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued') AND c.state IN ('succeeded','failed')
               AND NOT p.paused AND NOT t.draft
               AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
@@ -328,7 +328,7 @@ fn retire_removed_pending_commands(tx: &Transaction<'_>) -> Result<()> {
         super::work::save_stream(tx, &mut owner, StreamState::Blocked)?;
         if replacement.is_none() || reviewed_source(tx, &command)?.is_none() {
             let note = "Alter Git-Auftrag entfernt. Lösung: Den vorhandenen Arbeitsstand in einem neuen Intent zur Prüfung einreichen.";
-            super::tasks::set_publication_state(tx, &owner, command.id, TicketState::Blocked, note)?;
+            super::tasks::set_publication_state(tx, &owner, command.id, TicketState::RecoveryQueued, note)?;
             super::desktop::require_execution_attention(tx, &owner, command.id, note)?;
         }
     }
@@ -379,7 +379,7 @@ fn find_existing_publication_problems(tx: &Transaction<'_>) -> Result<()> {
          JOIN commands c ON c.id=t.execution_command
          LEFT JOIN command_agents ca ON ca.command_id=c.id
          LEFT JOIN command_results cr ON cr.command_id=c.id
-         WHERE factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND NOT t.draft AND NOT p.paused
+         WHERE factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued') AND NOT t.draft AND NOT p.paused
            AND c.state IN ('succeeded','failed')
            AND (c.rowid=(SELECT MAX(n.rowid) FROM commands n WHERE n.stream_id=c.stream_id)
                 OR (COALESCE(cr.publication_conflict,false)
@@ -514,7 +514,7 @@ impl Store {
             for ticket in super::relational::tickets_for_ids(&tx,&owner.ticket_ids)? {
                 if ticket.execution_command == Some(latest.id)
                     && ticket.status != TicketState::Cancelled
-                    && (!recovery || ticket.status.lifecycle() == TicketState::Blocked)
+                    && (!recovery || ticket.status.lifecycle() == TicketState::RecoveryQueued)
                 {
                     tickets.push(ticket);
                 }
@@ -822,7 +822,7 @@ mod tests {
         assert!(spec.prompt.contains("use the question tool and wait for the answer"));
         assert_eq!(
             store.task_payload(sources[0].0).unwrap().status,
-            TicketState::Blocked
+            TicketState::RecoveryQueued
         );
         let blocked = store.task_payload(sources[0].0).unwrap();
         let problems = store.desktop_snapshot().unwrap().intent_problems;
@@ -913,7 +913,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(store.task_payload(sources[1].0).unwrap().status, TicketState::Blocked);
+        assert_eq!(store.task_payload(sources[1].0).unwrap().status, TicketState::RecoveryQueued);
         store.merger_tick().unwrap();
         store.merger_tick().unwrap();
         let pending = store.pending(runner).unwrap();
@@ -944,7 +944,7 @@ mod tests {
         }).unwrap();
         assert_eq!(
             store.task_payload(sources[1].0).unwrap().status,
-            if success { TicketState::TargetMainPending } else { TicketState::Blocked }
+            if success { TicketState::TargetMainPending } else { TicketState::RecoveryQueued }
         );
         store.merger_tick().unwrap();
         assert!(store.pending(runner).unwrap().is_empty());

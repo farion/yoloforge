@@ -1576,7 +1576,7 @@ fn workspace_identity_failure_requeues_once_without_duplicating_the_intent() {
     store.scheduler_tick().unwrap();
     let blocked = store.snapshot().unwrap();
     assert_eq!(blocked.tickets.len(), 1);
-    assert_eq!(blocked.tickets[0].status, TicketState::Blocked);
+    assert_eq!(blocked.tickets[0].status, TicketState::RecoveryQueued);
     assert!(blocked.intent_problems.iter().any(|problem| problem.ticket_id == original.id
         && problem.reason.contains("Runner-Zuordnung")));
 }
@@ -1913,7 +1913,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             let snapshot = s.snapshot().unwrap();
             assert!(s.pending(runner).unwrap().is_empty());
             assert_eq!(snapshot.deferred_manual_turns[0].state, CommandState::Failed);
-            assert_eq!(snapshot.tickets[0].status, TicketState::Blocked);
+            assert_eq!(snapshot.tickets[0].status, TicketState::RecoveryQueued);
             assert!(snapshot.intent_problems.iter().any(|p| p.ticket_id == intent.id
                 && p.reason.contains("Jetzt implementieren")));
             assert_eq!(s.run_intent_action(intent.id, RunIntentAction {
@@ -2491,7 +2491,7 @@ fn stopped_intent_continues_the_same_session_once_then_allows_manual_recovery() 
     let pending = s.pending(runner).unwrap();
     assert!(pending.iter().all(|command| command.stream_id != first.stream_id));
     assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(next.id));
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Blocked);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::RecoveryQueued);
 }
 
 #[test]
@@ -2577,7 +2577,7 @@ fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
 
     let s = Store::open_test(&path).unwrap();
     let current = || s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == ticket.id).unwrap();
-    assert_eq!(current().status, TicketState::Blocked);
+    assert_eq!(current().status, TicketState::RecoveryQueued);
     assert!(!s.claim_publication_recovery(runner, implementation.id, RequestId::new()).unwrap());
     s.scheduler_tick().unwrap();
     assert_eq!(current().status, TicketState::ValidationQueued);

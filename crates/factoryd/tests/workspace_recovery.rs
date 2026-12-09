@@ -252,7 +252,7 @@ fn proposed_workspace_solution_waits_for_current_operator_approval() {
     let snapshot = s.desktop_snapshot().unwrap();
     assert_eq!(snapshot.intent_problems[0].solution, Some(IntentSolution::RetryWorkspace));
     let ticket = s.task_payload(tid).unwrap();
-    assert_eq!(ticket.status, TicketState::Blocked);
+    assert_eq!(ticket.status, TicketState::RecoveryQueued);
     let approval = AcceptIntentSolution {
         request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: failed.id,
     };
@@ -926,7 +926,7 @@ fn check_agent_recovery(needs_approval: bool) {
     for _ in 0..3 { s.scheduler_tick().unwrap(); }
     assert!(s.pending(worker.runner_id).unwrap().is_empty());
     let ticket = s.task_payload(tid).unwrap();
-    assert_eq!(ticket.status, TicketState::Blocked);
+    assert_eq!(ticket.status, TicketState::RecoveryQueued);
     assert!(ticket.routing_note.contains("kein weiterer Versuch"));
     let problems = s.desktop_snapshot().unwrap().intent_problems;
     assert_eq!(problems.len(), 1);

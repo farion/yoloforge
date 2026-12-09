@@ -224,7 +224,7 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
     command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
     command.state = CommandState::Failed;
     let ticket = &mut snapshot.tickets[0];
-    ticket.status = TicketState::Blocked;
+    ticket.status = TicketState::RecoveryQueued;
     let project = ticket.project_id;
     snapshot.intent_problems.push(IntentProblem {
         ticket_id: ticket.id, command_id: command.id, reason: "Merge fehlgeschlagen".into(), solution: None, mcp: None,
@@ -999,7 +999,7 @@ fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
     let project = app.settings.project.unwrap();
     let (ticket, command, question) = {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.tickets[0].status=TicketState::Blocked;
+        snapshot.tickets[0].status=TicketState::RecoveryQueued;
         let ticket = snapshot.tickets[0].id;
         let command = snapshot.commands[0].id;
         snapshot.questions[0].orchestration_note = QUESTION_AUTOMATION_PENDING.into();
@@ -3670,7 +3670,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     s.tickets.push(other);
     assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), AMBER)]);
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Blocked;
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::HandoffBlocked;
     assert_eq!(status_icons(draw(&mut app, vec![])), [(WARNING_CIRCLE.to_owned(), RED)]);
 
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3715,7 +3715,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     s.tickets.push(queued);
     assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), AMBER)]);
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Blocked;
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::HandoffBlocked;
     assert_eq!(status_icons(draw(&mut app, vec![])), [(WARNING_CIRCLE.to_owned(), RED)]);
 
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3833,7 +3833,7 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
     waiting.execution_command = None;
     waiting.routing_note = "Wartet auf erfolgreichen Abschluss der ausgewaehlten Session".into();
     s.tickets.push(waiting.clone());
-    s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Blocked, ..waiting.clone() });
+    s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::HandoffBlocked, ..waiting.clone() });
     s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Validating, ..waiting.clone() });
     for (draft, status, project_id) in [
         (true, TicketState::Draft, project),
@@ -4232,7 +4232,7 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
             ticket.execution_command = Some(root);
             ticket.status = if matches!(action, IntentAction::Validate | IntentAction::Merge) {
                 TicketState::ValidationBlocked
-            } else { TicketState::Blocked };
+            } else { TicketState::RecoveryQueued };
             let (id, revision) = (ticket.id, ticket.revision);
             ticket.key = "YOLO-103".into();
             app.view_intent(id);
@@ -4311,7 +4311,7 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
 fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.tickets[0].status = TicketState::Blocked;
+    s.tickets[0].status = TicketState::RecoveryQueued;
     s.streams[0].status = StreamState::Blocked;
     s.questions.clear();
     let command = &mut s.commands[0];
@@ -4503,7 +4503,7 @@ fn implementation_label_requires_running_evidence_and_manual_idle_is_discussion(
         (CommandState::Accepted,AgentPhase::WaitingInput,TicketState::ImplementationNeedsReply),
         (CommandState::Accepted,AgentPhase::Finalizing,TicketState::InProgress),
         (CommandState::Succeeded,AgentPhase::Succeeded,TicketState::Review),
-        (CommandState::Failed,AgentPhase::Failed,TicketState::Blocked),
+        (CommandState::Failed,AgentPhase::Failed,TicketState::RecoveryQueued),
     ] {
         s.commands[0].state=state;
         s.commands[0].agent_progress.as_mut().unwrap().phase=phase;
@@ -4523,8 +4523,8 @@ fn failed_attempt_does_not_label_the_intent_as_failed() {
     let mut snapshot = (*app.snapshot.unwrap()).clone();
     snapshot.questions.clear();
     snapshot.commands[0].state = CommandState::Failed;
-    snapshot.tickets[0].status = TicketState::Blocked;
-    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), TicketState::Blocked.label_de());
+    snapshot.tickets[0].status = TicketState::RecoveryQueued;
+    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), TicketState::RecoveryQueued.label_de());
 
     snapshot.commands[0].agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
     snapshot.tickets[0].status = TicketState::IntegrationQueued;
@@ -5477,7 +5477,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         snapshot.runners[0].connection = connection;
         snapshot.runners[0].opencode = service;
         snapshot.questions.clear();
-        snapshot.tickets[0].status = if command == CommandState::Failed { TicketState::Blocked } else { TicketState::InProgress };
+        snapshot.tickets[0].status = if command == CommandState::Failed { TicketState::RecoveryQueued } else { TicketState::InProgress };
         snapshot.commands[0].state = command;
         snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         time += 0.2;
@@ -6549,7 +6549,7 @@ fn check_intent_trash(state: CommandState) {
             s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
         }
     }
-    s.tickets[0].status = TicketState::Blocked;
+    s.tickets[0].status = TicketState::RecoveryQueued;
     s.tickets[0].execution_command = Some(s.commands[0].id);
     if publication_blocked {
         assert!(!retryable_task(s, &s.tickets[0]));
@@ -7821,7 +7821,7 @@ fn non_cancelled_task_archive_requires_confirmed_success_and_no_unresolved_quest
     ticket.status = TicketState::Done;
     assert_eq!(task_bucket(&snapshot, &ticket), TaskBucket::Archive);
     snapshot.commands[0].state = CommandState::Failed;
-    ticket.status = TicketState::Blocked;
+    ticket.status = TicketState::RecoveryQueued;
     assert_eq!(task_bucket(&snapshot, &ticket), TaskBucket::Current);
     snapshot.commands[0].state = CommandState::Succeeded;
     for phase in [
@@ -7843,7 +7843,7 @@ fn non_cancelled_task_archive_requires_confirmed_success_and_no_unresolved_quest
     ticket.status = TicketState::Draft;
     assert_eq!(task_bucket(&snapshot, &ticket), TaskBucket::Draft);
     ticket.draft = false;
-    ticket.status = TicketState::Blocked;
+    ticket.status = TicketState::RecoveryQueued;
     assert_eq!(task_bucket(&snapshot, &ticket), TaskBucket::Current);
     ticket.status = TicketState::Review;
     snapshot.commands[0].kind = CommandKind::PrepareWorkspace;
@@ -7879,7 +7879,7 @@ fn task_tabs_show_project_counts_active_selection_and_separate_lists() {
     let mut failure = snapshot.tickets[0].clone();
     failure.id = TicketId::new();
     failure.title = "Fehler bleibt aktuell".into();
-    failure.status = TicketState::Blocked;
+    failure.status = TicketState::RecoveryQueued;
     failure.execution_command = None;
     snapshot.tickets.push(failure);
     let mut foreign = snapshot.tickets[0].clone();
@@ -10514,7 +10514,7 @@ fn retried_git_intent_is_only_archived_after_user_acceptance() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.clear();
-    s.tickets[0].status = TicketState::Blocked;
+    s.tickets[0].status = TicketState::RecoveryQueued;
     s.commands[0].kind = CommandKind::TargetGit;
     s.commands[0].state = CommandState::Failed;
     s.commands[0].agent_spec = None;
@@ -10538,7 +10538,7 @@ fn failed_intent_can_be_requeued_from_its_dialog_without_duplicate_writes() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
-    snapshot.tickets[0].status = TicketState::Blocked;
+    snapshot.tickets[0].status = TicketState::RecoveryQueued;
     snapshot.commands[0].kind = CommandKind::TargetGit;
     snapshot.commands[0].state = CommandState::Failed;
     snapshot.commands[0].agent_spec = None;
@@ -10581,7 +10581,7 @@ fn retry_failures_are_toasts_and_active_or_offline_intents_are_not_requeued() {
     app.requeue_task(&ticket);
     assert!(app.settings.pending.is_empty());
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Failed;
-    ticket.status = TicketState::Blocked;
+    ticket.status = TicketState::RecoveryQueued;
     app.online = false;
     app.requeue_task(&ticket);
     assert!(app.settings.pending.is_empty());
@@ -10602,7 +10602,7 @@ fn fresh_retry_receipt_replaces_the_failed_preview_with_the_queue() {
     app.online = true;
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.commands[0].state = CommandState::Failed;
-    snapshot.tickets[0].status = TicketState::Blocked;
+    snapshot.tickets[0].status = TicketState::RecoveryQueued;
     let mut ticket = snapshot.tickets[0].clone();
     app.view_intent(ticket.id);
     app.requeue_task(&ticket);
@@ -11397,7 +11397,7 @@ fn opencode_shows_the_runner_failure_but_recovery_only_appears_in_intent_details
     command.result = Some(CommandOutput::Agent { agent });
     snapshot.tickets[0].execution_command = Some(root);
     snapshot.tickets[0].prompt = Some("Ursprünglicher Prompt trotz Startfehler".into());
-    snapshot.tickets[0].status = TicketState::Blocked;
+    snapshot.tickets[0].status = TicketState::RecoveryQueued;
     let ticket = snapshot.tickets[0].id;
     let reason = "Die automatische Fortsetzung ist fehlgeschlagen.";
     snapshot.intent_problems.push(IntentProblem {
@@ -11675,7 +11675,7 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     assert_eq!(app.tabs[0].selected_execution, None);
 
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.tickets[0].status = TicketState::Blocked;
+    s.tickets[0].status = TicketState::RecoveryQueued;
     s.tickets[0].routing_note = INTEGRATION_CHECKOUT_BLOCKED_NOTE.into();
     let Some(CommandOutput::Agent { agent }) = &mut s.commands.last_mut().unwrap().result else { panic!("Missing Merger result") };
     agent.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}: test.rs");
@@ -12218,7 +12218,7 @@ fn automatic_progress_resolves_stale_intent_attention_without_reading_the_note()
         (TicketState::IntegrationQueued,0),
         (TicketState::SnapshotRetry,0),
         (TicketState::InProgress,0),
-        (TicketState::Blocked,1),
+        (TicketState::RecoveryQueued,1),
     ] {
         snapshot.tickets[0].status=state;
         snapshot.tickets[0].routing_note="An arbitrary explanation must not reopen an alert.".into();
