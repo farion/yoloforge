@@ -655,6 +655,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stateless_queue_combines_real_git_branches_without_advancing_main() {
+        let directory=tempfile::tempdir().unwrap();
+        let repo=directory.path();
+        git::checked(repo,&["init","--bare","--object-format=sha1"]).unwrap();
+        let tree=git::checked(repo,&["mktree"]).unwrap();
+        let root=git::checked(repo,&["commit-tree",&tree,"-m","root"]).unwrap();
+        git::checked(repo,&["update-ref","refs/heads/main",&root]).unwrap();
+        let commit=|name:&str,parent:&str|
+            git::checked(repo,&["commit-tree",&tree,"-p",parent,"-m",name]).unwrap();
+        let first=commit("first",&root);
+        let second=commit("second",&first);
+        let independent=commit("independent",&root);
+        let tips=vec![first,second,independent];
+        let candidate=merge_queue(&root,tips.clone(),|base,tip|
+            git::merge_tips(repo,base,&[tip.to_owned()])).unwrap().unwrap();
+        for tip in &tips {assert!(git::ancestor(repo,tip,&candidate).unwrap());}
+        assert!(git::ancestor(repo,&root,&candidate).unwrap());
+        assert_eq!(git::checked(repo,&["rev-parse","refs/heads/main"]).unwrap(),root);
+        assert_eq!(merge_queue(&root,tips,|base,tip|
+            git::merge_tips(repo,base,&[tip.to_owned()])).unwrap().as_deref(),Some(candidate.as_str()));
+    }
+
+    #[test]
     fn stateless_queue_validates_only_the_combined_candidate() {
         let mut merges=Vec::new();
         let result=merge_queue("main",["a","b","c"].map(str::to_owned),|base,tip| {
