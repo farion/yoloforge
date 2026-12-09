@@ -2388,7 +2388,8 @@ impl App {
                             .filter(|(_, owner)| owner.id == id).collect();
                         if intent_has_blocker(&ticket) && !problems.iter().any(|(problem, _)| !problem.reason.trim().is_empty()) {
                             let detail = intent_blocker_detail(&snapshot, &ticket).or_else(||
-                                (!snapshot.questions.iter().any(|q| intent_clarification(q, &ticket))
+                                (ticket.status != TicketState::RecoveryQueued
+                                    && !snapshot.questions.iter().any(|q| intent_clarification(q, &ticket))
                                     && !self.intent_context_pending.contains(&id)).then_some(crate::tr!(
                                     "Die Factory meldet eine Blockade ohne Fehlerdetails. Prüfe den Verlauf der Factory-Phasen dieses Intents.")));
                             if let Some(detail) = detail {
