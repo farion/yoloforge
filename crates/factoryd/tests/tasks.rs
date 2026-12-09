@@ -1978,14 +1978,30 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             s.merger_tick().unwrap();
             assert!(s.pending(runner).unwrap().iter().all(|command|
                 command.agent_spec.as_ref().is_none_or(|spec| spec.role != MERGER_ROLE)));
+            let accepted = s.run_intent_action(intent.id, RunIntentAction {
+                request_id: RequestId::new(), expected_revision: s.task_payload(intent.id).unwrap().revision,
+                action: IntentAction::Accept,
+            }, None).unwrap();
+            assert_eq!(accepted.status, TicketState::Accepted);
             let file = PromptFile::from_bytes("format.txt".into(), b"Use TSV").unwrap();
             let followup = PromptSession { request_id: RequestId::new(), prompt: "Implement TSV now".into(),
                 files: vec![file.clone()], images: vec![] };
+            let policy = s.scheduler_policy(project.id).unwrap().unwrap();
+            let disabled = s.set_scheduler(project.id, SetScheduler {
+                request_id: RequestId::new(), expected_revision: policy.revision,
+                enabled: false, runner_ids: policy.runner_ids.clone(), max_parallel: policy.max_parallel,
+            }).unwrap();
+            assert!(!disabled.enabled);
             let queued = s.restart_implementation_with_prompt(intent.id, followup.clone()).unwrap();
             assert_eq!(queued.status, TicketState::ImplementationQueued);
             assert_eq!(queued.id, intent.id);
             assert_eq!(queued.execution_command, None);
             assert_eq!(s.restart_implementation_with_prompt(intent.id, followup.clone()).unwrap().revision, queued.revision);
+            let active = s.scheduler_policy(project.id).unwrap().unwrap();
+            assert!(active.enabled);
+            assert_eq!(active.revision, Revision(disabled.revision.0 + 1));
+            assert_eq!(active.runner_ids, policy.runner_ids);
+            assert_eq!(active.max_parallel, policy.max_parallel);
             s.scheduler_tick().unwrap();
             let prepared = s.pending(runner).unwrap().into_iter().find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
             assert_ne!(prepared.stream_id, first.stream_id);

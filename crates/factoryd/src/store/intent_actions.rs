@@ -20,6 +20,9 @@ impl Store {
             }
             ticket.status = TicketState::ImplementationQueued;
             ticket.routing_note = "Folgeprompt zur Umsetzung eingereiht.".into();
+            // This is an explicit Implementer start, just like IntentAction::Implement.
+            // Waking the scheduler alone cannot dispatch work from a disabled policy.
+            scheduler::activate_prompts(tx, ticket.project_id)?;
             scheduler::save_ticket(tx, &mut ticket)?;
             event(tx, "implementation.restart", id.to_string(), &serde_json::json!({
                 "previous_command": previous, "followup": body,
