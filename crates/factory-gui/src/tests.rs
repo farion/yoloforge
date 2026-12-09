@@ -2590,7 +2590,7 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
             _ => None,
         }
     }
-    for (width, stacked) in [(1100.0, false), (300.0, true)] {
+    for (width, stacked) in [(1100.0, false), (600.0, true)] {
         let output = draw_at(&mut app, width, vec![]);
         let viewport = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().1;
         let label = |text| output.shapes.iter().filter_map(|s| text_rect(&s.shape, text))
@@ -3914,7 +3914,7 @@ fn agent_session_actions_are_in_the_top_right_header() {
     };
 
     let _ = draw(&mut app, 1100.0, vec![]);
-    let engineer = rect(egui::Id::new(("test-agent-card", "Engineer")));
+    let engineer = rect(egui::Id::new(("test-agent-card", "engineer")));
     let _ = draw(&mut app, 1100.0, click_events(engineer.left_center() + egui::vec2(6.0, 0.0)));
     assert_eq!(app.tabs[app.active_tab - 1].root, first);
     for width in [820.0, 1100.0] {
@@ -3929,11 +3929,14 @@ fn agent_session_actions_are_in_the_top_right_header() {
     }
     app.online = false;
     let _ = draw(&mut app, 1100.0, vec![]);
-    assert!(!delete().1);
+    assert_eq!(app.active_tab, 0);
+    assert_eq!(app.tabs.len(), 1);
+    app.online = true;
+    app.active_tab = 1;
+    let _ = draw(&mut app, 1100.0, vec![]);
     let _ = draw(&mut app, 1100.0, click_events(choose().center()));
     assert!(text(draw(&mut app, 1100.0, vec![])).contains(&older));
     egui::Popup::close_all(&ctx);
-    app.online = true;
     let _ = draw(&mut app, 1100.0, vec![]);
     let _ = draw(&mut app, 1100.0, click_events(delete().0.center()));
     assert!(text(draw(&mut app, 1100.0, vec![])).iter().any(|label| {
@@ -4897,7 +4900,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     app.tabs[0].next_poll = std::time::Instant::now();
     app.poll_tabs();
     assert_eq!(app.next_request, request + 1, "Do not start a second initial read while one is in flight");
-    if from_intent { let _ = draw(&mut app, size, vec![]); }
+    let _ = draw(&mut app, size, vec![]);
     let (text, initial_pane, _) = draw(&mut app, size, vec![]);
     assert!(text.contains(&initial) && !text.contains(&load), "{text:?}");
 
@@ -5016,16 +5019,21 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     )).unwrap();
     let session = tab(1usize);
     assert!(session.1);
+    let rect = |name| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+    let sidebar = rect("test-sidebar-panel");
+    let header = rect("test-page-header");
+    let back = rect("test-session-back");
+    assert!(session.0.left() > sidebar.right());
+    assert!((header.left() - sidebar.right()).abs() < 1.0);
+    assert!(header.contains_rect(back));
     let logo = ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-logo"))).unwrap();
-    assert!(logo.is_positive() && logo.right() < session.0.left());
-    assert!(session.0.left() - logo.right() >= ctx.style().spacing.item_spacing.x + 7.5);
+    assert!(logo.is_positive() && logo.bottom() < session.0.top());
     assert!((logo.height() - (56.0 * 4.0 / 3.0 - 20.0)).abs() < 1.0);
-    assert!((logo.top() - (session.0.bottom() - logo.bottom())).abs() < 1.0);
     assert_eq!(session.0.height(), crate::design::SECTION_TAB_HEIGHT);
     let output = draw(&mut app, vec![]);
     assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
         egui::Shape::LineSegment { points: [start, end], stroke }
-            if start.x <= 1.0 && end.x >= 819.0 && start.y == end.y
+            if (start.x - sidebar.right()).abs() < 1.0 && end.x >= 819.0 && start.y == end.y
                 && (start.y + stroke.width / 2.0 - session.0.bottom()).abs() < 1.0
     )), "Tabs must touch the header separator");
     let header_text: Vec<_> = output.shapes.iter().filter_map(|shape| {
@@ -5045,13 +5053,8 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert!(question.pos.x + question.galley.size().x < tab_title.pos.x);
     assert!(!header_text.iter().any(|text| text.galley.job.text == "Ansicht und Archiv"));
     assert!(session.0.width() <= 190.0, "Tabs stay compact even with spare space");
-    let header = output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::Shape::Rect(r) if r.fill == crate::design::SESSION_HEADER_FILL => Some(r.rect),
-        _ => None,
-    }).unwrap();
-    assert!(header.top() >= session.0.bottom() - 1.0 && header.height() <= 45.0,
-        "The single-row OpenCode content header should be compact: {header:?}; tab: {:?}", session.0);
-    for (in_tab_strip, font) in [(true, egui::FontId::proportional(14.0)), (false, egui::FontId::monospace(14.0))] {
+    assert!(header.top() >= session.0.bottom() - 1.0);
+    for (in_tab_strip, font) in [(true, egui::FontId::proportional(14.0)), (false, egui::FontId::proportional(crate::design::PAGE_TITLE_FONT_SIZE))] {
         let title = header_text.iter().find(|text| text.galley.job.text.starts_with("YOLO-123:")
             && (text.pos.y < session.0.bottom()) == in_tab_strip).unwrap();
         assert_eq!(title.galley.job.sections[0].format.font_id, font);
@@ -5067,6 +5070,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
             assert!(alpha.windows(2).all(|a| a[0] > a[1]) && alpha[5] <= 20, "{alpha:?}");
         } else {
             assert!(title.galley.elided && displayed.ends_with('…'));
+            assert!(title.pos.x >= back.right());
         }
     }
     assert!(output.shapes.iter().any(|s| matches!(&s.shape,
@@ -5079,11 +5083,22 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
         egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed:true,modifiers:egui::Modifiers::NONE},
         egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed:false,modifiers:egui::Modifiers::NONE},
     ];
-    let _ = draw(&mut app, click(logo.center()));
+    let _ = draw(&mut app, click(back.center()));
     assert_eq!(app.active_tab, 0);
     assert_eq!(app.page(), Page::Infrastructure);
     assert_eq!(app.tabs.len(), 1);
     assert!(app.dialog.is_none());
+    let _ = draw(&mut app, vec![]);
+    assert_eq!(rect("test-sidebar-panel"), sidebar);
+    assert!((rect("test-page-header").top() - header.top()).abs() < 1.0);
+    let _ = draw(&mut app, click(session.0.center()));
+    assert_eq!(app.active_tab, 1);
+    let _ = draw(&mut app, vec![]);
+    let overview = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-factory-navigation", Page::Overview)))).unwrap();
+    let _ = draw(&mut app, click(overview.center()));
+    assert_eq!(app.page(), Page::Overview);
+    assert_eq!(app.active_tab, 0);
+    assert_eq!(app.tabs.len(), 1);
     let _ = draw(&mut app, click(session.0.center()));
     assert_eq!(app.active_tab, 1);
     let _ = draw(&mut app, click(egui::pos2(session.0.right()-18.0,session.0.center().y)));
@@ -5618,8 +5633,15 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
     width.set(1200.0);
     let _ = draw(&mut app, vec![]);
     assert_rows();
-    click(&mut app, pinned.center());
+    let active = app.active_tab;
+    let open_tabs = app.tabs.len();
+    assert!(active > 1, "Back must return to the menu page even with multiple open tabs");
+    let back = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-back"))).unwrap();
+    let page = app.page();
+    click(&mut app, back.center());
     assert_eq!(app.active_tab, 0);
+    assert_eq!(app.page(), page);
+    assert_eq!(app.tabs.len(), open_tabs);
     assert_eq!(logo(), pinned);
 }
 
@@ -6727,12 +6749,12 @@ fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size).shrink(outer_gap - 1.0);
         let output = draw(&mut app, vec![]);
         assert!(!texts(&output).iter().any(|text| text == "Zweiter Intent"));
-        assert!(!texts(&output).iter().any(|text| text == "Intents"));
+        assert!(texts(&output).iter().any(|text| text == Page::Tasks.title()));
         let title = rect("test-intent-title");
         let pill = rect("test-intent-title-pill");
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Text(text) if text.pos == title.min
-                && text.galley.job.sections[0].format.font_id == egui::FontId::monospace(14.0)
+                && text.galley.job.sections[0].format.font_id == egui::FontId::proportional(crate::design::PAGE_TITLE_FONT_SIZE)
                 && text.galley.rows.len() == 1
                 && text.galley.elided
         )), "The OpenCode tab uses a compact title at {size:?}");
@@ -6806,7 +6828,7 @@ fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
 }
 
 #[test]
-fn opencode_tab_uses_full_width_without_an_intent_sidebar() {
+fn opencode_tab_fills_main_pane_without_an_extra_intent_sidebar() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
@@ -6846,7 +6868,9 @@ fn opencode_tab_uses_full_width_without_an_intent_sidebar() {
         let (_, expanded) = transcript();
         assert!(ctx.data(|data|data.get_temp::<egui::Rect>(egui::Id::new("test-intent-sidebar-toggle"))).is_none());
         let expanded_surface = session_surface(&output, expanded);
-        assert!((expanded_surface.left() - screen.left()).abs() <= 1.0);
+        let menu = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-sidebar-panel"))).unwrap();
+        assert!(menu.width() >= 300.0);
+        assert!((expanded_surface.left() - menu.right()).abs() <= 1.0);
 
         assert!((expanded_surface.right() - screen.right()).abs() <= 1.0);
         assert!(app.dialog.is_none());
@@ -7189,7 +7213,7 @@ fn one_integrator_tab_shows_git_and_agent_runs_without_counting_git_as_an_agent_
 
 #[test]
 fn opencode_tab_switches_runs_without_opening_another_tab() {
-    for (size, wraps) in [(egui::vec2(320.0, 560.0), true), (egui::vec2(1440.0, 1000.0), false)] {
+    for (size, wraps) in [(egui::vec2(820.0, 560.0), true), (egui::vec2(1440.0, 1000.0), false)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.questions.clear();
@@ -7256,13 +7280,14 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(
             egui::Id::new("test-opencode-scroll"),
         )).unwrap().1;
-        let assert_header_fill = |output: &egui::FullOutput, action, width: f32| {
+        let assert_header_fill = |output: &egui::FullOutput, action| {
+            let bounds = rect(egui::Id::new("test-page-header"));
             let header = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(rect) if rect.fill == crate::design::SESSION_HEADER_FILL =>
+                egui::Shape::Rect(rect) if rect.fill == ctx.style().visuals.panel_fill && rect.rect == bounds =>
                     Some(rect.rect.intersect(shape.clip_rect)),
                 _ => None,
             }).expect("OpenCode should paint a separate header background");
-            assert!((header.width() - width).abs() <= 1.0, "{header:?}");
+            assert!((header.left() - rect(egui::Id::new("test-sidebar-panel")).right()).abs() <= 1.0, "{header:?}");
             assert!(header.contains_rect(rect(action)));
             assert!(roles.iter().all(|&id| header.contains_rect(rect(id))));
             assert_eq!(rect(roles[0]).top() < rect(roles[3]).top(), wraps);
@@ -7291,8 +7316,8 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         assert!(text.iter().any(|text| text.contains("PARITY-42") && text.contains("Vorschau verbessern")));
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs[app.active_tab - 1].root, root);
-        assert_header_fill(&output, more, size.x);
-        assert!(!sidebar_drawn(&output), "The tab starts with the sidebar hidden");
+        assert_header_fill(&output, more);
+        assert!(!sidebar_drawn(&output), "The tab has no separate intent sidebar");
         assert!(ctx.data(|data| data.get_temp::<egui::Rect>(close)).is_none());
         let pill = rect(egui::Id::new("test-intent-title-pill"));
         let title = rect(egui::Id::new("test-intent-title"));
@@ -11163,6 +11188,7 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 700.0))),
         ..Default::default()
     }, |ctx| app.draw_shell(ctx));
+    let _ = frame(&mut app);
     let _ = frame(&mut app);
     let (dots, active) = opencode_indicator(&ctx);
     assert!(active);

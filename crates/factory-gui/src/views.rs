@@ -11,9 +11,18 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 const HEADER_PADDING: i8 = 10;
+const PAGE_HEADER_PADDING: i8 = 12;
 const HEADER_LOGO_HEIGHT: f32 =
     (design::SECTION_TAB_HEIGHT + 2.0 * HEADER_PADDING as f32) * 4.0 / 3.0
     - 2.0 * HEADER_PADDING as f32;
+
+fn page_header_row<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), design::ICON_BUTTON_SIZE),
+        egui::Layout::left_to_right(egui::Align::Center),
+        content,
+    ).inner
+}
 
 struct SessionPromptState {
     show_composer: bool,
@@ -340,17 +349,14 @@ impl App {
         }
         let snapshot = self.snapshot.clone();
         let projects = self.available_projects().to_vec();
-        egui::TopBottomPanel::top("tabs")
+        egui::TopBottomPanel::top("global-header")
             .frame(
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(17, 20, 26))
-                    .inner_margin(egui::Margin {
-                        bottom: 0,
-                        ..egui::Margin::same(HEADER_PADDING)
-                    }),
+                    .inner_margin(egui::Margin::same(HEADER_PADDING)),
             )
-            .show(ctx, |ui| self.header_tabs(ui));
-        if self.active_tab == 0 {
+            .show(ctx, |ui| self.global_header(ui));
+        let _sidebar =
             egui::SidePanel::left("sidebar")
                 .exact_width(300.0)
                 .resizable(false)
@@ -397,7 +403,10 @@ impl App {
                                             }
                                      });
                                 _selector.response.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
-                                self.set_project(selected_project);
+                                if selected_project != self.settings.project {
+                                    self.set_project(selected_project);
+                                    self.active_tab = 0;
+                                }
                                 let menu = ui
                                     .add_enabled_ui(self.online, |ui| {
                                         ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0);
@@ -620,32 +629,41 @@ impl App {
                         );
                     });
                 });
+        #[cfg(test)]
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-sidebar-panel"), _sidebar.response.rect));
+        if !self.tabs.is_empty() {
+            egui::TopBottomPanel::top("tabs")
+                .frame(egui::Frame::new()
+                    .fill(Color32::from_rgb(17, 20, 26))
+                    .inner_margin(egui::Margin { top: 0, bottom: 0, ..egui::Margin::same(HEADER_PADDING) }))
+                .show(ctx, |ui| self.header_tabs(ui));
         }
         let session_index = self.active_tab.checked_sub(1).filter(|&index| index < self.tabs.len());
-        let header_padding = if session_index.is_some() { 4 } else { 12 };
-        egui::TopBottomPanel::top("breadcrumb")
-            .show_separator_line(session_index.is_none())
+        let _header = egui::TopBottomPanel::top("breadcrumb")
             .frame(
                 egui::Frame::new()
-                    .fill(if session_index.is_some() {
-                        design::SESSION_HEADER_FILL
-                    } else {
-                        Color32::TRANSPARENT
-                    })
+                    .fill(ctx.style().visuals.panel_fill)
                     .inner_margin(egui::Margin {
-                        bottom: if session_index.is_some() { 0 } else { header_padding },
-                        ..egui::Margin::symmetric(22, header_padding)
+                        bottom: 0,
+                        ..egui::Margin::symmetric(22, PAGE_HEADER_PADDING)
                     }),
             )
             .show(ctx, |ui| {
                 if let Some(index) = session_index {
-                    self.session_header(ui, index, header_padding);
+                    self.session_header(ui, index);
                 } else {
                     let project = (!self.page().global()).then(|| self.project()).flatten();
                     let name = project.map_or("Factory", |p| p.name.as_str());
-                    ui.label(RichText::new(format!("{name}  ›  {}", self.page().title())).size(20.0));
+                    page_header_row(ui, |ui| {
+                        ui.add(egui::Label::new(RichText::new(format!("{name}  ›  {}", self.page().title()))
+                            .size(design::PAGE_TITLE_FONT_SIZE)).truncate());
+                    });
+                    ui.expand_to_include_y(ui.min_rect().bottom() + f32::from(PAGE_HEADER_PADDING));
                 }
             });
+        #[cfg(test)]
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-page-header"), _header.response.rect));
+        let session_visible = self.active_tab != 0;
         {
             use factory_protocol::desktop_reads::{Bucket,ViewQuery};
             self.retain_indexed_contexts();
@@ -692,7 +710,7 @@ impl App {
             .frame(
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(22, 25, 31))
-                    .inner_margin(if session_index.is_some() && self.online { 0 } else { 24 }),
+                    .inner_margin(if session_visible && self.online { 0 } else { 24 }),
             )
             .show(ctx, |ui| {
                 if self.active_tab != 0 || !self.online || self.page() != Page::Overview || self.snapshot.is_none() {
@@ -878,33 +896,11 @@ impl App {
         }
     }
 
-    fn header_tabs(&mut self, ui: &mut egui::Ui) {
-        use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
-
-        const TAB_WIDTH: f32 = 188.0;
-        const LOGO_GAP: f32 = 8.0;
-        type TabKey = (ProjectId, Option<TicketId>, Option<CommandId>);
-        let tab_key = |tab: &crate::app::SessionTab| -> TabKey { (tab.project, tab.intent,
-            tab.direct_id.or_else(|| tab.intent.is_none().then_some(tab.root))) };
-        let state_id = ui.id().with("session-tab-strip-state");
-        let delta_id = state_id.with("pending-scroll");
-        let logo_size = egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT);
-        let tab_count = self.tabs.len();
-        // Keep the tab strip below the actions at every width, even when it is empty.
-        let tab_row_height = design::SECTION_TAB_HEIGHT.max(design::ICON_BUTTON_SIZE);
-        let row_height = (logo_size.y + HEADER_PADDING as f32).max(
-            design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.y + tab_row_height,
-        );
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), row_height),
-            egui::Layout::left_to_right(egui::Align::Max),
-            |ui| {
-            self.header_actions(ui, ui.available_width() - logo_size.x.ceil() - LOGO_GAP);
-            let (logo_id, logo_slot) = ui.allocate_space(egui::vec2(logo_size.x, row_height));
-            let logo_rect = egui::Rect::from_min_size(
-                egui::pos2(logo_slot.left(), logo_slot.center().y - (logo_size.y + HEADER_PADDING as f32) / 2.0),
-                logo_size,
-            );
+    fn global_header(&mut self, ui: &mut egui::Ui) {
+        let logo_size = egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT).round_ui();
+        ui.horizontal(|ui| {
+            self.header_actions(ui, ui.available_width() - logo_size.x.ceil() - 8.0);
+            let (logo_id, logo_rect) = ui.allocate_space(logo_size);
             let logo = ui.interact(logo_rect, logo_id, egui::Sense::click());
             // Keep the tab strip steady while the image loader decodes the PNG.
             egui::Image::from_bytes(
@@ -922,12 +918,22 @@ impl App {
             }
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-header-logo"), logo_rect));
-            ui.add_space(LOGO_GAP);
+        });
+    }
 
-            ui.add_enabled_ui(self.online, |ui| {
+    fn header_tabs(&mut self, ui: &mut egui::Ui) {
+        use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
+
+        const TAB_WIDTH: f32 = 188.0;
+        type TabKey = (ProjectId, Option<TicketId>, Option<CommandId>);
+        let tab_key = |tab: &crate::app::SessionTab| -> TabKey { (tab.project, tab.intent,
+            tab.direct_id.or_else(|| tab.intent.is_none().then_some(tab.root))) };
+        let state_id = ui.id().with("session-tab-strip-state");
+        let delta_id = state_id.with("pending-scroll");
+        ui.add_enabled_ui(self.online, |ui| ui.with_layout(egui::Layout::left_to_right(egui::Align::Max), |ui| {
             let gap = ui.spacing().item_spacing.x;
             let remaining = ui.available_width();
-            let content_width = (tab_count as f32 * (TAB_WIDTH + gap) - gap).max(0.0);
+            let content_width = (self.tabs.len() as f32 * (TAB_WIDTH + gap) - gap).max(0.0);
             let overflow = content_width > remaining;
             let viewport_width = (remaining - if overflow {
                 2.0 * (design::ICON_BUTTON_SIZE + gap)
@@ -1005,8 +1011,7 @@ impl App {
                 egui::Id::new("test-header-tab-scroll"),
                 (scroll.inner_rect, scroll.content_size.x, scroll.state.offset.x),
             ));
-            });
-        });
+        }));
     }
 
     pub(crate) fn top_tab_status(&self, index: usize) -> design::SessionTabStatus {
@@ -2465,7 +2470,7 @@ impl App {
         self.session_body(ui, index, ui.available_height());
     }
 
-    fn session_header(&mut self, ui: &mut egui::Ui, index: usize, title_only_padding: i8) {
+    fn session_header(&mut self, ui: &mut egui::Ui, index: usize) {
         let agent_actions = crate::project_agents::session_actions(self, ui, index);
         let tab = &self.tabs[index];
         let snapshot = self.snapshot.clone();
@@ -2497,14 +2502,21 @@ impl App {
         let more_action = (egui_phosphor::regular::DOTS_THREE, crate::tr!("Weitere OpenCode-Aktionen"));
         let direct = tab.direct_id.and_then(|id| snapshot.as_ref()?.directs.iter().find(|d| d.id == id)).filter(|d| !d.release_agent);
         let delete_blocked = direct.and_then(|direct| crate::directs::delete_blocker(self, snapshot.as_deref()?, direct));
-        let title = tab.display_title(snapshot.as_deref());
+        let title = tab.display_title(snapshot.as_deref()).into_owned();
         let project = snapshot.as_ref().and_then(|s| s.projects.iter().find(|p| p.id == tab.project));
-        let controls = ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), design::ICON_BUTTON_SIZE),
-            egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        let mut go_back = false;
+        let controls = page_header_row(ui, |ui| {
+                let back = design::flat_icon_button(ui, egui_phosphor::regular::ARROW_LEFT, crate::tr!("Zurück"), None);
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-session-back"), back.rect));
+                go_back = back.clicked();
                 if let Some(project) = project {
                     if project.logo.as_ref().and_then(|logo| crate::project_logo::show_image(ui, logo, 24.0)).is_none() {
-                        let key = if project.key.is_empty() { &project.name } else { &project.key };
-                        ui.add(egui::Label::new(RichText::new(key).size(16.0)).truncate())
+                        let label = if project.key.is_empty() { &project.name } else { &project.key };
+                        let text = RichText::new(label).size(design::PAGE_TITLE_FONT_SIZE);
+                        let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate),
+                            ui.available_width() * 0.25, egui::TextStyle::Body);
+                        ui.label(galley)
                             .on_hover_text(&project.name);
                     }
                     ui.label(RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED));
@@ -2528,7 +2540,12 @@ impl App {
                     let (_, [more], accept) = design::content_header(ui, &title, [more_action], status, accept, true, false);
                     Some((more, accept, false))
                 }
-            }).inner;
+            });
+        if go_back {
+            self.active_tab = 0;
+            ui.ctx().request_repaint();
+            return;
+        }
         if let Some((more, accept, delete)) = controls {
             if let Some(direct) = direct.filter(|_| delete) {
                 crate::directs::confirm_delete(self, direct);
@@ -2561,7 +2578,7 @@ impl App {
             }
         }
         // A rendered phase row already reaches the frame edge, even if it wraps.
-        ui.expand_to_include_y(ui.min_rect().bottom() + f32::from(title_only_padding));
+        ui.expand_to_include_y(ui.min_rect().bottom() + f32::from(PAGE_HEADER_PADDING));
     }
 
     fn session_run_controls<'a>(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,

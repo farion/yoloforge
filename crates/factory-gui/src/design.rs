@@ -30,7 +30,7 @@ pub(crate) const NESTED_ACTION_HOVER_FILL: Color32 = Color32::from_rgb(70, 81, 9
 pub const SELECTED_FILL: Color32 = Color32::from_rgb(30, 48, 69);
 /// Twice the main panel's RGB values: lighter, with the same blue-black hue.
 pub const SEPARATOR_COLOR: Color32 = Color32::from_rgb(44, 50, 62);
-pub const SESSION_HEADER_FILL: Color32 = Color32::from_rgb(34, 40, 50);
+pub const PAGE_TITLE_FONT_SIZE: f32 = 20.0;
 pub const SESSION_INTENT_SIDEBAR_INSET: f32 = 12.0;
 pub const FLOW_CARD_SIZE: egui::Vec2 = egui::vec2(244.0, 106.0);
 pub const FLOW_MIN_CARD_WIDTH: f32 = 204.0;
@@ -1992,7 +1992,7 @@ fn content_header_impl<const N: usize>(
     });
     let title_width = (available - status_width).max(1.0);
     let galley = if single_line {
-        ui.painter().layout_job(elided_text_job(single_line_title(title), egui::FontId::monospace(SESSION_TITLE_FONT_SIZE),
+        ui.painter().layout_job(elided_text_job(single_line_title(title), egui::FontId::proportional(PAGE_TITLE_FONT_SIZE),
             ui.visuals().text_color(), title_width, 1))
     } else { egui::WidgetText::from(RichText::new(title).heading().strong()).into_galley(
         ui, Some(egui::TextWrapMode::Wrap), title_width, egui::TextStyle::Heading,
