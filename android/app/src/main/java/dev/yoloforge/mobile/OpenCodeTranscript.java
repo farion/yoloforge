@@ -73,7 +73,11 @@ final class OpenCodeTranscript {
     }
 
     void append(JSONObject message,String key,List<OpenCodeQuestion> forms){
-        appendMessage(message,key,forms);
+        append(message,key,forms,null);
+    }
+
+    void append(JSONObject message,String key,List<OpenCodeQuestion> forms,TranscriptPrompt.Metadata prompt){
+        appendMessage(message,key,forms,prompt);
         if(preview==null)return;
         try{
             for(JSONObject file:ArchiveContent.files(message)){
@@ -88,7 +92,7 @@ final class OpenCodeTranscript {
         }
     }
 
-    private void appendMessage(JSONObject message,String key,List<OpenCodeQuestion> forms){
+    private void appendMessage(JSONObject message,String key,List<OpenCodeQuestion> forms,TranscriptPrompt.Metadata prompt){
         thinking=false;
         messageKey=key;blockOrdinal=0;
         String role=message.optString("type",message.optString("role",message.optString("kind")));
@@ -130,17 +134,20 @@ final class OpenCodeTranscript {
         }
         if("user".equals(role)){
             flushTools();
-            StringBuilder body=new StringBuilder(text);
+            StringBuilder body=new StringBuilder(),instructions=new StringBuilder();
+            appendPromptText(body,instructions,text,prompt);
             if(parts!=null)for(int i=0;i<parts.length();i++){
                 JSONObject part=parts.optJSONObject(i);
                 if(part!=null&&"text".equals(part.optString("type"))){
-                    if(!text.equals(string(part,"text")))appendLine(body,string(part,"text"));
+                    if(!text.equals(string(part,"text")))appendPromptText(body,instructions,string(part,"text"),prompt);
                 }else if(parts.opt(i)!=null)appendLine(body,String.valueOf(parts.opt(i)));
             }
             String content=string(message,"content");
-            if(!content.equals(text))appendLine(body,content);
-            if(message.optBoolean("truncated")&&!body.toString().endsWith("…"))body.append('…');
-            if(body.length()>0)userPrompt(body.toString());
+            if(!content.equals(text))appendPromptText(body,instructions,content,prompt);
+            StringBuilder last=instructions.length()>0?instructions:body;
+            if(message.optBoolean("truncated")&&!last.toString().endsWith("…"))last.append('…');
+            if(prompt==null&&body.length()>0)userPrompt(body.toString());
+            else user(body.toString(),instructions.toString());
             return;
         }
         if(message.optBoolean("truncated")&&!text.endsWith("…"))text+="…";
@@ -327,20 +334,13 @@ final class OpenCodeTranscript {
 
     private void userPrompt(String text){
         if(spec==null||!text.equals(string(spec,"prompt"))){user(text);return;}
-        String role=string(spec,"role"), original=string(spec,"user_prompt");
-        if(!original.isEmpty()){
-            int offset=text.indexOf(original);
-            if(offset>=0&&text.indexOf(original,offset+1)<0){
-                String before=text.substring(0,offset),after=text.substring(offset+original.length());
-                user(original,before+after);return;
-            }
-            user(text);return;
-        }
-        if(!spec.optBoolean("manual_turn")&&java.util.List.of("orchestrator","orchestrator-question","orchestrator-memory",
-                "reviewer","merger","supervisor","memorizer","approved-publication").contains(role)){
-            user("",text);return;
-        }
-        user(text);
+        var parts=TranscriptPrompt.Metadata.from(spec).split(text);
+        user(parts.user(),parts.factory());
+    }
+    private static void appendPromptText(StringBuilder body,StringBuilder instructions,String text,TranscriptPrompt.Metadata prompt){
+        if(prompt==null||text.isEmpty()){appendLine(body,text);return;}
+        var parts=prompt.split(text);
+        appendLine(body,parts.user());appendLine(instructions,parts.factory());
     }
     private void user(String text){user(text,"");}
     private void user(String text,String instructions){

@@ -465,17 +465,22 @@ public final class ContractTest {
             """).put("time",new JSONObject().put("created",0).put("completed",1000));
         var publication=new JSONObject().put("type","factory_publication").put("publication",new JSONObject().put("outcome","managed"));
         var spec=new JSONObject().put("prompt","Original\n\nInterne Vorgabe").put("user_prompt","Original");
-        var prompt=new JSONObject().put("type","user").put("text",spec.getString("prompt"));
+        String instructions="\n\nInterne Vorgabe\n\nFactory workflow handoff:\nRunner-Zusatz";
+        var prompt=new JSONObject().put("type","user").put("id","msg_factory_run").put("parts",new org.json.JSONArray()
+            .put(new JSONObject().put("type","text").put("text","Original"+instructions))
+            .put(new JSONObject().put("type","file").put("name","Sichtbarer Anhang")));
         Throwable[] failure={null};
         getInstrumentation().runOnMainSync(()->{try{
             for(int width:new int[]{220,900}){
                 var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
                 rows.setOrientation(android.widget.LinearLayout.VERTICAL);
-                var renderer=new OpenCodeTranscript(rows,spec);
-                renderer.append(prompt);renderer.append(answer);renderer.append(publication);renderer.finish();
+                var renderer=new OpenCodeTranscript(rows,new JSONObject().put("prompt","\n").put("factory_handoff",true));
+                renderer.append(prompt,"msg_factory_run",List.of(),TranscriptPrompt.Metadata.from(spec));
+                renderer.append(answer);renderer.append(publication);renderer.finish();
                 var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
                 assertFalse(labels.stream().anyMatch(v->v.getText().toString().contains("Interne Vorgabe")));
-                var original=labels.stream().filter(v->"Original\n".contentEquals(v.getText())).findFirst().orElseThrow();
+                var original=labels.stream().filter(v->v.getText().toString().startsWith("Original\n")
+                    &&v.getText().toString().contains("Sichtbarer Anhang")).findFirst().orElseThrow();
                 var toggle=labels.stream().filter(v->v instanceof android.widget.Button&&"Factory Prompt".contentEquals(v.getText()))
                     .findFirst().orElseThrow(()->new AssertionError("Missing Factory Prompt toggle"));
                 var factory=(android.widget.LinearLayout)toggle.getParent();
@@ -497,7 +502,7 @@ public final class ContractTest {
                 assertEquals(android.view.View.VISIBLE,details.getVisibility());
                 assertEquals("Factory Prompt · einklappen",toggle.getContentDescription());
                 var expanded=new ArrayList<android.widget.TextView>();collectLabels(details,expanded);
-                assertTrue(expanded.stream().anyMatch(v->"Interne Vorgabe".contentEquals(v.getText())));
+                assertTrue(expanded.stream().anyMatch(v->instructions.contentEquals(v.getText())));
                 layoutTranscript(rows,width);
                 assertTrue(promptBox.getHeight()>collapsedHeight);
                 assertEquals(promptBox.getHeight(),promptBox.getChildAt(0).getHeight());

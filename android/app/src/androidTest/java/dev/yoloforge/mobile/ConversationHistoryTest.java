@@ -60,4 +60,32 @@ public final class ConversationHistoryTest {
             assertEquals("run",page.messages().get(0).source());
         }
     }
+
+    @Test public void rearchivedPromptLoadsItsOwnCommandDetailsAndRetriesTemporaryFailure()throws Exception{
+        try(var factory=new DelayedFactory()){
+            String context="GET /v1/commands/run/execution-context";
+            factory.reply("GET /v1/commands/tail/archive/window?conversation=true",200,"""
+                {"next_after":2,"latest_sequence":2,"status":{"final_scan_complete":true},"entries":[
+                    {"sequence":1,"message":{"id":"msg_factory_run","type":"user","text":"Original instructions runner"}},
+                    {"sequence":2,"message":{"id":"native","type":"user","text":"Original instructions runner"}}]}
+                """);
+            factory.reply(context,503,"{}");
+            var history=new ConversationHistory.Reader(true);
+            var client=new Api(factory.endpoint(),"test-key");
+            var sources=List.of("run","tail");
+            var initial=history.read(client,sources,false,"");
+            assertEquals(2,initial.messages().size());
+            assertTrue(initial.prompts().isEmpty());
+            factory.reply(context,200,"""
+                {"command":{"id":"run","agent_spec":{"prompt":"Original instructions","user_prompt":"Original"}}}
+                """);
+            var recovered=history.read(client,sources,false,"");
+            assertEquals(1,recovered.prompts().size());
+            assertEquals(new TranscriptPrompt.Parts("Original"," instructions runner"),
+                recovered.prompts().get("msg_factory_run").split(recovered.messages().get(0).value().getString("text")));
+            assertEquals(recovered.prompts(),history.read(client,sources,false,"").prompts());
+            assertEquals(2,factory.count(context));
+            assertEquals(0,factory.count("GET /v1/commands/tail/execution-context"));
+        }
+    }
 }

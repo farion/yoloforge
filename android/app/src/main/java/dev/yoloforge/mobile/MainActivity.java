@@ -3580,7 +3580,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final ConversationViewport viewport=(ConversationViewport)pageBody;
         private final ConversationViewport.TranscriptScroll scroll=viewport.scroll;
         private final TextView olderLink=label(MainActivity.this,"",14,BLUE);
-        private final ConversationHistory.Reader history=new ConversationHistory.Reader();
+        private final ConversationHistory.Reader history=new ConversationHistory.Reader(true);
         private final ConversationQuestions questionDetails=new ConversationQuestions();
         private List<JSONObject> displayedQuestions=List.of();
         private boolean questionReadFailed;
@@ -3625,6 +3625,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private List<ProjectAutomation.TimelineEntry> automation=List.of();
         private String automationKey="",renderedAutomation="";
         private List<ConversationHistory.Message> renderedMessages=List.of();
+        private Map<String,TranscriptPrompt.Metadata> displayedPrompts=Map.of(),renderedPrompts=Map.of();
         private boolean inFlight,forceNext,snapshotNext,failed;
         private long implementationRevision=-1;
         private boolean loadingOlder,olderRequested,hasOlder,initialHistory=true;
@@ -3810,6 +3811,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         private void applyHistory(ConversationHistory.Page loaded){
             lastMessages=loaded.messages();hasOlder=loaded.hasOlder();confirmedEmpty=loaded.confirmedEmpty();
+            displayedPrompts=loaded.prompts();
             updateOlderLink();renderMessages();
         }
         private void updateOlderLink(){
@@ -4247,9 +4249,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean showEmpty=!hasOlder&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)
                 &&(direct==null||"open".equals(direct.optString("state"))));
             if(lastMessages.equals(renderedMessages)&&key.equals(provisionalKey)&&questionState.equals(renderedQuestions)&&showEmpty==renderedEmpty
-                &&automationKey.equals(renderedAutomation))return;
+                &&automationKey.equals(renderedAutomation)&&displayedPrompts.equals(renderedPrompts))return;
             renderedMessages=lastMessages;provisionalKey=key;renderedQuestions=questionState;renderedEmpty=showEmpty;
-            renderedAutomation=automationKey;messages.removeAllViews();
+            renderedAutomation=automationKey;renderedPrompts=displayedPrompts;messages.removeAllViews();
             boolean engineer=direct!=null&&direct.optBoolean("release_agent");
             var nativeRows=engineer?ProjectAutomation.chronological(lastMessages):lastMessages;
             List<ProjectAutomation.TimelineEntry> timeline=engineer?ProjectAutomation.withNativeScripts(automation,nativeRows):automation;
@@ -4273,7 +4275,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
                 List<OpenCodeQuestion> anchored=questionsAfter.getOrDefault(i,List.of());
                 renderQuestions(renderer,questionsBefore.get(i));
-                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),anchored);
+                String messageId=row.value().optString("id");
+                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),anchored,displayedPrompts.get(messageId));
                 renderQuestions(renderer,anchored);
             }
             if(renderer!=null)renderer.finish(provisional.isEmpty()&&!questionsAfter.containsKey(-1)&&!factoryRows.remaining());
