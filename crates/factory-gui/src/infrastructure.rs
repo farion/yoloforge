@@ -1105,6 +1105,23 @@ mod tests {
     }
 
     #[test]
+    fn runner_storage_failure_is_red_and_preserves_the_concrete_error() {
+        let mut app = live_fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let id = snapshot.runners[0].id;
+        let project = app.settings.project;
+        let mut usage = resource_sample();
+        usage.workspace_error = Some("Workspace storage full: No space left on device".into());
+        snapshot.runners[0].resources = Some(usage);
+        let graph = workers(&app, project, false, now_ms());
+        let node = graph.columns.iter().flat_map(|(_, nodes)| nodes)
+            .find(|node| node.id == runner_key(id)).unwrap();
+        assert_eq!(node.color, RED);
+        assert_eq!(node.status, crate::tr!("Arbeitsbereich nicht verfügbar"));
+        assert!(node.service.as_ref().unwrap().contains("No space left on device"));
+    }
+
+    #[test]
     fn runner_sync_labels_and_header_color_follow_confirmed_project_state() {
         use factory_protocol::project_sync::{ProjectStatus, RunnerStatus};
         let mut app = live_fixture();
