@@ -2563,12 +2563,15 @@ impl App {
         let mut choice = None;
         let mut log = None;
         ui.horizontal_wrapped(|ui| {
-            for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Integrator"] {
-                let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role).collect();
-                if matches!(role, "Orchestrator" | "Integrator") {
+            for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"] {
+                let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role
+                    || role == "Integrator" && intent_run_stage(run) == "Git Merge").collect();
+                if role == "Orchestrator" || role == "Integrator" && group.is_empty() {
                     let key = if role == "Orchestrator" { "orchestrator" } else { "integrator" };
                     let active = crate::project_agents::log_role(self, tab_index) == Some(key);
-                    let status = group.last().map_or(design::RunTabStatus::Idle, |run|
+                    let status = group.last().map_or_else(|| if role == "Integrator" {
+                        self.integration_tab_status(ticket.id).unwrap_or(design::RunTabStatus::Idle)
+                    } else { design::RunTabStatus::Idle }, |run|
                         self.run_tab_status(snapshot, ticket, run, &group));
                     let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
                     let (button, _) = design::run_tab(ui, id, role, active, status, false, self.factory_flow.motion);
@@ -2578,10 +2581,11 @@ impl App {
                     continue;
                 }
                 let Some(latest) = group.last() else { continue; };
+                let showing_log = role == "Integrator" && tab.phase_log == Some("integrator");
                 let active = tab.phase_log.is_none() && group.iter().any(|run| Some(run.id) == selected
                     || (selected.is_none() && run.session_root() == root));
                 let mut attempts: Vec<&RunnerCommand> = Vec::new();
-                let key = RunnerCommand::session_root;
+                let key = |run: &RunnerCommand| if role == "Integrator" { run.id } else { run.session_root() };
                 for run in group.iter().copied() {
                     if let Some(slot) = attempts.iter_mut().find(|prior| key(prior) == key(run)) {
                         *slot = run;
@@ -2589,15 +2593,17 @@ impl App {
                         attempts.push(run);
                     }
                 }
-                let selected_key = group.iter().find(|run| Some(run.id) == selected
-                    || (selected.is_none() && run.session_root() == root)).map(|run| key(run));
+                let selected_key = group.iter().rev().find(|run| !showing_log && (Some(run.id) == selected
+                    || (selected.is_none() && run.session_root() == root))).map(|run| key(run));
                 let index = attempts.iter().position(|run| Some(key(run)) == selected_key)
                     .unwrap_or_else(|| attempts.iter().position(|run| key(run) == key(latest)).unwrap());
                 let label = |index: usize| match role {
                     "Discussion" => format!("{} · {}", crate::tr!("Diskussion"), timestamp(attempts[index].created_unix_ms)),
                     "Implementer" => crate::tr!("Implementierung").into(),
                     "Reviewer" => "Reviewer".into(),
-                    "Git Merge" => crate::tr!("Git Merge").into(),
+                    "Integrator" if intent_run_stage(attempts[index]) == "Git Merge" => crate::tr!("Git Merge").into(),
+                    "Integrator" => crate::tr!("Integrator Versuch {}", attempts[..=index].iter()
+                        .filter(|run| intent_run_stage(run) == "Integrator").count()),
                     _ => crate::tr!("Versuch {}", index + 1),
                 };
                 let run = attempts[index];
@@ -2606,9 +2612,10 @@ impl App {
                     "Implementer" => label(index),
                     _ => role.into(),
                 };
-                let status = self.run_tab_status(snapshot, ticket, run, &attempts);
+                let status = self.run_tab_status(snapshot, ticket, if role == "Integrator" { latest } else { run }, &attempts);
                 let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
-                let (tab, menu) = design::run_tab(ui, id, &title, active, status, attempts.len() > 1, self.factory_flow.motion);
+                let (tab, menu) = design::run_tab(ui, id, &title, active || showing_log, status,
+                    attempts.len() > 1 || role == "Integrator", self.factory_flow.motion);
                 #[cfg(test)]
                 ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), tab.rect));
                 if tab.clicked() && !active {
@@ -2617,7 +2624,7 @@ impl App {
                 if let Some(menu) = menu {
                     let popup = egui::Popup::menu(&menu).show(|ui| {
                             for (option_index, run) in attempts.iter().copied().enumerate() {
-                                let title = if matches!(role, "Implementer" | "Reviewer" | "Git Merge") {
+                                let title = if matches!(role, "Implementer" | "Reviewer" | "Integrator") {
                                     format!("{} · {}", label(option_index), timestamp(run.created_unix_ms))
                                 } else {
                                     label(option_index)
@@ -2630,6 +2637,16 @@ impl App {
                                     choice = Some(run);
                                     ui.close();
                                 }
+                            }
+                            if role == "Integrator" {
+                                let option = ui.selectable_label(showing_log, crate::tr!("Factory-Log"))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                #[cfg(test)]
+                                ui.data_mut(|data| data.insert_temp(egui::Id::new("test-integrator-log-option"), option.rect));
+                                if option.clicked() {
+                                    log = Some("integrator");
+                                    ui.close();
+                            }
                             }
                         });
                     if let Some(popup) = popup.filter(|popup| menu.layer_id.order == popup.response.layer_id.order) {
@@ -2645,6 +2662,23 @@ impl App {
         (choice, log)
     }
 
+    fn integration_tab_status(&self, ticket: TicketId) -> Option<design::RunTabStatus> {
+        use design::RunTabStatus::*;
+        use egui_phosphor::regular::{CHECK, CLOCK, WARNING};
+        use factory_protocol::project_sync::IntegrationStatus;
+        let progress = &self.intent_integrations.get(&ticket)?.progress;
+        Some(if progress.status == IntegrationStatus::Integrated {
+            Glyph(CHECK, GREEN, crate::tr!("Abgeschlossen"))
+        } else if self.online && progress.working {
+            Working(BLUE)
+        } else if progress.blocker.is_some() {
+            Glyph(WARNING, RED, crate::tr!("Übernahme blockiert"))
+        } else {
+            // A finished repair is only a candidate, not an integrated result.
+            Glyph(CLOCK, MUTED, crate::tr!("Wartet auf Übernahme"))
+        })
+    }
+
     fn run_tab_status(&self, snapshot: &Snapshot, ticket: &Ticket, run: &RunnerCommand,
         attempts: &[&RunnerCommand]) -> design::RunTabStatus {
         use design::RunTabStatus::*;
@@ -2655,20 +2689,8 @@ impl App {
         if stage == "Implementer" && status == crate::tr!("Braucht Antwort") {
             return Glyph(QUESTION, AMBER, status);
         }
-        if matches!(stage, "Integrator" | "Git Merge") {
-            if let Some(integration) = self.intent_integrations.get(&ticket.id) {
-                use factory_protocol::project_sync::IntegrationStatus;
-                let progress = &integration.progress;
-                if progress.status == IntegrationStatus::Integrated {
-                    return Glyph(CHECK, GREEN, crate::tr!("Abgeschlossen"));
-                }
-                if self.online && progress.working { return Working(BLUE); }
-                if progress.blocker.is_some() {
-                    return Glyph(WARNING, RED, crate::tr!("Übernahme blockiert"));
-                }
-                // A finished repair is only a candidate, not an integrated result.
-                return Glyph(CLOCK, MUTED, crate::tr!("Wartet auf Übernahme"));
-            }
+        if matches!(stage, "Integrator" | "Git Merge") && let Some(status) = self.integration_tab_status(ticket.id) {
+            return status;
         }
         // A live attempt still belongs to this phase while an older attempt is being read.
         if self.online && attempts.iter().any(|c| c.state == CommandState::Accepted

@@ -440,6 +440,7 @@
   "Server meldet keine Funktionsliste.": ["Server meldet keine Funktionsliste.", "The server does not report its feature list."],
   "Versuch {}": ["Versuch {}", "Attempt {}"],
   "Git Merge": ["Git Merge", "Git Merge"],
+  "Factory-Log": ["Factory-Log", "Factory log"],
   "Integrationsverlauf": ["Integrationsverlauf", "Integration history"],
   "Git-Konflikt erkannt": ["Git-Konflikt erkannt", "Git conflict detected"],
   "Integrator hat die Reparatur zur Validierung übergeben": ["Integrator hat die Reparatur zur Validierung übergeben", "Integrator submitted the repair for validation"],

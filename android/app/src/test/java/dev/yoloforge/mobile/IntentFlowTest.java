@@ -47,7 +47,7 @@ public final class IntentFlowTest {
               {"id":"work","kind":"run_agent","created_unix_ms":3,"state":"accepted"},
               {"id":"review","kind":"run_agent","created_unix_ms":4,"agent_spec":{"role":"reviewer","review_of":"intent"}},
               {"id":"git","kind":"run_agent","created_unix_ms":5,"agent_spec":{"role":"approved-publication"}},
-              {"id":"merge","kind":"run_agent","created_unix_ms":6,"agent_spec":{"role":"merger"}},
+              {"id":"merge","kind":"run_agent","created_unix_ms":6,"agent_spec":{"role":"merger","continuation":{"root_command_id":"other-merge"}}},
               {"id":"supervise","kind":"run_agent","created_unix_ms":7,"agent_spec":{"role":"supervisor"}}
             ],"questions":[{"id":"open","state":"pending"},{"id":"answered","state":"answered"}]}
             """);
@@ -55,19 +55,22 @@ public final class IntentFlowTest {
             {"commands":[
               {"id":"work","kind":"run_agent","created_unix_ms":3,"state":"succeeded"},
               {"id":"other-route","kind":"run_agent","created_unix_ms":0,"agent_spec":{"role":"orchestrator","continuation":{"root_command_id":"route"}}},
-              {"id":"other-review","kind":"run_agent","created_unix_ms":8,"agent_spec":{"role":"reviewer","review_of":"other"}}
+              {"id":"other-review","kind":"run_agent","created_unix_ms":8,"agent_spec":{"role":"reviewer","review_of":"other"}},
+              {"id":"other-merge","kind":"run_agent","created_unix_ms":0,"agent_spec":{"role":"merger"}}
             ]}
             """);
         IntentSessionContext.apply(snapshot,context,true);
         IntentFlow flow=new IntentFlow(snapshot);
         var tabs=flow.phaseTabs(ticket);
         assertEquals(List.of("Orchestrator","Implementer","Review","Integrator"),tabs.stream().map(tab->tab.phase().label).toList());
-        assertEquals(List.of("route","work","review","git"),tabs.stream().map(tab->tab.shown(null).run().optString("id")).toList());
+        assertEquals(List.of("route","work","review","merge"),tabs.stream().map(tab->tab.shown(null).run().optString("id")).toList());
         assertEquals("discussion",tabs.get(1).shown(flow.find("commands","discussion")).run().optString("id"));
         assertEquals("supervise",tabs.get(2).shown(flow.find("commands","supervise")).run().optString("id"));
         assertEquals(List.of("Git Merge","Integrator Versuch 1"),tabs.get(3).attempts().stream().map(IntentFlow.RunChoice::label).toList());
+        assertEquals("git",flow.integrationTab(ticket).shown(flow.find("commands","git")).run().optString("id"));
         assertEquals("succeeded",flow.currentRun(ticket).getString("state"));
         assertEquals(List.of("route"),ConversationHistory.sources(flow,flow.find("commands","route"),ticket));
+        assertEquals(List.of("merge"),ConversationHistory.sources(flow,flow.find("commands","merge"),ticket));
         assertNull(flow.find("questions","open"));
         assertNotNull(flow.find("questions","answered"));
     }

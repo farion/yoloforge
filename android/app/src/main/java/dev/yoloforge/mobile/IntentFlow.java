@@ -307,7 +307,7 @@ final class IntentFlow {
         boolean matches(JSONObject selected){
             return sessionStage(run)&&sessionStage(selected)
                 ? discussion(run)==discussion(selected)&&root(run).equals(root(selected))
-                : (reviewerStage(run)&&reviewerStage(selected)||mergerStage(run)&&mergerStage(selected))?root(run).equals(root(selected))
+                : reviewerStage(run)&&reviewerStage(selected)?root(run).equals(root(selected))
                 : field(run,"id").equals(field(selected,"id"));
         }
         String selectedLabel(){return sessionStage(run)||mergerStage(run)?label:runRole(run);}
@@ -317,8 +317,7 @@ final class IntentFlow {
         for(JSONObject run:runs(ticket)){
             String key=discussion(run)?"discussion:"+root(run)
                 : sessionStage(run)?"implementation:"+root(run)
-                : reviewerStage(run)?"reviewer:"+root(run)
-                : mergerStage(run)?"merger:"+root(run):field(run,"id");
+                : reviewerStage(run)?"reviewer:"+root(run):field(run,"id");
             // Keep the first chronological slot, but open its latest conversation turn.
             sessions.put(key,run);
         }
@@ -351,7 +350,7 @@ final class IntentFlow {
                 case ORCHESTRATOR -> "Orchestrator".equals(runRole(run));
                 case IMPLEMENTER -> "Implementer".equals(runRole(run))&&!discussion(run);
                 case REVIEW -> reviewerStage(run);
-                case MERGER -> "Git Merge".equals(runRole(run));
+                case MERGER -> false; // Open the latest integration run, regardless of how it was executed.
             };
         }
     }
@@ -426,6 +425,9 @@ final class IntentFlow {
             if(!attempts.isEmpty())tabs.add(new PhaseTab(phase,attempts));
         }
         return tabs;
+    }
+    PhaseTab integrationTab(JSONObject ticket){
+        return phaseTabs(ticket).stream().filter(tab->tab.phase()==RunPhase.MERGER).findFirst().orElse(null);
     }
     private JSONObject publicationSource(JSONObject command){
         String stream=field(command,"stream_id");

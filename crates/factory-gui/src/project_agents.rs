@@ -290,7 +290,7 @@ pub(crate) fn log_role(app: &App, index: usize) -> Option<&'static str> {
     let run = tab.selected_execution.unwrap_or(tab.root);
     let stage = tab.phase_commands.get(&run).or_else(|| app.snapshot.as_ref()?.commands.iter().find(|c| c.id == run))
         .map(crate::model::intent_run_stage);
-    match stage { Some("Orchestrator") => Some("orchestrator"), Some("Integrator") => Some("integrator"), _ => None }
+    (stage == Some("Orchestrator")).then_some("orchestrator")
 }
 
 pub(crate) fn intent_log(app: &mut App, ui: &mut egui::Ui, index: usize) -> bool {
@@ -301,8 +301,11 @@ pub(crate) fn intent_log(app: &mut App, ui: &mut egui::Ui, index: usize) -> bool
     let log = app.agents.log.as_ref().unwrap();
     let mut request = (log.pending.is_none() && log.refresh <= Instant::now() && log.page.as_ref().is_none_or(|p| p.entries.len() <= 100)).then_some(None);
     if let Some(error) = &log.error { ui.label(error); }
-    if let Some(page) = &log.page {
-        egui::ScrollArea::vertical().show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt((ticket, role)).show(ui, |ui| {
+        if role == "integrator" && let Some(integration) = app.intent_integrations.get(&ticket) {
+            crate::project_merger_view::show_intent_integration(ui, integration);
+        }
+        if let Some(page) = &log.page {
             if let Some(next) = page.next_before {
                 if ui.add_enabled(log.pending.is_none(), egui::Button::new(crate::tr!("Ältere Einträge laden"))).clicked() { request = Some(Some(next)); }
             }
@@ -311,8 +314,8 @@ pub(crate) fn intent_log(app: &mut App, ui: &mut egui::Ui, index: usize) -> bool
                 ui.small(crate::model::timestamp(entry.created_unix_ms));
                 ui.label(&entry.message);
             }
-        });
-    } else if log.pending.is_some() { ui.spinner(); }
+        } else if log.pending.is_some() { ui.spinner(); }
+    });
     if let Some(before) = request.filter(|_| app.online) {
         let query = before.map(|id| format!("?before={id}")).unwrap_or_default();
         let pending = read(app, format!("/v1/tasks/{ticket}/agent-log/{role}{query}"));
