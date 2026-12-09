@@ -7085,7 +7085,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
 }
 
 #[test]
-fn one_integrator_tab_shows_git_and_agent_runs_without_counting_git_as_an_agent_attempt() {
+fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -7123,66 +7123,37 @@ fn one_integrator_tab_shows_git_and_agent_runs_without_counting_git_as_an_agent_
         assert!(!text.iter().any(|text| text == "Git Merge"));
         assert!(text.iter().any(|text| text == "Integrator"));
         assert!(!text.iter().any(|text| text.contains("Versuch 2")));
-        let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(id)).unwrap();
-        let integrator = egui::Id::new(("test-session-role", "Integrator"));
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", "Git Merge")))).is_none());
-        assert_eq!(crate::project_agents::log_role(&app, app.active_tab - 1), None);
-        let menu = egui::Id::new("test-session-attempt-menu");
-        let _ = draw(&mut app, click_events(rect(menu).center()));
-        let _ = draw(&mut app, vec![]);
-        let _ = draw(&mut app, click_events(rect(egui::Id::new(("test-session-attempt", git_id))).center()));
-        assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(git_id));
-
-        // A Runner receipt and the handoff status share the transcript text edge.
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        let git = snapshot.commands.iter_mut().find(|c| c.id == git_id).unwrap();
-        git.state = CommandState::Succeeded;
-        git.result = Some(CommandOutput::Agent { agent: AgentProgress {
-            session_id: git.session_id(), message_id: agent_message_id(git_id),
-            phase: AgentPhase::Succeeded, summary: INTEGRATION_WAITING_NOTE.into(),
-        }});
-        let _ = draw(&mut app, vec![]);
-        let output = draw(&mut app, vec![]);
-        let text_x = |output: &egui::FullOutput, label: &str| output.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.job.text == label => Some(t.pos.x),
-            _ => None,
-        }).unwrap_or_else(|| panic!("Missing transcript line: {label}"));
-        let receipt_x = text_x(&output, INTEGRATION_WAITING_NOTE);
-        let status_x = text_x(&output, crate::tr!("Übergabe des geprüften Stands abgeschlossen"));
-        assert!((receipt_x - status_x).abs() <= 1.0, "{receipt_x} vs. {status_x}");
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-attempt-menu"))).is_none());
+        let tab = &mut app.tabs[app.active_tab - 1];
+        for (command, time, text) in [(git_id, 2, "Git archive"), (agent_id, 4, "OpenCode repair")] {
+            tab.archives.insert(command, vec![Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1,
+                captured_unix_ms: time, message: json!({"type":"assistant","id":command.to_string(),"text":text}) })]);
+        }
 
         let integration = serde_json::from_value(serde_json::json!({
             "progress":{"integration":1,"status":"integrated","target_confirmed":false,"working":false},
             "steps":[
                 {"at_ms":1,"kind":"git","operation":"merge-tree","exit_code":1,"spawn_failed":false},
-                {"at_ms":2,"kind":"conflict"},
-                {"at_ms":3,"kind":"agent","state":"succeeded"},
-                {"at_ms":4,"kind":"candidate","commit":"candidate"},
-                {"at_ms":5,"kind":"validation","state":"succeeded","commit":"candidate"},
-                {"at_ms":6,"kind":"integrated","commit":"candidate"}
+                 {"at_ms":3,"kind":"conflict"},
+                 {"at_ms":5,"kind":"integrated","commit":"candidate"}
             ]
         })).unwrap();
         app.intent_integrations.insert(ticket,Arc::new(integration));
+        let request = crate::project_agents::integrator_log(&app, ticket).unwrap().pending.unwrap();
+        app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskHistoryPage {
+            entries: vec![TaskHistoryEntry { sequence: 9, created_unix_ms: 3,
+                message: "Factory log entry".into(), level: TaskHistoryLevel::Info,
+                command_id: Some(git_id), factory_order: None }], next_before: None,
+        }))));
+        app.receive();
         let _ = draw(&mut app, vec![]);
         let output = draw(&mut app, vec![]);
-        let heading_x = text_x(&output, crate::tr!("Integrationsverlauf"));
-        assert!((receipt_x - heading_x).abs() <= 1.0, "{receipt_x} vs. {heading_x}");
         let mut text = Vec::new();
         for shape in output.shapes {shape_text(&shape.shape,&mut text);}
-        for label in ["merge-tree", "Git-Konflikt erkannt", "Integrator-Agent hat seinen Lauf abgeschlossen",
-            "zur Validierung übergeben", "Integrationsvalidierung", "Im Factory-Stand übernommen"] {
-            assert!(text.iter().any(|line|line.contains(label)),"{label}: {text:?}");
-        }
-        let _ = draw(&mut app, click_events(rect(menu).center()));
-        let _ = draw(&mut app, vec![]);
-        let _ = draw(&mut app, click_events(rect(egui::Id::new("test-integrator-log-option")).center()));
-        assert_eq!(app.tabs[app.active_tab - 1].phase_log, Some("integrator"));
-        let _ = draw(&mut app, vec![]);
-        let _ = draw(&mut app, click_events(rect(integrator).center()));
-        assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(agent_id));
-        let _ = draw(&mut app, vec![]);
-        let output = draw(&mut app, vec![]);
-        text_x(&output, crate::tr!("Integrationsverlauf"));
+        let positions = ["merge-tree", "Git archive", "Factory log entry", "Git-Konflikt erkannt", "OpenCode repair", "Im Factory-Stand übernommen"]
+            .map(|label| text.iter().position(|line| line.contains(label)).unwrap_or_else(|| panic!("{label}: {text:?}")));
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
 
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         agent.id = CommandId::new();
@@ -7192,7 +7163,12 @@ fn one_integrator_tab_shows_git_and_agent_runs_without_counting_git_as_an_agent_
         });
         snapshot.commands.push(agent.clone());
         assert_eq!(intent_stage_attempt(snapshot, &snapshot.tickets[0], &agent, "Integrator"), Some(2));
-        assert!(!app.tabs[app.active_tab - 1].archive_in_phase(Some(snapshot), agent.id));
+        assert!(app.tabs[app.active_tab - 1].archive_in_phase(Some(snapshot), agent.id));
+        let mut unrelated = agent;
+        unrelated.id = CommandId::new();
+        unrelated.stream_id = StreamId::new();
+        snapshot.commands.push(unrelated.clone());
+        assert!(!app.tabs[app.active_tab - 1].archive_in_phase(Some(snapshot), unrelated.id));
     }
 }
 
@@ -11407,10 +11383,8 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     app.view_intent(ticket);
     assert!(app.dialog.is_none());
     assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(merger));
-    app.tabs[app.active_tab - 1].phase_log = Some("integrator");
     let request = app.next_request;
     let _ = render(&mut app, vec![]);
-    assert_eq!(crate::project_agents::log_role(&app, app.active_tab - 1), Some("integrator"));
     app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskHistoryPage {
         entries: vec![TaskHistoryEntry {
             sequence: 1, created_unix_ms: 1, message: "Integration blockiert: test.rs".into(),

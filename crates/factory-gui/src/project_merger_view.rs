@@ -243,12 +243,13 @@ pub(crate) fn intent_step_command_label(state:factory_core::CommandState, submis
     }
 }
 
-pub(crate) fn show_intent_integration(ui:&mut egui::Ui, integration:&factory_protocol::desktop_reads::IntentIntegration) {
+pub(crate) fn intent_steps(integration: &factory_protocol::desktop_reads::IntentIntegration) -> impl Iterator<Item=TimelineStep> + '_ {
+    integration.steps.iter().cloned().enumerate().map(|(index, step)|
+        TimelineStep::IntentStep(integration.progress.integration, index, step))
+}
+
+fn show_intent_step(ui: &mut egui::Ui, step: &factory_protocol::desktop_reads::IntentIntegrationStep, key: impl std::hash::Hash) {
     use factory_protocol::desktop_reads::IntentIntegrationEvent::*;
-    crate::conversation::transcript_text(ui, |ui| {
-        ui.label(egui::RichText::new(crate::tr!("Integrationsverlauf")).strong());
-    });
-    for (index,step) in integration.steps.iter().enumerate() {
         let (label,details)=match &step.event {
             Git {operation,exit_code,spawn_failed}=>{
                 let result=match (spawn_failed,exit_code) {
@@ -267,11 +268,14 @@ pub(crate) fn show_intent_integration(ui:&mut egui::Ui, integration:&factory_pro
         };
         let label=format!("{} · {label}",crate::model::timestamp(step.at_ms));
         if let Some(commit)=details {
-            crate::conversation::factory_step(ui,("intent-integration",integration.progress.integration,index,step.at_ms),&label,commit);
+            crate::conversation::factory_step(ui,key,&label,commit);
         } else {
             crate::conversation::factory_order_block(ui,|ui|ui.label(label));
         }
-    }
+}
+
+pub(crate) fn show_intent_progress(ui:&mut egui::Ui, integration:&factory_protocol::desktop_reads::IntentIntegration) {
+    use factory_protocol::desktop_reads::IntentIntegrationEvent::*;
     if integration.progress.status!=IntegrationStatus::Integrated || !integration.steps.iter().any(|step|matches!(step.event,Integrated{..})) {
         let progress=&integration.progress;
         let repairing_validation=progress.status==IntegrationStatus::Conflict
@@ -356,6 +360,8 @@ pub(crate) enum TimelineStep {
     Git(std::sync::Arc<MergerGitOperation>),
     Integration(std::sync::Arc<MergerIntegrationEvent>),
     Progress(MergerIntegrationProgress),
+    IntentStep(u64, usize, factory_protocol::desktop_reads::IntentIntegrationStep),
+    IntentLog(factory_protocol::TaskHistoryEntry),
 }
 
 impl TimelineStep {
@@ -368,6 +374,8 @@ impl TimelineStep {
             Self::NativeScript(_,_,time)=>(*time,2,0),
             Self::Git(git)=>(git.started_ms,2,git.sequence),
             Self::Integration(event)=>(event.at_ms,2,event.sequence),
+            Self::IntentStep(_, index, step)=>(step.at_ms,2,*index as u64),
+            Self::IntentLog(entry)=>(entry.created_unix_ms,1,entry.sequence),
             // Current state is not a historical event with an invented timestamp.
             Self::Progress(progress)=>(u64::MAX,0,progress.integration),
         }
@@ -384,11 +392,21 @@ impl TimelineStep {
             Self::Release(value)=>(6,value.id.to_string()),
             Self::NativeScript(entry,index,_)=>(7,format!("{}/{}",entry.message["id"].as_str().map(str::to_owned)
                 .unwrap_or_else(||entry.sequence.to_string()),index)),
+            Self::IntentStep(integration,index,step)=>(8,format!("{integration}/{index}/{}",step.at_ms)),
+            Self::IntentLog(entry)=>(9,entry.sequence.to_string()),
         }
     }
 
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> bool {
         let (title,status,details)=match self {
+            Self::IntentStep(_, _, step) => { show_intent_step(ui, step, self.key()); return false; },
+            Self::IntentLog(entry) => {
+                crate::conversation::transcript_text(ui, |ui| {
+                    ui.colored_label(crate::app::MUTED, crate::model::timestamp(entry.created_unix_ms));
+                    ui.colored_label(design::history_color(entry.level, crate::conversation::TEXT), &entry.message);
+                });
+                return false;
+            },
             Self::Validation(run)=>{
                 if crate::conversation::factory_order_block(ui,|ui|crate::conversation::activity_prefix(ui,run.state=="running",|ui|
                     ui.link(format!("Factory · {} #{} · {}",crate::tr!("Integrationsvalidierung"),run.integration,

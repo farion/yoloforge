@@ -3,6 +3,7 @@ package dev.yoloforge.mobile;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 
@@ -62,11 +63,25 @@ final class ProjectAutomation {
         sort(entries);
         return entries;
     }
+    static List<TimelineEntry> intentTimeline(JSONObject integration,Collection<JSONObject> log){
+        List<TimelineEntry> entries=new ArrayList<>();
+        if(integration!=null){
+            List<JSONObject> steps=IntentFlow.records(integration.optJSONArray("steps"));
+            for(int i=0;i<steps.size();i++){
+                JSONObject step=steps.get(i);
+                entries.add(new TimelineEntry("intent_step",step,step.optLong("at_ms"),
+                    IntentFlow.field(IntentFlow.child(integration,"progress"),"integration")+"/"+i+"/"+step.optLong("at_ms")));
+            }
+        }
+        for(JSONObject entry:log)entries.add(new TimelineEntry("intent_log",entry,entry.optLong("created_unix_ms")));
+        sort(entries);
+        return entries;
+    }
     private static void sort(List<TimelineEntry> entries){
         entries.sort(Comparator.comparingLong((TimelineEntry entry)->entry.time)
-            .thenComparingInt(entry->switch(entry.kind){case "handoffs" -> 1;case "validation_handoff" -> 3;default -> 2;})
+            .thenComparingInt(entry->switch(entry.kind){case "handoffs","intent_log" -> 1;case "validation_handoff" -> 3;default -> 2;})
             .thenComparingLong(entry->switch(entry.kind){
-                case "git_operations","integration_events","handoffs" -> entry.value.optLong("sequence");
+                case "git_operations","integration_events","handoffs","intent_log" -> entry.value.optLong("sequence");
                 case "validations","validation_handoff" -> entry.value.optLong("integration");
                 default -> 0;
             })

@@ -584,6 +584,14 @@ pub(crate) fn transcript_rows_with_history(
     selected: Option<CommandId>,
     history: &BTreeMap<QuestionId,Question>,
 ) -> Vec<TranscriptRow> {
+    transcript_rows_for_sources(entries, snapshot, root, selected, history, None)
+}
+
+pub(crate) fn transcript_rows_for_sources(
+    entries: Vec<(CommandId, Arc<ArchivedMessage>)>, snapshot: Option<&factory_protocol::Snapshot>,
+    root: CommandId, selected: Option<CommandId>, history: &BTreeMap<QuestionId, Question>,
+    sources: Option<&std::collections::BTreeSet<CommandId>>,
+) -> Vec<TranscriptRow> {
     // A compact live snapshot intentionally omits answered questions. It is not
     // a replacement for the selected session's already loaded history.
     let mut retained=history.clone();
@@ -597,11 +605,12 @@ pub(crate) fn transcript_rows_with_history(
             retained.insert(question.id,question);
         }
     }
-    let mut questions = snapshot.map(|s| retained.values().filter(|q|
+    let mut questions = snapshot.map(|s| retained.values().filter(|q| {
+        if let Some(sources) = sources { return sources.contains(&q.command_id); }
         q.session_id == agent_session_id(root)
             && selected.is_none_or(|id| q.command_id == id)
             && s.commands.iter().any(|c| c.id == q.command_id && c.session_root() == root)
-    ).cloned().collect::<Vec<_>>()).unwrap_or_default();
+    }).cloned().collect::<Vec<_>>()).unwrap_or_default();
     questions.sort_by_key(|q| q.observed_unix_ms.unwrap_or(u64::MAX));
     let last_entries: std::collections::BTreeMap<_, _> = entries.iter().enumerate()
         .filter(|(_, (_, entry))| entry.message["type"] != PUBLICATION_ARCHIVE_TYPE)

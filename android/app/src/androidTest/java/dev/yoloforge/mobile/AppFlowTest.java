@@ -1267,8 +1267,13 @@ public final class AppFlowTest {
             factory.reply("GET /v1/commands/tail/archive/window?conversation=true",200,empty);
             factory.reply("GET /v1/commands/tail/excerpt",200,"null");
             factory.reply("GET /v1/commands/review/archive/window?conversation=true",200,empty);
-            factory.reply("GET /v1/commands/run/archive/window?conversation=true",200,completedHistory("Implementierung abgeschlossen"));
-            factory.reply("GET /v1/commands/merge/archive/window?conversation=true",200,completedHistory("Merge abgeschlossen"));
+             factory.reply("GET /v1/commands/run/archive/window?conversation=true",200,completedHistory("Implementierung abgeschlossen"));
+             factory.reply("GET /v1/commands/merge/archive/window?conversation=true",200,completedHistory("Merge abgeschlossen"));
+             factory.reply("GET /v1/commands/git/archive/window?conversation=true",200,
+                 new JSONObject().put("next_after",1).put("status",new JSONObject().put("final_scan_complete",true))
+                     .put("entries",new org.json.JSONArray().put(conversationEntry("git-result",1,3,"Git-Ausgabe"))).toString());
+             factory.reply("GET /v1/tasks/intent/agent-log/integrator",200,
+                 "{\"entries\":[{\"sequence\":1,\"message\":\"Git Merge eingereiht\",\"created_unix_ms\":1}]}");
             factory.reply("GET /v1/tasks/intent/agent-log/orchestrator",200,
                 "{\"entries\":[{\"message\":\"Plan erstellt\",\"created_unix_ms\":1}]}");
 
@@ -1297,11 +1302,13 @@ public final class AppFlowTest {
             }
             waitLabel("Review abgeschlossen");
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Implementierung abgeschlossen")));
-            click("Integrator");
-            waitLabel("Merge abgeschlossen");
-            waitLabel("Integrationsverlauf");
-            assertTrue(windowControl("Integrator",false).isSelected());
-            assertFalse(controlExists("Git Merge"));
+             click("Integrator");
+             waitLabel("Merge abgeschlossen");
+             waitLabel("Git-Ausgabe");
+             waitLabel("Git Merge eingereiht");
+             assertTrue(windowControl("Integrator",false).isSelected());
+             assertFalse(controlExists("Git Merge"));
+             assertFalse(controlExists("Integrator · Versuche"));
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Review abgeschlossen")));
         });
     }

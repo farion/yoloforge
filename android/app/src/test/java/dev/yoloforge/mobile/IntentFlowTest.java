@@ -70,9 +70,24 @@ public final class IntentFlowTest {
         assertEquals("git",flow.integrationTab(ticket).shown(flow.find("commands","git")).run().optString("id"));
         assertEquals("succeeded",flow.currentRun(ticket).getString("state"));
         assertEquals(List.of("route"),ConversationHistory.sources(flow,flow.find("commands","route"),ticket));
-        assertEquals(List.of("merge"),ConversationHistory.sources(flow,flow.find("commands","merge"),ticket));
+        assertEquals(List.of("git","merge"),ConversationHistory.sources(flow,flow.find("commands","merge"),ticket));
+        assertEquals(List.of("git","merge"),ConversationHistory.sources(flow,null,ticket,true));
         assertNull(flow.find("questions","open"));
         assertNotNull(flow.find("questions","answered"));
+    }
+
+    @Test public void intentTimelineMergesFactoryLogWithIntegrationStepsByTime() throws Exception {
+        JSONObject integration=new JSONObject("""
+            {"progress":{"integration":1},"steps":[
+                {"at_ms":30,"kind":"integrated"},{"at_ms":10,"kind":"git"},{"at_ms":20,"kind":"conflict"}
+            ]}
+            """);
+        var log=List.of(new JSONObject("{\"created_unix_ms\":20,\"sequence\":2}"),
+            new JSONObject("{\"created_unix_ms\":5,\"sequence\":1}"));
+        var timeline=ProjectAutomation.intentTimeline(integration,log);
+        assertEquals(List.of(5L,10L,20L,20L,30L),timeline.stream().map(entry->entry.time).toList());
+        assertEquals(List.of("intent_log","intent_step","intent_log","intent_step","intent_step"),
+            timeline.stream().map(entry->entry.kind).toList());
     }
 
     @Test public void integratorShowsGitFailureRepairValidationAndIntegration() throws Exception {
