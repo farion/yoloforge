@@ -294,6 +294,27 @@ pub(crate) fn visible_routing_note(t: &Ticket) -> Option<&str> {
         .then_some(t.routing_note.as_str())
 }
 
+pub(crate) fn intent_has_blocker(t: &Ticket) -> bool {
+    t.status.pill_status() == "error"
+        || matches!(t.status, TicketState::ValidationExhausted | TicketState::MergerExhausted)
+}
+
+pub(crate) fn intent_blocker_detail<'a>(s: &'a Snapshot, t: &'a Ticket) -> Option<&'a str> {
+    if !intent_has_blocker(t) { return None; }
+    // A previous failure in a reused session is not the reason for this Intent.
+    let failed = s.commands.iter().find(|c|
+        Some(c.id) == t.execution_command && c.state == CommandState::Failed);
+    failed.and_then(|c| match c.result.as_ref()? {
+        CommandOutput::Agent { agent } => Some(agent.summary.as_str()),
+        CommandOutput::WorkspaceError { workspace_error } => Some(workspace_error.as_str()),
+        CommandOutput::CheckpointError { checkpoint_error } => Some(checkpoint_error.as_str()),
+        CommandOutput::ReviewError { review_error } => Some(review_error.as_str()),
+        CommandOutput::TargetGit { git_summary, git_succeeded: false } => Some(git_summary.as_str()),
+        _ => None,
+    }).filter(|detail| !detail.trim().is_empty())
+        .or_else(|| visible_routing_note(t).filter(|note| !note.trim().is_empty()))
+}
+
 pub fn task_status(_s: &Snapshot, t: &Ticket) -> &'static str {
     intent_status_label(t.status)
 }

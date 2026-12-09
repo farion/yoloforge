@@ -252,6 +252,22 @@ public final class IntentFlowTest {
         ticket.put("execution_command","replacement");
         assertNull(IntentRecovery.resolve(flow,ticket,true,flow::problemOpen));
     }
+    @Test public void blockedIntentUsesCurrentFailedCommandAndThenFactoryNote() throws Exception {
+        JSONObject ticket=new JSONObject().put("status","blocked").put("execution_command","current")
+            .put("routing_note","Factory: Runner-Zuordnung prüfen.");
+        JSONObject command=new JSONObject().put("id","current").put("state","failed").put("result",
+            new JSONObject().put("agent",new JSONObject().put("summary","OpenCode: model provider returned HTTP 503")));
+        IntentFlow flow=new IntentFlow(new JSONObject().put("commands",new JSONArray().put(command)));
+        assertEquals("OpenCode: model provider returned HTTP 503",flow.intentBlockerDetail(ticket));
+        ticket.put("execution_command","replacement");
+        assertEquals("Factory: Runner-Zuordnung prüfen.",flow.intentBlockerDetail(ticket));
+        ticket.put("status","in_progress");
+        assertEquals("",flow.intentBlockerDetail(ticket));
+        ticket.put("status","dispatch_blocked").put("routing_note"," ");
+        assertTrue(IntentFlow.intentHasBlocker(ticket));
+        assertEquals("",flow.intentBlockerDetail(ticket));
+    }
+
     @Test public void implementationFollowupShowsTheNewQueueNotTheOldCompletion() throws Exception {
         JSONObject ticket=new JSONObject().put("status","waiting_acceptance").put("revision",12);
         assertEquals("Folgeprompt eingereiht. Warte auf die Implementer-Session …",IntentFlow.implementationFollowupStatus(ticket,13));

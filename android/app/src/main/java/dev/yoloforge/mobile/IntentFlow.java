@@ -72,6 +72,31 @@ final class IntentFlow {
         String note=field(ticket,"routing_note");
         return DISCUSSION_OPEN_NOTE.equals(note)||"Entwurf — noch nicht freigegeben".equals(note)?"":note;
     }
+    static boolean intentHasBlocker(JSONObject ticket){
+        if(ticket==null)return false;
+        IntentState status=state(ticket);
+        return "error".equals(status.pillStatus())||status==IntentState.ValidationExhausted||status==IntentState.MergerExhausted;
+    }
+    String intentBlockerDetail(JSONObject ticket){
+        if(!intentHasBlocker(ticket))return "";
+        // Do not attribute a previous failure in a reused session to this Intent.
+        JSONObject command=find("commands",field(ticket,"execution_command"));
+        if("failed".equals(field(command,"state"))){
+            JSONObject output=child(command,"result");
+            String summary=field(result(command),"summary");
+            if(!summary.isBlank())return summary;
+            for(String key:List.of("workspace_error","checkpoint_error","review_error")){
+                String error=field(output,key);
+                if(!error.isBlank())return error;
+            }
+            if(output!=null&&Boolean.FALSE.equals(output.opt("git_succeeded"))){
+                String error=field(output,"git_summary");
+                if(!error.isBlank())return error;
+            }
+        }
+        String note=visibleRoutingNote(ticket);
+        return note.isBlank()?"":note;
+    }
     static JSONObject child(JSONObject object,String key){return object==null?null:object.optJSONObject(key);}
     static JSONObject spec(JSONObject command){return child(command,"agent_spec");}
     static String role(JSONObject command){return field(spec(command),"role");}

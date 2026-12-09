@@ -2380,16 +2380,26 @@ impl App {
             crate::project_agents::refresh_intent_log(self, ui, ticket, "integrator");
         }
         if let Some((id, snapshot)) = intent.zip(self.snapshot.clone()) {
+            let problems: Vec<_> = active_intent_problems(&snapshot, self.tabs[index].project)
+                .filter(|(_, ticket)| ticket.id == id).collect();
             if let Some(ticket) = snapshot.tickets.iter().find(|ticket| ticket.id == id) {
+                let mut has_clarification = false;
                 for question in snapshot.questions.iter().filter(|q| intent_clarification(q, ticket)) {
+                    has_clarification = true;
                     ui.push_id(("intent-clarification", question.id), |ui| {
                         if let Some(title) = question.external.payload["title"].as_str() { ui.strong(title); }
                         crate::dialogs::inline_question_answer(ui, self, question);
                     });
                 }
+                if intent_has_blocker(ticket) && !problems.iter().any(|(problem, _)| !problem.reason.trim().is_empty()) {
+                    let detail = intent_blocker_detail(&snapshot, ticket).or_else(||
+                        (!has_clarification && !self.intent_context_pending.contains(&id)).then_some(crate::tr!(
+                            "Die Factory meldet eine Blockade ohne Fehlerdetails. Prüfe den Verlauf der Factory-Phasen dieses Intents.")));
+                    if let Some(detail) = detail {
+                        ui.add(egui::Label::new(RichText::new(detail).color(RED)).wrap().selectable(true));
+                    }
+                }
             }
-            let problems = active_intent_problems(&snapshot, self.tabs[index].project)
-                .filter(|(_, ticket)| ticket.id == id).collect();
             self.intent_problems(ui, &snapshot, problems);
             if let Some(revision) = self.offline_restart_revisions.get(&id).copied()
                 .filter(|revision| snapshot.tickets.iter().any(|ticket| ticket.id == id && ticket.revision == *revision)) {
@@ -4217,6 +4227,48 @@ fn log_event_message(event: &FactoryEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_intent_shows_current_failure_or_factory_note_in_the_session() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let id = snapshot.tickets[0].id;
+        let command = snapshot.commands[0].id;
+        let reason = "OpenCode: model provider returned HTTP 503";
+        let note = "Factory: Runner-Zuordnung für diesen Intent prüfen.";
+        let ticket = &mut snapshot.tickets[0];
+        ticket.status = TicketState::Blocked;
+        ticket.execution_command = Some(command);
+        ticket.routing_note = note.into();
+        let run = &mut snapshot.commands[0];
+        run.state = CommandState::Failed;
+        let mut agent = run.agent_progress.clone().unwrap();
+        agent.phase = AgentPhase::Failed;
+        agent.summary = reason.into();
+        run.result = Some(CommandOutput::Agent { agent });
+        app.view_intent(id);
+        assert!(app.active_tab > 0);
+        let ctx = app.backend.context().clone();
+        for (execution, expected, other) in [(command, reason, note), (CommandId::new(), note, reason)] {
+            std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].execution_command = Some(execution);
+            let frame = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.session_tab(ui));
+            });
+            fn contains(shape: &egui::Shape, text: &str) -> bool {
+                match shape {
+                    egui::Shape::Text(shape) => shape.galley.text() == text,
+                    egui::Shape::Vec(shapes) => shapes.iter().any(|shape| contains(shape, text)),
+                    _ => false,
+                }
+            }
+            assert!(frame.shapes.iter().any(|shape| contains(&shape.shape, expected)), "missing {expected}");
+            assert!(!frame.shapes.iter().any(|shape| contains(&shape.shape, other)), "unexpected {other}");
+        }
+    }
+
     #[test]
     fn canonical_action_fences_cover_all_states_and_ignore_prose() {
         for language in [crate::i18n::Language::German, crate::i18n::Language::English] {
