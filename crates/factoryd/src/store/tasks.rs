@@ -1134,7 +1134,9 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         return Ok(ticket);
     }
     if let Some(plan) = &mut git { plan.resume = true; }
-    let mut next = Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
+    let mut next = if failed.kind == CommandKind::PrepareWorkspace {
+        Store::enqueue_workspace_retry(tx, &owner, &failed, body.request_id)?
+    } else { Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
         request_id: body.request_id, expected_revision: owner.revision, kind: failed.kind,
         prompt: (failed.kind == CommandKind::RunAgent).then(|| {
             if automatic {
@@ -1150,7 +1152,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
             }
         }),
     }, (continue_session && !automatic).then_some(failed.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), git, false,
-        (failed.kind != CommandKind::PrepareWorkspace).then_some(failed.intent_key.as_deref().unwrap_or(&ticket.key)))?;
+        (failed.kind != CommandKind::PrepareWorkspace).then_some(failed.intent_key.as_deref().unwrap_or(&ticket.key)))? };
     let normalized = |spec: &Option<WorkspaceSpec>| {
         let mut spec = spec.clone();
         if let Some(plan) = spec.as_mut().and_then(|s| s.target_git.as_mut()) { plan.resume = false; }

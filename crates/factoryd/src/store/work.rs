@@ -400,6 +400,24 @@ impl Store {
             expected_revision: owner.revision, kind: CommandKind::PrepareWorkspace, prompt: None },
             None, "", None, None, None, None, false, false, false, Some(&workspace), false, None)
     }
+
+    pub(super) fn enqueue_workspace_retry(tx: &Transaction<'_>, owner: &Workstream,
+        source: &RunnerCommand, request_id: RequestId) -> Result<RunnerCommand> {
+        let workspace = source.workspace_spec.as_ref().ok_or(StoreError::WorkConflict)?;
+        if source.kind != CommandKind::PrepareWorkspace || source.state != CommandState::Failed
+            || source.stream_id != owner.id || source.runner_id != owner.runner_id
+            || source.ownership_epoch != owner.ownership_epoch
+            || workspace.project_id != owner.project_id || workspace.branch != owner.branch {
+            return Err(StoreError::WorkConflict);
+        }
+        // The journal pins this preparation already. A newer shared main must
+        // not replace its plan or require a new project-sync receipt to resume it.
+        Self::enqueue_with_result_origin(tx, owner.id, &EnqueueCommand {
+            request_id, expected_revision: owner.revision,
+            kind: CommandKind::PrepareWorkspace, prompt: None,
+        }, None, "", None, None, None, None, false, false, false, Some(workspace), false,
+            source.intent_key.as_deref())
+    }
     pub(super) fn enqueue_role(
         tx: &Transaction<'_>,
         id: StreamId,

@@ -177,18 +177,7 @@ fn retry(tx: &Transaction<'_>, t: &mut Ticket, failed: &RunnerCommand) -> Result
     }
     let owner = super::work::stream(tx, failed.stream_id)?;
     tx.execute_batch("SAVEPOINT recovery_retry")?;
-    let next = Store::enqueue_in(
-        tx,
-        owner.id,
-        &EnqueueCommand {
-            request_id: RequestId::new(),
-            expected_revision: owner.revision,
-            kind: CommandKind::PrepareWorkspace,
-            prompt: None,
-        },
-        None,
-        false,
-    )?;
+    let next = Store::enqueue_workspace_retry(tx, &owner, failed, RequestId::new())?;
     // Project edits must not silently change the scope of recovery.
     if next.workspace_spec != failed.workspace_spec {
         tx.execute_batch("ROLLBACK TO recovery_retry; RELEASE recovery_retry")?;
