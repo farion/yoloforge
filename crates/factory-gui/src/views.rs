@@ -3669,17 +3669,8 @@ impl App {
             self.tabs[index].follow = scroll.state.offset.y + scroll.inner_rect.height()
                 >= scroll.content_size.y - 4.0;
         }
-        // egui updates the sticky offset after laying out the transcript. When a
-        // background refresh changes its height, don't present the pass drawn at
-        // the old offset (which can briefly push the open question out of view).
-        let end = (scroll.content_size.y - scroll.inner_rect.height()).max(0.0);
-        if follow && passive_frame && !history_prepended && !toggled_activity && new_prompt.is_none()
-            && (scroll.state.offset.y - end).abs() <= 0.5
-            && (scroll.state.offset.y - scroll.inner).abs() > 0.5
-        {
-            ui.ctx().request_discard("keep the OpenCode transcript pinned to the end");
-            if !ui.ctx().will_discard() { ui.ctx().request_repaint(); }
-        }
+        conversation::settle_transcript_end(ui.ctx(), &scroll, self.tabs[index].follow && follow,
+            passive_frame && !history_prepended && !toggled_activity && new_prompt.is_none());
         self.put_list(list_key, list);
         ui.data_mut(|data| data.insert_temp(anchor_id, next_anchor));
         #[cfg(test)]

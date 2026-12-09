@@ -1422,6 +1422,37 @@ pub(crate) fn transcript_surface(ui: &mut egui::Ui, viewport: egui::Rect, retain
     });
 }
 
+pub(crate) fn settle_transcript_end(
+    ctx: &egui::Context,
+    scroll: &egui::scroll_area::ScrollAreaOutput<f32>,
+    following: bool,
+    passive: bool,
+) {
+    let id = scroll.id.with("transcript-end-correction");
+    let offset = scroll.state.offset.y;
+    if !following || (offset - scroll.inner).abs() <= 0.5 {
+        ctx.data_mut(|d| d.remove::<bool>(id));
+        return;
+    }
+    let end = (scroll.content_size.y - scroll.inner_rect.height()).max(0.0);
+    if !passive || ctx.current_pass_index() != 0 || (offset - end).abs() > 0.5 {
+        return;
+    }
+    // egui updates the sticky offset after layout. Try one corrective pass so
+    // a growing transcript doesn't briefly clip its tail (e.g. an open question).
+    // Virtual rows can change the measured extent at the new offset. Do not retry
+    // until the rendered and stored offsets agree, even across subsequent frames.
+    let already_attempted = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(id), true));
+    if already_attempted {
+        return;
+    }
+    if ctx.options(|o| o.max_passes.get() > 1) {
+        ctx.request_discard("keep the OpenCode transcript pinned to the end");
+    } else {
+        ctx.request_repaint();
+    }
+}
+
 /// Keep both selection endpoints laid out for egui's multi-label selection,
 /// even if the virtual list would normally skip the off-screen endpoint.
 /// Only the real viewport is painted.
