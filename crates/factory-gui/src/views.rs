@@ -2689,8 +2689,10 @@ impl App {
         if stage == "Implementer" && status == crate::tr!("Braucht Antwort") {
             return Glyph(QUESTION, AMBER, status);
         }
-        if matches!(stage, "Integrator" | "Git Merge") && let Some(status) = self.integration_tab_status(ticket.id) {
-            return status;
+        if matches!(stage, "Integrator" | "Git Merge") {
+            if let Some(status) = self.integration_tab_status(ticket.id) {
+                return status;
+            }
         }
         // A live attempt still belongs to this phase while an older attempt is being read.
         if self.online && attempts.iter().any(|c| c.state == CommandState::Accepted

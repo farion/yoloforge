@@ -302,8 +302,10 @@ pub(crate) fn intent_log(app: &mut App, ui: &mut egui::Ui, index: usize) -> bool
     let mut request = (log.pending.is_none() && log.refresh <= Instant::now() && log.page.as_ref().is_none_or(|p| p.entries.len() <= 100)).then_some(None);
     if let Some(error) = &log.error { ui.label(error); }
     egui::ScrollArea::vertical().id_salt((ticket, role)).show(ui, |ui| {
-        if role == "integrator" && let Some(integration) = app.intent_integrations.get(&ticket) {
-            crate::project_merger_view::show_intent_integration(ui, integration);
+        if role == "integrator" {
+            if let Some(integration) = app.intent_integrations.get(&ticket) {
+                crate::project_merger_view::show_intent_integration(ui, integration);
+            }
         }
         if let Some(page) = &log.page {
             if let Some(next) = page.next_before {
