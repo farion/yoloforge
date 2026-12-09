@@ -165,6 +165,59 @@ mod indexed_context_tests {
     }
 
     #[test]
+    fn acceptance_intent_opens_from_overview_when_phase_context_fails() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        app.factory_flow.motion = false;
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        snapshot.payloads_deferred = true;
+        snapshot.tickets[0].status = TicketState::WaitingAcceptance;
+        snapshot.commands[0].state = CommandState::Succeeded;
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        snapshot.questions.clear();
+        let id = snapshot.tickets[0].id;
+        let root = snapshot.commands[0].session_root();
+
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1340.0, 900.0))),
+            events,
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        for _ in 0..3 { draw(&mut app, vec![]); }
+        let card = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-flow-task", id)))).unwrap();
+        draw(&mut app, crate::tests::click_events(card.center()));
+        assert_eq!(app.opening_indexed_intent, Some((id, None)));
+        app.backend.emit_for_test(Event::IntentContext(id, Err("Request timed out".into())));
+        app.receive();
+
+        assert_eq!(app.active_tab, 1);
+        assert_eq!(app.tabs[0].intent, Some(id));
+        assert_eq!(app.tabs[0].root, root);
+        assert!(!app.tabs[0].awaiting_session);
+        assert!(app.opening_indexed_intent.is_none());
+        assert!(!app.indexed_contexts.contains(&id), "A partial view must not prevent a retry");
+        app.poll_tabs();
+        assert_eq!(app.tabs[0].loading[&root].1, ArchiveRead::Latest);
+    }
+
+    #[test]
+    fn failed_intent_context_does_not_open_a_different_explicit_execution() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        let id = snapshot.tickets[0].id;
+
+        app.view_intent_run(id, Some(CommandId::new()));
+        app.backend.emit_for_test(Event::IntentContext(id, Err("Request timed out".into())));
+        app.receive();
+
+        assert!(app.tabs.is_empty());
+        assert!(app.opening_indexed_intent.is_none());
+    }
+
+    #[test]
     fn completed_reviewer_from_compact_poll_remains_selectable_in_opencode() {
         let mut app = crate::tests::fixture();
         let original = app.snapshot.as_deref().unwrap().clone();
@@ -1855,12 +1908,7 @@ impl App {
     fn select_intent_tab(&mut self, id: TicketId, execution: Option<CommandId>) -> bool {
         let Some((project, title, session)) = self.snapshot.as_ref().and_then(|snapshot| {
             let ticket = self.ticket_for_view(snapshot, id)?;
-            let command = match execution {
-                Some(id) => snapshot.commands.iter().find(|command| command.id == id
-                    && command.kind == CommandKind::RunAgent
-                    && command_project(snapshot, command) == Some(ticket.project_id)),
-                None => current_intent_run(snapshot, ticket),
-            };
+            let command = Self::intent_tab_command(snapshot, ticket, execution);
             let session = command.map(|command| {
                 // The default view of a completed Intent is the whole session.
                 // A link from the history still points to a specific execution.
@@ -1887,6 +1935,15 @@ impl App {
             None => self.activate_intent_tab(project, id, CommandId(id.0), title, None, true, None),
         };
         true
+    }
+
+    fn intent_tab_command<'a>(snapshot: &'a Snapshot, ticket: &Ticket, execution: Option<CommandId>) -> Option<&'a RunnerCommand> {
+        match execution {
+            Some(id) => snapshot.commands.iter().find(|command| command.id == id
+                && command.kind == CommandKind::RunAgent
+                && command_project(snapshot, command) == Some(ticket.project_id)),
+            None => current_intent_run(snapshot, ticket),
+        }
     }
 
     fn activate_intent_tab(&mut self, project: ProjectId, intent: TicketId, root: CommandId, title: String,
@@ -3939,10 +3996,19 @@ impl App {
                             }
                         }
                         Err(error) => {
-                            let opening=self.opening_indexed_intent.is_some_and(|(ticket,_)|ticket==id);
-                            if opening {
+                            if let Some((_, execution)) = self.opening_indexed_intent.filter(|(ticket, _)| *ticket == id) {
                                 self.opening_indexed_intent=None;
-                                self.notice_error(crate::tr!("Intent-Details konnten nicht geladen werden."));
+                                // The selected Intent can use the compact view and read its
+                                // transcript independently of the additional phase history.
+                                let can_open = !self.confirmed_intent_deletions.contains(&id) && self.snapshot.as_ref().is_some_and(|snapshot| {
+                                    self.ticket_for_view(snapshot, id).is_some_and(|ticket|
+                                        execution.is_none() || Self::intent_tab_command(snapshot, ticket, execution).is_some())
+                                });
+                                if can_open && self.select_intent_tab(id, execution) {
+                                    self.dialog = None;
+                                } else {
+                                    self.notice_error(crate::tr!("Intent-Daten konnten nicht geladen werden. Kachel erneut öffnen, um es noch einmal zu versuchen."));
+                                }
                             }
                             self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent context {id}: {error}"));
                         }

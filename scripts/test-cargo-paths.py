@@ -11,6 +11,33 @@ from unittest.mock import patch
 from cargo_paths import profile_dir, target_dir
 
 
+def fixture_temp_parents():
+    yield Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+    if os.name == "nt":
+        # A per-user TEMP can sit below the user's .cargo directory.
+        for variable in ("TEMP", "TMP", "PUBLIC", "ProgramData"):
+            if path := os.environ.get(variable):
+                yield Path(path)
+        if system_root := os.environ.get("SystemRoot"):
+            yield Path(system_root) / "Temp"
+    else:
+        yield from map(Path, ("/tmp/opencode", "/tmp", "/var/tmp"))
+
+
+def isolated_fixture_directory(parents):
+    for candidate in parents:
+        parent = candidate.resolve()
+        if any((ancestor / ".cargo" / name).is_file()
+               for ancestor in (parent, *parent.parents)
+               for name in ("config", "config.toml")):
+            continue
+        try:
+            return tempfile.TemporaryDirectory(prefix="cargo-paths-", dir=parent)
+        except OSError:
+            continue
+    raise RuntimeError("No writable temporary directory outside Cargo configuration trees; set TMPDIR to one.")
+
+
 class CargoPathsTests(unittest.TestCase):
     def tearDown(self):
         target_dir.cache_clear()
@@ -28,15 +55,33 @@ class CargoPathsTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 target_dir()
 
+    def test_fixture_avoids_cargo_config_in_temp_ancestors(self):
+        with isolated_fixture_directory(fixture_temp_parents()) as temp:
+            root = Path(temp).resolve()
+            nested = root / "configured" / "nested" / "tmp"
+            nested.mkdir(parents=True)
+            config = root / "configured" / ".cargo"
+            config.mkdir()
+            for name in ("config", "config.toml"):
+                with self.subTest(name=name):
+                    (config / name).touch()
+                    try:
+                        with isolated_fixture_directory([nested, root]) as fixture:
+                            self.assertEqual(Path(fixture).parent, root)
+                    finally:
+                        (config / name).unlink()
+
     def test_real_cargo_honors_config_environment_and_default(self):
-        with tempfile.TemporaryDirectory(prefix="cargo-paths-", dir=os.environ.get("TMPDIR")) as temp:
+        # Cargo discovers .cargo/config files upwards from cwd independently
+        # of CARGO_HOME. Keep both sources under the fixture's control.
+        with isolated_fixture_directory(fixture_temp_parents()) as temp:
             root = Path(temp).resolve()
             home = root / "cargo-home"
             home.mkdir()
             repo = root / "repo"
             (repo / "src").mkdir(parents=True)
             (repo / "Cargo.toml").write_text(
-                '[package]\nname = "cargo-paths-fixture"\nversion = "0.1.0"\nedition = "2021"\n'
+                '[package]\nname = "cargo-paths-fixture"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n'
             )
             (repo / "src/main.rs").write_text("fn main() {}\n")
             env = {k: v for k, v in os.environ.items() if not k.startswith("CARGO_")}
