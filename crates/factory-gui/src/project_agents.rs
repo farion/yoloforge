@@ -123,13 +123,13 @@ fn agents_dashboard_distinguishes_loading_from_a_failed_request() {
 
 fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: bool) -> egui::Response {
     let (key, name, icon, description) = role;
+    let count = view.data.as_ref().and_then(|data| match key {
+        "implementer" => Some(data.implementer.len()),
+        "reviewer" => Some(data.reviewer.len()),
+        _ => None,
+    });
     let (state, color) = match &view.data {
         Some(data) => {
-            let count = match key {
-                "implementer" => Some(data.implementer.len()),
-                "reviewer" => Some(data.reviewer.len()),
-                _ => None,
-            };
             if let Some(count) = count {
                 (crate::tr!("{} aktiv · im Rahmen eines Intents", count), if count > 0 { BLUE } else { MUTED })
             } else {
@@ -141,7 +141,9 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
     };
     let description = description();
     let cleanup = view.data.as_ref().and_then(|data| data.cleanup.get(key));
-    let border = if color == MUTED { design::SEPARATOR_COLOR } else { color };
+    let border = if count == Some(0) { design::IDLE_AGENT_BORDER }
+        else if color == MUTED { design::SEPARATOR_COLOR }
+        else { color };
     let response = ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_width(width);
         design::intent_list_card(ui, border, true, |ui| {

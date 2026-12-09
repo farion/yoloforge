@@ -1969,8 +1969,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject latest=sessions.isEmpty()?null:sessions.get(0);
                 boolean scoped=role.key().equals("implementer")||role.key().equals("reviewer");
                 ProjectAgentStatus status=projectAgentStatus(scoped,assignments.size(),latest);
+                int border=scoped&&assignments.isEmpty()?IDLE_AGENT_BORDER:status.color()==MUTED?LINE:status.color();
                 JSONObject cleanup=IntentFlow.child(data.optJSONObject("cleanup"),role.key());
-                addAgentCard(cards,role,status,cleanup,()->{
+                addAgentCard(cards,role,status,border,cleanup,()->{
                     if(scoped)agentAssignments(role.name(),assignments);
                     else if(latest!=null)openAgentSession(project,role.key(),role.name(),latest,sessions);
                     else if("engineer".equals(role.key()))openProjectEngineer(project);
@@ -1992,8 +1993,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             default -> new ProjectAgentStatus("Bereit",GREEN);
         };
     }
-    private void addAgentCard(LinearLayout list,ProjectAgent role,ProjectAgentStatus status,JSONObject cleanup,Runnable open){
-        LinearLayout card=newIntentCard(status.color()==MUTED?LINE:status.color());
+    private void addAgentCard(LinearLayout list,ProjectAgent role,ProjectAgentStatus status,int border,JSONObject cleanup,Runnable open){
+        LinearLayout card=newIntentCard(border);
         LinearLayout header=new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         ImageView icon=new ImageView(this);

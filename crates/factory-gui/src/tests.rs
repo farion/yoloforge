@@ -3883,7 +3883,8 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     }, |ctx| app.draw_shell(ctx));
     let _ = draw(&mut app, vec![]);
     let mut text = Vec::new();
-    for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
+    let output = draw(&mut app, vec![]);
+    for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
     use egui_phosphor::regular as icons;
     let card = |role: &'static str| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap();
     for (role, icon) in [("Orchestrator", icons::FUNNEL_SIMPLE), ("Implementer", icons::PENCIL_SIMPLE),
@@ -3897,6 +3898,11 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let first = card("orchestrator");
     let second = card("implementer");
     let third = card("reviewer");
+    for (rect, color) in [(first, design::SEPARATOR_COLOR), (second, BLUE), (third, design::IDLE_AGENT_BORDER)] {
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(r) if r.rect == rect && r.stroke.color == color)),
+            "missing border {color:?} at {rect:?}");
+    }
     assert_eq!(first.top(), second.top());
     assert_eq!(second.top(), third.top());
     assert!((first.width() - second.width()).abs() < 1.0);
