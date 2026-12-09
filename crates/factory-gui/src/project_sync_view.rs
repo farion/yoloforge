@@ -628,12 +628,11 @@ fn local_copy_behind(app: &App, project: ProjectId) -> bool {
         copy.commit.as_ref()!=state.head.as_ref())
 }
 
-fn local_copy_warning(ui: &mut egui::Ui, app: &mut App) {
+fn local_copy_warning(ui: &mut egui::Ui, app: &App) {
     if !app.settings.project.is_some_and(|project|local_copy_behind(app,project)) {return;}
     ui.horizontal_wrapped(|ui| {
         crate::app::badge(ui,crate::tr!("Lokale Kopie nicht synchron"),crate::app::PURPLE);
         ui.label(crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie."));
-        if ui.link(crate::tr!("Zu Sync")).clicked() {app.set_page(Page::Synchronization);}
     });
     ui.add_space(12.0);
 }
@@ -725,22 +724,16 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     }
     let endpoints = detail_endpoints(&snapshot);
     let can_read = app.online && app.backend.is_connected() && (endpoints.0 || endpoints.1);
-    let status=summary(app);
-    if !app.settings.project.is_some_and(|project|local_copy_behind(app,project)) {
-        crate::app::badge(ui,status.label(),status.color());
-    }
-    local_copy_warning(ui,app);
-    ui.horizontal_wrapped(|ui| {
-        let open=design::button(ui,egui::Button::new(crate::tr!("Merger öffnen")),design::offline(app.online)
+    #[cfg(test)]
+    let content = ui.available_rect_before_wrap();
+    let toolbar_size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(toolbar_size, egui::Layout::right_to_left(egui::Align::Min), |ui| {
+        let open=design::button(ui,egui::Button::new(crate::tr!("Integrator öffnen")),design::offline(app.online)
             .or((!server_supports(&snapshot,wire::FACTORY_MERGER_CAPABILITY))
                 .then_some(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."))));
         #[cfg(test)]
-        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-open-project-merger"),open.rect));
+        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-open-project-merger"),(open.rect,content)));
         if open.clicked() {crate::project_merger_view::open(app,project);}
-        if (endpoints.0 || endpoints.1) && design::button(ui,egui::Button::new(crate::tr!("Sync aktualisieren")),
-            design::offline(app.online && app.backend.is_connected()).or(design::pending(app.sync_details.pending()))).clicked() {
-            app.sync_details.refresh = true;
-        }
     });
     if can_read {
         match app.sync_details.poll_delay(Instant::now()) {
@@ -750,6 +743,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         }
     }
     ui.add_space(12.0);
+    local_copy_warning(ui,app);
     let Some(state) = state else {
         ui.label(crate::tr!("Noch keine Sync-Daten vorhanden."));
         return;
@@ -989,7 +983,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_tiles_fill_the_width_and_merger_action_precedes_the_tiles_without_commit_history() {
+    fn sync_tiles_fill_the_width_below_the_top_right_integrator_action() {
         for (size,target_confirmed) in [egui::vec2(820.0,560.0),egui::vec2(1440.0,900.0)]
             .into_iter().flat_map(|size|[false,true].map(move |confirmed|(size,confirmed))) {
             let mut app=fixture();
@@ -1010,9 +1004,15 @@ mod tests {
             let mut output=frame(&mut app,size,vec![]);
             for _ in 0..2 {output=frame(&mut app,size,vec![]);}
             let ctx=app.backend.context();
-            let action=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-open-project-merger"))).unwrap();
+            let (action,content)=ctx.data(|d|d.get_temp::<(egui::Rect,egui::Rect)>(egui::Id::new("test-open-project-merger"))).unwrap();
             let (tile,color)=ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(egui::Id::new(("test-sync-tile","Factory")))).unwrap();
             assert!(action.bottom()<tile.top());
+            assert!((action.right()-content.right()).abs()<1.0 && (action.top()-content.top()).abs()<1.0,
+                "Integrator action must align with the content's top right: {action:?}, {content:?}");
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t)
+                if action.contains(t.pos) && t.galley.job.text == crate::tr!("Integrator öffnen"))));
+            assert!(!output.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t)
+                if t.pos.y < tile.top() && t.pos.x >= tile.left() && t.galley.job.text == summary(&app).label())));
             assert_eq!(color,GREEN,"Personal checkout state must not change Factory status");
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r)
                 if r.rect == tile && r.fill == design::FLOW_TASK_FILL.gamma_multiply(0.8))),
@@ -1022,6 +1022,10 @@ mod tests {
             assert!((tile.width()-width).abs()<1.0,"Tile must occupy the content width: {tile:?}, {width}");
             assert_eq!(occurrences(&output,&"d".repeat(8)),0,"Local-copy commit history must not be rendered");
             assert_eq!(occurrences(&output,crate::tr!("Ältere Integrationen")),0);
+            frame(&mut app,size,crate::tests::click_events(action.center()));
+            assert!(app.active_tab>0);
+            assert!(app.tabs[app.active_tab-1].merger);
+            assert_eq!(app.tabs[app.active_tab-1].project,project);
         }
     }
 

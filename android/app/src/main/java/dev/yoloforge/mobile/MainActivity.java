@@ -469,7 +469,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         truncate(heading);
         if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        if(Arrays.asList("Overview","Intents","Sessions","Agenten","Releases","Synchronisierung","Infrastructure").contains(title))
+        if(Arrays.asList("Overview","Intents","Sessions","Agenten","Releases","Infrastructure").contains(title)
+            ||("Synchronisierung".equals(title)&&!separateSyncStatus()))
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
         if(snapshot!=null&&!List.of("Anmeldung","Verbinden","Laden").contains(title)){
             iconButton(header,R.drawable.ic_gear,"App-Einstellungen",this::appSettings);
@@ -1338,11 +1339,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 projectSync();
             });return;
         }
-        section=Section.SYNC;sectionScreen("Synchronisierung");
+        section=Section.SYNC;
+        LinearLayout header=sectionScreen("Synchronisierung",true,selectedProject);
         String project=projectId;
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
+        ImageButton integrator=iconButton(header,R.drawable.ic_terminal_window,"Integrator öffnen",()->projectMerger(project));
+        actionAvailability(integrator,!online?"Keine Verbindung zur Factory."
+            :!new IntentFlow(snapshot).supports(ProjectAutomation.MERGER_CAPABILITY)?"Diese Factory-Version unterstützt den Integrator noch nicht.":null,
+            "Integrator öffnen");
         ProjectSync sync=projectSyncStatus(project);
-        page.addView(statusPill(this,sync.summary.label,sync.summary.color()),new LinearLayout.LayoutParams(-2,-2));
         if(sync.state!=null&&IntentFlow.child(sync.state,"local_targets")!=null
             &&IntentFlow.child(sync.state,"local_targets").optLong("waiting")>0){
             text("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.");
