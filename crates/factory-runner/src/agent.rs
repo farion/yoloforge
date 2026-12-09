@@ -463,6 +463,12 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
     }
 }
 
+async fn continuation_busy(client: &OpenCodeClient, command: &RunnerCommand) -> Result<Option<AgentProgress>> {
+    let session = command.session_id();
+    Ok(client.active(&session).await?.then(|| progress(command, AgentPhase::Starting,
+        format!("OpenCode bearbeitet den vorherigen Auftrag in {session}. Der Folgeprompt wurde noch nicht gesendet."))))
+}
+
 /// Read-only sampling. A failed read must leave the previous durable sample untouched.
 pub async fn capture(record: &mut Record, args: &Args) -> Result<()> {
     crate::containment::ready(record, args).await?;

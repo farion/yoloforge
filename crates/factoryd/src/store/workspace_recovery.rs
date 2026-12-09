@@ -248,6 +248,11 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     let commands=super::command_storage::for_ids(tx,&cmd_ids)?;
     for (((_,_,previous),failed),mut t) in rows.into_iter().zip(commands).zip(super::relational::tickets_for_ids(tx,&ids)?) {
         let agent = failed.kind == CommandKind::RunAgent;
+        // Stopped/unsent turns have one automatic recovery owner. Evaluating
+        // them here as well alternated failure and reply states every tick.
+        if agent && session_stopped_without_result(&failed.result) {
+            continue;
+        }
         if t.draft || t.status==TicketState::StateUnresolved
             || !(t.status==TicketState::RecoveryQueued
                 || matches!(t.status.lifecycle(),TicketState::InProgress | TicketState::Blocked))

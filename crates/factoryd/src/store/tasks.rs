@@ -952,6 +952,10 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
     };
     for ticket in candidates {
         let Some(previous) = ticket.execution_command else { continue; };
+        let failed = super::command_storage::load(tx, previous)?;
+        if super::super::unix_ms().saturating_sub(failed.created_unix_ms) < 60_000 {
+            continue;
+        }
         tx.execute_batch("SAVEPOINT resume_stopped_intent")?;
         match retry_failed_inner(tx, ticket.id, &RetryTask {
             request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: previous,
@@ -1127,7 +1131,9 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         return Err(StoreError::WorkConflict);
     }
     if automatic && continue_session {
-        if is_intent_recovery(&failed) {
+        let unsent = matches!(&failed.result, Some(CommandOutput::Agent { agent })
+            if agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT));
+        if is_intent_recovery(&failed) && !unsent {
             ticket.status = TicketState::RecoveryNeedsReply;
             super::routing::note(tx, &mut ticket, RECOVERY_BLOCKED_NOTE)?;
             return Ok(ticket);
