@@ -1,4 +1,4 @@
-# capability=typed-intent-state-v2
+# capability=typed-intent-state-v3
 # attention_actions=answer,reconcile
 # attention_lifecycles=
 # attention_states=DispatchBlocked,WaitingRunner,WaitingSource,WaitingSession,DiscussionNeedsDecision,ExecutionModelMissing,ExecutionModelMismatch,ExecutionWaitingSession,HandoffBlocked,ValidationBlocked,ValidationExhausted,MergerExhausted,StateUnresolved,RecoveryNeedsReply
