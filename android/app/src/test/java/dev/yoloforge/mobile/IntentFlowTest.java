@@ -141,6 +141,14 @@ public final class IntentFlowTest {
         assertEquals("Factory führt den Git Merge aus",ProjectAutomation.intentIntegrationStatus(integration));
     }
 
+    @Test public void waitingPhaseIconsUseTheSamePurpleClock() {
+        for(var status:List.of(IntentFlow.PhaseStatus.QUEUED,IntentFlow.PhaseStatus.WAITING_RUNNER,
+            IntentFlow.PhaseStatus.WAITING_REVIEW,IntentFlow.PhaseStatus.WAITING_INTEGRATION)){
+            assertEquals(R.drawable.ic_clock,status.icon);
+            assertEquals(FactoryStyle.PURPLE,status.color);
+        }
+    }
+
     @Test public void phaseIconsTrackActivityQuestionsAndFactoryOutcomes() throws Exception {
         JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"in_progress\",\"execution_command\":\"work\"}");
         JSONObject context=new JSONObject("""

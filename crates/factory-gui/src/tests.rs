@@ -7221,7 +7221,21 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         for role in ["Implementer", "Integrator"] {
             assert!(icon(&finished, role, CHECK, crate::app::GREEN));
         }
-        assert!(icon(&finished, "Reviewer", CLOCK, crate::app::MUTED));
+        assert!(icon(&finished, "Reviewer", CLOCK, crate::app::PURPLE));
+
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::IntegrationQueued;
+        let integration = serde_json::from_value(json!({
+            "progress":{"integration":1,"status":"queued","target_confirmed":false,"working":false},
+            "steps":[]
+        })).unwrap();
+        app.intent_integrations.insert(intent, Arc::new(integration));
+        let _ = draw(&mut app, 1.1, click_events(rect("Integrator").center()));
+        let queued = draw(&mut app, 1.2, vec![]);
+        assert!(selected(&queued, "Integrator"));
+        assert!(icon(&queued, "Integrator", CLOCK, crate::app::PURPLE));
+        assert!(queued.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.job.text == CLOCK && header.contains(t.pos)
+                && t.galley.job.sections[0].format.color == crate::app::PURPLE)));
     }
 }
 

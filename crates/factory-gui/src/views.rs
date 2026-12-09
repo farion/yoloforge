@@ -2678,7 +2678,7 @@ impl App {
 
     fn integration_tab_status(&self, ticket: TicketId) -> Option<design::RunTabStatus> {
         use design::RunTabStatus::*;
-        use egui_phosphor::regular::{CHECK, CLOCK, WARNING};
+        use egui_phosphor::regular::{CHECK, WARNING};
         use factory_protocol::project_sync::IntegrationStatus;
         let progress = &self.intent_integrations.get(&ticket)?.progress;
         Some(if progress.status == IntegrationStatus::Integrated {
@@ -2689,7 +2689,7 @@ impl App {
             Glyph(WARNING, RED, crate::tr!("Übernahme blockiert"))
         } else {
             // A finished repair is only a candidate, not an integrated result.
-            Glyph(CLOCK, MUTED, crate::tr!("Wartet auf Übernahme"))
+            design::RunTabStatus::waiting(crate::tr!("Wartet auf Übernahme"))
         })
     }
 
@@ -2697,7 +2697,7 @@ impl App {
         attempts: &[&RunnerCommand]) -> design::RunTabStatus {
         use design::RunTabStatus::*;
         use crate::app::PURPLE;
-        use egui_phosphor::regular::{CHECK, CLOCK, PAUSE, QUESTION, WARNING, X};
+        use egui_phosphor::regular::{CHECK, PAUSE, QUESTION, WARNING, X};
         let stage = intent_run_stage(run);
         let status = session_status(snapshot, run);
         if stage == "Implementer" && status == crate::tr!("Braucht Antwort") {
@@ -2729,7 +2729,7 @@ impl App {
                     Some(Approved) => Glyph(CHECK, GREEN, crate::tr!("Freigegeben")),
                     Some(NotApproved) => Glyph(X, RED, crate::tr!("Nicht freigegeben")),
                     None if run.state == CommandState::Failed => Glyph(X, RED, crate::tr!("Fehlgeschlagen")),
-                    None if run.state == CommandState::Succeeded => Glyph(CLOCK, MUTED, crate::tr!("Wartet auf Review-Entscheidung")),
+                    None if run.state == CommandState::Succeeded => design::RunTabStatus::waiting(crate::tr!("Wartet auf Review-Entscheidung")),
                     _ => Idle,
                 };
             }
@@ -2746,10 +2746,10 @@ impl App {
                     return Glyph(PAUSE, PURPLE, status);
                 }
                 if runner_offline_for_command(snapshot, run) {
-                    return Glyph(CLOCK, PURPLE, crate::tr!("Wartet auf Runner-Rückmeldung"));
+                    return design::RunTabStatus::waiting(crate::tr!("Wartet auf Runner-Rückmeldung"));
                 }
                 if run.state == CommandState::Pending {
-                    return Glyph(CLOCK, PURPLE, status);
+                    return design::RunTabStatus::waiting(status);
                 }
             } else {
                 return Idle;

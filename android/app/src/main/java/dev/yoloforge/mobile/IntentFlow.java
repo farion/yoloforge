@@ -402,13 +402,14 @@ final class IntentFlow {
         FAILED(R.drawable.ic_x,RED,R.string.phase_failed),
         QUESTION(R.drawable.ic_question,AMBER,R.string.phase_question),
         PAUSED(R.drawable.ic_pause,PURPLE,R.string.phase_paused),
-        QUEUED(R.drawable.ic_clock,PURPLE,R.string.phase_queued),
-        WAITING_RUNNER(R.drawable.ic_clock,PURPLE,R.string.phase_waiting_runner),
-        WAITING_REVIEW(R.drawable.ic_clock,MUTED,R.string.phase_waiting_review),
-        WAITING_INTEGRATION(R.drawable.ic_clock,MUTED,R.string.phase_waiting_integration),
+        QUEUED(R.string.phase_queued),
+        WAITING_RUNNER(R.string.phase_waiting_runner),
+        WAITING_REVIEW(R.string.phase_waiting_review),
+        WAITING_INTEGRATION(R.string.phase_waiting_integration),
         BLOCKED(R.drawable.ic_warning_circle,RED,R.string.phase_blocked),
         IDLE(0,MUTED,R.string.phase_idle);
         final int icon,color,label;
+        PhaseStatus(int waitingLabel){this(R.drawable.ic_clock,PURPLE,waitingLabel);}
         PhaseStatus(int icon,int color,int label){this.icon=icon;this.color=color;this.label=label;}
     }
     PhaseStatus headerActivity(JSONObject ticket,boolean online,java.util.function.Predicate<JSONObject> turnEnded){
