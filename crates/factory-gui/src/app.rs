@@ -4207,13 +4207,12 @@ impl App {
                             }
                         }
                         Outcome::Failed { diagnostic, message } => {
+                            let message = message.unwrap_or_else(|| diagnostic.clone());
                             self.action_errors.push((crate::overview::now_ms(), diagnostic));
                             if self.action_errors.len() > 50 {
                                 self.action_errors.remove(0);
                             }
-                            self.notice_error(message.unwrap_or_else(|| crate::tr!(
-                                "Lokale Runner-Aktion fehlgeschlagen. Details stehen im Log."
-                            ).into()));
+                            self.notice_error(message);
                         }
                     }
                 },
