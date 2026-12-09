@@ -75,6 +75,16 @@ final class IntentFlow {
     static JSONObject child(JSONObject object,String key){return object==null?null:object.optJSONObject(key);}
     static JSONObject spec(JSONObject command){return child(command,"agent_spec");}
     static String role(JSONObject command){return field(spec(command),"role");}
+    static String factoryAgentName(String role){
+        return switch(role){
+            case "merger","approved-publication" -> "Integrator";
+            case "orchestrator","orchestrator-question","orchestrator-memory" -> "Orchestrator";
+            case "memorizer" -> "Memorizer";
+            case "supervisor" -> "Supervisor";
+            case "reviewer" -> "Reviewer";
+            default -> "";
+        };
+    }
     static boolean orchestratorRole(String role){
         return switch(role){case "orchestrator","orchestrator-question","orchestrator-memory" -> true;default -> false;};
     }
@@ -86,7 +96,7 @@ final class IntentFlow {
         return switch(role(command)){
             case "orchestrator","orchestrator-question" -> "Orchestrator";
             case "reviewer" -> "Reviewer";
-            case "merger" -> field(spec(command),"prompt").startsWith("factory_direct_merge=")?"Git Merge":"Merger";
+            case "merger" -> field(spec(command),"prompt").startsWith("factory_direct_merge=")?"Git Merge":"Integrator";
             case "approved-publication" -> "Git Merge";
             case "supervisor" -> "Supervisor";
             case "memorizer","orchestrator-memory" -> "Memorizer";
@@ -282,7 +292,7 @@ final class IntentFlow {
         for(JSONObject run:list("commands"))if(agent(run)&&(run==routing||owned.contains(field(run,"id"))
             || field(run,"id").equals(field(ticket,"execution_command"))
             || field(ticket,"id").equals(field(spec(run),"review_of"))
-            || Arrays.asList("Implementer","Merger","Git Merge").contains(runRole(run))&&sameStream(run,ticket)))runs.add(run);
+            || Arrays.asList("Implementer","Integrator","Git Merge").contains(runRole(run))&&sameStream(run,ticket)))runs.add(run);
         runs.sort(Comparator.comparingLong((JSONObject run)->run.optLong("created_unix_ms")).thenComparing(run->field(run,"id")));
         return runs;
     }
@@ -292,7 +302,7 @@ final class IntentFlow {
     }
     private static boolean sessionStage(JSONObject run){return discussion(run)||"Implementer".equals(runRole(run));}
     private static boolean reviewerStage(JSONObject run){return "Reviewer".equals(runRole(run));}
-    private static boolean mergerStage(JSONObject run){return "Merger".equals(runRole(run));}
+    private static boolean mergerStage(JSONObject run){return "Integrator".equals(runRole(run));}
     record RunChoice(JSONObject run,String label){
         boolean matches(JSONObject selected){
             return sessionStage(run)&&sessionStage(selected)
@@ -318,21 +328,21 @@ final class IntentFlow {
             String stage=runRole(run);
             String label=discussion(run)?"Diskussion":sessionStage(run)?"Implementierung":
                 reviewerStage(run)||"Git Merge".equals(stage)?stage:
-                (mergerStage(run)?"Merger Versuch ":stage+" · Versuch ")
+                (mergerStage(run)?"Integrator Versuch ":stage+" · Versuch ")
                     +attempts.merge(stage,1,Integer::sum);
             choices.add(new RunChoice(run,label));
         }
         return choices;
     }
     enum RunPhase {
-        ORCHESTRATOR("Orchestrator"), IMPLEMENTER("Implementer"), REVIEW("Review"), MERGER("Merger");
+        ORCHESTRATOR("Orchestrator"), IMPLEMENTER("Implementer"), REVIEW("Review"), MERGER("Integrator");
         final String label;
         RunPhase(String label){this.label=label;}
         static RunPhase of(JSONObject run){
             if(orchestratorRole(role(run)))return ORCHESTRATOR;
             return switch(runRole(run)){
                 case "Reviewer","Supervisor" -> REVIEW;
-                case "Git Merge","Merger" -> MERGER;
+                case "Git Merge","Integrator" -> MERGER;
                 default -> IMPLEMENTER;
             };
         }

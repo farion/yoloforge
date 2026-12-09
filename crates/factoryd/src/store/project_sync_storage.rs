@@ -120,11 +120,9 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
         // A validation or its automatic repair is real integration work too.
         // Read only the newest candidate's scalar state, never its potentially large log.
         let mut statement=db.prepare("SELECT DISTINCT ON (i.project_id) i.project_id,i.sequence,v.state,v.exit_code,
-            c.id,c.state,CASE WHEN c.id=i.merger_command THEN 'merger' ELSE 'engineer' END
+             c.id,c.state,CASE WHEN c.id IS NOT NULL THEN 'merger' END
             FROM project_integrations i JOIN project_validation_runs v ON v.integration=i.sequence
-            LEFT JOIN project_engineer_requests q ON q.project_id=i.project_id AND q.validation_run=v.id
-            LEFT JOIN commands c ON c.id=COALESCE(CASE WHEN i.status='conflict' THEN i.merger_command END,
-                q.command_id,v.engineer_command,v.repair_command)
+             LEFT JOIN commands c ON c.id=i.merger_command AND i.status='conflict'
             WHERE i.project_id=ANY($1::text[]) AND i.status IN ('proposed','conflict')
             ORDER BY i.project_id,i.sequence,v.sequence DESC")?;
         for row in statement.query_map([keys.clone()],|r|Ok((r.get::<_,String>(0)?,wire::IntegrationCheck {

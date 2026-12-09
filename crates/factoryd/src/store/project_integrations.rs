@@ -413,7 +413,7 @@ impl Store {
                 db.commit()?;
             }
         }
-        self.project_merger_prompts_tick()?;
+        self.integrator_maintenance_tick()?;
         self.personal_merger_tick()?;
         Ok(())
     }
@@ -497,9 +497,17 @@ impl Store {
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
         let now = super::super::unix_ms();
+        // Keep the failed candidate as the required source parent. A repair
+        // must pass the same deterministic gate before it can advance main.
+        db.execute("UPDATE project_integrations i SET status='conflict',oid=i.resolution_oid,
+            resolution_oid=NULL,merger_command=NULL,merger_prepare=NULL,retry_after_ms=0
+            FROM active_projects p WHERE p.id=i.project_id AND NOT p.paused AND i.status='proposed'
+            AND (SELECT v.state FROM project_validation_runs v WHERE v.integration=i.sequence
+                AND v.commit_oid=i.resolution_oid ORDER BY v.sequence DESC LIMIT 1) IN ('failed','script_error')",[])?;
         db.execute("UPDATE project_integrations i SET merger_command=NULL,merger_prepare=NULL,retry_after_ms=$1
             WHERE i.status='conflict' AND EXISTS(SELECT 1 FROM commands c WHERE c.id=i.merger_command AND c.state='failed')
-            AND EXISTS(SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.repair_command IS NOT NULL)",
+             AND EXISTS(SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.commit_oid=i.oid
+                 AND v.state IN ('failed','script_error'))",
             [now.saturating_add(10_000)])?;
         let rows = db.prepare("SELECT i.project_id,i.sequence,i.oid,i.base_oid
             FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
@@ -521,14 +529,13 @@ impl Store {
                 db.execute("UPDATE project_integrations SET status='queued',merger_prepare=NULL,retry_after_ms=0 WHERE sequence=$1", [sequence])?;
                 continue;
             }
-            let validation=db.query_row("SELECT log_utf8 FROM project_validation_runs WHERE integration=$1
-                AND repair_command IS NOT NULL AND state IN ('failed','script_error')
-                ORDER BY started_ms DESC LIMIT 1",[sequence],|r|r.get::<_,Vec<u8>>(0)).optional()?
-                .map(|bytes|format!("\n\nValidation failed for this integration candidate. \
-                    Fix diagnosed product defects, not merely Git conflicts; incorporate Engineer script repairs when supplied. Preserve the validation script and \
-                    test coverage; do not skip or weaken tests. Factory will execute validation on your resulting \
-                    candidate before it becomes the project base.\nValidation output:\n{}",
-                    String::from_utf8_lossy(&bytes))).unwrap_or_default();
+            let failed=db.query_row("SELECT id,log_utf8 FROM project_validation_runs WHERE integration=$1
+                AND commit_oid=$2 AND state IN ('failed','script_error') ORDER BY sequence DESC LIMIT 1",
+                params![sequence,oid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).optional()?;
+            let validation=failed.as_ref().map(|(_,bytes)|format!("\n\nValidation of exact candidate {oid} failed. \
+                Diagnose and repair script, tooling or product errors. Incorporate any existing script-repair commits. \
+                Factory validates the resulting candidate before advancing the base.\n{}\nValidation output:\n{}",
+                embedded_prompt!("merger/maintenance.md"),super::project_checks::excerpt(bytes))).unwrap_or_default();
             let repairs=db.prepare("SELECT DISTINCT p.commit_oid FROM project_validation_runs v
                 JOIN project_engineer_publications p ON p.command_id=v.engineer_command
                 WHERE v.integration=$1")?.query_map([sequence],|r|r.get::<_,String>(0))?
@@ -543,7 +550,11 @@ impl Store {
                 Ok(command)=>{
                     db.execute("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),
                         merger_command=$2 WHERE sequence=$3",
-                        params![project,command.map(|c|c.id.to_string()),sequence])?;
+                        params![project,command.as_ref().map(|c|c.id.to_string()),sequence])?;
+                    if let (Some((run,_)),Some(command))=(&failed,command) {
+                        db.execute("UPDATE project_validation_runs SET repair_command=$2 WHERE id=$1",
+                            params![run,command.id.to_string()])?;
+                    }
                 },
                 Err(StoreError::Invalid(_)|StoreError::WorkConflict|StoreError::RevisionConflict(_))=>{
                     db.execute_batch("ROLLBACK TO start_project_merger")?;

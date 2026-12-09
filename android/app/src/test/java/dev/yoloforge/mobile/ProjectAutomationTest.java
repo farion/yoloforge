@@ -13,7 +13,7 @@ public class ProjectAutomationTest {
         assertEquals("Fehlgeschlagen",ProjectAutomation.status(run.getString("state")));
         assertEquals(FactoryStyle.RED,ProjectAutomation.color(run.getString("state")));
         assertTrue(ProjectAutomation.details(run).contains("Exit: 1"));
-        assertTrue(ProjectAutomation.details(run).contains("Merger repariert den Produktfehler"));
+        assertTrue(ProjectAutomation.details(run).contains("Integrator repariert die fehlgeschlagene Validierung"));
         assertTrue(ProjectAutomation.details(run).contains(run.getString("log")));
     }
     @Test public void missingRunnerIsWaitingAndNeverSuccess() {
@@ -54,7 +54,7 @@ public class ProjectAutomationTest {
         assertEquals(25,ProjectAutomation.withNativeScripts(ProjectAutomation.timeline(view),java.util.List.of(nativeRow)).get(1).time);
         tool.getJSONObject("state").getJSONObject("input").put("command","cat .factory/validate.sh");
         assertEquals("",ProjectAutomation.scriptCommand(tool));
-        assertTrue(ProjectAutomation.handoff("product_repair").contains("→ Projekt-Merger"));
+        assertTrue(ProjectAutomation.handoff("product_repair").contains("→ Integrator"));
     }
     @Test public void validationShortcutSelectsNewestRunOfTheDisplayedIntegration() throws Exception {
         JSONObject expected=new JSONObject().put("id","expected").put("integration",4).put("started_ms",20);

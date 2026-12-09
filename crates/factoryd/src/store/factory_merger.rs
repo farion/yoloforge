@@ -333,7 +333,15 @@ impl Store {
                     params![oid,project.to_string(),sequence,base,source,id.to_string()])?!=1 {
                     return Err(StoreError::WorkConflict);
                 }
+                if oid==source {
+                    // A tooling/cache repair may intentionally leave Git unchanged.
+                    // Run the exact candidate again rather than stranding the proposal.
+                    super::project_checks::retry_failed_candidate(&db,sequence,oid)?;
+                }
                 sequence
+            } else if project_merger_base(&command)==Some(oid) {
+                // A diagnosis without changes must not add a redundant integration.
+                0
             } else {
                 let source=format!("merger/{id}");
                 db.execute("INSERT INTO project_integrations(project_id,source,command_id,oid)
@@ -342,9 +350,11 @@ impl Store {
                 db.query_row("SELECT sequence FROM project_integrations WHERE command_id=$1",
                     [id.to_string()],|r|r.get(0))?
             };
-            super::git_journal::milestone(&db,project,sequence,
-                factory_protocol::project_sync::MergerIntegrationStep::Handoff,oid,None,None)?;
-            super::sync_targets::changed(&db,project)?;
+            if sequence!=0 {
+                super::git_journal::milestone(&db,project,sequence,
+                    factory_protocol::project_sync::MergerIntegrationStep::Handoff,oid,None,None)?;
+                super::sync_targets::changed(&db,project)?;
+            }
         }
         let succeeded=matches!(&output,CommandOutput::Workspace {..})
             || matches!(&output,CommandOutput::Agent {agent} if agent.phase==AgentPhase::Succeeded);

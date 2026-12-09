@@ -1530,7 +1530,7 @@ impl TaskDialog {
                     "Discussion" => crate::tr!("Diskussion").into(),
                     "Git Merge" => crate::tr!("Git Merge").into(),
                     "Implementer" => crate::tr!("Implementierung").into(),
-                    "Merger" => attempt().map_or_else(|| stage.into(), |n| crate::tr!("Merger Versuch {}", n)),
+                    "Integrator" => attempt().map_or_else(|| stage.into(), |n| crate::tr!("Integrator Versuch {}", n)),
                     _ => intent_run_role(c).into(),
                 };
                 ui.strong(title);

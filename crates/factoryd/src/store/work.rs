@@ -336,6 +336,10 @@ impl Store {
             &format!("stream.continue/{id}"),
             &body,
             |tx| {
+                let previous=super::command_storage::load(tx,body.previous_command_id)?;
+                if previous.agent_spec.as_ref().is_some_and(|s|factory_agent_name(&s.role).is_some()) {
+                    return Err(StoreError::Invalid("Factory agents do not accept direct prompts"));
+                }
                 Self::enqueue_in(
                     tx,
                     id,

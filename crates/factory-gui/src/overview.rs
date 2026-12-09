@@ -2775,7 +2775,7 @@ mod tests {
         for label in ["Orchestrator (0)", "Implementer (3)", "Validierung (0)", "Warten auf Abnahme (0)"] {
             assert!(labels.contains(&label), "Missing {label}: {labels:?}");
         }
-        for label in ["Eingang (0)", "Reviewer (0)", "Merger (0)", "Verteilung", "Ausführung", "Ergebnis", "Test-Runner (2)", "Idle-Runner (0)"] {
+        for label in ["Eingang (0)", "Reviewer (0)", "Integrator (0)", "Verteilung", "Ausführung", "Ergebnis", "Test-Runner (2)", "Idle-Runner (0)"] {
             assert!(!labels.contains(&label), "Redundant column heading: {label}");
         }
         for subtitle in [

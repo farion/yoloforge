@@ -1,7 +1,7 @@
 //! A logical project tab, independent of the worker's current native session.
 use crate::{app::App,backend::Failure,design};
 use factory_core::{ProjectId,CommandId,RequestId};
-use factory_protocol::project_sync::{MergerView,MergerPrompt};
+use factory_protocol::project_sync::MergerView;
 use std::time::{Instant,Duration};
 
 fn supported(app: &App) -> bool {
@@ -15,7 +15,7 @@ pub(crate) fn open(app: &mut App, project: ProjectId) {
     } else {
         let key=app.snapshot.as_ref().and_then(|s|s.projects.iter().find(|p|p.id==project))
             .map(|p|if p.key.is_empty() {p.name.clone()} else {p.key.clone()}).unwrap_or_default();
-        app.push_session_tab(project,CommandId::new(),format!("{key} Merger"),None);
+        app.push_session_tab(project,CommandId::new(),format!("{key} Integrator"),None);
         let tab=app.tabs.last_mut().expect("new Merger tab");
         tab.merger=true;tab.awaiting_session=true;
         tab.merger_draft=app.settings.merger_drafts.iter().find(|d|d.server==app.server && d.project==project)
@@ -155,45 +155,6 @@ pub(crate) fn tick(app: &mut App) {
     }
 }
 
-pub(crate) fn composer(ui: &mut egui::Ui, app: &mut App, index: usize, footer: &mut crate::dialogs::SessionPromptFooter) -> Option<u64> {
-    let compatible=supported(app);
-    let tab=&mut app.tabs[index];
-    let project=tab.project;
-    let pending=tab.merger_prompt_request.is_some();
-    let full=app.settings.merger_submissions.iter().filter(|s|s.server==app.server && s.project==project).count()>=16;
-    let blocked=design::offline(app.online).or((!compatible).then_some(
-        crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."))).or(design::pending(pending))
-        .or(full.then_some(crate::tr!("Zuerst die bereits eingereichten Merger-Prompts verarbeiten lassen.")));
-    let empty=tab.merger_draft.trim().is_empty();
-    let ((changed,enter),send)=crate::dialogs::session_prompt_bar(ui,tab.root,footer,blocked
-        .or(empty.then_some(crate::tr!("Bitte zuerst einen Prompt eingeben."))),|ui| {
-            let (response,enter)=design::task_prompt_with_history(ui,&mut tab.merger_draft,3,&[]);
-            (response.changed(),enter)
-        });
-    if changed {
-        let prompt=tab.merger_draft.clone();
-        app.settings.merger_drafts.retain(|d|d.server!=app.server || d.project!=project);
-        if !prompt.is_empty() {
-            app.settings.merger_drafts.push(crate::persistence::MergerDraft {server:app.server.clone(),project,prompt});
-        }
-        app.settings_dirty=true;
-    }
-    if (send.clicked() || enter) && blocked.is_none() && !app.tabs[index].merger_draft.trim().is_empty() {
-        let input=MergerPrompt {request_id:RequestId::new(),prompt:app.tabs[index].merger_draft.clone()};
-        let expected=app.next_request;
-        app.settings.merger_submissions.push(crate::persistence::MergerSubmission {
-            server:app.server.clone(),project,local_request:expected,request:input.request_id,prompt:input.prompt.clone(),command:None,
-        });
-        let id=app.write(crate::tr!("Projekt-Merger unterstützen"),"POST",
-            format!("/v1/projects/{project}/merger/prompt"),serde_json::json!(input));
-        app.tabs[index].merger_prompt_request=Some(id);
-        app.tabs[index].merger_sent_prompt=Some(app.tabs[index].merger_draft.clone());
-        debug_assert_eq!(id,expected);
-        return Some(id);
-    }
-    None
-}
-
 fn requests(app: &App, project: ProjectId) -> Vec<RequestId> {
     app.settings.merger_submissions.iter().filter(|s|s.server==app.server && s.project==project)
         .take(16).map(|s|s.request).collect()
@@ -233,7 +194,7 @@ fn blocker_label(code: &str) -> &'static str {
         "server_upgrade"=>crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."),
         "legacy_takeover_required"=>crate::tr!("Der bestehende Merger muss vor der Factory-Übernahme geprüft werden. Arbeitsstand und Verlauf bleiben erhalten."),
         "prompt_unconfirmed"=>crate::tr!("Der Prompt fehlt bisher in Verlauf und Inbox. Erneut prüfen und nur bei inaktiver Session nochmals senden; laufende Turns bleiben unangetastet."),
-        "execution_idle"=>crate::tr!("OpenCode ist ohne bestätigten Abschluss inaktiv. Im Merger-Tab mit einem Prompt fortsetzen."),
+        "execution_idle"=>crate::tr!("OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis."),
         "opencode_unavailable"=>crate::tr!("Die Factory kann OpenCode nicht erreichen. Factory-Log und Modellzugang prüfen; automatischer Wiederholungsversuch folgt."),
         "archive_failed"=>crate::tr!("Der Merger-Verlauf konnte nicht gespeichert werden. Factory-Speicher und Log prüfen."),
         "git_failed"=>crate::tr!("Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; automatischer Wiederholungsversuch folgt."),
@@ -241,7 +202,7 @@ fn blocker_label(code: &str) -> &'static str {
         "model_missing"=>crate::tr!("Merger-Modell oder Zugang nicht bereit. In Settings → Default-Modelle und Provider prüfen."),
         "factory_state"=>crate::tr!("Zuerst den Factory-Stand in Synchronisation klären."),
         "paused"=>crate::tr!("Projekt pausiert. Im Projektmenü die Verarbeitung fortsetzen."),
-        "agent_failed"=>crate::tr!("Vorherigen Merge im Projekt-Merger-Tab fortsetzen. Sein Arbeitsstand bleibt erhalten."),
+        "agent_failed"=>crate::tr!("Der Integrator-Auftrag ist fehlgeschlagen. Arbeitsstand und Verlauf bleiben erhalten."),
         "busy"=>crate::tr!("Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot."),
         _=>crate::tr!("Merger-Arbeitsbereich nicht bereit. Factory-Log prüfen und Vorbereitung erneut starten."),
     }
@@ -378,7 +339,7 @@ impl TimelineStep {
                 return false;
             },
             Self::ValidationHandoff(run)=>{
-                if ui.link(format!("#{} · {}",run.integration,crate::tr!("Factory → Projekt-Engineer: Validierung fehlgeschlagen; Skript und Fehlerursache prüfen.")))
+                if ui.link(format!("#{} · {}",run.integration,crate::tr!("Factory → Integrator: Fehlgeschlagene Validierung reparieren.")))
                     .on_hover_text(crate::tr!("Prüfprotokoll öffnen")).clicked() {
                     ui.data_mut(|d|d.insert_temp(script_dialog_id(),run.as_ref().clone()));
                 }
@@ -463,7 +424,7 @@ impl TimelineStep {
 fn handoff_label(reason:factory_protocol::project_checks::HandoffReason) -> &'static str {
     use factory_protocol::project_checks::HandoffReason::*;
     match reason {
-        ReleaseFailed=>crate::tr!("Factory → Projekt-Engineer: Fehlgeschlagenes Release untersuchen."),
+        ReleaseFailed=>crate::tr!("Factory → Integrator: Fehlgeschlagenes Release untersuchen."),
         EngineerRelease=>crate::tr!("Projekt-Engineer → Factory: Release-Skript ausführen."),
         ScriptChanges=>crate::tr!("Projekt-Engineer → Factory: Skriptänderungen integrieren und validieren."),
         ScriptConflict=>crate::tr!("Projekt-Engineer → Projekt-Merger: Konflikt beim Integrieren der Skriptänderungen auflösen."),
@@ -562,11 +523,10 @@ pub(crate) fn validation_action(action:&str) -> &str {
         "running"=>crate::tr!("Validierung läuft"),
         "validated"=>crate::tr!("Validierung erfolgreich"),
         "rechecked"=>crate::tr!("Durch neueren Validierungslauf ersetzt"),
-        "repair_product"=>crate::tr!("Merger repariert den Produktfehler"),
-        "repair_integration"=>crate::tr!("Merger integriert die Skriptreparatur"),
-        "repair_scripts"=>crate::tr!("Projekt-Engineer prüft und repariert das Validierungsskript"),
+        "repair_product"|"repair_scripts"=>crate::tr!("Integrator repariert die fehlgeschlagene Validierung"),
+        "repair_integration"=>crate::tr!("Integrator integriert die Skriptreparatur"),
         "runner_reconnect"=>crate::tr!("Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt"),
-        "diagnosing"=>crate::tr!("Projekt-Engineer untersucht den Ausführungsfehler"),
+        "diagnosing"=>crate::tr!("Wartet auf den Integrator"),
         other=>other,
     }
 }
@@ -590,7 +550,7 @@ mod tests {
         assert_eq!(step.order(),(10,2,7));
         assert_eq!(step.key(),(3,run.id.to_string()));
         assert_eq!(validation_status(&run.state),crate::tr!("Fehlgeschlagen"));
-        assert_eq!(validation_action(&run.next_action),crate::tr!("Merger repariert den Produktfehler"));
+        assert_eq!(validation_action(&run.next_action),crate::tr!("Integrator repariert die fehlgeschlagene Validierung"));
         assert_ne!(step.key(),TimelineStep::Progress(MergerIntegrationProgress {
             integration:7,status:IntegrationStatus::Proposed,branch:None,target_confirmed:false,
             working:false,blocker:None,delivery_reason:None,commit:None,validation_state:None}).key());
@@ -783,7 +743,7 @@ mod tests {
         open(&mut app,project);
         open(&mut app,project);
         assert_eq!(app.tabs.len(),1);
-        assert_eq!(app.tabs[0].title,"RUFL Merger");
+        assert_eq!(app.tabs[0].title,"RUFL Integrator");
         assert_eq!(app.tabs[0].merger_draft,"Bitte Konflikt prüfen");
         let first=CommandId::new();
         receive(&mut app,project,Ok(MergerView {root:Some(first),..Default::default()}));
@@ -792,11 +752,11 @@ mod tests {
         assert_eq!(app.tabs.len(),1);
         assert_eq!(app.tabs[0].root,second);
         assert_eq!(app.tabs[0].merger_draft,"Bitte Konflikt prüfen");
-        assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()),"RUFL Merger");
+        assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()),"RUFL Integrator");
     }
 
     #[test]
-    fn merger_composer_is_visible_with_a_concrete_blocker_in_small_and_large_windows() {
+    fn integrator_notice_replaces_composer_in_small_and_large_windows() {
         for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,900.0)] {
             let mut app=crate::tests::fixture();
             let project=app.settings.project.unwrap();
@@ -804,12 +764,15 @@ mod tests {
             app.tabs[0].merger_blocker=Some("model_missing".into());
             let root=app.tabs[0].root;
             let ctx=app.backend.context().clone();
+            let mut output=egui::FullOutput::default();
             for _ in 0..3 {
-                let _=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                output=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
                     ..Default::default()},|ctx|app.draw_shell(ctx));
             }
-            let button=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit",root)))).unwrap();
-            assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(button));
+            assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit",root)))).is_none());
+            let mut text=Vec::new();
+            for shape in &output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            assert!(text.iter().any(|text| text.contains("Factory-Agent") || text.contains("Factory agent")));
         }
     }
     #[test]
