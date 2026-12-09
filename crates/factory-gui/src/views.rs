@@ -331,7 +331,6 @@ impl App {
             self.dialog = Some(Dialog::FactorySettings);
         }
         let snapshot = self.snapshot.clone();
-        let projects = self.available_projects().to_vec();
         egui::TopBottomPanel::top("global-header")
             .frame(
                 egui::Frame::new()
@@ -368,24 +367,9 @@ impl App {
                                 let width =
                                     (ui.available_width() - 36.0 - ui.spacing().item_spacing.x)
                                         .max(60.0);
-                                let _selector = egui::ComboBox::from_id_salt("project-select")
-                                    .width(width)
-                                    .wrap_mode(egui::TextWrapMode::Truncate)
-                                    .selected_text(
-                                        self.project().map_or_else(||crate::tr!("Projekt auswählen").into(),|p|
-                                            if p.key.is_empty(){p.name.clone()}else{format!("{} · {}",p.key,p.name)}),
-                                    )
-                                    .show_ui(ui, |ui| {
-                                            for project in &projects {
-                                                ui.selectable_value(
-                                                    &mut selected_project,
-                                                    Some(project.id),
-                                                    if project.key.is_empty(){project.name.clone()}
-                                                    else{format!("{} · {}",project.key,project.name)},
-                                                );
-                                            }
-                                     });
-                                _selector.response.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+                                let _selector = crate::project_logo::project_picker(
+                                    ui, width, self.available_projects(), &mut selected_project,
+                                );
                                 if selected_project != self.settings.project {
                                     self.set_project(selected_project);
                                     self.active_tab = 0;
@@ -414,16 +398,14 @@ impl App {
                                 ui.ctx().data_mut(|data| {
                                     data.insert_temp(
                                         egui::Id::new("test-project-controls"),
-                                        (_selector.response.rect, menu.rect),
+                                        (_selector.rect, menu.rect),
                                     )
                                 });
                                 design::disabled_tooltip(menu, design::offline(self.online))
                                     .on_hover_text(crate::tr!("Projektmenü"));
                             });
                             ui.add_space(8.0);
-                            let project_logo = snapshot.as_ref().and_then(|s|
-                                s.projects.iter().find(|p| Some(p.id) == self.settings.project))
-                                .and_then(|p| p.logo.as_ref());
+                            let project_logo = self.project().and_then(|p| p.logo.as_ref());
                             if crate::project_logo::intent_button(ui, project_logo, self.settings.project.is_some()).clicked()
                             {
                                 self.new_task();

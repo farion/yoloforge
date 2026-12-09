@@ -1,7 +1,7 @@
 //! Optional project artwork: bounded raster upload, retained form draft and square display.
 use crate::{app::BLUE, design};
 use egui::{Rect, Response, Ui};
-use factory_core::{ProjectLogo, PROJECT_LOGO_SIDE};
+use factory_core::{Project, ProjectId, ProjectLogo, PROJECT_LOGO_SIDE};
 use serde_json::{json, Value};
 use std::{
     io::{Cursor, Read},
@@ -228,6 +228,49 @@ pub(crate) fn show_image(ui: &mut Ui, image: &ProjectLogo, side: f32) -> Option<
     Some(ui.add(image).rect)
 }
 
+pub(crate) fn project_picker(
+    ui: &mut Ui, width: f32, projects: &[Project], selected: &mut Option<ProjectId>,
+) -> Response {
+    fn label(project: &Project) -> String {
+        if project.key.is_empty() {
+            project.name.clone()
+        } else {
+            format!("{} · {}", project.key, project.name)
+        }
+    }
+
+    let viewport = ui.ctx().content_rect();
+    let anchor = ui.cursor().top();
+    let room = (anchor - viewport.top())
+        .max(viewport.bottom() - anchor - ui.spacing().interact_size.y);
+    egui::ComboBox::from_id_salt("project-select")
+        .width(width)
+        .height((room - 24.0).max(design::PICKER_ROW_HEIGHT))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .wrap_mode(egui::TextWrapMode::Truncate)
+        .selected_text(projects.iter().find(|p| Some(p.id) == *selected)
+            .map_or_else(|| crate::tr!("Projekt auswählen").into(), label))
+        .show_ui(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for project in projects {
+                let option = design::picker_row_with_logo(
+                    ui, &label(project), Some(project.id) == *selected, project.logo.as_ref(),
+                );
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(
+                    egui::Id::new(("test-project-picker-option", project.id)),
+                    (option.rect, ui.clip_rect()),
+                ));
+                if option.clicked() {
+                    *selected = Some(project.id);
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub(crate) fn intent_button(ui: &mut Ui, image: Option<&ProjectLogo>, enabled: bool) -> Response {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = LOGO_GAP;
@@ -355,6 +398,68 @@ mod tests {
         }))
         .0
         .is_none());
+    }
+
+    #[test]
+    fn project_picker_uses_viewport_height_and_selects_a_logo_row() {
+        for height in [300.0, 620.0] {
+            let app = fixture();
+            let ctx = app.backend.context().clone();
+            let template = app.available_projects()[0].clone();
+            let mut projects: Vec<_> = (0..20).map(|index| Project {
+                id: ProjectId::new(),
+                name: format!("Project {index}"),
+                logo: None,
+                ..template.clone()
+            }).collect();
+            projects[7].logo = Some(logo());
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, height));
+            let mut selected = Some(projects[0].id);
+            let picker = std::cell::Cell::new((egui::Id::NULL, Rect::NOTHING));
+            let mut draw = |events| ctx.run(egui::RawInput {
+                screen_rect: Some(screen), events, ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = project_picker(ui, 240.0, &projects, &mut selected);
+                    picker.set((response.id, response.rect));
+                });
+            });
+            draw(vec![]);
+            let (picker_id, trigger) = picker.get();
+            draw(click_events(trigger.center()));
+            draw(vec![]);
+            let option = |index: usize| ctx.data(|d| d.get_temp::<(Rect, Rect)>(
+                egui::Id::new(("test-project-picker-option", projects[index].id)),
+            )).unwrap();
+            let (row, clip) = option(7);
+            assert!(screen.contains_rect(clip));
+            assert_eq!(clip.contains_rect(row), height > 300.0);
+            assert!(clip.height() > 200.0, "{clip:?}");
+            assert_eq!(row.x_range(), option(0).0.x_range());
+            if !clip.contains_rect(row) {
+                draw(vec![egui::Event::PointerMoved(clip.center()), egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -180.0),
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+                draw(vec![]);
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            let target = loop {
+                let output = draw(vec![]);
+                let (row, clip) = option(7);
+                if clip.contains_rect(row) && output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Rect(image) if image.brush.is_some() && row.contains_rect(image.rect)
+                        && image.rect.size() == egui::Vec2::splat(24.0))) {
+                    break row.center();
+                }
+                assert!(std::time::Instant::now() < deadline, "Visible project logo was not painted: {row:?} vs {clip:?}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            draw(click_events(target));
+            assert_eq!(selected, Some(projects[7].id));
+            assert!(!egui::ComboBox::is_open(&ctx, picker_id));
+        }
     }
 
     #[test]
