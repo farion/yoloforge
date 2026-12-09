@@ -105,6 +105,7 @@
   "Factory-Übergabe wird verarbeitet": ["Factory-Übergabe wird verarbeitet", "Processing Factory handoff"],
   "Der ursprüngliche Runner ist offline.": ["Der ursprüngliche Runner ist offline.", "The original runner is offline."],
   "Auf anderem Runner neu starten": ["Auf anderem Runner neu starten", "Restart on another runner"],
+  "Auf anderem Runner neu starten …": ["Auf anderem Runner neu starten …", "Restart on another runner …"],
   "Intent neu starten": ["Intent neu starten", "Restart Intent"],
   "Projektwissen hinzufügen": ["Projektwissen hinzufügen", "Add project knowledge"],
   "Erste Seite": ["Erste Seite", "First page"],

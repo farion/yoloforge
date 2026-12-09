@@ -1678,7 +1678,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         for(JSONObject question:flow.intentClarifications(ticket))inlineQuestion(question,page);
         IntentRecovery recovery=IntentRecovery.resolve(flow,ticket,online,flow::problemOpen);
         if(recovery!=null)renderIntentRecovery(page,recovery,ticket);
-        offlineRestart(page,ticket);
         Set<String> linked=new HashSet<>();
         if(run!=null)linked.add(run.optString("id"));
         if(IntentFlow.state(ticket)!=IntentState.Draft){
@@ -1761,6 +1760,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         actionAvailability(delete,online?null:"Keine Verbindung zur Factory.","Intent löschen");
     }
     private void intentActionMenu(OverflowMenu menu,IntentFlow flow,JSONObject ticket,boolean includeAccept){
+        if(offlineRestartAvailable(ticket))menu.action("Auf anderem Runner neu starten …",()->confirmOfflineRestart(ticket));
         for(IntentAction action:IntentAction.values()){
             if(action==IntentAction.Accept){
                 if(includeAccept&&IntentFlow.permits(ticket,"accept"))menu.action(action.label,R.drawable.ic_check_circle,
@@ -4291,7 +4291,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 String title=namedIntent==null?(run!=null?sessionTitle(run):"OpenCode"):IntentFlow.field(namedIntent,"intent_title");
                 if(phaseStrip!=null)updatePhaseTabs(flow,namedIntent);
                 IntentRecovery recovery=IntentRecovery.resolve(flow,ticket,online,flow::problemOpen);
-                boolean restart=offlineRestartAvailable(ticket);
                 List<JSONObject> clarifications=finishedIntent(namedIntent)?List.of():flow.intentClarifications(namedIntent);
                 String blockerDetail="";
                 if(IntentFlow.intentHasBlocker(ticket)&&(recovery==null||IntentFlow.field(recovery.problem(),"reason").isBlank())){
@@ -4301,7 +4300,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
                 String followupStatus=reopeningImplementation&&reopeningRevision>0
                     ?IntentFlow.implementationFollowupStatus(ticket,reopeningRevision):"";
-                String key=online+"/"+restart+"/"+loadingIntentContext+"/"+IntentFlow.field(ticket,"revision")+"/"+(run==null?"waiting":"session")+"\n"+title+"\n"+status+"\n"+followupStatus+"\n"+
+                String key=online+"/"+loadingIntentContext+"/"+IntentFlow.field(ticket,"revision")+"/"+(run==null?"waiting":"session")+"\n"+title+"\n"+status+"\n"+followupStatus+"\n"+
                     IntentFlow.field(namedIntent,"id")+"\n"+IntentFlow.field(namedIntent,"intent_title_requested_unix_ms")+
                     (recovery==null?"":"\n"+recovery.renderKey())+clarifications+"\n"+blockerDetail;
                 if(!key.equals(infoKey)){
@@ -4331,7 +4330,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         addControl(info,detail,true);
                     }
                     if(recovery!=null)renderIntentRecovery(info,recovery,ticket);
-                    if(restart)offlineRestart(info,ticket);
                 }
                 if(passive){
                     controls=null;updateFactoryNotice("");updateEditor(null,null,null);
@@ -5375,13 +5373,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return online&&ticket!=null&&snapshot!=null&&snapshot.optBoolean("_runner_offline")
             &&ticket.optString("id").equals(IntentFlow.field(snapshot.optJSONObject("_query"),"intent"));
     }
-    private void offlineRestart(LinearLayout target,JSONObject ticket){
-        if(!offlineRestartAvailable(ticket))return;
-        button(target,"Auf anderem Runner neu starten",()->compactConfirmation("Neustart bestätigen",
+    private void confirmOfflineRestart(JSONObject ticket){
+        compactConfirmation("Neustart bestätigen",
             "Der ursprüngliche Runner ist offline. Der Neustart verwendet einen bestätigten Checkpoint oder den verfügbaren Projektstand. Nur auf dem Original-Runner vorhandene Änderungen und die native Session werden nicht übertragen.",
             "Neu starten",()->{try{intentAction("POST","/v1/tasks/"+ticket.getString("id")+"/restart-offline",
                 new JSONObject().put("expected_revision",ticket.getLong("revision")));}
-                catch(Exception failure){toast("Neustart konnte nicht angefordert werden.");}}));
+                catch(Exception failure){toast("Neustart konnte nicht angefordert werden.");}});
     }
     private void renderIntentRecovery(LinearLayout target,IntentRecovery recovery,JSONObject ticket){
         JSONObject p=recovery.problem();
