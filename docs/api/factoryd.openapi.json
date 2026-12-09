@@ -35327,6 +35327,16 @@
               }
             ]
           },
+          "direct_counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.desktop_reads.ActivityCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "navigation": {
             "anyOf": [
               {

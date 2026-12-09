@@ -535,11 +535,23 @@ public final class AppFlowTest {
                 {"id":"activity","stream_id":"activity-stream","kind":"run_agent","state":"accepted",
                  "agent_spec":{"role":"supervisor"},"agent_progress":{"phase":"starting","summary":"Projektstand lesen"}}
                 """));
-            factory.reply(SNAPSHOT,200,new JSONObject().put("snapshot",sample)
-                .put("activity_counts",new JSONObject().put("active",32).put("archive",0)).toString());
+            JSONObject reply=new JSONObject().put("snapshot",sample)
+                .put("activity_counts",new JSONObject().put("active",32).put("archive",0))
+                .put("direct_counts",new JSONObject().put("active",5).put("archive",8));
+            factory.reply(SNAPSHOT,200,reply.toString());
 
             selectDemo();click("Navigation öffnen");click("Directs");
+            assertFilterTabs(0,"Offen (5)","Archiviert (8)");
             assertIntentPill("Neues Direct","DEMO-D1: Bereit für Prompt",FactoryStyle.BLUE);
+            sample.getJSONArray("directs").getJSONObject(0).put("state","archived");
+            factory.reply(SNAPSHOT,200,reply.toString());
+            click("Archiviert (8)");
+            assertFilterTabs(1,"Offen (5)","Archiviert (8)");
+            assertIntentPill("Neues Direct","DEMO-D1: Archiviert",FactoryStyle.MUTED);
+            sample.getJSONArray("directs").getJSONObject(0).put("state","open");
+            factory.reply(SNAPSHOT,200,reply.toString());
+            click("Offen (5)");
+            assertFilterTabs(0,"Offen (5)","Archiviert (8)");
             click("Navigation öffnen");click("Projektaktivität");
             assertFilterTabs(0,"Aktiv (32)","Verlauf (0)");
             assertIntentPill("Projekt prüfen","Wird gestartet",FactoryStyle.BLUE);

@@ -3916,6 +3916,50 @@ fn indexed_project_activity_shows_server_totals_only_for_the_current_scope() {
 }
 
 #[test]
+fn indexed_directs_show_both_server_totals_even_on_an_empty_page() {
+    use factory_protocol::desktop_reads::{ActivityCounts, ViewQuery, CAPABILITY};
+
+    let mut app = fixture();
+    app.set_page(Page::Sessions);
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(CAPABILITY.into());
+    snapshot.directs.clear();
+    let query = ViewQuery {
+        view: "sessions".into(), role: "directs".into(), project: app.settings.project,
+        ..Default::default()
+    };
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App| {
+        let frame = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = vec![];
+        for shape in &frame.shapes {
+            shape_text(&shape.shape, &mut text);
+        }
+        text
+    };
+    let assert_labels = |text: Vec<String>, labels: [&str; 2]| {
+        for label in labels {
+            assert!(text.iter().any(|t| t == label), "missing Directs tab label: {label}");
+        }
+    };
+    let _ = draw(&mut app);
+    assert_labels(draw(&mut app), ["Offen", "Archiviert"]);
+    app.desktop_window = Some((query.clone(), None, None, vec![], None));
+    app.direct_counts = Some(ActivityCounts { active: 32, archive: 67 });
+    assert_labels(draw(&mut app), ["Offen (32)", "Archiviert (67)"]);
+
+    app.sessions_closed = true;
+    assert_labels(draw(&mut app), ["Offen (32)", "Archiviert (67)"]);
+    app.desktop_window = Some((ViewQuery { closed: true, ..query }, None, None, vec![], None));
+    assert_labels(draw(&mut app), ["Offen (32)", "Archiviert (67)"]);
+    app.query = "another search".into();
+    assert_labels(draw(&mut app), ["Offen", "Archiviert"]);
+}
+
+#[test]
 fn return_to_draft_confirmation_stays_compact() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();

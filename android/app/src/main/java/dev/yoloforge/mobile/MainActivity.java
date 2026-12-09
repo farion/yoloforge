@@ -1972,11 +1972,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         List<JSONObject> directs=activity?Collections.emptyList():records(array("directs")).stream()
             .filter(d->projectId.equals(d.optString("project_id"))&&!d.optBoolean("release_agent")).collect(java.util.stream.Collectors.toList());
         IntentFlow flow=new IntentFlow(snapshot);
-        JSONObject activityCounts=activity?snapshot.optJSONObject("_activity_counts"):null;
+        JSONObject counts=snapshot.optJSONObject(activity?"_activity_counts":"_direct_counts");
         LinearLayout tabs=new LinearLayout(this);addTabs(tabs,0);
         for(int i=0;i<2;i++){
             boolean archive=i==1;
-            int count=activityCounts==null?-1:activityCounts.optInt(archive?"archive":"active",-1);
+            int count=counts==null?-1:counts.optInt(archive?"archive":"active",-1);
             addFilterTab(tabs,activity?(archive?"Verlauf":"Aktiv"):(archive?"Archiviert":"Offen"),count,
                 sessionArchive==archive,()->{sessionArchive=archive;sessionList(activity);});
         }
@@ -1984,7 +1984,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Runnable render=()->{
         list.removeAllViews();boolean empty=true;
         for(JSONObject command:sessions){
-            if(activityCounts==null&&sessionArchive!=(sessionClosed(command)||activity&&IntentFlow.activityFinished(command)))continue;
+            if(counts==null&&sessionArchive!=(sessionClosed(command)||IntentFlow.activityFinished(command)))continue;
             String role=role(command);
             String actor="supervisor".equals(role)?"Supervisor":role.contains("memory")||"memorizer".equals(role)?"Memorizer":"Orchestrator";
             String summary=IntentFlow.field(command.optJSONObject("agent_progress"),"summary");

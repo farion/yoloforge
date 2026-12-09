@@ -141,6 +141,7 @@ pub(crate) mod tests {
             runner_offline: false,
             overview_counts: None,
             activity_counts: None,
+            direct_counts: None,
             navigation: None,
             snapshot:snapshot.clone(),previous:Some(PageCursor {sort_key:high,id:id(high).to_string()}),
             next:Some(PageCursor {sort_key:high-24,id:id(high-24).to_string()}),next_sequence:None,
