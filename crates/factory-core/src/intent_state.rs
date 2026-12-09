@@ -70,6 +70,17 @@ mod tests {
     }
 
     #[test]
+    fn failed_work_returns_to_automatic_recovery_not_a_generic_error_state() {
+        let state = TicketState::RecoveryQueued;
+        assert_eq!(state.lifecycle(), state);
+        assert_eq!(state.overview(), IntentOverviewColumn::Orchestrator);
+        assert!(!state.requires_attention());
+        assert_eq!(state.pill_status(), "technical");
+        assert!(!state.permits("answer"));
+        assert!(!state.permits("retry"));
+    }
+
+    #[test]
     fn release_wait_is_automatic_orchestrator_work_not_a_user_question() {
         let state=TicketState::WaitingRelease;
         assert_eq!(state.label_de(),"Wartet auf Release");
