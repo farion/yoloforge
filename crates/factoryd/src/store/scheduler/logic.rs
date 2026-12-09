@@ -41,7 +41,7 @@ pub(super) fn restart_disposition(facts: RestartFacts) -> RestartDisposition {
 
 pub(super) fn offline_restart_eligible(draft: bool, assigned: bool, status: TicketState) -> bool {
     !draft && assigned
-        && matches!(status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+        && matches!(status.lifecycle(), TicketState::InProgress | TicketState::RecoveryQueued)
 }
 
 pub(super) fn repository_source_available(
@@ -106,7 +106,7 @@ mod tests {
     fn stateless_offline_restart_requires_assigned_active_work_not_drafts_or_finished_work() {
         for (status, active) in [
             (TicketState::Backlog, false), (TicketState::Ready, false),
-            (TicketState::InProgress, true), (TicketState::Blocked, true),
+            (TicketState::InProgress, true), (TicketState::RecoveryQueued, true),
             (TicketState::Done, false), (TicketState::Cancelled, false),
         ] {
             for draft in [false, true] {

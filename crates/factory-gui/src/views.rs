@@ -53,7 +53,7 @@ pub(crate) fn intent_deletion(s: &Snapshot, t: &Ticket) -> Option<IntentDeletion
             .then_some(IntentDeletion::Inactive);
     }
     t.execution_command.filter(|_| server_supports(s, DELETE_FAILED_TASK_CAPABILITY)
-        && matches!(t.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+        && matches!(t.status.lifecycle(), TicketState::InProgress | TicketState::RecoveryQueued)
         && command.is_some_and(|c| c.state == CommandState::Failed
             && matches!(c.kind, CommandKind::PrepareWorkspace | CommandKind::RunAgent | CommandKind::TargetGit)))
         .map(IntentDeletion::Failed)
@@ -4250,7 +4250,7 @@ mod tests {
         let reason = "OpenCode: model provider returned HTTP 503";
         let note = "Factory: Runner-Zuordnung für diesen Intent prüfen.";
         let ticket = &mut snapshot.tickets[0];
-        ticket.status = TicketState::Blocked;
+        ticket.status = TicketState::RecoveryQueued;
         ticket.execution_command = Some(command);
         ticket.routing_note = note.into();
         let run = &mut snapshot.commands[0];

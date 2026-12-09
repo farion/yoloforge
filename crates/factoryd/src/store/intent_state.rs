@@ -105,7 +105,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         TicketState::HandoffPending
     } else if discussion && command.kind==CommandKind::PrepareWorkspace {
         // A prepared checkout is not a completed native discussion turn.
-        if command.state==CommandState::Failed {TicketState::Blocked}
+        if command.state==CommandState::Failed {TicketState::RecoveryQueued}
         else {TicketState::DiscussionPreparing}
     } else if discussion {
         match command.state {
@@ -134,7 +134,7 @@ fn implementation_state(
     kind: CommandKind, state: CommandState, manually_held: bool, followup_queued: bool,
 ) -> TicketState {
     match (kind, state) {
-        (_, CommandState::Failed) => TicketState::Blocked,
+        (_, CommandState::Failed) => TicketState::RecoveryQueued,
         (CommandKind::PrepareWorkspace, _) => TicketState::ImplementationPreparing,
         (_, CommandState::Pending) => TicketState::ImplementationStarting,
         (_, CommandState::Succeeded) if followup_queued => TicketState::ImplementationStarting,
@@ -297,7 +297,7 @@ mod tests {
             (CommandState::Accepted, false, TicketState::InProgress, "working"),
             (CommandState::Succeeded, true, TicketState::ImplementationStarting, "working"),
             (CommandState::Succeeded, false, TicketState::ManualHeld, "user"),
-            (CommandState::Failed, false, TicketState::Blocked, "error"),
+            (CommandState::Failed, false, TicketState::RecoveryQueued, "technical"),
         ] {
             let state = implementation_state(CommandKind::RunAgent, command, true, followup);
             assert_eq!(state, expected);
@@ -508,7 +508,7 @@ mod tests {
         scheduler::save_ticket(&tx,&mut original).unwrap();
         command.state=CommandState::Failed;
         command_storage::save_observation(&tx,&command).unwrap();
-        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::Blocked);
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::RecoveryQueued);
         command.state=CommandState::Succeeded;
         command_storage::save_observation(&tx,&command).unwrap();
         original.status=TicketState::IntegrationQueued;

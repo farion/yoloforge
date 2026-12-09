@@ -1316,7 +1316,7 @@ impl Store {
                         if approved_publication || reviewed_merge {
                             (TicketState::IntegrationRetry, INTEGRATION_RETRY_NOTE)
                         } else {
-                            (TicketState::Blocked, "Übernahme nicht abgeschlossen; der geprüfte Stand bleibt erhalten.")
+                            (TicketState::RecoveryQueued, "Übernahme nicht abgeschlossen; der geprüfte Stand bleibt erhalten.")
                         }
                     } else {
                         (TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")
@@ -1328,7 +1328,7 @@ impl Store {
                         snapshot_retry,
                     )?;
                 } else if !manually_held && session_stopped_without_result(&value.result) {
-                    super::tasks::set_publication_state(tx, &owner, value.id, TicketState::Blocked,
+                    super::tasks::set_publication_state(tx, &owner, value.id, TicketState::RecoveryQueued,
                         "OpenCode-Session ohne Ergebnis gestoppt; Arbeitsstand bleibt erhalten.")?;
                 }
                  if publication_blocked && !manually_held && !(snapshot_retry || approved_publication || reviewed_merge) {

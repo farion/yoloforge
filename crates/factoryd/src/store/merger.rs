@@ -328,7 +328,7 @@ fn retire_removed_pending_commands(tx: &Transaction<'_>) -> Result<()> {
         super::work::save_stream(tx, &mut owner, StreamState::Blocked)?;
         if replacement.is_none() || reviewed_source(tx, &command)?.is_none() {
             let note = "Alter Git-Auftrag entfernt. Lösung: Den vorhandenen Arbeitsstand in einem neuen Intent zur Prüfung einreichen.";
-            super::tasks::set_publication_state(tx, &owner, command.id, TicketState::Blocked, note)?;
+            super::tasks::set_publication_state(tx, &owner, command.id, TicketState::RecoveryQueued, note)?;
             super::desktop::require_execution_attention(tx, &owner, command.id, note)?;
         }
     }
@@ -514,7 +514,7 @@ impl Store {
             for ticket in super::relational::tickets_for_ids(&tx,&owner.ticket_ids)? {
                 if ticket.execution_command == Some(latest.id)
                     && ticket.status != TicketState::Cancelled
-                    && (!recovery || ticket.status.lifecycle() == TicketState::Blocked)
+                    && (!recovery || ticket.status.lifecycle() == TicketState::RecoveryQueued)
                 {
                     tickets.push(ticket);
                 }
@@ -822,7 +822,7 @@ mod tests {
         assert!(spec.prompt.contains("use the question tool and wait for the answer"));
         assert_eq!(
             store.task_payload(sources[0].0).unwrap().status,
-            TicketState::Blocked
+            TicketState::RecoveryQueued
         );
         let blocked = store.task_payload(sources[0].0).unwrap();
         let problems = store.desktop_snapshot().unwrap().intent_problems;
@@ -913,7 +913,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(store.task_payload(sources[1].0).unwrap().status, TicketState::Blocked);
+        assert_eq!(store.task_payload(sources[1].0).unwrap().status, TicketState::RecoveryQueued);
         store.merger_tick().unwrap();
         store.merger_tick().unwrap();
         let pending = store.pending(runner).unwrap();
@@ -944,7 +944,7 @@ mod tests {
         }).unwrap();
         assert_eq!(
             store.task_payload(sources[1].0).unwrap().status,
-            if success { TicketState::TargetMainPending } else { TicketState::Blocked }
+            if success { TicketState::TargetMainPending } else { TicketState::RecoveryQueued }
         );
         store.merger_tick().unwrap();
         assert!(store.pending(runner).unwrap().is_empty());

@@ -74,7 +74,7 @@ pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, faile
         let id=ticket.id;
         let optional = super::tasks::can_skip_mcp(tx, &ticket, failed, mcp_id)?;
         let reason = format!("MCP „{name}“ kann nicht starten: {details} Der Prompt wurde nicht gesendet.");
-        ticket.status = TicketState::Blocked;
+        ticket.status = TicketState::RecoveryQueued;
         super::routing::note(tx, &mut ticket, &reason)?;
         let problem = IntentProblem { ticket_id: id, command_id: failed.id, reason, solution: None,
             mcp: Some(McpBlocker { id: mcp_id.into(), optional }) };
@@ -85,7 +85,7 @@ pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, faile
 
 pub(super) fn require_execution_attention(tx: &Transaction<'_>, owner: &Workstream, command: CommandId, reason: &str) -> Result<()> {
     for ticket in super::relational::related_tickets(tx,&owner.ticket_ids,
-        "t.execution_command=$1 AND factory_intent_lifecycle(t.status)='blocked'
+        "t.execution_command=$1 AND factory_intent_lifecycle(t.status)='recovery_queued'
             AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
         params![command.to_string()])? {
         require_intent_attention(tx,&ticket,reason)?;

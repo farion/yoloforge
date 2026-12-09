@@ -27,7 +27,7 @@ impl TicketState {
     pub const fn completed(self)->bool {matches!(self.lifecycle(),Self::Done)}
     pub const fn blocks_implementation_prompt(self) -> bool {
         matches!(self.overview(), IntentOverviewColumn::Validation)
-            && !matches!(self.lifecycle(), Self::Blocked)
+            && !matches!(self.lifecycle(), Self::RecoveryQueued)
     }
 }
 
@@ -60,7 +60,7 @@ mod tests {
 
     #[test]
     fn removed_state_aliases_are_rejected_by_both_parsers() {
-        for removed in ["target_main_blocked", "discussion_uncertain", "implementation_uncertain"] {
+        for removed in ["blocked", "target_main_blocked", "discussion_uncertain", "implementation_uncertain"] {
             assert_eq!(TicketState::parse(removed), None);
             assert!(serde_json::from_value::<TicketState>(serde_json::json!(removed)).is_err());
             assert!(!TicketState::ALL.iter().any(|state| state.code() == removed));

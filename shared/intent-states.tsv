@@ -1,15 +1,15 @@
 # capability=typed-intent-state-v2
 # attention_actions=answer,reconcile
-# attention_lifecycles=Blocked
+# attention_lifecycles=
 # attention_states=DispatchBlocked,WaitingRunner,WaitingSource,WaitingSession,DiscussionNeedsDecision,ExecutionModelMissing,ExecutionModelMismatch,ExecutionWaitingSession
 # tone_neutral=Draft,Done,Accepted,Cancelled,DiscussionClosed
 # tone_warning=DispatchWaiting,DispatchRetry,WaitingRunner,WaitingSource,WaitingSession,DiscussionNeedsReply,DiscussionNeedsDecision,DiscussionWaitingRunner,ImplementationNeedsReply,ImplementationWaitingRunner,TargetMainPending,IntegrationCheckoutBlocked,LegacyFactoryConfirmed,RecoveryNeedsReply,ValidationQueued,ValidationRecovering,ValidationNeedsReply,ValidationManualQueued,ExecutionReconnecting,ExecutionWaitingPromptReceipt,ExecutionWaitingRuntime
-# tone_error=Blocked,DispatchBlocked,HandoffBlocked,ValidationBlocked,ValidationExhausted,MergerExhausted,StateUnresolved,ExecutionModelMissing,ExecutionModelMismatch,ExecutionWaitingSession
+# tone_error=DispatchBlocked,HandoffBlocked,ValidationBlocked,ValidationExhausted,MergerExhausted,StateUnresolved,ExecutionModelMissing,ExecutionModelMismatch,ExecutionWaitingSession
 # pill_ready=Ready,Done,Accepted,DiscussionClosed
 # pill_working=InProgress,Validating,ValidationStarting,ValidationRecovering,ValidationFinalizing,DispatchPreparing,Dispatching,DiscussionPreparing,DiscussionRunning,ImplementationPreparing,ImplementationStarting,ExecutionRestoringSession,ExecutionDeliveringPrompt,ExecutionDeliveringFollowup,HandoffPending,SnapshotRetry,IntegrationRetry,IntegrationCheckoutBlocked,IntegrationCheckoutResume,TargetMainPending
 # pill_technical=Backlog,Review,ValidationQueued,ReworkQueued,DispatchWaiting,DispatchRetry,WaitingRunner,WaitingSource,WaitingSession,WaitingRelease,DiscussionQueued,DiscussionWaitingRunner,ImplementationQueued,ImplementationWaitingRunner,ExecutionReconnecting,ExecutionWaitingPromptReceipt,ExecutionWaitingRuntime,ValidationManualQueued,IntegrationQueued,RecoveryQueued
 # pill_user=DiscussionNeedsReply,DiscussionNeedsDecision,ImplementationNeedsReply,ValidationNeedsReply,RecoveryNeedsReply,TargetMainConfirmed,WaitingAcceptance,ValidationExhausted,MergerExhausted,ManualHeld,LegacyFactoryConfirmed,StateUnresolved
-# pill_error=Blocked,DispatchBlocked,HandoffBlocked,ValidationBlocked,ExecutionModelMissing,ExecutionModelMismatch,ExecutionWaitingSession
+# pill_error=DispatchBlocked,HandoffBlocked,ValidationBlocked,ExecutionModelMissing,ExecutionModelMismatch,ExecutionWaitingSession
 # pill_inactive=Draft,Cancelled
 # progress_0=Draft
 # progress_2=Review,Validating,ValidationQueued,ValidationStarting,ValidationRecovering,ValidationNeedsReply,ValidationFinalizing,ValidationManualQueued,ValidationBlocked,ValidationExhausted
@@ -21,7 +21,6 @@
 backlog	Backlog	Backlog	Orchestrator	Eingereiht	Queued	edit,enqueue,implement,cancel
 ready	Ready	Ready	Orchestrator	Bereit	Ready	edit,enqueue,implement,cancel
 in_progress	InProgress	InProgress	Implementer	Implementieren	Implementing	prompt,manual,cancel
-blocked	Blocked	Blocked	Orchestrator	Fehler	Error	prompt,manual,retry,cancel
 review	Review	Review	Validation	Wartet auf Review	Waiting for review	validate,cancel
 validating	Validating	Validating	Validation	In Validierung	In validation	validate,approve,manual,cancel
 validation_queued	ValidationQueued	Validating	Validation	Wartet auf Reviewer	Waiting for Reviewer	manual,cancel
@@ -65,11 +64,11 @@ execution_waiting_prompt_receipt	ExecutionWaitingPromptReceipt	InProgress	Implem
 execution_waiting_runtime	ExecutionWaitingRuntime	InProgress	Implementer	Wartet auf OpenCode-Laufzeitumgebung	Waiting for OpenCode runtime	cancel
 manual_held	ManualHeld	InProgress	Implementer	Wartet auf Prompt oder Übergabe	Waiting for prompt or handoff	prompt,manual,handoff,cancel
 handoff_pending	HandoffPending	InProgress	Implementer	Übergabe an Factory läuft	Handing over to Factory	prompt,manual,cancel
-handoff_blocked	HandoffBlocked	Blocked	Orchestrator	Fehler bei der Übergabe	Handoff error	prompt,manual,retry,cancel
+handoff_blocked	HandoffBlocked	RecoveryQueued	Orchestrator	Fehler bei der Übergabe	Handoff error	prompt,manual,retry,cancel
 snapshot_retry	SnapshotRetry	InProgress	Validation	Review-Snapshot wird erneut gesichert	Retrying review snapshot	manual,cancel
 validation_manual_queued	ValidationManualQueued	Validating	Validation	Wartet auf Reviewer	Waiting for Reviewer	manual,cancel
-validation_blocked	ValidationBlocked	Blocked	Validation	Validierung blockiert	Validation blocked	prompt,manual,validate,approve,cancel
-validation_exhausted	ValidationExhausted	Blocked	Validation	Nacharbeit benötigt Entscheidung	Rework needs a decision	prompt,manual,validate,approve,cancel
+validation_blocked	ValidationBlocked	RecoveryQueued	Validation	Validierung blockiert	Validation blocked	prompt,manual,validate,approve,cancel
+validation_exhausted	ValidationExhausted	RecoveryQueued	Validation	Nacharbeit benötigt Entscheidung	Rework needs a decision	prompt,manual,validate,approve,cancel
 integration_queued	IntegrationQueued	InProgress	Validation	Reintegrieren	Reintegrating	cancel
 integration_retry	IntegrationRetry	InProgress	Validation	Integration wird erneut versucht	Retrying integration	retry,cancel
 integration_checkout_blocked	IntegrationCheckoutBlocked	InProgress	Validation	Integrator wird fortgesetzt	Resuming Integrator	cancel
@@ -79,7 +78,7 @@ target_main_confirmed	TargetMainConfirmed	Done	Completed	Warten auf Abnahme	Wait
 waiting_acceptance	WaitingAcceptance	Done	Completed	Warten auf Abnahme	Waiting for acceptance	accept,implementation_prompt
 accepted	Accepted	Done	Completed	Abgeschlossen	Completed	reopen,implementation_prompt
 legacy_factory_confirmed	LegacyFactoryConfirmed	InProgress	Validation	Factory-Stand wird geprüft	Checking Factory state	reconcile,cancel
-merger_exhausted	MergerExhausted	Blocked	Validation	Integrator benötigt Entscheidung	Integrator needs a decision	validate,approve,cancel
-recovery_queued	RecoveryQueued	Backlog	Orchestrator	Recovery eingereiht	Recovery queued	cancel
-recovery_needs_reply	RecoveryNeedsReply	Blocked	Orchestrator	Recovery: Antwort benötigt	Recovery: reply needed	answer,cancel
-state_unresolved	StateUnresolved	Blocked	Orchestrator	Altabschluss prüfen	Check legacy completion	reconcile,enqueue,cancel
+merger_exhausted	MergerExhausted	RecoveryQueued	Validation	Integrator benötigt Entscheidung	Integrator needs a decision	validate,approve,cancel
+recovery_queued	RecoveryQueued	RecoveryQueued	Orchestrator	Recovery eingereiht	Recovery queued	cancel
+recovery_needs_reply	RecoveryNeedsReply	RecoveryQueued	Orchestrator	Recovery: Antwort benötigt	Recovery: reply needed	answer,cancel
+state_unresolved	StateUnresolved	RecoveryQueued	Orchestrator	Altabschluss prüfen	Check legacy completion	reconcile,enqueue,cancel

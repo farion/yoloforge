@@ -14,7 +14,7 @@ pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream,
         if !retried && ticket.requested_session.is_none() && ticket.session_prompt_request.is_none() {
             queue_fresh_worktree(tx, &mut ticket, command.id, &prompt)?;
         } else {
-            ticket.status = TicketState::Blocked;
+            ticket.status = TicketState::RecoveryQueued;
             ticket.routing_note = format!("{REASON} Prüfe die Runner-Zuordnung und das Projekt-Repository, bevor du erneut startest.");
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::desktop::report_intent_problem(tx, &ticket, &ticket.routing_note, Some(IntentSolution::RetryWorkspace))?;
@@ -117,7 +117,7 @@ pub(super) fn block_unpublished_intents(
     } else {
         "Automatische Übernahme blockiert; Änderungen liegen im Arbeitsbereich."
     };
-    set_publication_state(tx, owner, command, if review_snapshot { TicketState::SnapshotRetry } else { TicketState::Blocked }, note)
+    set_publication_state(tx, owner, command, if review_snapshot { TicketState::SnapshotRetry } else { TicketState::RecoveryQueued }, note)
 }
 
 pub(super) fn set_publication_state(
@@ -512,7 +512,7 @@ impl Store {
             if ticket.revision != body.expected_revision {
                 return Err(StoreError::RevisionConflict(ticket.revision));
             }
-            if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+            if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::RecoveryQueued)
                 || ticket.execution_command != Some(body.failed_command)
             {
                 return Err(StoreError::WorkConflict);
@@ -579,7 +579,7 @@ impl Store {
             let mut ticket=super::relational::load_ticket(tx,id)?;
             if ticket.revision != body.expected_revision { return Err(StoreError::RevisionConflict(ticket.revision)); }
             let failed=super::command_storage::load(tx,body.previous_command)?;
-            if ticket.status.lifecycle() != TicketState::Blocked || !can_skip_mcp(tx, &ticket, &failed, &body.mcp_id)? {
+            if ticket.status.lifecycle() != TicketState::RecoveryQueued || !can_skip_mcp(tx, &ticket, &failed, &body.mcp_id)? {
                 return Err(StoreError::Invalid("MCP ist erforderlich oder dieser Start kann nicht mehr geändert werden"));
             }
             let mut selected = super::mcp::task_optional(tx, id)?;
@@ -1056,7 +1056,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     if ticket.revision != body.expected_revision {
         return Err(StoreError::RevisionConflict(ticket.revision));
     }
-    if ticket.draft || !(matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+    if ticket.draft || !(matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::RecoveryQueued)
         || automatic && ticket.status == TicketState::RecoveryQueued)
         || ticket.execution_command != Some(body.previous_command) {
         return Err(StoreError::Invalid("Intent hat keinen erneut einreihbaren fehlgeschlagenen Auftrag"));

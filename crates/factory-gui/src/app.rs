@@ -2394,7 +2394,7 @@ impl App {
             INTENT_ATTENTION_EVENT => n.ticket_id.is_some_and(|id|
                 self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == id))
                     .is_none_or(|t| t.status.requires_attention() && t.execution_command == n.command_id
-                        && matches!(t.status.lifecycle(), TicketState::Blocked | TicketState::InProgress)
+                        && matches!(t.status.lifecycle(), TicketState::RecoveryQueued | TicketState::InProgress)
                         || t.status.requires_attention() && t.execution_command.is_none() && t.requested_session == n.command_id
                             && matches!(t.status.lifecycle(), TicketState::Backlog | TicketState::Ready))),
             "scheduler.blocked" => true,

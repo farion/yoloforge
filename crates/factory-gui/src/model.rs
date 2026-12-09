@@ -490,7 +490,7 @@ pub fn intent_problems_for_status(s: &Snapshot, project: ProjectId, archived: bo
         let ticket = s.tickets.iter().find(|t| t.id == problem.ticket_id && t.project_id == project)?;
         let active = ticket.status.requires_attention()
             && !s.draft_resets.iter().any(|r| r.ticket_id == ticket.id && r.command_id == problem.command_id)
-            && (matches!(ticket.status.lifecycle(), TicketState::Blocked | TicketState::InProgress)
+            && (matches!(ticket.status.lifecycle(), TicketState::RecoveryQueued | TicketState::InProgress)
                 && ticket.execution_command == Some(problem.command_id)
                 || problem.solution == Some(IntentSolution::ReassignSession)
                     && matches!(ticket.status.lifecycle(), TicketState::Backlog | TicketState::Ready)

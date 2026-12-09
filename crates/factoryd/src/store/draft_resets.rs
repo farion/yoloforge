@@ -31,7 +31,7 @@ impl Store {
             if body.expected_revision != ticket.revision {
                 return Err(StoreError::RevisionConflict(ticket.revision));
             }
-            if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+            if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::RecoveryQueued)
                 || ticket.execution_command != Some(body.previous_command) {
                 return Err(StoreError::WorkConflict);
             }
@@ -104,7 +104,7 @@ impl Store {
                     ..closure.clone()
                 })?;
             }
-            ticket.status = TicketState::Blocked;
+            ticket.status = TicketState::RecoveryQueued;
             ticket.routing_note = "Zurück zum Entwurf: Runner muss Session und Worktree noch verwerfen.".into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::work::save_stream(tx, &mut owner, StreamState::Blocked)?;
@@ -148,7 +148,7 @@ impl Store {
         if !completed {
             let mut owner = super::work::stream(&tx, reset.stream_id)?;
             if owner.runner_id != runner || owner.ownership_epoch != reset.ownership_epoch
-                || ticket.execution_command != Some(reset.command_id) || ticket.status != TicketState::Blocked {
+                || ticket.execution_command != Some(reset.command_id) || ticket.status != TicketState::RecoveryQueued {
                 return Err(StoreError::WorkConflict);
             }
             detach(&tx, &mut owner, ticket.id)?;
