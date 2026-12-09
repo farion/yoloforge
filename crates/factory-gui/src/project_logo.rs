@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn new_intent_dialog_places_its_project_logo_directly_before_the_title() {
+    fn new_intent_dialog_centers_its_project_logo_on_the_title() {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let mut other_project = snapshot.projects[0].clone();
@@ -369,27 +369,29 @@ mod tests {
         let mut dialog = Dialog::task(app.server.clone(), project, None);
 
         let logo_rect = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(shape) if shape.brush.is_some() && shape.rect.size() == egui::Vec2::splat(24.0) => Some(shape.rect),
+            egui::Shape::Rect(shape) if shape.brush.is_some() && shape.rect.size() == egui::Vec2::splat(28.0) => Some(shape.rect),
             _ => None,
         });
-        let title_pos = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Neue Aufgabe") => Some(text.pos),
+        let title = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Neue Aufgabe") =>
+                Some((text.pos, text.galley.mesh_bounds.translate(text.pos.to_vec2()))),
             _ => None,
         }).expect("New Intent dialog title");
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        let (image, heading) = loop {
+        let (image, (heading, ink)) = loop {
             let output = render(&mut dialog, &mut app, vec![]);
-            if let Some(image) = logo_rect(&output) { break (image, title_pos(&output)); }
+            if let Some(image) = logo_rect(&output) { break (image, title(&output)); }
             assert!(std::time::Instant::now() < deadline, "The dialog did not paint its project logo");
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         assert!((heading.x - image.right() - 8.0).abs() <= 1.0, "{image:?} vs {heading:?}");
+        assert!((ink.center().y - image.center().y).abs() <= 1.5, "{image:?} vs {ink:?}");
 
         Arc::make_mut(app.snapshot.as_mut().unwrap()).projects.last_mut().unwrap().logo = None;
         let output = render(&mut dialog, &mut app, vec![]);
         assert!(logo_rect(&output).is_none());
-        assert!((title_pos(&output).x - image.left()).abs() <= 1.0);
+        assert!((title(&output).0.x - image.left()).abs() <= 1.0);
     }
 
     #[test]

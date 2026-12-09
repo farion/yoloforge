@@ -1945,7 +1945,7 @@ pub fn dialog_header_with_logo(ui: &mut egui::Ui, title: &str, logo: Option<&fac
     content_header_impl(ui, title, [], None, None, false, true, logo).0.expect("dialog close button")
 }
 
-const HEADER_LOGO_SIZE: f32 = 24.0;
+const HEADER_LOGO_SIZE: f32 = 28.0;
 
 // Let the available width, not a line break in an intent title, decide where to elide.
 pub(crate) fn single_line_title(title: &str) -> String {
@@ -2010,20 +2010,23 @@ fn content_header_impl<const N: usize>(
             .map_or(ink.bottom(), |glyph| glyph.pos.y.clamp(ink.top(), ink.bottom()));
         line.pos.y + (ink.top() + baseline) / 2.0
     });
-    let title_y = if with_close { icon_half.y - line_center }
+    // Keep the logo, first title line and close glyph on the same visual axis.
+    // When the logo is taller than the X, reserve room above that axis too.
+    let header_center_y = if logo.is_some() { icon_half.y.max(HEADER_LOGO_SIZE / 2.0) }
+        else { icon_half.y };
+    let title_y = if with_close { header_center_y - line_center }
         else { (30.0 - galley.size().y).max(0.0) / 2.0 };
     let min_height = if with_close { 30.0 } else { ICON_BUTTON_SIZE };
     let height = min_height.max(title_y + galley.size().y);
     let (id, row) = ui.allocate_space(egui::vec2(width, height));
-    let icon_center = row.right_top() + egui::vec2(-icon_half.x, icon_half.y);
+    let icon_center = row.right_top() + egui::vec2(-icon_half.x, header_center_y);
     let close_rect = egui::Rect::from_center_size(
         icon_center,
         egui::Vec2::splat(ICON_BUTTON_SIZE),
     );
     let title_pos = row.left_top() + egui::vec2(logo_width, if with_close { title_y } else { (height - galley.size().y) / 2.0 });
     if let Some(logo) = logo {
-        let line_height = galley.rows.first().map_or(0.0, |line| line.rect().height());
-        let top = (title_pos.y + (line_height - HEADER_LOGO_SIZE) / 2.0).max(row.top());
+        let top = title_pos.y + line_center - HEADER_LOGO_SIZE / 2.0;
         ui.new_child(egui::UiBuilder::new().id_salt("title-logo")
             .layout(egui::Layout::top_down(egui::Align::LEFT))
             .max_rect(egui::Rect::from_min_size(egui::pos2(row.left(), top), egui::Vec2::splat(HEADER_LOGO_SIZE))))
