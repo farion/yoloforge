@@ -356,13 +356,6 @@ impl App {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = design::MAIN_MENU_ITEM_GAP;
-                            let page = self.page();
-                            let reveal_selected = ui.ctx().data_mut(|data| {
-                                let id = egui::Id::new("sidebar-last-page");
-                                let changed = data.get_temp::<Page>(id) != Some(page);
-                                data.insert_temp(id, page);
-                                changed
-                            });
                             ui.colored_label(MUTED, crate::tr!("PROJEKT"));
                             let mut selected_project = self.settings.project;
                             ui.horizontal(|ui| {
@@ -413,6 +406,15 @@ impl App {
                                 self.new_task();
                             }
                             ui.add_space(10.0);
+                            let selected_page = (self.active_tab == 0).then(|| self.page());
+                            let reveal_selected = selected_page.is_some_and(|page| {
+                                ui.ctx().data_mut(|data| {
+                                    let id = egui::Id::new("sidebar-last-page");
+                                    let changed = data.get_temp::<Page>(id) != Some(page);
+                                    data.insert_temp(id, page);
+                                    changed
+                                })
+                            });
                             let attention = self.online.then(|| {
                                 let project = self.settings.project?;
                                 let snapshot = snapshot.as_deref()?;
@@ -467,7 +469,7 @@ impl App {
                                     let blocked = design::offline(self.online || page.available_offline())
                                         .or_else(|| design::no_project(page == Page::Overview && self.settings.project.is_none()));
                                     let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
-                                       let selected = self.page() == page;
+                                       let selected = selected_page == Some(page);
                                        if page == Page::Overview {
                                             crate::overview::navigation(ui, selected, attention, self.factory_flow.animations_enabled())
                                        } else if page == Page::Sessions {
@@ -499,7 +501,7 @@ impl App {
                                       d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect);
                                       d.insert_temp(egui::Id::new(("test-project-navigation-badges", page)), badges.clone());
                                   });
-                                if reveal_selected && self.page() == page {
+                                if reveal_selected && selected_page == Some(page) {
                                     row.scroll_to_me(Some(egui::Align::Center));
                                 }
                                 if row.clicked() {
@@ -517,7 +519,7 @@ impl App {
                               ] {
                                   let blocked = design::offline(self.online || page.available_offline());
                                   let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
-                                     design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), self.page() == page, None)
+                                     design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected_page == Some(page), None)
                                  }).inner;
                                  let row = design::disabled_tooltip(row, blocked);
                                 #[cfg(test)]
@@ -527,7 +529,7 @@ impl App {
                                         row.rect,
                                     )
                                 });
-                                if reveal_selected && self.page() == page {
+                                if reveal_selected && selected_page == Some(page) {
                                     row.scroll_to_me(Some(egui::Align::Center));
                                 }
                                 if row.clicked() {

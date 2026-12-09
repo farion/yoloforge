@@ -1015,7 +1015,7 @@ fn toasts_use_pill_colors_and_the_originating_project_logo() {
 }
 
 #[test]
-fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
+fn pending_delivery_does_not_repeat_question_toasts_and_recovery_opens_in_intent_tab() {
     use crate::app::ToastKind;
     let mut app = fixture();
     let project = app.settings.project.unwrap();
@@ -1051,7 +1051,10 @@ fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
     assert_eq!(app.notices[0].2, ToastKind::Warning);
     let ctx = app.backend.context().clone();
     app.navigate(Target::IntentProblem(project, ticket));
-    app.dialog = None;
+    let active = &app.tabs[app.active_tab - 1];
+    assert_eq!(active.intent, Some(ticket));
+    assert_eq!(active.phase_log, Some("intent"));
+    assert!(app.dialog.is_none(), "Opening the Intent must not open a recovery dialog");
     let output = ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
         ..Default::default()
@@ -1061,8 +1064,9 @@ fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
         shape_text(&shape.shape, &mut labels);
     }
     assert_eq!(app.tabs[app.active_tab - 1].phase_log, Some("intent"));
+    assert!(labels.iter().any(|label| label.contains("Entscheidung zur Zielversion erforderlich")));
     assert!(labels.iter().any(|label| label == crate::tr!("Lösung annehmen")),
-        "Explicit approval belongs to Intent details, not the native session transcript");
+        "The recovery action must be visible in the Intent tab without opening the header menu");
     assert!(!labels.iter().any(|label| label.contains("Alter Lauf")));
     let _ = ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
@@ -5115,7 +5119,14 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert!(logo.is_positive() && logo.bottom() < session.0.top());
     assert!((logo.height() - (56.0 * 4.0 / 3.0 - 20.0)).abs() < 1.0);
     assert_eq!(session.0.height(), crate::design::SECTION_TAB_HEIGHT);
+    let navigation_rect = |group, page| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new((group, page)))).unwrap();
+    let is_selected = |output: &egui::FullOutput, row| output.shapes.iter().any(|shape| matches!(
+        &shape.shape, egui::Shape::Rect(rect) if rect.rect == row && rect.fill == crate::design::SELECTED_FILL
+    ));
+    let infrastructure = || navigation_rect("test-factory-navigation", Page::Infrastructure);
+    let overview = || navigation_rect("test-project-navigation", Page::Overview);
     let output = draw(&mut app, vec![]);
+    assert!(!is_selected(&output, infrastructure()), "The active session tab replaces the Factory menu selection");
     assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
         egui::Shape::LineSegment { points: [start, end], stroke }
             if (start.x - sidebar.right()).abs() < 1.0 && end.x >= 819.0 && start.y == end.y
@@ -5173,22 +5184,26 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert_eq!(app.page(), Page::Infrastructure);
     assert_eq!(app.tabs.len(), 1);
     assert!(app.dialog.is_none());
-    let _ = draw(&mut app, vec![]);
+    let output = draw(&mut app, vec![egui::Event::PointerGone]);
+    assert!(is_selected(&output, infrastructure()), "Back restores the Factory menu selection");
     assert_eq!(rect("test-sidebar-panel"), sidebar);
     assert!((rect("test-page-header").top() - header.top()).abs() < 1.0);
     let _ = draw(&mut app, click(session.0.center()));
     assert_eq!(app.active_tab, 1);
     let _ = draw(&mut app, vec![]);
-    let overview = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Overview)))).unwrap();
-    let _ = draw(&mut app, click(overview.center()));
+    let _ = draw(&mut app, click(overview().center()));
     assert_eq!(app.page(), Page::Overview);
     assert_eq!(app.active_tab, 0);
     assert_eq!(app.tabs.len(), 1);
     let _ = draw(&mut app, click(session.0.center()));
     assert_eq!(app.active_tab, 1);
+    let output = draw(&mut app, vec![]);
+    assert!(!is_selected(&output, overview()), "The active session tab replaces the project menu selection");
     let _ = draw(&mut app, click(egui::pos2(session.0.right()-18.0,session.0.center().y)));
     assert!(app.tabs.is_empty());
     assert_eq!(app.active_tab, 0);
+    let output = draw(&mut app, vec![]);
+    assert!(is_selected(&output, overview()), "Closing the active tab restores the project menu selection");
     assert_eq!(app.snapshot.as_ref().unwrap().commands[0], command);
     assert!(app.settings.pending.is_empty(), "Closing a view must not issue a command");
 }
