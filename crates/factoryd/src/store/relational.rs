@@ -255,6 +255,7 @@ fn legacy_ticket(raw: &str) -> anyhow::Result<Ticket> {
             }
         }
     }
+    // Migration input only: removed states are never admitted by runtime parsers.
     if value["status"].as_str() == Some("blocked") {
         value["status"] = serde_json::json!(TicketState::RecoveryQueued);
     }
