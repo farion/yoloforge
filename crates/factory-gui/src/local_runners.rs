@@ -618,7 +618,11 @@ async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: b
     // Validate all local prerequisites before stopping an existing process.
     runner_executable()?;
     ensure!(root.join("runner.token").is_file(), crate::tr!("Gespeicherter Runner-Zugang fehlt"));
-    if recovery_start {
+    // A persisted restart request can outlive the process, including when the
+    // server rejected the original hold. Recover the stopped process instead
+    // of repeatedly requesting permission to interrupt work that is not running.
+    let stopped = find_process(runner, &root)?.is_none() && runner_journal_available(&root)?;
+    if recovery_start || stopped {
         client.runner_restart_status(runner.id).await?;
         // With a stopped process there is nothing to interrupt. Never use
         // this path to signal a process, even if the server calls it offline.
