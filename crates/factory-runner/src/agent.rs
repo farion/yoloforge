@@ -469,6 +469,25 @@ async fn continuation_busy(client: &OpenCodeClient, command: &RunnerCommand) -> 
         format!("OpenCode bearbeitet den vorherigen Auftrag in {session}. Der Folgeprompt wurde noch nicht gesendet."))))
 }
 
+async fn refresh_session_questions(client: &OpenCodeClient, record: &mut Record) -> Result<usize> {
+    let session = record.command.session_id();
+    let mut questions = Vec::new();
+    for (kind, resource) in [(QuestionKind::Form, "form"), (QuestionKind::Permission, "permission")] {
+        let items = client.session_items(&session, resource).await?;
+        for payload in items.as_array().context("Invalid native question list")? {
+            questions.push(ExternalQuestion {
+                kind,
+                external_id: payload["id"].as_str().context("Question ID missing")?.into(),
+                payload: payload.clone(),
+            });
+        }
+    }
+    crate::questions::retain_waiting_questions(record, client, &mut questions).await?;
+    let waiting = questions.len();
+    record.question_snapshot = Some(questions);
+    Ok(waiting)
+}
+
 /// Read-only sampling. A failed read must leave the previous durable sample untouched.
 pub async fn capture(record: &mut Record, args: &Args) -> Result<()> {
     crate::containment::ready(record, args).await?;
@@ -914,8 +933,18 @@ async fn advance(
                 && matches!(&previous.result, Some(CommandOutput::Agent { agent })
                     if agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT));
             ensure!(previous.archive.finished || unsent, "Continuation predecessor archive is incomplete");
+            let waiting = refresh_session_questions(client, record).await?;
+            tokio::task::block_in_place(|| journal.save(record))?;
             if let Some(progress) = continuation_busy(client, &command).await? {
+                // The predecessor can be active precisely because a native
+                // factory_handoff permission is awaiting its automatic reply.
+                // Keep delivering questions while the next prompt is unsent;
+                // otherwise both sides wait forever.
                 return Ok(progress);
+            }
+            if waiting > 0 {
+                return Ok(progress(&command, AgentPhase::Starting,
+                    format!("OpenCode hat {waiting} offene Fragen oder Tool-Freigaben in {session_id}. Der Folgeprompt wurde noch nicht gesendet.")));
             }
             for kind in ["inbox", "form", "permission"] {
                 ensure!(
@@ -1081,27 +1110,7 @@ async fn advance(
         }
         false
     };
-    let forms = client.session_items(&session_id, "form").await?;
-    let permissions = client.session_items(&session_id, "permission").await?;
-    let mut questions = Vec::new();
-    for (kind, items) in [
-        (QuestionKind::Form, &forms),
-        (QuestionKind::Permission, &permissions),
-    ] {
-        for payload in items.as_array().unwrap() {
-            questions.push(ExternalQuestion {
-                kind,
-                external_id: payload["id"]
-                    .as_str()
-                    .context("Question ID missing")?
-                    .into(),
-                payload: payload.clone(),
-            });
-        }
-    }
-    crate::questions::retain_waiting_questions(record, client, &mut questions).await?;
-    let waiting = questions.len();
-    record.question_snapshot = Some(questions);
+    let waiting = refresh_session_questions(client, record).await?;
     if admitted {
         if let Some((factory, registration)) = factory {
             if let Some(next) = poll_followup(factory, registration, record, false).await? {
@@ -1526,7 +1535,16 @@ mod tests {
         let session = command.session_id();
         let active = Arc::new(AtomicBool::new(true));
         let observed = active.clone();
-        let app = Router::new().route("/api/session/active", get(move || {
+        let permission = serde_json::json!({"id":"per_handoff","action":FACTORY_HANDOFF_ACTION,
+            "source":{"type":"tool","messageID":"msg_previous","id":"call_handoff"},
+            "resources":["call_handoff"],"metadata":{"factory_handoff":{}}});
+        let endpoint = format!("/api/session/{session}");
+        let app = Router::new().route(&format!("{endpoint}/form"),
+            get(|| async { Json(serde_json::json!({"data":[]})) }))
+        .route(&format!("{endpoint}/permission"),
+            get(move || { let permission = permission.clone();
+                async move { Json(serde_json::json!({"data":[permission]})) } }))
+        .route("/api/session/active", get(move || {
             let data = if observed.load(Ordering::SeqCst) {
                 serde_json::json!({session.clone(): {}})
             } else { serde_json::json!({}) };
@@ -1536,13 +1554,23 @@ mod tests {
         let client = OpenCodeClient::from_credentials(
             format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(&dir.path().join("journal.db"), "http://localhost:7432", command.runner_id).unwrap();
+        let mut record = journal.receive(command.clone()).unwrap();
         for _ in 0..3 {
             let result = continuation_busy(&client, &command).await.unwrap().unwrap();
             assert_eq!(result.phase, AgentPhase::Starting);
             assert!(result.summary.contains(&command.session_id()));
+            assert_eq!(refresh_session_questions(&client, &mut record).await.unwrap(), 1);
+            let question = &record.question_snapshot.as_ref().unwrap()[0];
+            assert_eq!(question.payload["action"], FACTORY_HANDOFF_ACTION);
+            assert_eq!(question.payload["source"]["messageID"], "msg_previous");
+            assert!(record.agent.is_none(), "No prompt/session admission may be fabricated");
         }
         active.store(false, Ordering::SeqCst);
         assert!(continuation_busy(&client, &command).await.unwrap().is_none());
+        assert_eq!(refresh_session_questions(&client, &mut record).await.unwrap(), 1,
+            "A native restart must not hide the permission that still needs its automatic reply");
         server.abort();
     }
 

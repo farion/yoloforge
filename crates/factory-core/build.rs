@@ -1,6 +1,7 @@
 use std::{collections::BTreeSet, env, fs, path::PathBuf};
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=YOLOFORGE_BUILD_SOURCE");
     println!("cargo:rerun-if-changed=build.rs");
     let path=PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
         .join("../../shared/intent-states.tsv");
