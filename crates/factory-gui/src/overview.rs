@@ -1287,13 +1287,17 @@ mod tests {
                 boundary=(edge-0.5).ceil()-0.5+2.0*CARD_INSET;
             });
         });
+        // Card movement is applied by the lane layout, not draw_card's clock
+        // (which only animates status icons). Exercise that actual translation.
+        let motion=Motion {stage:Stage::Execution,from:egui::vec2(950.1,100.0),
+            to:egui::vec2(951.4,100.0),since:0};
         let render=|width,clock|{
             let output=ctx.run(egui::RawInput {
                 screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(1600.0,900.0))),
                 ..Default::default()
             },|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
-                    let rect=Rect::from_min_size(egui::pos2(950.0,100.0),
+                    let rect=Rect::from_min_size(motion.at(clock).to_pos2(),
                         egui::vec2(width,card_height(ui,&card,width)));
                     draw_card(ui,&snapshot,&card,&[],rect,width,None,None,true,clock);
                 });
