@@ -1735,7 +1735,7 @@ mod tests {
         assert!(tile.failure.is_none());
         assert!(!tile.working);
         assert_eq!(tile.status(&snapshot), TicketState::SnapshotRetry.label_de());
-        snapshot.tickets[0].status = TicketState::Blocked;
+        snapshot.tickets[0].status = TicketState::RecoveryQueued;
         assert_eq!(card(&snapshot, &snapshot.tickets[0]).stage, Stage::Routing);
         snapshot.tickets[0].status = TicketState::Validating;
         snapshot.tickets[0].routing_note.clear();
@@ -1847,9 +1847,9 @@ mod tests {
         assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Routing);
         assert!(!card(&s, &s.tickets[0]).active);
         s.commands[0].state = CommandState::Failed;
-        s.tickets[0].status = TicketState::Blocked;
+        s.tickets[0].status = TicketState::HandoffBlocked;
         assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Routing);
-        assert_eq!(card(&s, &s.tickets[0]).failure, Some(TicketState::Blocked.label_de()));
+        assert_eq!(card(&s, &s.tickets[0]).failure, Some(TicketState::HandoffBlocked.label_de()));
         s.commands[0].kind = CommandKind::PrepareWorkspace;
         s.tickets[0].status = TicketState::DispatchBlocked;
         assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Routing);
@@ -2223,7 +2223,7 @@ mod tests {
         let mut state = FlowState::default();
         state.observe("test", &s, true, 100_000);
         s.commands[0].state = CommandState::Failed;
-        s.tickets[0].status = TicketState::Blocked;
+        s.tickets[0].status = TicketState::HandoffBlocked;
         state.observe("test", &s, true, 222_000);
         state.observe("test", &s, true, 999_000);
         assert_eq!(flow_cards(&s, None).count(), 1);
@@ -2576,7 +2576,7 @@ mod tests {
         let mut inbox_only = running.clone();
         inbox_only.id = TicketId::new();
         inbox_only.project_id = project.id;
-        inbox_only.status = TicketState::Blocked;
+        inbox_only.status = TicketState::HandoffBlocked;
         s.intent_problems.push(factory_protocol::IntentProblem {
             ticket_id: inbox_only.id,
             command_id: run.id,
@@ -2611,12 +2611,12 @@ mod tests {
 
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.commands[1].state = CommandState::Failed;
-        s.tickets.iter_mut().find(|t| t.id == running.id).unwrap().status = TicketState::Blocked;
+        s.tickets.iter_mut().find(|t| t.id == running.id).unwrap().status = TicketState::HandoffBlocked;
         let output = frame(&mut app, size, vec![]);
         assert!(has_icon(&output, icons::WARNING_CIRCLE, RED));
         let failed_card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", running.id)))).unwrap();
         assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
-            egui::Shape::Text(t) if failed_card.contains(t.pos) && t.galley.job.text == TicketState::Blocked.label_de())));
+            egui::Shape::Text(t) if failed_card.contains(t.pos) && t.galley.job.text == TicketState::HandoffBlocked.label_de())));
         assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
             egui::Shape::Rect(r) if failed_card.contains_rect(r.rect) && r.fill == RED.gamma_multiply(0.45))));
 
@@ -3434,7 +3434,7 @@ mod tests {
         tile.failure = Some("Fehlgeschlagen");
         assert_eq!(tile.motion(), CardMotion::Still);
         let mut error_ticket = warning_ticket.clone();
-        error_ticket.status = TicketState::Blocked;
+        error_ticket.status = TicketState::HandoffBlocked;
         tile.ticket = &error_ticket;
         assert_eq!(tile.motion(), CardMotion::Error);
         let buzz = tile.motion().rect(base, 300, 0);
