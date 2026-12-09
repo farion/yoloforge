@@ -10756,6 +10756,45 @@ fn opencode_question_layout_separates_headings_options_and_followup_questions() 
 }
 
 #[test]
+fn opencode_bounds_extra_layout_passes_while_the_transcript_end_moves() {
+    let ctx = egui::Context::default();
+    let draw = |height: Option<f32>| {
+        let mut offset_delta = 0.0;
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 160.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let scroll = egui::ScrollArea::vertical().auto_shrink([false, false])
+                    .stick_to_bottom(true).show_viewport(ui, |ui, viewport| {
+                        // Model an unstable estimate: at either offset the next
+                        // virtual layout measures a different transcript height.
+                        ui.set_min_height(height.unwrap_or(if viewport.top() > 230.0 { 300.0 } else { 500.0 }));
+                        viewport.top()
+                    });
+                offset_delta = (scroll.inner - scroll.state.offset.y).abs();
+                crate::conversation::settle_transcript_end(ctx, &scroll, true, true);
+            });
+        });
+        (output.platform_output, offset_delta)
+    };
+
+    assert_eq!(draw(None).0.num_completed_passes, 2);
+    for _ in 0..8 {
+        let (output, offset_delta) = draw(None);
+        assert!(offset_delta > 0.5, "The layout must still be unstable");
+        assert_eq!(output.num_completed_passes, 1);
+        assert!(output.request_discard_reasons.is_empty());
+    }
+    draw(Some(500.0));
+    draw(Some(500.0));
+    // After a stable frame, legitimate growth can be corrected immediately again.
+    let (output, offset_delta) = draw(Some(600.0));
+    assert_eq!(output.num_completed_passes, 2);
+    assert!(offset_delta <= 0.5);
+}
+
+#[test]
 fn opencode_keeps_an_open_question_pinned_during_archive_updates() {
     for (size, from_intent) in [(egui::vec2(820.0, 560.0), true), (egui::vec2(1100.0, 800.0), false)] {
         let mut app = fixture();
