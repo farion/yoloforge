@@ -2078,34 +2078,52 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         else session(phase.shown(null).run(),ticket,back);
     }
     private void intentAgentLog(JSONObject ticket,String role,Runnable back){
-        screen("orchestrator".equals(role)?"Orchestrator":"Integrator",back,find("projects",ticket.optString("project_id")));
-        if("integrator".equals(role))renderIntentIntegration(page,intentIntegrationData(ticket),null,new HashSet<>());
-        LinearLayout timeline=column();page.addView(timeline);
-        readIntentAgentLog(ticket.optString("id"),role,0,timeline);
+        conversationScreen("orchestrator".equals(role)?"Orchestrator":"Integrator",back,find("projects",ticket.optString("project_id")));
+        ConversationViewport viewport=(ConversationViewport)pageBody;
+        viewport.setBackgroundColor(android.graphics.Color.BLACK);
+        viewport.scroll.pauseFollowing();
+        LinearLayout transcript=conversationTranscript();
+        JSONObject integration="integrator".equals(role)?intentIntegrationData(ticket):null;
+        if(integration!=null)renderIntentIntegration(transcript,integration,null,new HashSet<>());
+        LinearLayout timeline=column();transcript.addView(timeline);
+        readIntentAgentLog(ticket.optString("id"),role,0,timeline,viewport,integration!=null);
     }
-    private void readIntentAgentLog(String ticket,String role,long before,LinearLayout timeline){
+    private void readIntentAgentLog(String ticket,String role,long before,LinearLayout timeline,
+                                    ConversationViewport viewport,boolean hasIntegration){
         int started=generation;
+        if(before==0){viewport.scroll.setVisibility(View.INVISIBLE);viewport.showLoading(true);}
         background(()->{
             try{
                 JSONObject data=api().request("GET","/v1/tasks/"+ticket+"/agent-log/"+role+(before==0?"":"?before="+before),null);
                 ui(()->{
                     if(generation!=started)return;
+                    if(before==0){
+                        viewport.scroll.pauseFollowing();
+                        viewport.scroll.setVisibility(View.VISIBLE);viewport.showLoading(false);
+                    }
                     List<JSONObject> entries=records(data.optJSONArray("entries"));
-                    if(before==0&&entries.isEmpty())emptyList(timeline,"Noch keine Einträge.");
+                    if(before==0&&entries.isEmpty()&&!hasIntegration)intentIntegrationLabel(timeline,"Noch keine Einträge.",MUTED);
                     for(JSONObject entry:entries){
-                        LinearLayout row=column();row.addView(label(this,date(entry.optLong("created_unix_ms")),12,MUTED));
-                        TextView message=label(this,entry.optString("message"),15,TEXT);message.setTextIsSelectable(true);row.addView(message);
+                        LinearLayout row=column();OpenCodeTranscript.insetLog(row);
+                        row.addView(OpenCodeTranscript.mono(this,date(entry.optLong("created_unix_ms")),MUTED));
+                        int color=switch(entry.optString("level")){
+                            case "success" -> GREEN;case "warning" -> AMBER;case "error" -> RED;default -> TEXT;
+                        };
+                        row.addView(OpenCodeTranscript.mono(this,entry.optString("message"),color));
+                        row.addView(OpenCodeTranscript.mono(this," ",TEXT));
                         timeline.addView(row,0);
                     }
                     long next=data.optLong("next_before");
                     if(next>0){
                         Button older=FactoryStyle.button(this,"Ältere Einträge laden",false);timeline.addView(older,0);
-                        older.setOnClickListener(v->{timeline.removeView(older);readIntentAgentLog(ticket,role,next,timeline);});
+                        older.setOnClickListener(v->{timeline.removeView(older);readIntentAgentLog(ticket,role,next,timeline,viewport,hasIntegration);});
                     }
                 });
             }catch(Exception failure){ui(()->{if(generation==started){
+                if(before==0){viewport.scroll.setVisibility(View.VISIBLE);viewport.showLoading(false);}
                 reportReadFailure(failure,"Intent-Log konnte nicht geladen werden.");
-                button("Erneut versuchen",()->readIntentAgentLog(ticket,role,before,timeline));
+                Button retry=FactoryStyle.button(this,"Erneut versuchen",false);timeline.addView(retry,0);
+                retry.setOnClickListener(v->{timeline.removeView(retry);readIntentAgentLog(ticket,role,before,timeline,viewport,hasIntegration);});
             }});}
         });
     }
@@ -2133,7 +2151,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!current.isEmpty())intentIntegrationLabel(target,current,MUTED);
     }
     private void intentIntegrationLabel(LinearLayout target,String text,int color){
-        TextView row=label(this,text,14,color);
+        TextView row=OpenCodeTranscript.mono(this,text,color);
         OpenCodeTranscript.insetLog(row);
         addControl(target,row,true);
     }

@@ -41,6 +41,27 @@ pub(crate) fn transcript_text<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut eg
     egui::Frame::new().inner_margin(TRANSCRIPT_TEXT_INSET).show(ui, content)
 }
 
+pub(crate) fn session_surface(ui: &mut egui::Ui, height: f32, contents: impl FnOnce(&mut egui::Ui)) {
+    let (_, bounds) = ui.allocate_space(egui::vec2(ui.available_width(), height.max(0.0)));
+    let mut session = ui.new_child(egui::UiBuilder::new().id_salt("session-body").max_rect(bounds));
+    session.shrink_clip_rect(bounds);
+    session.painter().rect_filled(bounds, 0, Color32::BLACK);
+    contents(&mut session);
+}
+
+pub(crate) fn loading_spinner(ui: &egui::Ui, viewport: egui::Rect) {
+    let visible = viewport.intersect(ui.clip_rect());
+    if !visible.is_positive() || !visible.is_finite() { return; }
+    let size = 32.0_f32.min(visible.width()).min(visible.height());
+    if size <= 4.0 { return; }
+    let rect = egui::Rect::from_center_size(visible.center(), egui::Vec2::splat(size));
+    ui.interact(rect, ui.id().with("transcript-loading"), egui::Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, ui.is_enabled(), crate::tr!("Wird geladen …")));
+    egui::Spinner::new().color(BLUE).paint_at(ui, rect);
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-transcript-spinner"), (visible, rect)));
+}
+
 pub(crate) fn factory_order_block<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     let width = ui.available_width();
     let background = ui.painter().add(egui::epaint::Shape::Noop);

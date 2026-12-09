@@ -4766,7 +4766,9 @@ fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
     let root = snapshot.commands[0].session_root();
     app.open_session(app.settings.project.unwrap(), root);
     let ctx = app.backend.context().clone();
+    let spinner = egui::Id::new("test-transcript-spinner");
     let draw = |app: &mut App| {
+        ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner));
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
             ..Default::default()
@@ -4775,20 +4777,23 @@ fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
         text
     };
-    let loading = crate::tr!("OpenCode-Verlauf wird geladen …");
+    let loading = || ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_some();
     app.poll_tabs();
-    assert!(draw(&mut app).iter().any(|label| label == loading));
+    draw(&mut app);
+    assert!(loading());
     for _ in 0..2 {
         let (request, mode) = app.tabs[0].loading[&root];
         assert_eq!(mode, ArchiveRead::Latest);
         app.backend.emit_for_test(Event::Archive(root, request, mode, Err("HTTP failure".into())));
         app.receive();
-        assert!(!draw(&mut app).iter().any(|label| label == loading));
+        draw(&mut app);
+        assert!(!loading());
 
         app.tabs[0].next_poll = std::time::Instant::now();
         app.poll_tabs();
         assert!(app.tabs[0].loading.contains_key(&root), "Background retries must continue");
-        assert!(!draw(&mut app).iter().any(|label| label == loading));
+        draw(&mut app);
+        assert!(!loading());
     }
     let (request, mode) = app.tabs[0].loading[&root];
     app.backend.emit_for_test(Event::Archive(root, request, mode, Ok(Box::new(ArchiveWindow {
@@ -4817,7 +4822,9 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
         app.open_session(project, root);
     }
     let ctx = app.backend.context().clone();
+    let spinner_id = egui::Id::new("test-transcript-spinner");
     let draw = |app: &mut App, size, events| {
+        ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner_id));
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events, ..Default::default()
@@ -4834,7 +4841,6 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     }));
     let message = |sequence, role, text: String| ArchivedMessage { sequence, sample_revision: 1,
         captured_unix_ms: sequence, message: json!({"id":format!("msg-{sequence}"),"type":role,"text":text}) };
-    let initial = "OpenCode-Verlauf wird geladen …".to_owned();
     let load = "Ältere Einträge laden...".to_owned();
     let request = app.next_request;
     app.poll_tabs();
@@ -4844,7 +4850,9 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert_eq!(app.next_request, request + 1, "Do not start a second initial read while one is in flight");
     if from_intent { let _ = draw(&mut app, size, vec![]); }
     let (text, initial_pane, _) = draw(&mut app, size, vec![]);
-    assert!(text.contains(&initial) && !text.contains(&load), "{text:?}");
+    assert!(!text.contains(&load), "{text:?}");
+    let (_, spinner) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner_id)).unwrap();
+    assert_eq!(spinner.center(), initial_pane.center());
 
     let recent = (39..=70).map(|n| message(n, "assistant", format!("Antwort {n}"))).collect();
     app.backend.emit_for_test(Event::Archive(root, request, ArchiveRead::Latest, page(70, Some(39), recent)));
@@ -4915,7 +4923,8 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert_eq!(app.tabs[0].loading.get(&root), Some(&(refresh, ArchiveRead::Newer(70))));
     let (text, pending_pane, pending_offset) = draw(&mut app, size, vec![]);
     assert_eq!((pending_pane, pending_offset), (pane, offset));
-    assert!(!text.contains(&initial) && !text.contains(&load));
+    assert!(!text.contains(&load));
+    assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner_id)).is_none());
 
     app.backend.emit_for_test(Event::Archive(root, refresh, ArchiveRead::Newer(70), Err("HTTP failure".into())));
     app.receive();
