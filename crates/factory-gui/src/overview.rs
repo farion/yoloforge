@@ -65,6 +65,8 @@ pub(crate) fn factory_attention(
 }
 
 pub struct FlowState {
+    // Let render tests compare animated and static output without a UI setting.
+    #[cfg(test)]
     pub motion: bool,
     expanded: BTreeSet<String>,
     source: Option<(String, BootId)>,
@@ -88,6 +90,7 @@ struct ActivityPreview {
 impl Default for FlowState {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
             motion: true,
             expanded: BTreeSet::new(),
             source: None,
@@ -117,6 +120,13 @@ impl Motion {
 }
 
 impl FlowState {
+    pub(crate) fn animations_enabled(&self) -> bool {
+        #[cfg(test)]
+        { self.motion }
+        #[cfg(not(test))]
+        { true }
+    }
+
     pub fn cancel_activity_requests(&mut self) {
         for preview in self.activity.values_mut() {
             preview.request = None;
@@ -135,9 +145,9 @@ impl FlowState {
     pub fn observe(&mut self, server: &str, s: &Snapshot, online: bool, wall: u64) {
         let source = (server.to_owned(), s.boot_id);
         if self.source.as_ref() != Some(&source) {
-            let motion = self.motion;
             *self = Self {
-                motion,
+                #[cfg(test)]
+                motion: self.motion,
                 source: Some(source),
                 ..Self::default()
             };
@@ -156,14 +166,15 @@ impl FlowState {
     }
 
     fn position(&mut self, id: TicketId, stage: Stage, target: Vec2) -> Vec2 {
+        let animate = self.animations_enabled();
         let entry = self.positions.entry(id).or_insert(Motion {
             stage,
             from: target,
             to: target,
             since: self.clock,
         });
-        if !self.motion || entry.stage != stage {
-            let from = if self.motion { entry.at(self.clock) } else { target };
+        if !animate || entry.stage != stage {
+            let from = if animate { entry.at(self.clock) } else { target };
             *entry = Motion { stage, from, to: target, since: self.clock };
         } else if entry.to != target {
             // Reflow within a lane is layout, not a workflow transition.
@@ -342,18 +353,6 @@ impl Card<'_> {
             None
         }
     }
-    fn motion(&self) -> CardMotion {
-        if self.ticket.status.pill_status() == "error" {
-            CardMotion::Error
-        } else if self.ticket.status.pill_status() == "user" {
-            CardMotion::Attention
-        } else if self.working && self.ticket.status.pill_status() == "working" {
-            CardMotion::Working
-        } else {
-            CardMotion::Still
-        }
-    }
-
     fn starting_execution(&self) -> bool {
         self.active
             && self.stage == Stage::Execution
@@ -402,48 +401,6 @@ pub(crate) fn intent_milestones(s: &Snapshot, ticket: &Ticket) -> design::Intent
                 && command.agent_spec.as_ref().is_some_and(|spec|
                     matches!(spec.role.as_str(), MERGER_ROLE | APPROVED_PUBLICATION_ROLE))));
     design::IntentMilestones::new(ticket.status, merging)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CardMotion {
-    Still,
-    Attention,
-    Error,
-    Working,
-}
-
-impl CardMotion {
-    fn rect(self, base: Rect, clock: u64, seed: u64) -> Rect {
-        let phase = |period| ((clock % period + seed % period) % period) as f32 / period as f32;
-        let pulse = |period, duration: f32| {
-            let p = phase(period) / duration;
-            if p < 1.0 { (p * std::f32::consts::PI).sin().powi(2) } else { 0.0 }
-        };
-        match self {
-            Self::Still => base,
-            Self::Working => {
-                let angle = phase(2800) * std::f32::consts::TAU;
-                base.translate(egui::vec2(1.4 * angle.sin(), 0.0))
-            }
-            Self::Attention => {
-                // Unevenly spaced hops, without randomness between frames.
-                let elapsed = (clock % 6700 + seed % 6700) % 6700;
-                let lift = [0, 1150, 3900].into_iter().find_map(|start| {
-                    let p = elapsed.checked_sub(start)? as f32 / 490.0;
-                    (p < 1.0).then_some((p * std::f32::consts::PI).sin().powi(2))
-                }).unwrap_or(0.0);
-                base.translate(egui::vec2(2.0 * lift * (elapsed as f32 * 0.03).sin(), -4.0 * lift))
-            }
-            Self::Error => {
-                let p = phase(2900);
-                let strength = pulse(2900, 0.21);
-                base.translate(egui::vec2(
-                    2.0 * strength * (p * 155.0).sin(),
-                    0.8 * strength * (p * 121.0).sin(),
-                ))
-            }
-        }
-    }
 }
 
 struct Lane<'a> {
@@ -612,15 +569,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         return;
     }
     let _right = ui.available_rect_before_wrap().right();
-    let via_internet = crate::connection_info::via_internet(app);
     let mut show_activity = !app.settings.hide_overview_session_activity;
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            let _animation = ui
-                .checkbox(&mut app.factory_flow.motion, "Animation")
-                .on_hover_text(crate::tr!("Lichtimpulse, Heartbeat und Kartenbewegungen ein-/ausschalten"));
             let activity = ui.checkbox(&mut show_activity, crate::tr!("OpenCode-Aktivität"))
                 .on_hover_text(crate::tr!("Aktuellen Session-Text in den Kacheln anzeigen"));
             if activity.changed() {
@@ -631,18 +584,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::new("test-flow-session-activity"), activity.rect);
-                d.insert_temp(
-                    egui::Id::new("test-flow-checkboxes"),
-                    (activity.rect, _animation.rect, _right),
-                )
+                d.insert_temp(egui::Id::new("test-flow-right-edge"), _right);
             });
-            if via_internet {
-                let label = crate::connection_info::internet_tooltip();
-                let response = ui.label(egui::RichText::new(crate::connection_info::INTERNET_ICON)
-                    .size(20.0).color(BLUE)).on_hover_text(label);
-                response.widget_info(|| egui::WidgetInfo::labeled(
-                    egui::WidgetType::Label, true, label));
-            }
         },
     );
     let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted)
@@ -720,7 +663,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 (lane, origin, lane_height(lane))
             });
             let clock = app.factory_flow.clock;
-            let animate = app.online && app.factory_flow.motion;
+            let animate = app.online && app.factory_flow.animations_enabled();
             // Edges connect adjacent stages. Idle edges
             // stay quiet; only observed activity produces moving light packets.
             for pair in placements.windows(2) {
@@ -910,7 +853,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     if app.online {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(
-                if app.factory_flow.motion
+                if app.factory_flow.animations_enabled()
                     && (lanes.iter().any(|lane| !lane.cards.is_empty())
                         || orchestrating
                         || app
@@ -1107,7 +1050,7 @@ fn draw_card(
     s: &Snapshot,
     c: &Card<'_>,
     accesses: &[ModelAccess],
-    layout_rect: Rect,
+    rect: Rect,
     card_width:f32,
     activity: Option<(&str, &[PreviewLine])>,
     tooltip_activity: Option<&[PreviewLine]>,
@@ -1116,17 +1059,11 @@ fn draw_card(
 ) -> egui::Response {
     let response = ui
         .interact(
-            layout_rect,
+            rect,
             ui.id().with(("flow-task", c.ticket.id)),
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    // Keep click/hover targets steady while the artwork moves within the lane.
-    let rect = if animate {
-        c.motion().rect(layout_rect, clock, c.ticket.id.0.as_u128() as u64)
-    } else {
-        layout_rect
-    };
     let at = |x, y| rect.min + egui::vec2(x, y);
     // Measure against the stable lane width, never rounded animated edges.
     let content_width=card_width-2.0*CARD_INSET;
@@ -1158,7 +1095,7 @@ fn draw_card(
     let model = profile.and_then(|profile| card_model_label(profile, accesses));
     let metadata = model.as_ref().map_or_else(|| actor.clone(), |model| format!("{actor} · {model}"));
     let activity_height = if activity.is_some() { activity_height(ui) } else { 0.0 };
-    let body_height = layout_rect.height() - activity_height;
+    let body_height = rect.height() - activity_height;
     let milestones = intent_milestones(s, c.ticket);
     let milestone_rect = design::IntentMilestones::rect(rect.right() - CARD_INSET, rect.bottom() - 16.0);
     text(
@@ -3166,7 +3103,7 @@ mod tests {
         let border = card_border_color(
             snapshot,
             &tile,
-            app.online && app.factory_flow.motion,
+            app.online && app.factory_flow.animations_enabled(),
             app.factory_flow.clock,
         );
         assert!(
@@ -3227,10 +3164,9 @@ mod tests {
     }
 
     #[test]
-    fn right_aligned_overview_checkboxes_toggle_without_changing_project_selection() {
+    fn overview_only_offers_the_right_aligned_activity_checkbox() {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
-        app.factory_flow.motion = false;
         let selected = app.settings.project;
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let mut other = s.tickets[0].clone();
@@ -3243,25 +3179,23 @@ mod tests {
         for _ in 0..4 {
             frame(&mut app, size, vec![]);
         }
-        let (activity, animation, right): (Rect, Rect, f32) = ctx
-            .data_mut(|d| d.get_temp(egui::Id::new("test-flow-checkboxes")))
-            .unwrap();
-        assert!(activity.right() < animation.left());
-        assert!((animation.right() - right).abs() < 1.0);
-        assert!((animation.center().y - activity.center().y).abs() < 1.0);
+        let (activity, right): (Rect, f32) = ctx.data(|d| (
+            d.get_temp(egui::Id::new("test-flow-session-activity")).unwrap(),
+            d.get_temp(egui::Id::new("test-flow-right-edge")).unwrap(),
+        ));
+        assert!((activity.right() - right).abs() < 1.0);
 
         let output = frame(&mut app, size, vec![]);
         assert!(!output.shapes.iter().any(|shape| matches!(
             &shape.shape,
-            egui::epaint::Shape::Text(text) if ["weitere aktive Jobs", "erfolgreich gesamt", "Alle Projekte"]
+            egui::epaint::Shape::Text(text) if ["Animation", "weitere aktive Jobs", "erfolgreich gesamt", "Alle Projekte"]
                 .iter().any(|label| text.galley.job.text.contains(label))
         )));
         let was_hidden = app.settings.hide_overview_session_activity;
         click(&mut app, size, activity);
         assert_ne!(app.settings.hide_overview_session_activity, was_hidden);
         assert_eq!(app.settings.project, selected);
-        click(&mut app, size, animation);
-        assert!(app.factory_flow.motion);
+        assert!(app.factory_flow.animations_enabled());
         assert!(app.settings.pending.is_empty());
     }
     #[test]
@@ -3486,41 +3420,32 @@ mod tests {
     }
 
     #[test]
-    fn only_working_attention_and_error_tiles_move() {
-        let base = Rect::from_min_size(Pos2::ZERO, design::FLOW_CARD_SIZE);
-        let snapshot = crate::tests::fixture().snapshot.unwrap();
-        let mut tile = card(&snapshot, &snapshot.tickets[0]);
-        tile.working = false;
-        tile.waiting = false;
-        tile.failure = None;
-        for stage in [Stage::Routing, Stage::Execution, Stage::Validation, Stage::Result] {
-            tile.stage = stage;
-            assert_eq!(tile.motion().rect(base, 320, 0), base);
+    fn working_waiting_and_error_cards_paint_at_their_click_target_during_animation() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context();
+        let snapshot = app.snapshot.as_ref().unwrap();
+        let mut ticket = snapshot.tickets[0].clone();
+        let base = Rect::from_min_size(egui::pos2(32.0, 32.0), design::FLOW_CARD_SIZE);
+        for status in [TicketState::InProgress, TicketState::ImplementationNeedsReply, TicketState::HandoffBlocked] {
+            ticket.status = status;
+            let mut tile = card(snapshot, &ticket);
+            tile.working = status == TicketState::InProgress;
+            // Cancel the ticket-specific phase offset to sample the old motion peaks.
+            let period = match status {
+                TicketState::InProgress => 2800,
+                TicketState::ImplementationNeedsReply => 6700,
+                _ => 2900,
+            };
+            let clock = period - ticket.id.0.as_u128() as u64 % period + 300;
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = draw_card(ui, snapshot, &tile, &[], base, base.width(), None, None, true, clock);
+                    assert_eq!(response.rect, base);
+                });
+            });
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(r) if r.rect == base && r.fill == design::tile_fill(design::FLOW_TASK_FILL))),
+                "{status:?} card must be painted at its click target");
         }
-        tile.working = true;
-        tile.stage = Stage::Validation;
-        assert_eq!(tile.motion(), CardMotion::Working);
-        assert_eq!(tile.motion().rect(base, 700, 0).top(), base.top());
-        tile.waiting = true;
-        let mut input_ticket = snapshot.tickets[0].clone();
-        input_ticket.status = TicketState::ImplementationNeedsReply;
-        tile.ticket = &input_ticket;
-        assert_eq!(tile.motion(), CardMotion::Attention);
-        let hop = tile.motion().rect(base, 320, 0);
-        assert!(hop.top() < base.top() && hop.size() == base.size());
-        tile.waiting = false;
-        let mut warning_ticket = snapshot.tickets[0].clone();
-        warning_ticket.status = TicketState::ImplementationWaitingRunner;
-        tile.ticket = &warning_ticket;
-        tile.failure = Some("Fehlgeschlagen");
-        assert_eq!(tile.motion(), CardMotion::Still);
-        let mut error_ticket = warning_ticket.clone();
-        error_ticket.status = TicketState::HandoffBlocked;
-        tile.ticket = &error_ticket;
-        assert_eq!(tile.motion(), CardMotion::Error);
-        let buzz = tile.motion().rect(base, 300, 0);
-        assert_ne!(buzz.center(), base.center());
-        assert!((buzz.center() - base.center()).length() < 3.0);
-        assert_eq!(tile.motion().rect(base, 1200, 0), base);
     }
 }

@@ -4236,10 +4236,6 @@
     "Noch keine Intents zugewiesen",
     "No Intents assigned yet"
   ],
-  "Lichtimpulse, Heartbeat und Kartenbewegungen ein-/ausschalten": [
-    "Lichtimpulse, Heartbeat und Kartenbewegungen ein-/ausschalten",
-    "Toggle light pulses, heartbeat and card movement"
-  ],
   "Noch kein Factory-Stand empfangen. Nach dem Verbinden erscheint hier der Aufgabenfluss.": [
     "Noch kein Factory-Stand empfangen. Nach dem Verbinden erscheint hier der Intent-Flow.",
     "No Factory state received yet. The Intent flow appears here after connecting."
