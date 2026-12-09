@@ -474,8 +474,8 @@ fn show_log(ui: &mut egui::Ui, log: &Log, online: bool) -> Option<u64> {
                     }
                     if let Some(page) = &log.page {
                         if let Some(next) = page.next_before {
-                            if conversation::transcript_text(ui, |ui| conversation::older_history_control(
-                                ui, false, design::offline(online).or_else(|| design::pending(log.pending.is_some())))).inner {
+                            if conversation::older_history_control(
+                                ui, false, design::offline(online).or_else(|| design::pending(log.pending.is_some()))) {
                                 older = Some(next);
                             }
                         }

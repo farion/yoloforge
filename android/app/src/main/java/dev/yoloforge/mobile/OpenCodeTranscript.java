@@ -379,15 +379,20 @@ final class OpenCodeTranscript {
         messageKey="factory-control/"+id;blockOrdinal=0;
         LinearLayout block=new LinearLayout(context);
         block.setOrientation(LinearLayout.VERTICAL);
-        block.setBackgroundColor(CELL);
-        line(block,context.getString(IntentFlow.factoryHandoffStatus(row)),TEXT);
+        markFactoryOrder(block);
+        TextView status=line(block,context.getString(IntentFlow.factoryHandoffStatus(row)),PURPLE);
+        status.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
+        int lineHeight=status.getLineHeight();
+        block.setPaddingRelative(0,lineHeight,0,lineHeight);
         String note=string(row,"orchestration_note");
         if(!note.isEmpty())line(block,note,MUTED);
         StringBuilder details=new StringBuilder();
         JSONObject external=row.optJSONObject("external");
         if(external!=null)handoffFields(details,context.getString(R.string.open_code_handoff_request),external.opt("payload"),0);
         if(!row.isNull("answer"))handoffFields(details,context.getString(R.string.open_code_handoff_decision),row.opt("answer"),0);
-        if(details.length()>0)line(block,details.toString(),MUTED);
+        if(details.length()>0){
+            line(block,details.toString(),MUTED).setPaddingRelative(0,lineHeight,0,0);
+        }
         addLogBlock(block);
     }
 

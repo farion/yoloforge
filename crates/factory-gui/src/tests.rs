@@ -2258,6 +2258,11 @@ fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click()
         let output=ctx.run(egui::RawInput::default(),|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|crate::conversation::question(ui,&question,None));
         });
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Vec(shapes) if matches!(
+            shapes.as_slice(), [egui::Shape::Rect(background), egui::Shape::Rect(marker)]
+            if marker.fill == crate::app::PURPLE && marker.rect.left_top() == background.rect.left_top()
+                && marker.rect.bottom() == background.rect.bottom()
+        ))));
         let text=output.shapes.iter().filter_map(|s|match &s.shape {
             egui::Shape::Text(t)=>Some(t.galley.job.text.as_str()),_=>None,
         }).collect::<Vec<_>>().join("\n");
@@ -4964,6 +4969,29 @@ fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
     app.receive();
     let text = draw(&mut app);
     assert!(text.iter().any(|label| label == crate::tr!("Starte mit prompten ...")));
+}
+
+#[test]
+fn older_history_link_and_spinner_align_with_transcript_text() {
+    let ctx = egui::Context::default();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            use crate::conversation::{older_history_control, transcript_style, transcript_text};
+            transcript_style(ui);
+            let reference = transcript_text(ui, |ui| ui.label("Antwort")).inner.rect;
+            let row = ui.next_widget_position().y;
+            older_history_control(ui, false, None);
+            let link_height = ui.next_widget_position().y - row;
+            let row = ui.next_widget_position().y;
+            older_history_control(ui, true, None);
+            let spinner_height = ui.next_widget_position().y - row;
+            assert_eq!(link_height, spinner_height);
+            for id in ["test-opencode-older-link", "test-opencode-older-spinner"] {
+                let widget = ui.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
+                assert_eq!(widget.left(), reference.left());
+            }
+        });
+    });
 }
 
 fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_older: bool) {

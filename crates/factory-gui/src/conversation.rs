@@ -807,12 +807,24 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
         }
         let active = matches!(question.state, QuestionState::Pending | QuestionState::AnswerQueued | QuestionState::Rejected)
             && !question.answer.as_ref().is_some_and(|answer| answer["decision"] == "reject");
-        let block = activity_block(ui, status, active, TOOL_BACKGROUND, |ui| {
+        let width = ui.available_width();
+        let background = ui.painter().add(egui::Shape::Noop);
+        let block = transcript_text(ui, |ui| {
+            ui.set_min_width((width - TRANSCRIPT_TEXT_INSET.sum().x).max(1.0));
+            let line = line_height(ui);
+            ui.add_space(line);
+            activity_prefix(ui, active, |ui| {
+                ui.add(egui::Label::new(RichText::new(status).monospace().strong().color(PURPLE)).wrap());
+            });
             if !question.orchestration_note.is_empty() {
                 read_text(ui, &question.orchestration_note, true);
             }
+            ui.add_space(line);
+            ui.visuals_mut().override_text_color = Some(MUTED);
             read_text(ui, &details, true);
-        });
+            ui.add_space(line);
+        }).response;
+        paint_marked_background(ui, background, block.rect, FACTORY_BACKGROUND, PURPLE, USER_MARKER_WIDTH);
         copy_block(ui, &block, || [status, &question.orchestration_note, &details]
             .into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n"));
         return;
@@ -1890,13 +1902,15 @@ fn message(
 pub(crate) fn older_history_control(ui: &mut egui::Ui, loading: bool, blocked: Option<&str>) -> bool {
     // Reserve the same row for the link and its ASCII animation.
     let height = line_height(ui) + 8.0;
-    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height),
+    transcript_text(ui, |ui| ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height),
         egui::Layout::left_to_right(egui::Align::Center), |ui| {
         if loading {
             if ui.is_rect_visible(ui.max_rect()) {
                 let frame = (ui.input(|i| i.time) * 8.0) as usize % 4;
-                ui.colored_label(MUTED, ["|", "/", "-", "\\"][frame])
+                let _spinner = ui.colored_label(MUTED, ["|", "/", "-", "\\"][frame])
                     .on_hover_text(crate::tr!("Ältere Einträge werden gerade geladen."));
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-opencode-older-spinner"), _spinner.rect));
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(125));
             }
             return false;
@@ -1906,7 +1920,7 @@ pub(crate) fn older_history_control(ui: &mut egui::Ui, loading: bool, blocked: O
         #[cfg(test)]
         ui.data_mut(|d| d.insert_temp(egui::Id::new("test-opencode-older-link"), link.rect));
         link.clicked()
-    }).inner
+    }).inner).inner
 }
 
 pub(crate) fn restore_history_anchor(ui: &mut egui::Ui, app: &mut App, rows: &[DisplayRow<'_>],
