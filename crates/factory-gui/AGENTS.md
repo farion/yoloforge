@@ -138,6 +138,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   zugängliche Namen. Icons nur einsetzen, wenn sie eine Funktion unterstützen.
 - **Handlungsbedarf:** Wiederherstellungsaktionen und Factory-Rückfragen am
   betroffenen Intent anzeigen. Native OpenCode-Fragen bleiben in der Session.
+  Fehlerdetails und Wiederherstellungsaktionen gehören in den scrollbaren
+  Intent-Tab, nicht als zusätzlicher Block über einem Phasenverlauf.
 - Gemeinsame Abstände und Komponenten zentral ändern und mit Geometrie- und
   Interaktionstests absichern, statt einzelne Ansichten unterschiedlich zu stylen.
 - Toasts nutzen die Statusfarben der Pills: Erfolg grün, Fragen und Hinweise

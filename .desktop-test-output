@@ -1,0 +1,1362 @@
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-preflight.py
+..............
+----------------------------------------------------------------------
+Ran 14 tests in 0.044s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 docs/api/generate.py --check
+factoryd: 229 paths, 278 operations, 350 schemas
+model-gateway: 5 paths, 5 operations, 2 schemas
+factory-gui: 1 paths, 1 operations, 0 schemas
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s docs/api -p 'test_*.py'
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 1.697s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/generate-intent-states.py --check --verify-java
+Compiled Android state contract matches all 65 states.
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-package-release.py
+PASS yoloforge-gui-v0.2.60-linux-x86_64.tar.gz
+PASS yoloforge-runner-v0.2.60-linux-x86_64.tar.gz
+PASS yoloforge-server-v0.2.60-linux-x86_64.tar.gz
+PASS yoloforge-gui-v0.2.60-linux-aarch64.tar.gz
+PASS yoloforge-runner-v0.2.60-linux-aarch64.tar.gz
+PASS yoloforge-server-v0.2.60-linux-aarch64.tar.gz
+PASS yoloforge-gui-v0.2.60-macos-aarch64.tar.gz
+PASS yoloforge-runner-v0.2.60-macos-aarch64.tar.gz
+PASS yoloforge-gui-v0.2.60-windows-x86_64.zip
+PASS yoloforge-runner-v0.2.60-windows-x86_64.zip
+.
+----------------------------------------------------------------------
+Ran 1 test in 1.378s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-cargo-paths.py
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.095s
+
+OK
+
+PREFLIGHT: cargo check --locked --workspace --all-targets
+    Checking factory-core v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-core)
+    Checking sdl3-sys v0.6.8+SDL-3.4.14 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/vendor/sdl3-sys)
+    Checking sdl3 v0.18.4
+    Checking factory-protocol v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-protocol)
+    Checking factory-platform v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-platform)
+    Checking factory-client-core v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-client-core)
+    Checking factory-opencode v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-opencode)
+    Checking factoryd v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factoryd)
+    Checking factory-gui v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-gui)
+    Checking factory-cli v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-cli)
+    Checking factory-runner v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-runner)
+warning: field `next_notification_states` is never read
+   --> crates/factory-gui/src/app.rs:629:9
+    |
+557 | pub struct App {
+    |            --- field in this struct
+...
+629 |     pub next_notification_states: Instant,
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `notification_target`, `notification_reads_pending`, `visible_unread_notifications`, `open_notification`, and `mark_notifications_read` are never used
+    --> crates/factory-gui/src/app.rs:2411:12
+     |
+ 692 | impl App {
+     | -------- methods in this implementation
+...
+2411 |     pub fn notification_target(&self, n: &Notification) -> Option<Target> {
+     |            ^^^^^^^^^^^^^^^^^^^
+...
+2447 |     pub fn notification_reads_pending(&self) -> BTreeSet<u64> {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+2453 |     pub fn visible_unread_notifications(&self, pending: &BTreeSet<u64>) -> u64 {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+2458 |     pub fn open_notification(&mut self, id: u64, target: Target) {
+     |            ^^^^^^^^^^^^^^^^^
+...
+2463 |     pub fn mark_notifications_read(&mut self, ids: impl IntoIterator<Item = u64>) {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variant `NotificationStates` is never constructed
+  --> crates/factory-gui/src/backend.rs:36:5
+   |
+23 | pub enum Event {
+   |          ----- variant in this enum
+...
+36 |     NotificationStates(Result<Vec<NotificationReadState>, String>),
+   |     ^^^^^^^^^^^^^^^^^^
+
+warning: methods `notifications` and `notification_states` are never used
+   --> crates/factory-gui/src/backend.rs:956:12
+    |
+191 | impl Backend {
+    | ------------ methods in this implementation
+...
+956 |     pub fn notifications(&self, before: u64) {
+    |            ^^^^^^^^^^^^^
+...
+989 |     pub fn notification_states(&self, ids: Vec<u64>) {
+    |            ^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SESSION_INTENT_SIDEBAR_INSET` is never used
+  --> crates/factory-gui/src/design.rs:35:11
+   |
+35 | pub const SESSION_INTENT_SIDEBAR_INSET: f32 = 12.0;
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `clickable_list_row` is never used
+   --> crates/factory-gui/src/design.rs:323:8
+    |
+323 | pub fn clickable_list_row<R>(
+    |        ^^^^^^^^^^^^^^^^^^
+
+warning: function `selectable_list_row` is never used
+   --> crates/factory-gui/src/design.rs:330:8
+    |
+330 | pub fn selectable_list_row<R>(
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Intent` and `Question` are never constructed
+   --> crates/factory-gui/src/design.rs:456:5
+    |
+455 | pub enum ListEntryKind {
+    |          ------------- variants in this enum
+456 |     Intent,
+    |     ^^^^^^
+457 |     Question,
+    |     ^^^^^^^^
+    |
+    = note: `ListEntryKind` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `compact_status_pill` is never used
+   --> crates/factory-gui/src/design.rs:532:8
+    |
+532 | pub fn compact_status_pill(
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `session_choice` is never used
+    --> crates/factory-gui/src/design.rs:1699:8
+     |
+1699 | pub fn session_choice(
+     |        ^^^^^^^^^^^^^^
+
+warning: method `notification_label` is never used
+   --> crates/factory-gui/src/model.rs:117:12
+    |
+116 | impl Target {
+    | ----------- method in this implementation
+117 |     pub fn notification_label(&self) -> &'static str {
+    |            ^^^^^^^^^^^^^^^^^^
+
+warning: function `question_field_count` is never used
+   --> crates/factory-gui/src/model.rs:519:8
+    |
+519 | pub fn question_field_count(q: &Question) -> usize {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `session_intents` is never used
+   --> crates/factory-gui/src/model.rs:873:8
+    |
+873 | pub fn session_intents(s: &Snapshot, root: CommandId, selected: Option<TicketId>) -> Vec<&Ticket> {
+    |        ^^^^^^^^^^^^^^^
+
+warning: function `session_active_intent` is never used
+   --> crates/factory-gui/src/model.rs:903:8
+    |
+903 | pub fn session_active_intent(s: &Snapshot, root: CommandId) -> Option<(TicketId, Option<&'static str>)> {
+    |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `QuestionTaskGroup` is never constructed
+   --> crates/factory-gui/src/model.rs:926:12
+    |
+926 | pub struct QuestionTaskGroup<'a> {
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: function `question_task_groups` is never used
+   --> crates/factory-gui/src/model.rs:933:8
+    |
+933 | pub fn question_task_groups(s: &Snapshot, project: ProjectId, archived: bool) -> Vec<QuestionTaskGroup<'_>> {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `assignable_sessions` is never used
+    --> crates/factory-gui/src/model.rs:1006:8
+     |
+1006 | pub fn assignable_sessions(s: &Snapshot, project: ProjectId) -> Vec<RunnerCommand> {
+     |        ^^^^^^^^^^^^^^^^^^^
+
+warning: methods `session_sidebar`, `session_sidebar_intents`, and `intent_list` are never used
+    --> crates/factory-gui/src/views.rs:2226:8
+     |
+ 194 | impl App {
+     | -------- methods in this implementation
+...
+2226 |     fn session_sidebar(&mut self, ctx: &egui::Context) {
+     |        ^^^^^^^^^^^^^^^
+...
+2244 |     fn session_sidebar_intents(&mut self, ui: &mut egui::Ui, index: usize) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^
+...
+2744 |     fn intent_list(&mut self, ui: &mut egui::Ui, index: usize) {
+     |        ^^^^^^^^^^^
+
+warning: `factory-gui` (bin "yoloforge-gui") generated 18 warnings
+warning: function `insert_notification` is never used
+   --> crates/factoryd/src/store/catalog_storage.rs:160:15
+    |
+160 | pub(super) fn insert_notification(tx: &Transaction<'_>, dedup: &str, n: &Notification) -> Result<()> {
+    |               ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `record_notification` is never used
+   --> crates/factoryd/src/store/desktop.rs:183:15
+    |
+183 | pub(super) fn record_notification(
+    |               ^^^^^^^^^^^^^^^^^^^
+
+warning: function `check_fixed_session` is never used
+   --> crates/factoryd/src/store/routing.rs:985:15
+    |
+985 | pub(super) fn check_fixed_session(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<bool> {
+    |               ^^^^^^^^^^^^^^^^^^^
+
+warning: field `unread_only` is never read
+   --> crates/factoryd/src/desktop.rs:584:5
+    |
+581 | pub(super) struct NotificationQuery {
+    |                   ----------------- field in this struct
+...
+584 |     unread_only: bool,
+    |     ^^^^^^^^^^^
+
+warning: `factoryd` (lib) generated 4 warnings
+warning: methods `notification_reads_pending`, `visible_unread_notifications`, `open_notification`, and `mark_notifications_read` are never used
+    --> crates/factory-gui/src/app.rs:2447:12
+     |
+ 692 | impl App {
+     | -------- methods in this implementation
+...
+2447 |     pub fn notification_reads_pending(&self) -> BTreeSet<u64> {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+2453 |     pub fn visible_unread_notifications(&self, pending: &BTreeSet<u64>) -> u64 {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+2458 |     pub fn open_notification(&mut self, id: u64, target: Target) {
+     |            ^^^^^^^^^^^^^^^^^
+...
+2463 |     pub fn mark_notifications_read(&mut self, ids: impl IntoIterator<Item = u64>) {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `task` and `ticket_key` are never read
+   --> crates/factory-gui/src/model.rs:929:9
+    |
+926 | pub struct QuestionTaskGroup<'a> {
+    |            ----------------- fields in this struct
+...
+929 |     pub task: String,
+    |         ^^^^
+930 |     pub ticket_key: String,
+    |         ^^^^^^^^^^
+
+warning: `factory-gui` (bin "yoloforge-gui" test) generated 11 warnings (9 duplicates)
+warning: `factoryd` (lib test) generated 4 warnings (4 duplicates)
+    Finished `dev` profile [unoptimized] target(s) in 16.87s
+
+PREFLIGHT: cargo test --locked --no-fail-fast -p factory-core -p factory-protocol -p factory-platform -p factory-client-core -p factory-opencode -p factory-cli -p factory-gui --all-targets
+   Compiling factory-core v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-core)
+   Compiling factory-platform v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-platform)
+   Compiling factory-protocol v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-protocol)
+   Compiling factory-client-core v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-client-core)
+   Compiling factory-opencode v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-opencode)
+   Compiling factory-gui v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-gui)
+   Compiling factory-cli v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-cli)
+warning: field `next_notification_states` is never read
+   --> crates/factory-gui/src/app.rs:629:9
+    |
+557 | pub struct App {
+    |            --- field in this struct
+...
+629 |     pub next_notification_states: Instant,
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `notification_reads_pending`, `visible_unread_notifications`, `open_notification`, and `mark_notifications_read` are never used
+    --> crates/factory-gui/src/app.rs:2447:12
+     |
+ 692 | impl App {
+     | -------- methods in this implementation
+...
+2447 |     pub fn notification_reads_pending(&self) -> BTreeSet<u64> {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+2453 |     pub fn visible_unread_notifications(&self, pending: &BTreeSet<u64>) -> u64 {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+2458 |     pub fn open_notification(&mut self, id: u64, target: Target) {
+     |            ^^^^^^^^^^^^^^^^^
+...
+2463 |     pub fn mark_notifications_read(&mut self, ids: impl IntoIterator<Item = u64>) {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variant `NotificationStates` is never constructed
+  --> crates/factory-gui/src/backend.rs:36:5
+   |
+23 | pub enum Event {
+   |          ----- variant in this enum
+...
+36 |     NotificationStates(Result<Vec<NotificationReadState>, String>),
+   |     ^^^^^^^^^^^^^^^^^^
+
+warning: methods `notifications` and `notification_states` are never used
+   --> crates/factory-gui/src/backend.rs:956:12
+    |
+191 | impl Backend {
+    | ------------ methods in this implementation
+...
+956 |     pub fn notifications(&self, before: u64) {
+    |            ^^^^^^^^^^^^^
+...
+989 |     pub fn notification_states(&self, ids: Vec<u64>) {
+    |            ^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SESSION_INTENT_SIDEBAR_INSET` is never used
+  --> crates/factory-gui/src/design.rs:35:11
+   |
+35 | pub const SESSION_INTENT_SIDEBAR_INSET: f32 = 12.0;
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `clickable_list_row` is never used
+   --> crates/factory-gui/src/design.rs:323:8
+    |
+323 | pub fn clickable_list_row<R>(
+    |        ^^^^^^^^^^^^^^^^^^
+
+warning: function `selectable_list_row` is never used
+   --> crates/factory-gui/src/design.rs:330:8
+    |
+330 | pub fn selectable_list_row<R>(
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: method `notification_label` is never used
+   --> crates/factory-gui/src/model.rs:117:12
+    |
+116 | impl Target {
+    | ----------- method in this implementation
+117 |     pub fn notification_label(&self) -> &'static str {
+    |            ^^^^^^^^^^^^^^^^^^
+
+warning: function `session_active_intent` is never used
+   --> crates/factory-gui/src/model.rs:903:8
+    |
+903 | pub fn session_active_intent(s: &Snapshot, root: CommandId) -> Option<(TicketId, Option<&'static str>)> {
+    |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `task` and `ticket_key` are never read
+   --> crates/factory-gui/src/model.rs:929:9
+    |
+926 | pub struct QuestionTaskGroup<'a> {
+    |            ----------------- fields in this struct
+...
+929 |     pub task: String,
+    |         ^^^^
+930 |     pub ticket_key: String,
+    |         ^^^^^^^^^^
+
+warning: methods `session_sidebar`, `session_sidebar_intents`, and `intent_list` are never used
+    --> crates/factory-gui/src/views.rs:2226:8
+     |
+ 194 | impl App {
+     | -------- methods in this implementation
+...
+2226 |     fn session_sidebar(&mut self, ctx: &egui::Context) {
+     |        ^^^^^^^^^^^^^^^
+...
+2244 |     fn session_sidebar_intents(&mut self, ui: &mut egui::Ui, index: usize) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^
+...
+2744 |     fn intent_list(&mut self, ui: &mut egui::Ui, index: usize) {
+     |        ^^^^^^^^^^^
+
+warning: `factory-gui` (bin "yoloforge-gui" test) generated 11 warnings
+    Finished `test` profile [unoptimized] target(s) in 27.58s
+     Running unittests src/main.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/deps/factory-aa4232a70b4f3c44)
+
+running 3 tests
+test commands::archive_files::tests::export_deduplicates_hashes_and_never_uses_untrusted_filenames ... ok
+test commands::repository::tests::occupied_mapping_lock_and_failed_clone_leave_existing_entries_untouched ... ok
+test commands::repository::tests::clone_fetch_preserves_dirty_checkout_and_mapping_never_retargets ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/yoloforge.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/deps/yoloforge-aa912c19d9946e84)
+
+running 3 tests
+test commands::archive_files::tests::export_deduplicates_hashes_and_never_uses_untrusted_filenames ... ok
+test commands::repository::tests::occupied_mapping_lock_and_failed_clone_leave_existing_entries_untouched ... ok
+test commands::repository::tests::clone_fetch_preserves_dirty_checkout_and_mapping_never_retargets ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/deps/factory_client_core-382d887ad8d5e324)
+
+running 3 tests
+test ssh::tests::fetch_is_noninteractive_and_pins_the_prepared_command ... ok
+test ssh::tests::publication_pins_review_and_quotes_paths_without_transporting_tokens ... ok
+test ssh::tests::ssh_uses_exact_ids_and_quotes_remote_paths_without_passwords ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/deps/factory_core-8341133cd7c313a7)
+
+running 34 tests
+test factory_roles_are_not_user_prompt_targets ... ok
+test archive_files::tests::file_digest_is_required_and_corruption_never_exports ... ok
+test archive_files::tests::inline_file_content_is_decoded_but_never_recurses_into_snapshot_metadata ... ok
+test intent_state::tests::release_wait_is_automatic_orchestrator_work_not_a_user_question ... ok
+test images::tests::task_files_have_safe_names_limits_and_exact_bytes ... ok
+test input_purge::tests::removes_only_typed_bytes_and_keeps_audit_and_plain_text ... ok
+test intent_state::tests::runner_wait_states_use_only_canonical_names ... ok
+test intent_state::tests::every_state_has_one_column_and_round_trips_without_text_notes ... ok
+test intent_state::tests::removed_state_aliases_are_rejected_by_both_parsers ... ok
+test intent_state::tests::only_a_discussion_decision_permits_both_exits ... ok
+test native_archive::tests::closed_contract_preserves_native_scalars_and_empty_shapes ... ok
+test native_archive::tests::legacy_untagged_uri_mime_content_preserves_original_shape ... ok
+test native_archive::tests::historical_factory_publication_preserves_original_type ... ok
+test native_archive::tests::observed_provider_native_attributes_use_closed_lossless_text_fields ... ok
+test native_archive::tool_payload::tests::old_typed_storage_is_read_without_rewriting_history ... ok
+test native_archive::tests::arbitrary_remote_optional_arguments_are_preserved ... ok
+test native_archive::tests::recorded_malformed_execute_arguments_are_preserved_not_reexecuted ... ok
+test native_archive::tests::arbitrary_remote_inputs_and_new_options_are_preserved ... ok
+test native_archive::tests::arbitrary_remote_names_keep_input_output_and_status ... ok
+test native_archive::tests::unknown_adapters_fail_without_discarding_originals ... ok
+test native_questions::tests::exact_comparison_detects_signed_zero_and_numeric_representation_changes ... ok
+test native_archive::tool_payload::tests::corrupt_trees_are_rejected_without_changing_original_data ... ok
+test prompts::tests::preserves_leading_and_interpolated_whitespace ... ok
+test resources::tests::resource_samples_reject_invalid_numbers_but_allow_multiple_busy_cores ... ok
+test native_questions::tests::unknown_and_null_attributes_cannot_disappear_in_a_typed_question ... ok
+test native_questions::tests::closed_questions_preserve_native_fields_conditions_defaults_and_exact_numbers ... ok
+test native_archive::tool_payload::tests::payload_presence_and_scalar_variants_are_exact ... ok
+test native_archive::tests::factory_plugin_tools_preserve_streaming_and_typed_inputs ... ok
+test native_archive::tests::shell_max_preserves_typed_input_in_both_native_layouts ... ok
+test native_archive::tests::completed_websearch_preserves_provider_metadata_and_full_results ... ok
+test native_archive::tests::census_backed_shapes_and_new_tool_fields_round_trip_without_field_adapters ... ok
+test native_archive::tool_payload::tests::arbitrary_tools_and_nested_payloads_round_trip_without_a_catalog ... ok
+test project_logo::tests::accepts_only_bounded_valid_square_pngs ... ok
+test images::tests::videos_have_mime_types_and_legacy_payloads_remain_valid ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/main.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/deps/yoloforge_gui-9e218d94471a0878)
+
+running 600 tests
+test app::indexed_context_tests::failed_intent_context_does_not_open_a_different_explicit_execution ... ok
+test backend::archive_tests::session_archive_fetches_only_one_page_per_request ... ok
+test backend::clipboard_attachment_keeps_the_screenshot_bytes ... ok
+test backend::full_preview_respects_the_renderer_texture_limit ... ok
+test backend::indexed_reads_tests::indexed_changes_ignore_other_projects_and_other_open_sessions ... ok
+test app::indexed_context_tests::indexed_intent_opens_only_after_targeted_context_and_survives_small_state_updates ... ok
+test backend::indexed_reads_tests::indexed_page_cursor_survives_frames_but_not_filter_or_server_changes ... ok
+test backend::indexed_reads_tests::indexed_client_never_falls_back_to_full_snapshot_on_old_server ... ok
+test app::remembered_connection_tests::reconnect_reconciles_the_same_journal_entry_and_never_another_factory ... ok
+test app::indexed_context_tests::indexed_list_preview_without_attachments_still_requires_full_intent_read ... ok
+test app::indexed_context_tests::compact_poll_preserves_answer_receipts_and_rejects_stale_question_details ... ok
+test app::remembered_connection_tests::only_a_confirmed_snapshot_replaces_the_saved_factory_and_token_reference ... ok
+test backend::indexed_reads_tests::lazy_scroll_visible_page_refresh_is_scoped_and_not_repeated_each_frame ... ok
+test app::remembered_connection_tests::rejected_startup_credentials_stop_retries_without_replacing_saved_credentials ... ok
+test app::toast_tests::toast_vertical_padding_is_smaller_than_horizontal_padding ... ok
+test app::remembered_connection_tests::newly_entered_token_survives_restart_without_being_written_to_settings ... ok
+test backend::indexed_reads_tests::indexed_runner_status_is_scoped_and_rejects_another_runners_response ... ok
+test backend::indexed_reads_tests::indexed_runner_status_never_uses_snapshot_when_endpoint_is_missing ... ok
+test backend::indexed_reads_tests::indexed_project_detail_uses_the_selected_resource_without_snapshot_fallback ... ok
+test backend::startup_tests::snapshot_failures_retry_once_only_after_success ... ok
+test backend::missing_settings_route_is_distinct_from_a_missing_intent ... ok
+test app::toast_tests::fresh_gui_has_no_active_factory_or_default_endpoint ... ok
+test backend::startup_tests::desktop_reconnects_and_client_clones_send_the_same_presence_identity ... ok
+test app::indexed_context_tests::completed_reviewer_from_compact_poll_remains_selectable_in_opencode ... ok
+test backend::startup_tests::unstructured_snapshot_404_does_not_assume_an_old_server ... ok
+test backend::startup_tests::lost_oauth_completion_response_uses_only_the_exact_status_read ... ok
+test app::remembered_connection_tests::uncertain_delivery_retries_without_another_snapshot ... ok
+test app::indexed_context_tests::acceptance_intent_opens_from_overview_when_phase_context_fails ... ok
+test conversation::native_blocks::tests::cross_device_read_status_question_has_the_same_renderer_even_without_answer_metadata ... ok
+test backend::indexed_reads_tests::selected_intent_poll_updates_and_clears_offline_restart ... ok
+test backend::indexed_reads_tests::lazy_scroll_queued_responses_cannot_replace_a_newer_filter ... ok
+test backend::local_sync_tests::local_sync_defers_while_submission_holds_the_checkout_lock ... ok
+test app::toast_tests::desktop_toast_close_dismisses_only_the_clicked_notice_even_over_a_modal ... ok
+test backend::indexed_reads_tests::overview_keeps_selected_project_details_without_a_content_project_filter ... ok
+test conversation::tests::activity_spinner_rotates_six_squares_and_stops_when_the_tool_finishes ... ok
+test app::indexed_context_tests::pending_discussion_continuation_opens_existing_history_without_runner_progress ... ok
+test connection_info::tests::header_sync_survives_view_snapshots_without_mixing_projects ... ok
+test conversation::native_blocks::tests::native_question_uses_gray_question_and_white_structured_answer_without_losing_options ... ok
+test connection_info::tests::runner_header_icon_pulses_only_during_online_work ... ok
+test backend::startup_tests::snapshots_wait_for_events_and_coalesce_bursts ... ok
+test connection_info::tests::runner_header_pulses_for_a_release_independent_of_intent_commands ... ok
+test conversation::tests::answered_question_history_survives_compact_polls_and_keeps_the_latest_answer ... ok
+test conversation::native_blocks::tests::retry_warning_renders_the_native_error_instead_of_the_empty_assistant_json ... ok
+test conversation::native_blocks::tests::proven_factory_interview_prefix_folds_with_empty_metadata_but_the_user_question_never_does ... ok
+test conversation::tests::completed_native_question_is_not_duplicated_as_a_factory_exchange ... ok
+test conversation::tests::cli_lines_have_no_extra_vertical_gap ... ok
+test conversation::tests::groups_adjacent_activity_across_messages_and_preserves_prose_order ... ok
+test conversation::tests::empty_native_assistant_uses_a_compact_line_but_preserves_raw_revisions_and_unknown_content ... ok
+test conversation::tests::factory_prompt_and_deterministic_order_have_a_purple_bar ... ok
+test conversation::tests::empty_user_rows_are_not_conversation_blocks_but_files_and_failures_remain ... ok
+test conversation::tests::legacy_parts_and_top_level_text_remain_readable_without_duplication ... ok
+test conversation::tests::archived_handoff_parts_fold_only_factory_text_at_both_window_sizes ... ok
+test conversation::tests::encrypted_reasoning_does_not_split_activity_or_remain_before_a_reply ... ok
+test app::remembered_connection_tests::model_task_delivery_retries_the_original_nested_request_after_timeout_or_restart ... ok
+test conversation::tests::markdown_image_references_do_not_read_local_files_or_fetch_remote_images ... ok
+test conversation::tests::long_tool_renders_a_bounded_preview_and_opens_live_output_in_the_tool_dialog ... ok
+test conversation::native_blocks::tests::idle_status_is_an_icon_on_the_existing_model_footer_not_a_second_message ... ok
+test conversation::tests::mixed_native_shapes_keep_legacy_parts_and_malformed_known_parts ... ok
+test conversation::tests::factory_prompt_in_rearchived_discussion_is_collapsed_but_user_text_stays_visible ... ok
+test conversation::tests::native_messages_keep_source_order_even_with_missing_or_conflicting_clocks ... ok
+test conversation::tests::implementer_notice_shows_the_confirmed_merger_target_in_monospace ... ok
+test conversation::tests::encrypted_reasoning_stays_out_of_transcript_without_mutating_native_message ... ok
+test conversation::tests::opencode_tool_copy_on_hover_copies_full_call_and_output ... ok
+test conversation::tests::input_background_and_six_point_marker_share_the_exact_line_grid ... ok
+test conversation::tests::provider_endpoint_failure_has_a_recovery_instruction_without_raw_response ... ok
+test conversation::tests::historical_runner_handoff_and_user_quotation_are_preserved ... ok
+test conversation::tests::reads_real_v2_text_reasoning_and_nested_tool_result_shapes ... ok
+test conversation::tests::native_compaction_renders_status_markdown_error_and_plain_fallback ... ok
+test conversation::tests::repeated_text_parts_are_not_silently_removed ... ok
+test conversation::tests::reviewer_decision_reads_split_text_and_legacy_followup ... ok
+test conversation::tests::message_boundaries_are_one_blank_line_not_padded_cards ... ok
+test conversation::tests::response_footer_uses_model_wall_duration_and_generation_rate ... ok
+test conversation::tests::factory_handoff_suffix_is_never_removed_from_native_output ... ok
+test conversation::tests::publication_result_is_a_separate_timestamped_notice ... ok
+test conversation::tests::reviewer_transcript_keeps_unrecognized_replies_and_other_roles_as_text ... ok
+test conversation::tests::synthetic_instruction_messages_join_tools_without_hiding_other_synthetic_messages ... ok
+test conversation::tests::long_native_messages_have_no_hidden_text_sections ... ok
+test conversation::tests::tool_dialog_fills_the_available_space_with_a_black_output_viewport ... ok
+test conversation::tests::tool_preview_shares_twenty_lines_across_input_and_output_without_splitting_utf8 ... ok
+test conversation::tests::native_question_tools_are_not_hidden_in_collapsed_activity ... ok
+test conversation::tests::reviewer_transcript_paints_status_and_details_before_the_model_footer ... ok
+test conversation::tests::shell_call_has_a_gray_surface_and_gray_output_without_inspector_actions ... ok
+test conversation::tests::tool_input_and_factory_failure_share_left_edge_and_width ... ok
+test conversation::tests::orchestrator_json_is_highlighted_without_changing_the_capture ... ok
+test conversation::tests::tool_dialog_tracks_the_selected_call_across_live_revisions_and_reordering ... ok
+test conversation::tests::transcript_answered_question_uses_one_square_block_with_inline_status ... ok
+test design::tests::all_navigation_rows_use_the_same_geometry_even_with_badges ... ok
+test conversation::tests::metadata_prompt_placeholders_cannot_hide_native_messages ... ok
+test design::tests::attachment_metadata_is_only_painted_in_the_hover_tooltip ... ok
+test design::tests::compact_attachment_tiles_wrap_and_keep_the_x_at_the_top_right ... ok
+test design::tests::compact_status_pill_centers_visible_text_and_icons_in_header_and_sidebar ... ok
+test design::tests::content_header_keeps_optional_close_and_explains_inherited_blockers ... ok
+test design::tests::elision_marks_character_line_and_measured_overflow_with_an_ellipsis ... ok
+test design::tests::icon_button_centers_the_visible_plus ... ok
+test conversation::tests::factory_metadata_never_rewrites_the_native_prompt ... ok
+test design::tests::disabled_buttons_explain_local_and_inherited_blockers_without_activating ... ok
+test design::tests::list_entry_type_icon_precedes_the_reference_or_title ... ok
+test conversation::tests::user_and_assistant_transcript_rows_use_the_full_available_width ... ok
+test conversation::tests::transcript_wraps_long_paths_and_padded_log_lines_inside_the_row ... ok
+test conversation::tests::unknown_messages_without_native_ids_are_not_deduplicated_away ... ok
+test design::tests::peon_prompt_placeholder_is_stable_gray_italic_and_never_becomes_input ... ok
+test design::tests::pinned_attachment_can_be_removed_with_its_x ... ok
+test design::tests::settings_footer_leaves_clearance_below_the_content_divider ... ok
+test design::tests::prompt_arrows_recall_multiline_history_and_restore_the_draft ... ok
+test design::tests::read_only_prompt_is_selectable_copyable_and_unchanged_by_edit_events ... ok
+test design::tests::single_and_multiline_inputs_have_balanced_visible_insets ... ok
+test design::tests::session_choices_wrap_titles_and_put_status_pills_at_the_top_right ... ok
+test design::tests::task_prompt_has_opencode_surface_accent_and_monospace_editor ... ok
+test design::tests::text_thumbnails_are_bounded_literal_text_including_html_not_active_content ... ok
+test diagnostics::tests::event_levels_use_structured_evidence_not_message_words ... ok
+test diagnostics::tests::thresholds_include_all_higher_severities ... ok
+test dialogs::tests::answers_validate_choices_unicode_and_limits ... ok
+test conversation::tests::transcript_images_and_save_links_align_with_the_activity_marker ... ok
+test dialogs::tests::long_text_pages_reconstruct_every_unicode_byte ... ok
+test design::tests::input_placeholders_are_muted_and_italic_without_styling_entered_text ... ok
+test dialogs::tests::project_usage_counts_input_and_output_across_all_days_since_first_sample ... ok
+test design::tests::normal_and_accent_buttons_share_tab_hover_without_borders ... ok
+test conversation::tests::native_prompt_and_unknown_parts_are_visible_without_metadata_or_disclosure_clicks ... ok
+test design::tests::status_pill_icon_stays_on_the_label_axis_after_pixel_rounding ... ok
+test design::tests::tab_label_and_leading_icon_share_the_available_space ... ok
+test design::tests::tab_close_is_centered_and_preserves_whole_tab_hover ... ok
+test dialogs::tests::editing_project_details_does_not_reconfigure_an_existing_repository ... ok
+test factory_skills::tests::file_and_folder_import_use_yaml_metadata_not_the_folder_name ... ok
+test factory_skills::tests::missing_or_invalid_metadata_is_rejected ... ok
+test i18n::tests::auto_resolves_german_and_falls_back_to_english ... ok
+test i18n::tests::catalog_is_complete_and_uses_intent_terminology ... ok
+test i18n::tests::language_switch_changes_static_and_formatted_text ... ok
+test i18n::tests::missing_preference_defaults_to_auto_and_round_trips ... ok
+test i18n::tests::release_catalog_supports_labels_and_formatting_in_both_languages ... ok
+test dialogs::tests::runner_mapping_request_does_not_update_general_fields ... ok
+test backend::local_sync_tests::automatic_sync_submits_local_work_once_then_applies_factory_merger_result ... ok
+test dialogs::tests::project_editor_creates_managed_projects_even_with_legacy_drafts ... ok
+test directs::tests::direct_intent_is_visible_in_its_tab_and_linked_from_the_inbox ... ok
+test conversation::tests::shell_activity_highlights_rust_without_rewriting_output ... ok
+test directs::tests::directs_navigation_plus_has_a_lighter_hover_than_its_row ... ok
+test conversation::native_blocks::tests::file_reads_are_marked_without_coloring_patch_or_directory_output ... ok
+test infrastructure::compatibility::tests::differing_versions_are_compatible_when_protocol_and_features_match ... ok
+test directs::tests::sessions_badge_counts_working_manual_sessions_only_in_their_project ... ok
+test infrastructure::tests::lower_branches_never_cross_the_earlier_branches ... ok
+test infrastructure::compatibility::tests::legacy_metadata_missing_features_and_stale_contacts_are_not_claimed_compatible ... ok
+test directs::tests::directs_list_excludes_intent_work_and_plus_opens_the_confirmed_direct ... ok
+test directs::tests::manual_session_create_explains_missing_server_support ... ok
+test infrastructure::tests::desktop_clients_show_their_own_operating_system ... ok
+test infrastructure::tests::cached_versions_remain_visible_but_compatibility_turns_unknown_offline ... ok
+test infrastructure::compatibility::tests::protocol_mismatch_and_reported_unsupported_opencode_are_visible ... ok
+test infrastructure::tests::resource_labels_distinguish_service_host_missing_and_offline_values ... ok
+test infrastructure::tests::infrastructure_marks_the_fresh_android_internet_edge_without_a_public_ip ... ok
+test infrastructure::compatibility::tests::matching_versions_do_not_hide_an_incompatible_runner_or_a_blocked_intent ... ok
+test infrastructure::tests::opencode_status_distinguishes_missing_configuration_from_unavailable_service ... ok
+test infrastructure::tests::multiple_projects_and_servers_share_one_runner_tile ... ok
+test infrastructure::tests::factory_and_runner_resource_lines_are_visible_inside_their_nodes ... ok
+test infrastructure::tests::infrastructure_marks_this_desktops_internet_link_behind_a_reverse_proxy ... ok
+test conversation::tests::transcript_bars_follow_prompt_origin_not_factory_instructions ... ok
+test infrastructure::tests::overview_has_bottom_runner_action_no_legend_and_hover_details ... ok
+test infrastructure::tests::registered_local_runner_stays_left_when_factory_is_opened_at_another_url ... ok
+test infrastructure::tests::owned_runner_has_circular_corner_remove_action_that_only_opens_confirmation ... ok
+test infrastructure::tests::owned_runner_restart_icon_opens_a_distinct_confirmation_without_process_actions ... ok
+test infrastructure::tests::restart_confirmation_stays_compact_and_keeps_footer_visible_with_long_content ... ok
+test infrastructure::tests::runner_and_desktop_show_ips_without_desktop_id_and_leave_name_clearance ... ok
+test infrastructure::tests::topology_links_exact_runner_and_instance_and_marks_waiting_work ... ok
+test infrastructure::tests::server_address_remains_visible_online_and_offline ... ok
+test infrastructure::tests::runner_columns_and_ports_preserve_remote_and_local_routes ... ok
+test intent_archive::tests::query_changes_drop_late_responses_and_offline_search_is_limited_to_cached_rows ... ok
+test intent_archive::tests::older_pages_only_load_near_the_end_and_append_without_resetting_the_view ... ok
+test infrastructure::tests::runner_sync_labels_and_header_color_follow_confirmed_project_state ... ok
+test infrastructure::tests::runner_storage_failure_is_red_and_preserves_the_concrete_error ... ok
+test infrastructure::tests::shared_instances_are_scoped_per_project_without_hiding_unassigned_services ... ok
+test infrastructure::tests::versions_and_compatibility_are_visible_without_confusing_them_with_connectivity ... ok
+test infrastructure::tests::runner_status_follows_factory_while_presence_ages_locally ... ok
+test infrastructure::tests::restart_confirmation_allows_queued_work_but_disables_running_offline_and_non_admin_actions ... ok
+test local_runners::tests::corrupt_catalog_is_not_silently_replaced ... ok
+test local_runners::tests::credential_repair_rejects_revocation_foreign_identity_and_admin_access ... ok
+test local_runners::tests::local_factory_notice_uses_the_latest_failure_and_keeps_http_details_in_diagnostics ... ok
+test local_runners::tests::process_adoption_requires_exact_id_server_and_journal_arguments ... ok
+test local_runners::tests::process_identity_parser_handles_parentheses_and_rejects_foreign_processes ... ok
+test local_runners::tests::recovery_start_requires_an_existing_unlocked_journal ... ok
+test infrastructure::tests::restart_replaces_only_the_target_card_until_the_local_runner_report ... ok
+test local_runners::tests::catalog_survives_restart_and_keeps_removal_intent_and_factory_scope ... ok
+test local_runners::tests::registration_rejection_is_classified_as_server_incompatibility ... ok
+test local_runners::tests::runner_confirmation_distinguishes_factory_retries_from_real_failures ... ok
+test local_runners::tests::simultaneous_guis_cannot_manage_the_same_processes_twice ... ok
+test local_runners::tests::restart_keeps_identity_and_journal_and_requires_the_new_instance ... ok
+test local_runners::tests::builtin_upgrade_migrates_generated_keys_without_changing_port_or_custom_configuration ... ok
+test local_runners::tests::startup_failure_includes_bounded_log_content_not_just_the_path ... ok
+test local_runners::tests::runner_token_can_be_reconciled_without_changing_identity_or_journal ... ok
+test mcp_settings::oauth_loopback::tests::only_the_expected_callback_path_and_state_are_accepted ... ok
+test mcp_settings::tests::automatic_runner_membership_includes_future_runners_and_remembers_opt_outs ... ok
+test mcp_settings::oauth_loopback::tests::local_listener_ignores_wrong_state_and_delivers_the_matching_callback ... ok
+test list_scroll::tests::lazy_scroll_anchor_preserves_variable_height_rows_when_newer_pages_return ... ok
+test intent_archive::tests::archive_details_open_without_the_ticket_in_the_snapshot_and_ignore_an_old_click ... ok
+test conversation::tests::activity_group_toggles_tools_and_instructions_across_the_full_row ... ok
+test local_runners::tests::pending_work_allows_restart_but_accepted_unknown_or_paused_work_does_not ... ok
+test conversation::tests::unlabelled_rust_snippet_renders_multiple_syntax_colors ... ok
+test local_runners::tests::unfinished_commands_and_paused_or_uncertain_work_block_removal ... ok
+test language_tests::both_languages_render_the_intent_dialog_without_translating_user_content ... ok
+test mcp_settings::tests::discovered_oauth_can_only_be_saved_after_verification ... ok
+test language_tests::confirmed_language_save_applies_even_after_settings_close_and_failure_keeps_old_language ... ok
+test model::tests::pages_are_scoped_and_time_is_safe ... ok
+test model_settings::claude_offline_runner_keeps_its_catalog_visible ... ok
+test mcp_settings::tests::oauth_opens_browser_once_without_putting_state_into_desktop_outbox ... ok
+test mcp_settings::tests::runner_assignment_explains_the_inherited_save_lock ... ok
+test mcp_settings::tests::add_and_delete_open_dialogs_and_close_preserves_the_add_draft ... ok
+test model_settings::tests::claude_agent_catalog_status_enables_native_model_selection ... ok
+test model_settings::tests::copilot_is_available_as_a_direct_oauth_provider ... ok
+test model_settings::tests::defaults_conflict_only_reapplies_user_changed_fields ... ok
+test language_tests::language_view_is_local_available_offline_and_selection_is_only_a_draft ... ok
+test log_view::tests::large_log_only_lays_out_rows_near_the_viewport_and_keeps_older_pages ... ok
+test mcp_settings::tests::discovery_only_enables_manual_selection_when_auth_is_unknown ... ok
+test mcp_settings::tests::mcp_dialog_changes_height_with_auth_fields_and_generates_stable_draft_ids ... ok
+test model_settings::tests::provider_menu_shows_all_choices_at_full_width_without_scrolling ... ok
+test mcp_settings::tests::task_mcp_menu_is_in_the_footer_and_defaults_to_all_project_grants ... ok
+test model_settings::tests::add_access_dialog_only_asks_for_a_name_and_keeps_it_on_close ... ok
+test native::tests::enter_during_ime_composition_is_not_forwarded_as_a_submit_key ... ok
+test native::clipboard_file_list_decodes_local_paths_only ... ok
+test native::tests::paste_shortcut_ignores_other_windows_and_key_repeats ... ok
+test mcp_settings::tests::runner_assignment_hides_confirmed_removals_but_keeps_offline_runners ... ok
+test mcp_settings::tests::project_mcp_keeps_existing_required_grants_and_adds_new_ones_as_optional ... ok
+test native::tests::wayland_drag_enter_leave_and_multi_file_drop_reach_egui ... ok
+test model_settings::tests::oauth_failure_is_shown_as_toast_not_as_inline_error ... ok
+test overview::tests::active_header_pulses_between_dark_blues_only_with_motion_enabled ... ok
+test model_settings::tests::device_login_opens_browser_once_and_starts_waiting_automatically ... ok
+test mcp_settings::tests::remote_list_status_uses_probe_result_for_the_current_revision ... ok
+test model_settings::tests::default_model_and_project_settings_pin_save_to_the_bottom_right ... ok
+test model_settings::tests::api_key_provider_draft_is_masked_and_never_persisted ... ok
+test model_settings::tests::first_login_opens_confirmation_then_default_models ... ok
+test model_settings::tests::memorizer_and_merger_model_selections_are_visible_in_factory_and_project_settings ... ok
+test model_settings::tests::oauth_completion_journals_only_attempt_and_reconciles_after_restart ... ok
+test overview::tests::card_pill_combines_reference_and_status_with_optional_icon_and_ellipsis ... ok
+test overview::tests::cancelled_intents_disappear_from_the_flow_and_remain_in_the_archive ... ok
+test model_settings::tests::provider_trash_requires_confirmation ... ok
+test overview::tests::discussion_handoff_stays_in_implementation_during_startup ... ok
+test overview::tests::completed_diagnosis_reaches_results_without_workspace_publication ... ok
+test native::tests::native_paste_prefers_images_only_for_an_editable_task ... ok
+test overview::tests::background_execution_does_not_light_up_routing ... ok
+test overview::tests::confirmed_factory_integration_outranks_stale_publication_executions ... ok
+test overview::tests::completed_diagnosis_reaches_results_even_when_its_session_has_new_work ... ok
+test model_settings::tests::same_model_on_two_accounts_has_different_display_labels ... ok
+test overview::tests::old_archive_stays_hidden_and_only_motion_freezes_offline ... ok
+test overview::tests::finalizing_stays_blue_in_execution_until_factory_confirms_success ... ok
+test overview::tests::manually_completed_intent_leaves_validation_without_resolving_its_shared_stream ... ok
+test overview::tests::opencode_initialization_replaces_implementation_pill_in_orchestrator ... ok
+test overview::tests::acceptance_card_opens_the_indexed_session_without_accepting ... ok
+test overview::tests::opencode_initialization_uses_the_linked_orchestrator_run ... ok
+test overview::tests::indexed_overview_follows_the_active_agent_and_ignores_server_captions ... ok
+test overview::tests::canonical_contract_controls_every_label_lane_and_archive ... ok
+test overview::tests::overview_attention_excludes_cards_in_a_collapsed_stack ... ok
+test overview::tests::overview_places_the_combined_pill_above_all_prompt_rows ... ok
+test overview::tests::overview_acceptance_count_falls_even_when_the_page_refills ... ok
+test overview::tests::persisted_infrastructure_destination_survives_the_overview_rename ... ok
+test overview::tests::errors_and_unanswered_work_stay_in_overview ... ok
+test overview::tests::pending_merger_stays_in_validation_and_names_the_missing_runner_capability ... ok
+test overview::tests::overview_sidebar_and_cards_follow_the_selected_project ... ok
+test overview::tests::overview_widens_cards_without_stretching_connectors ... ok
+test overview::tests::acceptance_checkmark_submits_once_from_overview_and_list_without_opening_the_intent ... ok
+test overview::tests::overview_acceptance_keeps_order_when_the_server_page_refills ... ok
+test overview::tests::only_working_attention_and_error_tiles_move ... ok
+test overview::tests::project_filter_and_runner_stacks_prioritize_waiting_work ... ok
+test overview::tests::queued_intents_are_purple_and_active_orchestration_gets_a_gear ... ok
+test overview::tests::overview_attention_prefers_work_to_acceptance_but_not_to_questions ... ok
+test overview::tests::queued_reimplementation_outranks_the_previous_merger_phase ... ok
+test overview::tests::publication_and_snapshot_recovery_stay_in_validation ... ok
+test overview::tests::reopened_discussion_is_in_the_implementer_column_before_runner_assignment ... ok
+test overview::tests::overview_uses_one_implementation_lane_and_keeps_intents_clickable ... ok
+test overview::tests::overview_cards_are_in_place_on_reflow_and_on_return ... ok
+test overview::tests::reviewer_queue_start_and_recovery_keep_their_server_status_and_never_turn_red ... ok
+test overview::tests::overview_sidebar_replaces_clock_when_only_acceptance_cards_remain ... ok
+test overview::tests::overview_reuses_the_intent_tab_when_the_target_session_changes ... ok
+test overview::tests::canonical_state_cards_fit_small_and_large_windows_in_both_languages ... ok
+test overview::tests::queued_intent_stays_in_orchestrator_when_waiting_for_session ... ok
+test overview::tests::task_tile_uses_the_ticket_reference_without_repeating_the_project_name ... ok
+test conversation::tests::markdown_and_real_tool_names_are_painted_instead_of_empty_archive_cards ... ok
+test overview::tests::technical_completion_stays_in_overview_until_acceptance ... ok
+test patch_view::tests::code_starting_with_plus_or_minus_is_not_mistaken_for_a_file_header ... ok
+test overview::tests::session_wait_is_purple_in_intent_details_and_overview ... ok
+test overview::tests::right_aligned_overview_checkboxes_toggle_without_changing_project_selection ... ok
+test overview::tests::stack_click_expands_and_collapses_without_mutating_tasks ... ok
+test patch_view::tests::opencode_file_metadata_is_used_and_custom_patch_fallback_keeps_each_file ... ok
+test overview::tests::untitled_submitted_intent_animates_only_when_the_factory_starts_work ... ok
+test patch_view::tests::unified_hunks_preserve_real_numbers_and_change_markers ... ok
+test overview::tests::status_gear_follows_agent_activity_across_execution_and_validation ... ok
+test overview::tests::tasks_have_their_own_surface_and_a_single_status_colored_pill ... ok
+test persistence::retired_sidebar_pages_restore_to_their_replacements ... ok
+test persistence::tests::corrupt_desktop_identity_is_not_replaced_with_another_desktop ... ok
+test persistence::remembered_connection_survives_unrelated_settings_writes_and_bad_desktop_json ... ok
+test persistence::tests::private_export_never_overwrites ... ok
+test overview::tests::yolo_151_animated_card_keeps_title_wrap_at_the_width_boundary ... ok
+test persistence::tests::embedded_runtime_extracts_privately_and_repairs_damaged_cache ... ok
+test persistence::tests::saved_connection_tokens_are_private_replaceable_and_server_scoped ... ok
+test persistence::tests::desktop_identity_survives_restart_and_simultaneous_first_starts ... ok
+test overview::tests::task_tile_uses_the_assigned_stream_runner_without_an_active_command ... ok
+test overview::tests::server_rollback_clears_the_preview_and_ignores_an_in_flight_archive ... ok
+test overview::tests::stage_mapping_uses_real_assignments_and_preserves_question_and_error_locations ... ok
+test personal_checkout::tests::setup_and_lock_never_replace_existing_content_or_concurrent_work ... ok
+test project_agents::agents_dashboard_distinguishes_loading_from_a_failed_request ... ok
+test project_agents::agent_card_header_aligns_title_icon_and_pill_and_only_pulses_for_work ... ok
+test overview::tests::validation_and_priority_rework_keep_successful_executor_out_of_results ... ok
+test personal_checkout::tests::dropping_checkout_lock_releases_it_with_a_duplicated_descriptor ... ok
+test project_agents::phase_logs_use_the_transcript_surface_and_center_only_initial_loading ... ok
+test overview::tests::validation_renders_distinct_review_and_merger_statuses_in_one_column ... ok
+test project_logo::tests::logo_and_intent_share_a_row_and_without_logo_the_button_keeps_its_full_width ... ok
+test project_logo::tests::raster_upload_is_center_cropped_without_stretching_and_preserves_transparency ... ok
+test patch_view::tests::diff_paints_distinct_full_width_change_rows_without_vertical_padding ... ok
+test project_merger_view::tests::current_progress_distinguishes_running_work_from_waiting ... ok
+test patch_view::tests::rust_uses_syntax_colors_while_text_keeps_plain_content ... ok
+test overview::tests::session_activity_uses_three_text_rows_and_the_checkbox_restores_compact_cards ... ok
+test project_logo::tests::invalid_upload_keeps_the_previous_image_and_reports_a_toast_not_a_form_error ... ok
+test project_merger_view::tests::merger_timeline_block_is_collapsed_then_shows_details_at_both_widths ... ok
+test project_merger_view::tests::long_validation_log_opens_without_a_transcript_discard_loop ... ok
+test project_logo::tests::uploads_in_create_and_general_are_retained_drafts_and_removal_is_explicit ... ok
+test project_merger_view::tests::merger_timeline_keeps_exact_arguments_and_ignores_late_pages ... ok
+test overview::tests::tile_tooltip_shows_prompt_metadata_and_five_clipped_log_rows ... ok
+test project_merger_view::tests::project_script_uses_tool_start_between_factory_events_without_duplicate_inline_output ... ok
+test personal_checkout::tests::empty_factory_tree_is_a_valid_initial_checkout ... ok
+test project_logo::tests::session_tab_breadcrumb_prefers_the_project_logo_over_the_key ... ok
+test personal_checkout::tests::explicit_submit_commits_complete_working_state_but_not_ignored_files ... ok
+test project_merger_view::tests::slow_merger_reads_do_not_overlap_or_repeat_the_same_error_toast ... ok
+test project_merger_view::tests::project_merger_reuses_one_named_tab_and_keeps_draft_when_native_session_changes ... ok
+test project_merger_view::tests::validation_steps_have_their_own_identity_and_show_real_script_output ... ok
+test project_sync_view::tests::comparison_belongs_to_the_current_factory_head_and_copy ... ok
+test project_settings::tests::cancel_opens_a_confirmation_and_only_discard_closes_the_dialog ... ok
+test project_settings::tests::supervisor_only_exposes_the_interval_and_preserves_existing_policy_fields ... ok
+test project_logo::tests::new_intent_dialog_centers_its_project_logo_without_moving_the_header ... ok
+test project_merger_view::tests::merger_timeline_orders_factory_steps_between_native_rows_and_keeps_real_confirmation ... ok
+test project_logo::tests::project_picker_uses_viewport_height_and_selects_a_logo_row ... ok
+test personal_checkout::tests::bundle_contains_exact_selected_commit_without_touching_branch_or_draft ... ok
+test project_sync_view::tests::loading_follows_the_receipt_and_runner_activity_without_waiting_for_offline_runners ... ok
+test project_settings::tests::project_logo_is_saved_with_general_settings_and_only_confirmed_artwork_reaches_the_snapshot ... ok
+test project_sync_view::tests::merger_activity_and_local_blockers_drive_navigation_without_loading_history ... ok
+test project_sync_view::tests::personal_header_requires_a_matching_checkout_and_confirmed_factory_commit ... ok
+test project_merger_view::tests::integrator_notice_replaces_composer_in_small_and_large_windows ... ok
+test project_sync_view::tests::factory_then_local_copy_then_runner_with_ip_and_normal_runner_click ... ok
+test project_sync_view::tests::menu_uses_check_clock_warning_and_upload_for_the_actual_project_status ... ok
+test project_sync_view::tests::pending_local_checkout_warning_is_only_in_sync_content ... ok
+test project_sync_view::tests::reintegration_is_the_same_intent_state_in_list_and_overview_even_if_source_runner_is_offline ... ok
+test project_sync_view::tests::local_copy_is_one_target_with_one_submit_action_in_small_and_large_windows ... ok
+test project_settings::tests::global_save_waits_for_all_views_and_uses_the_confirmed_project_revision ... ok
+test project_sync_view::tests::project_sync_status_requires_receipts_and_prioritizes_live_recovery_over_old_errors ... ok
+test project_settings::tests::project_save_resumes_same_request_after_close_and_restart ... ok
+test project_sync_view::tests::user_blockers_and_automatic_retries_take_priority_over_sync_and_upload ... ok
+test releases::tests::confirmation_is_compact_in_small_and_large_windows_on_first_frame ... ok
+test project_sync_view::tests::sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history ... ok
+test releases::detail_tests::running_release_shows_a_standard_pill_before_the_runner ... ok
+test personal_checkout::tests::incoming_tracked_file_never_overwrites_an_ignored_local_file ... ok
+test project_sync_view::tests::waiting_factory_integration_and_automatic_runner_retries_are_never_red ... ok
+test releases::tests::overview_poll_failure_is_inline_and_clears_after_recovery ... ok
+test releases::tests::new_release_stays_visible_when_runner_is_temporarily_unavailable ... ok
+test project_settings::tests::failed_batch_keeps_remaining_edits_and_discard_requires_confirmation ... ok
+test runner_logs::tests::process_log_append_finishes_partial_utf8_lines_without_repeating_the_tail ... ok
+test runner_logs::tests::process_logs_keep_crashes_causes_and_separate_runner_identities ... ok
+test project_sync_view::tests::sync_read_failures_are_inline_preserve_data_and_clear_after_retry ... ok
+test scroll_window::tests::lazy_scroll_refresh_reseeks_adjacent_pages_when_new_entries_move_the_boundary ... ok
+test scroll_window::tests::lazy_scroll_window_replaces_refreshes_and_discards_other_filters_and_server_restarts ... ok
+test releases::tests::engineer_animates_while_starting_and_marks_the_prompt_on_receipt ... ok
+test project_sync_view::tests::single_runner_action_is_scoped_and_sync_view_requires_factory_connection ... ok
+test scroll_window::tests::lazy_scroll_window_stays_bounded_in_both_directions_and_refetches_evicted_pages ... ok
+test releases::tests::release_navigation_gear_tracks_the_selected_project_from_other_pages ... ok
+test status_presentation_tests::acceptance_uses_an_amber_checkmark_in_both_languages ... ok
+test status_presentation_tests::all_intent_pills_use_the_shared_six_status_palette_in_both_languages ... ok
+test runner_logs::tests::offline_runner_process_logs_are_selectable_in_the_component_dropdown ... ok
+test status_presentation_tests::every_pill_status_has_one_distinct_phosphor_icon ... ok
+test status_presentation_tests::technical_pills_do_not_recolor_logs_or_native_opencode_statuses ... ok
+test skill_settings::tests::discovered_repository_skill_can_be_granted_without_typing_an_id ... ok
+test status_presentation_tests::automatic_project_activity_never_uses_an_open_user_action_status ... ok
+test personal_checkout::tests::local_sync_initializes_empty_checkout_and_fast_forwards_without_commits ... ok
+test project_sync_view::tests::old_runners_explain_disabled_repairs_without_sending_unsafe_fallbacks ... ok
+test project_sync_view::tests::sync_tiles_fill_the_width_below_the_top_right_integrator_action ... ok
+test project_sync_view::tests::sync_view_is_last_project_item_and_repairs_all_in_one_request_without_render_side_effects ... ok
+test tab_activity::tests::a_replaced_tab_does_not_inherit_stale_status ... ok
+test skill_settings::tests::project_skill_pane_keeps_saved_data_and_unsaved_selection_without_writes ... ok
+test project_sync_view::tests::uncertain_delivery_keeps_loading_but_a_definitive_error_unlocks_the_view ... ok
+test tests::abbreviated_question_shows_loading_not_an_unsupported_format ... ok
+test releases::tests::release_output_has_a_large_black_console_even_for_a_short_log ... ok
+test project_sync_view::tests::sync_names_failed_validation_and_its_real_repair_even_when_counts_do_not_change ... ok
+test skill_settings::tests::factory_skill_checkbox_saves_an_explicit_version ... ok
+test tests::accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation ... ok
+test tab_activity::tests::direct_tab_list_composer_and_prompt_follow_the_same_turn ... ok
+test tests::assignment_hides_closed_sessions_and_uses_opencode_titles ... ok
+test tests::advanced_intent_composer_does_not_offer_existing_sessions ... ok
+test tests::agents_dashboard_wraps_into_fewer_columns_at_narrow_widths ... ok
+test tests::agent_session_actions_are_in_the_top_right_header ... ok
+test tests::agents_dashboard_shows_all_roles_and_assigned_intent_counts ... ok
+test skill_settings::tests::repository_discovery_only_lists_regular_skill_files_in_the_base_branch ... ok
+test tests::accepted_attachments_return_keyboard_focus_to_the_intent_and_session_prompts ... ok
+test tests::automatic_progress_resolves_stale_intent_attention_without_reading_the_note ... ok
+test tests::a_snapshot_in_flight_cannot_resurrect_a_deleted_intent ... ok
+test tab_activity::tests::foreground_and_background_tabs_keep_the_same_complete_status ... ok
+test tab_activity::tests::switching_intent_phases_keeps_the_top_tab_status_and_poll_target ... ok
+test tests::completion_notifications_use_the_ticket_key_instead_of_the_project_name ... ok
+test tests::acceptance_checkmark_sits_between_status_and_menu_in_opencode ... ok
+test tests::confirmed_project_is_available_in_the_dropdown_without_a_snapshot_refresh ... ok
+test tests::controller_title_fallback_uses_role_not_the_shared_workspace_name ... ok
+test tests::checkboxes_have_a_global_comfortable_gap_before_their_labels ... ok
+test tests::devices_show_only_active_accesses_and_revoke_without_raw_management_forms ... ok
+test tests::deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files ... ok
+test tests::blocked_publication_offers_delete_without_retry ... ok
+test tests::completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions ... ok
+test personal_checkout::tests::automatic_sync_preserves_dirty_files_index_and_unsubmitted_commits ... ok
+test tests::completed_intent_reopens_from_the_composer_and_follows_the_discussion ... ok
+test tests::completed_intent_shows_its_result_without_the_followup_working_indicator ... ok
+test tests::dialog_has_outer_clearance_and_top_right_close_keeps_the_draft ... ok
+test tests::concrete_execution_action_is_also_used_in_the_session_header ... ok
+test tests::connection_changes_toast_once_and_preserve_cached_data ... ok
+test tests::diagnostics_keep_action_errors_visible_with_an_unrelated_event_filter ... ok
+test releases::tests::project_menu_opens_engineer_from_any_page_with_or_without_cached_direct ... ok
+test tests::direct_row_opens_its_session_without_legacy_intent_actions ... ok
+test tests::connection_overview_has_status_graph_and_disconnected_actions ... ok
+test tests::connection_without_default_explains_setup_before_opening_model_access ... ok
+test tests::discussion_followup_archives_keep_answered_questions_before_the_agent_reply ... ok
+test tests::connection_overview_disconnects_directly_and_keeps_cached_data ... ok
+test tests::editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed ... ok
+test tests::discussion_footer_offline_actions_explain_the_disabled_state ... ok
+test tests::draft_editor_hides_history_and_reports_revision_conflicts_without_a_comparison ... ok
+test tests::discussion_is_selectable_and_implementation_is_unnumbered ... ok
+test tests::empty_project_lists_center_the_matching_icon_and_short_message_below_the_toolbar ... ok
+test tests::direct_list_large_snapshot_only_renders_visible_rows ... ok
+test tests::discussion_status_shows_when_the_current_turn_needs_a_reply ... ok
+test tests::discussion_implementation_automatically_opens_the_delayed_run_and_renders_its_history ... ok
+test tests::factory_and_read_only_sessions_do_not_offer_a_prompt_target ... ok
+test tests::generic_question_cards_use_concrete_titles_and_count_real_subquestions ... ok
+test tests::draft_cards_open_the_prefilled_editor_without_optional_editable_task_metadata ... ok
+test tests::discussion_decision_footer_has_secondary_exits_without_replacing_send ... ok
+test tests::header_runner_group_fits_as_a_unit_and_details_remain_accessible ... ok
+test tests::header_shows_connection_attempts_and_live_server_details ... ok
+test tests::header_status_is_flat_until_hover_and_opens_connection_overview ... ok
+test tests::factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click ... ok
+test tests::failed_attempt_does_not_label_the_intent_as_failed ... ok
+test tests::global_header_uses_shared_tabs_and_close_only_removes_the_view ... ok
+test tests::discussion_footer_exits_require_a_finished_turn_without_questions_and_preserve_drafts ... ok
+test tests::every_page_and_dialog_renders_at_small_and_large_sizes_without_writes ... ok
+test conversation::native_blocks::tests::file_reads_and_loaded_markdown_have_syntax_colors_and_keep_the_exact_capture ... ok
+test tests::failed_intent_can_be_deleted_from_its_detail_menu_with_confirmation ... ok
+test tests::fresh_retry_receipt_replaces_the_failed_preview_with_the_queue ... ok
+test tests::failed_intent_can_be_requeued_from_its_dialog_without_duplicate_writes ... ok
+test tests::implementation_label_requires_running_evidence_and_manual_idle_is_discussion ... ok
+test tests::inbox_counts_pending_delivery_without_toasting_it_as_a_new_question ... ok
+test tests::header_tab_gear_uses_pill_color_and_rotates_only_during_agent_work ... ok
+test tests::header_local_copy_opens_for_the_visible_project_and_stays_open_offline ... ok
+test tests::indexed_directs_show_both_server_totals_even_on_an_empty_page ... ok
+test tests::inactive_intent_tab_keeps_its_caption_when_paged_context_disappears ... ok
+test tests::factory_settings_sections_have_equal_width_and_do_not_submit_requests ... ok
+test tests::intent_edit_loading_overlay_explains_why_the_window_is_blocked ... ok
+test tests::healthy_local_factory_stays_accessible_when_its_runner_fails ... ok
+test tests::intent_history_only_calls_a_confirmed_merge_successful ... ok
+test tests::image_preview_stays_above_the_opencode_tab_and_new_intent_dialog ... ok
+test tests::intent_phase_tabs_show_live_work_and_actual_outcomes ... ok
+test tests::discussion_options_without_a_native_form_accept_a_reply_not_implementation ... ok
+test tests::factory_session_prompt_stays_visible_when_takeover_is_unavailable ... ok
+test tests::intent_history_opens_the_exact_routing_run ... ok
+test tests::intent_and_session_lists_show_neutral_observed_token_badges ... ok
+test tests::intent_preview_ignores_status_only_empty_failed_and_controller_results ... ok
+test tests::intent_offers_reset_after_merger_only_with_a_compatible_runner ... ok
+test tests::legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected ... ok
+test tests::legacy_activity_list_filters_the_selected_background_role ... ok
+test tests::legacy_shared_session_has_no_sidebar_or_cross_intent_selector ... ok
+test tests::legacy_indexed_activity_list_shows_totals_only_for_its_scope ... ok
+test tests::intent_tab_title_does_not_expose_other_legacy_intents ... ok
+test tests::header_arrows_scroll_continuously_and_fill_the_available_width ... ok
+test tests::long_task_prompt_uses_the_dialog_scroll_instead_of_a_nested_editor_scroll ... ok
+test tests::managed_factory_offers_setup_upfront_and_retains_new_task_model_override ... ok
+test tests::indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search ... ok
+test tests::manually_completed_merger_moves_to_archive_without_changing_run_history ... ok
+test tests::intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history ... ok
+test tests::list_scroll_anchors_are_scoped_before_a_new_server_page_arrives ... ok
+test tests::native_file_drop_shows_target_and_attaches_images_and_files_to_the_open_draft ... ok
+test tests::long_dialogs_keep_their_header_and_outer_margin_inside_a_small_window ... ok
+test tests::memorizer_lists_old_and_new_extractions_without_counting_them_as_orchestration ... ok
+test tests::intent_tab_has_a_separate_history_dialog_and_is_reused ... ok
+test tests::intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow ... ok
+test tests::native_image_drop_and_clipboard_target_work_in_an_open_session ... ok
+test tests::intent_title_shows_a_static_placeholder_until_generated_without_replacing_the_prompt ... ok
+test tests::non_cancelled_task_archive_requires_confirmed_success_and_no_unresolved_question ... ok
+test tests::navigation_restores_project_scoped_search_and_filter_without_stale_details ... ok
+test tests::log_is_reachable_without_a_connection_and_stays_open_on_connection_loss ... ok
+test tests::intent_delete_dialog_fits_its_content_and_only_scrolls_on_overflow ... ok
+test tests::internet_globe_marks_only_active_public_or_explicit_tunnel_connections ... ok
+test tests::log_filters_gui_factory_and_individual_runners ... ok
+test tests::offline_tasks_keep_missing_projects_and_definite_rejections_locally ... ok
+test tests::new_direct_uses_its_indexed_view_and_sends_the_first_prompt ... ok
+test tests::offline_tasks_sync_only_to_their_factory_as_drafts_and_retry_the_same_request ... ok
+test tests::offline_runner_still_opens_the_exact_orchestrator_session ... ok
+test tests::offline_intent_restart_is_compact_and_requires_confirmation ... ok
+test tests::offline_shell_redirects_disables_navigation_and_shows_status_in_header ... ok
+test tests::opencode_custom_answer_enter_submits_and_shift_enter_inserts_a_line ... ok
+test tests::new_intent_sdl_shift_enter_inserts_newline_and_enter_queues_the_full_prompt ... ok
+test tests::opencode_keeps_answered_forms_before_the_response_even_when_tool_and_form_ids_differ ... ok
+test tests::offline_task_editor_prepares_locally_with_attachments_and_keeps_closed_edits ... ok
+test tests::offline_intent_restart_is_only_in_the_session_header_menu ... ok
+test tests::opencode_pages_history_without_moving_the_transcript ... ok
+test tests::native_session_archive_renders_tools_revisions_and_long_text_without_execution_controls ... ok
+test tests::open_project_menu_explains_why_actions_need_a_selected_project ... ok
+test tests::open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn ... ok
+test tests::opencode_question_answers_show_pending_delivery_and_permissions_without_hidden_values ... ok
+test tests::opencode_places_historical_questions_before_implementation_in_continuation_archives ... ok
+test tests::one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu ... ok
+test tests::opencode_does_not_flash_the_initial_spinner_during_archive_retries ... ok
+test tests::opencode_prompt_only_question_leaves_a_blank_line_before_the_editor ... ok
+test tests::opencode_question_layout_separates_headings_options_and_followup_questions ... ok
+test tests::opencode_session_view_shows_automatic_answers_without_native_messages ... ok
+test tests::opencode_points_stay_visible_after_work_and_archived_errors_are_readable ... ok
+test tests::local_copy_menu_opens_compact_dialog_with_safe_folder_actions ... ok
+test tests::opencode_question_rows_are_execution_scoped_stable_and_invalidate_on_answer_updates ... ok
+test tests::opencode_shows_the_runner_failure_but_recovery_only_appears_in_intent_details ... ok
+test tests::older_runs_are_loaded_only_from_the_session_header_menu ... ok
+test tests::opencode_tab_fills_main_pane_without_an_extra_intent_sidebar ... ok
+test tests::opencode_transcript_always_contains_human_and_automatic_question_answers_without_archives ... ok
+test tests::opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_until_confirmation ... ok
+test tests::opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft ... ok
+test tests::opencode_tab_switches_runs_without_opening_another_tab ... ok
+test tests::overview_menu_shows_activity_only_for_the_selected_project ... ok
+test tests::opencode_tab_opened_from_an_intent_pages_history_without_moving_the_transcript ... ok
+test tests::overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents ... ok
+test tests::orchestrator_failures_archive_one_hour_after_failure_not_creation ... ok
+test tests::opencode_tab_and_window_start_with_the_assigned_intent ... ok
+test tests::orchestrator_archive_button_moves_only_project_failures_independent_of_search ... ok
+test tests::opening_a_draft_blocks_the_full_window_until_the_edit_response ... ok
+test tests::opencode_transcript_wraps_long_lines_inside_the_intent_tab ... ok
+test tests::overview_navigation_requires_a_project_and_sits_above_intents ... ok
+test tests::overview_navigation_gear_rotates_only_during_factory_activity ... ok
+test tests::project_delete_dialog_keeps_its_action_close_to_the_content ... ok
+test tests::orchestrator_preparation_failure_is_listed_without_a_native_session ... ok
+test tests::pages_keep_the_breadcrumb_without_repeating_the_page_heading ... ok
+test tests::question_groups_and_read_only_session_tabs_keep_stable_identity ... ok
+test tests::orchestrator_settings_live_in_project_settings_not_above_the_list ... ok
+test tests::opencode_shows_the_last_answer_without_a_completion_status ... ok
+test tests::opencode_keeps_an_open_question_pinned_during_archive_updates ... ok
+test tests::question_archive_contains_only_answered_questions_and_sessions_close_only_on_evidence ... ok
+test tests::project_create_and_edit_render_basic_fields_and_automatic_runner_default ... ok
+test tests::project_limits_only_expose_one_value_and_save_with_the_revision_internally ... ok
+test tests::read_only_task_shows_prompt_offline_and_loads_deferred_attachments_without_writes ... ok
+test tests::queued_intent_explains_an_unavailable_assigned_runner_even_with_another_online ... ok
+test tests::read_only_task_dialog_preserves_private_drafts_and_journal_and_rejects_drops ... ok
+test tests::retried_git_intent_is_only_archived_after_user_acceptance ... ok
+test tests::reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_edit ... ok
+test tests::queued_session_prompt_is_rendered_in_the_transcript_before_archive_arrives ... ok
+test tests::retry_failures_are_toasts_and_active_or_offline_intents_are_not_requeued ... ok
+test tests::return_to_draft_confirmation_stays_compact ... ok
+test tests::queued_intent_list_keeps_routing_metadata_out_of_the_row ... ok
+test tests::saved_runner_page_opens_infrastructure_instead ... ok
+test tests::reviewer_runs_remain_on_the_intent_and_out_of_directs ... ok
+test tests::project_delete_only_asks_for_name_and_closes_with_a_toast_after_confirmation ... ok
+test tests::project_menu_is_an_adjacent_icon_with_only_basic_actions ... ok
+test tests::runner_failures_remain_in_diagnostics_after_successful_factory_polls ... ok
+test tests::question_answer_receipt_updates_intent_status_before_the_next_snapshot ... ok
+test tests::project_pause_submits_directly_and_waits_for_confirmed_state ... ok
+test tests::selected_execution_details_survive_compact_session_refreshes ... ok
+test tests::project_settings_keep_general_and_runner_drafts_separate ... ok
+test tests::session_intents_sort_by_creation_not_execution_and_exclude_other_sessions ... ok
+test tests::runner_start_waits_without_error_and_automatic_restore_retries_for_the_same_factory ... ok
+test tests::session_list_index_preserves_activity_and_last_task_semantics ... ok
+test tests::published_intent_opens_the_implementer_history_and_can_page_back ... ok
+test tests::release_agent_prompt_stays_in_transcript_from_submit_through_preparation ... ok
+test tests::opencode_upward_scroll_reads_one_older_page_without_background_history_drain ... ok
+test tests::queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot ... ok
+test tests::running_session_accepts_multiple_native_followups_without_creating_intents ... ok
+test tests::session_prompt_runner_failure_shows_one_toast_without_replaying_history ... ok
+test tests::session_rows_use_the_latest_assigned_task_and_real_activity_across_continuations ... ok
+test tests::session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message ... ok
+test tests::settings_menu_and_copy_use_normal_body_size_and_sidebar_hover_style ... ok
+test tests::sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box ... ok
+test tests::review_blocked_continuation_keeps_chat_without_loading_the_root ... ok
+test tests::session_list_index_scales_to_ten_thousand_sessions ... ok
+test tests::sidebar_version_stays_bottom_left_or_scrolls_after_the_menu ... ok
+test tests::sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions ... ok
+test tests::task_dialog_does_not_scroll_when_the_default_form_fits ... ok
+test tests::task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh ... ok
+test tests::task_action_checkboxes_persist_and_offline_has_one_action_without_mcps ... ok
+test tests::task_advanced_options_use_two_rows_without_widening_the_dialog ... ok
+test tests::task_history_dialog_opens_the_associated_opencode_tab ... ok
+test tests::sidebar_version_opens_about_with_current_version_and_github_link ... ok
+test tests::sidebar_settings_open_a_trimmed_dialog_and_keep_navigation_when_reopened ... ok
+test tests::task_dialog_grows_before_scrolling_and_keeps_actions_below_the_viewport ... ok
+test tests::task_pill_reflects_orchestration_before_worker_execution ... ok
+test tests::task_history_is_colored_and_rendered_below_the_prompt ... ok
+test tests::task_composer_has_attachments_above_prompt_and_fixed_footer_actions ... ok
+test tests::takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation ... ok
+test view_background::tests::cover_crops_the_overflow_symmetrically_without_stretching ... ok
+test tests::task_list_shows_only_one_tooltip_for_elided_title_and_prompt ... ok
+test tests::task_advanced_toggle_hides_choices_and_second_divider_by_default ... ok
+test tests::task_list_shows_full_width_prompt_and_metadata_without_footer_actions ... ok
+test views::tests::excerpts_do_not_split_unicode_and_are_marked ... ok
+test tests::task_buckets_open_the_intent_view_or_draft_editor ... ok
+test tests::settled_manual_prompts_remain_in_history_after_later_turns_and_gui_restart ... ok
+test tests::task_search_and_tabs_share_one_row_at_small_and_large_sizes ... ok
+test tests::task_tabs_show_project_counts_active_selection_and_separate_lists ... ok
+test views::tests::intent_details_show_current_failure_or_factory_note ... ok
+test tests::toasts_use_pill_colors_and_the_originating_project_logo ... ok
+test views::tests::lazy_scroll_archive_virtualizes_and_keeps_its_anchor_when_old_pages_are_evicted ... ok
+test tests::websearch_provider_consent_precedes_search_results_and_final_reply_after_archive_recovery ... ok
+test views::tests::log_severity_dropdown_changes_the_threshold_by_click ... ok
+test tests::waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog ... ok
+test views::tests::log_severity_thresholds_render_labels_and_combine_with_component_filters ... ok
+test views::tests::lazy_scroll_small_response_pages_do_not_autofetch_the_entire_history ... ok
+test tests::ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt ... ok
+test tests::waiting_input_offers_delete_without_an_answer ... ok
+test tests::waiting_acceptance_requeues_implementation_from_the_composer ... ok
+test view_background::tests::menu_artwork_is_clipped_to_the_content_panel_and_log_has_no_image ... ok
+test tests::session_intent_actions_confirm_in_compact_dialogs_before_sending ... ok
+test views::tests::archive_rows_stay_virtualized_and_append_without_moving_the_viewport ... ok
+test views::tests::canonical_action_fences_cover_all_states_and_ignore_prose ... ok
+test tests::opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside ... ok
+
+test result: ok. 600 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.34s
+
+     Running unittests src/lib.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/deps/factory_opencode-2186f087183dec37)
+
+running 18 tests
+test admission::only_a_complete_zero_sequence_native_log_allows_initial_delivery ... ok
+test distribution::tests::downloads_verified_binary_and_reuses_it ... ignored, downloads the pinned OpenCode package from npm
+test claude_catalog_uses_enabled_native_ids_not_provider_ids_or_variants ... ok
+test discussion_only_allows_native_reads_search_and_questions ... ok
+test distribution::tests::docker_and_native_distribution_use_the_same_pin ... ok
+test cleanup_rejects_an_unowned_or_mismatched_session ... ok
+test excerpt::tests::activity_rolls_across_assistant_messages_but_never_into_the_previous_turn ... ok
+test excerpt::tests::activity_reports_the_latest_three_lines_in_the_current_turn_without_tool_payloads ... ok
+test excerpt::tests::projects_tool_text_without_provider_state_and_bounds_unicode ... ok
+test excerpt::tests::compaction_excerpt_preserves_summary_and_error_text ... ok
+test native_v2_versions_are_not_pinned_to_one_patch ... ok
+test distribution::tests::explicit_binary_and_private_cache_require_no_network ... ok
+test excerpt::tests::failed_shapes_are_not_empty_and_oversized_pages_are_marked ... ok
+test claude_catalog_uses_the_registered_opencode_server ... ok
+test cleanup_does_not_send_delete_for_an_active_session ... ok
+test live_archive_shows_new_prompt_without_traversing_older_pages ... ok
+test switches_model_and_checks_the_native_session_receipt ... ok
+test archive_and_excerpt_timeouts_are_retryable_observations_not_runner_failures ... ok
+
+test result: ok. 17 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/session_permissions.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/deps/session_permissions-db8792444a72cdaf)
+
+running 3 tests
+test rejected_update_is_not_hidden_by_matching_existing_permissions ... ok
+test native_no_content_update_is_confirmed_by_reading_exact_session_rules ... ok
+test successful_http_status_does_not_confirm_missing_wrong_or_unchanged_rules ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests examples/package_distribution.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/examples/package_distribution-b40bf17b9a3806ba)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/deps/factory_platform-339e821f250ad56d)
+
+running 8 tests
+test resources::tests::sums_only_the_service_tree_regardless_of_process_order ... ok
+test tests::newly_created_secret_files_can_be_restricted_and_rechecked ... ok
+test tests::existing_public_runtime_directories_are_rejected_not_silently_changed ... ok
+test tests::managed_directories_are_private_and_reusable ... ok
+test tests::publication_never_replaces_an_existing_directory ... ok
+test tests::rooted_reads_reject_outside_files_and_directories ... ok
+test resources::tests::telemetry_does_not_count_threads_as_independent_processes ... ok
+test resources::tests::workspace_health_probes_writes_and_reports_missing_storage_without_leaving_files ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/deps/factory_protocol-7daeb6b237c1575c)
+
+running 28 tests
+test client::slow_merger_reads_do_not_change_runner_or_write_timeouts ... ok
+test desktop::continuing_a_failed_intent_is_informational ... ok
+test desktop::client_presence_tests::operating_system_is_backward_compatible_and_round_trips ... ok
+test client::live::tests::frames_handle_split_crlf_unicode_heartbeats_and_invalid_replay ... ok
+test desktop_reads::tests::legacy_desktop_queries_keep_snapshot_sync_metadata ... ok
+test intent_state_contract_tests::discussion_decision_permissions_are_identical_for_all_callers ... ok
+test intent_state_contract_tests::intent_runner_selection_distinguishes_legacy_auto_and_fixed ... ok
+test project_checks::tests::chat_release_requests_require_an_explicit_typed_control_line ... ok
+test project_checks::tests::engineer_instructions_require_fast_integration_and_complete_release_gates_for_every_project ... ok
+test intent_state_contract_tests::missing_or_unknown_canonical_state_never_falls_back_to_free_text ... ok
+test intent_state_contract_tests::old_or_unknown_state_envelopes_get_an_explicit_upgrade_error_before_row_decode ... ok
+test project_sync::tests::existing_sync_payloads_remain_readable_without_error_fields ... ok
+test project_sync::tests::checkout_blockers_round_trip_with_the_project_revision ... ok
+test project_sync::main_delivery_tests::factory_integration_completes_an_intent_independently_of_every_checkout ... ok
+test recovery_release_accepts_existing_claims_and_roundtrips_errors ... ok
+test project_sync::tests::sync_card_metadata_is_optional_for_older_factories ... ok
+test project_sync::tests::local_target_activity_separates_local_changes_from_failures ... ok
+test releases::tests::validates_schema_and_keeps_false_and_zero_as_values ... ok
+test resource_compatibility_tests::old_servers_do_not_receive_new_heartbeat_fields ... ok
+test project_sync::main_delivery_tests::a_cache_ack_or_wrong_checkout_cannot_confirm_target_main ... ok
+test project_sync::tests::sync_activity_is_optional_bounded_metadata_not_a_history ... ok
+test resource_compatibility_tests::presence_preserves_global_project_sync_and_distinguishes_empty_from_missing ... ok
+test project_sync::main_delivery_tests::one_main_delivery_is_metadata_only_and_well_below_the_normal_response_limit ... ok
+test desktop_reads::tests::intent_context_is_metadata_only_even_when_original_prompt_and_files_are_large ... ok
+test desktop_reads::tests::maximum_list_page_has_no_detail_fields_and_fits_uncompressed_budget ... ok
+test project_sync::tests::maximum_target_page_stays_below_uncompressed_desktop_limit ... ok
+test intent_state_contract_tests::list_transport_does_not_infer_state_actions_or_column_from_explanation ... ok
+test desktop_reads::tests::normal_response_guard_rejects_accidental_original_bodies ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+
+PREFLIGHT: cargo test --locked -p factory-runner --bin factory-runner -- --skip project_sync::tests::two_runners_converge_on_confirmed_cache_without_mutating_local_checkouts --skip project_sync::tests::project_sync_large_first_import_starts_intent_on_confirmed_commit
+   Compiling factory-core v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-core)
+   Compiling factory-platform v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-platform)
+   Compiling factory-protocol v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-protocol)
+   Compiling factory-opencode v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-opencode)
+   Compiling factoryd v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factoryd)
+warning: function `insert_notification` is never used
+   --> crates/factoryd/src/store/catalog_storage.rs:160:15
+    |
+160 | pub(super) fn insert_notification(tx: &Transaction<'_>, dedup: &str, n: &Notification) -> Result<()> {
+    |               ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `record_notification` is never used
+   --> crates/factoryd/src/store/desktop.rs:183:15
+    |
+183 | pub(super) fn record_notification(
+    |               ^^^^^^^^^^^^^^^^^^^
+
+warning: function `check_fixed_session` is never used
+   --> crates/factoryd/src/store/routing.rs:985:15
+    |
+985 | pub(super) fn check_fixed_session(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<bool> {
+    |               ^^^^^^^^^^^^^^^^^^^
+
+warning: field `unread_only` is never read
+   --> crates/factoryd/src/desktop.rs:584:5
+    |
+581 | pub(super) struct NotificationQuery {
+    |                   ----------------- field in this struct
+...
+584 |     unread_only: bool,
+    |     ^^^^^^^^^^^
+
+warning: `factoryd` (lib) generated 4 warnings
+   Compiling factory-runner v0.2.60 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/ab16faa1092c4336bffa38f46f40a945/crates/factory-runner)
+    Finished `test` profile [unoptimized] target(s) in 30.34s
+     Running unittests src/main.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/ed4d8faee69942d6e37419c101f6cd0af0a26f02a12522e406f8fba78aca8856/debug/deps/factory_runner-cec0f77edd8b1708)
+
+running 220 tests
+test agent::release_continuation_accepts_a_new_head_in_the_same_checkout ... ok
+test agent::tests::a_form_reply_cannot_complete_an_intent_with_an_old_or_empty_response ... ok
+test agent::rollout_provider_errors_are_recoverable_but_model_and_auth_errors_are_not ... ok
+test agent::release_session_directory_accepts_equivalent_absolute_paths_only ... ok
+test agent::manual_continue_after_provider_failure_preserves_role_and_completion_guards ... ok
+test agent::synthetic_steer_does_not_block_completion_or_continuation ... ok
+test agent::tests::archived_continuation_can_narrow_known_legacy_skill_permissions_only ... ok
+test agent::tests::mcp_change_requires_known_prior_scope_and_preserves_other_rules ... ok
+test agent::tests::followup_steers_at_next_model_boundary_without_interrupting_or_duplicate_admission ... ok
+test archive_files::tests::file_snapshots_preserve_raw_messages_and_never_follow_outside_workspace ... ok
+test archive_blobs::tests::large_and_explicit_external_sources_are_spooled_without_following_escapes ... ok
+test archive::tests::native_child_deletion_requires_the_final_verified_receipt_and_is_retryable ... ok
+test archive::tests::rejected_backfill_page_retries_from_durable_cursor_without_stopping_runner ... ok
+test agent::tests::missing_explicit_model_never_uses_default_even_after_restart ... ok
+test archive::tests::decision_cleanup_requires_receipts_idle_identity_and_survives_restart ... ok
+test checkpoint::tests::imported_direct_snapshot_keeps_its_inherited_changes_in_the_review_base ... ok
+test containment::tests::real_freezer_removal_stops_detached_writers_and_replays_evidence ... ignored, requires local Docker cgroup v2 and yoloforge-freezer-test:development image
+test containment::tests::real_freezer_stops_detached_signal_resistant_tools_and_reconciles_after_restart ... ignored, requires local Docker cgroup v2 and yoloforge-freezer-test:development image
+test agent::tests::initial_worker_recovers_only_with_empty_native_history_and_durable_log ... ok
+test control::tests::authenticated_control_stops_only_its_own_runner ... ok
+test factory_skills::tests::installs_an_immutable_version_outside_the_repository ... ok
+test heartbeat::tests::heartbeats_continue_while_the_work_loop_is_waiting ... ok
+test archive::tests::restart_replays_identical_archive_outbox_before_advancing ... ok
+test heartbeat::tests::missing_registration_is_returned_to_the_work_loop ... ok
+test archive::tests::publication_follows_full_native_page_and_survives_restart ... ok
+test heartbeat::tests::transient_failure_pauses_new_work_until_the_same_lease_recovers ... ok
+test archive::tests::unsent_terminal_turn_gets_an_empty_final_archive_and_retries_after_restart ... ok
+test hosting::tests::automatic_publication_is_project_scoped_paused_and_ownership_fenced ... ok
+test hosting::tests::destination_validation_rejects_credentials_and_different_git_hosts_or_repositories ... ok
+test attach::tests::fetch_uses_recorded_workspace_and_preserves_dirty_index_and_branch ... ok
+test hosting::tests::pull_identity_rejects_changed_commits_and_foreign_provenance ... ok
+test archive::tests::historical_backfill_replays_outbox_after_restart_and_never_reexecutes_work ... ok
+test input_files::tests::dangling_git_exclude_symlink_never_creates_its_target ... ok
+test input_files::tests::exact_bytes_stable_paths_duplicate_names_and_no_git_changes ... ok
+test agent::tests::restart_reconciles_uncertain_session_and_prompt_without_reposting ... ok
+test agent::tests::connection_hiccup_preserves_confirmed_execution_and_never_reposts ... ok
+test input_files::tests::preexisting_unowned_directory_is_not_adopted_or_deleted ... ok
+test input_files::tests::forced_input_staging_is_rejected_before_publication ... ok
+test input_files::tests::modified_copy_blocks_delivery_instead_of_overwriting ... ok
+test attach::tests::inspection_does_not_take_runner_lock_or_create_missing_journal ... ok
+test input_files::tests::symlink_root_is_rejected_without_writing_or_deleting_outside ... ok
+test input_files::tests::symlink_workspace_is_rejected_without_deleting_inputs ... ok
+test hosting::receipts_tests::unsupported_or_orphaned_sidecars_and_active_publishers_roll_back_upgrade ... ok
+test journal::archive_outbox::tests::arbitrary_remote_mcp_calls_round_trip_through_the_relational_outbox ... ok
+test journal::archive_outbox::tests::child_ids_survive_disk_reopen_and_root_identity_conflicts_remain_rejected ... ok
+test journal::archive_outbox::tests::cursor_messages_and_blobs_round_trip_exactly ... ok
+test journal::archive_outbox::tests::ddl_covers_the_shared_native_contract_exactly ... ok
+test journal::archive_outbox::tests::load_relation_count_is_independent_of_message_count ... ok
+test journal::archive_outbox::tests::negative_zero_survives_disk_reopen_in_every_numeric_variant ... ok
+test journal::archive_outbox::tests::ordered_u64_columns_reject_non_fixed_width_values ... ok
+test journal::archive_outbox::tests::pending_revision_rejects_zero_sign_rewrite ... ok
+test journal::archive_outbox::tests::observed_provider_native_fields_survive_disk_reopen ... ok
+test journal::archive_outbox::tests::unknown_native_field_is_an_actionable_diagnostic_and_rolls_back ... ok
+test journal::archive_outbox::tests::stale_outbox_and_blob_rewinds_are_rejected_without_losing_the_original ... ok
+test attach::tests::prepared_project_readiness_needs_no_agent_or_factory_token ... ok
+test containment::tests::replaced_control_during_report_is_reconciled_without_exiting_runner ... ok
+test agent::tests::reviewer_recovers_missing_session_and_unadmitted_prompt_without_replaying_workers ... ok
+test compaction::tests::lost_compaction_confirmation_is_reconciled_after_restart_without_reposting ... ok
+test agent::tests::manual_prompt_stays_starting_until_its_own_message_is_delivered ... ok
+test hosting::receipts_tests::identities_evidence_and_failed_writes_cannot_change_the_committed_receipt ... ok
+test hosting::tests::pushed_candidate_reconciles_after_restart_and_never_overwrites_a_remote_writer ... ok
+test journal::checkpoints_tests::later_migration_conflict_also_rolls_back_already_converted_checkpoints ... ok
+test input_files::tests::queued_originals_survive_restart_cleanup_and_reopening ... ok
+test hosting::receipts_tests::migration_preserves_uncertain_attempts_and_originals_without_a_runtime_sidecar_fallback ... ok
+test input_purges::tests::original_purge_is_fenced_restart_safe_and_compacts_the_journal ... ok
+test journal::checkpoints_tests::unsupported_checkpoint_contracts_roll_back_migration_and_keep_original_data ... ok
+test journal::command_inputs::tests::agent_progress_advances_without_rewriting_the_received_specification ... ok
+test journal::command_inputs::tests::distinguishes_absent_and_explicitly_empty_skill_selection ... ok
+test journal::command_inputs::tests::identical_command_plans_share_one_workspace_spec_version ... ok
+test journal::command_inputs::tests::purge_clears_attachments_and_command_binding_but_keeps_spec_version ... ok
+test journal::command_inputs::tests::schema_has_typed_columns_and_no_json_or_generic_tree ... ok
+test journal::command_inputs::tests::round_trips_every_received_field_and_keeps_result_sources_distinct ... ok
+test journal::command_inputs::tests::stale_save_cannot_change_immutable_inputs ... ok
+test journal::command_inputs::tests::unsupported_harness_rolls_back_without_a_spec_or_input_row ... ok
+test journal::command_inputs::tests::workspace_spec_versions_are_content_addressed_shared_and_immutable ... ok
+test journal::atomicity_tests::concurrent_reader_sees_only_committed_record_versions ... ok
+test journal::atomicity_tests::failed_purge_save_preserves_manifest_proofs_and_completion_together ... ok
+test journal::legacy_fixtures_tests::legacy_tree_without_float_marker_remains_readable_and_rewrite_is_atomic ... ok
+test journal::atomicity_tests::failed_receive_leaves_no_header_or_partial_record ... ok
+test journal::atomicity_tests::save_rejects_identity_changes_instead_of_diverging_header_and_details ... ok
+test journal::checkpoints_tests::checkpoint_constraints_and_immutable_save_reject_conflicting_states ... ok
+test journal::checkpoints_tests::v1_upgrade_preserves_checkpoint_and_refuses_unmodeled_record_attributes ... ok
+test journal::atomicity_tests::failed_save_preserves_previous_header_and_all_details_after_reopen ... ok
+test journal::checkpoints_tests::failed_checkpoint_child_insert_rolls_back_header_plan_and_all_lists ... ok
+test journal::archive_outbox::tests::generic_tool_payload_upgrade_keeps_legacy_rows_and_persists_unregistered_tools ... ok
+test journal::atomicity_tests::process_exit_before_commit_preserves_the_previous_record ... ok
+test hosting::tests::lost_pr_response_is_reconciled_without_a_duplicate_post_for_both_providers ... ok
+test journal::outcomes::tests::all_result_variants_preserve_sources_exact_text_and_unsigned_evidence ... ok
+test journal::harnesses_tests::harness_child_failure_rolls_back_both_workspace_and_git_identity ... ok
+test journal::plan_bindings::tests::dispatch_uses_legacy_columns_before_19_and_spec_binding_afterwards ... ok
+test journal::predicates::tests::indexed_policy_is_exact_and_query_does_not_read_full_text ... ok
+test journal::plan_bindings::tests::migration_binds_shared_versions_and_preserves_operation_facts ... ok
+test journal::plan_bindings::tests::normalized_git_resume_plan_keeps_its_own_version ... ok
+test checkpoint::tests::dirty_snapshot_preserves_index_and_worktree_imports_and_replays_after_restart ... ok
+test journal::checkpoints_tests::v12_checkpoint_migration_preserves_exact_inputs_and_has_one_authority ... ok
+test journal::harnesses_tests::journal_17_upgrade_preserves_pinned_empty_harness_and_optional_native_configuration ... ok
+test journal::question_receipts::tests::native_id_and_session_conflicts_are_rejected_instead_of_copied ... ok
+test journal::question_receipts::tests::child_write_failure_rolls_back_the_whole_command ... ok
+test journal::question_receipts::tests::reply_roundtrip_preserves_question_answer_and_receipt_boundaries ... ok
+test journal::operations_tests::immutable_evidence_stale_saves_and_cross_command_request_reuse_are_rejected_atomically ... ok
+test journal::observations_tests::unknown_message_attributes_roll_back_schema_version_and_original_tree ... ok
+test journal::legacy_fixtures_tests::v1_negative_zero_survives_typed_migration_and_disk_reopen ... ok
+test journal::question_receipts::tests::metadata_disk_reopen_preserves_presence_nul_and_immutable_receipts ... ok
+test journal::observations_tests::stale_revisions_and_partial_message_writes_cannot_replace_a_committed_observation ... ok
+test journal::relational_tests::legacy_fingerprint_unsupported_shapes_block_and_roll_back_original_journal ... ok
+test journal::operations_tests::unrelated_record_attributes_are_refused_instead_of_dropped_after_operation_migration ... ok
+test journal::question_receipts::tests::snapshot_roundtrip_preserves_order_nul_u64_and_empty_versus_missing ... ok
+test journal::question_receipts::tests::signed_zero_survives_disk_reopen_in_every_numeric_slot ... ok
+test journal::question_receipts::tests::unsupported_payload_attribute_names_command_and_question_and_rolls_back ... ok
+test journal::question_receipts::tests::stale_saves_cannot_remove_or_rewrite_committed_snapshot_and_replies ... ok
+test journal::question_receipts::tests::unsupported_answer_shape_names_command_and_question_and_rolls_back ... ok
+test journal::relational_tests::input_source_cursor_and_neighbor_probe_do_not_load_unrelated_details ... ok
+test journal::relational_tests::execution_roundtrip_reopen_and_full_unsigned_sql_boundaries ... ok
+test journal::operations_tests::migration_preserves_all_variants_original_scalars_and_recovery_evidence ... ok
+test journal::repositories_tests::conflicting_copies_are_not_merged_by_migration_order ... ok
+test journal::repositories_tests::conflicts_and_unknown_attributes_roll_back_the_whole_repository_migration ... ok
+test journal::repositories_tests::migration_refuses_symlinked_binding_files_without_reading_or_replacing_them ... ok
+test journal::question_receipts::tests::sqlite_trace_proves_query_count_is_fixed_per_command_not_per_question_or_receipt ... ok
+test journal::relational_tests::legacy_fingerprint_v19_upgrade_defaults_to_absent_without_changing_records ... ok
+test journal::relational_tests::schema_has_no_record_tree_or_independent_header_projection ... ok
+test journal::repositories_tests::an_orphan_sidecar_is_a_blocker_not_an_implicit_import ... ok
+test journal::repositories_tests::binding_and_progress_are_atomic_unique_and_immutable_in_the_database ... ok
+test managed::tests::clone_errors_distinguish_branch_ownership_and_windows_paths_without_echoing_urls ... ok
+test journal::repositories_tests::unrelated_record_attributes_are_refused_instead_of_dropped_after_repository_migration ... ok
+test journal::repositories_tests::migration_keeps_failed_attempts_and_selects_only_the_evidenced_ready_repository ... ok
+test journal::relational_tests::result_outbox_is_a_bounded_metadata_page_and_advances_only_after_acknowledgement ... ok
+test managed::tests::local_initialization_keeps_the_existing_empty_directory ... ok
+test managed::tests::local_initialization_reconciles_its_own_folder_and_never_adopts_occupied_paths ... ok
+test managed::tests::project_parent_failure_reports_runner_path_and_os_error ... ok
+test journal::repositories_tests::migration_replaces_tree_and_sidecar_with_one_shared_repository_authority ... ok
+test managed_opencode::claude_agent_is_native_and_requires_local_opt_in ... ok
+test managed_opencode::private_replacement_supports_long_paths_and_existing_files ... ok
+test managed_opencode::tests::configured_repo_skill_profiles_reject_extra_sources_but_legacy_does_not ... ok
+test managed_opencode::tests::occupied_opencode_port_reports_the_address ... ok
+test managed_opencode::tests::operator_build_budgets_reach_native_tools_without_credentials ... ok
+test managed_opencode::tests::personal_binary_installation_does_not_block_a_private_runtime_or_workspace ... ok
+test managed_opencode::tests::private_runtime_fetches_the_factory_catalog_and_uses_separate_state ... ignored, requires an explicit OpenCode 2.4.1 binary, not the user's running service
+test managed_opencode::tests::rejects_config_in_a_worktree_ancestor_and_symlinks ... ok
+test managed_opencode::tests::repo_options_are_preserved_but_model_sources_are_rejected ... ok
+test managed_opencode::tests::runner_builds_disable_debug_symbols_and_incremental_state ... ok
+test managed_opencode::tests::runner_forwards_the_shared_cargo_target_without_other_ambient_settings ... ok
+test managed_opencode::tests::version_probe_is_bounded_and_preserves_the_pinned_version_contract ... ok
+test project_checks::engineer_history_uses_the_runner_scoped_route_and_registration ... ok
+test project_checks::tests::validation_workspace_is_an_exact_isolated_commit_and_preserves_checkout_edits ... ok
+test project_sync::checkout::tests::backup_copy_flushes_files_and_preserves_readonly_permissions ... ok
+test project_sync::checkout::tests::interrupted_backup_and_concurrent_edits_keep_the_draft_and_retry_safely ... ok
+test project_sync::repair::tests::repair_leaves_a_checkout_with_broken_git_metadata_in_place ... ok
+test project_sync::repair::tests::repair_restores_missing_sources_and_preserves_occupied_directories ... ok
+test journal::relational_tests::unknown_native_migration_preserves_original_version_and_every_record_on_rollback ... ok
+test project_sync::tests::path_verification_accepts_a_moved_dirty_checkout_without_writing_it ... ok
+test project_sync::tests::chosen_revision_updates_clean_checkout_only_and_retains_backup ... ok
+test project_sync::tests::personal_tracking_updates_only_the_factory_ref_and_rejects_an_unrelated_checkout ... ok
+test project_sync::tests::sync_cache_never_silently_rewinds_an_unmerged_or_concurrently_published_main ... ok
+test project_sync::tests::sync_project_folder_diagnostics_distinguish_missing_plain_and_nested_folders ... ok
+test publication::checkout_lock_recovery_never_removes_live_or_foreign_locks ... ok
+test journal::tests::migrates_v1_journal_without_losing_legacy_results_and_eliminates_all_json_schema ... ok
+test journal::tests::lost_accepted_write_journal_is_quarantined_durably_but_lost_ack_is_not ... ok
+test project_sync::tests::sync_updates_checked_out_main_but_preserves_feature_branches_and_dirty_files ... ok
+test journal::tests::restart_keeps_receipts_and_results_and_rejects_payload_changes ... ok
+test journal::harnesses_tests::pinned_harness_round_trips_all_supported_shapes_without_documents ... ok
+test managed::tests::empty_project_manages_its_own_repository_and_preserves_work_after_restart ... ok
+test managed::tests::existing_empty_folder_gets_initial_commit_and_workspace ... ok
+test journal::observations_tests::migration_retains_order_duplicates_empty_shapes_and_full_range_scalars ... ok
+test publication::tests::intent_prefix_preserves_the_message_and_is_not_duplicated ... ok
+test managed::tests::import_preserves_source_and_refuses_occupied_or_rebound_destinations ... ok

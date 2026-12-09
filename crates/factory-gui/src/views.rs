@@ -1624,12 +1624,9 @@ impl App {
         let inactive_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_INACTIVE_TASK_CAPABILITY);
             for (problem, ticket) in problems {
                 ui.push_id((ticket.id, problem.command_id), |ui| {
-                    design::task_row_frame().show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                         design::ticket_title(ui, design::ListEntryKind::Problem, &ticket.key, &ticket.title,
-                            egui::FontId::proportional(18.0), ui.available_width())
-                            .on_hover_text(&ticket.title);
-                        ui.label(RichText::new(&problem.reason).color(MUTED));
+                    ui.scope(|ui| {
+                        ui.strong(crate::tr!("Problem"));
+                        ui.add(egui::Label::new(RichText::new(&problem.reason).color(RED)).wrap().selectable(true));
                         let resetting = s.draft_resets.iter().any(|reset| reset.ticket_id == ticket.id);
                         if resetting {
                             ui.colored_label(AMBER, crate::tr!("Wartet auf das Verwerfen von Session und Worktree"));
@@ -1673,7 +1670,7 @@ impl App {
                                 }
                             });
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let path = format!("/v1/tasks/{}", ticket.id);
                             let delete_path = format!("{path}/inactive");
                             let retry_path = format!("{path}/retry");
@@ -2348,10 +2345,6 @@ impl App {
             crate::project_agents::refresh_intent_log(self, ui, ticket, "integrator");
         }
         if let Some((id, snapshot)) = intent.zip(self.snapshot.clone()) {
-            if let Some(detail) = snapshot.tickets.iter().find(|ticket| ticket.id == id)
-                .and_then(|ticket| intent_blocker_detail(&snapshot, ticket)) {
-                conversation::factory_error(ui, detail);
-            }
             if let Some(ticket) = snapshot.tickets.iter().find(|ticket| ticket.id == id).filter(|_| show_details) {
                 for question in snapshot.questions.iter().filter(|q| intent_clarification(q, ticket)) {
                     ui.push_id(("intent-clarification", question.id), |ui| {
@@ -2391,6 +2384,22 @@ impl App {
                 .show_viewport(ui, |ui, viewport| {
                     let visible = viewport.translate(ui.max_rect().min.to_vec2()).intersect(ui.clip_rect());
                     conversation::transcript_surface(ui, visible, None, |ui| {
+                        let problems: Vec<_> = active_intent_problems(&snapshot, ticket.project_id)
+                            .filter(|(_, owner)| owner.id == id).collect();
+                        if intent_has_blocker(&ticket) && !problems.iter().any(|(problem, _)| !problem.reason.trim().is_empty()) {
+                            let detail = intent_blocker_detail(&snapshot, &ticket).or_else(||
+                                (!snapshot.questions.iter().any(|q| intent_clarification(q, &ticket))
+                                    && !self.intent_context_pending.contains(&id)).then_some(crate::tr!(
+                                    "Die Factory meldet eine Blockade ohne Fehlerdetails. Prüfe den Verlauf der Factory-Phasen dieses Intents.")));
+                            if let Some(detail) = detail {
+                                conversation::factory_error(ui, detail);
+                            }
+                        }
+                        if !problems.is_empty() {
+                            self.intent_problems(ui, &snapshot, problems);
+                            let line_height = conversation::line_height(ui);
+                            ui.add_space(line_height);
+                        }
                         conversation::transcript_text(ui, |ui| {
                             ui.strong(crate::tr!("Prompt"));
                             if let Some(payload) = payload.as_deref() {
@@ -4227,7 +4236,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blocked_intent_shows_current_failure_or_factory_note_in_the_session() {
+    fn intent_details_show_current_failure_or_factory_note() {
         let mut app = crate::tests::fixture();
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
         let id = snapshot.tickets[0].id;
@@ -4244,8 +4253,9 @@ mod tests {
         agent.phase = AgentPhase::Failed;
         agent.summary = reason.into();
         run.result = Some(CommandOutput::Agent { agent });
-        app.view_intent(id);
+        app.navigate(Target::IntentProblem(app.settings.project.unwrap(), id));
         assert!(app.active_tab > 0);
+        assert_eq!(app.tabs[app.active_tab - 1].phase_log, Some("intent"));
         let ctx = app.backend.context().clone();
         for (execution, expected, other) in [(command, reason, note), (CommandId::new(), note, reason)] {
             std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].execution_command = Some(execution);

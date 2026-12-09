@@ -5550,6 +5550,7 @@ fn sidebar_version_opens_about_with_current_version_and_github_link() {
     assert_eq!(hover.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
     draw(&mut app, click_events(about.center()));
     assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::About)));
+    draw(&mut app, vec![]);
     let output = draw(&mut app, vec![]);
     let (image, info, link) = ctx.data_mut(|d| {
         d.get_temp::<(egui::Rect, egui::Rect, egui::Rect)>(egui::Id::new("test-about-layout"))
@@ -11351,7 +11352,7 @@ fn opencode_question_answers_show_pending_delivery_and_permissions_without_hidde
 }
 
 #[test]
-fn opencode_shows_the_runner_failure_when_no_message_was_archived() {
+fn opencode_shows_the_runner_failure_but_recovery_only_appears_in_intent_details() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -11365,14 +11366,37 @@ fn opencode_shows_the_runner_failure_when_no_message_was_archived() {
     command.result = Some(CommandOutput::Agent { agent });
     snapshot.tickets[0].execution_command = Some(root);
     snapshot.tickets[0].prompt = Some("Ursprünglicher Prompt trotz Startfehler".into());
-    app.open_session(project, root);
+    snapshot.tickets[0].status = TicketState::Blocked;
+    let ticket = snapshot.tickets[0].id;
+    let reason = "Die automatische Fortsetzung ist fehlgeschlagen.";
+    snapshot.intent_problems.push(IntentProblem {
+        ticket_id: ticket, command_id: root, reason: reason.into(), solution: None, mcp: None,
+    });
+    app.view_intent_run(ticket, Some(root));
     let ctx = app.backend.context().clone();
-    let output = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
-    let mut text = vec![];
-    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    let draw = |app: &mut App| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 700.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let text = draw(&mut app);
     assert!(text.iter().any(|line| line.contains("Worktree dieser Session")), "{text:?}");
     assert!(text.iter().any(|line| line == "Factory · Fehlgeschlagen"), "{text:?}");
     assert!(text.iter().any(|line| line.contains("Ursprünglicher Prompt trotz Startfehler")), "{text:?}");
+    let retry = crate::tr!("Erneut einreihen");
+    assert!(!text.iter().any(|line| line == reason || line == retry), "{text:?}");
+    assert!(app.dialog.is_none());
+
+    app.navigate(Target::IntentProblem(project, ticket));
+    assert_eq!(app.tabs[app.active_tab - 1].phase_log, Some("intent"));
+    let text = draw(&mut app);
+    assert!(text.iter().any(|line| line == reason), "{text:?}");
+    assert!(text.iter().any(|line| line == retry), "{text:?}");
+    assert!(app.dialog.is_none());
 }
 
 fn opencode_indicator(ctx: &egui::Context) -> (egui::Rect, bool) {
