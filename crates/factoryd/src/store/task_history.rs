@@ -53,7 +53,10 @@ impl Store {
                       action, outcome,
                       CASE WHEN kind='ticket.updated' THEN CASE WHEN $3='orchestrator' THEN
                             (SELECT h.intent_title_value FROM history_ticket h WHERE h.event_sequence=e.sequence) END
-                           WHEN kind='scheduler.assigned' THEN (SELECT h.runner_value FROM history_scheduler_assignment_evidence h WHERE h.event_sequence=e.sequence)
+                           WHEN kind='scheduler.assigned' THEN (
+                               SELECT convert_to(r.name,'UTF8') FROM history_scheduler_assignment_evidence h
+                               JOIN runner_identities r ON r.id=convert_from(h.runner_value,'UTF8')
+                               WHERE h.event_sequence=e.sequence)
                            ELSE reason END, bool_flag,
                       CASE WHEN kind='command.created' AND command_kind='run_agent'
                            THEN (SELECT manual_turn FROM command_agents WHERE command_agents.command_id=e.command_id)
@@ -228,7 +231,7 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         "task.routing_run" => line("Intent zur Analyse und Auswahl des nächsten Schritts vorgelegt", Info),
         "task.title_run" => line("Titelerstellung für diesen Intent gestartet", Info),
         "scheduler.assigned" => match row.reason.as_deref() {
-            Some(runner) => line(&format!("Runner ausgewählt ({runner}); Arbeitsbereich beauftragt"), Success),
+            Some(name) => line(&format!("Runner ausgewählt ({name}); Arbeitsbereich beauftragt"), Success),
             None => line("Runner ausgewählt und Arbeitsbereich beauftragt", Success),
         },
         "scheduler.started" if row.agent_role.as_deref().is_none_or(str::is_empty) =>
@@ -347,6 +350,23 @@ mod tests {
         assert_eq!(summarize(&row).unwrap().0, "Git Merge fehlgeschlagen");
         row.direct_merge = Some(false);
         assert_eq!(summarize(&row).unwrap().0, "Integrator-Lauf fehlgeschlagen");
+    }
+
+    #[test]
+    fn stateless_runner_assignment_history_shows_name_when_available() {
+        let mut row = history_row();
+        row.kind = "scheduler.assigned".into();
+        row.reason = Some("Büro-Runner".into());
+        assert_eq!(summarize(&row).unwrap(), (
+            "Runner ausgewählt (Büro-Runner); Arbeitsbereich beauftragt".into(),
+            TaskHistoryLevel::Success,
+        ));
+
+        row.reason = None;
+        assert_eq!(summarize(&row).unwrap(), (
+            "Runner ausgewählt und Arbeitsbereich beauftragt".into(),
+            TaskHistoryLevel::Success,
+        ));
     }
 
     #[test]
