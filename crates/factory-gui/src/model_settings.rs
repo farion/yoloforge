@@ -334,7 +334,6 @@ fn name_blocked(name: &str, duplicate: bool) -> Option<&'static str> {
 }
 
 fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut RoleModels, blocked: Option<&str>) {
-    let server_catalog: Vec<_> = catalog.iter().filter(|a| a.id != CLAUDE_AGENT_ACCESS).cloned().collect();
     for (name, selection) in [
         ("Orchestrator", &mut models.orchestrator),
         ("Implementer", &mut models.implementer),
@@ -344,7 +343,7 @@ fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut R
         ("Merger", &mut models.merger),
     ] {
         design::settings_field(ui, name, |ui| {
-            choice(ui, (scope, name), if name == "Merger" { &server_catalog } else { catalog }, selection, "Default", blocked);
+            choice(ui, (scope, name), catalog, selection, "Default", blocked);
         });
     }
 }
@@ -1053,7 +1052,6 @@ impl FactoryPane {
             .filter(|a| matches!(state(a), Some("ready" | "local_only")))
             .cloned()
             .collect();
-        let server_ready: Vec<_> = ready.iter().filter(|a| a.id != CLAUDE_AGENT_ACCESS).cloned().collect();
         egui::ScrollArea::vertical()
             .id_salt("factory-default-models-fields")
             .max_height((bottom - ui.cursor().top()).max(0.0))
@@ -1071,7 +1069,7 @@ impl FactoryPane {
                     choice(
                         ui,
                         "factory-default",
-                        &server_ready,
+                        &ready,
                         &mut draft.default_model,
                         crate::tr!("Nicht eingerichtet"),
                         blocked,

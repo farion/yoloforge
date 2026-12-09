@@ -94,7 +94,6 @@ fn check_selection(catalog: &FactoryModelSettings, selection: &ModelSelection) -
 }
 
 fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels, previous: Option<&RoleModels>) -> Result<()> {
-    check_server_model(roles.merger.as_ref())?;
     for role in ["orchestrator", "implementer", "supervisor", "memorizer", MERGER_ROLE, "reviewer"] {
         let Some(model) = self::role(roles, role) else { continue; };
         // A catalog update must not force a change to an unrelated role setting.
@@ -106,15 +105,8 @@ fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels, previous: Opt
     Ok(())
 }
 
-fn check_server_model(model: Option<&ModelSelection>) -> Result<()> {
-    if model.is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS) {
-        return Err(StoreError::Invalid("Claude Agent ist nur für lokale Rollen verfügbar, nicht für das Factory-Standardmodell oder den Merger."));
-    }
-    Ok(())
-}
-
 #[test]
-fn claude_agent_is_a_role_choice_but_not_a_server_model() {
+fn claude_agent_serves_every_role_and_the_default() {
     let selected = ModelSelection { access_id: CLAUDE_AGENT_ACCESS.into(), model_id: "opus".into() };
     let roles = RoleModels {
         orchestrator: Some(selected.clone()), implementer: Some(selected.clone()),
@@ -130,8 +122,9 @@ fn claude_agent_is_a_role_choice_but_not_a_server_model() {
     for role in ["orchestrator", "orchestrator-question", "orchestrator-memory", "implementer", "reviewer", "supervisor", "memorizer"] {
         assert_eq!(resolve(&factory, &roles, role), Some(selected.clone()));
     }
-    assert!(check_server_model(Some(&selected)).is_err());
-    assert!(check_roles(&factory, &RoleModels { merger: Some(selected), ..roles.clone() }, None).is_err());
+    assert!(check_roles(&factory, &RoleModels { merger: Some(selected.clone()), ..roles.clone() }, None).is_ok());
+    let default = FactoryModelSettings { default_model: Some(selected.clone()), ..factory.clone() };
+    assert_eq!(resolve(&default, &RoleModels::default(), MERGER_ROLE), Some(selected));
     let mut changed_catalog = factory;
     changed_catalog.accesses[0].models.clear();
     assert!(check_roles(&changed_catalog, &roles, Some(&roles)).is_ok());
@@ -769,7 +762,6 @@ impl Store {
                     return Err(StoreError::Invalid("Ungültige oder doppelte Modell-ID"));
                 }
             }
-            check_server_model(next.default_model.as_ref())?;
             if let Some(model) = &next.default_model { check_selection(&next, model)?; }
             check_roles(&next, &next.roles, previous.as_ref().map(|s| &s.roles))?;
             next.revision.0 = revision.0.checked_add(1).ok_or(StoreError::Internal)?;

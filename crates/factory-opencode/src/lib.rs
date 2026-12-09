@@ -203,6 +203,14 @@ impl OpenCodeClient {
         claude_agent_model_ids(&response.json().await?)
     }
 
+    /// Connects the Claude Agent integration to the Claude Code login on this machine.
+    pub async fn connect_claude_agent(&self) -> Result<()> {
+        self.request(Method::POST, "/api/integration/claude-agent/connect/external",
+            Some(serde_json::json!({"methodID": "claude-login"}))).await?
+            .context("OpenCode kennt die Claude-Agent-Integration nicht")?;
+        Ok(())
+    }
+
     pub async fn default_model(&self, directory: &str) -> Result<(String, String)> {
         let response = self
             .client

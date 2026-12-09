@@ -97,12 +97,14 @@ pub struct Runtime {
     model_key: String,
     port: u16,
     child: Option<Child>,
+    claude_config_dir: Option<PathBuf>,
 }
 
 impl Runtime {
     pub async fn start(
         database: &Path,
         binary: Option<&Path>,
+        claude_config_dir: Option<&Path>,
     ) -> Result<(Self, factoryd::model_gateway::Gateway)> {
         let name = database
             .file_name()
@@ -144,6 +146,13 @@ impl Runtime {
         .into_iter()
         .map(|(name, dir)| Ok((name, private_dir(&root.join(dir))?)))
         .collect::<Result<Vec<_>>>()?;
+        ensure!(claude_config_dir.is_none_or(Path::is_absolute),
+            "--claude-agent-config-dir must be an absolute path");
+        #[cfg(target_os = "macos")]
+        if let Some((_, home)) = environment.iter().find(|(name, _)| *name == "HOME") {
+            factory_platform::link_login_keychain(home, claude_config_dir.is_some(),
+                std::env::var_os("HOME").map(PathBuf::from).as_deref())?;
+        }
         let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
         let binary = distribution::binary(&root, binary).await?;
         let mut runtime = Self {
@@ -155,6 +164,7 @@ impl Runtime {
             model_key: String::new(),
             port,
             child: None,
+            claude_config_dir: claude_config_dir.map(Path::to_path_buf),
         };
         let version = tokio::time::timeout(
             Duration::from_secs(5),
@@ -203,6 +213,11 @@ impl Runtime {
             .kill_on_drop(true);
         #[cfg(unix)]
         command.env("PATH", "/usr/local/bin:/usr/bin:/bin");
+        // Claude Agent starts the user's installed `claude`, which finds its login through these.
+        if let Some(directory) = &self.claude_config_dir {
+            command.env("CLAUDE_CONFIG_DIR", directory)
+                .envs(["PATH", "USER"].into_iter().filter_map(|key| std::env::var_os(key).map(|value| (key, value))));
+        }
         #[cfg(windows)]
         {
             for key in ["SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "PATH"] {
@@ -327,12 +342,12 @@ mod tests {
         let binary = PathBuf::from(std::env::var_os("FACTORY_TEST_OPENCODE").unwrap());
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("test.state");
-        let (mut runtime, _) = Runtime::start(&db, Some(&binary)).await.unwrap();
+        let (mut runtime, _) = Runtime::start(&db, Some(&binary), None).await.unwrap();
         let key_path = dir.path().join("test.state.opencode/model.key");
         let first_key = fs::read(&key_path).unwrap();
         let url = runtime.url();
         let password = runtime.password.clone();
-        assert!(Runtime::start(&db, Some(&binary)).await.is_err());
+        assert!(Runtime::start(&db, Some(&binary), None).await.is_err());
         runtime.child.as_mut().unwrap().kill().await.unwrap();
         // Stop waiting once the supervised replacement accepts the same route.
         let verify = async {
@@ -357,7 +372,7 @@ mod tests {
         };
         runtime.shutdown().await;
         drop(runtime);
-        let (mut restarted, _) = Runtime::start(&db, Some(&binary)).await.unwrap();
+        let (mut restarted, _) = Runtime::start(&db, Some(&binary), None).await.unwrap();
         assert_eq!(fs::read(&key_path).unwrap(), first_key);
         factory_platform::ensure_private(&key_path).unwrap();
         restarted.shutdown().await;

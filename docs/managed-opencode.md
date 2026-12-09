@@ -182,8 +182,14 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    des Aufgabendialogs setzen; bei einem neuen Direct in dessen Modellauswahl
    den dem Zugang zugeordneten Runner wählen.
 
-Das Factory-Standardmodell und der zentral ausgeführte Merger verwenden
-weiterhin einen nicht lokalen Zugang. Ist eine Rolle auf Claude Agent festgelegt,
+Bei einer lokalen Factory können auch das Factory-Standardmodell und der zentral
+ausgeführte Merger Claude Agent verwenden. Dafür `factoryd` mit
+`--claude-agent-config-dir <absoluter Pfad, z. B. ~/.claude>` auf demselben Rechner
+und mit demselben Benutzer starten, der in Claude Code angemeldet ist. Das
+Factory-eigene OpenCode verbindet Claude Agent dann selbst; die Factory speichert
+oder überträgt dabei kein Claude-Token. Ohne diese Option lehnt der Merger einen
+Claude-Agent-Auftrag mit einem Hinweis ab. Auf einem entfernten Server ist das
+nicht möglich. Ist eine Rolle auf Claude Agent festgelegt,
 wird der Intent ausschließlich auf dem zugeordneten Runner gestartet. Ist dieser
 offline, bleiben seine zuletzt erkannten Modelle sichtbar und der Intent wartet.
 Es gibt keinen automatischen Kontowechsel. Meldet OpenCode ein Modell nicht mehr,
