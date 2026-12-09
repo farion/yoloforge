@@ -2149,17 +2149,14 @@ impl App {
 
     fn log_contents(&mut self, ui: &mut egui::Ui) {
         self.runner_process_logs.poll(&self.server, &self.local_runners, ui.ctx());
-        let events = self.events.clone();
         let mut runners = std::collections::BTreeMap::new();
         runners.extend(self.local_runners.iter().filter(|runner| runner.server == self.server)
             .map(|runner| (runner.id, runner.name.clone())));
         if let Some(snapshot) = &self.snapshot {
             runners.extend(snapshot.runners.iter().map(|r| (r.id, r.name.clone())));
         }
-        for event in &events {
-            if let LogSource::Runner(id) = log_event_source(event) {
-                runners.entry(id).or_insert_with(|| id.to_string());
-            }
+        for id in &self.events.runners {
+            runners.entry(*id).or_insert_with(|| id.to_string());
         }
         for (_, id, _, _) in &self.runner_log {
             runners.entry(*id).or_insert_with(|| id.to_string());
@@ -2211,45 +2208,22 @@ impl App {
                 ui.label(crate::tr!("Severity"));
             });
         });
-        use crate::diagnostics::Severity;
+        use crate::{diagnostics::Severity, log_view::Row};
         let mut rows: Vec<_> = self.action_errors.iter()
-            .map(|(time, message)| (*time, LogSource::Gui, Severity::Error, message.clone())).collect();
-        rows.extend(self.connection_log.iter().map(|(time, level, message)| (*time, LogSource::Gui, *level, message.clone())));
-        rows.extend(self.runner_log.iter().map(|(time, id, level, message)| (*time, LogSource::Runner(*id), *level, message.clone())));
-        rows.extend(self.runner_process_logs.rows.iter().map(|row|
-            (0, LogSource::Runner(row.runner), row.severity, row.message.clone())));
-        rows.extend(self.client_error.iter().chain(&self.instance_error).map(|error| (0, LogSource::Gui, Severity::Error, error.clone())));
+            .map(|(time, message)| Row(*time, LogSource::Gui, Severity::Error, message.clone().into())).collect();
+        rows.extend(self.connection_log.iter().map(|(time, level, message)| Row(*time, LogSource::Gui, *level, message.clone().into())));
+        rows.extend(self.runner_log.iter().map(|(time, id, level, message)| Row(*time, LogSource::Runner(*id), *level, message.clone().into())));
+        rows.extend(self.client_error.iter().chain(&self.instance_error).map(|error| Row(0, LogSource::Gui, Severity::Error, error.clone().into())));
         rows.extend(self.tabs.iter().flat_map(|tab| tab.archive_errors.values().map(|error|
-            (0, LogSource::Gui, Severity::Error, format!("OpenCode · {}: {error}", tab.title)))));
-        rows.extend(self.task_errors.iter().map(|(id, (_, error))| (0, LogSource::Gui, Severity::Error, format!("{id}: {error}"))));
-        rows.extend(events.iter().map(|e| (e.created_unix_ms, log_event_source(e), crate::diagnostics::event_severity(e), log_event_message(e))));
-        rows.sort_by_key(|row| std::cmp::Reverse(row.0));
+            Row(0, LogSource::Gui, Severity::Error, format!("OpenCode · {}: {error}", tab.title).into()))));
+        rows.extend(self.task_errors.iter().map(|(id, (_, error))| Row(0, LogSource::Gui, Severity::Error, format!("{id}: {error}").into())));
+        self.log_view.update(&self.events, self.runner_process_logs.revision, &self.runner_process_logs.rows,
+            rows, self.log_source, self.log_severity);
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-log-area"), ui.available_rect_before_wrap()));
         egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(10).show(ui, |ui| {
             ui.style_mut().override_font_id = Some(egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE));
-            egui::ScrollArea::vertical()
-                .id_salt(("component-log", self.log_source, self.log_severity))
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    let mut visible = false;
-                    for (time, source, severity, message) in rows.into_iter().filter(|r|
-                        self.log_source.is_none_or(|source| source == r.1) && self.log_severity.includes(r.2)) {
-                        visible = true;
-                        let time = if time == 0 { "—".into() } else { timestamp(time) };
-                        let prefix = format!("{time}  [{}]  [{}]  ", severity.label(), source_name(source));
-                        let line = format!("{prefix}{}", message.replace('\n', &format!("\n{prefix}")));
-                        let color = match severity {
-                            Severity::Error => RED, Severity::Warn => AMBER,
-                            Severity::Debug => MUTED, Severity::Info => ui.visuals().text_color(),
-                        };
-                        ui.add(egui::Label::new(egui::RichText::new(line).color(color)).wrap().selectable(true));
-                    }
-                    if !visible {
-                        ui.colored_label(MUTED, crate::tr!("Keine Logeinträge für diese Auswahl."));
-                    }
-                });
+            self.log_view.show(ui, source_name);
         });
     }
     fn session_sidebar(&mut self, ctx: &egui::Context) {
@@ -4207,7 +4181,7 @@ pub(crate) enum LogSource {
     Runner(RunnerId),
 }
 
-fn log_event_source(event: &FactoryEvent) -> LogSource {
+pub(crate) fn log_event_source(event: &FactoryEvent) -> LogSource {
     let payload = &event.payload;
     // Pending/created commands show Factory scheduling, not runner activity.
     if event.kind == "command.updated" && matches!(payload["state"].as_str(), Some("accepted" | "succeeded" | "failed")) {
@@ -4218,7 +4192,7 @@ fn log_event_source(event: &FactoryEvent) -> LogSource {
     LogSource::Factory
 }
 
-fn log_event_message(event: &FactoryEvent) -> String {
+pub(crate) fn log_event_message(event: &FactoryEvent) -> String {
     let payload = &event.payload;
     let description = event.kind.as_str();
     let state = payload["state"].as_str();
