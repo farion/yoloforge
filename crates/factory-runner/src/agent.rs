@@ -933,14 +933,18 @@ async fn advance(
                 && matches!(&previous.result, Some(CommandOutput::Agent { agent })
                     if agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT));
             ensure!(previous.archive.finished || unsent, "Continuation predecessor archive is incomplete");
+            let waiting = refresh_session_questions(client, record).await?;
+            tokio::task::block_in_place(|| journal.save(record))?;
             if let Some(progress) = continuation_busy(client, &command).await? {
                 // The predecessor can be active precisely because a native
                 // factory_handoff permission is awaiting its automatic reply.
                 // Keep delivering questions while the next prompt is unsent;
                 // otherwise both sides wait forever.
-                refresh_session_questions(client, record).await?;
-                tokio::task::block_in_place(|| journal.save(record))?;
                 return Ok(progress);
+            }
+            if waiting > 0 {
+                return Ok(progress(&command, AgentPhase::Starting,
+                    format!("OpenCode hat {waiting} offene Fragen oder Tool-Freigaben in {session_id}. Der Folgeprompt wurde noch nicht gesendet.")));
             }
             for kind in ["inbox", "form", "permission"] {
                 ensure!(
@@ -1565,6 +1569,8 @@ mod tests {
         }
         active.store(false, Ordering::SeqCst);
         assert!(continuation_busy(&client, &command).await.unwrap().is_none());
+        assert_eq!(refresh_session_questions(&client, &mut record).await.unwrap(), 1,
+            "A native restart must not hide the permission that still needs its automatic reply");
         server.abort();
     }
 
