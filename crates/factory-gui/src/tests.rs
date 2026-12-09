@@ -9361,6 +9361,45 @@ fn intent_delete_dialog_fits_its_content_and_only_scrolls_on_overflow() {
 }
 
 #[test]
+fn offline_intent_restart_is_only_in_the_session_header_menu() {
+    let mut app = fixture();
+    let ticket = app.snapshot.as_ref().unwrap().tickets[0].id;
+    let revision = app.snapshot.as_ref().unwrap().tickets[0].revision;
+    app.view_intent(ticket);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = Vec::new();
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let label = crate::tr!("Auf anderem Runner neu starten …");
+    let button = egui::Id::new("test-session-offline-restart");
+    app.offline_restart_revisions.insert(ticket, revision);
+    for _ in 0..3 {
+        let text = draw(&mut app, vec![]);
+        assert!(!text.iter().any(|line| line.contains(crate::tr!("Auf anderem Runner neu starten"))));
+    }
+    let more: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-session-more"))).unwrap();
+    app.offline_restart_revisions.insert(ticket, Revision(revision.0 + 1));
+    draw(&mut app, click_events(more.center()));
+    assert!(!draw(&mut app, vec![]).iter().any(|line| line == label));
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(button)).is_none());
+
+    app.offline_restart_revisions.insert(ticket, revision);
+    draw(&mut app, vec![]);
+    assert!(draw(&mut app, vec![]).iter().any(|line| line == label));
+    let restart: egui::Rect = ctx.data(|d| d.get_temp(button)).unwrap();
+    draw(&mut app, click_events(restart.center()));
+    assert!(matches!(app.dialog, Some(Dialog::RestartOfflineIntent { ticket: id, revision: rev, .. })
+        if id == ticket && rev == revision));
+    assert!(app.settings.pending.is_empty(), "Opening the dialog must not request a restart");
+}
+
+#[test]
 fn offline_intent_restart_is_compact_and_requires_confirmation() {
     for size in [egui::vec2(420.0, 360.0), egui::vec2(1200.0, 900.0)] {
         let mut app = fixture();

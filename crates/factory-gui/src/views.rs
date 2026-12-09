@@ -2401,14 +2401,6 @@ impl App {
                 }
             }
             self.intent_problems(ui, &snapshot, problems);
-            if let Some(revision) = self.offline_restart_revisions.get(&id).copied()
-                .filter(|revision| snapshot.tickets.iter().any(|ticket| ticket.id == id && ticket.revision == *revision)) {
-                if design::button(ui, egui::Button::new(crate::tr!("Auf anderem Runner neu starten")),
-                    design::offline(self.online)).clicked() {
-                    self.dialog = Some(Dialog::RestartOfflineIntent { ticket: id, revision,
-                        summary: crate::tr!("Der ursprüngliche Runner ist offline.").into() });
-                }
-            }
         }
         if let Some(id) = intent.filter(|_| show_details) {
             self.intent_overview_tab(ui, index, id);
@@ -3020,6 +3012,18 @@ impl App {
             let supported = server_supports(s, INTENT_ACTION_CAPABILITY);
             let base = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending));
             ui.separator();
+            if let Some(revision) = self.offline_restart_revisions.get(&ticket.id).copied()
+                .filter(|revision| s.tickets.iter().any(|row| row.id == ticket.id && row.revision == *revision))
+            {
+                let item = session_menu_item(ui, crate::tr!("Auf anderem Runner neu starten …"), design::offline(self.online));
+                #[cfg(test)]
+                ui.data_mut(|data| data.insert_temp(egui::Id::new("test-session-offline-restart"), item.rect));
+                if item.clicked() {
+                    self.dialog = Some(Dialog::RestartOfflineIntent { ticket: ticket.id, revision,
+                        summary: crate::tr!("Der ursprüngliche Runner ist offline.").into() });
+                    return true;
+                }
+            }
             self.intent_management_actions(ui, s, ticket, true);
             for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {
                 // Use the dedicated discussion handoff to preserve discussion history.
