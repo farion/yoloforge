@@ -12,6 +12,19 @@ fn selected_project_for_view(query: &desktop_reads::ViewQuery, projects: &[Proje
     query.navigation_project.or(query.project).or_else(||projects.first().map(|p|p.id))
 }
 
+fn missing_project_details(
+    view: &desktop_reads::ViewResponse,
+    selected: Option<ProjectId>,
+    details: &std::collections::BTreeMap<ProjectId, Project>,
+) -> Vec<ProjectId> {
+    view.snapshot.projects.iter().filter(|project| {
+        // A missing picker entry is not a negative answer. Older views omit
+        // this metadata; resolve artwork for their projects by global ID too.
+        (selected == Some(project.id) || view.project_picker.get(&project.id).is_none_or(|entry| entry.has_logo))
+            && !details.get(&project.id).is_some_and(|detail| detail.revision == project.revision)
+    }).map(|project| project.id).collect()
+}
+
 fn attach_project_details(projects: &mut [Project], details: &std::collections::BTreeMap<ProjectId,Project>) {
     for metadata in projects {
         if let Some(project)=details.get(&metadata.id).filter(|p|p.revision==metadata.revision) {
@@ -412,22 +425,19 @@ impl Backend {
                         }
                         unsupported_scroll_reported=false;
                         if *scope.borrow()!=query { first=true; continue; }
-                         // Keep artwork out of the byte-bounded list response. Fetch
-                         // details only for the selected project and artwork cache misses.
+                         // Keep artwork out of the byte-bounded list response and
+                         // resolve cache misses by global project ID, not view scope.
                          let mut view=window.receive(&query,view);
                          project_details.retain(|id, detail| view.snapshot.projects.iter()
                              .any(|p| p.id == *id && p.revision == detail.revision));
                          let selected = selected_project_for_view(&query, &view.snapshot.projects);
-                         let missing = view.snapshot.projects.iter().filter(|p| {
-                             (selected == Some(p.id) || view.project_picker.get(&p.id).is_some_and(|entry| entry.has_logo))
-                                 && !project_details.contains_key(&p.id)
-                         }).map(|p| p.id).collect::<Vec<_>>();
+                          let missing = missing_project_details(&view, selected, &project_details);
                          let fetch = async {
                              for batch in missing.chunks(6) {
                                  let mut requests = tokio::task::JoinSet::new();
                                  for &id in batch {
                                      let client = client.clone();
-                                     requests.spawn(async move { client.desktop_project_detail(id).await });
+                                      requests.spawn(async move { client.project(id).await });
                                  }
                                  while let Some(result) = requests.join_next().await {
                                      if let Ok(Ok(project)) = result { project_details.insert(project.id, project); }
@@ -1307,6 +1317,35 @@ mod indexed_reads_tests {
         assert_eq!(requests[0], query);
         assert_eq!(requests[1..].iter().map(|q| q.before_key.unwrap()).collect::<Vec<_>>(), [76, 52, 28, 4]);
         assert!(requests.into_iter().all(|q| crate::scroll_window::scope(q) == query));
+    }
+
+    #[test]
+    fn picker_resolves_all_unmarked_projects_independently_of_the_active_project() {
+        use factory_protocol::desktop_reads::ProjectPickerEntry;
+
+        let app = crate::tests::fixture();
+        let snapshot = app.snapshot.as_ref().unwrap();
+        let mut view = crate::scroll_window::tests::page(snapshot, 100);
+        let active = view.snapshot.projects[0].id;
+        let mut other = view.snapshot.projects[0].clone();
+        other.id = ProjectId::new();
+        other.logo = None;
+        view.snapshot.projects.push(other.clone());
+
+        let mut details = std::collections::BTreeMap::new();
+        assert_eq!(missing_project_details(&view, Some(active), &details), [active, other.id]);
+        assert_eq!(missing_project_details(&view, Some(other.id), &details), [active, other.id]);
+
+        other.logo = Some(ProjectLogo { png_base64: "other-logo".into() });
+        details.insert(other.id, other.clone());
+        assert_eq!(missing_project_details(&view, Some(active), &details), [active]);
+        attach_project_details(&mut view.snapshot.projects, &details);
+        assert_eq!(view.snapshot.projects[1].logo, other.logo);
+
+        view.snapshot.projects[1].revision.0 += 1;
+        assert_eq!(missing_project_details(&view, Some(active), &details), [active, other.id]);
+        view.project_picker.insert(other.id, ProjectPickerEntry::default());
+        assert_eq!(missing_project_details(&view, Some(active), &details), [active]);
     }
 
     #[test]
