@@ -39,7 +39,7 @@ pub(super) fn list_select(db: &Connection,sql: &str,values: impl pg::Params) -> 
 const HEADER: &str = "id,stream_id,runner_id,ownership_epoch::text AS ownership_epoch,
     kind,state,intent_key,created_ms::text AS created_ms";
 
-fn integer(row: &pg::Row,column: &str) -> pg::Result<u64> {
+pub(super) fn integer(row: &pg::Row,column: &str) -> pg::Result<u64> {
     row.get::<_,String>(column)?.parse().map_err(|_|pg::Error::Conversion)
 }
 

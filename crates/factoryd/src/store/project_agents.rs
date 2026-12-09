@@ -1,4 +1,4 @@
-use super::*;
+use super::{command_storage::integer, *};
 use factory_protocol::project_agents::{AgentSession, Assignment, CleanupStatus, DeletionReport, DeleteSessions, ProjectAgents, SessionDeletion};
 
 // Current assignments, not recent command history. A question keeps its
@@ -37,7 +37,7 @@ const SESSIONS: &str = "WITH turns AS ({turns}), roots AS (
 )
 SELECT role,root,id,CASE WHEN state='accepted' AND phase='waiting_input' THEN 'waiting_input'
     WHEN state='accepted' AND phase='finalizing' THEN 'finalizing'
-    ELSE state END,created_ms FROM roots ORDER BY role,rank";
+    ELSE state END,created_ms::text AS created_ms FROM roots ORDER BY role,rank";
 
 // Every turn on the root must be terminal, of the same role and project, and
 // have no pending input. Exclude live references used to perform Intent work.
@@ -58,6 +58,15 @@ const DELETE_SCOPE: &str = "WITH turns AS ({turns})
       AND NOT EXISTS(SELECT 1 FROM tickets ticket WHERE ticket.project_id=$1 AND ticket.requested_session=t.root
           AND NOT ticket.draft AND factory_intent_lifecycle(ticket.status) NOT IN ('done','cancelled'))
     ON CONFLICT(root_id) DO NOTHING";
+
+const NEXT_DELETION: &str = "SELECT j.root_id,c.id,c.ownership_epoch::text AS ownership_epoch,
+        EXISTS(SELECT 1 FROM commands k LEFT JOIN command_agents ka ON ka.command_id=k.id
+            WHERE COALESCE(ka.continuation_root,k.id)=j.root_id AND
+                (EXISTS(SELECT 1 FROM archive_status ar WHERE ar.command_id=k.id)
+                 OR EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=k.id AND e.entity_state='accepted')))
+    FROM project_agent_session_deletions j JOIN commands c ON c.id=j.execution_id
+    WHERE c.runner_id=$1 AND NOT j.complete AND j.retry_after_ms<=$2
+    ORDER BY j.retry_after_ms,c.rowid LIMIT 1";
 
 pub(super) fn deleting(tx: &Connection, root: CommandId) -> Result<bool> {
     Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM project_agent_session_deletions WHERE root_id=$1)",
@@ -83,7 +92,7 @@ impl Store {
             Ok(AgentSession {role: row.get(0)?,
                 root: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
                 latest: row.get::<_,String>(2)?.parse().map_err(|_|pg::Error::Conversion)?,
-                state: row.get(3)?,created_unix_ms: row.get(4)?})
+                state: row.get(3)?,created_unix_ms: integer(row, "created_ms")?})
         })?.collect::<pg::Result<Vec<_>>>()?;
         result.cleanup = tx.prepare(&format!("SELECT {ROLE},count(*),MAX(j.error)
             FROM project_agent_session_deletions j JOIN commands c ON c.id=j.root_id
@@ -111,16 +120,9 @@ impl Store {
 
     pub fn next_project_agent_session_deletion(&self, runner: RunnerId) -> Result<Option<SessionDeletion>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        Ok(db.query_row("SELECT j.root_id,c.id,c.ownership_epoch,
-                EXISTS(SELECT 1 FROM commands k LEFT JOIN command_agents ka ON ka.command_id=k.id
-                    WHERE COALESCE(ka.continuation_root,k.id)=j.root_id AND
-                        (EXISTS(SELECT 1 FROM archive_status ar WHERE ar.command_id=k.id)
-                         OR EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=k.id AND e.entity_state='accepted')))
-            FROM project_agent_session_deletions j JOIN commands c ON c.id=j.execution_id
-            WHERE c.runner_id=$1 AND NOT j.complete AND j.retry_after_ms<=$2
-            ORDER BY j.retry_after_ms,c.rowid LIMIT 1", params![runner.to_string(), crate::unix_ms()], |row|
+        Ok(db.query_row(NEXT_DELETION, params![runner.to_string(), crate::unix_ms()], |row|
             Ok(SessionDeletion {root: row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
-                execution: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?, ownership_epoch: row.get(2)?,
+                execution: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?, ownership_epoch: integer(row, "ownership_epoch")?,
                 may_have_native_session: row.get(3)?})).optional()?)
     }
 
@@ -153,4 +155,12 @@ impl Store {
             JOIN commands c ON c.id=e.command_id WHERE e.command_id=$1 AND c.runner_id=$2 AND e.workspace_path<>''",
             params![command.to_string(), FACTORY_EXECUTOR_ID], |row| row.get(0)).optional()?.ok_or(StoreError::NotFound)?)
     }
+}
+
+#[test]
+fn stateless_agent_session_queries_project_unsigned_command_values_as_text() {
+    // Command timestamps and ownership epochs are NUMERIC(20,0), not BIGINT.
+    // Returning text lets the shared command decoder retain the full u64 range.
+    assert!(SESSIONS.contains("created_ms::text AS created_ms"));
+    assert!(NEXT_DELETION.contains("c.ownership_epoch::text AS ownership_epoch"));
 }
