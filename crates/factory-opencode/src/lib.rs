@@ -594,6 +594,22 @@ impl OpenCodeClient {
         ensure!(self.session(id).await?.is_none(), "OpenCode session removal not confirmed");
         Ok(())
     }
+
+    /// Delete only an idle Factory-owned session at the expected location.
+    /// Missing sessions make a lost delete receipt safe to retry.
+    pub async fn delete_idle_factory_session(&self, id: &str, owner: &str,
+        matches_location: impl FnOnce(&serde_json::Value) -> bool) -> Result<()> {
+        let Some(session) = self.session(id).await? else { return Ok(()); };
+        ensure!(matches_factory_session(&session, id, owner) && matches_location(&session),
+            "OpenCode-Session entspricht nicht der registrierten Ausführung");
+        ensure!(!self.active(id).await?, "OpenCode-Session ist noch aktiv");
+        for kind in ["inbox", "form", "permission"] {
+            ensure!(self.session_items(id, kind).await?.as_array().is_some_and(|items| items.is_empty()),
+                "OpenCode-Session hat noch offene Eingaben");
+        }
+        self.ensure_no_session_children(id).await?;
+        self.delete_session(id).await
+    }
     /// Session deletion cascades to children. Refuse rather than erase an unscoped fork.
     pub async fn ensure_no_session_children(&self, id: &str) -> Result<()> {
         safe_id(id)?;
@@ -1077,3 +1093,35 @@ impl std::fmt::Display for ObservationReadFailed {
     }
 }
 impl std::error::Error for ObservationReadFailed {}
+fn matches_factory_session(session: &serde_json::Value, id: &str, owner: &str) -> bool {
+    session["id"] == id && session["metadata"]["factory_command"] == owner
+}
+
+#[cfg(test)]
+#[test]
+fn cleanup_rejects_an_unowned_or_mismatched_session() {
+    let session = serde_json::json!({"id":"ses_owner","metadata":{"factory_command":"owner"}});
+    assert!(matches_factory_session(&session, "ses_owner", "owner"));
+    assert!(!matches_factory_session(&session, "ses_other", "owner"));
+    assert!(!matches_factory_session(&session, "ses_owner", "other"));
+    assert!(!matches_factory_session(&serde_json::json!({"id":"ses_owner"}), "ses_owner", "owner"));
+}
+
+#[tokio::test]
+async fn cleanup_does_not_send_delete_for_an_active_session() {
+    use axum::{routing::get, Json, Router};
+    use serde_json::json;
+    let server = Router::new()
+        .route("/api/session/ses_owner", get(|| async { Json(json!({"data": {
+            "id":"ses_owner", "metadata":{"factory_command":"owner"}, "location":{"directory":"/owned"}
+        }})) }))
+        .route("/api/session/active", get(|| async { Json(json!({"data":{"ses_owner":{}}})) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let client = OpenCodeClient::from_credentials(url, "cleanup-test".into()).unwrap();
+    let error = client.delete_idle_factory_session("ses_owner", "owner", |session|
+        session["location"]["directory"] == "/owned").await.unwrap_err();
+    server.abort();
+    assert_eq!(error.to_string(), "OpenCode-Session ist noch aktiv");
+}

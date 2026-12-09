@@ -301,6 +301,21 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
     let mut after=None;
     while !stopping.load(Ordering::Relaxed) {
         interval.tick().await;
+        let runner = factoryd::store::factory_merger::actor();
+        if let Ok(Some(job)) = tokio::task::block_in_place(|| store.next_project_agent_session_deletion(runner)) {
+            let result = async {
+                if job.may_have_native_session {
+                    let directory = tokio::task::block_in_place(|| store.factory_agent_session_directory(job.execution)).map_err(store_error)?;
+                    client.delete_idle_factory_session(&agent_session_id(job.root), &job.root.to_string(),
+                        |session| session["location"]["directory"] == directory).await?;
+                }
+                Ok::<_, anyhow::Error>(())
+            }.await;
+            let report = factory_protocol::project_agents::DeletionReport { error: result.err().map(|e| e.to_string()) };
+            if let Err(error) = tokio::task::block_in_place(|| store.report_project_agent_session_deletion(runner, job.root, report)) {
+                eprintln!("Integrator session deletion deferred: {error:?}");
+            }
+        }
         let jobs=tokio::task::block_in_place(||store.factory_merger_executions(after.clone()));
         let Ok(jobs)=jobs else {eprintln!("Factory Merger queue unavailable");continue;};
         after=jobs.last().map(|e|(e.rowid,e.command.id.to_string()));

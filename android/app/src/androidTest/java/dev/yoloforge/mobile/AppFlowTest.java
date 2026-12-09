@@ -496,8 +496,9 @@ public final class AppFlowTest {
             assertFilterTabs(0,"Offen (1)","Geschlossen (0)");
             click("Geschlossen (0)");assertFilterTabs(1,"Offen (1)","Geschlossen (0)");
             click("Offen (1)");
-            click("Navigation öffnen");click("Projektaktivität");
-            assertFilterTabs(0,"Aktiv","Verlauf");
+            factory.reply("/v1/projects/demo/agents",200,"{\"implementer\":[],\"reviewer\":[],\"sessions\":[],\"cleanup\":{}}");
+            click("Navigation öffnen");click("Agenten");
+            click("Implementer");assertNotNull(windowControl("Keine aktiven Intents.",false,true));
         });
     }
 
@@ -522,7 +523,7 @@ public final class AppFlowTest {
         });
     }
 
-    @Test public void directAndProjectActivityCardsUseTheIntentListLayout() throws Exception {
+    @Test public void directsKeepTheirListLayoutAndAgentTilesOpenAssignments() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
             sample.put("directs",new org.json.JSONArray("""
@@ -552,10 +553,13 @@ public final class AppFlowTest {
             factory.reply(SNAPSHOT,200,reply.toString());
             click("Offen (5)");
             assertFilterTabs(0,"Offen (5)","Archiviert (8)");
-            click("Navigation öffnen");click("Projektaktivität");
-            assertFilterTabs(0,"Aktiv (32)","Verlauf (0)");
-            assertIntentPill("Projekt prüfen","Wird gestartet",FactoryStyle.BLUE);
-            assertLabel("Projektstand lesen");
+            factory.reply("/v1/projects/demo/agents",200,"""
+                {"implementer":[{"id":"intent","title":"Testintent"}],"reviewer":[],"sessions":[],"cleanup":{}}
+                """);
+            click("Navigation öffnen");click("Agenten");
+            click("Implementer");
+            View assigned=windowControl("Testintent",false,true);
+            tap(center(assigned));waitLabel("Testintent");
         });
     }
 
@@ -2065,7 +2069,7 @@ public final class AppFlowTest {
             selectProject("Projekt auswählen","Android acceptance");assertLabel("Overview");assertLabel("Projektlogo: Android acceptance");
             click("Neuer Intent");waitView("Was soll bearbeitet werden?",true);click("Zurück");
             click("Navigation öffnen");click("Sessions");waitView("Android UI acceptance",false);
-            click("Navigation öffnen");click("Projektaktivität");assertLabel("Projektaktivität");
+            click("Navigation öffnen");click("Agenten");assertLabel("Agenten");
             click("Navigation öffnen");click("Infrastructure");waitLabel("Android fixture");
             click("Navigation öffnen");click("Log");waitLogLine("[Factory]  question.created");
             click("Navigation öffnen");click("Sessions");click("Android UI acceptance");waitLabel("OpenCode");

@@ -1,0 +1,156 @@
+use super::*;
+use factory_protocol::project_agents::{AgentSession, Assignment, CleanupStatus, DeletionReport, DeleteSessions, ProjectAgents, SessionDeletion};
+
+// Current assignments, not recent command history. A question keeps its
+// Implementer assigned; a queued Intent or one handed to Review does not.
+const ASSIGNMENTS: &str = "SELECT t.id,COALESCE(t.intent_title,t.title),a.role
+    FROM tickets t
+    JOIN commands c ON c.id=t.execution_command OR c.id=(SELECT v.reviewer_id FROM validations v
+        WHERE v.ticket_id=t.id ORDER BY v.rowid DESC LIMIT 1)
+    LEFT JOIN command_agents a ON a.command_id=c.id
+    WHERE t.project_id=$1 AND NOT t.draft
+      AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+      AND c.state='accepted' AND c.kind='run_agent'
+      AND ((COALESCE(a.role,'')='' AND c.id=t.execution_command AND NOT COALESCE(a.discussion,false)
+          AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked'))
+        OR (a.role='reviewer' AND factory_intent_lifecycle(t.status)='validating'))
+    ORDER BY t.rowid DESC";
+
+const ROLE: &str = "CASE a.role
+        WHEN 'orchestrator-question' THEN 'orchestrator'
+        WHEN 'orchestrator-memory' THEN 'memorizer'
+        WHEN 'release-agent' THEN 'engineer'
+        ELSE a.role END";
+const TURNS: &str = "SELECT {role} AS role,
+        COALESCE(a.continuation_root,c.id) AS root,c.id,c.state,c.created_ms,c.rowid,p.phase,
+        ROW_NUMBER() OVER (PARTITION BY COALESCE(a.continuation_root,c.id) ORDER BY c.rowid DESC) AS turn
+    FROM commands c JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
+    LEFT JOIN command_progress p ON p.command_id=c.id
+    WHERE s.project_id=$1 AND c.kind='run_agent' AND (
+        a.role IN ('orchestrator','orchestrator-question','memorizer','orchestrator-memory','supervisor')
+        OR (a.role='merger' AND c.runner_id=$2 AND NOT a.direct_merge_prompt)
+        OR (a.role='release-agent' AND EXISTS(SELECT 1 FROM release_agents ra JOIN directs d ON d.id=ra.direct_id WHERE d.stream_id=s.id)))";
+
+const SESSIONS: &str = "WITH turns AS ({turns}), roots AS (
+    SELECT *, ROW_NUMBER() OVER (PARTITION BY role ORDER BY (state IN ('accepted','pending')) DESC,rowid DESC) AS rank
+    FROM turns WHERE turn=1 AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions d WHERE d.root_id=turns.root)
+)
+SELECT role,root,id,CASE WHEN state='accepted' AND phase='waiting_input' THEN 'waiting_input'
+    WHEN state='accepted' AND phase='finalizing' THEN 'finalizing'
+    ELSE state END,created_ms FROM roots ORDER BY role,rank";
+
+// Every turn on the root must be terminal, of the same role and project, and
+// have no pending input. Exclude live references used to perform Intent work.
+const DELETE_SCOPE: &str = "WITH turns AS ({turns})
+    INSERT INTO project_agent_session_deletions(root_id,execution_id)
+    SELECT t.root,t.id FROM turns t WHERE t.turn=1 AND t.role=$3
+      AND EXISTS(SELECT 1 FROM turns newer WHERE newer.turn=1 AND newer.role=t.role AND newer.rowid>t.rowid
+          AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions j WHERE j.root_id=newer.root))
+      AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.root_command_id=t.root AND d.state='open')
+      AND NOT EXISTS(SELECT 1 FROM project_mergers m JOIN command_agents a ON a.command_id=m.command_id
+          WHERE COALESCE(a.continuation_root,m.command_id)=t.root)
+      AND NOT EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+          JOIN streams s ON s.id=c.stream_id
+          WHERE COALESCE(a.continuation_root,c.id)=t.root AND (
+              c.state NOT IN ('succeeded','failed') OR s.project_id<>$1 OR ({role})<>$3 OR a.direct_merge_prompt
+              OR a.provider_id=$4 OR c.runner_id<>(SELECT runner_id FROM commands WHERE id=t.id)
+              OR EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','answer_queued'))))
+      AND NOT EXISTS(SELECT 1 FROM tickets ticket WHERE ticket.project_id=$1 AND ticket.requested_session=t.root
+          AND NOT ticket.draft AND factory_intent_lifecycle(ticket.status) NOT IN ('done','cancelled'))
+    ON CONFLICT(root_id) DO NOTHING";
+
+pub(super) fn deleting(tx: &Connection, root: CommandId) -> Result<bool> {
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM project_agent_session_deletions WHERE root_id=$1)",
+        [root.to_string()], |row| row.get(0))?)
+}
+
+impl Store {
+    pub fn project_agents(&self, project: ProjectId) -> Result<ProjectAgents> {
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        super::relational::load_project(&tx, project)?;
+        let mut result = ProjectAgents::default();
+        for row in tx.prepare(ASSIGNMENTS)?.query_map([project.to_string()], |row| {
+            Ok((Assignment { id: row.get::<_, String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+                title: row.get(1)? }, row.get::<_,Option<String>>(2)?))
+        })? {
+            let (assignment, role) = row?;
+            let list = if role.as_deref()==Some("reviewer") {&mut result.reviewer} else {&mut result.implementer};
+            if !list.iter().any(|a| a.id==assignment.id) { list.push(assignment); }
+        }
+        let turns = TURNS.replace("{role}", ROLE);
+        result.sessions = tx.prepare(&SESSIONS.replace("{turns}", &turns))?.query_map(params![project.to_string(), FACTORY_EXECUTOR_ID], |row| {
+            Ok(AgentSession {role: row.get(0)?,
+                root: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
+                latest: row.get::<_,String>(2)?.parse().map_err(|_|pg::Error::Conversion)?,
+                state: row.get(3)?,created_unix_ms: row.get(4)?})
+        })?.collect::<pg::Result<Vec<_>>>()?;
+        result.cleanup = tx.prepare(&format!("SELECT {ROLE},count(*),MAX(j.error)
+            FROM project_agent_session_deletions j JOIN commands c ON c.id=j.root_id
+            JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
+            WHERE s.project_id=$1 AND NOT j.complete GROUP BY 1"))?.query_map([project.to_string()], |row|
+                Ok((row.get::<_,String>(0)?,CleanupStatus{pending:row.get(1)?,error:row.get(2)?})))?
+            .collect::<pg::Result<_>>()?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub fn delete_project_agent_sessions(&self, project: ProjectId, role: &str, body: DeleteSessions) -> Result<()> {
+        if !matches!(role, "orchestrator" | "merger" | "memorizer" | "supervisor" | "engineer") { return Err(StoreError::NotFound); }
+        self.mutate(body.request_id, &format!("project.agent.cleanup/{project}/{role}"), &body, |tx| {
+            super::relational::load_project(tx, project)?;
+            let turns = TURNS.replace("{role}", ROLE);
+            let busy: bool = tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM ({turns}) runs
+                WHERE role=$3 AND state IN ('pending','accepted'))"), params![project.to_string(), FACTORY_EXECUTOR_ID, role], |row| row.get(0))?;
+            if busy { return Err(StoreError::Invalid("Agent arbeitet noch. Alte Sessions können im Leerlauf gelöscht werden.")); }
+            tx.execute(&DELETE_SCOPE.replace("{turns}", TURNS).replace("{role}", ROLE),
+                params![project.to_string(), FACTORY_EXECUTOR_ID, role, factory_protocol::models::CLAUDE_AGENT_ACCESS])?;
+            Ok(())
+        })
+    }
+
+    pub fn next_project_agent_session_deletion(&self, runner: RunnerId) -> Result<Option<SessionDeletion>> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        Ok(db.query_row("SELECT j.root_id,c.id,c.ownership_epoch,
+                EXISTS(SELECT 1 FROM commands k LEFT JOIN command_agents ka ON ka.command_id=k.id
+                    WHERE COALESCE(ka.continuation_root,k.id)=j.root_id AND
+                        (EXISTS(SELECT 1 FROM archive_status ar WHERE ar.command_id=k.id)
+                         OR EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=k.id AND e.entity_state='accepted')))
+            FROM project_agent_session_deletions j JOIN commands c ON c.id=j.execution_id
+            WHERE c.runner_id=$1 AND NOT j.complete AND j.retry_after_ms<=$2
+            ORDER BY j.retry_after_ms,c.rowid LIMIT 1", params![runner.to_string(), crate::unix_ms()], |row|
+            Ok(SessionDeletion {root: row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+                execution: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?, ownership_epoch: row.get(2)?,
+                may_have_native_session: row.get(3)?})).optional()?)
+    }
+
+    pub fn report_project_agent_session_deletion(&self, runner: RunnerId, root: CommandId, report: DeletionReport) -> Result<()> {
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let complete: bool = tx.query_row("SELECT j.complete FROM project_agent_session_deletions j
+            JOIN commands c ON c.id=j.execution_id WHERE j.root_id=$1 AND c.runner_id=$2 FOR UPDATE OF j",
+            params![root.to_string(), runner.to_string()], |row| row.get(0)).optional()?.ok_or(StoreError::NotFound)?;
+        if complete { return Ok(()); }
+        if let Some(error) = report.error {
+            let error: String = error.chars().filter(|c| !c.is_control()).take(400).collect();
+            tx.execute("UPDATE project_agent_session_deletions SET error=$2,retry_after_ms=$3 WHERE root_id=$1",
+                params![root.to_string(), error, crate::unix_ms().saturating_add(60_000)])?;
+        } else {
+            let ids = "SELECT command_id FROM command_agents WHERE COALESCE(continuation_root,command_id)=$1";
+            for table in ["archive_messages", "archive_subagents", "archive_blob_chunks", "archive_blobs", "excerpts"] {
+                tx.execute(&format!("DELETE FROM {table} WHERE command_id IN ({ids})"), [root.to_string()])?;
+            }
+            // Keep final scan receipts and all workflow events for Intent history.
+            tx.execute("UPDATE project_agent_session_deletions SET complete=true,error=NULL WHERE root_id=$1", [root.to_string()])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn factory_agent_session_directory(&self, command: CommandId) -> Result<String> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        Ok(db.query_row("SELECT e.workspace_path FROM factory_merger_executions e
+            JOIN commands c ON c.id=e.command_id WHERE e.command_id=$1 AND c.runner_id=$2 AND e.workspace_path<>''",
+            params![command.to_string(), FACTORY_EXECUTOR_ID], |row| row.get(0)).optional()?.ok_or(StoreError::NotFound)?)
+    }
+}

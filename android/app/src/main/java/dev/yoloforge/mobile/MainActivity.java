@@ -87,7 +87,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private Section section=Section.OVERVIEW;
     private final SectionBackground sectionBackground=new SectionBackground();
     private boolean sessionArchive;
-    private int activityRole;
     private boolean overviewOnlyProject;
     private boolean overviewPreview=true;
     private boolean overviewSession;
@@ -193,7 +192,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         getOnBackPressedDispatcher().addCallback(this,detailNavigation);
         getOnBackPressedDispatcher().addCallback(this,drawerBack);
         if(saved!=null){restoreBase=saved.getString("factory");selectProject(saved.getString("project"));restoreCompose=saved.getBoolean("compose");archiveCommand=saved.getString("archive");archiveAfter=saved.getLong("archiveAfter");if(saved.containsKey("archiveRevision"))archiveRevision=saved.getLong("archiveRevision");}
-        if(saved!=null){String previous=saved.getString("section",Section.OVERVIEW.name());section=switch(previous){case "INBOX","NOTIFICATIONS" -> Section.OVERVIEW; case "DIAGNOSE" -> Section.LOG; default -> Section.valueOf(previous);};sessionArchive=saved.getBoolean("sessionArchive");activityRole=saved.getInt("activityRole");overviewOnlyProject=saved.getBoolean("overviewOnlyProject");}
+        if(saved!=null){String previous=saved.getString("section",Section.OVERVIEW.name());section=switch(previous){case "INBOX","NOTIFICATIONS" -> Section.OVERVIEW; case "DIAGNOSE" -> Section.LOG; default -> Section.valueOf(previous);};sessionArchive=saved.getBoolean("sessionArchive");overviewOnlyProject=saved.getBoolean("overviewOnlyProject");}
         if(saved!=null){openTicket=saved.getString("openTicket");openRun=saved.getString("openRun");overviewPreview=saved.getBoolean("overviewPreview",true);restoreEdit=saved.getString("editIntent");}
         if(saved!=null){
             overviewSession=saved.getBoolean("overviewSession");overviewStage=saved.getInt("overviewStage");
@@ -263,7 +262,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         eventRefreshScheduled=false;
         if(!snapshotDirty||!foreground||!online)return;
         if(eventRefreshRunning||loading!=null||flyout!=null||composing||deliveryInFlight||archiveImageDialog!=null||(!inlineDrafts.isEmpty()&&liveConversation==null)||
-            !Arrays.asList("Overview","Sessions","Intents","Intent","Projektaktivität","Infrastructure","Releases","Synchronisierung","Log","OpenCode").contains(screenTitle)){
+            !Arrays.asList("Overview","Sessions","Intents","Intent","Agenten","Infrastructure","Releases","Synchronisierung","Log","OpenCode").contains(screenTitle)){
             scheduleEventRefresh(1000);return;
         }
         snapshotDirty=false;
@@ -466,7 +465,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         truncate(heading);
         if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        if(Arrays.asList("Overview","Intents","Sessions","Projektaktivität","Releases","Synchronisierung","Infrastructure").contains(title))
+        if(Arrays.asList("Overview","Intents","Sessions","Agenten","Releases","Synchronisierung","Infrastructure").contains(title))
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
         if(snapshot!=null&&!List.of("Anmeldung","Verbinden","Laden").contains(title)){
             iconButton(header,R.drawable.ic_gear,"App-Einstellungen",this::appSettings);
@@ -545,13 +544,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         intentShortcut(rows,project);
         navigationRow(rows,R.drawable.ic_list_checks,"Intents",section==Section.INTENTS,0,this::project);
         IntentFlow flow=new IntentFlow(snapshot);
-        LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",section==Section.SESSIONS,0,BLUE,()->sessionList(false));
+        LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",section==Section.SESSIONS,0,BLUE,this::sessionList);
         ImageButton quickDirect=iconButton(directsRow,R.drawable.ic_plus,"Neues Direct",()->{
             closeFlyout();createDirect();
         });
         quickDirect.setBackground(FactoryStyle.navigationActionBackground(this));
         actionAvailability(quickDirect,!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,"Neues Direct");
-        navigationRow(rows,R.drawable.ic_pulse,"Projektaktivität",section==Section.ACTIVITY,0,()->sessionList(true));
+        navigationRow(rows,R.drawable.ic_pulse,"Agenten",section==Section.ACTIVITY,0,this::projectAgents);
         if(flow.supports("project-releases-v1")){
             releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",section==Section.RELEASES,0,AMBER,this::releases);
             releaseMenuRunning=false;
@@ -1243,8 +1242,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void showSection(){
         switch(section){
             case INTENTS -> project();
-            case SESSIONS -> sessionList(false);
-            case ACTIVITY -> sessionList(true);
+            case SESSIONS -> sessionList();
+            case ACTIVITY -> projectAgents();
             case RELEASES -> releases();
             case SYNC -> projectSync();
             case INFRASTRUCTURE -> infrastructure();
@@ -1635,6 +1634,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Set<String> linked=new HashSet<>();
         if(run!=null)linked.add(run.optString("id"));
         if(IntentFlow.state(ticket)!=IntentState.Draft){
+            button("Orchestrator",()->intentAgentLog(ticket,"orchestrator",()->intentDetails(ticket)));
+            button("Integrator",()->intentAgentLog(ticket,"integrator",()->intentDetails(ticket)));
             sectionLabel(page,"Verlauf");
             LinearLayout timeline=new LinearLayout(this);timeline.setOrientation(LinearLayout.VERTICAL);page.addView(timeline);
             loadIntentHistory(ticket,0,timeline,()->intentDetails(ticket),linked);
@@ -1884,6 +1885,151 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject spec=command==null?null:command.optJSONObject("agent_spec");
         return spec==null?"":spec.optString("role");
     }
+
+    private static final String[][] PROJECT_AGENTS={
+        {"orchestrator","Orchestrator","Ordnet Intents ein und wählt den nächsten Schritt."},
+        {"implementer","Implementer","Setzt die Änderungen eines Intents um."},
+        {"reviewer","Reviewer","Prüft das Ergebnis eines Intents."},
+        {"merger","Integrator","Integriert geprüfte Änderungen."},
+        {"memorizer","Memorizer","Speichert wiederverwendbare Erkenntnisse."},
+        {"supervisor","Supervisor","Prüft laufende Arbeit auf Blockaden."},
+        {"engineer","Engineer","Betreut Projektprüfungen und Releases."}
+    };
+    private void projectAgents(){
+        if(projectId==null){projectPage(null);return;}
+        section=Section.ACTIVITY;
+        sectionScreen("Agenten");
+        LinearLayout cards=column();page.addView(cards);
+        String project=projectId;
+        int started=generation;
+        renderProjectAgents(project,started,cards,null);
+    }
+    private void renderProjectAgents(String project,int started,LinearLayout cards,String previous){
+        readProjectAgents(project,started,data->{
+            String current=data.toString();
+            connectionHandler.postDelayed(()->{
+                if(generation==started&&!isDestroyed())renderProjectAgents(project,started,cards,current);
+            },5000);
+            if(current.equals(previous))return;
+            cards.removeAllViews();
+            List<JSONObject> all=records(data.optJSONArray("sessions"));
+            for(String[] role:PROJECT_AGENTS){
+                List<JSONObject> assignments=records(data.optJSONArray(role[0]));
+                List<JSONObject> sessions=new ArrayList<>(all);sessions.removeIf(s->!role[0].equals(s.optString("role")));
+                JSONObject latest=sessions.isEmpty()?null:sessions.get(0);
+                boolean scoped=role[0].equals("implementer")||role[0].equals("reviewer");
+                String state=scoped?assignments.size()+" aktiv · im Rahmen eines Intents":latest==null?"Noch keine Session":switch(latest.optString("state")){
+                    case "accepted" -> "In Arbeit";
+                    case "waiting_input" -> "Wartet auf Eingabe";
+                    case "finalizing" -> "Wird abgeschlossen";
+                    case "pending" -> "Wartet auf Start";
+                    case "failed" -> "Letzter Lauf fehlgeschlagen";
+                    default -> "Bereit";
+                };
+                JSONObject cleanup=IntentFlow.child(data.optJSONObject("cleanup"),role[0]);
+                String deletion=cleanup==null?"":"\n"+cleanup.optInt("pending")+" Sessions warten auf Löschung"
+                    +(cleanup.isNull("error")?"":" · "+cleanup.optString("error"));
+                Button tile=FactoryStyle.button(this,role[1]+"\n"+role[2]+"\n"+state+deletion,false);
+                tile.setContentDescription(role[1]);
+                addControl(cards,tile,true);
+                tile.setOnClickListener(v->{
+                    if(scoped)agentAssignments(role[1],assignments);
+                    else if(latest!=null)openAgentSession(project,role[0],role[1],latest,sessions);
+                    else if("engineer".equals(role[0]))openProjectEngineer(project);
+                    else if("merger".equals(role[0]))projectMerger(project);
+                    else new AlertDialog.Builder(this).setTitle(role[1]).setMessage(state).setPositiveButton("Schließen",null).show();
+                });
+            }
+        });
+    }
+    private void readProjectAgents(String project,int started,java.util.function.Consumer<JSONObject> render){
+        background(()->{
+            try{
+                JSONObject data=api().request("GET","/v1/projects/"+project+"/agents",null);
+                ui(()->{if(generation==started)render.accept(data);});
+            }catch(Exception failure){ui(()->{if(generation==started){
+                reportReadFailure(failure,"Agenten konnten nicht geladen werden.");
+                button("Erneut versuchen",this::projectAgents);
+            }});}
+        });
+    }
+    private void agentAssignments(String title,List<JSONObject> assignments){
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(title).setNegativeButton("Schließen",null);
+        if(assignments.isEmpty())dialog.setMessage("Keine aktiven Intents.");
+        else dialog.setItems(assignments.stream().map(a->a.optString("title")).toArray(String[]::new),(d,index)->{
+            String id=assignments.get(index).optString("id");
+            Runnable open=()->{JSONObject ticket=find("tickets",id);if(ticket!=null)openIntentCard(ticket);};
+            if(selectedContext(id,null,open))open.run();
+        });
+        dialog.show();
+    }
+    private void openAgentSession(String project,String role,String name,JSONObject row,List<JSONObject> sessions){
+        String root=row.optString("root"), id=row.optString("latest");
+        Runnable open=()->openAgentSession(project,role,name,row,sessions);
+        if(!selectedContext(null,root,open))return;
+        JSONObject command=find("commands",id);
+        if(command==null){projectAgents();toast("Session ist nicht mehr verfügbar.");return;}
+        JSONObject direct=records(array("directs")).stream().filter(d->d.optBoolean("release_agent")
+            &&root.equals(d.optString("root_command_id"))).findFirst().orElse(null);
+        if("merger".equals(role)&&sessions.get(0)==row)projectMerger(project);
+        else if("engineer".equals(role)&&direct!=null)directSession(direct);
+        else session(command,null,this::projectAgents);
+        LinearLayout controls=conversationControls();
+        Button choose=FactoryStyle.button(this,"Sessions auswählen",false);
+        addControl(controls,choose,false);
+        choose.setOnClickListener(v->new AlertDialog.Builder(this).setTitle(name)
+            .setSingleChoiceItems(sessions.stream().map(s->date(s.optLong("created_unix_ms"))).toArray(String[]::new),sessions.indexOf(row),
+                (dialog,index)->{dialog.dismiss();openAgentSession(project,role,name,sessions.get(index),sessions);})
+            .setNegativeButton("Schließen",null).show());
+        addAgentCleanup(controls,project,role,sessions);
+    }
+    private void addAgentCleanup(LinearLayout controls,String project,String role,List<JSONObject> sessions){
+        Button delete=FactoryStyle.button(this,"Alte Sessions löschen",false);
+        addControl(controls,delete,false);
+        delete.setEnabled(online&&sessions.size()>1&&List.of("succeeded","failed").contains(sessions.get(0).optString("state")));
+        delete.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Alte Sessions löschen")
+            .setMessage("Beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Laufende Arbeit und Intent-Logs bleiben erhalten.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(dialog,which)->{
+                try{write("/v1/projects/"+project+"/agents/"+role+"/cleanup",newRequest());}
+                catch(Exception failure){toast("Löschauftrag konnte nicht gespeichert werden.");}
+            }).show());
+    }
+    private void intentAgentLog(JSONObject ticket,String role,Runnable back){
+        screen("orchestrator".equals(role)?"Orchestrator":"Integrator",back,find("projects",ticket.optString("project_id")));
+        LinearLayout tabs=new LinearLayout(this);page.addView(tabs);
+        for(String key:List.of("orchestrator","integrator")){
+            Button tab=FactoryStyle.sessionTab(this,key.equals("orchestrator")?"Orchestrator":"Integrator",key.equals(role));
+            tabs.addView(tab);tab.setOnClickListener(v->{if(!key.equals(role))intentAgentLog(ticket,key,back);});
+        }
+        LinearLayout timeline=column();page.addView(timeline);
+        readIntentAgentLog(ticket.optString("id"),role,0,timeline);
+    }
+    private void readIntentAgentLog(String ticket,String role,long before,LinearLayout timeline){
+        int started=generation;
+        background(()->{
+            try{
+                JSONObject data=api().request("GET","/v1/tasks/"+ticket+"/agent-log/"+role+(before==0?"":"?before="+before),null);
+                ui(()->{
+                    if(generation!=started)return;
+                    List<JSONObject> entries=records(data.optJSONArray("entries"));
+                    if(before==0&&entries.isEmpty())emptyList(timeline,"Noch keine Einträge.");
+                    for(JSONObject entry:entries){
+                        LinearLayout row=column();row.addView(label(this,date(entry.optLong("created_unix_ms")),12,MUTED));
+                        TextView message=label(this,entry.optString("message"),15,TEXT);message.setTextIsSelectable(true);row.addView(message);
+                        timeline.addView(row,0);
+                    }
+                    long next=data.optLong("next_before");
+                    if(next>0){
+                        Button older=FactoryStyle.button(this,"Ältere Einträge laden",false);timeline.addView(older,0);
+                        older.setOnClickListener(v->{timeline.removeView(older);readIntentAgentLog(ticket,role,next,timeline);});
+                    }
+                });
+            }catch(Exception failure){ui(()->{if(generation==started){
+                reportReadFailure(failure,"Intent-Log konnte nicht geladen werden.");
+                button("Erneut versuchen",()->readIntentAgentLog(ticket,role,before,timeline));
+            }});}
+        });
+    }
     private static String sessionRoot(JSONObject command){
         JSONObject spec=command.optJSONObject("agent_spec");
         JSONObject continuation=spec==null?null:spec.optJSONObject("continuation");
@@ -1912,86 +2058,37 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(input!=null)for(int i=0;i<input.length();i++){JSONObject obj=input.optJSONObject(i);if(obj!=null)list.add(obj);}
         return list;
     }
-    private List<JSONObject> projectSessions(boolean activity){
-        if(!activity)return Collections.emptyList();
-        Map<String,JSONObject> latest=new HashMap<>();
-        for(JSONObject command:records(array("commands"))){
-            if(!"run_agent".equals(command.optString("kind")))continue;
-            JSONObject stream=find("streams",command.optString("stream_id"));
-            if(stream==null||!stream.optString("project_id").equals(projectId))continue;
-            String role=role(command);
-            boolean supervisor="supervisor".equals(role),memory="memorizer".equals(role)||"orchestrator-memory".equals(role);
-            boolean orchestrator="orchestrator".equals(role)||"orchestrator-question".equals(role);
-            if((!supervisor&&!memory&&!orchestrator)||activityRole==1&&!supervisor
-                ||activityRole==2&&!memory||activityRole==3&&!orchestrator)continue;
-            String key=sessionRoot(command);
-            JSONObject previous=latest.get(key);
-            if(previous==null||previous.optLong("created_unix_ms")<=command.optLong("created_unix_ms"))latest.put(key,command);
-        }
-        List<JSONObject> result=new ArrayList<>(latest.values());
-        result.sort(Comparator.comparingLong((JSONObject c)->c.optLong("created_unix_ms")).reversed());
-        return result;
-    }
     private void createDirect(){
         if(!online||projectId==null)return;
         try{write("/v1/directs",new JSONObject().put("request_id",UUID.randomUUID().toString()).put("project_id",projectId));}
         catch(Exception e){toast("Direct konnte nicht angelegt werden.");}
     }
-    private void sessionList(boolean activity){
-        section=activity?Section.ACTIVITY:Section.SESSIONS;
-        if(!scopedView("sessions",activity?activityQuery:"",activity?(activityRole==1?"supervisor":activityRole==2?"memorizer":activityRole==3?"orchestrator":"activity"):"directs",
-            sessionArchive,"active",()->sessionList(activity)))return;
-        section=activity?Section.ACTIVITY:Section.SESSIONS;sectionScreen(activity?"Projektaktivität":"Directs");
+    private void sessionList(){
+        section=Section.SESSIONS;
+        if(!scopedView("sessions","","directs",sessionArchive,"active",this::sessionList))return;
+        sectionScreen("Directs");
         JSONObject project=find("projects",projectId);
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
-        if(!activity){
-            LinearLayout header=(LinearLayout)surface.getChildAt(0);
-            ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"Weitere Aktionen",null);
-            header.removeViewAt(header.getChildCount()-2);
-            OverflowMenu.bind(actions,menu->{
-                menu.action("Aktualisieren",this::refresh);
-                menu.action("Neues Direct",R.drawable.ic_plus,null,this::createDirect);
-            });
-        }
-        EditText search=null;
-        if(activity){
-            LinearLayout controls=new LinearLayout(this);page.addView(controls);
-            search=new EditText(this);search.setSingleLine(true);
-            search.setText(activityQuery);FactoryStyle.input(search,"Projektaktivität durchsuchen …");
-            controls.addView(search,new LinearLayout.LayoutParams(0,-2,1));
-            ImageButton filter=iconButton(controls,R.drawable.ic_funnel_simple,"Rollen filtern",null);
-            filter.setBackground(interactive(this,activityRole!=0?SELECTED:0,4));
-            filter.setOnClickListener(v->{
-                PopupMenu filters=new PopupMenu(this,filter);String[] titles={"Alle Rollen","Supervisor","Memorizer","Orchestrator"};
-                for(int i=0;i<titles.length;i++)filters.getMenu().add(1,i,i,titles[i]).setCheckable(true).setChecked(i==activityRole);
-                filters.getMenu().setGroupCheckable(1,true,true);
-                filters.setOnMenuItemClickListener(item->{activityRole=item.getItemId();sessionList(true);return true;});filters.show();
-            });
-        }
-        List<JSONObject> sessions=projectSessions(activity);
-        List<JSONObject> directs=activity?Collections.emptyList():records(array("directs")).stream()
+        LinearLayout header=(LinearLayout)surface.getChildAt(0);
+        ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"Weitere Aktionen",null);
+        header.removeViewAt(header.getChildCount()-2);
+        OverflowMenu.bind(actions,menu->{
+            menu.action("Aktualisieren",this::refresh);
+            menu.action("Neues Direct",R.drawable.ic_plus,null,this::createDirect);
+        });
+        List<JSONObject> directs=records(array("directs")).stream()
             .filter(d->projectId.equals(d.optString("project_id"))&&!d.optBoolean("release_agent")).collect(java.util.stream.Collectors.toList());
         IntentFlow flow=new IntentFlow(snapshot);
-        JSONObject counts=snapshot.optJSONObject(activity?"_activity_counts":"_direct_counts");
+        JSONObject counts=snapshot.optJSONObject("_direct_counts");
         LinearLayout tabs=new LinearLayout(this);addTabs(tabs,0);
         for(int i=0;i<2;i++){
             boolean archive=i==1;
             int count=counts==null?-1:counts.optInt(archive?"archive":"active",-1);
-            addFilterTab(tabs,activity?(archive?"Verlauf":"Aktiv"):(archive?"Archiviert":"Offen"),count,
-                sessionArchive==archive,()->{sessionArchive=archive;sessionList(activity);});
+            addFilterTab(tabs,archive?"Archiviert":"Offen",count,
+                sessionArchive==archive,()->{sessionArchive=archive;sessionList();});
         }
         LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);page.addView(list);
-        Runnable render=()->{
-        list.removeAllViews();boolean empty=true;
-        for(JSONObject command:sessions){
-            if(counts==null&&sessionArchive!=(sessionClosed(command)||IntentFlow.activityFinished(command)))continue;
-            String role=role(command);
-            String actor="supervisor".equals(role)?"Supervisor":role.contains("memory")||"memorizer".equals(role)?"Memorizer":"Orchestrator";
-            String summary=IntentFlow.field(command.optJSONObject("agent_progress"),"summary");
-            sessionListCard(list,"",sessionTitle(command),summary,actor,IntentFlow.activityStatus(command),
-                IntentFlow.activityColor(command),sessionRoot(command),command,0,()->session(command));
-            empty=false;
-        }
+        boolean empty=true;
         for(JSONObject direct:directs){
             if(sessionArchive!="archived".equals(direct.optString("state")))continue;
             JSONObject run=find("commands",IntentFlow.field(direct,"current_command_id"));
@@ -2003,11 +2100,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 direct.optLong("created_unix_ms"),()->directSession(direct));
             empty=false;
         }
-        if(empty)emptyList(list,activity?"Keine Einträge zur Projektaktivität.":"Keine Directs in dieser Ansicht.");
-        };
-        if(search!=null){EditText field=search;field.setOnEditorActionListener((v,action,event)->{
-            activityQuery=field.getText().toString();sessionList(activity);return true;});}
-        render.run();pageNavigation(()->sessionList(activity));
+        if(empty)emptyList(list,"Keine Directs in dieser Ansicht.");
+        pageNavigation(this::sessionList);
     }
     private void sessionListCard(LinearLayout list,String reference,String title,String preview,String role,
                                  String status,int color,String root,JSONObject run,long created,Runnable open){
@@ -2035,7 +2129,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         card.setContentDescription(title);
         finishIntentCard(list,card,body,false,open);
     }
-    private String activityQuery="";
     private void rememberOverviewScroll(){
         if(overviewScrolls!=null)for(int i=0;i<overviewScrolls.length;i++){
             ScrollView scroll=overviewScrolls[i];
@@ -3326,6 +3419,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         session(latest,ticket,back,-1);
     }
     private void session(JSONObject latest,JSONObject ticket,Runnable back,long implementationRevision) {
+        String agentLog=switch(role(latest)){
+            case "orchestrator","orchestrator-question" -> "orchestrator";
+            case "merger" -> "integrator";
+            default -> null;
+        };
+        if(ticket!=null&&agentLog!=null&&!"Git Merge".equals(IntentFlow.runRole(latest))){
+            intentAgentLog(ticket,agentLog,back);return;
+        }
         String selectedTicket=ticket==null?null:ticket.optString("id");
         String selectedRun=latest==null?null:latest.optString("id");
         if(ticket==null&&selectedRun!=null&&!selectedContext(null,IntentFlow.root(latest),
@@ -3996,7 +4097,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
         }
         private void updatePhaseTabs(IntentFlow flow,JSONObject owner){
-            List<IntentFlow.PhaseTab> phases=owner==null?List.of():flow.phaseTabs(owner);
+            boolean showLogs=owner!=null&&!owner.optBoolean("draft");
+            List<IntentFlow.PhaseTab> phases=!showLogs?List.of():flow.phaseTabs(owner).stream()
+                .filter(p->p.phase()!=IntentFlow.RunPhase.ORCHESTRATOR)
+                .map(p->p.phase()!=IntentFlow.RunPhase.MERGER?p:new IntentFlow.PhaseTab(p.phase(),p.attempts().stream()
+                    .filter(a->"Git Merge".equals(IntentFlow.runRole(a.run())).collect(java.util.stream.Collectors.toList())))
+                .filter(p->!p.attempts().isEmpty()).collect(java.util.stream.Collectors.toList());
             String key=IntentFlow.field(owner,"id")+"/"+IntentFlow.field(run,"id")+"/"+phases.stream()
                 .map(phase->phase.phase()+":"+phase.attempts().stream().map(choice->choice.run().optString("id"))
                     .collect(java.util.stream.Collectors.joining(",")))
@@ -4004,21 +4110,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(key.equals(phaseKey))return;
             phaseKey=key;
             phaseStrip.removeAllViews();
-            phaseStrip.setVisibility(phases.isEmpty()?View.GONE:View.VISIBLE);
-            if(phases.isEmpty())return;
+            phaseStrip.setVisibility(showLogs?View.VISIBLE:View.GONE);
+            if(!showLogs)return;
             LinearLayout tabs=new LinearLayout(MainActivity.this);
             tabs.setGravity(Gravity.CENTER_VERTICAL);
             tabs.setPadding(dp(8),0,dp(8),0);
             phaseStrip.addView(tabs);
+            Button orchestrator=FactoryStyle.sessionTab(MainActivity.this,"Orchestrator",false);
+            tabs.addView(orchestrator);
+            orchestrator.setOnClickListener(v->intentAgentLog(owner,"orchestrator",()->session(run,owner,back)));
             for(IntentFlow.PhaseTab phase:phases){
                 IntentFlow.RunChoice shown=phase.shown(run);
                 boolean selected=shown.matches(run);
-                Button tab=FactoryStyle.sessionTab(MainActivity.this,phase.phase().label,selected);
+                String phaseLabel=phase.phase()==IntentFlow.RunPhase.MERGER?"Git Merge":phase.phase().label;
+                Button tab=FactoryStyle.sessionTab(MainActivity.this,phaseLabel,selected);
                 tabs.addView(tab);
                 tab.setOnClickListener(v->{if(!selected)session(shown.run(),owner,back);});
                 if(selected)tab.post(()->phaseStrip.scrollTo(Math.max(0,tab.getRight()-phaseStrip.getWidth()),0));
                 if(phase.attempts().size()>1){
-                    String title=phase.phase().label+" · Versuche";
+                    String title=phaseLabel+" · Versuche";
                     ImageButton attempts=iconButton(tabs,R.drawable.ic_caret_down,title,null);
                     attempts.setOnClickListener(v->{
                         PopupMenu menu=new PopupMenu(MainActivity.this,attempts);
@@ -4032,6 +4142,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     });
                 }
             }
+            Button integrator=FactoryStyle.sessionTab(MainActivity.this,"Integrator",false);
+            tabs.addView(integrator);
+            integrator.setOnClickListener(v->intentAgentLog(owner,"integrator",()->session(run,owner,back)));
         }
         private List<JSONObject> resolvedQuestions(IntentFlow flow){
             Map<String,JSONObject> rows=new LinkedHashMap<>();
@@ -5000,7 +5113,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String path=pending.getString("path"), method=pending.optString("method","POST");
         boolean create=path.equals("/v1/projects"), releaseMutation=releaseMutationPath(path);
         boolean mergerPrompt=ProjectAutomation.mergerPrompt(path),mergerRetry=ProjectAutomation.mergerRetry(path);
-        boolean projectMutation=create||path.startsWith("/v1/projects/")&&!releaseMutation&&!mergerPrompt&&!mergerRetry;
+        boolean agentCleanup=path.startsWith("/v1/projects/")&&path.contains("/agents/")&&path.endsWith("/cleanup");
+        boolean projectMutation=create||path.startsWith("/v1/projects/")&&!releaseMutation&&!mergerPrompt&&!mergerRetry&&!agentCleanup;
         JSONObject result;
         try{result=new Outbox(vault).send(client,reconcile);}
         catch(Exception failure){
@@ -5020,6 +5134,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }else if(rejected){
                      toast(mergerPrompt?"Die Factory hat den Integrator-Prompt abgelehnt ("+failure.getMessage()+"). Der Entwurf bleibt erhalten."
                          :mergerRetry?"Die Factory hat die Integrator-Wiederholung abgelehnt ("+failure.getMessage()+")."
+                        :agentCleanup?"Alte Sessions konnten nicht zum Löschen eingereiht werden: "+failure.getMessage()
                         :projectMutation?"Öffne die Projekteinstellungen und prüfe den aktuellen Projektstatus."
                         :releaseMutation?"Öffne Releases und prüfe Lauf und Runner-Verbindung."
                         :path.endsWith("/session-options")?"Session-Einstellungen wurden nicht gespeichert: "+failure.getMessage()
@@ -5034,6 +5149,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                      if(liveConversation!=null&&path.startsWith("/v1/questions/"))liveConversation.answerRejected(path);
                 }else if(!reconcile)deliveryNotice();
             });
+            return;
+        }
+        if(agentCleanup){
+            ui(()->{if(generation==started){loading(false);projectAgents();toast("Löschauftrag für alte Sessions gespeichert.");}});
             return;
         }
         if(mergerPrompt||mergerRetry){

@@ -79,7 +79,7 @@ impl Page {
             Self::Tasks => crate::tr!("Intents"),
             Self::Sessions => "Directs",
             Self::Releases => crate::tr!("Releases"),
-            Self::ProjectActivity => crate::tr!("Projektaktivität"),
+            Self::ProjectActivity => crate::tr!("Agenten"),
             Self::Synchronization => crate::tr!("Synchronisierung"),
             Self::Reviewer => "Reviewer",
             Self::Orchestrator => "Orchestrator",

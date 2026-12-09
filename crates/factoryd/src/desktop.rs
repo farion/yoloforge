@@ -411,6 +411,21 @@ pub(super) async fn task_history(
 ) -> Response {
     db_call(RequestId::new(), move || app.store.task_history(id, query.before)).await
 }
+pub(super) async fn intent_agent_log(
+    State(app): State<App>, Path((id, role)): Path<(TicketId, String)>, Query(query): Query<NotificationQuery>,
+) -> Response {
+    db_call(RequestId::new(), move || app.store.intent_agent_log(id, &role, query.before)).await
+}
+pub(super) async fn project_agents(State(app): State<App>, Path(id): Path<ProjectId>) -> Response {
+    db_call(RequestId::new(), move || app.store.project_agents(id)).await
+}
+pub(super) async fn delete_project_agent_sessions(
+    State(app): State<App>, Path((id, role)): Path<(ProjectId, String)>,
+    body: Result<Json<factory_protocol::project_agents::DeleteSessions>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else { return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid agent cleanup request"); };
+    db_call(body.request_id, move || app.store.delete_project_agent_sessions(id, &role, body)).await
+}
 pub(super) async fn begin_task_edit(
     State(app): State<App>,
     Path(id): Path<TicketId>,

@@ -15,6 +15,7 @@ mod project_sync_view;
 mod tab_activity;
 mod personal_checkout;
 mod project_merger_view;
+mod project_agents;
 mod i18n;
 pub(crate) use i18n::tr;
 mod local_runners;

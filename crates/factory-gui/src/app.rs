@@ -301,6 +301,7 @@ pub struct SessionTab {
     pub(crate) merger_git_before: Option<u64>,
     pub(crate) merger_git_next: Option<u64>,
     pub intent: Option<TicketId>,
+    pub(crate) phase_log: Option<&'static str>,
     pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
     pub(crate) implementation_after: Option<Revision>,
@@ -462,6 +463,7 @@ impl SessionTab {
 }
 
 pub struct App {
+    pub(crate) agents: crate::project_agents::View,
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
@@ -750,6 +752,7 @@ impl App {
             delivery_retry_after: BTreeMap::new(),
             notices: vec![],
             next_request,
+            agents: Default::default(),
             settings_dirty: false,
             language_save: None,
             next_save: Instant::now(),
@@ -1295,6 +1298,7 @@ impl App {
             execution_details_loading: BTreeSet::new(),
             intent_caption: None,
             intent: None,
+            phase_log: None,
             sidebar_visible: false,
             awaiting_session: false,
             implementation_after: None,
@@ -1791,6 +1795,7 @@ impl App {
 
     pub(crate) fn switch_intent_run(&mut self, index: usize, snapshot: &Snapshot, intent: TicketId, run: &RunnerCommand) {
         let project = self.tabs[index].project;
+        self.tabs[index].phase_log = None;
         self.activate_intent_tab(project, intent, run.session_root(), session_title(snapshot, run),
             (intent_run_stage(run) != "Reviewer").then_some(run.id), false, Some(index));
     }
@@ -1851,7 +1856,10 @@ impl App {
             self.backend.session_context(root,None);
         }
         let by_intent = self.tabs.iter().position(|tab| tab.project == project && tab.intent == Some(intent));
-        let by_root = self.tabs.iter().position(|tab| tab.project == project && tab.root == root);
+        let shared_role = self.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c| c.id == execution.unwrap_or(root)))
+            .is_some_and(|c| matches!(intent_run_stage(c), "Orchestrator" | "Integrator"));
+        let by_root = self.tabs.iter().position(|tab| tab.project == project && tab.root == root
+            && (!shared_role || tab.intent == Some(intent)));
         let index = if let Some(existing) = by_root {
             if let Some(old) = by_intent.filter(|&old| old != existing) {
                 // Keep the destination session's archive and in-flight reads.
@@ -1880,6 +1888,7 @@ impl App {
             self.tabs.len() - 1
         };
         let tab = &mut self.tabs[index];
+        tab.phase_log = None;
         tab.awaiting_session = awaiting_session;
         tab.title = title;
         tab.select_intent(intent, execution);
@@ -2747,6 +2756,7 @@ impl App {
                     }
                 }
                 Event::Request(id, result) => {
+                    if crate::project_agents::response(self, id, &result) { continue; }
                     if crate::releases::response(self, id, &result) { continue; }
                     if result.is_ok() && self.settings.pending.iter().any(|r| r.id==id && r.server==self.server
                         && matches!(r.path.as_str(),"/v1/notifications/read"|"/v1/notifications/read-all")) {

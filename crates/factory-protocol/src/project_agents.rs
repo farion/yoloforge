@@ -1,0 +1,45 @@
+use factory_core::{CommandId, RequestId, TicketId};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ProjectAgents {
+    pub implementer: Vec<Assignment>,
+    pub reviewer: Vec<Assignment>,
+    pub sessions: Vec<AgentSession>,
+    pub cleanup: std::collections::BTreeMap<String, CleanupStatus>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CleanupStatus {
+    pub pending: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeleteSessions { pub request_id: RequestId }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionDeletion {
+    pub root: CommandId,
+    pub execution: CommandId,
+    pub ownership_epoch: u64,
+    pub may_have_native_session: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeletionReport { pub error: Option<String> }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Assignment {
+    pub id: TicketId,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AgentSession {
+    pub role: String,
+    pub root: CommandId,
+    pub latest: CommandId,
+    pub state: String,
+    pub created_unix_ms: u64,
+}

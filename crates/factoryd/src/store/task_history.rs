@@ -3,6 +3,15 @@ use super::command_storage::AGENT_WITHOUT_USER_INPUT;
 
 impl Store {
     pub fn task_history(&self, id: TicketId, before: Option<u64>) -> Result<TaskHistoryPage> {
+        self.history(id, before, "")
+    }
+
+    pub fn intent_agent_log(&self, id: TicketId, role: &str, before: Option<u64>) -> Result<TaskHistoryPage> {
+        if !matches!(role, "orchestrator" | "integrator") { return Err(StoreError::NotFound); }
+        self.history(id, before, role)
+    }
+
+    fn history(&self, id: TicketId, before: Option<u64>, role: &str) -> Result<TaskHistoryPage> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let id = id.to_string();
         let exists: bool = db.query_row(
@@ -25,10 +34,15 @@ impl Store {
                   UNION SELECT source_id FROM validations WHERE ticket_id=$1
                   UNION SELECT reviewer_id FROM validations WHERE ticket_id=$1
                   UNION SELECT command_id FROM task_routing WHERE ticket_id=$1
-                  UNION SELECT command_id FROM events WHERE aggregate_id=$1 AND kind='task.routing_run'
-                  UNION SELECT command_id FROM events WHERE aggregate_id=$1 AND kind='intent.draft_reset_requested'
+                UNION SELECT command_id FROM events WHERE aggregate_id=$1 AND kind IN ('task.routing_run','task.title_run')
+                UNION SELECT command_id FROM events WHERE aggregate_id=$1 AND kind='intent.draft_reset_requested'
+             ), integration_commands(id) AS (
+                SELECT i.merger_command FROM project_integrations i
+                JOIN tickets t ON t.id=$1 AND t.project_id=i.project_id
+                WHERE i.command_id IN (SELECT id FROM assigned_commands) AND i.merger_command IS NOT NULL
               ), related(id) AS (
                 SELECT id FROM assigned_commands WHERE id IS NOT NULL
+                UNION SELECT id FROM integration_commands WHERE $3='integrator'
                 UNION SELECT id FROM questions WHERE command_id IN (SELECT id FROM assigned_commands)
                 UNION SELECT $1
              )
@@ -36,7 +50,11 @@ impl Store {
                       CASE WHEN kind='publication.recovery_failed' THEN aggregate_id ELSE command_id END,
                       retry_of_command_id,
                      entity_state, command_kind, agent_role, agent_phase, direct_merge,
-                      action, outcome, reason, bool_flag,
+                      action, outcome,
+                      CASE WHEN kind='ticket.updated' THEN CASE WHEN $3='orchestrator' THEN
+                            (SELECT h.intent_title_value FROM history_ticket h WHERE h.event_sequence=e.sequence) END
+                           WHEN kind='scheduler.assigned' THEN (SELECT h.runner_value FROM history_scheduler_assignment_evidence h WHERE h.event_sequence=e.sequence)
+                           ELSE reason END, bool_flag,
                       CASE WHEN kind='command.created' AND command_kind='run_agent'
                            THEN (SELECT manual_turn FROM command_agents WHERE command_agents.command_id=e.command_id)
                        END,
@@ -51,16 +69,30 @@ impl Store {
                    aggregate_id IN (SELECT id FROM related)
                    OR (kind='supervisor.evaluation' AND source_command_id IN (SELECT id FROM assigned_commands))
               )
-               AND kind IN ('ticket.created','ticket.updated','task.saved','task.edit_started',
+               AND (($3='' AND kind IN ('ticket.created','ticket.updated','task.saved','task.edit_started',
                     'task.routing','task.retried','task.session_recovered','task.merger_recovered','scheduler.blocked','command.created','command.updated',
                       'question.created','question.updated','validation.snapshot_recovered','validation.rework_queued','validation.approved',
                       'validation.failed','validation.uncertain','validation.limit','validation.retry_queued',
                          'publication.recovered','publication.retry_queued','publication.recovery_failed','intent.action','implementation.restart','publication.manually_approved',
-                      'supervisor.evaluation','memory.evaluation','intent.draft_reset_requested','intent.returned_to_draft')
+                      'supervisor.evaluation','memory.evaluation','intent.draft_reset_requested','intent.returned_to_draft'))
+                 OR ($3='orchestrator' AND (
+                     (aggregate_id=$1 AND kind IN ('task.routing','task.routing_run','task.title_run','scheduler.assigned','scheduler.started'))
+                     OR (aggregate_id=$1 AND kind='ticket.updated' AND e.sequence=(SELECT MIN(h.event_sequence)
+                         FROM history_ticket h JOIN events heading ON heading.sequence=h.event_sequence
+                         WHERE heading.aggregate_id=$1 AND heading.kind='ticket.updated' AND h.intent_title_present
+                           AND EXISTS(SELECT 1 FROM events launch WHERE launch.aggregate_id=$1
+                               AND launch.kind IN ('task.title_run','task.routing_run') AND launch.sequence<heading.sequence)
+                           AND h.event_sequence>=COALESCE((SELECT MAX(sequence) FROM events WHERE aggregate_id=$1 AND kind='intent.returned_to_draft'),0)))
+                     OR (kind IN ('command.updated','command.created') AND agent_role IN ('orchestrator','orchestrator-question')
+                         AND aggregate_id IN (SELECT id FROM assigned_commands))))
+                 OR ($3='integrator' AND (
+                     (kind IN ('command.updated','command.created') AND agent_role IN ('merger','approved-publication')
+                        AND (aggregate_id IN (SELECT id FROM assigned_commands) OR aggregate_id IN (SELECT id FROM integration_commands)))
+                     OR kind IN ('publication.recovered','publication.retry_queued','publication.recovery_failed','task.merger_recovered','publication.manually_approved'))))
               ORDER BY sequence DESC NULLS LAST LIMIT 101"),
         )?;
         let rows = statement.query_map(
-            params![id, before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],
+            params![id, before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64), role],
             |row| Ok(HistoryRow {
                 sequence: row.get(0)?,
                 kind: row.get(1)?,
@@ -102,7 +134,8 @@ impl Store {
                 }
                 previous = dedup;
                 entries.push(TaskHistoryEntry { sequence: row.sequence, created_unix_ms: row.created_unix_ms,
-                    message, level, command_id, factory_order: factory_order(&row) });
+                    message, level, command_id: if role.is_empty() {command_id} else {None},
+                    factory_order: factory_order(&row) });
             }
         }
         Ok(TaskHistoryPage { entries, next_before })
@@ -192,9 +225,19 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
             let note = row.reason.as_deref()?;
             line(note, task_routing_level(note))
         }
+        "task.routing_run" => line("Intent zur Analyse und Auswahl des nächsten Schritts vorgelegt", Info),
+        "task.title_run" => line("Titelerstellung für diesen Intent gestartet", Info),
+        "scheduler.assigned" => match row.reason.as_deref() {
+            Some(runner) => line(&format!("Runner ausgewählt ({runner}); Arbeitsbereich beauftragt"), Success),
+            None => line("Runner ausgewählt und Arbeitsbereich beauftragt", Success),
+        },
+        "scheduler.started" if row.agent_role.as_deref().is_none_or(str::is_empty) =>
+            line("Intent zur Ausführung an den Implementer übergeben", Success),
+        "scheduler.started" => line("Intent zur Ausführung an den Runner übergeben", Success),
         "scheduler.blocked" if row.bool_flag != Some(true) => {
             line(row.reason.as_deref().unwrap_or("Aufgabe blockiert"), Error)
         }
+        "ticket.updated" if row.reason.is_some() => line(&format!("Titel erzeugt: {}", row.reason.as_deref()?), Success),
         "ticket.updated" => match row.entity_state.as_deref()? {
             "done" | "accepted" => line("Aufgabe abgeschlossen", Success),
             "target_main_confirmed" | "waiting_acceptance" => line("Warten auf Abnahme", Info),
@@ -213,11 +256,11 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         },
         "command.created" | "command.updated" => {
             let labels = match row.agent_role.as_deref() {
-                Some("orchestrator") => Some(("Orchestrator eingereiht", "Orchestrator prüft", "Orchestrator-Lauf abgeschlossen", "Orchestrator-Lauf fehlgeschlagen")),
+                Some("orchestrator" | "orchestrator-question") => Some(("Orchestrator eingereiht", "Orchestrator prüft", "Orchestrator-Lauf abgeschlossen", "Orchestrator-Lauf fehlgeschlagen")),
                 Some("reviewer") => Some(("Reviewer eingereiht", "Reviewer prüft", "Reviewer-Lauf abgeschlossen", "Reviewer-Lauf fehlgeschlagen")),
                 Some(APPROVED_PUBLICATION_ROLE) => Some(git_merge_labels()),
                 Some(MERGER_ROLE) if row.direct_merge == Some(true) => Some(git_merge_labels()),
-                Some(MERGER_ROLE) => Some(("Merger eingereiht", "Merger übernimmt das Ergebnis", "Merger-Lauf abgeschlossen", "Merger-Lauf fehlgeschlagen")),
+                Some(MERGER_ROLE) => Some(("Integrator eingereiht", "Integrator übernimmt das Ergebnis", "Integrator-Lauf abgeschlossen", "Integrator-Lauf fehlgeschlagen")),
                 _ => None,
             };
             if let Some((pending, accepted, succeeded, failed)) = labels {
@@ -225,7 +268,10 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
                     "pending" => line(pending, Info),
                     "accepted" => line(accepted, Info),
                     "succeeded" => line(succeeded, Success),
-                    "failed" => line(failed, Error),
+                    "failed" => match row.reason.as_deref() {
+                        Some(reason) => line(&format!("{failed}: {reason}"), Error),
+                        None => line(failed, Error),
+                    },
                     _ => None,
                 };
             }
@@ -296,11 +342,25 @@ mod tests {
     }
 
     #[test]
-    fn git_merge_history_distinguishes_git_and_agent() {
+    fn stateless_git_merge_history_distinguishes_git_and_agent() {
         let mut row = history_row();
         assert_eq!(summarize(&row).unwrap().0, "Git Merge fehlgeschlagen");
         row.direct_merge = Some(false);
-        assert_eq!(summarize(&row).unwrap().0, "Merger-Lauf fehlgeschlagen");
+        assert_eq!(summarize(&row).unwrap().0, "Integrator-Lauf fehlgeschlagen");
+    }
+
+    #[test]
+    fn stateless_role_log_summarizes_title_handoff_and_errors() {
+        let mut row = history_row();
+        row.kind = "ticket.updated".into();
+        row.reason = Some("Build reparieren".into());
+        assert_eq!(summarize(&row).unwrap().0, "Titel erzeugt: Build reparieren");
+        row.kind = "scheduler.started".into();
+        assert_eq!(summarize(&row).unwrap().1, TaskHistoryLevel::Success);
+        row.kind = "command.updated".into();
+        row.direct_merge = Some(false);
+        row.reason = Some("Git-Checkout nicht erreichbar".into());
+        assert_eq!(summarize(&row).unwrap().0, "Integrator-Lauf fehlgeschlagen: Git-Checkout nicht erreichbar");
     }
 
     #[test]

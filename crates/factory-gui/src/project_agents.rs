@@ -1,0 +1,262 @@
+use crate::{app::App, backend::Failure};
+use factory_core::{CommandId, ProjectId, RequestId, TicketId};
+use factory_protocol::{project_agents::{AgentSession, DeleteSessions, ProjectAgents}, TaskHistoryPage};
+use std::{collections::BTreeMap, time::{Duration, Instant}};
+
+const ROLES: &[(&str, &str, fn() -> &'static str)] = &[
+    ("orchestrator", "Orchestrator", || crate::tr!("Ordnet Intents ein und wählt den nächsten Schritt.")),
+    ("implementer", "Implementer", || crate::tr!("Setzt die Änderungen eines Intents um.")),
+    ("reviewer", "Reviewer", || crate::tr!("Prüft das Ergebnis eines Intents.")),
+    ("merger", "Integrator", || crate::tr!("Integriert geprüfte Änderungen.")),
+    ("memorizer", "Memorizer", || crate::tr!("Speichert wiederverwendbare Erkenntnisse.")),
+    ("supervisor", "Supervisor", || crate::tr!("Prüft laufende Arbeit auf Blockaden.")),
+    ("engineer", "Engineer", || crate::tr!("Betreut Projektprüfungen und Releases.")),
+];
+
+#[derive(Default)]
+pub(crate) struct View {
+    project: Option<ProjectId>,
+    server: String,
+    data: Option<ProjectAgents>,
+    error: Option<String>,
+    pending: Option<u64>,
+    refresh: Option<Instant>,
+    dialog: Option<&'static str>,
+    confirm_cleanup: bool,
+    sessions: BTreeMap<CommandId, &'static str>,
+    log: Option<Log>,
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_data(app: &mut App, data: ProjectAgents) {
+    app.agents = View { project: app.settings.project, server: app.server.clone(), data: Some(data),
+        refresh: Some(Instant::now() + Duration::from_secs(60)), ..Default::default() };
+}
+
+struct Log {
+    ticket: TicketId,
+    role: &'static str,
+    page: Option<TaskHistoryPage>,
+    pending: Option<u64>,
+    error: Option<String>,
+    refresh: Instant,
+}
+
+fn read(app: &mut App, path: String) -> u64 {
+    let id = app.next_request;
+    app.next_request += 1;
+    app.backend.request(id, "GET".into(), path, serde_json::Value::Null);
+    id
+}
+
+fn refresh(app: &mut App, ui: &egui::Ui, project: ProjectId) {
+    if app.agents.server != app.server || app.agents.project != Some(project) {
+        app.agents = View { project: Some(project), server: app.server.clone(), ..Default::default() };
+    }
+    if app.online && app.agents.pending.is_none() {
+        if app.agents.refresh.is_none_or(|t| t <= Instant::now()) {
+            app.agents.pending = Some(read(app, format!("/v1/projects/{project}/agents")));
+        }
+        ui.ctx().request_repaint_after(Duration::from_secs(5));
+    }
+}
+
+pub(crate) fn response(app: &mut App, id: u64, result: &Result<serde_json::Value, Failure>) -> bool {
+    if app.agents.pending == Some(id) {
+        app.agents.pending = None;
+        app.agents.refresh = Some(Instant::now() + Duration::from_secs(5));
+        match result.as_ref().map_err(|e| e.message.clone()).and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string())) {
+            Ok(data) => { app.agents.data = Some(data); app.agents.error = None; }
+            Err(error) => app.agents.error = Some(error),
+        }
+        return true;
+    }
+    if let Some(log) = app.agents.log.as_mut().filter(|log| log.pending == Some(id)) {
+        log.pending = None;
+        log.refresh = Instant::now() + Duration::from_secs(5);
+        match result.as_ref().map_err(|e| e.message.clone()).and_then(|v| serde_json::from_value::<TaskHistoryPage>(v.clone()).map_err(|e| e.to_string())) {
+            Ok(mut page) => {
+                if let Some(prior) = &mut log.page {
+                    if page.entries.first().zip(prior.entries.last()).is_some_and(|(new, old)| new.sequence < old.sequence) {
+                        prior.entries.append(&mut page.entries);
+                        page.entries = std::mem::take(&mut prior.entries);
+                    }
+                }
+                log.page = Some(page);
+                log.error = None;
+            }
+            Err(error) => log.error = Some(error),
+        }
+        return true;
+    }
+    false
+}
+
+fn status(data: &ProjectAgents, role: &str) -> &'static str {
+    match data.sessions.iter().find(|s| s.role == role).map(|s| s.state.as_str()) {
+        Some("accepted") => crate::tr!("In Arbeit"),
+        Some("waiting_input") => crate::tr!("Wartet auf Eingabe"),
+        Some("finalizing") => crate::tr!("Wird abgeschlossen"),
+        Some("pending") => crate::tr!("Wartet auf Start"),
+        Some("failed") => crate::tr!("Letzter Lauf fehlgeschlagen"),
+        Some(_) => crate::tr!("Bereit"),
+        None => crate::tr!("Noch keine Session"),
+    }
+}
+
+pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
+    let Some(project) = app.settings.project else { return; };
+    refresh(app, ui, project);
+    if let Some(error) = &app.agents.error { ui.label(error); }
+    let mut open = None;
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        let columns = if ui.available_width() >= 700.0 { 3 } else if ui.available_width() >= 420.0 { 2 } else { 1 };
+        let width = ((ui.available_width() - 12.0 * (columns - 1) as f32) / columns as f32).max(1.0);
+        for row in ROLES.chunks(columns) {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                for &(role, name, description) in row {
+                    let state = app.agents.data.as_ref().map(|data| match role {
+                        "implementer" => crate::tr!("{} aktiv · im Rahmen eines Intents", data.implementer.len()),
+                        "reviewer" => crate::tr!("{} aktiv · im Rahmen eines Intents", data.reviewer.len()),
+                        _ => match data.cleanup.get(role) {
+                            Some(c) => format!("{} · {}{}", status(data, role), crate::tr!("{} Sessions warten auf Löschung", c.pending),
+                                c.error.as_ref().map(|error| format!(" · {error}")).unwrap_or_default()),
+                            None => status(data, role).into(),
+                        },
+                    }).unwrap_or_else(|| crate::tr!("Wird geladen …").into());
+                    let title = format!("{name}\n{}\n{state}", description());
+                    if ui.add_sized([width, 102.0], egui::Button::new(title).wrap()).clicked() { open = Some(role); }
+                }
+            });
+            ui.add_space(8.0);
+        }
+    });
+    if let Some(role) = open {
+        let session = app.agents.data.as_ref().and_then(|d| d.sessions.iter().find(|s| s.role == role)).cloned();
+        if let Some(session) = session { open_session(app, project, role, &session); }
+        else if role == "merger" { crate::project_merger_view::open(app, project); }
+        else if role == "engineer" { crate::releases::open_engineer(app, project); }
+        else { app.agents.dialog = Some(role); }
+    }
+    if let Some(role) = app.agents.dialog {
+        let mut selected = None;
+        let modal = egui::Modal::new(egui::Id::new("project-agent-assignments")).show(ui.ctx(), |ui| {
+            ui.heading(ROLES.iter().find(|r| r.0 == role).unwrap().1);
+            let assignments = app.agents.data.as_ref().and_then(|d| match role {
+                "implementer" => Some(&d.implementer), "reviewer" => Some(&d.reviewer), _ => None,
+            });
+            match assignments {
+                Some(list) if !list.is_empty() => {
+                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                        for intent in list { if ui.button(&intent.title).clicked() { selected = Some(intent.id); } }
+                    });
+                }
+                Some(_) => { ui.label(crate::tr!("Keine aktiven Intents.")); }
+                None => { ui.label(app.agents.data.as_ref().map(|d| status(d, role)).unwrap_or(crate::tr!("Wird geladen …"))); }
+            }
+        });
+        if modal.should_close() || selected.is_some() { app.agents.dialog = None; }
+        if let Some(id) = selected { app.view_intent(id); }
+    }
+}
+
+fn open_session(app: &mut App, project: ProjectId, role: &'static str, session: &AgentSession) {
+    if role == "merger" && app.agents.data.as_ref().and_then(|d| d.sessions.iter().find(|s| s.role == role))
+        .is_some_and(|latest| latest.root == session.root) {
+        crate::project_merger_view::open(app, project);
+        return;
+    }
+    let name = ROLES.iter().find(|r| r.0 == role).unwrap().1;
+    let direct = app.snapshot.as_ref().and_then(|s| s.directs.iter().find(|d| d.project_id == project && d.release_agent && d.root_command_id == Some(session.root))).cloned();
+    if let Some(direct) = direct {
+        app.open_direct(&direct);
+    } else if let Some(index) = app.tabs.iter().position(|tab| tab.root == session.root && tab.intent.is_none()) {
+        app.active_tab = index + 1;
+    } else {
+        app.push_session_tab(project, session.root, name.into(), None);
+    }
+    app.agents.sessions.insert(session.root, role);
+    if app.session_context_loading.insert(session.root) { app.backend.session_context(session.root, None); }
+}
+
+pub(crate) fn session_controls(app: &mut App, ui: &mut egui::Ui, index: usize) {
+    let (project, root) = (app.tabs[index].project, app.tabs[index].root);
+    let role = app.agents.sessions.get(&root).copied().or_else(|| app.tabs[index].merger.then_some("merger"))
+        .or_else(|| {
+            let id = app.tabs[index].direct_id?;
+            app.snapshot.as_ref()?.directs.iter().any(|d| d.id == id && d.release_agent).then_some("engineer")
+        });
+    let Some(role) = role else { return; };
+    refresh(app, ui, project);
+    let sessions: Vec<_> = app.agents.data.iter().flat_map(|data| &data.sessions).filter(|s| s.role == role).cloned().collect();
+    let mut selected = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.menu_button(crate::tr!("Sessions auswählen"), |ui| {
+        for session in &sessions {
+            if ui.selectable_label(session.root == root, crate::model::timestamp(session.created_unix_ms)).clicked() {
+                selected = Some(session.clone()); ui.close();
+            }
+        }
+        });
+        if ui.add_enabled(app.online && sessions.len() > 1 && sessions.first().is_some_and(|s| matches!(s.state.as_str(), "failed" | "succeeded")),
+            egui::Button::new(crate::tr!("Alte Sessions löschen"))).clicked() { app.agents.confirm_cleanup = true; }
+        if let Some(cleanup) = app.agents.data.as_ref().and_then(|data| data.cleanup.get(role)) {
+            ui.label(crate::tr!("{} Sessions warten auf Löschung", cleanup.pending));
+            if let Some(error) = &cleanup.error { ui.label(error); }
+        }
+    });
+    if app.agents.confirm_cleanup {
+        let modal = egui::Modal::new(egui::Id::new("project-agent-session-cleanup")).show(ui.ctx(), |ui| {
+            ui.heading(crate::tr!("Alte Sessions löschen"));
+            ui.label(crate::tr!("Beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Laufende Arbeit und Intent-Logs bleiben erhalten."));
+            ui.horizontal(|ui| (ui.button(crate::tr!("Abbrechen")).clicked(), ui.button(crate::tr!("Löschen")).clicked())).inner
+        });
+        if modal.should_close() || modal.inner.0 || modal.inner.1 { app.agents.confirm_cleanup = false; }
+        if modal.inner.1 {
+            app.write(crate::tr!("Alte Sessions löschen"), "POST", format!("/v1/projects/{project}/agents/{role}/cleanup"),
+                serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
+            app.agents.refresh = None;
+        }
+    }
+    if let Some(session) = selected { open_session(app, project, role, &session); }
+}
+
+pub(crate) fn log_role(app: &App, index: usize) -> Option<&'static str> {
+    let tab = &app.tabs[index];
+    tab.intent?;
+    if tab.phase_log.is_some() { return tab.phase_log; }
+    let run = tab.selected_execution.unwrap_or(tab.root);
+    let stage = tab.phase_commands.get(&run).or_else(|| app.snapshot.as_ref()?.commands.iter().find(|c| c.id == run))
+        .map(crate::model::intent_run_stage);
+    match stage { Some("Orchestrator") => Some("orchestrator"), Some("Integrator") => Some("integrator"), _ => None }
+}
+
+pub(crate) fn intent_log(app: &mut App, ui: &mut egui::Ui, index: usize) -> bool {
+    let Some((ticket, role)) = app.tabs[index].intent.zip(log_role(app, index)) else { return false; };
+    if app.agents.log.as_ref().is_none_or(|log| log.ticket != ticket || log.role != role) {
+        app.agents.log = Some(Log { ticket, role, page: None, pending: None, error: None, refresh: Instant::now() });
+    }
+    let log = app.agents.log.as_ref().unwrap();
+    let mut request = (log.pending.is_none() && log.refresh <= Instant::now() && log.page.as_ref().is_none_or(|p| p.entries.len() <= 100)).then_some(None);
+    if let Some(error) = &log.error { ui.label(error); }
+    if let Some(page) = &log.page {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            if let Some(next) = page.next_before {
+                if ui.add_enabled(log.pending.is_none(), egui::Button::new(crate::tr!("Ältere Einträge laden"))).clicked() { request = Some(Some(next)); }
+            }
+            if page.entries.is_empty() { ui.label(crate::tr!("Noch keine Einträge.")); }
+            for entry in page.entries.iter().rev() {
+                ui.small(crate::model::timestamp(entry.created_unix_ms));
+                ui.label(&entry.message);
+            }
+        });
+    } else if log.pending.is_some() { ui.spinner(); }
+    if let Some(before) = request.filter(|_| app.online) {
+        let query = before.map(|id| format!("?before={id}")).unwrap_or_default();
+        let pending = read(app, format!("/v1/tasks/{ticket}/agent-log/{role}{query}"));
+        app.agents.log.as_mut().unwrap().pending = Some(pending);
+    }
+    ui.ctx().request_repaint_after(Duration::from_secs(5));
+    true
+}
