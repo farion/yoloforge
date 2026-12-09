@@ -220,7 +220,7 @@ impl Store {
                 let mut value = Question {
                     observed_unix_ms: None,
                     orchestration_note: if try_automatic && (external.kind == QuestionKind::Permission
-                        || super::question_orchestrator::can_check_form(&command, &external.payload)) {
+                        || super::question_orchestrator::can_check_form(&tx, &command, &external.payload)?) {
                         QUESTION_AUTOMATION_PENDING.into()
                     } else { String::new() },
                     id: QuestionId::new(),

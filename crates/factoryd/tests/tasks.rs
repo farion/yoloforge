@@ -357,6 +357,7 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
     let submit = |prompt: &str| SubmitTask {
         runner_selection: None,
         include_project_knowledge: false,
+        grill_me: None,
         task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
             project_id: project.id, requested_session: None, prompt: prompt.into(), images: vec![] },
         edit_token: None, draft: false, files: vec![],
@@ -512,6 +513,7 @@ async fn long_http_prompt_reaches_its_own_worker_without_truncation_or_routing()
         submission: SubmitTask {
             runner_selection: None,
             include_project_knowledge: false,
+            grill_me: None,
             task: SaveTask {
                 request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None, prompt: prompt.clone(), images: vec![],
@@ -632,7 +634,7 @@ fn queued_intents_get_a_title_on_the_first_tick_without_an_implementation_slot()
         let save = |prompt: &str, runner_id: Option<RunnerId>| store.submit_task(SubmitTask {
             task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None, prompt: prompt.into(), images: vec![] },
-            files: vec![], draft: false, edit_token: None, include_project_knowledge: false,
+            files: vec![], draft: false, edit_token: None, include_project_knowledge: false, grill_me: None,
             runner_selection: runner_id.map(|runner_id| IntentRunnerSelection { runner_id: Some(runner_id) }),
         }).unwrap();
         let first = save("Occupy one implementation slot", None);
@@ -682,7 +684,7 @@ fn draft_title_uses_first_saved_input_and_only_changes_on_changed_submission() {
                 expected_revision: previous.map_or(Revision(0),|t|t.revision), project_id: project.id,
                 requested_session: None, prompt: prompt.into(), images: vec![],
             },
-            files: vec![file], draft, edit_token: None, include_project_knowledge: false, runner_selection: None,
+            files: vec![file], draft, edit_token: None, include_project_knowledge: false, grill_me: None, runner_selection: None,
         }).unwrap();
         let first = save(None, "Fix the first issue", original_file.clone(), true);
         let edited = save(Some(&first), "This was edited without a Runner", original_file.clone(), true);
@@ -2925,6 +2927,7 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_intents_not_assig
     store.submit_task(SubmitTask {
         runner_selection: None,
         include_project_knowledge: false,
+        grill_me: None,
         task: submission("Draft only"), draft: true, files: vec![], edit_token: None,
     }).unwrap();
     assert!(wakeup.notified().now_or_never().is_some(),

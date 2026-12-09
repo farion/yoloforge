@@ -603,7 +603,8 @@ impl Store {
             if body.keep_queued {
                 let local_mcps = super::mcp::task_optional(tx, ticket.id)?;
                 let include_project_knowledge = super::intent_knowledge::enabled(tx, ticket.id)?;
-                return Ok(TaskEdit { ticket, edit_token: body.request_id, local_mcps, include_project_knowledge });
+                let grill_me = interview_enabled(tx, ticket.id)?;
+                return Ok(TaskEdit { ticket, edit_token: body.request_id, local_mcps, include_project_knowledge, grill_me });
             }
             let now = super::super::unix_ms();
             tx.execute("DELETE FROM task_edits WHERE ticket_id=$1 AND expires_ms<=$2", params![id.to_string(), now])?;
@@ -625,7 +626,8 @@ impl Store {
             };
             let local_mcps = super::mcp::task_optional(tx, ticket.id)?;
             let include_project_knowledge = super::intent_knowledge::enabled(tx, ticket.id)?;
-            Ok(TaskEdit {ticket,edit_token:token, local_mcps, include_project_knowledge})
+            let grill_me = interview_enabled(tx, ticket.id)?;
+            Ok(TaskEdit {ticket,edit_token:token, local_mcps, include_project_knowledge, grill_me})
         })
     }
     pub fn delete_project(&self, id: ProjectId, body: DeleteProject) -> Result<Project> {
@@ -692,6 +694,7 @@ impl Store {
             SubmitTask {
                 runner_selection: None,
                 include_project_knowledge: false,
+                grill_me: None,
                 edit_token: None,
                 task: b,
                 draft: false,
@@ -736,6 +739,7 @@ impl Store {
         Ok(SubmitTask {
             runner_selection: None,
             include_project_knowledge: false,
+            grill_me: None,
             task: SaveTask {
                 request_id: body.request_id, id: None, expected_revision: Revision(0),
                 project_id: project, requested_session: Some(root), prompt: body.prompt.clone(), images: body.images.clone(),
@@ -832,7 +836,12 @@ impl Store {
                     None => super::mcp::task_optional(tx, t.id)?,
                };
                 let local_mcps = super::mcp::resolve(tx, t.project_id, &optional_mcps)?;
-              super::relational::save_ticket(tx,&mut t)?;
+               super::relational::save_ticket(tx,&mut t)?;
+               match submission.grill_me {
+                   Some(true) => { tx.execute("INSERT INTO intent_interviews(ticket_id) VALUES($1) ON CONFLICT DO NOTHING", [t.id.to_string()])?; }
+                   Some(false) => { tx.execute("DELETE FROM intent_interviews WHERE ticket_id=$1", [t.id.to_string()])?; }
+                   None => {}
+               }
               if !legacy {
                   super::intent_knowledge::configure(tx, t.id, submission.include_project_knowledge)?;
               }
@@ -858,6 +867,11 @@ impl Store {
         }
         result
     }
+}
+
+pub(super) fn interview_enabled(db: &Connection, ticket: TicketId) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM intent_interviews WHERE ticket_id=$1)",
+        [ticket.to_string()], |row| row.get(0))?)
 }
 
 type TitleInput<'a> = (Option<&'a str>, &'a [PromptImage], &'a [PromptFile]);

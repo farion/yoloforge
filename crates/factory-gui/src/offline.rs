@@ -238,6 +238,11 @@ impl App {
                 crate::model::server_supports(s, factory_protocol::INTENT_RUNNER_CAPABILITY)) {
                 continue;
             }
+            let supports_interview = self.snapshot.as_deref().is_some_and(|s|
+                crate::model::server_supports(s, factory_protocol::INTENT_GRILL_ME_CAPABILITY));
+            if item.draft.grill_me == Some(true) && !supports_interview {
+                continue;
+            }
             if !self
                 .available_projects()
                 .iter()
@@ -263,6 +268,7 @@ impl App {
                     submission: SubmitTask {
                         runner_selection: item.draft.requested_runner.map(|id| factory_protocol::IntentRunnerSelection { runner_id: Some(id) }),
                         include_project_knowledge: item.draft.include_project_knowledge,
+                        grill_me: item.draft.grill_me.filter(|_| supports_interview),
                         edit_token: None,
                         draft: true,
                         files: item.draft.files,

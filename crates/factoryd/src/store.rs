@@ -25,7 +25,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 111;
+pub const SCHEMA_VERSION: u32 = 112;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -130,6 +130,10 @@ impl Store {
         }
         if (78..95).contains(&version) {
             tx.execute_batch(include_str!("../postgres/095_intent_runner_history.sql"))?;
+        }
+        if (78..111).contains(&version) {
+            // Legacy replay reads already use the current typed TaskEdit mapping.
+            tx.execute_batch(include_str!("../postgres/112_intent_grill_me_history.sql"))?;
         }
         if version<=85 {
             // Prepare inside the same atomic upgrade before legacy relational
@@ -414,6 +418,12 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/111_project_agent_cleanup.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=111")?;
             version=111;
+        }
+        if version == 111 {
+            tx.execute_batch(include_str!("../postgres/112_intent_grill_me_history.sql"))?;
+            tx.execute_batch(include_str!("../postgres/112_intent_grill_me.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=112")?;
+            version=112;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

@@ -19,6 +19,7 @@ fn submission(project: ProjectId, draft: bool) -> SubmitTask {
     SubmitTask {
         runner_selection: None,
         include_project_knowledge: false,
+        grill_me: None,
         edit_token: None,
         task: SaveTask {
             requested_session: None,
@@ -406,6 +407,7 @@ fn legacy_task_replay_and_new_submission_have_distinct_fingerprints() {
         store.submit_task(SubmitTask {
             runner_selection: None,
             include_project_knowledge: false,
+            grill_me: None,
             edit_token: None,
             task: body,
             draft: true,

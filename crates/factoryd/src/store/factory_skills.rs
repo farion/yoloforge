@@ -71,6 +71,7 @@ mod tests {
             .submit_task(SubmitTask {
                 runner_selection: None,
                 include_project_knowledge: false,
+                grill_me: None,
                 edit_token: None,
                 draft: false,
                 files: vec![],

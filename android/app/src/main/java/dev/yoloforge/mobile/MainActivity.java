@@ -52,7 +52,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int generation;
     private boolean composing;
     private boolean composeProjectKnowledge;
+    private Boolean composeGrillMe;
     private static final String INTENT_RUNNER_CAPABILITY="intent-runner-selection-v1";
+    private static final String INTENT_GRILL_ME_CAPABILITY="intent-grill-me-v1";
     private String composeRunner="";
     private JSONObject editTicket;
     private String editToken;
@@ -163,6 +165,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void saveDraft()throws Exception {
         if(!composing || prompt==null)return;
         JSONObject draft=new JSONObject().put("prompt",prompt.getText().toString()).put("images",new JSONArray(images)).put("files",new JSONArray(promptFiles)).put("include_project_knowledge",composeProjectKnowledge);
+        if(composeGrillMe!=null)draft.put("grill_me",composeGrillMe.booleanValue());
         draft.put("requested_runner",composeRunner.isEmpty()?JSONObject.NULL:composeRunner);
         if(editTicket!=null)draft.put("ticket",editTicket).put("edit_token",editToken);
         vault.put(draftKey(),draft);
@@ -3320,6 +3323,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(draft!=null && draft.optJSONArray("images")!=null){JSONArray saved=draft.optJSONArray("images");for(int i=0;i<saved.length();i++)images.add(saved.optJSONObject(i));}
         composeProjectKnowledge=draft!=null?draft.optBoolean("include_project_knowledge"):
             getPreferences(MODE_PRIVATE).getBoolean("intent-project-knowledge",false);
+        composeGrillMe=draft!=null&&draft.has("grill_me")?Boolean.valueOf(draft.optBoolean("grill_me")):null;
         composeRunner=IntentFlow.field(draft!=null&&draft.has("requested_runner")?draft:ticket,"requested_runner");
         imageLabel=label(this,"",13,MUTED);truncate(imageLabel);page.addView(imageLabel);
         intentComposerMenu(header);
@@ -3369,6 +3373,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!runnerSelection&&!composeRunner.isEmpty()){
             toast("Diese Factory unterstützt keine Runner-Auswahl für Intents. Factory aktualisieren oder Auto Runner wählen.");return;
         }
+        boolean interviewSelection=new IntentFlow(snapshot).supports(INTENT_GRILL_ME_CAPABILITY);
+        if(!interviewSelection&&Boolean.TRUE.equals(composeGrillMe)){
+            toast("Diese Factory unterstützt Grill me nicht. Factory aktualisieren oder Grill me deaktivieren.");return;
+        }
         String value=prompt.getText().toString();
         if(value.trim().isEmpty()&&images.isEmpty()&&promptFiles.isEmpty()){prompt.setError("Text oder Anhang erforderlich");return;}
         if(vault.get("pending")!=null){deliveryNotice();return;}
@@ -3381,6 +3389,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(runnerSelection&&(editTicket!=null||!composeRunner.isEmpty()))body.put("runner_selection",
             new JSONObject().put("runner_id",composeRunner.isEmpty()?JSONObject.NULL:composeRunner));
         if(composeProjectKnowledge)body.put("include_project_knowledge",true);
+        if(interviewSelection&&composeGrillMe!=null)body.put("grill_me",composeGrillMe.booleanValue());
         if(!promptFiles.isEmpty())body.put("files",new JSONArray(promptFiles));
         if(editToken!=null&&!editToken.isEmpty())body.put("edit_token",editToken);
         saveDraft();
@@ -3429,6 +3438,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 getPreferences(MODE_PRIVATE).edit().putBoolean("intent-project-knowledge",composeProjectKnowledge).apply();
                 persistIntentDraft();return true;
             });
+        if(new IntentFlow(snapshot).supports(INTENT_GRILL_ME_CAPABILITY)||Boolean.TRUE.equals(composeGrillMe))
+            advanced.add("Grill me").setCheckable(true).setChecked(Boolean.TRUE.equals(composeGrillMe))
+                .setOnMenuItemClickListener(item->{
+                    composeGrillMe=!item.isChecked();item.setChecked(composeGrillMe);
+                    persistIntentDraft();return true;
+                });
     }
     private String intentRunnerLabel(String id){
         if(id.isEmpty())return "Auto Runner";
@@ -5209,7 +5224,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         synchronized(Vault.class){
             JSONObject draft=vault.get(key);
             if(draft==null)return true;
-            for(String field:fields)if(!Objects.equals(draft.optString(field),content.optString(field)))return false;
+            for(String field:fields){
+                if(field.equals("grill_me")){
+                    if(draft.optBoolean(field)!=content.optBoolean(field))return false;
+                }else if(!Objects.equals(draft.optString(field),content.optString(field)))return false;
+            }
             for(String field:List.of("images","files")){
                 JSONArray saved=draft.optJSONArray(field), sent=attachments.optJSONArray(field);
                 if(!Objects.equals(saved==null?"[]":saved.toString(),sent==null?"[]":sent.toString()))return false;
@@ -5341,8 +5360,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 boolean active=composing&&key.equals(draftKey());
                 if(active)saveDraft();
                 JSONObject submittedDraft=new JSONObject().put("prompt",task.optString("prompt"))
-                    .put("include_project_knowledge",submission.optBoolean("include_project_knowledge"));
-                boolean cleared=clearSentDraft(key,submittedDraft,attachments,"prompt","include_project_knowledge");
+                    .put("include_project_knowledge",submission.optBoolean("include_project_knowledge"))
+                    .put("grill_me",submission.optBoolean("grill_me"));
+                boolean cleared=clearSentDraft(key,submittedDraft,attachments,"prompt","include_project_knowledge","grill_me");
                 toast(submission.optBoolean("draft")?"Entwurf gespeichert."
                     :!task.isNull("id")&&submission.optString("edit_token").isEmpty()?"Intent gespeichert.":"Intent eingereiht.");
                 if(active&&cleared){
@@ -5463,10 +5483,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject saved=vault.get(key);
             if(saved==null)saved=new JSONObject().put("prompt",intentPrompt(ticket)).put("images",ticket.optJSONArray("images"))
                 .put("include_project_knowledge",result.optBoolean("include_project_knowledge"));
+            boolean restoreInterview=!saved.has("grill_me")&&result.optBoolean("grill_me");
+            if(restoreInterview)saved.put("grill_me",true);
             if(queued)token="";
             String editToken=token;
             if(!queued||saved.optJSONObject("ticket")==null)
                 vault.put(key,saved.put("ticket",ticket).put("edit_token",editToken));
+            else if(restoreInterview)vault.put(key,saved);
             ui(()->{
                 if(reconcile&&(generation!=started||composing))return;
                 JSONArray tickets=array("tickets");

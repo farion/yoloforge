@@ -165,6 +165,7 @@ async fn task_edit_endpoint_reserves_full_payload_and_requires_owner_to_release(
     let mut submission = SubmitTask {
         runner_selection: None,
         include_project_knowledge: false,
+        grill_me: None,
         edit_token: None,
         task: SaveTask {
             request_id: RequestId::new(),

@@ -1004,6 +1004,7 @@ mod tests {
         store.submit_task(SubmitTask {
             runner_selection: None,
             include_project_knowledge: false,
+            grill_me: None,
             edit_token:None,draft:true,files:vec![],task:SaveTask {
                 request_id:RequestId::new(),id:None,expected_revision:Revision(0),project_id:selected.id,
                 requested_session:None,prompt:"Unsent draft".into(),images:vec![],

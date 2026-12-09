@@ -8214,7 +8214,7 @@ fn opening_a_draft_blocks_the_full_window_until_the_edit_response() {
         assert_eq!(app.settings.pending[0].id, request.id);
         let edit_token = serde_json::from_value(request.body["request_id"].clone()).unwrap();
         app.backend.emit_for_test(crate::backend::Event::Request(request.id, Ok(json!(TaskEdit {
-            ticket, edit_token, local_mcps: vec![], include_project_knowledge: false,
+            ticket, edit_token, local_mcps: vec![], include_project_knowledge: false, grill_me: false,
         }))));
         app.receive();
         assert!(matches!(app.dialog, Some(Dialog::Task(_))));
@@ -8273,6 +8273,7 @@ fn editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed(
         request,
         TaskEdit {
             include_project_knowledge: false,
+            grill_me: false,
             ticket: full.clone(),
             edit_token: token,
             local_mcps: vec!["blender".into()],
@@ -8294,6 +8295,7 @@ fn editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed(
         request,
         TaskEdit {
             include_project_knowledge: false,
+            grill_me: false,
             ticket: full,
             edit_token: token,
             local_mcps: Vec::new(),
@@ -8408,7 +8410,7 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         draft.revision.0 += 1;
         draft.files.push(file.clone());
         app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskEdit {
-            ticket: draft.clone(), edit_token: token, local_mcps: vec![], include_project_knowledge: false,
+            ticket: draft.clone(), edit_token: token, local_mcps: vec![], include_project_knowledge: false, grill_me: false,
         }))));
         app.receive();
         assert!(draft_list_is_empty(&mut app), "Keep it hidden between reservation and submission");
@@ -8436,7 +8438,7 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
                 panic!("Retry must reserve the server draft without opening the editor");
             };
             app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskEdit {
-                ticket: draft.clone(), edit_token: token, local_mcps: vec![], include_project_knowledge: false,
+                ticket: draft.clone(), edit_token: token, local_mcps: vec![], include_project_knowledge: false, grill_me: false,
             }))));
             app.receive();
             let _ = ctx.run(input(vec![]), |ctx| app.draw_dialog(ctx));
@@ -8500,6 +8502,7 @@ fn reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_ed
     let body = SubmitTask {
         runner_selection: None,
         include_project_knowledge: false,
+        grill_me: None,
         edit_token: Some(RequestId::new()),
         task: SaveTask {
             request_id: RequestId::new(),
@@ -8779,7 +8782,7 @@ fn assert_draft_card_opens_editor(target: &str) {
     ticket.revision.0 += 1;
     let edit_token = serde_json::from_value(app.settings.pending[0].body["request_id"].clone()).unwrap();
     app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(TaskEdit {
-        ticket: ticket.clone(), edit_token, local_mcps: vec![], include_project_knowledge: true,
+        ticket: ticket.clone(), edit_token, local_mcps: vec![], include_project_knowledge: true, grill_me: true,
     }))));
     app.receive();
     let Some(Dialog::Task(task)) = &app.dialog else { panic!("Expected the shared intent composer"); };
@@ -8788,6 +8791,7 @@ fn assert_draft_card_opens_editor(target: &str) {
     assert_eq!(task.draft.prompt, "This is the draft prompt");
     assert_eq!(task.draft.files, [file.clone()]);
     assert!(task.draft.include_project_knowledge);
+    assert_eq!(task.draft.grill_me, Some(true));
     assert!(app.settings.pending.is_empty(), "Opening a draft does not submit it");
     if target != "test-task-card" { return; }
     let editor = task.id;

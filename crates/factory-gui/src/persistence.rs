@@ -185,6 +185,8 @@ pub struct TaskDraft {
     #[serde(default)]
     pub include_project_knowledge: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grill_me: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implementer: Option<factory_protocol::models::ModelSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_mcps: Option<Vec<String>>,
@@ -213,6 +215,9 @@ impl TaskDraft {
         )).expect("draft content is serializable");
         if self.include_project_knowledge {
             hash.update(b"include-project-knowledge");
+        }
+        if self.grill_me == Some(true) {
+            hash.update(b"grill-me");
         }
         if let Some(runner) = self.requested_runner {
             hash.update(b"requested-runner");

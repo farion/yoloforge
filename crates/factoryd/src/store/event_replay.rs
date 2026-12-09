@@ -951,6 +951,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/078_event_replay.sql"))?;
     tx.execute_batch(include_str!("../../postgres/095_intent_runner_history.sql"))?;
     tx.execute_batch(include_str!("../../postgres/086_intent_state_time.sql"))?;
+    tx.execute_batch(include_str!("../../postgres/112_intent_grill_me_history.sql"))?;
     let negative:Option<String>=tx.query_row("SELECT sequence::text FROM events WHERE sequence<0 ORDER BY sequence LIMIT 1",
         [],|r|r.get(0)).optional()?;
     anyhow::ensure!(negative.is_none(),

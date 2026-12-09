@@ -1171,7 +1171,7 @@ mod automatic_runner_tests {
         }
         let mut submit = SubmitTask {
             runner_selection: Some(IntentRunnerSelection { runner_id: Some(chosen) }),
-            include_project_knowledge: false, edit_token: None, draft: true, files: vec![],
+            include_project_knowledge: false, grill_me: None, edit_token: None, draft: true, files: vec![],
             task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None, prompt: "Pinned intent".into(), images: vec![] },
         };

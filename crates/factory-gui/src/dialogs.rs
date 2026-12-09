@@ -376,6 +376,7 @@ impl Dialog {
                 requested_session: ticket.and_then(|t| t.requested_session),
                 requested_runner: ticket.and_then(|t| t.requested_runner),
                 include_project_knowledge: false,
+                grill_me: None,
                 local_mcps: None,
                 implementer: None,
                 model_loaded: false,
@@ -2019,6 +2020,11 @@ impl TaskDialog {
             return;
         }
         let supports_runner = app.snapshot.as_deref().is_some_and(|s| server_supports(s, INTENT_RUNNER_CAPABILITY));
+        let supports_interview = app.snapshot.as_deref().is_some_and(|s| server_supports(s, INTENT_GRILL_ME_CAPABILITY));
+        if !supports_interview && self.draft.grill_me == Some(true) {
+            self.error = Some(crate::tr!("Diese Factory unterstützt Grill me nicht. Factory aktualisieren oder Grill me deaktivieren.").into());
+            return;
+        }
         if !supports_runner && self.draft.requested_runner.is_some() {
             self.error = Some(crate::tr!("Diese Factory unterstützt keine Runner-Auswahl für Intents. Factory aktualisieren oder Auto Runner wählen.").into());
             return;
@@ -2051,6 +2057,7 @@ impl TaskDialog {
             runner_selection: (supports_runner && (self.draft.ticket.is_some() || self.draft.requested_runner.is_some()))
                 .then_some(IntentRunnerSelection { runner_id: self.draft.requested_runner }),
             include_project_knowledge: self.draft.include_project_knowledge,
+            grill_me: self.draft.grill_me.filter(|_| supports_interview),
             edit_token: self.draft.edit_token,
             task: SaveTask {
                 requested_session: None,
@@ -2235,6 +2242,17 @@ impl TaskDialog {
                     self.dirty = true;
                     app.settings.task_include_project_knowledge = self.draft.include_project_knowledge;
                     app.settings_dirty = true;
+                }
+                if self.draft.grill_me == Some(true) || app.snapshot.as_deref()
+                    .is_some_and(|s| server_supports(s, INTENT_GRILL_ME_CAPABILITY))
+                {
+                    let mut enabled = self.draft.grill_me.unwrap_or_default();
+                    if design::action_widget(ui, egui::Checkbox::new(&mut enabled, crate::tr!("Grill me")),
+                        design::pending(!editable)).changed()
+                    {
+                        self.draft.grill_me = Some(enabled);
+                        self.dirty = true;
+                    }
                 }
                 let attachments = design::icon_button(ui, egui_phosphor::regular::PAPERCLIP,
                     crate::tr!("Bilder und Dateien hinzufügen"), design::pending(!editable));

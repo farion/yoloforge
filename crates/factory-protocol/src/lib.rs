@@ -1032,6 +1032,9 @@ pub struct SubmitTask {
     pub runner_selection: Option<IntentRunnerSelection>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_project_knowledge: bool,
+    /// Omit to keep the current interview preference (off for new Intents).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grill_me: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_token: Option<RequestId>,
     pub task: SaveTask,
@@ -1041,6 +1044,7 @@ pub struct SubmitTask {
 }
 
 pub const INTENT_RUNNER_CAPABILITY: &str = "intent-runner-selection-v1";
+pub const INTENT_GRILL_ME_CAPABILITY: &str = "intent-grill-me-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentRunnerSelection {
@@ -1064,6 +1068,8 @@ pub struct TaskEdit {
     pub ticket: Ticket,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_project_knowledge: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grill_me: bool,
     pub edit_token: RequestId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_mcps: Vec<String>,

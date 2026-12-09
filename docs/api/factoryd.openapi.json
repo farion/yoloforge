@@ -34557,6 +34557,16 @@
           "include_project_knowledge": {
             "type": "boolean"
           },
+          "grill_me": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "edit_token": {
             "anyOf": [
               {
@@ -34611,6 +34621,9 @@
             "$ref": "#/components/schemas/core.Ticket"
           },
           "include_project_knowledge": {
+            "type": "boolean"
+          },
+          "grill_me": {
             "type": "boolean"
           },
           "edit_token": {

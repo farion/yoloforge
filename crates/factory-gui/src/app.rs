@@ -1703,6 +1703,7 @@ impl App {
                             requested_session: submitted.task.requested_session,
                             requested_runner: submitted.runner_selection.and_then(|selection| selection.runner_id),
                             include_project_knowledge: submitted.include_project_knowledge,
+                            grill_me: submitted.grill_me,
                             implementer,
                             local_mcps,
                             model_loaded: true,
@@ -2098,6 +2099,7 @@ impl App {
             task.draft.edit_token = (ticket.status == TicketState::Draft).then_some(edit.edit_token);
             task.draft.local_mcps = Some(edit.local_mcps.clone());
             task.draft.include_project_knowledge = edit.include_project_knowledge;
+            task.draft.grill_me = edit.grill_me.then_some(true);
             task.draft.base = Some(TaskDraftBase {
                 content: task.draft.content_digest(), model_known: false, implementer: None,
             });
@@ -2125,6 +2127,9 @@ impl App {
                         task.draft = draft.clone();
                         if task.draft.local_mcps.is_none() {
                             task.draft.local_mcps = Some(edit.local_mcps.clone());
+                        }
+                        if task.draft.grill_me.is_none() {
+                            task.draft.grill_me = edit.grill_me.then_some(true);
                         }
                     }
                 }

@@ -89,9 +89,19 @@ pub(super) fn can_check(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<
     Ok(enabled && !super::controls::load(tx, target.stream_id)?.is_some_and(|c| c.state != PauseState::Released))
 }
 
-pub(super) fn can_check_form(target: &RunnerCommand, payload: &serde_json::Value) -> bool {
-    target.agent_spec.as_ref().is_some_and(|spec| !requests_interview(&spec.prompt))
+fn interview_requested(tx: &Connection, target: &RunnerCommand) -> Result<bool> {
+    if target.agent_spec.as_ref().is_some_and(|spec| requests_interview(&spec.prompt)) {
+        return Ok(true);
+    }
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t
+        JOIN intent_interviews i ON i.ticket_id=t.id
+        WHERE t.execution_command=$1)", [target.id.to_string()], |row| row.get(0))?)
+}
+
+pub(super) fn can_check_form(tx: &Connection, target: &RunnerCommand, payload: &serde_json::Value) -> Result<bool> {
+    Ok(target.agent_spec.is_some()
         && payload["fields"].as_array().is_some_and(|fields| !fields.is_empty())
+        && !interview_requested(tx, target)?)
 }
 
 pub(super) fn expire_checks(tx: &Transaction<'_>, now: u64) -> Result<()> {
@@ -117,7 +127,7 @@ pub(super) fn try_documented_form(tx: &Transaction<'_>, q: &Question) -> Result<
     let owner = super::work::stream(tx, target.stream_id)?;
     if target.state != CommandState::Accepted || target.runner_id != owner.runner_id
         || target.ownership_epoch != owner.ownership_epoch
-        || target.agent_spec.as_ref().is_none_or(|spec| requests_interview(&spec.prompt))
+        || target.agent_spec.is_none() || interview_requested(tx, &target)?
         || target.agent_progress.as_ref().is_some_and(|a| matches!(a.phase, AgentPhase::Unknown | AgentPhase::Finalizing))
         || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
         || super::tasks::deletion_stop_requested(tx, target.id)?
