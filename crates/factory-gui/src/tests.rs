@@ -7169,7 +7169,7 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
         })).unwrap();
         app.intent_integrations.insert(ticket,Arc::new(integration));
         let request = crate::project_agents::integrator_log(&app, ticket).unwrap().pending.unwrap();
-        app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskHistoryPage {
+        app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(TaskHistoryPage {
             entries: vec![TaskHistoryEntry { sequence: 9, created_unix_ms: 3,
                 message: "Factory log entry".into(), level: TaskHistoryLevel::Info,
                 command_id: Some(git_id), factory_order: None }], next_before: None,
