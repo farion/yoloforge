@@ -2318,6 +2318,57 @@ mod tests {
     }
 
     #[test]
+    fn acceptance_card_opens_the_indexed_session_without_accepting() {
+        use factory_protocol::desktop_reads::{self, IntentContext, IntentIntegration, IntentIntegrationEvent, IntentIntegrationStep, IntentRow};
+        use factory_protocol::project_sync::{IntegrationStatus, MergerIntegrationProgress};
+
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        app.factory_flow.motion = false;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        s.server_capabilities.push(factory_protocol::INTENT_ACTION_CAPABILITY.into());
+        s.tickets[0].status = TicketState::WaitingAcceptance;
+        s.questions.clear();
+        let intent = IntentRow::from_ticket(&s.tickets[0]);
+        let id = intent.id;
+        let mut commands = std::mem::take(&mut s.commands);
+        let root = commands[0].session_root();
+        commands[0].state = CommandState::Succeeded;
+        let streams = std::mem::take(&mut s.streams);
+
+        let size = egui::vec2(1360.0, 900.0);
+        for _ in 0..3 { frame(&mut app, size, vec![]); }
+        let card: Rect = app.backend.context().data(|d|
+            d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap();
+        click(&mut app, size, card);
+        assert!(app.tabs.is_empty(), "the compact card has not loaded its details yet");
+
+        app.backend.emit_for_test(crate::backend::Event::IntentContext(id, Ok(IntentContext {
+            intent, commands, streams, questions: vec![], next_before: None,
+            problem: None, runner_offline: false, review_outcomes: Default::default(),
+            integration: Some(IntentIntegration {
+                progress: MergerIntegrationProgress {
+                    integration: 1, status: IntegrationStatus::Integrated, commit: None,
+                    validation_state: None, branch: Some("main".into()), target_confirmed: true,
+                    working: false, blocker: None, delivery_reason: None,
+                },
+                steps: vec![IntentIntegrationStep {
+                    at_ms: 1_786_000_000_000,
+                    event: IntentIntegrationEvent::Integrated { commit: "a".repeat(40) },
+                }],
+            }),
+        })));
+        app.receive();
+        assert_eq!(app.active_tab, 1);
+        let tab = &app.tabs[0];
+        assert_eq!(tab.intent, Some(id));
+        assert_eq!(tab.root, root);
+        assert_eq!(app.intent_integrations[&id].steps[0].at_ms, 1_786_000_000_000);
+        assert!(app.settings.pending.is_empty(), "opening the card does not accept the Intent");
+    }
+
+    #[test]
     fn acceptance_checkmark_submits_once_from_overview_and_list_without_opening_the_intent() {
         for page in [Page::Overview, Page::Tasks] {
             let mut app = crate::tests::fixture();
