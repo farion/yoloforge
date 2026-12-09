@@ -48,7 +48,9 @@ else
     bash "$deploy" --prepare
     tag=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD)
 fi
-[[ $(git rev-parse --verify "refs/tags/$tag^{commit}") == "$(git rev-parse HEAD)" ]] ||
+commit=$(git rev-parse HEAD)
+tag_object=$(git rev-parse --verify "refs/tags/$tag")
+[[ $(git rev-parse --verify "$tag_object^{commit}") == "$commit" ]] ||
     die "$tag muss auf HEAD von main zeigen. Den zugehörigen Checkout verwenden."
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
 [[ $tag == "v$version" ]] || die "$tag stimmt nicht mit der Workspace-Version $version überein."
@@ -63,7 +65,7 @@ python3 scripts/android-release.py
 if [[ $github == true ]]; then
     printf 'main und %s an GitHub übergeben\n' "$tag"
     GIT_TERMINAL_PROMPT=0 git push --atomic --no-follow-tags origin \
-        refs/heads/main:refs/heads/main "refs/tags/$tag:refs/tags/$tag"
+        "$commit:refs/heads/main" "$tag_object:refs/tags/$tag"
     printf 'GitHub-Push abgeschlossen.\n'
 fi
 
