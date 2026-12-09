@@ -1064,13 +1064,9 @@ public final class AppFlowTest {
             assertFalse(controlExists("Nur aktuelles Projekt"));
             assertFalse(controlExists("Aktuellen Session-Text in den Kacheln anzeigen"));
             tap(center(windowControl("Overview-Optionen",false)));
-            View filter=windowControl("Nur aktuelles Projekt",false);
             assertNotNull(windowControl("Aktuellen Session-Text in den Kacheln anzeigen",false));
-            tap(center(filter));
-            instrument.runOnMainSync(()->{
-                assertTrue(((android.widget.CheckBox)filter).isChecked());
-                assertNull(find(routingScroll,"Anderer Intent",false));
-            });
+            assertFalse(controlExists("Nur aktuelles Projekt"));
+            instrument.runOnMainSync(()->assertNull(find(routingScroll,"Anderer Intent",false)));
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
 
             swipe(pager,.88f,.48f,.12f,.50f);assertSnapped(pager,1);
@@ -1121,6 +1117,21 @@ public final class AppFlowTest {
             assertFalse(controlExists("Für diesen Intent gibt es noch keine OpenCode-Session."));
             click("Zurück");
             waitLabel("Overview");
+
+            click("Navigation öffnen");
+            assertTrue(center(windowControl("Overview",false))[1]<center(windowControl("Intents",false))[1]);
+            try(var switched=factory.hold(SNAPSHOT,200,sample.toString())){
+                selectProject("Testprojekt","Anderes Projekt");
+                switched.await();
+                JSONObject query=new JSONObject(switched.body);
+                assertEquals("overview",query.getString("view"));
+                assertEquals("other",query.getString("project"));
+                assertEquals("other",query.getString("overview_project"));
+            }
+            waitView("Intent-Verarbeitung pausieren",false);
+            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            waitLabel("Anderer Intent");
+            assertFalse(controlExists("Testintent"));
         });
     }
 

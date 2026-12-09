@@ -169,23 +169,6 @@ pub(crate) fn intent_action_blocker(snapshot: &Snapshot, ticket: &Ticket, action
     None
 }
 
-fn overview_filter_tooltip(ui: &egui::Ui, toolbar: egui::Rect, reason: &str) {
-    if !ui.rect_contains_pointer(toolbar) {
-        return;
-    }
-    // The project filter is the toolbar's only disabled click control.
-    // Use its actual response so this adds no widget and intercepts no input.
-    let ctx = ui.ctx();
-    let hits = ctx.interaction_snapshot(|snapshot| snapshot.contains_pointer.clone());
-    if let Some(response) = hits.into_iter().filter_map(|id| ctx.read_response(id)).find(|r| {
-        r.layer_id == ui.layer_id() && !r.enabled() && r.sense.senses_click()
-            && toolbar.contains_rect(r.rect)
-            && ctx.pointer_hover_pos().is_some_and(|pos| r.interact_rect.contains(pos))
-    }) {
-        design::disabled_tooltip(response, Some(reason));
-    }
-}
-
 fn initial_prompt_row<'a>(
     command: CommandId, id: String, created: u64, text: &str,
     names: impl Iterator<Item = &'a str>,
@@ -446,13 +429,33 @@ impl App {
                                 self.new_task();
                             }
                             ui.add_space(10.0);
+                            let attention = self.online.then(|| {
+                                let project = self.settings.project?;
+                                let snapshot = snapshot.as_deref()?;
+                                if server_supports(snapshot, factory_protocol::desktop_reads::CAPABILITY) {
+                                    let n = self.navigation_counts.as_ref().filter(|n| n.project_id == project)?;
+                                    use factory_protocol::desktop_reads::OverviewAttention as A;
+                                    use crate::overview::FactoryAttention as B;
+                                    n.overview_attention.map(|state| match state {
+                                        A::Completed=>B::Completed, A::Waiting=>B::Waiting,
+                                        A::Questions if n.overview_waiting_acceptance => B::WaitingAcceptance,
+                                        A::Working=>B::Working, A::Questions=>B::Questions, A::Blocked=>B::Blocked,
+                                    })
+                                } else {
+                                    crate::overview::factory_attention(snapshot, &self.factory_flow, Some(project))
+                                }
+                            }).flatten();
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-overview-navigation-attention"), attention));
                               for page in [
-                                  Page::Tasks,
+                                  Page::Overview, Page::Tasks,
                                   Page::Sessions, Page::Releases, Page::ProjectActivity, Page::Synchronization,
                                ] {
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
-                                  let (badges, hint) = if page == Page::Tasks && !self.online {
+                                  let (badges, hint) = if page == Page::Overview {
+                                      (Vec::new(), String::new())
+                                  } else if page == Page::Tasks && !self.online {
                                      let queue = self.settings.offline_tasks.iter().filter(|t|
                                          t.draft.server == self.server && Some(t.draft.project) == self.settings.project).count();
                                       (vec![(queue, BLUE)], crate::tr!("{queue} lokal vorbereitet", queue = queue))
@@ -477,10 +480,13 @@ impl App {
                                           },
                                      )
                                  };
-                                      let blocked = design::offline(self.online || page.available_offline());
+                                    let blocked = design::offline(self.online || page.available_offline())
+                                        .or_else(|| design::no_project(page == Page::Overview && self.settings.project.is_none()));
                                     let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                        let selected = self.page() == page;
-                                       if page == Page::Sessions {
+                                       if page == Page::Overview {
+                                           crate::overview::navigation(ui, selected, attention, self.factory_flow.motion)
+                                       } else if page == Page::Sessions {
                                            let row = design::navigation_row_with_badges(ui, Some(page.icon()), page.title(), selected, &[]);
                                            let rect = egui::Rect::from_center_size(
                                                egui::pos2(row.rect.right() - 23.0, row.rect.center().y),
@@ -520,72 +526,13 @@ impl App {
                             ui.separator();
                               ui.add_space(10.0);
                               ui.colored_label(MUTED, "FACTORY");
-                                let attention = self.online.then(|| {
-                                    if snapshot.as_ref().is_some_and(|s| server_supports(s,
-                                        factory_protocol::desktop_reads::CAPABILITY)) {
-                                        self.navigation_counts.as_ref().and_then(|n| n.overview_attention.map(|state| {
-                                            use factory_protocol::desktop_reads::OverviewAttention as A;
-                                            use crate::overview::FactoryAttention as B;
-                                            match state { A::Completed=>B::Completed, A::Waiting=>B::Waiting,
-                                                A::Questions if n.overview_waiting_acceptance => B::WaitingAcceptance,
-                                                A::Working=>B::Working, A::Questions=>B::Questions, A::Blocked=>B::Blocked }
-                                        }))
-                                    } else {
-                                        snapshot.as_deref().and_then(|s| crate::overview::factory_attention(s, &self.factory_flow, self.settings.project))
-                                    }
-                                }).flatten();
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-overview-navigation-attention"), attention));
                               for page in [
-                                Page::Overview,
                                 Page::Infrastructure,
                                 Page::Diagnostics,
                              ] {
                                   let blocked = design::offline(self.online || page.available_offline());
                                   let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
-                                     let selected = self.page() == page;
-                                       if page == Page::Overview {
-                                           match attention {
-                                               Some(crate::overview::FactoryAttention::Working) =>
-                                                   design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
-                                                        self.factory_flow.motion, BLUE, crate::tr!("Factory arbeitet")),
-                                              Some(crate::overview::FactoryAttention::Blocked) =>
-                                                  design::navigation_row_with_status_icon(
-                                                      ui, page.icon(), page.title(), selected,
-                                                       egui_phosphor::regular::WARNING_CIRCLE, RED,
-                                                       crate::tr!("Blockierte oder fehlgeschlagene Intents"),
-                                                  ),
-                                              Some(crate::overview::FactoryAttention::Waiting) =>
-                                                  design::navigation_row_with_status_icon(
-                                                      ui, page.icon(), page.title(), selected,
-                                                        egui_phosphor::regular::CLOCK, crate::app::PURPLE,
-                                                      crate::tr!("Wartende Intents"),
-                                                  ),
-                                                Some(crate::overview::FactoryAttention::Questions) =>
-                                                   design::navigation_row_with_status_icon(
-                                                       ui, page.icon(), page.title(), selected,
-                                                       egui_phosphor::regular::QUESTION, AMBER,
-                                                        crate::tr!("Antwort oder Entscheidung erforderlich"),
-                                                    ),
-                                                Some(crate::overview::FactoryAttention::WaitingAcceptance) =>
-                                                    design::navigation_row_with_status_icon(
-                                                        ui, page.icon(), page.title(), selected,
-                                                        design::ACCEPTANCE_ICON, AMBER,
-                                                        crate::tr!("Warten auf Abnahme"),
-                                                    ),
-                                               Some(crate::overview::FactoryAttention::Completed) =>
-                                                   design::navigation_row_with_status_icon(
-                                                       ui, page.icon(), page.title(), selected,
-                                                        egui_phosphor::regular::CHECK_CIRCLE, GREEN,
-                                                       crate::tr!("Nur erledigte Intents"),
-                                                   ),
-                                               None => design::navigation_row_with_icon(
-                                                  ui, Some(page.icon()), page.title(), selected, None,
-                                              ),
-                                          }
-                                      } else {
-                                         design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected, None)
-                                     }
+                                     design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), self.page() == page, None)
                                  }).inner;
                                  let row = design::disabled_tooltip(row, blocked);
                                 #[cfg(test)]
@@ -670,7 +617,7 @@ impl App {
             let mut query=ViewQuery { project:self.settings.project,navigation_project:self.settings.project,
                 independent_sync_status:self.snapshot.as_ref().is_some_and(|snapshot|
                     crate::model::server_supports(snapshot,factory_protocol::project_sync::STATUS_CAPABILITY)),
-                overview_project:self.factory_flow.project_filter(self.settings.project),..Default::default() };
+                overview_project:self.settings.project,..Default::default() };
             if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i)) {
                 if tab.merger && tab.awaiting_session {
                     query.view="metadata".into();
@@ -687,7 +634,7 @@ impl App {
             } else {
                 query.view=match self.page() {
                     Page::Tasks=>"tasks",
-                    Page::Overview=>"overview",
+                    Page::Overview if query.project.is_some()=>"overview",
                     Page::Infrastructure=>"infrastructure",
                     Page::Sessions|Page::Orchestrator|Page::Reviewer|
                         Page::Supervisor|Page::Memorizer|Page::Merger=>"sessions",
@@ -702,7 +649,6 @@ impl App {
                     query.archived=self.settings.archived_orchestrator_failures.iter().copied().collect();
                     query.role=session_query_role(self.page()).into();
                 }
-                if query.view=="overview" && !self.factory_flow.project_only { query.project=None; }
             }
             self.backend.set_desktop_scope(query);
         }
@@ -733,17 +679,6 @@ impl App {
                 }
                 if self.page() == Page::Releases && self.settings.project.is_some() {
                     crate::releases::show(ui, self);
-                    return;
-                }
-                if self.page() == Page::Overview {
-                    let toolbar = egui::Rect::from_min_size(
-                        ui.available_rect_before_wrap().min,
-                        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-                    );
-                    crate::overview::show(ui, self);
-                    if let Some(reason) = design::no_project(self.settings.project.is_none()) {
-                        overview_filter_tooltip(ui, toolbar, reason);
-                    }
                     return;
                 }
                 if self.page() == Page::Infrastructure {
@@ -779,7 +714,8 @@ impl App {
                     }
                     Page::Diagnostics => self.diagnostics(ui),
                     Page::Settings => {}
-                    Page::Overview | Page::Infrastructure => {}
+                    Page::Overview => crate::overview::show(ui, self),
+                    Page::Infrastructure => {}
                 }
             });
     }

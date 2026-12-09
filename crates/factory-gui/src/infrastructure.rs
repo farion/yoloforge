@@ -1974,8 +1974,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             let factory = text.iter().position(|t| *t == "FACTORY").unwrap();
-            assert_eq!(text[factory + 1], crate::model::Page::Overview.icon());
-            assert_eq!(text[factory + 2], "Overview");
+            assert_eq!(text[factory + 1], crate::model::Page::Infrastructure.icon());
+            assert_eq!(text[factory + 2], "Infrastructure");
             assert!(!text.contains(&"Nach Projekt gruppieren"));
             assert!(!text.iter().any(|t| t.contains("Clients → Server")));
             let action = ctx

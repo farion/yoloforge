@@ -198,9 +198,8 @@ Die Breadcrumb bleibt als Seitenüberschrift erhalten. Die Inhaltsbereiche
 wiederholen den Seitentitel nicht; fachliche Unterüberschriften und Dialogtitel
 bleiben bestehen.
 
-Im ersten Tab liegt die Verwaltung. Die Sidebar enthält Projektwahl,
-**+ Aufgabe**, Aufgaben, Fragen, Sessions, Orchestrator und Supervisor. Overview,
-Benachrichtigungen, Infrastructure, Runner und Diagnose bilden darunter den globalen Factory-Bereich.
+Im ersten Tab liegt die Verwaltung. Im Projektmenü steht **Overview** direkt
+über **Intents**. **Infrastructure** und **Log** bleiben im globalen Factory-Bereich.
 Das Hauptmenü ist 300 pt breit, seine gleich breiten Zeilen haben passende
 Phosphor-Icons und kompakte 4-pt-Abstände. Die Tabs im Gesamtheader zeigen ein
 Fabrik-Icon für die Factory und das OpenCode-Terminal-Icon für Sessions.
@@ -297,20 +296,16 @@ Statusgrafik für Desktop und Factory sowie den direkten Aktionen
 **Trennen** bzw. **Verbinden…** und **Lokale Factory**.
 Die Desktop-Version steht neben dem Zahnrad unten rechts.
 
-### Factory Overview
+### Projekt-Overview
 
-**Benachrichtigungen** steht direkt unter **Overview** im Factory-Menü.
-Der Zähler zeigt ungelesene Meldungen; der bisherige Meldungsbutton im Kopfbereich entfällt.
-
-**Overview** ist der erste Eintrag unter FACTORY und zeigt den lebenden Aufgabenfluss:
+**Overview** zeigt den Aufgabenfluss des ausgewählten Projekts:
 Orchestrator, Implementer, Validierung und Warten auf Abnahme. Beim Orchestrator zeigt
 der Kartenstatus, ob ein Intent eingereiht ist, vorbereitet wird oder auf eine
 Session wartet. Unter Validierung unterscheidet der Status zwischen Prüfung und
 Übernahme, ohne Reviewer und Merger im Ablauf zusammenzulegen.
-Standardmäßig werden alle Projekte
-angezeigt; ein Filter beschränkt die Ansicht auf das aktuell ausgewählte Projekt.
-Rechts im Menüeintrag zeigt ein Ladeindikator aktive Arbeit in der gesamten Factory,
-auch wenn eine andere Seite oder ein anderes Projekt ausgewählt ist. Bloßes Warten
+Ein Projektwechsel aktualisiert die Karten, Spaltenzähler und das Statussymbol
+im Menü. Der Ladeindikator zeigt aktive Arbeit im ausgewählten Projekt, auch
+wenn eine andere Seite geöffnet ist. Bloßes Warten
 in der Queue oder auf eine Rückfrage sowie der Offline-Modus lösen ihn nicht aus.
 Aufgabenkarten heben sich mit blauer Fläche und einem blauen Seitenakzent von
 den neutralen Stationsköpfen ab. Sie tragen Phosphor-Icon, blaue Ticket-ID-Pill,
@@ -318,7 +313,7 @@ Titel und farbig gefüllte Status-Pill. Das Projekt ergibt sich aus der Ticket-I
 sein vollständiger Name bleibt im Tooltip verfügbar. Die ID-Farbe kennzeichnet die
 Aufgabe, nicht ihren Status: Entwürfe sind violett markiert, eingereihte/aktive
 Aufgaben blau, Rückfragen und Wartezustände gelb, Fehler rot und Erfolge grün.
-Der Spaltenkopf zählt alle Intents dieser Station im gewählten Projektfilter,
+Der Spaltenkopf zählt alle Intents dieser Station im ausgewählten Projekt,
 unabhängig von der gerade geladenen Seite. Auf dem Desktop sind pro Station
 zunächst bis zu fünf Karten sichtbar; der Stapel klappt die restlichen Karten
 der aktuellen Seite auf. „Nächste Seite“ lädt ältere Intents, „Erste Seite“

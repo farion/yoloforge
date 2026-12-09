@@ -712,8 +712,9 @@ final class IntentFlow {
         int icon(){return this==WAITING_ACCEPTANCE?R.drawable.ic_check_circle:statusIcon(color);}
     }
     OverviewAttention overviewAttention(String project){
+        if(project==null)return null;
         JSONObject navigation=child(snapshot,"_navigation");
-        if(navigation!=null&&navigation.has("overview_waiting_acceptance")){
+        if(project.equals(field(navigation,"project_id"))&&navigation.has("overview_waiting_acceptance")){
             return switch(field(navigation,"overview_attention")){
                 case "completed" -> OverviewAttention.COMPLETED;
                 case "waiting" -> OverviewAttention.WAITING;
@@ -726,7 +727,7 @@ final class IntentFlow {
         }
         OverviewAttention attention=null;
         for(JSONObject ticket:list("tickets")){
-            if((project!=null&&!project.equals(field(ticket,"project_id")))||stage(ticket)<0)continue;
+            if(!project.equals(field(ticket,"project_id"))||stage(ticket)<0)continue;
             OverviewAttention candidate=switch(state(ticket).pillStatus()){
                 case "error" -> OverviewAttention.BLOCKED;
                 case "user" -> permits(ticket,"accept")?OverviewAttention.WAITING_ACCEPTANCE:OverviewAttention.QUESTIONS;

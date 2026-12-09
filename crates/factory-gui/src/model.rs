@@ -95,8 +95,7 @@ impl Page {
     pub fn global(self) -> bool {
         matches!(
             self,
-            Self::Overview
-                | Self::Infrastructure
+            Self::Infrastructure
                 | Self::Diagnostics
                 | Self::Settings
         )
