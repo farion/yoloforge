@@ -3,11 +3,13 @@ use factory_protocol::project_agents::{AgentSession, Assignment, CleanupStatus, 
 
 // Current assignments, not recent command history. A question keeps its
 // Implementer assigned; a queued Intent or one handed to Review does not.
-const ASSIGNMENTS: &str = "SELECT t.id,COALESCE(t.intent_title,t.title),t.key,a.role
+const ASSIGNMENTS: &str = "SELECT t.id,COALESCE(t.intent_title,t.title),t.key,a.role,
+        p.phase IS DISTINCT FROM 'waiting_input'
     FROM tickets t
     JOIN commands c ON c.id=t.execution_command OR c.id=(SELECT v.reviewer_id FROM validations v
         WHERE v.ticket_id=t.id ORDER BY v.rowid DESC LIMIT 1)
     LEFT JOIN command_agents a ON a.command_id=c.id
+    LEFT JOIN command_progress p ON p.command_id=c.id
     WHERE t.project_id=$1 AND NOT t.draft
       AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
       AND c.state='accepted' AND c.kind='run_agent'
@@ -81,7 +83,7 @@ impl Store {
         let mut result = ProjectAgents::default();
         for row in tx.prepare(ASSIGNMENTS)?.query_map([project.to_string()], |row| {
             Ok((Assignment { id: row.get::<_, String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
-                title: row.get(1)?, key: row.get(2)? }, row.get::<_,Option<String>>(3)?))
+                title: row.get(1)?, key: row.get(2)?, working: row.get(4)? }, row.get::<_,Option<String>>(3)?))
         })? {
             let (assignment, role) = row?;
             let list = if role.as_deref()==Some("reviewer") {&mut result.reviewer} else {&mut result.implementer};
