@@ -470,6 +470,23 @@ impl Store {
     }
 
     pub(crate) fn approve_resolution(&self, project: ProjectId, sequence: u64, input: wire::ApproveResolution) -> Result<wire::Integration> {
+        // While validation runs, do not repeatedly walk the entire backlog's
+        // Git history on every scheduler tick. Recheck the gate below before
+        // advancing main, including when a result arrives concurrently.
+        {
+            let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+            let db=connection.transaction()?;
+            let row=entry(&db,project,sequence)?;
+            let paused:bool=db.query_row("SELECT paused FROM active_projects WHERE id=$1",
+                [project.to_string()],|r|r.get(0))?;
+            if !paused && row.status==Status::Proposed && row.base.as_deref()==Some(&input.base)
+                && row.resolution.as_deref()==Some(&input.resolution) && base(&db,project)?==input.base
+                && !super::project_checks::succeeded(&db,sequence,&input.resolution)? {
+                super::project_checks::queue(&db,sequence,&input.resolution)?;
+                db.commit()?;
+                return Ok(row);
+            }
+        }
         // Git ancestry, not copied batch membership, determines which queued
         // submissions the exact validated candidate contains. Do expensive Git
         // reads outside the writer and recheck each row when applying results.
