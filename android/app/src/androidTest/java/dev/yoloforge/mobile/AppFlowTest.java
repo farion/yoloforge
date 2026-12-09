@@ -1555,8 +1555,14 @@ public final class AppFlowTest {
             });
             assertEquals(0,factory.count(window+"&before=9"));
             var link=waitLabel("Ältere Einträge laden...");
+            var first=waitLabel("Erste sichtbare Antwort");
             int[] anchor={0};
-            instrument.runOnMainSync(()->anchor[0]=labelPosition(scroll,"Erste sichtbare Antwort"));
+            instrument.runOnMainSync(()->{
+                int[] linkOrigin=new int[2],firstOrigin=new int[2];
+                link.getLocationOnScreen(linkOrigin);first.getLocationOnScreen(firstOrigin);
+                assertEquals(firstOrigin[0]+first.getPaddingLeft(),linkOrigin[0]+link.getPaddingLeft());
+                anchor[0]=labelPosition(scroll,"Erste sichtbare Antwort");
+            });
             try(var gate=factory.hold(window+"&before=9",503,"{}")){
                 tap(center(link));gate.await();
                 instrument.runOnMainSync(()->{

@@ -26,8 +26,12 @@ public final class OpenCodeHandoffTest {
             assertEquals(3,block.getChildCount());
             var status=(TextView)block.getChildAt(0);
             assertEquals(context.getString(R.string.open_code_handoff_requested),status.getText().toString());
+            assertEquals(FactoryStyle.PURPLE,status.getCurrentTextColor());
+            assertEquals(FactoryStyle.FACTORY_BACKGROUND,((android.graphics.drawable.ColorDrawable)block.getBackground()).getColor());
             assertEquals("Runner sichert den Review-Snapshot.",((TextView)block.getChildAt(1)).getText().toString());
-            String details=((TextView)block.getChildAt(2)).getText().toString();
+            var detailView=(TextView)block.getChildAt(2);
+            assertEquals(status.getLineHeight(),detailView.getPaddingTop());
+            String details=detailView.getText().toString();
             assertTrue(details.contains("action: factory_handoff"));
             assertTrue(details.contains("source:\n    id: call_native"));
             assertTrue(details.contains("resources:\n    1: call_native"));

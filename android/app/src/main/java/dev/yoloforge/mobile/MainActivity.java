@@ -4083,6 +4083,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             this.transcript=transcript;
             olderLink.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
             olderLink.setTypeface(android.graphics.Typeface.MONOSPACE);
+            OpenCodeTranscript.insetLog(olderLink);
             olderLink.setMinHeight(dp(44));olderLink.setSingleLine(true);
             olderLink.setOnClickListener(v->loadOlder());updateOlderLink();
             transcript.addView(olderLink,new LinearLayout.LayoutParams(-1,-2));
