@@ -755,6 +755,8 @@ fn intent_integration(db: &Connection, ticket: &IntentRow) -> Result<Option<Inte
         .ok_or(StoreError::Internal)?;
     // Keep logical merge steps, not repository setup or ancestry probes that
     // returned false. A successful ancestry check also covers fast-forwards.
+    // commands.created_ms is NUMERIC(20,0), so UNION promotes every timestamp
+    // to NUMERIC. Sort numerically but read the full unsigned value as text.
     let prefix = format!("{PERSONAL_MERGER_PREFIX}{sequence} ").into_bytes();
     let mut steps = db.prepare("WITH timeline AS (
         SELECT g.finished_ms AS at_ms, 0 AS rank, g.sequence AS serial, 'git' AS kind,
@@ -778,7 +780,7 @@ fn intent_integration(db: &Connection, ticket: &IntentRow) -> Result<Option<Inte
         UNION ALL
         SELECT COALESCE(v.finished_ms,GREATEST(v.queued_ms,v.started_ms)),4,v.sequence,v.state,v.commit_oid,NULL,false
         FROM project_validation_runs v WHERE v.integration=$1
-    ) SELECT at_ms,kind,detail,exit_code,spawn_failed FROM timeline
+    ) SELECT at_ms::text AS at_ms_text,kind,detail,exit_code,spawn_failed FROM timeline
         ORDER BY at_ms DESC,rank DESC,serial DESC LIMIT 64")?
         .query_map(params![sequence,ticket.project_id.to_string(),prefix], |r| {
             use IntentIntegrationEvent::*;
@@ -792,7 +794,8 @@ fn intent_integration(db: &Connection, ticket: &IntentRow) -> Result<Option<Inte
                 "factory_merged" => Integrated {commit:detail},
                 state => Validation {state:state.into(),commit:detail},
             };
-            Ok(IntentIntegrationStep {at_ms:r.get(0)?,event})
+            let at_ms = r.get::<_,String>(0)?.parse().map_err(|_| pg::Error::Conversion)?;
+            Ok(IntentIntegrationStep {at_ms,event})
         })?.collect::<pg::Result<Vec<_>>>()?;
     steps.reverse();
     Ok(Some(IntentIntegration {progress,steps}))

@@ -3942,7 +3942,7 @@ impl App {
                             let opening=self.opening_indexed_intent.is_some_and(|(ticket,_)|ticket==id);
                             if opening {
                                 self.opening_indexed_intent=None;
-                                self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
+                                self.notice_error(crate::tr!("Intent-Details konnten nicht geladen werden."));
                             }
                             self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent context {id}: {error}"));
                         }
