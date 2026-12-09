@@ -942,7 +942,7 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
                          JOIN archive_native n USING(sequence)
                          WHERE m.command_id=c.id AND m.child_session_id IS NULL ORDER BY m.sequence DESC LIMIT 1) last
                         WHERE last.error_message_utf8=convert_to($4,'UTF8'))))
-                AND t.status IS DISTINCT FROM $2
+                    AND (t.status IS DISTINCT FROM $2 OR cr.unsent_continuation)
                AND (COALESCE(a.final_scan_complete,false)
                     OR (ca.continuation_root IS NOT NULL AND cr.unsent_continuation))
                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
@@ -1141,7 +1141,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         if super::manual_sessions::held(tx, owner.id)? {
             // Only a positively identified provider outage resumes a manually
             // controlled session automatically, never an explicit user stop.
-            if !matches!(&failed.result, Some(CommandOutput::Agent { agent })
+            if !unsent && !matches!(&failed.result, Some(CommandOutput::Agent { agent })
                 if agent.summary == PROVIDER_INTERRUPTED_SUMMARY) && !legacy_outage {
                 return Err(StoreError::WorkConflict);
             }

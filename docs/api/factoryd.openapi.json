@@ -30530,10 +30530,10 @@
           },
           {
             "code": "blocked",
-            "overview": "Implementer",
+            "overview": "Orchestrator",
             "labels": {
-              "de": "Blockiert",
-              "en": "Blocked"
+              "de": "Fehler",
+              "en": "Error"
             },
             "actions": [
               "prompt",
@@ -30631,10 +30631,10 @@
           },
           {
             "code": "rework_queued",
-            "overview": "Implementer",
+            "overview": "Orchestrator",
             "labels": {
-              "de": "Nacharbeit hat Vorrang",
-              "en": "Rework takes priority"
+              "de": "Nacharbeit eingereiht",
+              "en": "Rework queued"
             },
             "actions": [
               "manual",
@@ -31053,10 +31053,10 @@
           },
           {
             "code": "handoff_blocked",
-            "overview": "Implementer",
+            "overview": "Orchestrator",
             "labels": {
-              "de": "Übergabe blockiert",
-              "en": "Handoff blocked"
+              "de": "Fehler bei der Übergabe",
+              "en": "Handoff error"
             },
             "actions": [
               "prompt",
