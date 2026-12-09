@@ -210,7 +210,8 @@ werden keine ganzen Tabs seitenweise ausgetauscht.
 Bei zugeordneten OpenCode-Sessions beginnt der Tabtitel mit der Intent-Nummer
 und dem Intent-Titel (`YOLO-123: …`). Ist die Session aktiv, steht derselbe
 Titel auch im Fenstertitel.
-Das Zahnrad rechts im Footer öffnet **Factory-Einstellungen** als Dialog mit
+Links unten im Factory-Menü öffnet **Factory-Settings** direkt unter
+**Infrastructure** den Einstellungsdialog mit
 derselben Kopfzeilenstruktur, Schließen-X und Bereichsnavigation wie die
 Projekteinstellungen:
 links **Modell-Anbieter**, **Default-Modelle**, **Skills**, **MCPs** sowie
@@ -291,10 +292,10 @@ Beschreibung aus der `SKILL.md`. Eine neue Version überschreibt die
 alte nicht. In den **Erweiterten Projekteinstellungen → Skills**
 wählt man pro Factory-Skill genau eine Version für den Implementer.
 
-Im Footer öffnet links das Connect-Icon die **Verbindungsübersicht** mit einer
+Im globalen Header öffnet die Factory-Anzeige die **Verbindungsübersicht** mit einer
 Statusgrafik für Desktop und Factory sowie den direkten Aktionen
 **Trennen** bzw. **Verbinden…** und **Lokale Factory**.
-Die Desktop-Version steht neben dem Zahnrad unten rechts.
+Ein Klick auf die GUI-Version links unten öffnet den **About**-Dialog.
 
 ### Projekt-Overview
 

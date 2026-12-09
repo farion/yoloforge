@@ -525,11 +525,12 @@ impl App {
                             ui.add_space(16.0);
                             ui.separator();
                               ui.add_space(10.0);
-                              ui.colored_label(MUTED, "FACTORY");
-                              for page in [
-                                Page::Infrastructure,
-                                Page::Diagnostics,
-                             ] {
+                               ui.colored_label(MUTED, "FACTORY");
+                               for page in [
+                                 Page::Infrastructure,
+                                 Page::Settings,
+                                 Page::Diagnostics,
+                              ] {
                                   let blocked = design::offline(self.online || page.available_offline());
                                   let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                      design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), self.page() == page, None)
@@ -551,7 +552,7 @@ impl App {
                             }
                             let version = egui::WidgetText::from(RichText::new(
                                 concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")),
-                            ).color(MUTED))
+                             ).color(ui.visuals().hyperlink_color))
                             .into_galley(ui, None, ui.available_width(), egui::TextStyle::Body);
                             // Round the available space down so egui's layout rounding
                             // can't introduce overflow. With no spare room, scroll the
@@ -562,11 +563,14 @@ impl App {
                             if extra > 0.0 {
                                 ui.add_space(extra);
                             }
-                            let _version = ui.label(version);
-                            #[cfg(test)]
-                            ui.ctx().data_mut(|d| d.insert_temp(
-                                egui::Id::new("test-sidebar-version"), _version.rect,
-                            ));
+                             let version = ui.link(version).on_hover_text(crate::tr!("About"));
+                             #[cfg(test)]
+                             ui.ctx().data_mut(|d| d.insert_temp(
+                                 egui::Id::new("test-sidebar-version"), version.rect,
+                             ));
+                             if version.clicked() {
+                                 self.dialog = Some(Dialog::About);
+                             }
                         });
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| {
@@ -770,14 +774,13 @@ impl App {
         let project = header_project(self);
         let project_id = project.map(|project| project.id);
         let gap = ui.spacing().item_spacing.x;
-        let button_count=2.0;
         let local_width = if project.is_some() { HeaderItem::MIN_WIDTH } else { 0.0 };
-        let buttons = button_count * (design::ICON_BUTTON_SIZE + gap) + if project.is_some() { gap } else { 0.0 };
-        let available = (budget - buttons).max(HeaderItem::MIN_WIDTH + local_width);
+        let local_gap = if project.is_some() { gap } else { 0.0 };
+        let available = (budget - local_gap).max(HeaderItem::MIN_WIDTH + local_width);
         let (status, color) = self.header_connection_status();
         let factory = header_factory(ui, self, project_id, &status, color, (available - local_width).min(320.0));
         let personal = project.map(|project| header_personal(ui, self, project, (available - factory.width()).min(155.0)));
-        let mut width = buttons + factory.width() + personal.as_ref().map_or(0.0, HeaderItem::width);
+        let mut width = factory.width() + local_gap + personal.as_ref().map_or(0.0, HeaderItem::width);
         let runners = header_runners(ui, self, project_id);
         let runner_width = runners.iter().map(|(_, item)| item.width() + gap).sum::<f32>();
         let show_runners = width + runner_width <= budget;
@@ -790,13 +793,6 @@ impl App {
                 egui::pos2(left, rect.top()), egui::vec2(width, design::ICON_BUTTON_SIZE),
             ))
             .layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let about = design::flat_icon_button(
-            &mut actions, egui_phosphor::regular::INFO, crate::tr!("About"), None,
-        );
-        let settings = design::flat_icon_button(
-            &mut actions, egui_phosphor::regular::GEAR,
-            crate::tr!("Factory-Einstellungen"), design::offline(self.online),
-        );
         let local = personal.map(|personal| actions.push_id("local-copy", |ui| personal.show(ui)).inner);
         let mut runner_clicked = None;
         if show_runners {
@@ -810,16 +806,10 @@ impl App {
         let connection = actions.push_id("factory", |ui| factory.show(ui)).inner;
         #[cfg(test)]
         ui.ctx().data_mut(|d| {
-            d.insert_temp(egui::Id::new("test-header-about"), about.rect);
-            d.insert_temp(egui::Id::new("test-header-settings"), settings.rect);
             d.insert_temp(egui::Id::new("test-header-connect"), connection.rect);
             d.insert_temp(egui::Id::new("test-header-local-copy"), local.as_ref().map(|local| local.rect));
         });
-        if about.clicked() {
-            self.dialog = Some(Dialog::About);
-        } else if settings.clicked() {
-            self.dialog = Some(Dialog::FactorySettings);
-        } else if connection.clicked() {
+        if connection.clicked() {
             self.dialog = Some(Dialog::ConnectionInfo);
         } else if let Some((id, metadata)) = runner_clicked {
             let runners = self.header_presence.as_ref().map(|presence| &presence.runners)

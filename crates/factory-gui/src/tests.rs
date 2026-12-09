@@ -603,10 +603,13 @@ fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
     assert_eq!(app.page(), Page::Tasks);
     app.set_page(Page::Settings);
     assert!(app.dialog.is_none());
-    let settings: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-header-settings"))).unwrap();
+    let settings: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-factory-navigation", Page::Settings)))).unwrap();
     assert_hover_tooltip(&ctx, settings.center(), crate::tr!("Keine Verbindung zum Server."), |events| render(&mut app, events));
     let _ = render(&mut app, click_events(settings.center()));
     assert!(app.dialog.is_none());
+    let version: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-sidebar-version"))).unwrap();
+    let _ = render(&mut app, click_events(version.center()));
+    assert!(matches!(app.dialog.take(), Some(Dialog::About)));
     let (_, menu): (egui::Rect, egui::Rect) = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-project-controls"))).unwrap();
     assert_hover_tooltip(&ctx, menu.center(), crate::tr!("Keine Verbindung zum Server."), |events| render(&mut app, events));
     let output = render(&mut app, click_events(menu.center()));
@@ -5242,7 +5245,7 @@ fn header_shows_connection_attempts_and_live_server_details() {
 }
 
 #[test]
-fn header_actions_are_flat_until_hover_and_status_opens_connection_overview() {
+fn header_status_is_flat_until_hover_and_opens_connection_overview() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(egui::RawInput {
@@ -5253,10 +5256,11 @@ fn header_actions_are_flat_until_hover_and_status_opens_connection_overview() {
     let _ = draw(&mut app, vec![]);
     let idle = draw(&mut app, vec![]);
     let rect = |key| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
-    let (status, settings, info) = (rect("test-header-connect"), rect("test-header-settings"), rect("test-header-about"));
-    assert!(status.right() < settings.left() && settings.right() < info.left());
-    assert!((info.right() - 810.0).abs() < 1.0 && (info.top() - 10.0).abs() < 1.0);
-    assert!((info.center().y - status.center().y).abs() < 1.0);
+    let status = rect("test-header-connect");
+    let top = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(820.0, status.bottom()));
+    assert!(!idle.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+        if top.contains(t.pos) && [egui_phosphor::regular::GEAR, egui_phosphor::regular::INFO]
+            .contains(&t.galley.job.text.as_str()))));
     let has_hover = |output: &egui::FullOutput| output.shapes.iter().any(|shape| matches!(&shape.shape,
         egui::Shape::Rect(r) if r.rect == status && r.fill == crate::design::HOVER_FILL));
     assert!(!has_hover(&idle));
@@ -5266,20 +5270,6 @@ fn header_actions_are_flat_until_hover_and_status_opens_connection_overview() {
     assert_eq!(hovered.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
     let _ = draw(&mut app, click_events(padding));
     assert!(matches!(app.dialog.take(), Some(Dialog::ConnectionInfo)));
-    for (button, icon) in [(settings, egui_phosphor::regular::GEAR), (info, egui_phosphor::regular::INFO)] {
-        assert!(idle.shapes.iter().any(|s| matches!(&s.shape,
-            egui::Shape::Text(t) if button.contains(t.pos) && t.galley.job.text == icon)));
-        let backgrounds = |output: &egui::FullOutput| output.shapes.iter().filter_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if r.rect.center().distance(button.center()) < 1.0
-                && r.rect.width() <= button.width() + 4.0 && r.fill != egui::Color32::TRANSPARENT => Some(r.fill),
-            _ => None,
-        }).collect::<Vec<_>>();
-        assert!(backgrounds(&idle).is_empty());
-        let hovered = draw(&mut app, vec![egui::Event::PointerMoved(button.center())]);
-        assert_eq!(backgrounds(&hovered), vec![crate::design::HOVER_FILL]);
-    }
-    let _ = draw(&mut app, click_events(settings.center()));
-    assert!(matches!(app.dialog, Some(Dialog::FactorySettings)));
 }
 
 #[test]
@@ -5364,9 +5354,8 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     let output = draw(&mut app, wide, 0.1, vec![]);
     let local = rect(egui::Id::new(("test-header-runner", local_id)));
     let cloud = rect(egui::Id::new(("test-header-runner", cloud_id)));
-    let settings = rect(egui::Id::new("test-header-settings"));
     let link = rect(egui::Id::new("test-header-connect"));
-    let top = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(wide, settings.bottom()));
+    let top = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(wide, link.bottom()));
     let copy = ctx.data(|d| d.get_temp::<Option<egui::Rect>>(egui::Id::new("test-header-local-copy"))).flatten().unwrap();
     let factory = text(&output, link, |s| s == "Factory");
     assert!(text(&output, link, |s| s == "v0.2.13").pos.y > factory.pos.y);
@@ -5374,7 +5363,8 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     text(&output, copy, |s| s == HARD_DRIVE);
     text(&output, copy, |s| s == "Projekt 界");
     assert!(link.right() < local.left());
-    assert!(local.right() < cloud.left() && cloud.right() < copy.left() && copy.right() < settings.left());
+    assert!(local.right() < cloud.left() && cloud.right() < copy.left());
+    assert!((copy.right() - (wide - 10.0)).abs() < 1.0);
     assert_eq!(output.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t)
         if top.contains(t.pos) && t.galley.job.text == "·")).count(), 0);
     assert_eq!(local.height(), crate::design::ICON_BUTTON_SIZE);
@@ -5454,7 +5444,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         assert_eq!(bar(&draw(&mut app, wide, time, vec![]), local), expected);
     }
 
-    let narrow = 530.0;
+    let narrow = 430.0;
     let output = draw(&mut app, narrow, time + 1.0, vec![]);
     text(&output, top, |s| s == "v0.2.13");
     text(&output, top, |s| s == HARD_DRIVE);
@@ -5499,13 +5489,13 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
 }
 
 #[test]
-fn header_info_opens_about_with_current_version_and_github_link() {
+fn sidebar_version_opens_about_with_current_version_and_github_link() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO, egui::vec2(820.0, 560.0),
+                egui::Pos2::ZERO, egui::vec2(820.0, 680.0),
             )),
             events,
             ..Default::default()
@@ -5521,8 +5511,9 @@ fn header_info_opens_about_with_current_version_and_github_link() {
     );
     draw(&mut app, vec![]);
     let rect = |key| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
-    let about = rect("test-header-about");
-    assert!(rect("test-header-settings").right() < about.left());
+    let about = rect("test-sidebar-version");
+    let hover = draw(&mut app, vec![egui::Event::PointerMoved(about.center())]);
+    assert_eq!(hover.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
     draw(&mut app, click_events(about.center()));
     assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::About)));
     let output = draw(&mut app, vec![]);
@@ -5601,15 +5592,15 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
         "offset {initial_offset}, content {content}, viewport {viewport:?}");
     assert!(pinned.right() < arrow("Tabs nach links").left());
     let assert_rows = || {
-        let rect = |key| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
-        let (status, settings, info) = (rect("test-header-connect"), rect("test-header-settings"), rect("test-header-about"));
+        let status: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-header-connect"))).unwrap();
+        let copy = ctx.data(|d| d.get_temp::<Option<egui::Rect>>(egui::Id::new("test-header-local-copy"))).flatten().unwrap();
         let right_arrow = arrow("Tabs nach rechts");
         let viewport = scroll().0;
-        for action in [status, settings, info] {
+        for action in [status, copy] {
             assert!(action.bottom() < viewport.top().min(right_arrow.top()));
         }
-        assert!(viewport.right() > settings.left());
-        assert!((right_arrow.right() - info.right()).abs() < 1.0);
+        assert!(viewport.right() > copy.left());
+        assert!((right_arrow.right() - copy.right()).abs() < 1.0);
     };
     assert_rows();
     assert!((arrow("Tabs nach rechts").left() - viewport.right() - ctx.style().spacing.item_spacing.x).abs() < 1.0);
@@ -10185,7 +10176,7 @@ fn settings_menu_and_copy_use_normal_body_size_and_sidebar_hover_style() {
 }
 
 #[test]
-fn footer_settings_open_a_trimmed_dialog_and_keep_navigation_when_reopened() {
+fn sidebar_settings_open_a_trimmed_dialog_and_keep_navigation_when_reopened() {
     use crate::project_settings::ProjectSection;
     let mut app = fixture();
     let ctx = app.backend.context().clone();
@@ -10210,11 +10201,11 @@ fn footer_settings_open_a_trimmed_dialog_and_keep_navigation_when_reopened() {
     for _ in 0..3 {
         let _ = draw(&mut app, vec![]);
     }
-    let row = ctx
-        .data_mut(|d| {
-            d.get_temp::<egui::Rect>(egui::Id::new("test-header-settings"))
-        })
-        .unwrap();
+    let nav = |page| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-factory-navigation", page)))).unwrap();
+    let row = nav(Page::Settings);
+    let infrastructure = nav(Page::Infrastructure);
+    assert!(infrastructure.bottom() < row.top() && row.bottom() < nav(Page::Diagnostics).top());
+    assert_eq!(row.x_range(), infrastructure.x_range());
     let pos = row.center();
     let _ = draw(
         &mut app,
