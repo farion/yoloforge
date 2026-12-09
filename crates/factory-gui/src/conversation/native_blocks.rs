@@ -159,8 +159,13 @@ pub(super) fn question(ui: &mut egui::Ui,part: &Value) -> bool {
         ui.visuals_mut().override_text_color=Some(MUTED);
         for (index,question) in questions.iter().enumerate() {
             if index>0 {let line=line_height(ui);ui.add_space(line);}
-            if let Some(header)=question["header"].as_str() {read_text(ui,header,true);}
-            read_text(ui,question["question"].as_str().unwrap(),true);
+            let active=index==0 && super::tool_running(part);
+            if let Some(header)=question["header"].as_str() {
+                super::activity_prefix(ui,active,|ui|read_text(ui,header,true));
+                read_text(ui,question["question"].as_str().unwrap(),true);
+            } else {
+                super::activity_prefix(ui,active,|ui|read_text(ui,question["question"].as_str().unwrap(),true));
+            }
             for option in question["options"].as_array().unwrap() {
                 read_text(ui,option["label"].as_str().unwrap(),true);
                 if let Some(description)=option["description"].as_str() {read_text(ui,description,true);}

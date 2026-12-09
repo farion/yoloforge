@@ -908,8 +908,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void button(String label,Runnable action){button(page,label,action);}
     private void button(LinearLayout target,String label,Runnable action){
+        button(target,label,action,false);
+    }
+    private void button(LinearLayout target,String label,Runnable action,boolean running){
         boolean primary=Arrays.asList("Neuer Prompt","Senden","Antwort senden","Einmal erlauben").contains(label);
         Button button=FactoryStyle.button(this,label,primary);button.setOnClickListener(v->action.run());addControl(target,button,false);
+        if(running)OpenCodeRowActivity.set(button,true);
     }
     private EditText input(String hint,String value,int type){
         EditText edit=new EditText(this);edit.setContentDescription(hint);edit.setInputType(type);edit.setText(value);
@@ -2258,8 +2262,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private record OverviewTarget(View panel,List<TextView> rows){
         void show(List<OpenCodeTranscript.PreviewLine> lines){
             panel.setVisibility(lines.isEmpty()?View.GONE:View.VISIBLE);
-            for(int i=0;i<lines.size();i++){
-                rows.get(i).setText(lines.get(i).text());rows.get(i).setTextColor(lines.get(i).color());
+            for(int i=0;i<rows.size();i++){
+                TextView row=rows.get(i);
+                var line=i<lines.size()?lines.get(i):null;
+                row.setText(line==null?"":line.text());
+                if(line!=null)row.setTextColor(line.color());
+                OpenCodeRowActivity.set(row,line!=null&&line.active());
             }
         }
     }
@@ -2506,11 +2514,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     "Factory · Git · "+ProjectAutomation.gitStatus(row),ProjectAutomation.gitDetails(row),
                     row.optInt("exit_code",-1)==0&&!row.optBoolean("spawn_failed")?GREEN:RED,expanded);
                 case "validations" -> button(target,"Factory · Integrationsvalidierung #"+row.optLong("integration")+" · "+
-                    ProjectAutomation.status(row.optString("state")),()->openValidation(row));
+                    ProjectAutomation.status(row.optString("state")),()->openValidation(row),"running".equals(row.optString("state")));
                 case "history" -> button(target,"Factory · "+ProjectRelease.title(row)+" · "+ProjectRelease.status(row),
-                    ()->showReleaseOutput(project,row.optString("id"),row));
+                    ()->showReleaseOutput(project,row.optString("id"),row),"running".equals(row.optString("status")));
                 case "native_script" -> button(target,"OpenCode · $ "+ProjectAutomation.scriptCaption(row)+" · "+
-                    ProjectAutomation.nativeScriptStatus(row),()->openNativeScript(entry));
+                    ProjectAutomation.nativeScriptStatus(row),()->openNativeScript(entry),ProjectAutomation.toolRunning(row));
                 case "validation_handoff" -> button(target,"#"+row.optLong("integration")+" · "+
                     ProjectAutomation.handoff("validation_failed"),()->openValidation(row));
                 case "handoffs" -> {
@@ -2571,7 +2579,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String next=part.toString();if(rendered.equals(next))return;
             int position=scroll.getScrollY();
             String status=ProjectAutomation.nativeScriptStatus(part);
-            boolean follow=!scroll.canScrollVertically(1)&&ProjectAutomation.status("running").equals(status);
+            boolean follow=!scroll.canScrollVertically(1)&&ProjectAutomation.toolRunning(part);
             rendered=next;log.removeAllViews();
             addControl(log,label(MainActivity.this,status,14,TEXT),true);
             new OpenCodeTranscript(log).scriptOutput(part);
@@ -2613,6 +2621,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String text=ProjectAutomation.details(run);
             boolean follow=!scroll.canScrollVertically(1)&&("running".equals(status)||ProjectAutomation.status("running").contentEquals(state.getText()));
             state.setText(ProjectAutomation.status(status));
+            OpenCodeRowActivity.set(log,"running".equals(status));
             if(rendered.equals(text))return;
             rendered=text;log.setText(text);if(follow)scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
         }
@@ -2788,7 +2797,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Spinner spinner=new Spinner(this);spinner.setContentDescription(title);
         spinner.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,items));addControl(target,spinner,true);return spinner;
     }
-    private void releaseText(LinearLayout target,String value){addControl(target,label(this,value,15,TEXT),true);}
+    private TextView releaseText(LinearLayout target,String value){
+        TextView row=label(this,value,15,TEXT);addControl(target,row,true);return row;
+    }
     private void releaseButton(LinearLayout target,String title,Runnable action){
         Button button=FactoryStyle.button(this,title,false);addControl(target,button,true);
         button.setOnClickListener(v->action.run());
@@ -2866,7 +2877,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 addControl(content,statusPill(MainActivity.this,status,IntentFlow.pillColor(status)),false);
                 releaseText(content,date(run.optLong("started_unix_ms")));
                 JSONObject runner=find("runners",run.optString("runner"));releaseText(content,"Runner: "+(runner==null?run.optString("runner"):runner.optString("name")));
-                releaseText(content,"Skriptversion: "+run.optString("script"));
+                OpenCodeRowActivity.set(releaseText(content,"Skriptversion: "+run.optString("script")),"running".equals(run.optString("status")));
                 if(!run.isNull("checkout_commit"))releaseText(content,"Ausgangscommit: "+run.optString("checkout_commit"));
                 if(run.optBoolean("checkout_dirty"))releaseText(content,"Der Checkout enthielt lokale Änderungen.");
                 JSONObject values=run.optJSONObject("attributes");if(values!=null)values.keys().forEachRemaining(key->releaseText(content,key+": "+values.optString(key)));
