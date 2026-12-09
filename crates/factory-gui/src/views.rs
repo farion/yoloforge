@@ -880,7 +880,8 @@ impl App {
                                  ui.push_id(tab_key(tab), |ui| {
                                      let title = tab.display_title(self.snapshot.as_deref());
                                      let (response, closed) = design::session_tab(
-                                          ui, status, &title, self.active_tab == index + 1, TAB_WIDTH, design::offline(self.online),
+                                           ui, status, &title, self.active_tab == index + 1, TAB_WIDTH,
+                                           design::offline(self.online), self.factory_flow.motion,
                                     );
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d| d.insert_temp(
@@ -926,7 +927,35 @@ impl App {
         if self.tabs[index].direct_id.is_some() {
             return self.direct_tab_status(index);
         }
+        // The current phase and its header must not disagree while the next
+        // background status poll is in flight. Use the same activity locally.
+        if let Some((snapshot, ticket, run)) = self.snapshot.as_deref().filter(|_| self.active_tab == index + 1).and_then(|snapshot| {
+            let tab = &self.tabs[index];
+            let ticket = tab.title_intent(snapshot).filter(|_| tab.intent.is_some())?;
+            let run = crate::tab_activity::current_run(snapshot, ticket)?;
+            Some((snapshot, ticket, run))
+        }) {
+            return self.intent_header_status(snapshot, ticket, Some(run));
+        }
         crate::tab_activity::status(self, index).unwrap_or_else(|| self.header_tab_status(index))
+    }
+
+    fn intent_header_status(&self, snapshot: &Snapshot, ticket: &Ticket, run: Option<&RunnerCommand>) -> design::SessionTabStatus {
+        use design::RunTabStatus::*;
+        let label = task_display_status(snapshot, ticket);
+        let color = intent_pill_color(ticket.status);
+        if ticket.status.pill_status() != "working" {
+            return design::SessionTabStatus { label: Some(label), glyph: design::labeled_status_icon(label, color), color, working: false };
+        }
+        use factory_protocol::desktop_reads::TabSessionStatus;
+        if !self.online { return crate::tab_activity::session_status(TabSessionStatus::Working, false); }
+        let phase = run.map_or(Idle, |run| self.run_tab_status(snapshot, ticket, run, &[run]));
+        match phase {
+            Working(color) => design::SessionTabStatus { label: Some(label), glyph: design::status_icon(color), color, working: true },
+            Glyph(glyph, color, label) => design::SessionTabStatus { label: Some(label), glyph, color, working: false },
+            Promptable | Idle => design::SessionTabStatus { label: Some(phase.label()),
+                glyph: egui_phosphor::regular::MOON_STARS, color: MUTED, working: false },
+        }
     }
 
     /// Directs (including the Project Engineer) show the same current-turn
@@ -966,14 +995,7 @@ impl App {
         };
         let Some(s) = self.snapshot.as_deref() else { return status; };
         if let Some(ticket) = tab.title_intent(s).filter(|_| tab.intent.is_some()) {
-            let label = task_display_status(s, ticket);
-            let color = intent_pill_color(ticket.status);
-            let run = current_intent_run(s, ticket);
-            let root = run.map_or(CommandId(ticket.id.0), RunnerCommand::session_root);
-            return design::SessionTabStatus { label: Some(label), glyph: design::labeled_status_icon(label, color), color,
-                working: self.online && ticket.status.pill_status() == "working"
-                    && (self.tab_prompt_pending_for(index, root) || run.is_some_and(|command|
-                        crate::overview::agent_running(s, command) && !self.session_turn_has_ended(index, command, true))) };
+            return self.intent_header_status(s, ticket, crate::tab_activity::current_run(s, ticket));
         }
         let execution = viewed_execution(s, tab.root, tab.selected_execution);
         let execution_status = execution.map(|command| session_status(s, command));
@@ -2681,14 +2703,16 @@ impl App {
             }
         }
         // A live attempt still belongs to this phase while an older attempt is being read.
-        if self.online && attempts.iter().any(|c| c.state == CommandState::Accepted
-            && !runner_offline_for_command(snapshot, c)
-            && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung"), crate::tr!("Wird abgeschlossen")]
-                .contains(&session_status(snapshot, c))
-            && (c.agent_progress.as_ref().is_none_or(|p| p.phase == AgentPhase::Finalizing)
-                || !self.tabs.iter().filter(|tab| tab.root == c.session_root()).any(|tab|
-                    tab.statuses.get(&c.id).is_some_and(|status| status.final_scan_complete)
-                        || tab.archives.get(&c.id).is_some_and(|entries| conversation::current_turn_ended(entries)))))
+        if self.online && attempts.iter().any(|c| {
+            let matching_tabs = || self.tabs.iter().enumerate().filter(|(_, tab)| tab.intent == Some(ticket.id));
+            !runner_offline_for_command(snapshot, c) && (
+                matching_tabs().any(|(index, _)| self.tab_prompt_pending_for(index, c.session_root()))
+                || crate::overview::agent_running(snapshot, c)
+                    && c.agent_progress.as_ref().is_none_or(|p|
+                        matches!(p.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing))
+                    && (c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Finalizing)
+                        || !matching_tabs().any(|(index, _)| self.session_turn_has_ended(index, c, true))))
+        })
         {
             return Working(BLUE);
         }

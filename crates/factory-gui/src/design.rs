@@ -760,9 +760,9 @@ pub struct SessionTabStatus {
 }
 
 pub fn session_tab(ui: &mut egui::Ui, status: SessionTabStatus, text: &str,
-    selected: bool, width: f32, blocked: Option<&str>,
+    selected: bool, width: f32, blocked: Option<&str>, animate: bool,
 ) -> (egui::Response, bool) {
-    let (tab, close) = tab_control(ui, Some(TabIcon::Session(status)),
+    let (tab, close) = tab_control(ui, Some(TabIcon::Session(status, animate)),
         text, selected, width, Some(TabAction::Close), None, blocked);
     (tab, close.is_some_and(|close| close.clicked()))
 }
@@ -776,7 +776,7 @@ pub enum RunTabStatus {
 }
 
 impl RunTabStatus {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Working(_) => crate::tr!("Ausführung läuft"),
             Self::Glyph(_, _, label) => label,
@@ -799,7 +799,7 @@ pub fn run_tab(
 #[derive(Clone, Copy)]
 enum TabIcon<'a> {
     Glyph(&'a str),
-    Session(SessionTabStatus),
+    Session(SessionTabStatus, bool),
     Status(RunTabStatus, bool),
 }
 
@@ -839,7 +839,7 @@ fn tab_control(
     let hovered = ui.is_enabled() && ui.rect_contains_pointer(rect);
     let label = match icon {
         Some(TabIcon::Status(status, _)) => std::borrow::Cow::Owned(format!("{text} — {}", status.label())),
-        Some(TabIcon::Session(SessionTabStatus { label: Some(status), .. })) =>
+        Some(TabIcon::Session(SessionTabStatus { label: Some(status), .. }, _)) =>
             std::borrow::Cow::Owned(format!("{text} — {status}")),
         _ => std::borrow::Cow::Borrowed(text),
     };
@@ -877,7 +877,7 @@ fn tab_control(
     } else {
         crate::app::MUTED
     };
-    let compact_session = matches!(icon, Some(TabIcon::Session(_)));
+    let compact_session = matches!(icon, Some(TabIcon::Session(..)));
     let icon_space = if compact_session { 24.0 } else if icon.is_some() { TAB_ICON_SPACE } else { 0.0 };
     let close_space = if action.is_some() { 32.0 } else { 0.0 };
     let session_title = matches!(action, Some(TabAction::Close));
@@ -903,10 +903,10 @@ fn tab_control(
         (text_rect.left(),text_rect.right(),rect)));
     ui.painter().galley(position, galley, color);
     match icon {
-        Some(TabIcon::Session(status)) => {
+        Some(TabIcon::Session(status, animate)) => {
             let center = egui::pos2(rect.left() + TAB_PADDING_X + 9.0, rect.center().y);
             if status.working {
-                paint_gear(ui, center, 18.0, status.color, gear_angle(ui, ui.is_enabled() && ui.is_rect_visible(rect)));
+                paint_gear(ui, center, 18.0, status.color, gear_angle(ui, animate && ui.is_enabled() && ui.is_rect_visible(rect)));
             } else {
                 ui.painter().text(center, egui::Align2::CENTER_CENTER, status.glyph,
                     egui::FontId::proportional(18.0), status.color);

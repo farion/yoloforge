@@ -4332,6 +4332,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 transcript.setVisibility(!passive&&!integrator&&run==null&&reopeningPrompt==null&&!IntentFlow.permits(ticket,"reopen")?View.GONE:View.VISIBLE);
                 String status=flow.conversationStatus(run,ticket);
                 JSONObject namedIntent=ticket!=null?ticket:run==null?null:flow.sessionIntent(IntentFlow.root(run));
+                IntentFlow.PhaseStatus headerActivity=namedIntent!=null&&flow.conversationColor(run,ticket)==BLUE
+                    ?flow.headerActivity(namedIntent,online,this::phaseTurnEnded):null;
                 bindIntentAcceptButton(titleAccept,flow,namedIntent);
                 String title=namedIntent==null?(run!=null?sessionTitle(run):"OpenCode"):IntentFlow.field(namedIntent,"intent_title");
                 if(phaseStrip!=null)updatePhaseTabs(flow,namedIntent);
@@ -4345,7 +4347,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
                 String followupStatus=reopeningImplementation&&reopeningRevision>0
                     ?IntentFlow.implementationFollowupStatus(ticket,reopeningRevision):"";
-                String key=online+"/"+loadingIntentContext+"/"+IntentFlow.field(ticket,"revision")+"/"+(run==null?"waiting":"session")+"\n"+title+"\n"+status+"\n"+followupStatus+"\n"+
+                String key=online+"/"+loadingIntentContext+"/"+IntentFlow.field(ticket,"revision")+"/"+(run==null?"waiting":"session")+"\n"+title+"\n"+status+"/"+headerActivity+"\n"+followupStatus+"\n"+
                     IntentFlow.field(namedIntent,"id")+"\n"+IntentFlow.field(namedIntent,"intent_title_requested_unix_ms")+
                     (recovery==null?"":"\n"+recovery.renderKey())+clarifications+"\n"+blockerDetail;
                 if(!key.equals(infoKey)){
@@ -4354,7 +4356,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     titleStatus.setVisibility(namedIntent==null?View.GONE:View.VISIBLE);
                     if(namedIntent!=null){
                         bindIntentTitle(screenHeading,namedIntent,true);
-                        updateStatusPill(titleStatus,status,flow.conversationColor(run,ticket));
+                        if(headerActivity==null)updateStatusPill(titleStatus,status,flow.conversationColor(run,ticket));
+                        else FactoryStyle.updatePhasePill(titleStatus,headerActivity==IntentFlow.PhaseStatus.WORKING
+                            ?status:getString(headerActivity.label),headerActivity);
                     }else{
                         screenHeading.setTag(null);screenHeading.setText("OpenCode");screenHeading.setTooltipText(null);
                         TextView name=label(MainActivity.this,title,17,TEXT);truncate(name);info.addView(name);
@@ -4489,6 +4493,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 retry.setEnabled(online);retry.setOnClickListener(v->request(true));messages.addView(retry);
             }
         }
+        private boolean phaseTurnEnded(JSONObject command){
+            String id=IntentFlow.field(command,"id");
+            return history.finalScanComplete(id)||ConversationHistory.currentTurnEnded(lastMessages,id);
+        }
         private void updatePhaseTabs(IntentFlow flow,JSONObject owner){
             boolean showTabs=owner!=null,showLogs=showTabs&&!owner.optBoolean("draft");
             boolean showIntegration=showLogs&&(integrator||flow.hasIntegration(owner));
@@ -4497,10 +4505,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 .filter(p->p.phase()!=IntentFlow.RunPhase.ORCHESTRATOR)
                 .collect(java.util.stream.Collectors.toList());
             java.util.function.Function<IntentFlow.PhaseTab,IntentFlow.PhaseStatus> status=phase->flow.phaseStatus(owner,phase,
-                phase.shown(phase.phase()==IntentFlow.RunPhase.MERGER?null:run).run(),online,c->{
-                String id=IntentFlow.field(c,"id");
-                return history.finalScanComplete(id)||ConversationHistory.currentTurnEnded(lastMessages,id);
-            });
+                phase.shown(phase.phase()==IntentFlow.RunPhase.MERGER?null:run).run(),online,this::phaseTurnEnded);
             List<IntentFlow.PhaseStatus> statuses=phases.stream().map(status).collect(java.util.stream.Collectors.toList());
             IntentFlow.PhaseStatus orchestratorStatus=allPhases.stream().filter(p->p.phase()==IntentFlow.RunPhase.ORCHESTRATOR)
                 .findFirst().map(status).orElse(IntentFlow.PhaseStatus.IDLE);

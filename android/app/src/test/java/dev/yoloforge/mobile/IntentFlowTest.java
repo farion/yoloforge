@@ -122,7 +122,7 @@ public final class IntentFlowTest {
     }
 
     @Test public void phaseIconsTrackActivityQuestionsAndFactoryOutcomes() throws Exception {
-        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"execution_command\":\"work\"}");
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"in_progress\",\"execution_command\":\"work\"}");
         JSONObject context=new JSONObject("""
             {"intent":{"id":"intent"},"review_outcomes":{},"commands":[
               {"id":"route","kind":"run_agent","state":"succeeded","agent_spec":{"role":"orchestrator"}},
@@ -142,11 +142,17 @@ public final class IntentFlowTest {
             flow.phaseStatus(ticket,tabs.get(i),tabs.get(i).shown(null).run(),true,c->false);
         assertEquals(IntentFlow.PhaseStatus.FINISHED,status.apply(0));
         assertEquals(IntentFlow.PhaseStatus.WORKING,status.apply(1));
+        assertEquals(status.apply(1),flow.headerActivity(ticket,true,c->false));
+        snapshot.getJSONArray("runners").getJSONObject(0).put("connection","unreachable");
+        assertEquals(IntentFlow.PhaseStatus.WAITING_RUNNER,status.apply(1));
+        assertEquals(status.apply(1),flow.headerActivity(ticket,true,c->false));
+        snapshot.getJSONArray("runners").getJSONObject(0).put("connection","online");
         assertEquals(IntentFlow.PhaseStatus.WAITING_REVIEW,status.apply(2));
         assertEquals(IntentFlow.PhaseStatus.WORKING,status.apply(3));
 
         work.getJSONObject("agent_progress").put("phase","waiting_input");
         assertEquals(IntentFlow.PhaseStatus.QUESTION,status.apply(1));
+        assertEquals(status.apply(1),flow.headerActivity(ticket,true,c->false));
         context.getJSONObject("review_outcomes").put(review.getString("id"),"not_approved");
         assertEquals(IntentFlow.PhaseStatus.NOT_APPROVED,status.apply(2));
         progress.put("working",false);

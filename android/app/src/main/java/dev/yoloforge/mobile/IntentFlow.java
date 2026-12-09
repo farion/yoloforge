@@ -403,6 +403,20 @@ final class IntentFlow {
         final int icon,color,label;
         PhaseStatus(int icon,int color,int label){this.icon=icon;this.color=color;this.label=label;}
     }
+    PhaseStatus headerActivity(JSONObject ticket,boolean online,java.util.function.Predicate<JSONObject> turnEnded){
+        JSONObject run=currentRun(ticket);
+        if(run==null||!online)return PhaseStatus.IDLE;
+        // A finished routing run is not the current agent once execution is assigned.
+        if(orchestratorRole(role(run))&&!live(run)){
+            JSONObject assigned=find("commands",field(ticket,"execution_command"));
+            if(agent(assigned))run=assigned;
+        }
+        RunPhase phase=RunPhase.of(run);
+        JSONObject current=run;
+        return phaseTabs(ticket).stream().filter(tab->tab.phase()==phase).findFirst()
+            .map(tab->phaseStatus(ticket,tab,tab.shown(current).run(),online,turnEnded))
+            .orElse(PhaseStatus.IDLE);
+    }
     PhaseStatus phaseStatus(JSONObject ticket,PhaseTab tab,JSONObject shown,boolean online,java.util.function.Predicate<JSONObject> turnEnded){
         String state=field(shown,"state"),status=sessionStatus(shown);
         boolean implementer=tab.phase()==RunPhase.IMPLEMENTER;

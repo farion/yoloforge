@@ -1,7 +1,7 @@
 //! Status for open tabs, independent of the currently displayed transcript.
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
-use factory_core::{BootId, CommandId};
+use factory_core::{BootId, CommandId, CommandKind, CommandState, RunnerCommand, Ticket};
 use factory_protocol::desktop_reads::{TabSessionStatus, TabStatus, TabStatusTarget, TAB_STATUS_CAPABILITY};
 
 use crate::{app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED}, design::SessionTabStatus, model::server_supports};
@@ -21,6 +21,25 @@ fn server(app: &App) -> Option<(u64, BootId)> {
     server_supports(snapshot, TAB_STATUS_CAPABILITY).then_some((app.backend.generation, snapshot.boot_id))
 }
 
+pub(crate) fn current_run<'a>(snapshot: &'a factory_protocol::Snapshot, ticket: &Ticket) -> Option<&'a RunnerCommand> {
+    let assigned = ticket.execution_command.or_else(|| snapshot.intent_routing_commands.get(&ticket.id).copied());
+    if assigned.is_some_and(|id| !snapshot.commands.iter().any(|command| command.id == id)) {
+        return None;
+    }
+    let mut run = crate::model::current_intent_run(snapshot, ticket)?;
+    // A completed Orchestrator is history once an execution has been assigned.
+    if Some(&run.id) == snapshot.intent_routing_commands.get(&ticket.id)
+        && crate::model::intent_run_role(run) == "Orchestrator"
+        && !matches!(run.state, CommandState::Pending | CommandState::Accepted) {
+        if let Some(execution) = snapshot.commands.iter().find(|c|
+            Some(c.id) == ticket.execution_command && c.kind == CommandKind::RunAgent) {
+            run = execution;
+        }
+    }
+    snapshot.commands.iter().filter(|c| c.kind == run.kind && c.session_root() == run.session_root())
+        .max_by_key(|c| (c.created_unix_ms, c.id))
+}
+
 fn target(app: &App, tab: &crate::app::SessionTab, server: Option<(u64, BootId)>) -> TabStatusTarget {
     // The top tab represents the Intent; its phase tabs only select a transcript.
     // An indexed snapshot can omit the current run while viewing another phase.
@@ -28,14 +47,9 @@ fn target(app: &App, tab: &crate::app::SessionTab, server: Option<(u64, BootId)>
         None => tab.root,
         Some(intent) => app.snapshot.as_deref().and_then(|snapshot| {
             let ticket = tab.title_intent(snapshot)?;
-            let run = crate::model::current_intent_run(snapshot, ticket)?;
             // Do not mistake a historical command in the same stream for the
             // assigned execution when the latter is outside the current view.
-            let assigned = snapshot.intent_routing_commands.get(&intent).copied().or(ticket.execution_command);
-            if assigned.is_some_and(|id| !snapshot.commands.iter().any(|command| command.id == id)) {
-                return None;
-            }
-            Some(run.session_root())
+            Some(current_run(snapshot, ticket)?.session_root())
         }).or_else(|| {
             if app.tab_activity.server != server { return None; }
             app.tab_activity.tabs.iter().find(|target| target.project == tab.project && target.intent == Some(intent))
@@ -87,7 +101,6 @@ pub(crate) fn session(app: &App, index: usize) -> Option<TabSessionStatus> {
         .filter(|_| read.server == Some(server)).map(|summary| summary.session)
 }
 
-/// None means this server predates the status contract, not that a read is pending.
 pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
     use TabSessionStatus::*;
 
@@ -103,14 +116,18 @@ pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
             && crate::model::intent_analyzing_state(intent) && intent.pill_status() == "working" {
             crate::tr!("Analysiere Intent")
         } else { crate::model::intent_status_label(intent) };
-        return Some(SessionTabStatus { label: Some(label), glyph: crate::design::labeled_status_icon(label, color), color,
-            working: app.online && intent.pill_status() == "working" && (session == Working || pending) });
+        if intent.pill_status() == "working" {
+            let mut activity = session_status(if pending { Working } else { session }, app.online);
+            if activity.working { activity.label = Some(label); }
+            return Some(activity);
+        }
+        return Some(SessionTabStatus { label: Some(label), glyph: crate::design::labeled_status_icon(label, color), color, working: false });
     }
     if pending {
         return Some(SessionTabStatus { label: Some(crate::tr!("In Bearbeitung")),
             glyph: egui_phosphor::regular::TERMINAL_WINDOW, color: BLUE, working: true });
     }
-    Some(session_status(session, app.online))
+    summary.map(|_| session_status(session, app.online))
 }
 
 pub(crate) fn session_status(session: TabSessionStatus, online: bool) -> SessionTabStatus {
@@ -119,7 +136,8 @@ pub(crate) fn session_status(session: TabSessionStatus, online: bool) -> Session
     let (label, glyph, color) = match session {
         Idle => (None, TERMINAL_WINDOW, MUTED),
         Queued => (Some(crate::tr!("Eingereiht")), CLOCK, PURPLE),
-        Working => (Some(crate::tr!("In Bearbeitung")), crate::design::status_icon(BLUE), BLUE),
+        Working if online => (Some(crate::tr!("In Bearbeitung")), crate::design::status_icon(BLUE), BLUE),
+        Working => (Some(crate::tr!("Keine Verbindung zur Factory.")), TERMINAL_WINDOW, MUTED),
         NeedsAnswer => (Some(crate::tr!("Braucht Antwort")), QUESTION, AMBER),
         Paused => (Some(crate::tr!("Pausiert")), WARNING, PURPLE),
         Closed => (Some(crate::tr!("Session geschlossen")), TERMINAL_WINDOW, MUTED),
@@ -157,7 +175,13 @@ mod tests {
         let first = app.snapshot.as_ref().unwrap().commands[0].id;
         app.open_session(project, first);
         app.push_session_tab(project, CommandId::new(), "Queued".into(), None);
-        app.tabs[1].intent = Some(app.snapshot.as_ref().unwrap().tickets[0].id);
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let mut queued_ticket = snapshot.tickets[0].clone();
+        queued_ticket.id = factory_core::TicketId::new();
+        queued_ticket.status = TicketState::Backlog;
+        queued_ticket.execution_command = None;
+        app.tabs[1].intent = Some(queued_ticket.id);
+        snapshot.tickets.push(queued_ticket);
         let request = ready_read(&mut app);
         let active = target(&app, &app.tabs[0], server(&app));
         let queued = target(&app, &app.tabs[1], server(&app));
