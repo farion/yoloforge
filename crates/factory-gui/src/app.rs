@@ -2614,8 +2614,8 @@ impl App {
                             };
                             let summary = progress.map_or("", |progress| progress.summary.as_str());
                             let message = match summary {
-                                factory_protocol::releases::CONTINUATION_NOT_SENT => crate::tr!(
-                                    "Session konnte nicht fortgesetzt werden. Der Prompt wurde nicht gesendet. Intent erneut einreihen; der Worktree bleibt erhalten."),
+                                _ if summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT) => crate::tr!(
+                                    "Der Folgeprompt wurde nicht gesendet."),
                                 WORKSPACE_IDENTITY_FAILURE => crate::tr!(
                                     "Worktree konnte nicht verifiziert werden. Der Prompt wurde nicht gesendet. Runner-Zuordnung und Worktree prüfen."),
                                 WORKSPACE_SCRATCH_WRITE_FAILURE => crate::tr!(
