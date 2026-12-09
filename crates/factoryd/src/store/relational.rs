@@ -1221,7 +1221,7 @@ mod tests {
         assert_eq!(ticket.files[1].name, "second.bin");
         assert_eq!(ticket.files[0].data, "AP9B");
         assert_eq!(ticket.depends_on.len(), 2);
-        assert_eq!(ticket.status, TicketState::Blocked);
+        assert_eq!(ticket.status, TicketState::RecoveryQueued);
         assert_eq!(
             ticket_header_values(&ticket).len(),
             TICKET_COLUMNS.split(',').count()

@@ -24,7 +24,7 @@ pub(super) fn resume_legacy_snapshots(tx: &Transaction<'_>, project: ProjectId) 
          JOIN commands c ON c.id=r.agent_id
          JOIN command_results cr ON cr.command_id=c.id
          JOIN archive_status a ON a.command_id=c.id
-          WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status)='blocked' AND t.status<>'state_unresolved'
+          WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status)='recovery_queued' AND t.status<>'state_unresolved'
             AND t.execution_command=c.id AND c.state='succeeded'
            AND a.final_scan_complete
            AND cr.publication_blocked

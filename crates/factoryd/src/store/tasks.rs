@@ -5,7 +5,7 @@ pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream,
     for id in &owner.ticket_ids {
         let raw: Option<(String, String)> = tx.query_row("SELECT t.id,r.prompt FROM tickets t JOIN scheduler_runs r ON r.ticket_id=t.id
             WHERE t.id=$1 AND r.agent_id=$2 AND t.execution_command=$2
-            AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked')",
+            AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued')",
             params![id.to_string(), command.id.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
         let Some((raw, prompt)) = raw else { continue; };
         let mut ticket=super::relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
@@ -173,7 +173,7 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
                  AND a.final_scan_complete)
          AND EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
                 WHERE st.stream_id=c.stream_id AND t.execution_command=c.id
-                  AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND t.status<>$5
+                  AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued') AND t.status<>$5
                   AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
             AND NOT EXISTS(SELECT 1 FROM commands n JOIN streams w ON w.id=n.stream_id
                  WHERE n.state IN ('pending','accepted')
@@ -209,7 +209,7 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
     }
     if review_snapshot && !tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
-         WHERE r.agent_id=$1 AND t.execution_command=$1 AND factory_intent_lifecycle(t.status) IN ('blocked','in_progress')
+         WHERE r.agent_id=$1 AND t.execution_command=$1 AND factory_intent_lifecycle(t.status) IN ('recovery_queued','in_progress')
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
          AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=$1 AND v.retired=0))",
         [id.to_string()], |row| row.get::<_, bool>(0),
@@ -293,7 +293,7 @@ impl Store {
                 "SELECT c.id FROM tickets t
                  JOIN commands c ON c.id=t.execution_command
                  WHERE c.runner_id=$1 AND c.state='succeeded'
-                   AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND NOT t.draft
+                   AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued') AND NOT t.draft
                    AND ($2=0 OR EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=t.id AND r.agent_id=c.id))
                  GROUP BY c.id ORDER BY MIN(c.rowid) NULLS FIRST",
             )?;
@@ -931,7 +931,7 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
              LEFT JOIN command_agents ca ON ca.command_id=c.id
              JOIN command_results cr ON cr.command_id=c.id
              LEFT JOIN archive_status a ON a.command_id=c.id
-              WHERE t.project_id=$1 AND (factory_intent_lifecycle(t.status) IN ('in_progress','blocked') OR t.status='recovery_queued')
+              WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued')
                AND t.status<>'state_unresolved'
                AND c.state='failed' AND c.kind='run_agent'
                 AND (cr.session_stopped OR (

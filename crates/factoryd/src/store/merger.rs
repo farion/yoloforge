@@ -108,7 +108,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         let mut stmt = tx.prepare("SELECT t.id,c.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
             JOIN commands c ON c.id=t.execution_command
             LEFT JOIN delivery_retries scan ON scan.ticket_id=t.id AND scan.step='main-confirmation'
-            WHERE factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND c.state IN ('succeeded','failed')
+            WHERE factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued') AND c.state IN ('succeeded','failed')
               AND NOT p.paused AND NOT t.draft
               AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
@@ -379,7 +379,7 @@ fn find_existing_publication_problems(tx: &Transaction<'_>) -> Result<()> {
          JOIN commands c ON c.id=t.execution_command
          LEFT JOIN command_agents ca ON ca.command_id=c.id
          LEFT JOIN command_results cr ON cr.command_id=c.id
-         WHERE factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND NOT t.draft AND NOT p.paused
+         WHERE factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued') AND NOT t.draft AND NOT p.paused
            AND c.state IN ('succeeded','failed')
            AND (c.rowid=(SELECT MAX(n.rowid) FROM commands n WHERE n.stream_id=c.stream_id)
                 OR (COALESCE(cr.publication_conflict,false)

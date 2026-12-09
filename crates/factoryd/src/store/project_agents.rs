@@ -14,7 +14,7 @@ const ASSIGNMENTS: &str = "SELECT t.id,COALESCE(t.intent_title,t.title),t.key,a.
       AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
       AND c.state='accepted' AND c.kind='run_agent'
       AND ((COALESCE(a.role,'')='' AND c.id=t.execution_command AND NOT COALESCE(a.discussion,false)
-          AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked'))
+          AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued'))
         OR (a.role='reviewer' AND factory_intent_lifecycle(t.status)='validating'))
     ORDER BY t.rowid DESC";
 

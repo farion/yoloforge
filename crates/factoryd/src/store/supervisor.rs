@@ -551,7 +551,7 @@ fn resolve(
 
 const REALLOCATION_TICKETS: &str = " FROM tickets t JOIN stream_tickets st ON st.ticket_id=t.id
     WHERE st.stream_id=$1 AND t.execution_command=$2
-        AND t.requested_session IS NULL AND t.prompt IS NOT NULL AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked')";
+         AND t.requested_session IS NULL AND t.prompt IS NOT NULL AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued')";
 fn reallocation_tickets(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<Vec<Ticket>> {
     super::relational::select_tickets(tx,&format!("SELECT t.id{REALLOCATION_TICKETS} ORDER BY t.rowid"),
         params![target.stream_id.to_string(),target.id.to_string()])
