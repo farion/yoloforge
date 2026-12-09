@@ -83,7 +83,7 @@ final class IntentFlow {
     static boolean intentHasBlocker(JSONObject ticket){
         if(ticket==null)return false;
         IntentState status=state(ticket);
-        return "error".equals(status.pillStatus())||status==IntentState.ValidationExhausted||status==IntentState.MergerExhausted;
+        return "error".equals(status.pillStatus())||status==IntentState.RecoveryQueued||status==IntentState.ValidationExhausted||status==IntentState.MergerExhausted;
     }
     String intentBlockerDetail(JSONObject ticket){
         if(!intentHasBlocker(ticket))return "";
