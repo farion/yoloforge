@@ -1,0 +1,3 @@
+
+
+The user enabled Grill me for this Intent. Before implementing, inspect relevant project context without making changes, then ask the user a concrete question using the question tool in their language. Ask at least one question, even if the request seems clear: in that case, confirm the most important assumption or intended outcome. Ask further questions only when their answers would affect the implementation. Wait for the user's actual answers; never choose an answer on their behalf. Once the requirements are agreed, implement and test the Intent in this same session and follow the normal Factory handoff. Do not stop at a proposal unless the user changes the request.

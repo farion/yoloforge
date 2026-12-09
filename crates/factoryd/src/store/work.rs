@@ -881,10 +881,18 @@ impl Store {
                 } else {
                     embedded_prompt!("implementer/worktree-tag-policy.md")
                 };
-                embedded_prompt!("implementer/worktree.md",
+                let mut prompt = embedded_prompt!("implementer/worktree.md",
                     prompt = prompt, toolchain = project.profile.toolchain,
                     start_command = project.profile.start_command, test_command = project.profile.test_command,
-                    knowledge = knowledge, git = git)
+                    knowledge = knowledge, git = git);
+                if role.is_empty() && previous.is_none() {
+                    if let [ticket] = owner.ticket_ids.as_slice() {
+                        if super::tasks::interview_enabled(tx, *ticket)? {
+                            prompt.push_str(embedded_prompt!("implementer/grill-me.md"));
+                        }
+                    }
+                }
+                prompt
             };
             let mut prompt = if let Some(import) = owner.checkpoint.as_ref().filter(|_| !verbatim && role != "reviewer") {
                 let saved = super::checkpoints::load(tx, import.command_id)?
