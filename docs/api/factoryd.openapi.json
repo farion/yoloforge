@@ -31028,8 +31028,8 @@
             "code": "manual_held",
             "overview": "Implementer",
             "labels": {
-              "de": "Session wird manuell geführt",
-              "en": "Session under manual control"
+              "de": "Wartet auf Prompt oder Übergabe",
+              "en": "Waiting for prompt or handoff"
             },
             "actions": [
               "prompt",

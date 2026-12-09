@@ -1888,6 +1888,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
         assert_eq!(s.snapshot().unwrap().deferred_manual_turns[0].id, turn.id);
         assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(first.id));
+        assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::ImplementationStarting);
         assert!(s.set_session_manual(first.id, change_mode(false)).is_err());
         assert!(s.prompt_manual_session(first.id, prompt()).is_err());
         assert!(s.prompt_session(first.id, prompt()).is_err(), "Legacy clients cannot queue an Intent into a held session");
@@ -1900,6 +1901,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             progress: AgentProgress { session_id: first.session_id(), message_id: agent_message_id(first.id),
                 phase: AgentPhase::Running, summary: "OpenCode execution active".into() },
         }).unwrap();
+        assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
         assert!(matches!(s.queue_session_prompt(first.id, prompt(), &[runner]),
             Err(factoryd::store::StoreError::WorkConflict)), "Native queue must not overtake the deferred takeover prompt");
         if fail_initial {
@@ -1922,6 +1924,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         }
         agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\nOriginal work"));
         s.scheduler_tick().unwrap();
+        assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::ImplementationStarting);
         assert!(s.pending(runner).unwrap().is_empty(), "A result alone must not start the chat turn");
         assert!(s.run_intent_action(intent.id, RunIntentAction {
             request_id: RequestId::new(), expected_revision: s.task_payload(intent.id).unwrap().revision,
@@ -1937,6 +1940,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         s.scheduler_tick().unwrap();
         assert!(s.snapshot().unwrap().deferred_manual_turns.is_empty());
         assert_eq!(s.pending(runner).unwrap().iter().map(|c| c.id).collect::<Vec<_>>(), [turn.id]);
+        assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::ImplementationStarting);
         assert_eq!(turn.session_root(), first.id);
         assert_eq!(turn.stream_id, first.stream_id);
         let spec = turn.agent_spec.as_ref().unwrap();

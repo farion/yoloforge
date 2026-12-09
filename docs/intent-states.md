@@ -81,7 +81,7 @@ UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 | `execution_waiting_session` | OpenCode-Session fehlt | OpenCode session missing | Implementer | error |
 | `execution_waiting_prompt_receipt` | Wartet auf Prompt-Annahme durch OpenCode | Waiting for OpenCode prompt admission | Implementer | technical |
 | `execution_waiting_runtime` | Wartet auf OpenCode-Laufzeitumgebung | Waiting for OpenCode runtime | Implementer | technical |
-| `manual_held` | Session wird manuell geführt | Session under manual control | Implementer | user |
+| `manual_held` | Wartet auf Prompt oder Übergabe | Waiting for prompt or handoff | Implementer | user |
 | `handoff_pending` | Übergabe an Factory läuft | Handing over to Factory | Implementer | working |
 | `handoff_blocked` | Fehler bei der Übergabe | Handoff error | Orchestrator | error |
 | `snapshot_retry` | Review-Snapshot wird erneut gesichert | Retrying review snapshot | Validierung | working |
