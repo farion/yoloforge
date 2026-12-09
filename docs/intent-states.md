@@ -39,7 +39,7 @@ UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 | `backlog` | Eingereiht | Queued | Orchestrator | technical |
 | `ready` | Bereit | Ready | Orchestrator | ready |
 | `in_progress` | Implementieren | Implementing | Implementer | working |
-| `blocked` | Blockiert | Blocked | Implementer | error |
+| `blocked` | Fehler | Error | Orchestrator | error |
 | `review` | Wartet auf Review | Waiting for review | Validierung | technical |
 | `validating` | In Validierung | In validation | Validierung | working |
 | `validation_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung | technical |
@@ -47,7 +47,7 @@ UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 | `validation_recovering` | Reviewer wird wiederhergestellt | Recovering Reviewer | Validierung | working |
 | `validation_needs_reply` | Reviewer benötigt Antwort | Reviewer needs a reply | Validierung | user |
 | `validation_finalizing` | Review wird gespeichert | Saving review | Validierung | working |
-| `rework_queued` | Nacharbeit hat Vorrang | Rework takes priority | Implementer | technical |
+| `rework_queued` | Nacharbeit eingereiht | Rework queued | Orchestrator | technical |
 | `done` | Abgeschlossen | Completed | Nicht im Overview | ready |
 | `cancelled` | Abgebrochen | Cancelled | Nicht im Overview | inactive |
 | `draft` | Entwurf | Draft | Nicht im Overview | inactive |
@@ -83,7 +83,7 @@ UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 | `execution_waiting_runtime` | Wartet auf OpenCode-Laufzeitumgebung | Waiting for OpenCode runtime | Implementer | technical |
 | `manual_held` | Session wird manuell geführt | Session under manual control | Implementer | user |
 | `handoff_pending` | Übergabe an Factory läuft | Handing over to Factory | Implementer | working |
-| `handoff_blocked` | Übergabe blockiert | Handoff blocked | Implementer | error |
+| `handoff_blocked` | Fehler bei der Übergabe | Handoff error | Orchestrator | error |
 | `snapshot_retry` | Review-Snapshot wird erneut gesichert | Retrying review snapshot | Validierung | working |
 | `validation_manual_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung | technical |
 | `validation_blocked` | Validierung blockiert | Validation blocked | Validierung | error |
