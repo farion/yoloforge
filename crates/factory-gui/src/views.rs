@@ -11,6 +11,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 const HEADER_PADDING: i8 = 10;
+const SIDEBAR_WIDTH: f32 = 300.0;
 const PAGE_HEADER_PADDING: i8 = 12;
 const HEADER_LOGO_HEIGHT: f32 =
     (design::SECTION_TAB_HEIGHT + 2.0 * HEADER_PADDING as f32) * 4.0 / 3.0
@@ -333,16 +334,35 @@ impl App {
             self.dialog = Some(Dialog::FactorySettings);
         }
         let snapshot = self.snapshot.clone();
-        egui::TopBottomPanel::top("global-header")
+        let show_tabs = !self.tabs.is_empty();
+        // Reserve both rows before drawing so newly opened tabs are not clipped.
+        let header_height = HEADER_LOGO_HEIGHT.round_ui() + 2.0 * f32::from(HEADER_PADDING)
+            + if show_tabs { design::SECTION_TAB_HEIGHT } else { 0.0 };
+        let _global_header = egui::TopBottomPanel::top("global-header")
+            .exact_height(header_height)
             .frame(
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(17, 20, 26))
-                    .inner_margin(egui::Margin::same(HEADER_PADDING)),
+                    .inner_margin(egui::Margin {
+                        bottom: if show_tabs { 0 } else { HEADER_PADDING },
+                        ..egui::Margin::same(HEADER_PADDING)
+                    }),
             )
-            .show(ctx, |ui| self.global_header(ui));
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = f32::from(HEADER_PADDING);
+                self.header_logo_and_status(ui);
+                if show_tabs {
+                    ui.horizontal(|ui| {
+                        ui.add_space(SIDEBAR_WIDTH);
+                        self.header_tabs(ui);
+                    });
+                }
+            });
+        #[cfg(test)]
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-global-header"), _global_header.response.rect));
         let _sidebar =
             egui::SidePanel::left("sidebar")
-                .exact_width(300.0)
+                .exact_width(SIDEBAR_WIDTH)
                 .resizable(false)
                 .frame(
                     egui::Frame::new()
@@ -556,13 +576,6 @@ impl App {
                 });
         #[cfg(test)]
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-sidebar-panel"), _sidebar.response.rect));
-        if !self.tabs.is_empty() {
-            egui::TopBottomPanel::top("tabs")
-                .frame(egui::Frame::new()
-                    .fill(Color32::from_rgb(17, 20, 26))
-                    .inner_margin(egui::Margin { top: 0, bottom: 0, ..egui::Margin::same(HEADER_PADDING) }))
-                .show(ctx, |ui| self.header_tabs(ui));
-        }
         let session_index = self.active_tab.checked_sub(1).filter(|&index| index < self.tabs.len());
         let _header = egui::TopBottomPanel::top("breadcrumb")
             .frame(
@@ -821,13 +834,13 @@ impl App {
         }
     }
 
-    fn global_header(&mut self, ui: &mut egui::Ui) {
+    fn header_logo_and_status(&mut self, ui: &mut egui::Ui) {
         let logo_size = egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT).round_ui();
         ui.horizontal(|ui| {
             self.header_actions(ui, ui.available_width() - logo_size.x.ceil() - 8.0);
             let (logo_id, logo_rect) = ui.allocate_space(logo_size);
             let logo = ui.interact(logo_rect, logo_id, egui::Sense::click());
-            // Keep the tab strip steady while the image loader decodes the PNG.
+            // Keep the header height steady while the image loader decodes the PNG.
             egui::Image::from_bytes(
                 "bytes://yoloforgelogo.png",
                 include_bytes!("../../../yoloforgelogo.png").as_slice(),

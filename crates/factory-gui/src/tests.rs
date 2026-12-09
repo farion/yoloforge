@@ -5138,7 +5138,6 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     app.set_page(Page::Infrastructure);
     let project = app.settings.project.unwrap();
     let command = app.snapshot.as_ref().unwrap().commands[0].clone();
-    app.open_session(project, command.session_root());
     let intent = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
     intent.title = format!("Titel\n{}", "Ein sehr langer Intent-Titel ".repeat(12));
     intent.key = "YOLO-123".into();
@@ -5153,17 +5152,25 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
         },
         |ctx| app.draw_shell(ctx),
     );
-    for _ in 0..4 { let _ = draw(&mut app, vec![]); }
+    let rect = |name| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+    let _ = draw(&mut app, vec![]);
+    let compact_header = rect("test-global-header");
+    app.open_session(project, command.session_root());
+    let first_with_tab = draw(&mut app, vec![]);
     let tab = |index| ctx.data_mut(|d| d.get_temp::<(egui::Rect, bool)>(
         egui::Id::new(("test-header-tab", index)),
     )).unwrap();
     let session = tab(1usize);
     assert!(session.1);
-    let rect = |name| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+    let global_header = rect("test-global-header");
     let sidebar = rect("test-sidebar-panel");
     let header = rect("test-page-header");
     let back = rect("test-session-back");
-    assert!(session.0.left() > sidebar.right());
+    assert!(global_header.contains_rect(session.0));
+    assert!((session.0.left() - sidebar.right() - 10.0).abs() < 1.0);
+    assert!((global_header.bottom() - sidebar.top()).abs() < 1.0);
+    assert!((global_header.bottom() - header.top()).abs() < 1.0);
+    assert!((global_header.height() - compact_header.height() - crate::design::SECTION_TAB_HEIGHT).abs() < 1.0);
     assert!((header.left() - sidebar.right()).abs() < 1.0);
     assert!(header.contains_rect(back));
     let logo = ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-logo"))).unwrap();
@@ -5178,11 +5185,18 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     let overview = || navigation_rect("test-project-navigation", Page::Overview);
     let output = draw(&mut app, vec![]);
     assert!(!is_selected(&output, infrastructure()), "The active session tab replaces the Factory menu selection");
-    assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+    let full_width_separator = |shape: &egui::epaint::ClippedShape| matches!(&shape.shape,
         egui::Shape::LineSegment { points: [start, end], stroke }
-            if (start.x - sidebar.right()).abs() < 1.0 && end.x >= 819.0 && start.y == end.y
+            if (start.x - global_header.left()).abs() < 1.0 && end.x >= 819.0 && start.y == end.y
+                && stroke.color == crate::design::SEPARATOR_COLOR
                 && (start.y + stroke.width / 2.0 - session.0.bottom()).abs() < 1.0
-    )), "Tabs must touch the header separator");
+    );
+    assert!(first_with_tab.shapes.iter().any(full_width_separator), "The header separator must run below the tabs from the first frame");
+    assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+        egui::Shape::LineSegment { points: [start, end], stroke }
+            if start.x == global_header.left() && end.x >= 819.0 && start.y == end.y
+                && stroke.color == crate::design::SEPARATOR_COLOR && start.y < session.0.top()
+    )), "No window-wide separator may split the header above the tabs");
     let header_text: Vec<_> = output.shapes.iter().filter_map(|shape| {
         if let egui::epaint::Shape::Text(text) = &shape.shape { Some(text) } else { None }
     }).collect();
@@ -5220,10 +5234,11 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
             assert!(title.pos.x >= back.right());
         }
     }
-    assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+    assert!(first_with_tab.shapes.iter().any(|s| matches!(&s.shape,
         egui::epaint::Shape::Rect(r) if r.fill == crate::app::BLUE
             && (r.rect.bottom() - session.0.bottom()).abs() < 1.0
             && (r.rect.width() - session.0.width()).abs() < 1.0
+            && s.clip_rect.contains_rect(r.rect)
     )), "Active header tab needs the shared blue underline");
     let click = |pos| vec![
         egui::Event::PointerMoved(pos),
@@ -5254,6 +5269,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert!(app.tabs.is_empty());
     assert_eq!(app.active_tab, 0);
     let output = draw(&mut app, vec![]);
+    assert_eq!(rect("test-global-header"), compact_header);
     assert!(is_selected(&output, overview()), "Closing the active tab restores the project menu selection");
     assert_eq!(app.snapshot.as_ref().unwrap().commands[0], command);
     assert!(app.settings.pending.is_empty(), "Closing a view must not issue a command");
