@@ -25,7 +25,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 115;
+pub const SCHEMA_VERSION: u32 = 116;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -441,6 +441,11 @@ impl Store {
                 .map_err(|error|anyhow::anyhow!("Intent recovery state migration failed: {error:?}"))?;
             tx.execute_batch("UPDATE factory_schema SET version=115")?;
             version=115;
+        }
+        if version == 115 {
+            tx.execute_batch(&intent_state::lifecycle_sql())?;
+            tx.execute_batch("UPDATE factory_schema SET version=116")?;
+            version=116;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

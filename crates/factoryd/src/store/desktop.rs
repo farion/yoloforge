@@ -46,7 +46,8 @@ pub(super) fn require_intent_attention(tx: &Transaction<'_>, ticket: &Ticket, re
 pub(super) fn report_intent_problem(
     tx: &Transaction<'_>, ticket: &Ticket, reason: &str, solution: Option<IntentSolution>,
 ) -> Result<()> {
-    if !ticket.status.requires_attention() {return Ok(());}
+    // Queued recovery alone needs no attention, but an explicitly reported fault can.
+    if !ticket.status.requires_attention() && ticket.status != TicketState::RecoveryQueued {return Ok(());}
     let Some(command_id) = ticket.execution_command.or_else(||
         (solution == Some(IntentSolution::ReassignSession)).then_some(ticket.requested_session).flatten())
     else { return Ok(()); };
@@ -105,7 +106,7 @@ pub(super) fn intent_problems_for(tx: &Transaction<'_>, ticket: Option<TicketId>
          FROM events e JOIN tickets t ON t.id=e.aggregate_id
          JOIN active_projects p ON p.id=t.project_id
          WHERE e.kind=$1 AND e.command_id IS NOT NULL AND ($2::text IS NULL OR t.id=$2)
-           AND NOT t.draft AND factory_intent_needs_attention(t.status)
+           AND NOT t.draft AND (factory_intent_needs_attention(t.status) OR t.status='recovery_queued')
            AND (t.execution_command=e.command_id OR (e.solution='reassign_session'
                 AND t.status='waiting_session' AND t.requested_session=e.command_id
                 AND t.execution_command IS NULL))

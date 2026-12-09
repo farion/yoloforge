@@ -74,7 +74,7 @@ mod tests {
         let state = TicketState::RecoveryQueued;
         assert_eq!(state.lifecycle(), state);
         assert_eq!(state.pill_status(), "technical");
-        assert!(state.requires_attention());
+        assert!(!state.requires_attention());
         for action in ["retry", "prompt", "manual", "cancel"] {
             assert!(state.permits(action), "{action}");
         }

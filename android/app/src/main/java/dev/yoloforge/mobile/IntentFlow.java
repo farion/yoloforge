@@ -524,9 +524,10 @@ final class IntentFlow {
     boolean problemOpen(JSONObject problem){
         if(problem==null)return false;
         JSONObject ticket=find("tickets",field(problem,"ticket_id"));
-        if(ticket==null||!state(ticket).requiresAttention()||state(ticket)==IntentState.Draft
-            ||find("projects",field(ticket,"project_id"))==null)return false;
-        String status=lifecycle(ticket),command=field(problem,"command_id");
+        if(ticket==null||find("projects",field(ticket,"project_id"))==null)return false;
+        IntentState intent=state(ticket);
+        if(intent==IntentState.Draft||!intent.requiresAttention()&&intent!=IntentState.RecoveryQueued)return false;
+        String status=intent.lifecycle,command=field(problem,"command_id");
         for(JSONObject reset:list("draft_resets"))
             if(field(problem,"ticket_id").equals(field(reset,"ticket_id"))&&command.equals(field(reset,"command_id")))return false;
         return command.equals(field(ticket,"execution_command"))&&("recovery_queued".equals(status)||"in_progress".equals(status))

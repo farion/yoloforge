@@ -488,7 +488,7 @@ pub fn active_intent_problems(s: &Snapshot, project: ProjectId) -> impl Iterator
 pub fn intent_problems_for_status(s: &Snapshot, project: ProjectId, archived: bool) -> impl Iterator<Item = (&IntentProblem, &Ticket)> {
     s.intent_problems.iter().filter_map(move |problem| {
         let ticket = s.tickets.iter().find(|t| t.id == problem.ticket_id && t.project_id == project)?;
-        let active = ticket.status.requires_attention()
+        let active = (ticket.status.requires_attention() || ticket.status == TicketState::RecoveryQueued)
             && !s.draft_resets.iter().any(|r| r.ticket_id == ticket.id && r.command_id == problem.command_id)
             && (matches!(ticket.status.lifecycle(), TicketState::RecoveryQueued | TicketState::InProgress)
                 && ticket.execution_command == Some(problem.command_id)

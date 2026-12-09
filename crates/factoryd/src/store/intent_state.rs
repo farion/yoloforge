@@ -270,7 +270,13 @@ fn update_contract(tx: &Transaction<'_>, classify_legacy: bool) -> Result<()> {
         .collect::<Vec<_>>().join(",");
     // Schema 86 must classify the original statuses before retiring the legacy code.
     let (legacy_code, normalize) = if classify_legacy { (",'blocked'", "") } else {
-        ("", "UPDATE tickets SET status='recovery_queued' WHERE status='blocked';")
+        ("", "UPDATE tickets SET status=CASE WHEN execution_command IS NULL THEN 'backlog'
+                 ELSE 'recovery_queued' END,
+             routing_note=CASE WHEN execution_command IS NOT NULL AND routing_note=''
+                 THEN 'Orchestrator übernimmt die Wiederaufnahme des vorhandenen Laufs.'
+                 ELSE routing_note END,
+             revision=revision+1
+             WHERE status='blocked';")
     };
     tx.execute_batch(&lifecycle_sql())?;
     tx.execute_batch(&format!("
