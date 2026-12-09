@@ -268,11 +268,19 @@ pub(super) fn install_contract(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(&format!("
         SET CONSTRAINTS ALL IMMEDIATE;
         ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_status_check;
+        UPDATE tickets SET status=CASE WHEN execution_command IS NULL THEN 'backlog'
+            ELSE 'recovery_queued' END,
+            routing_note=CASE WHEN execution_command IS NULL THEN ''
+                ELSE 'Orchestrator übernimmt die Wiederaufnahme des vorhandenen Laufs.' END,
+            revision=revision+1
+            WHERE status='blocked';
         ALTER TABLE tickets ADD CONSTRAINT tickets_status_check CHECK(status IN ({codes}));
         CREATE INDEX IF NOT EXISTS tickets_project_lifecycle ON tickets
             (project_id,factory_intent_lifecycle(status),created_ms,id);
         CREATE INDEX IF NOT EXISTS tickets_execution_lifecycle ON tickets
             (execution_command,factory_intent_lifecycle(status));
+        REINDEX INDEX tickets_project_lifecycle;
+        REINDEX INDEX tickets_execution_lifecycle;
         SET CONSTRAINTS ALL DEFERRED;")).map_err(|error| {
                 eprintln!("Canonical state contract: {error:?}"); StoreError::Internal
             })?;
