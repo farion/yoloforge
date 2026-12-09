@@ -1160,9 +1160,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject selected=new IntentFlow(fresh).latestRun(query.optString("session"));
             if(selected==null&&snapshot!=null)selected=new IntentFlow(snapshot).latestRun(query.optString("session"));
             boolean integrator=selected!=null&&IntentFlow.RunPhase.of(selected)==IntentFlow.RunPhase.MERGER;
+            JSONObject integration=IntentFlow.child(IntentFlow.child(context,"integration"),"progress");
             try{
                 if(!cached)context=IntentSessionContext.read(client,intent);
-                else if(integrator)context=IntentSessionContext.refreshIntegration(client,intent,context);
+                else if(integrator||integration!=null&&integration.optBoolean("working"))
+                    context=IntentSessionContext.refreshIntegration(client,intent,context);
             }
             catch(InterruptedException cancelled){throw cancelled;}
             catch(Exception failure){
@@ -4037,10 +4039,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         private void updatePhaseTabs(IntentFlow flow,JSONObject owner){
             List<IntentFlow.PhaseTab> phases=owner==null?List.of():flow.phaseTabs(owner);
+            List<IntentFlow.PhaseStatus> statuses=phases.stream().map(phase->flow.phaseStatus(owner,phase,phase.shown(run).run(),online,c->{
+                String id=IntentFlow.field(c,"id");
+                return history.finalScanComplete(id)||ConversationHistory.currentTurnEnded(lastMessages,id);
+            })).collect(java.util.stream.Collectors.toList());
             String key=IntentFlow.field(owner,"id")+"/"+IntentFlow.field(run,"id")+"/"+phases.stream()
                 .map(phase->phase.phase()+":"+phase.attempts().stream().map(choice->choice.run().optString("id"))
                     .collect(java.util.stream.Collectors.joining(",")))
-                .collect(java.util.stream.Collectors.joining("/"));
+                .collect(java.util.stream.Collectors.joining("/"))+statuses;
             if(key.equals(phaseKey))return;
             phaseKey=key;
             phaseStrip.removeAllViews();
@@ -4050,10 +4056,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             tabs.setGravity(Gravity.CENTER_VERTICAL);
             tabs.setPadding(dp(8),0,dp(8),0);
             phaseStrip.addView(tabs);
-            for(IntentFlow.PhaseTab phase:phases){
+            for(int i=0;i<phases.size();i++){
+                IntentFlow.PhaseTab phase=phases.get(i);
                 IntentFlow.RunChoice shown=phase.shown(run);
                 boolean selected=shown.matches(run);
-                Button tab=FactoryStyle.sessionTab(MainActivity.this,phase.phase().label,selected);
+                Button tab=FactoryStyle.phaseTab(MainActivity.this,phase.phase().label,selected,statuses.get(i));
                 tabs.addView(tab);
                 tab.setOnClickListener(v->{if(!selected)session(shown.run(),owner,back);});
                 if(selected)tab.post(()->phaseStrip.scrollTo(Math.max(0,tab.getRight()-phaseStrip.getWidth()),0));
@@ -4333,6 +4340,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             for(var row:lastMessages){String id=row.value().optString("id");if(!id.isEmpty())archived.add(id);}
             sentSessionPrompts.keySet().removeAll(archived);
             IntentFlow flow=new IntentFlow(snapshot);
+            if(phaseStrip!=null)updatePhaseTabs(flow,ticket!=null?ticket:run==null?null:flow.sessionIntent(IntentFlow.root(run)));
             JSONObject pending=null;
             try{pending=vault.get("pending");}catch(Exception e){android.util.Log.w("YoloForge","Could not read pending prompt",e);}
             Set<String> sources=new HashSet<>(ConversationHistory.sources(flow,run,ticket));

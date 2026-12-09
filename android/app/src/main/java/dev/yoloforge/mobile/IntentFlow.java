@@ -362,6 +362,61 @@ final class IntentFlow {
             return attempts.get(attempts.size()-1);
         }
     }
+    enum PhaseStatus {
+        WORKING(R.drawable.ic_gear_six,BLUE,R.string.phase_working),
+        FINISHED(R.drawable.ic_check_circle,GREEN,R.string.phase_finished),
+        APPROVED(R.drawable.ic_check_circle,GREEN,R.string.phase_approved),
+        NOT_APPROVED(R.drawable.ic_x,RED,R.string.phase_not_approved),
+        FAILED(R.drawable.ic_x,RED,R.string.phase_failed),
+        QUESTION(R.drawable.ic_question,AMBER,R.string.phase_question),
+        PAUSED(R.drawable.ic_pause,PURPLE,R.string.phase_paused),
+        QUEUED(R.drawable.ic_clock,PURPLE,R.string.phase_queued),
+        WAITING_RUNNER(R.drawable.ic_clock,PURPLE,R.string.phase_waiting_runner),
+        WAITING_REVIEW(R.drawable.ic_clock,MUTED,R.string.phase_waiting_review),
+        WAITING_INTEGRATION(R.drawable.ic_clock,MUTED,R.string.phase_waiting_integration),
+        BLOCKED(R.drawable.ic_warning_circle,RED,R.string.phase_blocked),
+        IDLE(0,MUTED,R.string.phase_idle);
+        final int icon,color,label;
+        PhaseStatus(int icon,int color,int label){this.icon=icon;this.color=color;this.label=label;}
+    }
+    PhaseStatus phaseStatus(JSONObject ticket,PhaseTab tab,JSONObject shown,boolean online,java.util.function.Predicate<JSONObject> turnEnded){
+        String state=field(shown,"state"),status=sessionStatus(shown);
+        boolean implementer=tab.phase()==RunPhase.IMPLEMENTER;
+        if(implementer&&("Braucht Antwort".equals(status)||"accepted".equals(state)
+            &&"waiting_input".equals(phase(shown))&&questions(shown).isEmpty()
+            &&"Wird fortgesetzt".equals(status)))return PhaseStatus.QUESTION;
+        JSONObject context=child(snapshot,"_intent_context");
+        if(!field(ticket,"id").equals(field(child(context,"intent"),"id")))context=null;
+        if(tab.phase()==RunPhase.MERGER){
+            JSONObject progress=child(child(context,"integration"),"progress");
+            if(progress!=null){
+                if("integrated".equals(field(progress,"status")))return PhaseStatus.FINISHED;
+                if(online&&progress.optBoolean("working"))return PhaseStatus.WORKING;
+                if(!field(progress,"blocker").isEmpty())return PhaseStatus.BLOCKED;
+                return PhaseStatus.WAITING_INTEGRATION;
+            }
+        }
+        if(online&&tab.attempts().stream().map(RunChoice::run).anyMatch(c->working(c)
+            &&("finalizing".equals(phase(c))||!turnEnded.test(c))))return PhaseStatus.WORKING;
+        if(tab.phase()==RunPhase.REVIEW){
+            JSONObject outcomes=child(context,"review_outcomes");
+            return switch(field(outcomes,field(shown,"id"))){
+                case "approved" -> PhaseStatus.APPROVED;
+                case "not_approved" -> PhaseStatus.NOT_APPROVED;
+                default -> "failed".equals(state)?PhaseStatus.FAILED:
+                    "succeeded".equals(state)&&reviewerStage(shown)?PhaseStatus.WAITING_REVIEW:PhaseStatus.IDLE;
+            };
+        }
+        if(publicationBlocked(shown))return PhaseStatus.BLOCKED;
+        if("succeeded".equals(state))return PhaseStatus.FINISHED;
+        if("failed".equals(state))return PhaseStatus.FAILED;
+        if(implementer){
+            if(List.of("Pausiert","OpenCode-Turn pausiert").contains(status)||"interrupted".equals(phase(shown)))return PhaseStatus.PAUSED;
+            if(runnerOffline(shown))return PhaseStatus.WAITING_RUNNER;
+            if("pending".equals(state))return PhaseStatus.QUEUED;
+        }
+        return PhaseStatus.IDLE;
+    }
     List<PhaseTab> phaseTabs(JSONObject ticket){
         List<RunChoice> choices=runChoices(ticket);
         List<PhaseTab> tabs=new ArrayList<>();

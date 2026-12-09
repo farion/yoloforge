@@ -54,7 +54,7 @@ pub enum Event {
     IntentArchivePage(u64, Result<IntentArchivePage, String>),
     DesktopView(factory_protocol::desktop_reads::ViewQuery, factory_protocol::desktop_reads::ViewResponse, Vec<crate::scroll_window::PageView>),
     IntentContext(TicketId, Result<factory_protocol::desktop_reads::IntentContext,String>),
-    IntentIntegration(TicketId, Result<Option<factory_protocol::desktop_reads::IntentIntegration>,String>),
+    IntentPhaseRefresh(TicketId, Result<Box<factory_protocol::desktop_reads::IntentContext>,String>),
     SessionContext(CommandId, Option<u64>, Result<factory_protocol::desktop_reads::SessionContext,String>),
     OpenArchivedIntent(u64, Result<Ticket, String>),
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
@@ -539,12 +539,12 @@ impl Backend {
             sender.send(Event::IntentContext(id,client.intent_context(id,before).await.map_err(|e|e.to_string())));
         });
     }
-    pub fn intent_integration(&self,id: TicketId) {
+    pub fn refresh_intent_phases(&self,id: TicketId) {
         let Some(client)=self.client.clone() else { return; };
         let sender=self.sender();
         self.runtime.spawn(async move {
-            sender.send(Event::IntentIntegration(id,client.intent_context(id,None).await
-                .map(|context|context.integration).map_err(|e|e.to_string())));
+            sender.send(Event::IntentPhaseRefresh(id,client.intent_context(id,None).await
+                .map(Box::new).map_err(|e|e.to_string())));
         });
     }
     pub fn session_context(&self,root: CommandId,before: Option<u64>) {

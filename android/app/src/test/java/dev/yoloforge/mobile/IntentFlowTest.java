@@ -92,6 +92,48 @@ public final class IntentFlowTest {
         assertEquals("Factory führt den Git Merge aus",ProjectAutomation.intentIntegrationStatus(integration));
     }
 
+    @Test public void phaseIconsTrackActivityQuestionsAndFactoryOutcomes() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"execution_command\":\"work\"}");
+        JSONObject context=new JSONObject("""
+            {"intent":{"id":"intent"},"review_outcomes":{},"commands":[
+              {"id":"route","kind":"run_agent","state":"succeeded","agent_spec":{"role":"orchestrator"}},
+              {"id":"work","kind":"run_agent","state":"accepted","runner_id":"runner","agent_progress":{"phase":"running"}},
+              {"id":"review","kind":"run_agent","state":"succeeded","agent_spec":{"role":"reviewer","review_of":"intent"}},
+              {"id":"git","kind":"run_agent","state":"succeeded","agent_spec":{"role":"approved-publication"}}
+            ],"integration":{"progress":{"status":"proposed","working":true}}}
+            """);
+        JSONObject snapshot=new JSONObject("{\"runners\":[{\"id\":\"runner\",\"connection\":\"online\"}]}");
+        IntentSessionContext.apply(snapshot,context,false);
+        IntentFlow flow=new IntentFlow(snapshot);
+        var tabs=flow.phaseTabs(ticket);
+        var work=tabs.get(1).shown(null).run();
+        var review=tabs.get(2).shown(null).run();
+        var progress=context.getJSONObject("integration").getJSONObject("progress");
+        java.util.function.Function<Integer,IntentFlow.PhaseStatus> status=i->
+            flow.phaseStatus(ticket,tabs.get(i),tabs.get(i).shown(null).run(),true,c->false);
+        assertEquals(IntentFlow.PhaseStatus.FINISHED,status.apply(0));
+        assertEquals(IntentFlow.PhaseStatus.WORKING,status.apply(1));
+        assertEquals(IntentFlow.PhaseStatus.WAITING_REVIEW,status.apply(2));
+        assertEquals(IntentFlow.PhaseStatus.WORKING,status.apply(3));
+
+        work.getJSONObject("agent_progress").put("phase","waiting_input");
+        assertEquals(IntentFlow.PhaseStatus.QUESTION,status.apply(1));
+        context.getJSONObject("review_outcomes").put(review.getString("id"),"not_approved");
+        assertEquals(IntentFlow.PhaseStatus.NOT_APPROVED,status.apply(2));
+        progress.put("working",false);
+        assertEquals(IntentFlow.PhaseStatus.WAITING_INTEGRATION,status.apply(3));
+
+        work.put("state","succeeded");
+        context.getJSONObject("review_outcomes").put(review.getString("id"),"approved");
+        progress.put("status","integrated");
+        assertEquals(IntentFlow.PhaseStatus.FINISHED,status.apply(1));
+        assertEquals(IntentFlow.PhaseStatus.APPROVED,status.apply(2));
+        assertEquals(IntentFlow.PhaseStatus.FINISHED,status.apply(3));
+        assertEquals(IntentFlow.PhaseStatus.APPROVED,flow.phaseStatus(ticket,tabs.get(2),review,false,c->false));
+        assertEquals(IntentFlow.PhaseStatus.WAITING_REVIEW,
+            flow.phaseStatus(new JSONObject("{\"id\":\"other\"}"),tabs.get(2),review,true,c->false));
+    }
+
     @Test public void directActivityDistinguishesDeliveryWorkAndNativeCompletion() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject("{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");

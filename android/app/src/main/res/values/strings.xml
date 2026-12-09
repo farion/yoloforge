@@ -20,4 +20,17 @@
     <string name="open_code_compaction_auto">automatisch</string>
     <string name="open_code_compaction_manual">manuell</string>
     <string name="component_log_line" translatable="false">"%1$s  [%2$s]  %3$s"</string>
+    <string name="phase_working">Ausführung läuft</string>
+    <string name="phase_finished">Abgeschlossen</string>
+    <string name="phase_approved">Freigegeben</string>
+    <string name="phase_not_approved">Nicht freigegeben</string>
+    <string name="phase_failed">Fehlgeschlagen</string>
+    <string name="phase_question">Braucht Antwort</string>
+    <string name="phase_paused">Pausiert</string>
+    <string name="phase_queued">Eingereiht</string>
+    <string name="phase_waiting_runner">Wartet auf Runner-Rückmeldung</string>
+    <string name="phase_waiting_review">Wartet auf Review-Entscheidung</string>
+    <string name="phase_waiting_integration">Wartet auf Übernahme</string>
+    <string name="phase_blocked">Übernahme blockiert</string>
+    <string name="phase_idle">Inaktiv</string>
 </resources>

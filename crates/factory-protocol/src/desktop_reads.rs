@@ -201,6 +201,8 @@ pub struct IntentPage {
 /// Execution metadata is paged separately from native messages and binaries.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntentContext {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub review_outcomes: std::collections::BTreeMap<factory_core::CommandId, ReviewOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration: Option<IntentIntegration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,6 +214,13 @@ pub struct IntentContext {
     pub commands: Vec<factory_core::RunnerCommand>,
     pub questions: Vec<factory_core::Question>,
     pub next_before: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewOutcome {
+    Approved,
+    NotApproved,
 }
 
 /// A bounded summary of the integration belonging to the selected Intent.
@@ -408,6 +417,7 @@ mod tests {
         }))
         .unwrap();
         let context = IntentContext {
+            review_outcomes: Default::default(),
             integration: None,
             intent: IntentRow::from_ticket(&ticket),
             streams: vec![],

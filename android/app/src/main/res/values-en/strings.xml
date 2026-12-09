@@ -19,4 +19,17 @@
     <string name="open_code_compaction_failed">Context compaction failed</string>
     <string name="open_code_compaction_auto">automatic</string>
     <string name="open_code_compaction_manual">manual</string>
+    <string name="phase_working">Running</string>
+    <string name="phase_finished">Completed</string>
+    <string name="phase_approved">Approved</string>
+    <string name="phase_not_approved">Not approved</string>
+    <string name="phase_failed">Failed</string>
+    <string name="phase_question">Needs an answer</string>
+    <string name="phase_paused">Paused</string>
+    <string name="phase_queued">Queued</string>
+    <string name="phase_waiting_runner">Waiting for runner feedback</string>
+    <string name="phase_waiting_review">Waiting for review decision</string>
+    <string name="phase_waiting_integration">Waiting for integration</string>
+    <string name="phase_blocked">Integration blocked</string>
+    <string name="phase_idle">Idle</string>
 </resources>
