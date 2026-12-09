@@ -31,8 +31,8 @@ pub(crate) fn now_ms() -> u64 {
 pub(crate) enum FactoryAttention {
     Completed,
     Waiting,
-    Working,
     WaitingAcceptance,
+    Working,
     Questions,
     Blocked,
 }
@@ -2632,6 +2632,24 @@ mod tests {
         assert!(app.backend.desktop_query_is_current(&ViewQuery {
             before_key:Some(next.sort_key),before_id:Some(next.id),..query
         }));
+    }
+
+    #[test]
+    fn overview_attention_prefers_work_to_acceptance_but_not_to_questions() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        let project = Some(s.tickets[0].project_id);
+        let flow = FlowState::default();
+        s.tickets[0].status = TicketState::WaitingAcceptance;
+        assert_eq!(factory_attention(&s, &flow, project), Some(FactoryAttention::WaitingAcceptance));
+
+        let mut working = s.tickets[0].clone();
+        working.id = TicketId::new();
+        working.status = TicketState::InProgress;
+        s.tickets.push(working);
+        assert_eq!(factory_attention(&s, &flow, project), Some(FactoryAttention::Working));
+
+        s.tickets[0].status = TicketState::ImplementationNeedsReply;
+        assert_eq!(factory_attention(&s, &flow, project), Some(FactoryAttention::Questions));
     }
 
     #[test]

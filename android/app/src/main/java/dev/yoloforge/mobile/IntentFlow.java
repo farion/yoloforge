@@ -732,8 +732,9 @@ final class IntentFlow {
         };
     }
     enum OverviewAttention {
-        COMPLETED(GREEN,"Bereit"), WAITING(PURPLE,"Intents warten auf Technik"), WORKING(BLUE,"Factory arbeitet"),
-        WAITING_ACCEPTANCE(AMBER,IntentState.WaitingAcceptance.de), QUESTIONS(AMBER,"Antwort oder Entscheidung erforderlich"),
+        COMPLETED(GREEN,"Bereit"), WAITING(PURPLE,"Intents warten auf Technik"),
+        WAITING_ACCEPTANCE(AMBER,IntentState.WaitingAcceptance.de), WORKING(BLUE,"Factory arbeitet"),
+        QUESTIONS(AMBER,"Antwort oder Entscheidung erforderlich"),
         BLOCKED(RED,"Fehler beheben");
 
         final int color;

@@ -305,8 +305,9 @@ der Kartenstatus, ob ein Intent eingereiht ist, vorbereitet wird oder auf eine
 Session wartet. Unter Validierung unterscheidet der Status zwischen Prüfung und
 Übernahme, ohne Reviewer und Merger im Ablauf zusammenzulegen.
 Ein Projektwechsel aktualisiert die Karten, Spaltenzähler und das Statussymbol
-im Menü. Der Ladeindikator zeigt aktive Arbeit im ausgewählten Projekt, auch
-wenn eine andere Seite geöffnet ist. Bloßes Warten
+im Menü. Das blaue Zahnrad für aktive Arbeit hat Vorrang vor dem Abnahmehäkchen,
+auch wenn eine andere Seite geöffnet ist. Rückfragen und Fehler haben weiterhin
+Vorrang vor dem Zahnrad. Bloßes Warten
 in der Queue oder auf eine Rückfrage sowie der Offline-Modus lösen ihn nicht aus.
 Aufgabenkarten heben sich mit blauer Fläche und einem blauen Seitenakzent von
 den neutralen Stationsköpfen ab. Sie tragen Phosphor-Icon, blaue Ticket-ID-Pill,

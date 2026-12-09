@@ -3901,7 +3901,7 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let first = card("orchestrator");
     let second = card("implementer");
     let third = card("reviewer");
-    for (rect, color) in [(first, design::SEPARATOR_COLOR), (second, BLUE), (third, design::IDLE_AGENT_BORDER)] {
+    for (rect, color) in [(first, design::SEPARATOR_COLOR), (second, crate::app::BLUE), (third, design::IDLE_AGENT_BORDER)] {
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Rect(r) if r.rect == rect && r.stroke.color == color)),
             "missing border {color:?} at {rect:?}");

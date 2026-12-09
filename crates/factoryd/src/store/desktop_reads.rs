@@ -615,21 +615,30 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
           WHERE ($1::text IS NULL OR t.project_id=$1)
              AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)"),
         [overview_project.map(|id| id.to_string())], |r| r.get(0))?;
-    result.overview_attention = rank.map(|rank| match rank {
-        6 => OverviewAttention::Blocked, 4 | 5 => OverviewAttention::Questions,
-        3 => OverviewAttention::Working, 2 => OverviewAttention::Waiting,
+    (result.overview_attention, result.overview_waiting_acceptance) = overview_attention_from_rank(rank);
+    Ok(result)
+}
+
+const OVERVIEW_ACCEPTANCE_RANK: i32 = 3;
+const OVERVIEW_WORKING_RANK: i32 = 4;
+
+fn overview_attention_from_rank(rank: Option<i32>) -> (Option<OverviewAttention>, bool) {
+    let attention = rank.map(|rank| match rank {
+        6 => OverviewAttention::Blocked,
+        5 | OVERVIEW_ACCEPTANCE_RANK => OverviewAttention::Questions,
+        OVERVIEW_WORKING_RANK => OverviewAttention::Working,
+        2 => OverviewAttention::Waiting,
         _ => OverviewAttention::Completed,
     });
-    result.overview_waiting_acceptance = rank == Some(4);
-    Ok(result)
+    (attention, rank == Some(OVERVIEW_ACCEPTANCE_RANK))
 }
 
 fn overview_pill_rank_sql() -> String {
     TicketState::ALL.iter().filter(|state|state.visible_overview_column().is_some())
         .map(|state| {
             let rank=match state.pill_status() {
-                "error"=>6,"user" if state.permits("accept")=>4,"user"=>5,
-                "working"=>3,"technical"=>2,"ready"=>1,
+                "error"=>6,"user" if state.permits("accept")=>OVERVIEW_ACCEPTANCE_RANK,"user"=>5,
+                "working"=>OVERVIEW_WORKING_RANK,"technical"=>2,"ready"=>1,
                 status=>unreachable!("Hidden overview pill status: {status}"),
             };
             format!("WHEN '{}' THEN {rank}",state.code())
@@ -804,16 +813,19 @@ fn intent_integration(db: &Connection, ticket: &IntentRow) -> Result<Option<Inte
 #[cfg(test)]
 mod tests {
     #[test]
-    fn stateless_overview_pill_ranks_put_questions_before_acceptance() {
+    fn stateless_overview_pill_ranks_put_work_before_acceptance_but_after_questions() {
         let sql=super::overview_pill_rank_sql();
         for &state in factory_core::TicketState::ALL {
             let prefix=format!("WHEN '{}' THEN ",state.code());
             assert_eq!(sql.contains(&prefix),state.visible_overview_column().is_some(),"{}",state.code());
         }
-        for (code,rank) in [("ready",1),("waiting_runner",2),("in_progress",3),
-            ("waiting_acceptance",4),("target_main_confirmed",4),("merger_exhausted",5),("blocked",6)] {
+        for (code,rank) in [("ready",1),("waiting_runner",2),("in_progress",4),
+            ("waiting_acceptance",3),("target_main_confirmed",3),("merger_exhausted",5),("blocked",6)] {
             assert!(sql.contains(&format!("WHEN '{code}' THEN {rank}")));
         }
+        assert_eq!(overview_attention_from_rank(Some(3)), (Some(OverviewAttention::Questions), true));
+        assert_eq!(overview_attention_from_rank(Some(4)), (Some(OverviewAttention::Working), false));
+        assert_eq!(overview_attention_from_rank(Some(5)), (Some(OverviewAttention::Questions), false));
     }
 
     use super::*;
