@@ -585,7 +585,17 @@ public final class AppFlowTest {
                   {"id":"legacy","title":"Ohne Nummer"}],"reviewer":[],"sessions":[],"cleanup":{}}
                 """);
             click("Navigation öffnen");click("Agenten");
-            click("Implementer");
+            TextView pill=(TextView)windowControl("2 aktiv · im Rahmen eines Intents",false);
+            View title=waitLabel("Implementer");
+            instrument.runOnMainSync(()->{
+                ViewGroup header=(ViewGroup)title.getParent();
+                ViewGroup card=(ViewGroup)header.getParent();
+                assertSame(pill,card.getChildAt(1));
+                assertTrue(pill.getTop()>header.getBottom());
+                assertTrue(pill.getBottom()<card.getChildAt(2).getTop());
+                assertEquals(header.getWidth(),title.getRight());
+            });
+            tap(center(pill));
             assertNotNull(windowControl("Ohne Nummer",false,true));
             View assigned=windowControl("DEMO-1: Testintent",false,true);
             tap(center(assigned));waitLabel("Testintent");

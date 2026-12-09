@@ -153,8 +153,6 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
         design::intent_list_card(ui, border, true, |ui| {
             let header_size = egui::vec2(ui.available_width(), 24.0);
             ui.allocate_ui_with_layout(header_size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                // Leave room for the title on narrow cards; the pill already supports elision.
-                let pill = design::IntentCardPill::status(ui, "", &state, color, None, header_size.x * 0.6);
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
                 let text_color = ui.visuals().strong_text_color();
                 let icon_color = if online && working && ui.is_rect_visible(rect) {
@@ -162,14 +160,10 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
                 } else { text_color };
                 let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(18.0), icon_color);
                 ui.painter().galley(rect.center() - glyph.mesh_bounds.center().to_vec2(), glyph, icon_color);
-                let title_width = (ui.available_width() - pill.width() - ui.spacing().item_spacing.x).max(0.0);
-                ui.allocate_ui_with_layout(egui::vec2(title_width, header_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_min_width(title_width);
-                    ui.add(egui::Label::new(egui::RichText::new(name).size(design::LIST_CARD_TITLE_SIZE + 2.0).strong())
-                        .truncate().selectable(false).show_tooltip_when_elided(false)).on_hover_text(name);
-                });
-                pill.show(ui);
+                ui.add(egui::Label::new(egui::RichText::new(name).size(design::LIST_CARD_TITLE_SIZE + 2.0).strong())
+                    .truncate().selectable(false).show_tooltip_when_elided(false)).on_hover_text(name);
             });
+            design::IntentCardPill::status(ui, "", &state, color, None, ui.available_width()).show(ui);
             ui.add(egui::Label::new(egui::RichText::new(description).size(design::LIST_CARD_DETAIL_SIZE).color(MUTED))
                 .wrap().selectable(false));
             if let Some(cleanup) = cleanup {
@@ -214,7 +208,8 @@ fn agent_card_height_follows_wrapped_description_and_cleanup_details() {
 
     let wide = render(&view, 420.0);
     let narrow = render(&view, 210.0);
-    assert!(wide < 80.0 && narrow > wide);
+    // Allow only the new pill row and the list card's 4 pt row spacing above it.
+    assert!(wide < 80.0 + design::FLOW_PILL_HEIGHT + 4.0 && narrow > wide);
 
     view.data.as_mut().unwrap().cleanup.insert(role.0.into(), CleanupStatus {
         pending: 2,
@@ -224,7 +219,7 @@ fn agent_card_height_follows_wrapped_description_and_cleanup_details() {
 }
 
 #[test]
-fn agent_card_header_aligns_title_icon_and_pill_and_only_pulses_for_work() {
+fn agent_card_pill_sits_below_the_title_and_icon_only_pulses_for_work() {
     use factory_protocol::project_agents::Assignment;
 
     let ctx = egui::Context::default();
@@ -253,10 +248,13 @@ fn agent_card_header_aligns_title_icon_and_pill_and_only_pulses_for_work() {
             _ => None,
         }).unwrap();
         let icon_center = icon.pos + icon.galley.mesh_bounds.center().to_vec2();
-        assert!((pill.right() - (card.right() - f32::from(design::FLOW_CARD_INSET))).abs() < 1.0);
-        assert!((icon_center.y - pill.center().y).abs() < 1.0);
-        assert!((title.pos.y + title.galley.rect.center().y - pill.center().y).abs() < 1.0);
-        assert!(icon_center.x < title.pos.x && title.pos.x + title.galley.size().x <= pill.left());
+        let inset = f32::from(design::FLOW_CARD_INSET);
+        assert!((pill.left() - (card.left() + inset)).abs() < 1.0);
+        assert!(pill.right() <= card.right() - inset + 1.0);
+        assert!((icon_center.y - (title.pos.y + title.galley.rect.center().y)).abs() < 1.0);
+        assert!(icon_center.x < title.pos.x && !title.galley.elided);
+        assert!(pill.top() >= title.pos.y + title.galley.rect.bottom());
+        assert!(text(ROLES[1].3()).pos.y >= pill.bottom());
         assert!(title.galley.job.sections[0].format.font_id.size > design::LIST_CARD_TITLE_SIZE);
         assert!(!frame.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Rect(rect) if rect.fill == design::SELECTED_FILL && rect.rect.contains(icon_center))));
@@ -264,7 +262,7 @@ fn agent_card_header_aligns_title_icon_and_pill_and_only_pulses_for_work() {
     };
 
     assert_eq!(render(&view, 390.0, 0.0), BLUE);
-    assert_eq!(render(&view, 258.0, 0.7), BLUE.gamma_multiply(0.44));
+    assert_eq!(render(&view, 148.0, 0.7), BLUE.gamma_multiply(0.44));
     ctx.style_mut(|style| style.animation_time = 0.0);
     assert_eq!(render(&view, 258.0, 0.9), BLUE);
     ctx.style_mut(|style| style.animation_time = 0.1);
