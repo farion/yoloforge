@@ -5,7 +5,6 @@ enum IntentState {
     Backlog("backlog","backlog","Orchestrator","Eingereiht","Queued","edit,enqueue,implement,cancel",false,"info","technical",1,false),
     Ready("ready","ready","Orchestrator","Bereit","Ready","edit,enqueue,implement,cancel",false,"info","ready",1,false),
     InProgress("in_progress","in_progress","Implementer","Implementieren","Implementing","prompt,manual,cancel",false,"info","working",1,true),
-    Blocked("blocked","blocked","Orchestrator","Fehler","Error","prompt,manual,retry,cancel",true,"error","error",1,false),
     Review("review","review","Validation","Wartet auf Review","Waiting for review","validate,cancel",false,"info","technical",2,false),
     Validating("validating","validating","Validation","In Validierung","In validation","validate,approve,manual,cancel",false,"info","working",2,true),
     ValidationQueued("validation_queued","validating","Validation","Wartet auf Reviewer","Waiting for Reviewer","manual,cancel",false,"warning","technical",2,false),
@@ -49,11 +48,11 @@ enum IntentState {
     ExecutionWaitingRuntime("execution_waiting_runtime","in_progress","Implementer","Wartet auf OpenCode-Laufzeitumgebung","Waiting for OpenCode runtime","cancel",false,"warning","technical",1,false),
     ManualHeld("manual_held","in_progress","Implementer","Wartet auf Prompt oder Übergabe","Waiting for prompt or handoff","prompt,manual,handoff,cancel",false,"info","user",1,false),
     HandoffPending("handoff_pending","in_progress","Implementer","Übergabe an Factory läuft","Handing over to Factory","prompt,manual,cancel",false,"info","working",1,true),
-    HandoffBlocked("handoff_blocked","blocked","Orchestrator","Fehler bei der Übergabe","Handoff error","prompt,manual,retry,cancel",true,"error","error",1,false),
+    HandoffBlocked("handoff_blocked","recovery_queued","Orchestrator","Fehler bei der Übergabe","Handoff error","prompt,manual,retry,cancel",true,"error","error",1,false),
     SnapshotRetry("snapshot_retry","in_progress","Validation","Review-Snapshot wird erneut gesichert","Retrying review snapshot","manual,cancel",false,"info","working",1,true),
     ValidationManualQueued("validation_manual_queued","validating","Validation","Wartet auf Reviewer","Waiting for Reviewer","manual,cancel",false,"warning","technical",2,false),
-    ValidationBlocked("validation_blocked","blocked","Validation","Validierung blockiert","Validation blocked","prompt,manual,validate,approve,cancel",true,"error","error",2,false),
-    ValidationExhausted("validation_exhausted","blocked","Validation","Nacharbeit benötigt Entscheidung","Rework needs a decision","prompt,manual,validate,approve,cancel",true,"error","user",2,false),
+    ValidationBlocked("validation_blocked","recovery_queued","Validation","Validierung blockiert","Validation blocked","prompt,manual,validate,approve,cancel",true,"error","error",2,false),
+    ValidationExhausted("validation_exhausted","recovery_queued","Validation","Nacharbeit benötigt Entscheidung","Rework needs a decision","prompt,manual,validate,approve,cancel",true,"error","user",2,false),
     IntegrationQueued("integration_queued","in_progress","Validation","Reintegrieren","Reintegrating","cancel",false,"info","technical",3,false),
     IntegrationRetry("integration_retry","in_progress","Validation","Integration wird erneut versucht","Retrying integration","retry,cancel",false,"info","working",3,false),
     IntegrationCheckoutBlocked("integration_checkout_blocked","in_progress","Validation","Integrator wird fortgesetzt","Resuming Integrator","cancel",false,"warning","working",3,false),
@@ -63,10 +62,10 @@ enum IntentState {
     WaitingAcceptance("waiting_acceptance","done","Completed","Warten auf Abnahme","Waiting for acceptance","accept,implementation_prompt",false,"info","user",4,false),
     Accepted("accepted","done","Completed","Abgeschlossen","Completed","reopen,implementation_prompt",false,"neutral","ready",5,false),
     LegacyFactoryConfirmed("legacy_factory_confirmed","in_progress","Validation","Factory-Stand wird geprüft","Checking Factory state","reconcile,cancel",true,"warning","user",1,false),
-    MergerExhausted("merger_exhausted","blocked","Validation","Integrator benötigt Entscheidung","Integrator needs a decision","validate,approve,cancel",true,"error","user",3,false),
-    RecoveryQueued("recovery_queued","backlog","Orchestrator","Recovery eingereiht","Recovery queued","cancel",false,"info","technical",1,false),
-    RecoveryNeedsReply("recovery_needs_reply","blocked","Orchestrator","Recovery: Antwort benötigt","Recovery: reply needed","answer,cancel",true,"warning","user",1,false),
-    StateUnresolved("state_unresolved","blocked","Orchestrator","Altabschluss prüfen","Check legacy completion","reconcile,enqueue,cancel",true,"error","user",1,false);
+    MergerExhausted("merger_exhausted","recovery_queued","Validation","Integrator benötigt Entscheidung","Integrator needs a decision","validate,approve,cancel",true,"error","user",3,false),
+    RecoveryQueued("recovery_queued","recovery_queued","Orchestrator","Recovery eingereiht","Recovery queued","cancel",false,"info","technical",1,false),
+    RecoveryNeedsReply("recovery_needs_reply","recovery_queued","Orchestrator","Recovery: Antwort benötigt","Recovery: reply needed","answer,cancel",true,"warning","user",1,false),
+    StateUnresolved("state_unresolved","recovery_queued","Orchestrator","Altabschluss prüfen","Check legacy completion","reconcile,enqueue,cancel",true,"error","user",1,false);
     static final String CAPABILITY="typed-intent-state-v2";
     final String code,lifecycle,column,de,en,actions,tone,pillStatus;
     final boolean attention,milestoneWorking;

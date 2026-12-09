@@ -43,7 +43,6 @@ die Integrationsstufe als erledigt. Warten auf Abnahme animiert das Icon nicht.
 | `backlog` | Eingereiht | Queued | Orchestrator | technical |
 | `ready` | Bereit | Ready | Orchestrator | ready |
 | `in_progress` | Implementieren | Implementing | Implementer | working |
-| `blocked` | Fehler | Error | Orchestrator | error |
 | `review` | Wartet auf Review | Waiting for review | Validierung | technical |
 | `validating` | In Validierung | In validation | Validierung | working |
 | `validation_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung | technical |
