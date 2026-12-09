@@ -1506,6 +1506,38 @@ fn continuation_permission_upgrade(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn active_predecessor_is_not_failed_interrupted_or_given_another_prompt() {
+        use axum::{routing::get, Json, Router};
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let command: RunnerCommand = serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(), "stream_id":StreamId::new(), "runner_id":RunnerId::new(),
+            "ownership_epoch":1, "kind":"run_agent", "state":"accepted", "created_unix_ms":1,
+            "agent_spec":{"prompt":"Continue existing work", "profile":ExecutionProfile::default()}
+        })).unwrap();
+        let session = command.session_id();
+        let active = Arc::new(AtomicBool::new(true));
+        let observed = active.clone();
+        let app = Router::new().route("/api/session/active", get(move || {
+            let data = if observed.load(Ordering::SeqCst) {
+                serde_json::json!({session.clone(): {}})
+            } else { serde_json::json!({}) };
+            async move { Json(serde_json::json!({"data":data})) }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = OpenCodeClient::from_credentials(
+            format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        for _ in 0..3 {
+            let result = continuation_busy(&client, &command).await.unwrap().unwrap();
+            assert_eq!(result.phase, AgentPhase::Starting);
+            assert!(result.summary.contains(&command.session_id()));
+        }
+        active.store(false, Ordering::SeqCst);
+        assert!(continuation_busy(&client, &command).await.unwrap().is_none());
+        server.abort();
+    }
+
     #[test]
     fn mcp_change_requires_known_prior_scope_and_preserves_other_rules() {
         let names = |name: &str| vec![name.to_owned()];
