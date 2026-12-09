@@ -1249,15 +1249,19 @@ public final class AppFlowTest {
                 .put("agent_spec",new JSONObject().put("role","reviewer").put("review_of","intent")));
             commands.put(new JSONObject(root.toString()).put("id","merge").put("created_unix_ms",4)
                 .put("agent_spec",new JSONObject().put("role","merger")));
+            commands.put(new JSONObject(root.toString()).put("id","git").put("created_unix_ms",3)
+                .put("agent_spec",new JSONObject().put("role","approved-publication").put("prompt","review")));
             var route=new JSONObject(root.toString()).put("id","route").put("created_unix_ms",0)
                 .put("agent_spec",new JSONObject().put("role","orchestrator"));
             factory.reply("GET /v1/desktop/intents/intent/context",200,new JSONObject()
                 .put("intent",sample.getJSONArray("tickets").getJSONObject(0)).put("commands",commands)
-                .put("streams",sample.getJSONArray("streams")).put("next_before",4).toString());
+                .put("streams",sample.getJSONArray("streams")).put("next_before",4)
+                .put("integration",new JSONObject("{\"progress\":{\"status\":\"integrated\"},\"steps\":[{\"kind\":\"conflict\",\"at_ms\":2}]}"))
+                .toString());
             factory.reply("GET /v1/desktop/intents/intent/context?before=4",200,
                 new JSONObject().put("commands",new org.json.JSONArray().put(route)).toString());
             // Overview and subsequent scoped snapshots contain only current turns, not historical phases.
-            commands.remove(3);commands.remove(2);
+            commands.remove(4);commands.remove(3);commands.remove(2);
             factory.reply(SNAPSHOT,200,sample.toString());
             String empty="{\"status\":{\"final_scan_complete\":true},\"next_after\":0,\"entries\":[]}";
             factory.reply("GET /v1/commands/tail/archive/window?conversation=true",200,empty);
@@ -1265,7 +1269,8 @@ public final class AppFlowTest {
             factory.reply("GET /v1/commands/review/archive/window?conversation=true",200,empty);
             factory.reply("GET /v1/commands/run/archive/window?conversation=true",200,completedHistory("Implementierung abgeschlossen"));
             factory.reply("GET /v1/commands/merge/archive/window?conversation=true",200,completedHistory("Merge abgeschlossen"));
-            factory.reply("GET /v1/commands/route/archive/window?conversation=true",200,completedHistory("Plan erstellt"));
+            factory.reply("GET /v1/tasks/intent/agent-log/orchestrator",200,
+                "{\"entries\":[{\"message\":\"Plan erstellt\",\"created_unix_ms\":1}]}");
 
             vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
             click("Anmelden");
@@ -1282,7 +1287,7 @@ public final class AppFlowTest {
             assertTrue(windowControl("Implementer",false).isSelected());
             assertFalse(controlExists("OpenCode-Prompt"));
             click("Orchestrator");waitLabel("Plan erstellt");
-            click("Implementer");waitLabel("Implementierung abgeschlossen");
+            click("Zurück");waitLabel("Implementierung abgeschlossen");
             try(var excerpt=factory.hold("GET /v1/commands/review/excerpt",200,
                 "{\"messages\":[{\"id\":\"review-msg\",\"kind\":\"assistant\",\"text\":\"Review abgeschlossen\"}]}")){
                 click("Review");
@@ -1294,6 +1299,9 @@ public final class AppFlowTest {
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Implementierung abgeschlossen")));
             click("Integrator");
             waitLabel("Merge abgeschlossen");
+            waitLabel("Integrationsverlauf");
+            assertTrue(windowControl("Integrator",false).isSelected());
+            assertFalse(controlExists("Git Merge"));
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Review abgeschlossen")));
         });
     }

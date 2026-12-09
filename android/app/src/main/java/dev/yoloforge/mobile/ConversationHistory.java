@@ -37,6 +37,8 @@ final class ConversationHistory {
     static List<String> sources(IntentFlow flow,JSONObject run,JSONObject ticket) {
         if(!IntentFlow.agent(run))return List.of();
         String selected=run.optString("id");
+        // A project Integrator session may include turns from other Intents.
+        if(ticket!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.MERGER)return List.of(selected);
         Set<String> owned=ticket!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.ORCHESTRATOR
             ?new HashSet<>(flow.runs(ticket).stream().map(command->command.optString("id"))
                 .collect(java.util.stream.Collectors.toList())):null;

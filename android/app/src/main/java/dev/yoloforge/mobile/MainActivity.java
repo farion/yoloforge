@@ -1673,7 +1673,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(run!=null)linked.add(run.optString("id"));
         if(IntentFlow.state(ticket)!=IntentState.Draft){
             button("Orchestrator",()->intentAgentLog(ticket,"orchestrator",()->intentDetails(ticket)));
-            button("Integrator",()->intentAgentLog(ticket,"integrator",()->intentDetails(ticket)));
+            button("Integrator",()->openIntentIntegration(ticket,()->intentDetails(ticket)));
             sectionLabel(page,"Verlauf");
             LinearLayout timeline=new LinearLayout(this);timeline.setOrientation(LinearLayout.VERTICAL);page.addView(timeline);
             loadIntentHistory(ticket,0,timeline,()->intentDetails(ticket),linked);
@@ -2072,13 +2072,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 catch(Exception failure){toast("Löschauftrag konnte nicht gespeichert werden.");}
             }).show());
     }
+    private void openIntentIntegration(JSONObject ticket,Runnable back){
+        IntentFlow.PhaseTab phase=new IntentFlow(snapshot).integrationTab(ticket);
+        if(phase==null)intentAgentLog(ticket,"integrator",back);
+        else session(phase.shown(null).run(),ticket,back);
+    }
     private void intentAgentLog(JSONObject ticket,String role,Runnable back){
         screen("orchestrator".equals(role)?"Orchestrator":"Integrator",back,find("projects",ticket.optString("project_id")));
-        LinearLayout tabs=new LinearLayout(this);page.addView(tabs);
-        for(String key:List.of("orchestrator","integrator")){
-            Button tab=FactoryStyle.sessionTab(this,key.equals("orchestrator")?"Orchestrator":"Integrator",key.equals(role));
-            tabs.addView(tab);tab.setOnClickListener(v->{if(!key.equals(role))intentAgentLog(ticket,key,back);});
-        }
+        if("integrator".equals(role))renderIntentIntegration(page,intentIntegrationData(ticket),null,new HashSet<>());
         LinearLayout timeline=column();page.addView(timeline);
         readIntentAgentLog(ticket.optString("id"),role,0,timeline);
     }
@@ -2107,6 +2108,34 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 button("Erneut versuchen",()->readIntentAgentLog(ticket,role,before,timeline));
             }});}
         });
+    }
+    private JSONObject intentIntegrationData(JSONObject owner){
+        JSONObject context=IntentFlow.child(snapshot,"_intent_context");
+        return owner!=null&&IntentFlow.field(owner,"id").equals(IntentFlow.field(IntentFlow.child(context,"intent"),"id"))
+            ?IntentFlow.child(context,"integration"):null;
+    }
+    private void renderIntentIntegration(LinearLayout target,JSONObject data,JSONObject run,Set<String> expanded){
+        if(data==null){
+            if(run!=null)intentIntegrationLabel(target,ProjectAutomation.intentIntegrationCommand(
+                IntentFlow.field(run,"state"),"Git Merge".equals(IntentFlow.runRole(run))),MUTED);
+            return;
+        }
+        intentIntegrationLabel(target,"Integrationsverlauf",TEXT);
+        List<JSONObject> steps=IntentFlow.records(data.optJSONArray("steps"));
+        for(int i=0;i<steps.size();i++){
+            JSONObject step=steps.get(i);
+            String title=date(step.optLong("at_ms"))+" · "+ProjectAutomation.intentIntegrationStep(step);
+            String commit=IntentFlow.field(step,"commit");
+            if(commit.isEmpty())factoryOrderRow(target).addView(label(this,title,14,TEXT));
+            else automationBlock(target,"intent-integration/"+i+"/"+step.optLong("at_ms"),title,commit,PURPLE,expanded);
+        }
+        String current=ProjectAutomation.intentIntegrationStatus(data);
+        if(!current.isEmpty())intentIntegrationLabel(target,current,MUTED);
+    }
+    private void intentIntegrationLabel(LinearLayout target,String text,int color){
+        TextView row=label(this,text,14,color);
+        OpenCodeTranscript.insetLog(row);
+        addControl(target,row,true);
     }
     private static String sessionRoot(JSONObject command){
         JSONObject spec=command.optJSONObject("agent_spec");
@@ -3586,13 +3615,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         session(latest,ticket,back,-1);
     }
     private void session(JSONObject latest,JSONObject ticket,Runnable back,long implementationRevision) {
-        String agentLog=switch(role(latest)){
-            case "orchestrator","orchestrator-question" -> "orchestrator";
-            case "merger" -> "integrator";
-            default -> null;
-        };
-        if(ticket!=null&&agentLog!=null&&!"Git Merge".equals(IntentFlow.runRole(latest))){
-            intentAgentLog(ticket,agentLog,back);return;
+        if(ticket!=null&&latest!=null&&IntentFlow.RunPhase.of(latest)==IntentFlow.RunPhase.ORCHESTRATOR){
+            intentAgentLog(ticket,"orchestrator",back);return;
         }
         String selectedTicket=ticket==null?null:ticket.optString("id");
         String selectedRun=latest==null?null:latest.optString("id");
@@ -3636,7 +3660,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }else live.requestSnapshot();
     }
     private static boolean followsRun(IntentFlow flow,JSONObject run,JSONObject ticket){
-        return run!=null&&(ticket==null||IntentFlow.RunPhase.of(run)!=IntentFlow.RunPhase.ORCHESTRATOR)
+        return run!=null&&(ticket==null||!List.of(IntentFlow.RunPhase.ORCHESTRATOR,IntentFlow.RunPhase.MERGER).contains(IntentFlow.RunPhase.of(run)))
             &&IntentFlow.field(run,"id").equals(IntentFlow.field(flow.latestRun(IntentFlow.root(run)),"id"));
     }
     private LinearLayout column(){LinearLayout view=new LinearLayout(this);view.setOrientation(LinearLayout.VERTICAL);return view;}
@@ -4271,59 +4295,35 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         private void updateIntentIntegration(JSONObject owner){
             boolean selected=owner!=null&&run!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.MERGER;
-            JSONObject context=IntentFlow.child(snapshot,"_intent_context");
-            JSONObject data=selected&&IntentFlow.field(owner,"id").equals(IntentFlow.field(IntentFlow.child(context,"intent"),"id"))
-                ?IntentFlow.child(context,"integration"):null;
+            JSONObject data=selected?intentIntegrationData(owner):null;
             String key=!selected?"":data==null?IntentFlow.runRole(run)+"/"+IntentFlow.field(run,"state"):data.toString();
             if(key.equals(integrationKey))return;
             integrationKey=key;
             intentIntegration.removeAllViews();
             intentIntegration.setVisibility(selected?View.VISIBLE:View.GONE);
-            if(!selected)return;
-            if(data==null){
-                intentIntegrationLabel(ProjectAutomation.intentIntegrationCommand(
-                    IntentFlow.field(run,"state"),"Git Merge".equals(IntentFlow.runRole(run))),MUTED);
-                return;
-            }
-            intentIntegrationLabel("Integrationsverlauf",TEXT);
-            List<JSONObject> steps=IntentFlow.records(data.optJSONArray("steps"));
-            for(int i=0;i<steps.size();i++){
-                JSONObject step=steps.get(i);
-                String title=date(step.optLong("at_ms"))+" · "+ProjectAutomation.intentIntegrationStep(step);
-                String commit=IntentFlow.field(step,"commit");
-                if(commit.isEmpty())factoryOrderRow(intentIntegration).addView(label(MainActivity.this,title,14,TEXT));
-                else automationBlock(intentIntegration,"intent-integration/"+i+"/"+step.optLong("at_ms"),title,commit,PURPLE,expandedTranscriptBlocks);
-            }
-            String current=ProjectAutomation.intentIntegrationStatus(data);
-            if(!current.isEmpty())intentIntegrationLabel(current,MUTED);
-        }
-        private void intentIntegrationLabel(String text,int color){
-            TextView row=label(MainActivity.this,text,14,color);
-            OpenCodeTranscript.insetLog(row);
-            addControl(intentIntegration,row,true);
+            if(selected)renderIntentIntegration(intentIntegration,data,run,expandedTranscriptBlocks);
         }
         private void updatePhaseTabs(IntentFlow flow,JSONObject owner){
             boolean showLogs=owner!=null&&!owner.optBoolean("draft");
             List<IntentFlow.PhaseTab> allPhases=showLogs?flow.phaseTabs(owner):List.of();
             List<IntentFlow.PhaseTab> phases=allPhases.stream()
                 .filter(p->p.phase()!=IntentFlow.RunPhase.ORCHESTRATOR)
-                .map(p->p.phase()!=IntentFlow.RunPhase.MERGER?p:new IntentFlow.PhaseTab(p.phase(),p.attempts().stream()
-                    .filter(a->"Git Merge".equals(IntentFlow.runRole(a.run()))).collect(java.util.stream.Collectors.toList())))
-                .filter(p->!p.attempts().isEmpty()).collect(java.util.stream.Collectors.toList());
-            java.util.function.Function<IntentFlow.PhaseTab,IntentFlow.PhaseStatus> status=phase->flow.phaseStatus(owner,phase,phase.shown(run).run(),online,c->{
+                .collect(java.util.stream.Collectors.toList());
+            java.util.function.Function<IntentFlow.PhaseTab,IntentFlow.PhaseStatus> status=phase->flow.phaseStatus(owner,phase,
+                phase.shown(phase.phase()==IntentFlow.RunPhase.MERGER?null:run).run(),online,c->{
                 String id=IntentFlow.field(c,"id");
                 return history.finalScanComplete(id)||ConversationHistory.currentTurnEnded(lastMessages,id);
             });
             List<IntentFlow.PhaseStatus> statuses=phases.stream().map(status).collect(java.util.stream.Collectors.toList());
             IntentFlow.PhaseStatus orchestratorStatus=allPhases.stream().filter(p->p.phase()==IntentFlow.RunPhase.ORCHESTRATOR)
                 .findFirst().map(status).orElse(IntentFlow.PhaseStatus.IDLE);
-            IntentFlow.PhaseStatus integratorStatus=allPhases.stream().filter(p->p.phase()==IntentFlow.RunPhase.MERGER)
-                .map(p->new IntentFlow.PhaseTab(p.phase(),p.attempts().stream().filter(a->!"Git Merge".equals(IntentFlow.runRole(a.run()))).collect(java.util.stream.Collectors.toList())))
-                .filter(p->!p.attempts().isEmpty()).findFirst().map(status).orElse(IntentFlow.PhaseStatus.IDLE);
+            boolean hasIntegrationRun=phases.stream().anyMatch(p->p.phase()==IntentFlow.RunPhase.MERGER);
+            IntentFlow.PhaseStatus integrationOnlyStatus=flow.phaseStatus(owner,
+                new IntentFlow.PhaseTab(IntentFlow.RunPhase.MERGER,List.of()),null,online,c->false);
             String key=IntentFlow.field(owner,"id")+"/"+showLogs+"/"+IntentFlow.field(run,"id")+"/"+phases.stream()
                 .map(phase->phase.phase()+":"+phase.attempts().stream().map(choice->choice.run().optString("id"))
                     .collect(java.util.stream.Collectors.joining(",")))
-                .collect(java.util.stream.Collectors.joining("/"))+statuses+orchestratorStatus+integratorStatus;
+                .collect(java.util.stream.Collectors.joining("/"))+statuses+orchestratorStatus+integrationOnlyStatus;
             if(key.equals(phaseKey))return;
             phaseKey=key;
             phaseStrip.removeAllViews();
@@ -4340,12 +4340,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 IntentFlow.PhaseTab phase=phases.get(i);
                 IntentFlow.RunChoice shown=phase.shown(run);
                 boolean selected=shown.matches(run);
-                String phaseLabel=phase.phase()==IntentFlow.RunPhase.MERGER?"Git Merge":phase.phase().label;
+                boolean integration=phase.phase()==IntentFlow.RunPhase.MERGER;
+                String phaseLabel=phase.phase().label;
                 Button tab=FactoryStyle.phaseTab(MainActivity.this,phaseLabel,selected,statuses.get(i));
                 tabs.addView(tab);
                 tab.setOnClickListener(v->{if(!selected)session(shown.run(),owner,back);});
                 if(selected)tab.post(()->phaseStrip.scrollTo(Math.max(0,tab.getRight()-phaseStrip.getWidth()),0));
-                if(phase.attempts().size()>1){
+                if(phase.attempts().size()>1||integration){
                     String title=phaseLabel+" · Versuche";
                     ImageButton attempts=iconButton(tabs,R.drawable.ic_caret_down,title,null);
                     attempts.setOnClickListener(v->{
@@ -4356,13 +4357,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             menu.getMenu().add(label).setCheckable(true).setChecked(attempt.matches(run))
                                 .setOnMenuItemClickListener(item->{session(attempt.run(),owner,back);return true;});
                         }
+                        if(integration)menu.getMenu().add("Factory-Log").setOnMenuItemClickListener(item->{
+                            intentAgentLog(owner,"integrator",()->session(run,owner,back));return true;
+                        });
                         menu.show();
                     });
                 }
             }
-            Button integrator=FactoryStyle.phaseTab(MainActivity.this,"Integrator",false,integratorStatus);
-            tabs.addView(integrator);
-            integrator.setOnClickListener(v->intentAgentLog(owner,"integrator",()->session(run,owner,back)));
+            if(!hasIntegrationRun){
+                Button integrator=FactoryStyle.phaseTab(MainActivity.this,"Integrator",false,integrationOnlyStatus);
+                tabs.addView(integrator);
+                integrator.setOnClickListener(v->openIntentIntegration(owner,()->session(run,owner,back)));
+            }
         }
         private List<JSONObject> resolvedQuestions(IntentFlow flow){
             Map<String,JSONObject> rows=new LinkedHashMap<>();

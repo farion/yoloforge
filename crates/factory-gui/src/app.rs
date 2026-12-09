@@ -357,7 +357,17 @@ impl SessionTab {
         }
     }
 
+    // The project Integrator can reuse a session across Intents. Only show the
+    // selected execution's archive here, not the rest of the project session.
+    fn intent_integration_execution(&self, snapshot: Option<&Snapshot>) -> Option<CommandId> {
+        self.intent?;
+        let id = self.selected_execution.unwrap_or(self.root);
+        self.phase_commands.get(&id).or_else(|| snapshot?.commands.iter().find(|c| c.id == id))
+            .filter(|c| matches!(intent_run_stage(c), "Integrator" | "Git Merge")).map(|c| c.id)
+    }
+
     pub(crate) fn archive_in_phase(&self,snapshot: Option<&Snapshot>,id: CommandId) -> bool {
+        if let Some(selected) = self.intent_integration_execution(snapshot) { return id == selected; }
         id==self.root || snapshot.into_iter().flat_map(|s|&s.commands).chain(self.phase_commands.values())
             .any(|command|command.id==id&&command.session_root()==self.root)
     }
@@ -410,6 +420,10 @@ impl SessionTab {
     }
 
     fn archive_sources(&self, snapshot: &Snapshot) -> Vec<CommandId> {
+        if let Some(id) = self.intent_integration_execution(Some(snapshot)) {
+            return snapshot.commands.iter().find(|c| c.id == id).or_else(|| self.phase_commands.get(&id))
+                .filter(|c| c.state != CommandState::Pending).map(|c| c.id).into_iter().collect();
+        }
         let mut commands = snapshot.commands.iter().rev().filter(|c|
             c.kind == CommandKind::RunAgent && c.session_root() == self.root
                 && c.state != CommandState::Pending).collect::<Vec<_>>();
@@ -1799,7 +1813,8 @@ impl App {
             let revision=snapshot.tickets.iter().find(|t|t.id==id)?.revision;
             let run=viewed_execution(snapshot,tab.root,tab.selected_execution)
                 .or_else(||tab.phase_commands.get(&tab.selected_execution.unwrap_or(tab.root)));
-            let integration = run.is_some_and(|run| matches!(intent_run_stage(run),"Git Merge" | "Integrator"))
+            let integration = tab.phase_log == Some("integrator")
+                || run.is_some_and(|run| matches!(intent_run_stage(run),"Git Merge" | "Integrator"))
                 || self.intent_integrations.get(&id).is_some_and(|data|data.progress.working);
             Some((id,revision,integration))
         }) else {self.intent_phase_poll=None;return;};

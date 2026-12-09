@@ -769,9 +769,10 @@ pub(crate) fn intent_stage_attempt(s: &Snapshot, t: &Ticket, run: &RunnerCommand
         return None;
     }
     let mut seen = std::collections::HashSet::new();
+    let key = |command: &RunnerCommand| if stage == "Integrator" { command.id } else { command.session_root() };
     intent_runs(s, t).into_iter().filter(|c| intent_run_stage(c) == stage)
-        .map(RunnerCommand::session_root).filter(|root| seen.insert(*root))
-        .position(|root| root == run.session_root()).map(|index| index + 1)
+        .map(key).filter(|root| seen.insert(*root))
+        .position(|root| root == key(run)).map(|index| index + 1)
 }
 
 pub(crate) fn intent_run_summary(
