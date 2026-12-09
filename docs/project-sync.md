@@ -13,7 +13,8 @@ nicht. Der Menüeintrag bleibt einzeilig. Laufende Abgleiche erscheinen als
 blaues, drehendes Zahnrad; wartende Abgleiche und automatische Wiederholungen
 werden nicht als Fehler angezeigt.
 
-Die Kacheln stehen in der Reihenfolge **Factory → lokale Kopien → Runner**.
+Die Kacheln stehen mit einheitlichem Abstand unter den Textüberschriften
+**Factory → Lokale Kopien → Runner**.
 Rechts steht der gemeldete Commit. Die Factory ist der Referenzstand; für
 Kopien zählt die Factory die Commits beider Seiten in ihrer Git-Historie.
 Vorausliegende oder abgezweigte Stände werden nicht als bloßer Rückstand

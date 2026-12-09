@@ -291,7 +291,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
     let mut retry = None;
     let mut open_check=None;
     design::sync_status_tile(ui, design::SyncTile {
-        title: "Factory", subtitle: None, status,
+        title: crate::tr!("Projektstand"), subtitle: None, status,
         icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working,
         clickable: false, commit: state.head.as_deref(), distance: Some(crate::tr!("Referenzstand")),
     }, |ui| {
@@ -366,6 +366,8 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
         show_read_error(ui, app.online, crate::tr!("Lokale Kopien konnten nicht geladen werden."), error);
     } else if app.sync_details.targets.is_none() && app.online {
         ui.label(crate::tr!("Lokale Kopien werden geladen."));
+    } else if targets.is_empty() && app.sync_details.targets.is_none() {
+        ui.label(Status::Offline.label());
     } else if targets.is_empty() && app.sync_details.targets.is_some() && app.sync_details.target_after.is_none() {
         ui.label(crate::tr!("Im Projektmenü eine lokale Kopie einrichten."));
     }
@@ -416,6 +418,8 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             });
         });
     }
+    let next = app.sync_details.targets.as_ref().and_then(|p| p.next.clone());
+    if app.sync_details.target_after.is_none() && next.is_none() { return; }
     let pagination_blocker = design::offline(app.online).or(design::pending(app.sync_details.pending()));
     ui.horizontal_wrapped(|ui| {
         if app.sync_details.target_after.is_some() && design::button(ui,
@@ -425,7 +429,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             app.sync_details.refresh = true;
             ui.ctx().request_repaint();
         }
-        if let Some(next) = app.sync_details.targets.as_ref().and_then(|p|p.next.clone()) {
+        if let Some(next) = next {
             if design::button(ui, egui::Button::new(crate::tr!("Weitere lokale Kopien")), pagination_blocker).clicked() {
                 app.sync_details.target_after = Some(next);
                 app.sync_details.targets = None;
@@ -764,6 +768,13 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     });
 }
 
+fn sync_heading(ui: &mut egui::Ui, title: &str) {
+    let response = design::section_heading(ui, title);
+    #[cfg(test)]
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-heading", title)), response.rect));
+    let _ = response;
+}
+
 fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State, rows: Vec<Row>) {
     let common_blocker = design::offline(app.online)
         .or((!server_supports(snapshot, wire::REPAIR_CAPABILITY)).then_some(crate::tr!("Server für sichere Sync-Reparaturen aktualisieren.")))
@@ -783,7 +794,6 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-sync-repair-all"), (all.rect, all.enabled())));
         if all.clicked() { request(app, project, state.revision, targets, None); }
     }
-    ui.add_space(12.0);
     if state.head.is_none() || !state.conflict.is_empty() {
         if !state.conflict.is_empty() {
             ui.colored_label(AMBER, crate::tr!("Widersprüchliche Projektstände"));
@@ -808,13 +818,19 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
             });
         }
     }
-    if rows.is_empty() {
-        ui.label(crate::tr!("Noch kein Runner für dieses Projekt bekannt."));
-    }
     let comparison = current_view(app, project).and_then(|view| view.comparison.clone());
     egui::ScrollArea::vertical().id_salt(("project-sync-runners", project)).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = design::SYNC_ITEM_GAP;
+        sync_heading(ui, crate::tr!("Factory"));
         show_integrations(ui, app, snapshot, project, state);
-        if server_supports(snapshot,wire::TARGETS_CAPABILITY) {show_local_targets(ui,app,project,state);}
+        if server_supports(snapshot, wire::TARGETS_CAPABILITY) {
+            sync_heading(ui, crate::tr!("Lokale Kopien"));
+            show_local_targets(ui, app, project, state);
+        }
+        sync_heading(ui, crate::tr!("Runner"));
+        if rows.is_empty() {
+            ui.label(crate::tr!("Noch kein Runner für dieses Projekt bekannt."));
+        }
         for row in rows {
             let ip = row.ip.map(|ip| ip.to_string());
             let address = ip.as_deref().unwrap_or(crate::tr!("IP nicht gemeldet"));
@@ -953,21 +969,42 @@ mod tests {
         app.local_copy_status.insert(project, wire::TargetReport {
             name: "Laptop".into(), path: "/my/checkout".into(), commit: Some("b".repeat(40)), phase: wire::TargetPhase::Syncing,
         });
+        app.sync_details = Details {
+            project: Some(project), generation: app.backend.generation,
+            boot: Some(app.snapshot.as_ref().unwrap().boot_id),
+            targets: Some(wire::TargetPage {
+                entries: vec![wire::LocalTarget {
+                    desktop: RequestId::new(), name: "Other PC".into(), path: "/other/checkout".into(),
+                    commit: None, phase: wire::TargetPhase::Waiting, seen_ms: 0, operating_system: Some("Linux".into()),
+                }], next: None, comparison: None,
+            }),
+            ..Default::default()
+        };
         frame(&mut app, size, vec![]);
         let earlier = frame(&mut app, size, vec![]);
         let output = frame(&mut app, size, vec![]);
         let ctx = app.backend.context().clone();
         let tile = |title: &str| ctx.data(|d| d.get_temp::<(egui::Rect, Color32)>(egui::Id::new(("test-sync-tile", title)))).unwrap();
-        let (factory, _) = tile("Factory");
+        let (factory, _) = tile(crate::tr!("Projektstand"));
         let (local, color) = tile(&format!("Laptop ({})", factory_protocol::client_operating_system()));
+        let (other, _) = tile("Other PC (Linux)");
         let bounds = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-sync-runner-row", runner)))).unwrap();
         assert_eq!(color, BLUE);
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r)
             if r.rect == local && r.fill == design::FLOW_TASK_FILL.lerp_to_gamma(BLUE, 0.19).gamma_multiply(0.8))));
-        assert!(factory.bottom() < local.top() && local.bottom() < bounds.top());
+        let heading = |title: &str| {
+            assert!(shows(&output, title));
+            ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-sync-heading", title)))).unwrap()
+        };
+        let stack = [heading(crate::tr!("Factory")), factory, heading(crate::tr!("Lokale Kopien")),
+            local, other, heading(crate::tr!("Runner")), bounds];
+        for pair in stack.windows(2) {
+            let gap = pair[1].top() - pair[0].bottom();
+            assert!((gap - design::SYNC_ITEM_GAP).abs() < 1.0, "Inconsistent vertical gap: {gap} between {pair:?}");
+        }
         assert!(shows(&output, "/my/checkout") && shows(&output, "192.0.2.14"));
         for (area, label, size) in [
-            (factory, "Factory", design::LIST_CARD_TITLE_SIZE),
+            (factory, crate::tr!("Projektstand"), design::LIST_CARD_TITLE_SIZE),
             (factory, "aaaaaaaa…", design::LIST_CARD_DETAIL_SIZE),
             (factory, crate::tr!("Referenzstand"), design::LIST_CARD_DETAIL_SIZE),
             (local, "/my/checkout", design::LIST_CARD_DETAIL_SIZE),
@@ -1011,14 +1048,14 @@ mod tests {
             for _ in 0..2 {output=frame(&mut app,size,vec![]);}
             let ctx=app.backend.context();
             let action=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-open-project-merger"))).unwrap();
-            let (tile,color)=ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(egui::Id::new(("test-sync-tile","Factory")))).unwrap();
+            let (tile,color)=ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(egui::Id::new(("test-sync-tile",crate::tr!("Projektstand"))))).unwrap();
             assert!(action.bottom()<tile.top());
             assert_eq!(color,GREEN,"Personal checkout state must not change Factory status");
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r)
                 if r.rect == tile && r.fill == design::FLOW_TASK_FILL.gamma_multiply(0.8))),
                 "Idle Sync tiles must use the shared 80% opacity background");
             assert_eq!(occurrences(&output,crate::tr!("Zielbranch wird abgeglichen")),0);
-            let width=ctx.data(|d|d.get_temp::<f32>(egui::Id::new(("test-sync-tile-width","Factory")))).unwrap();
+            let width=ctx.data(|d|d.get_temp::<f32>(egui::Id::new(("test-sync-tile-width",crate::tr!("Projektstand"))))).unwrap();
             assert!((tile.width()-width).abs()<1.0,"Tile must occupy the content width: {tile:?}, {width}");
             assert_eq!(occurrences(&output,&"d".repeat(8)),0,"Local-copy commit history must not be rendered");
             assert_eq!(occurrences(&output,crate::tr!("Ältere Integrationen")),0);
@@ -1575,7 +1612,7 @@ mod tests {
             wire::IntegrationActivity {waiting:1,working:false,blocked:true,..Default::default()};
         let output=frame(&mut app,egui::vec2(1100.0,760.0),vec![]);
         let (_,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(
-            egui::Id::new(("test-sync-tile","Factory")))).unwrap();
+            egui::Id::new(("test-sync-tile",crate::tr!("Projektstand"))))).unwrap();
         assert_eq!(color,crate::app::PURPLE);
         assert!(shows(&output,crate::tr!("Wartet auf Integration")));
         assert_eq!(Status::Retrying.color(),crate::app::PURPLE);
