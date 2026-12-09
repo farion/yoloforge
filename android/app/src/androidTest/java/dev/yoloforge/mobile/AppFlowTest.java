@@ -452,8 +452,23 @@ public final class AppFlowTest {
             factory.reply(SNAPSHOT,200,sample.toString());
 
             click("Anmelden");waitLabel("Overview");assertFalse(controlExists("Zurück"));
-            click("Navigation öffnen");selectProject("Projekt auswählen","Logoprojekt");
-            assertLabel("Projektlogo: Logoprojekt");
+            click("Navigation öffnen");
+            Spinner trigger=projectSpinner("Projekt auswählen");
+            instrument.runOnMainSync(trigger::performClick);
+            var logoOption=projectOption("Logoprojekt");
+            var plainOption=projectOption("Testprojekt");
+            instrument.runOnMainSync(()->{
+                assertNull(plainOption.getCompoundDrawablesRelative()[0]);
+                var drawable=(android.graphics.drawable.BitmapDrawable)logoOption.getCompoundDrawablesRelative()[0];
+                assertNotNull(drawable);
+                assertEquals(image.getPixel(64,64),drawable.getBitmap().getPixel(64,64));
+            });
+            tap(center(logoOption));waitForDetach(trigger);
+            View overviewLogo=waitLabel("Projektlogo: Logoprojekt");
+            instrument.runOnMainSync(()->{
+                var drawable=(android.graphics.drawable.BitmapDrawable)((android.widget.ImageView)overviewLogo).getDrawable();
+                assertEquals(image.getPixel(64,64),drawable.getBitmap().getPixel(64,64));
+            });
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"LOGO")));
             click("Neuer Intent");
             View heading=waitLabel("neuer Intent");

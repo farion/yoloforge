@@ -1517,6 +1517,13 @@ pub fn picker_row(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Respo
         .on_hover_text(title)
 }
 
+pub fn picker_row_with_logo(
+    ui: &mut egui::Ui, title: &str, selected: bool, logo: Option<&factory_core::ProjectLogo>,
+) -> egui::Response {
+    navigation_row_content(ui, Some(RowIcon::Logo(logo)), title, selected, &[], None, None, PICKER_ROW_HEIGHT)
+        .on_hover_text(title)
+}
+
 pub fn navigation_row_with_icon(
     ui: &mut egui::Ui,
     icon: Option<&str>,
@@ -1530,14 +1537,14 @@ pub fn navigation_row_with_icon(
 pub fn navigation_row_with_badges(
     ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool, counts: &[(usize, Color32)],
 ) -> egui::Response {
-    navigation_row_content(ui, icon, title, selected, counts, None, None, LIST_ROW_HEIGHT)
+    navigation_row_content(ui, icon.map(RowIcon::Glyph), title, selected, counts, None, None, LIST_ROW_HEIGHT)
 }
 
 pub fn navigation_row_with_activity(
     ui: &mut egui::Ui, icon: &str, title: &str, selected: bool, animate: bool, color: Color32, activity_label: &str,
 ) -> egui::Response {
     let angle = gear_angle(ui, animate);
-    navigation_row_content(ui, Some(icon), title, selected, &[], Some((angle, color, activity_label)), None, LIST_ROW_HEIGHT)
+    navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, &[], Some((angle, color, activity_label)), None, LIST_ROW_HEIGHT)
         .on_hover_text(activity_label)
 }
 
@@ -1561,7 +1568,7 @@ pub fn navigation_row_with_status_icon(
 ) -> egui::Response {
     navigation_row_content(
         ui,
-        Some(icon),
+        Some(RowIcon::Glyph(icon)),
         title,
         selected,
         &[],
@@ -1572,8 +1579,13 @@ pub fn navigation_row_with_status_icon(
     .on_hover_text(status_label)
 }
 
+enum RowIcon<'a> {
+    Glyph(&'a str),
+    Logo(Option<&'a factory_core::ProjectLogo>),
+}
+
 fn navigation_row_content(
-    ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
+    ui: &mut egui::Ui, icon: Option<RowIcon<'_>>, title: &str, selected: bool,
     counts: &[(usize, Color32)], activity: Option<(f32, Color32, &str)>,
     status_icon: Option<(&str, Color32, &str)>,
     height: f32,
@@ -1623,13 +1635,26 @@ fn navigation_row_content(
     }).collect();
     let badge_width = badges.iter().map(|(_, size, _)| size.x + 6.0).sum::<f32>()
         + if activity.is_some() || status_icon.is_some() { BADGE_MIN_WIDTH + 6.0 } else { 0.0 };
-    let icon_width = if icon.is_some() { 28.0 } else { 0.0 };
-    if let Some(icon) = icon {
-        ui.painter().text(
-            egui::pos2(rect.left() + 23.0, rect.center().y),
-            egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(20.0), color,
-        );
-    }
+    let icon_width = match icon {
+        Some(RowIcon::Glyph(icon)) => {
+            ui.painter().text(
+                egui::pos2(rect.left() + 23.0, rect.center().y),
+                egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(20.0), color,
+            );
+            28.0
+        }
+        Some(RowIcon::Logo(logo)) => {
+            const SIDE: f32 = 24.0;
+            if let Some(image) = logo.filter(|_| ui.is_rect_visible(rect))
+                .and_then(|logo| crate::project_logo::image_widget(ui.ctx(), logo, SIDE))
+            {
+                let center = egui::pos2(rect.left() + 14.0 + SIDE / 2.0, rect.center().y);
+                image.paint_at(ui, egui::Rect::from_center_size(center, egui::Vec2::splat(SIDE)));
+            }
+            SIDE + 8.0
+        }
+        None => 0.0,
+    };
     let job = elided_text_job(
         title.to_owned(),
         egui::FontId::proportional(16.0),

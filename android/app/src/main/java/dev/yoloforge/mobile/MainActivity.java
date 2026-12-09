@@ -649,8 +649,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             options.add(project);labels.add(projectLabel(project));
         }
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels){
+            private final android.util.SparseArray<android.graphics.Bitmap> logos=new android.util.SparseArray<>();
             @Override public boolean areAllItemsEnabled(){return !hasPlaceholder;}
             @Override public boolean isEnabled(int position){return options.get(position)!=null;}
+            @Override public View getDropDownView(int position,View convertView,ViewGroup parent){
+                TextView row=(TextView)super.getDropDownView(position,convertView,parent);
+                if(logos.indexOfKey(position)<0)logos.put(position,projectLogo(options.get(position)));
+                android.graphics.Bitmap bitmap=logos.get(position);
+                android.graphics.drawable.Drawable logo=bitmap==null?null:
+                    new android.graphics.drawable.BitmapDrawable(getResources(),bitmap);
+                if(logo!=null)logo.setBounds(0,0,dp(24),dp(24));
+                row.setCompoundDrawablePadding(dp(8));
+                row.setCompoundDrawablesRelative(logo,null,null,null);
+                row.setSingleLine(true);
+                row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                return row;
+            }
         };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         chooser.setAdapter(adapter);
