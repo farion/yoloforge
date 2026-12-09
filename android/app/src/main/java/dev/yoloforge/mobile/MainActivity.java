@@ -1157,7 +1157,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject described=IntentFlow.child(context,"intent");
             boolean cached=described!=null&&ticket!=null&&intent.equals(described.optString("id"))
                 &&described.optLong("revision")==ticket.optLong("revision");
-            if(!cached)try{context=IntentSessionContext.read(client,intent);}
+            JSONObject selected=new IntentFlow(fresh).latestRun(query.optString("session"));
+            if(selected==null&&snapshot!=null)selected=new IntentFlow(snapshot).latestRun(query.optString("session"));
+            boolean integrator=selected!=null&&IntentFlow.RunPhase.of(selected)==IntentFlow.RunPhase.MERGER;
+            try{
+                if(!cached)context=IntentSessionContext.read(client,intent);
+                else if(integrator)context=IntentSessionContext.refreshIntegration(client,intent,context);
+            }
             catch(InterruptedException cancelled){throw cancelled;}
             catch(Exception failure){
                 android.util.Log.w("YoloForge","Intent phase history could not be refreshed",failure);
@@ -3578,6 +3584,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final LinearLayout transcript;
         private final LinearLayout messages=column(),questions,extra;
         private final TextView emptyArchive=label(MainActivity.this,"Für diesen Lauf ist kein OpenCode-Verlauf gespeichert.",14,MUTED);
+        private final LinearLayout intentIntegration=column();
+        private String integrationKey="";
         private final OpenCodeWorkingDots thinking=new OpenCodeWorkingDots(MainActivity.this);
         private final LinearLayout activityRow=new LinearLayout(MainActivity.this);
         private final TextView activityStatus=label(MainActivity.this,"",13,MUTED);
@@ -3658,6 +3666,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             olderLink.setOnClickListener(v->loadOlder());updateOlderLink();
             transcript.addView(olderLink,new LinearLayout.LayoutParams(-1,-2));
             transcript.addView(messages);
+            transcript.addView(intentIntegration);
+            intentIntegration.setVisibility(View.GONE);
             emptyArchive.setVisibility(View.GONE);transcript.addView(emptyArchive);
             questions=conversationControls();extra=conversationControls();
             // Read-only sessions can still show live activity without a composer.
@@ -3690,7 +3700,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(inFlight)return;
             if(olderRequested){readOlder();return;}
             final boolean manual=forceNext;forceNext=false;
-            boolean active=thinking.active()||IntentFlow.live(run)||reply!=null||reopeningRevision>0;
+            boolean active=thinking.active()||IntentFlow.live(run)||reply!=null||reopeningRevision>0
+                ||ticket!=null&&run!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.MERGER;
             // A known Overview run can load its first history page from cached metadata.
             final boolean readSnapshot=snapshotNext||manual||!cachedFirst&&(snapshotEvents==null||!snapshotEvents.connected()
                 ||active&&android.os.SystemClock.elapsedRealtime()-snapshotReadAt>=5000);
@@ -3916,6 +3927,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 bindIntentAcceptButton(titleAccept,flow,namedIntent);
                 String title=namedIntent==null?(run!=null?sessionTitle(run):"OpenCode"):IntentFlow.field(namedIntent,"intent_title");
                 if(phaseStrip!=null)updatePhaseTabs(flow,namedIntent);
+                updateIntentIntegration(namedIntent);
                 IntentRecovery recovery=IntentRecovery.resolve(flow,ticket,online,flow::problemOpen);
                 boolean restart=offlineRestartAvailable(ticket);
                 List<JSONObject> clarifications=finishedIntent(namedIntent)?List.of():flow.intentClarifications(namedIntent);
@@ -3994,6 +4006,34 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 int start=inlineDrafts.size();for(JSONObject q:open)inlineQuestion(q,questions);
                 questionDrafts.addAll(inlineDrafts.subList(start,inlineDrafts.size()));
             }
+        }
+        private void updateIntentIntegration(JSONObject owner){
+            boolean selected=owner!=null&&run!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.MERGER;
+            JSONObject context=IntentFlow.child(snapshot,"_intent_context");
+            JSONObject data=selected&&IntentFlow.field(owner,"id").equals(IntentFlow.field(IntentFlow.child(context,"intent"),"id"))
+                ?IntentFlow.child(context,"integration"):null;
+            String key=!selected?"":data==null?IntentFlow.runRole(run)+"/"+IntentFlow.field(run,"state"):data.toString();
+            if(key.equals(integrationKey))return;
+            integrationKey=key;
+            intentIntegration.removeAllViews();
+            intentIntegration.setVisibility(selected?View.VISIBLE:View.GONE);
+            if(!selected)return;
+            if(data==null){
+                addControl(intentIntegration,label(MainActivity.this,ProjectAutomation.intentIntegrationCommand(
+                    IntentFlow.field(run,"state"),"Git Merge".equals(IntentFlow.runRole(run))),14,MUTED),true);
+                return;
+            }
+            addControl(intentIntegration,label(MainActivity.this,"Integrationsverlauf",14,TEXT),true);
+            List<JSONObject> steps=IntentFlow.records(data.optJSONArray("steps"));
+            for(int i=0;i<steps.size();i++){
+                JSONObject step=steps.get(i);
+                String title=date(step.optLong("at_ms"))+" · "+ProjectAutomation.intentIntegrationStep(step);
+                String commit=IntentFlow.field(step,"commit");
+                if(commit.isEmpty())factoryOrderRow(intentIntegration).addView(label(MainActivity.this,title,14,TEXT));
+                else automationBlock(intentIntegration,"intent-integration/"+i+"/"+step.optLong("at_ms"),title,commit,PURPLE,expandedTranscriptBlocks);
+            }
+            String current=ProjectAutomation.intentIntegrationStatus(data);
+            if(!current.isEmpty())addControl(intentIntegration,label(MainActivity.this,current,14,MUTED),true);
         }
         private void updatePhaseTabs(IntentFlow flow,JSONObject owner){
             List<IntentFlow.PhaseTab> phases=owner==null?List.of():flow.phaseTabs(owner);
@@ -4368,7 +4408,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean newDirect=direct!=null&&"open".equals(direct.optString("state"))&&direct.isNull("selection");
             boolean showEmpty=!hasOlder&&!finishedIntent(ticket)&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)
                 &&(direct==null||"open".equals(direct.optString("state"))));
-            emptyArchive.setVisibility(finishedIntent(ticket)&&confirmedEmpty&&!hasOlder&&lastMessages.isEmpty()
+            emptyArchive.setVisibility(intentIntegration.getVisibility()!=View.VISIBLE&&finishedIntent(ticket)&&confirmedEmpty&&!hasOlder&&lastMessages.isEmpty()
                 &&toolQuestions.isEmpty()&&provisional.isEmpty()?View.VISIBLE:View.GONE);
             if(lastMessages.equals(renderedMessages)&&key.equals(provisionalKey)&&questionState.equals(renderedQuestions)&&showEmpty==renderedEmpty
                 &&automationKey.equals(renderedAutomation)&&displayedPrompts.equals(renderedPrompts))return;

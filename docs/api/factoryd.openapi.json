@@ -34591,6 +34591,16 @@
       "protocol.desktop_reads.IntentContext": {
         "type": "object",
         "properties": {
+          "integration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.desktop_reads.IntentIntegration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "problem": {
             "anyOf": [
               {
@@ -34673,6 +34683,154 @@
           "draft",
           "archive",
           "version"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.IntentIntegration": {
+        "type": "object",
+        "properties": {
+          "progress": {
+            "$ref": "#/components/schemas/protocol.project_sync.MergerIntegrationProgress"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.desktop_reads.IntentIntegrationStep"
+            }
+          }
+        },
+        "required": [
+          "progress",
+          "steps"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.IntentIntegrationEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "git"
+              },
+              "operation": {
+                "type": "string"
+              },
+              "exit_code": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "spawn_failed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "operation",
+              "spawn_failed"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "conflict"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "agent"
+              },
+              "state": {
+                "$ref": "#/components/schemas/core.CommandState"
+              }
+            },
+            "required": [
+              "kind",
+              "state"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "candidate"
+              },
+              "commit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "commit"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "validation"
+              },
+              "state": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "state",
+              "commit"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "integrated"
+              },
+              "commit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "commit"
+            ]
+          }
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.IntentIntegrationStep": {
+        "allOf": [
+          {
+            "type": "object",
+            "properties": {
+              "at_ms": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "at_ms"
+            ]
+          },
+          {
+            "$ref": "#/components/schemas/protocol.desktop_reads.IntentIntegrationEvent"
+          }
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },

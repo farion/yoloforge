@@ -9,7 +9,7 @@ final class IntentSessionContext {
     private IntentSessionContext(){}
 
     static JSONObject read(Api client,String intent)throws Exception{
-        String path="/v1/desktop/intents/"+intent+"/context";
+        String path=path(intent);
         JSONObject context;
         try{context=client.optionalObject(path);}
         catch(Api.HttpFailure failure){if(failure.status==404)return null;throw failure;}
@@ -24,6 +24,16 @@ final class IntentSessionContext {
             if(next>=before)throw new IllegalStateException("Intent context cursor did not advance");
             before=next;
         }
+        return context;
+    }
+
+    private static String path(String intent){return "/v1/desktop/intents/"+intent+"/context";}
+
+    static JSONObject refreshIntegration(Api client,String intent,JSONObject cached)throws Exception{
+        JSONObject latest=client.optionalObject(path(intent));
+        if(latest==null||!intent.equals(IntentFlow.field(latest.optJSONObject("intent"),"id")))return cached;
+        JSONObject context=new JSONObject(cached.toString());
+        context.put("integration",latest.optJSONObject("integration"));
         return context;
     }
 

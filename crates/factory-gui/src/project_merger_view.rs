@@ -229,6 +229,63 @@ pub(crate) fn show_progress(ui:&mut egui::Ui, tab:&crate::app::SessionTab) {
     if let Some(progress)=progress { TimelineStep::Progress(progress.clone()).show(ui); }
 }
 
+pub(crate) fn intent_step_command_label(state:factory_core::CommandState, submission:bool) -> &'static str {
+    use factory_core::CommandState::*;
+    match (submission,state) {
+        (true,Pending)=>crate::tr!("Übergabe des geprüften Stands eingereiht"),
+        (true,Accepted)=>crate::tr!("Geprüfter Stand wird an die Factory übergeben"),
+        (true,Succeeded)=>crate::tr!("Übergabe des geprüften Stands abgeschlossen"),
+        (true,Failed)=>crate::tr!("Übergabe des geprüften Stands fehlgeschlagen"),
+        (false,Pending)=>crate::tr!("Integrator-Agent eingereiht"),
+        (false,Accepted)=>crate::tr!("Integrator-Agent läuft"),
+        (false,Succeeded)=>crate::tr!("Integrator-Agent hat seinen Lauf abgeschlossen"),
+        (false,Failed)=>crate::tr!("Integrator-Agent fehlgeschlagen"),
+    }
+}
+
+pub(crate) fn show_intent_integration(ui:&mut egui::Ui, integration:&factory_protocol::desktop_reads::IntentIntegration) {
+    use factory_protocol::desktop_reads::IntentIntegrationEvent::*;
+    ui.label(egui::RichText::new(crate::tr!("Integrationsverlauf")).strong());
+    for (index,step) in integration.steps.iter().enumerate() {
+        let (label,details)=match &step.event {
+            Git {operation,exit_code,spawn_failed}=>{
+                let result=match (spawn_failed,exit_code) {
+                    (true,_)=>crate::tr!("Git konnte nicht gestartet werden.").into(),
+                    (_,Some(0))=>crate::tr!("Erfolgreich").into(),
+                    (_,Some(code))=>format!("{} (Exit {code})",crate::tr!("Fehlgeschlagen")),
+                    _=>crate::tr!("Durch Signal beendet").into(),
+                };
+                (format!("Git {operation} · {result}"),None)
+            },
+            Conflict=>(crate::tr!("Git-Konflikt erkannt").into(),None),
+            Agent {state}=>(intent_step_command_label(*state,false).into(),None),
+            Candidate {commit}=>(crate::tr!("Integrator hat die Reparatur zur Validierung übergeben").into(),Some(commit)),
+            Validation {state,commit}=>(format!("{} · {}",crate::tr!("Integrationsvalidierung"),validation_status(state)),Some(commit)),
+            Integrated {commit}=>(crate::tr!("Im Factory-Stand übernommen").into(),Some(commit)),
+        };
+        let label=format!("{} · {label}",crate::model::timestamp(step.at_ms));
+        if let Some(commit)=details {
+            crate::conversation::factory_step(ui,("intent-integration",integration.progress.integration,index,step.at_ms),&label,commit);
+        } else {
+            crate::conversation::factory_order_block(ui,|ui|ui.label(label));
+        }
+    }
+    if integration.progress.status!=IntegrationStatus::Integrated || !integration.steps.iter().any(|step|matches!(step.event,Integrated{..})) {
+        let progress=&integration.progress;
+        let repairing_validation=progress.status==IntegrationStatus::Conflict
+            && integration.steps.iter().rev().find_map(|step|match &step.event {
+                Validation{state,commit}=>Some(matches!(state.as_str(),"failed"|"script_error") && Some(commit)==progress.commit.as_ref()),
+                _=>None,
+            }).unwrap_or(false);
+        let status=progress.blocker.as_deref().map(blocker_label).unwrap_or_else(||match (repairing_validation,progress.working) {
+            (true,true)=>crate::tr!("Integrator repariert die fehlgeschlagene Validierung"),
+            (true,false)=>crate::tr!("Wartet auf den Integrator"),
+            _=>progress_status(progress),
+        });
+        ui.colored_label(crate::app::MUTED,status);
+    }
+}
+
 fn progress_status(progress:&MergerIntegrationProgress) -> &'static str {
     match progress.status {
         IntegrationStatus::Integrated=>crate::tr!("Im Factory-Stand übernommen"),

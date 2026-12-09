@@ -351,7 +351,7 @@ final class IntentFlow {
                 case ORCHESTRATOR -> "Orchestrator".equals(runRole(run));
                 case IMPLEMENTER -> "Implementer".equals(runRole(run))&&!discussion(run);
                 case REVIEW -> reviewerStage(run);
-                case MERGER -> mergerStage(run);
+                case MERGER -> "Git Merge".equals(runRole(run));
             };
         }
     }

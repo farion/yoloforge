@@ -475,8 +475,9 @@ impl Store {
         super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
         let problem = super::desktop::intent_problems_for(&tx,Some(ticket.id))?.into_iter().next();
         let runner_offline = super::scheduler::offline_restart_available(&tx,&ticket)?;
+        let integration = if before.is_none() { intent_integration(&tx, &ticket)? } else { None };
         tx.commit()?;
-        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline })
+        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration })
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {
@@ -717,6 +718,65 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
     let commands=super::command_storage::list_select(tx,"SELECT c.id FROM commands c
         WHERE c.id=ANY($1::text[]) ORDER BY c.rowid",[ids])?;
     Ok(SessionPage {commands,directs,next,previous,counts})
+}
+
+fn intent_integration(db: &Connection, ticket: &IntentRow) -> Result<Option<IntentIntegration>> {
+    let Some(execution) = ticket.execution_command else { return Ok(None); };
+    // Same reviewed-source relation used by integration_transition. Never
+    // select the head of the project's queue for an individual Intent.
+    let selected = db.query_row("SELECT i.sequence,p.paused
+        FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
+        LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
+        JOIN project_integrations i ON i.command_id=COALESCE(a.merge_source,parent.merge_source,a.approved_publication_source,c.id)
+        JOIN active_projects p ON p.id=i.project_id WHERE c.id=$1 AND i.project_id=$2",
+        params![execution.to_string(),ticket.project_id.to_string()],
+        |r| Ok((r.get::<_,u64>(0)?,r.get::<_,bool>(1)?))).optional()?;
+    let Some((sequence,paused)) = selected else { return Ok(None); };
+    let progress = super::project_integrations::integration_progress(db,ticket.project_id,paused,None,Some(sequence))?
+        .ok_or(StoreError::Internal)?;
+    // Keep logical merge steps, not repository setup or ancestry probes that
+    // returned false. A successful ancestry check also covers fast-forwards.
+    let prefix = format!("{PERSONAL_MERGER_PREFIX}{sequence} ").into_bytes();
+    let mut steps = db.prepare("WITH timeline AS (
+        SELECT g.finished_ms AS at_ms, 0 AS rank, g.sequence AS serial, 'git' AS kind,
+            arg.value AS detail, g.exit_code, g.spawn_failed
+        FROM project_merger_git_operations g JOIN project_merger_git_arguments arg
+          ON arg.operation_sequence=g.sequence AND arg.position=6
+        WHERE g.project_id=$2 AND g.integration_sequence=$1 AND (arg.value IN ('merge-tree','commit-tree')
+            OR (arg.value='merge-base' AND g.exit_code=0) OR g.spawn_failed)
+        UNION ALL
+        SELECT g.started_ms, CASE g.integration_step WHEN 'conflict' THEN 1 WHEN 'handoff' THEN 3 ELSE 5 END,
+            g.sequence,g.integration_step,g.commit_oid,NULL,false
+        FROM project_merger_git_operations g WHERE g.project_id=$2 AND g.integration_sequence=$1
+            AND g.integration_step IN ('conflict','handoff','factory_merged')
+        UNION ALL
+        SELECT c.created_ms,2,c.rowid,'agent',
+            CASE WHEN c.state='accepted' AND NOT e.prompt_admitted THEN 'pending' ELSE c.state END,NULL,false
+        FROM factory_merger_executions e JOIN command_agents a ON a.command_id=e.command_id
+            JOIN commands c ON c.id=e.command_id
+        WHERE e.project_id=$2 AND a.role='merger'
+            AND substring(a.prompt_utf8 from 1 for octet_length($3::bytea))=$3
+        UNION ALL
+        SELECT COALESCE(v.finished_ms,GREATEST(v.queued_ms,v.started_ms)),4,v.sequence,v.state,v.commit_oid,NULL,false
+        FROM project_validation_runs v WHERE v.integration=$1
+    ) SELECT at_ms,kind,detail,exit_code,spawn_failed FROM timeline
+        ORDER BY at_ms DESC,rank DESC,serial DESC LIMIT 64")?
+        .query_map(params![sequence,ticket.project_id.to_string(),prefix], |r| {
+            use IntentIntegrationEvent::*;
+            let kind:String = r.get(1)?;
+            let detail:String = r.get(2)?;
+            let event = match kind.as_str() {
+                "git" => Git {operation:detail,exit_code:r.get(3)?,spawn_failed:r.get(4)?},
+                "conflict" => Conflict,
+                "agent" => Agent {state:super::command_storage::read_state(&detail)?},
+                "handoff" => Candidate {commit:detail},
+                "factory_merged" => Integrated {commit:detail},
+                state => Validation {state:state.into(),commit:detail},
+            };
+            Ok(IntentIntegrationStep {at_ms:r.get(0)?,event})
+        })?.collect::<pg::Result<Vec<_>>>()?;
+    steps.reverse();
+    Ok(Some(IntentIntegration {progress,steps}))
 }
 
 #[cfg(test)]

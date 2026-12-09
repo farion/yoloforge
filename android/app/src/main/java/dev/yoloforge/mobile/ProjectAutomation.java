@@ -257,6 +257,60 @@ final class ProjectAutomation {
             default -> progress.optString("status");
         };
     }
+    static String intentIntegrationCommand(String state,boolean submission){
+        return submission?switch(state){
+            case "pending" -> "Übergabe des geprüften Stands eingereiht";
+            case "accepted" -> "Geprüfter Stand wird an die Factory übergeben";
+            case "succeeded" -> "Übergabe des geprüften Stands abgeschlossen";
+            case "failed" -> "Übergabe des geprüften Stands fehlgeschlagen";
+            default -> state;
+        }:switch(state){
+            case "pending" -> "Integrator-Agent eingereiht";
+            case "accepted" -> "Integrator-Agent läuft";
+            case "succeeded" -> "Integrator-Agent hat seinen Lauf abgeschlossen";
+            case "failed" -> "Integrator-Agent fehlgeschlagen";
+            default -> state;
+        };
+    }
+    static String intentIntegrationStep(JSONObject step){
+        String state=step.optString("state");
+        return switch(step.optString("kind")){
+            case "git" -> "Git "+step.optString("operation")+" · "+(step.optBoolean("spawn_failed")
+                ?"Git konnte nicht gestartet werden.":step.isNull("exit_code")?"Durch Signal beendet":
+                    step.optInt("exit_code")==0?"Erfolgreich":"Fehlgeschlagen (Exit "+step.optInt("exit_code")+")");
+            case "conflict" -> "Git-Konflikt erkannt";
+            case "agent" -> intentIntegrationCommand(state,false);
+            case "candidate" -> "Integrator hat die Reparatur zur Validierung übergeben";
+            case "validation" -> "Integrationsvalidierung · "+switch(state){
+                case "queued" -> "Wartet auf Runner";
+                case "running" -> "In Ausführung";
+                case "succeeded" -> "Erfolgreich";
+                case "interrupted" -> "Wird erneut ausgeführt";
+                case "failed","script_error" -> "Fehlgeschlagen";
+                default -> state;
+            };
+            case "integrated" -> "Im Factory-Stand übernommen";
+            default -> step.toString();
+        };
+    }
+    static String intentIntegrationStatus(JSONObject integration){
+        JSONObject progress=integration.optJSONObject("progress");
+        if(progress==null)return "";
+        List<JSONObject> steps=IntentFlow.records(integration.optJSONArray("steps"));
+        if("integrated".equals(progress.optString("status"))&&steps
+            .stream().anyMatch(step->"integrated".equals(step.optString("kind"))))return "";
+        String blocked=IntentFlow.field(progress,"blocker");
+        if(!blocked.isEmpty())return blocker(blocked);
+        if("conflict".equals(progress.optString("status")))for(int i=steps.size()-1;i>=0;i--){
+            JSONObject step=steps.get(i);
+            if(!"validation".equals(step.optString("kind")))continue;
+            if(List.of("failed","script_error").contains(step.optString("state"))
+                &&IntentFlow.field(step,"commit").equals(IntentFlow.field(progress,"commit")))
+                return progress.optBoolean("working")?"Integrator repariert die fehlgeschlagene Validierung":"Wartet auf den Integrator";
+            break;
+        }
+        return integrationStatus(progress);
+    }
     static List<JSONObject> orderedValidations(JSONArray values) {
         List<JSONObject> rows=new ArrayList<>();
         if(values!=null)for(int i=0;i<values.length();i++)if(values.optJSONObject(i)!=null)rows.add(values.optJSONObject(i));

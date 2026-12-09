@@ -6875,11 +6875,11 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
         assert!(selected(&second, "Reviewer"));
         assert!(moon(&second, "Reviewer"));
         assert!(logo(&second, "Discussion"));
-        for role in ["Implementer", "Git Merge"] {
+        for role in ["Implementer", "Integrator"] {
             assert!(gear(&second, rect(role)).unwrap().0 > gear(&first, rect(role)).unwrap().0);
             assert!(!selected(&second, role));
         }
-        let roles = ["Discussion", "Implementer", "Reviewer", "Git Merge"];
+        let roles = ["Discussion", "Implementer", "Reviewer", "Integrator"];
         for (i, role) in roles.iter().enumerate() {
             assert_eq!(rect(*role).height(), crate::design::SECTION_TAB_HEIGHT);
             assert!(rect(*role).right() < size.x);
@@ -6905,7 +6905,7 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
         snapshot.commands.last_mut().unwrap().state = CommandState::Pending;
         snapshot.questions.push(question);
         let blocked = draw(&mut app, 0.8, vec![]);
-        for role in ["Discussion", "Implementer", "Git Merge"] {
+        for role in ["Discussion", "Implementer", "Integrator"] {
             assert!(moon(&blocked, role));
             assert!(gear(&blocked, rect(role)).is_none());
             assert!(!logo(&blocked, role));
@@ -6946,16 +6946,37 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events, ..Default::default()
         }, |ctx| app.draw_shell(ctx));
-        let rect = |role| ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", role)))).unwrap();
         let _ = draw(&mut app, vec![]);
         let mut text = Vec::new();
         for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
-        assert!(text.iter().any(|text| text == "Git Merge"));
-        assert!(text.iter().any(|text| text == "Integrator Versuch 1"));
-        assert!(!text.iter().any(|text| text.contains("Versuch 2")));
-        assert!(rect("Git Merge").right() < rect("Integrator").left());
-        let _ = draw(&mut app, click_events(rect("Git Merge").center()));
+        assert!(text.iter().any(|text| text == "Integrator"));
+        assert!(!text.iter().any(|text| text == "Git Merge"));
+        let menu = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-attempt-menu"))).unwrap();
+        let _ = draw(&mut app, click_events(menu.center()));
+        let _ = draw(&mut app, vec![]);
+        let git_attempt = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-attempt",git_id)))).unwrap();
+        let _ = draw(&mut app, click_events(git_attempt.center()));
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(git_id));
+
+        let integration = serde_json::from_value(serde_json::json!({
+            "progress":{"integration":1,"status":"integrated","target_confirmed":false,"working":false},
+            "steps":[
+                {"at_ms":1,"kind":"git","operation":"merge-tree","exit_code":1,"spawn_failed":false},
+                {"at_ms":2,"kind":"conflict"},
+                {"at_ms":3,"kind":"agent","state":"succeeded"},
+                {"at_ms":4,"kind":"candidate","commit":"candidate"},
+                {"at_ms":5,"kind":"validation","state":"succeeded","commit":"candidate"},
+                {"at_ms":6,"kind":"integrated","commit":"candidate"}
+            ]
+        })).unwrap();
+        app.intent_integrations.insert(ticket,Arc::new(integration));
+        let _ = draw(&mut app, vec![]);
+        let mut text = Vec::new();
+        for shape in draw(&mut app, vec![]).shapes {shape_text(&shape.shape,&mut text);}
+        for label in ["merge-tree", "Git-Konflikt erkannt", "Integrator-Agent hat seinen Lauf abgeschlossen",
+            "zur Validierung übergeben", "Integrationsvalidierung", "Im Factory-Stand übernommen"] {
+            assert!(text.iter().any(|line|line.contains(label)),"{label}: {text:?}");
+        }
 
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         agent.id = CommandId::new();
@@ -6967,7 +6988,7 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
 
 #[test]
 fn opencode_tab_switches_runs_without_opening_another_tab() {
-    for (size, wraps) in [(egui::vec2(480.0, 560.0), true), (egui::vec2(1440.0, 1000.0), false)] {
+    for (size, wraps) in [(egui::vec2(320.0, 560.0), true), (egui::vec2(1440.0, 1000.0), false)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.questions.clear();
@@ -6989,7 +7010,6 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         let git_id = git.id;
         let mut merger = git.clone();
         merger.id = CommandId::new();
-        let merger_id = merger.id;
         merger.agent_spec.as_mut().unwrap().prompt = format!("{MERGE_PARENT_PREFIX}{}", git.id);
         snapshot.commands.extend([discussion, git, merger]);
         let mut review = snapshot.commands[0].clone();
@@ -7028,7 +7048,7 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         let toggle = egui::Id::new("test-intent-sidebar-toggle");
         let close = egui::Id::new("test-dialog-close-rect");
         let more = egui::Id::new("test-session-more");
-        let roles = ["Discussion", "Implementer", "Reviewer", "Git Merge", "Integrator"]
+        let roles = ["Discussion", "Implementer", "Reviewer", "Integrator"]
             .map(|role| egui::Id::new(("test-session-role", role)));
         let reviewer = roles[2];
         let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(
@@ -7043,7 +7063,7 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
             assert!((header.width() - width).abs() <= 1.0, "{header:?}");
             assert!(header.contains_rect(rect(action)));
             assert!(roles.iter().all(|&id| header.contains_rect(rect(id))));
-            assert_eq!(rect(roles[0]).top() < rect(roles[4]).top(), wraps);
+            assert_eq!(rect(roles[0]).top() < rect(roles[3]).top(), wraps);
             let last_row_bottom = roles.iter().map(|&id| rect(id).bottom()).fold(f32::NEG_INFINITY, f32::max);
             assert!((last_row_bottom - header.bottom()).abs() <= 1.0,
                 "Phase tabs end at {last_row_bottom}, but the header ends at {}", header.bottom());
@@ -7112,7 +7132,7 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         assert_eq!(app.tabs[0].root, first_review);
         assert_eq!(app.tabs[0].selected_execution, None);
 
-        for (role, run) in [(0, discussion_id), (3, git_id), (4, merger_id), (1, root)] {
+        for (role, run) in [(0, discussion_id), (3, git_id), (1, root)] {
             let _ = draw(&mut app, vec![]);
             let _ = draw(&mut app, click_events(rect(roles[role]).center()));
             assert_eq!(app.tabs.len(), 1);

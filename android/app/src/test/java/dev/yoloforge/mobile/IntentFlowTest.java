@@ -62,7 +62,7 @@ public final class IntentFlowTest {
         IntentFlow flow=new IntentFlow(snapshot);
         var tabs=flow.phaseTabs(ticket);
         assertEquals(List.of("Orchestrator","Implementer","Review","Integrator"),tabs.stream().map(tab->tab.phase().label).toList());
-        assertEquals(List.of("route","work","review","merge"),tabs.stream().map(tab->tab.shown(null).run().optString("id")).toList());
+        assertEquals(List.of("route","work","review","git"),tabs.stream().map(tab->tab.shown(null).run().optString("id")).toList());
         assertEquals("discussion",tabs.get(1).shown(flow.find("commands","discussion")).run().optString("id"));
         assertEquals("supervise",tabs.get(2).shown(flow.find("commands","supervise")).run().optString("id"));
         assertEquals(List.of("Git Merge","Integrator Versuch 1"),tabs.get(3).attempts().stream().map(IntentFlow.RunChoice::label).toList());
@@ -70,6 +70,26 @@ public final class IntentFlowTest {
         assertEquals(List.of("route"),ConversationHistory.sources(flow,flow.find("commands","route"),ticket));
         assertNull(flow.find("questions","open"));
         assertNotNull(flow.find("questions","answered"));
+    }
+
+    @Test public void integratorShowsGitFailureRepairValidationAndIntegration() throws Exception {
+        JSONObject integration=new JSONObject("""
+            {"progress":{"status":"integrated"},"steps":[
+                {"kind":"git","operation":"merge-tree","exit_code":1,"spawn_failed":false},
+                {"kind":"conflict"},
+                {"kind":"agent","state":"accepted"},
+                {"kind":"candidate","commit":"candidate"},
+                {"kind":"validation","state":"succeeded","commit":"candidate"},
+                {"kind":"integrated","commit":"candidate"}
+            ]}
+            """);
+        assertEquals(List.of("Git merge-tree · Fehlgeschlagen (Exit 1)","Git-Konflikt erkannt",
+            "Integrator-Agent läuft","Integrator hat die Reparatur zur Validierung übergeben",
+            "Integrationsvalidierung · Erfolgreich","Im Factory-Stand übernommen"),
+            IntentFlow.records(integration.getJSONArray("steps")).stream().map(ProjectAutomation::intentIntegrationStep).toList());
+        assertEquals("",ProjectAutomation.intentIntegrationStatus(integration));
+        integration.getJSONObject("progress").put("status","queued").put("working",true);
+        assertEquals("Factory führt den Git Merge aus",ProjectAutomation.intentIntegrationStatus(integration));
     }
 
     @Test public void directActivityDistinguishesDeliveryWorkAndNativeCompletion() throws Exception {

@@ -51,12 +51,18 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
 
 pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>)
     -> Result<Option<wire::MergerIntegrationProgress>> {
+    integration_progress(db,project,paused,blocker,None)
+}
+
+pub(super) fn integration_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>, sequence: Option<u64>)
+    -> Result<Option<wire::MergerIntegrationProgress>> {
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
     // Prefer actual work over queued entries. If nothing runs, show the head
     // of the queue, not the newest submission behind it.
     let item=db.query_row(&format!("WITH candidates AS (
-        SELECT * FROM project_integrations WHERE project_id=$1 AND status<>'integrated'
-        UNION ALL (SELECT * FROM project_integrations WHERE project_id=$1 AND status='integrated'
+         SELECT * FROM project_integrations WHERE project_id=$1 AND ($3::bigint IS NULL OR sequence=$3) AND status<>'integrated'
+         UNION ALL (SELECT * FROM project_integrations WHERE project_id=$1 AND status='integrated'
+             AND ($3::bigint IS NULL OR sequence=$3)
             ORDER BY sequence DESC LIMIT 1))
         SELECT {fields},activity.working,i.processing_failed,
         EXISTS(SELECT 1 FROM project_sync s WHERE s.project_id=i.project_id AND s.head IS NOT NULL)
@@ -77,7 +83,7 @@ pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool,
                 OR (mp.state='accepted' AND pe.command_id IS NOT NULL AND pe.blocker IS NULL)
             ELSE false END,false) AS working) activity
         ORDER BY activity.working DESC, (i.status='integrated'), i.sequence ASC LIMIT 1"),
-        params![project.to_string(),crate::unix_ms()], |row| {
+         params![project.to_string(),crate::unix_ms(),sequence], |row| {
             let item=decode(row)?;
             let working:bool=row.get(8)?;
             let failed:bool=row.get(9)?;

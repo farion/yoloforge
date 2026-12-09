@@ -202,6 +202,8 @@ pub struct IntentPage {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntentContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration: Option<IntentIntegration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<super::IntentProblem>,
     #[serde(default)]
     pub runner_offline: bool,
@@ -210,6 +212,32 @@ pub struct IntentContext {
     pub commands: Vec<factory_core::RunnerCommand>,
     pub questions: Vec<factory_core::Question>,
     pub next_before: Option<u64>,
+}
+
+/// A bounded summary of the integration belonging to the selected Intent.
+/// Full operational logs stay in the project Integrator.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IntentIntegration {
+    pub progress: super::project_sync::MergerIntegrationProgress,
+    pub steps: Vec<IntentIntegrationStep>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IntentIntegrationStep {
+    pub at_ms: u64,
+    #[serde(flatten)]
+    pub event: IntentIntegrationEvent,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IntentIntegrationEvent {
+    Git { operation: String, exit_code: Option<i32>, spawn_failed: bool },
+    Conflict,
+    Agent { state: factory_core::CommandState },
+    Candidate { commit: String },
+    Validation { state: String, commit: String },
+    Integrated { commit: String },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -380,6 +408,7 @@ mod tests {
         }))
         .unwrap();
         let context = IntentContext {
+            integration: None,
             intent: IntentRow::from_ticket(&ticket),
             streams: vec![],
             commands: vec![],
