@@ -31,6 +31,9 @@ impl Store {
                 (command, owner)
             };
             let spec = command.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?;
+            if factory_agent_name(&spec.role).is_some() {
+                return Err(StoreError::Invalid("Factory agents do not accept direct prompts"));
+            }
             if !supported.contains(&owner.runner_id) || command.session_root() != root
                 || command.state != CommandState::Accepted
                 || !command.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput))
@@ -65,6 +68,9 @@ impl Store {
         self.mutate(body.request_id, &format!("session.steer_prompt/{root}"), &body, |tx| {
             let command=super::command_storage::load(tx,body.command_id)
                 .map_err(|error|match error {StoreError::NotFound=>StoreError::WorkConflict,other=>other})?;
+            if command.agent_spec.as_ref().is_some_and(|s|factory_agent_name(&s.role).is_some()) {
+                return Err(StoreError::Invalid("Factory agents do not accept direct prompts"));
+            }
             let owner = super::work::stream(tx, command.stream_id)?;
             check_poll(tx, command.runner_id, command.id, command.ownership_epoch, 0)?;
             if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {

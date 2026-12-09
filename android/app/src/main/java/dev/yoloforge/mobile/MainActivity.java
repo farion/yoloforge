@@ -557,7 +557,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             releaseMenuRunning=false;
         }
         if(project!=null){
-            navigationRow(rows,R.drawable.ic_terminal_window,"Projekt-Merger öffnen",false,0,PURPLE,()->{
+            navigationRow(rows,R.drawable.ic_terminal_window,"Integrator öffnen",false,0,PURPLE,()->{
                 closeFlyout();projectMerger(project.optString("id"));
             });
             navigationRow(rows,R.drawable.ic_gear,"Projekt-Engineer öffnen",false,0,()->{
@@ -1763,7 +1763,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }catch(Exception e){toast("Intent-Aktion konnte nicht ausgeführt werden.");}}
     private void showIntentStateConfirmation(JSONObject ticket,boolean done){
         String title=done?"Als umgesetzt bestätigen":"Intent abbrechen";
-        String hint=done?"Bestätige nur, wenn die Änderungen bereits übernommen wurden. Der fehlgeschlagene Merger bleibt im Verlauf.":
+        String hint=done?"Bestätige nur, wenn die Änderungen bereits übernommen wurden. Der fehlgeschlagene Integrator-Lauf bleibt im Verlauf.":
             "Der Intent bleibt im Archiv. Ein laufender Auftrag wird zum Stopp aufgefordert.";
         compactConfirmation(title,hint,done?"Bestätigen":"Intent abbrechen",()->{
             try{intentAction("PATCH","/v1/tickets/"+ticket.getString("id"),new JSONObject().put("expected_revision",ticket.getLong("revision"))
@@ -2324,40 +2324,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         releaseWrite("POST","/v1/projects/"+project+"/project-engineer",null);
     }
     private void projectMerger(String project){projectMerger(project,-1);}
+    private TextView factoryAgentNotice(String agent){
+        TextView notice=label(this,"Der "+agent+" ist ein Factory-Agent und kann nicht direkt gesteuert werden.",14,MUTED);
+        notice.setPadding(dp(13),dp(11),dp(13),dp(11));
+        notice.setBackgroundColor(PANEL);
+        return notice;
+    }
     private void projectMerger(String project,long validationIntegration){
-        LinearLayout header=conversationScreen("Projekt-Merger",this::showSection,find("projects",project));
+        LinearLayout header=conversationScreen("Integrator",this::showSection,find("projects",project));
         LinearLayout timeline=conversationTranscript();
         if(!new IntentFlow(snapshot).supports(ProjectAutomation.MERGER_CAPABILITY)){
-            addControl(timeline,label(this,"Diese Factory-Version unterstützt den Projekt-Merger noch nicht.",14,TEXT),true);return;
+            addControl(timeline,label(this,"Diese Factory-Version unterstützt den Integrator noch nicht.",14,TEXT),true);return;
         }
         LinearLayout controls=conversationControls();
-        TextView status=label(this,"Der Projekt-Merger wird geladen …",14,MUTED);addControl(controls,status,true);
-        Button retryMerger=FactoryStyle.button(this,"Merger-Vorbereitung erneut starten",false);
+        TextView status=label(this,"Der Integrator wird geladen …",14,MUTED);addControl(controls,status,true);
+        Button retryMerger=FactoryStyle.button(this,"Integrator-Vorbereitung erneut starten",false);
         addControl(controls,retryMerger,false);retryMerger.setVisibility(View.GONE);
         retryMerger.setOnClickListener(v->{try{write("/v1/projects/"+project+"/merger/retry",newRequest());}
-            catch(Exception failure){toast("Merger-Wiederholung konnte nicht vorbereitet werden.");}});
-        EditText prompt=new EditText(this);FactoryStyle.input(prompt,"Projekt-Merger unterstützen …");
-        prompt.setMinLines(2);prompt.setMaxLines(5);addControl(controls,prompt,true);
-        String path="/v1/projects/"+project+"/merger/prompt";
-        try{
-            String key=sessionDraftKey(api().base,path);
-            prompt.setText(IntentFlow.field(vault.get(key),"prompt"));
-            prompt.addTextChangedListener(new android.text.TextWatcher(){
-                @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-                @Override public void onTextChanged(CharSequence s,int start,int before,int count){
-                    try{vault.put(key,s.length()==0?null:new JSONObject().put("prompt",s.toString()));}
-                    catch(Exception failure){toast("Merger-Prompt-Entwurf konnte nicht gespeichert werden.");}
-                }
-                @Override public void afterTextChanged(android.text.Editable s){}
-            });
-        }catch(Exception failure){toast("Merger-Prompt-Entwurf konnte nicht geladen werden.");}
-        button(controls,"Senden",()->{
-            if(prompt.getText().toString().trim().isEmpty())return;
-            if(!online){toast("Keine Verbindung zur Factory. Der Prompt bleibt als Entwurf erhalten.");return;}
-            try{write(path,newRequest().put("prompt",prompt.getText().toString()));}
-            catch(Exception failure){toast("Merger-Prompt konnte nicht vorbereitet werden.");}
-        });
-        mergerTimeline=new MergerTimeline(project,validationIntegration,timeline,status,retryMerger,prompt);
+            catch(Exception failure){toast("Integrator-Wiederholung konnte nicht vorbereitet werden.");}});
+        addControl(controls,factoryAgentNotice("Integrator"),true);
+        mergerTimeline=new MergerTimeline(project,validationIntegration,timeline,status,retryMerger);
         MergerTimeline active=mergerTimeline;
         ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"OpenCode-Aktionen",null);
         OverflowMenu.bind(actions,menu->{
@@ -2373,7 +2359,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final LinearLayout timeline;
         final TextView status;
         final Button retryMerger;
-        final EditText prompt;
         final Set<String> expanded=new HashSet<>();
         final ConversationHistory.Reader history=new ConversationHistory.Reader(true);
         final Map<String,JSONObject> specs=new HashMap<>();
@@ -2383,8 +2368,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         long before,focusIntegration;
         boolean reading;
         String renderedPage,root="";
-        MergerTimeline(String project,long focusIntegration,LinearLayout timeline,TextView status,Button retryMerger,EditText prompt){
-            this.project=project;this.focusIntegration=focusIntegration;this.timeline=timeline;this.status=status;this.retryMerger=retryMerger;this.prompt=prompt;
+        MergerTimeline(String project,long focusIntegration,LinearLayout timeline,TextView status,Button retryMerger){
+            this.project=project;this.focusIntegration=focusIntegration;this.timeline=timeline;this.status=status;this.retryMerger=retryMerger;
         }
         void schedule(long delay){if(foreground&&!reading&&mergerTimeline==this){connectionHandler.removeCallbacks(this);connectionHandler.postDelayed(this,delay);}}
         void page(long cursor){before=cursor;schedule(0);}
@@ -2432,7 +2417,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             reading=false;
             if(mergerTimeline!=this)return;
             if(cursor!=before){schedule(0);return;}
-            if(error!=null){notice("Merger-Daten konnten nicht geladen werden ("+error+"). Der Abruf wird wiederholt.");schedule(10000);return;}
+            if(error!=null){notice("Integrator-Daten konnten nicht geladen werden ("+error+"). Der Abruf wird wiederholt.");schedule(10000);return;}
             render(view);schedule(3000);
         }
         void render(JSONObject view){
@@ -2447,10 +2432,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject progress=ProjectAutomation.integrationProgress(view);
             boolean retry=List.of("workspace_failed","prompt_unconfirmed").contains(blocker);
             retryMerger.setVisibility(retry?View.VISIBLE:View.GONE);retryMerger.setEnabled(online);
-            retryMerger.setText("prompt_unconfirmed".equals(blocker)?"Prüfen und bei fehlender Zustellung erneut senden":"Merger-Vorbereitung erneut starten");
+            retryMerger.setText("prompt_unconfirmed".equals(blocker)?"Auftragszustellung erneut prüfen":"Integrator-Vorbereitung erneut starten");
             notice(!blocker.isEmpty()?ProjectAutomation.blocker(blocker)
                 :focusIntegration>=0?"Für diese Integration liegt noch kein Prüfprotokoll vor."
-                :!view.optBoolean("preparing")&&entries.isEmpty()&&progress==null&&root.isEmpty()?"Noch keine Merger-Schritte vorhanden.":"");
+                :view.optBoolean("preparing")?"Der Integrator bereitet seinen Arbeitsbereich vor."
+                :entries.isEmpty()&&progress==null&&root.isEmpty()?"Noch keine Integrator-Schritte vorhanden.":"");
             if(pageKey.equals(renderedPage)&&nativePage.messages().equals(renderedMessages)&&nativePage.prompts().equals(renderedPrompts)
                 &&nativePage.hasOlder()==renderedOlder)return;
             renderedPage=pageKey;
@@ -2551,8 +2537,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         String value=IntentFlow.field(row,key);if(!value.isEmpty())details.add(value);
                     }
                     String title=switch(step){
-                        case "handoff" -> "Projekt-Merger → Factory · Merge-Kandidat zur Validierung übergeben";
-                        case "conflict" -> "Factory → Projekt-Merger · Git-Konflikt auflösen";
+                         case "handoff" -> "Integrator → Factory · Merge-Kandidat zur Validierung übergeben";
+                         case "conflict" -> "Factory → Integrator · Git-Konflikt auflösen";
                         case "factory_merged" -> "Factory · Geprüften Commit übernommen";
                         case "target_confirmed" -> "Factory · Im Zielbranch bestätigt";
                         case "target_blocked" -> "Factory · Übernahme in den Zielbranch blockiert";
@@ -3494,7 +3480,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject direct=live.direct;
                 JSONObject merger=find("commands",IntentFlow.field(direct,"current_command_id"));
                 if("merger".equals(IntentFlow.field(IntentFlow.spec(merger),"role")))
-                    menu.action("Merger-Verlauf",()->archive(merger.optString("id"),0,null,()->directSession(direct)));
+                    menu.action("Integrator-Verlauf",()->archive(merger.optString("id"),0,null,()->directSession(direct)));
                 menu.action("Verknüpften Intent öffnen",()->readRelease("/v1/directs/"+direct.optString("id")+"/result-intent",reply->{
                     if(reply.isNull("ticket_id")){toast("Kein Intent aus diesem Direct erstellt.");return;}
                     readRelease("/v1/tasks/"+reply.optString("ticket_id"),this::intentDetails);
@@ -3641,6 +3627,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private List<OpenCodeQuestion> toolQuestions=List.of();
         private OpenCodeQuestion.Reply reply;
         private boolean showNormalEditor;
+        private TextView factoryNotice;
         private String normalEditorBlocker;
         private boolean renderedEmpty;
         private List<ProjectAutomation.TimelineEntry> automation=List.of();
@@ -3950,8 +3937,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(recovery!=null)renderIntentRecovery(info,recovery,ticket);
                     if(restart)offlineRestart(info,ticket);
                 }
-                if(run==null){
-                    controls=null;
+                 if(run==null){
+                     controls=null;
+                     updateFactoryNotice("");
                     String path=reopeningRevision>0?(reopeningImplementation?implementationPromptPath(ticket):discussionPromptPath(ticket))
                         :ticket!=null&&IntentFlow.state(ticket)==IntentState.DiscussionClosed&&IntentFlow.permits(ticket,"reopen")
                             &&flow.supports("intent-discussion-prompt-v1")?discussionPromptPath(ticket):null;
@@ -3964,9 +3952,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 String root=IntentFlow.root(run), blocked=controls.blocked();
                 String path=reopeningRevision>0&&editor!=null?editor.path:controls.path();
                 String draftPath=path!=null&&(path.endsWith(DISCUSSION_PROMPT)||path.endsWith(IMPLEMENTATION_PROMPT))?path:"/v1/commands/"+root+MANUAL_PROMPT;
-                boolean readOnly=path==null&&!finishedIntent(ticket)&&IntentFlow.orchestratorRole(IntentFlow.role(run));
-                updateEditor(draftPath,path,readOnly?"Diese Orchestrator-Session nimmt keine Prompts an."
-                    :reopeningRevision>0?reopeningBlocker():blocked,readOnly);
+                 updateFactoryNotice(IntentFlow.factoryAgentName(IntentFlow.role(run)));
+                 updateEditor(draftPath,factoryNotice==null?path:null,reopeningRevision>0?reopeningBlocker():blocked);
                 if(controls.discussion()!=null&&IntentFlow.permits(controls.discussion(),"implement")){
                     extraAction("Umsetzung einreihen",controls.discussionBlocked(),()->discussion(controls.discussion(),"implement"));
                     if(decisionCloseAction==null){
@@ -4249,11 +4236,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 extraAction("Abschluss offen",online?null:"Keine Verbindung zur Factory.",()->finishDirect(direct));
             else if(extraAction!=null)extraAction.setVisibility(View.GONE);
         }
-        private void updateEditor(String draftPath,String path,String blocked){
-            updateEditor(draftPath,path,blocked,false);
+        private void updateFactoryNotice(String agent){
+            if(factoryNotice!=null&&!agent.equals(factoryNotice.getTag())){
+                extra.removeView(factoryNotice);factoryNotice=null;
+            }
+            if(factoryNotice==null&&!agent.isEmpty()){
+                factoryNotice=factoryAgentNotice(agent);factoryNotice.setTag(agent);
+                addControl(extra,factoryNotice,true);
+            }
         }
-        private void updateEditor(String draftPath,String path,String blocked,boolean readOnly){
-            showNormalEditor=path!=null||readOnly;
+        private void updateEditor(String draftPath,String path,String blocked){
+            showNormalEditor=path!=null;
             normalEditorBlocker=blocked;
             if(showNormalEditor&&editor!=null&&!editor.draftPath.equals(draftPath)){
                 editor.persist.run();inlineDrafts.remove(editor.persist);surface.removeView(editor.container);editor=null;
@@ -4438,7 +4431,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 String diff=preview.optString("changes");
                 String message="[yoloforge:no-git-changes]".equals(diff)?"Keine Git-Änderungen.":diff;
                 boolean adopt=preview.optBoolean("can_adopt");
-                String[] labels={"Intent mit Änderungen erstellen","Intent ohne Änderungen erstellen","Durch Merger übernehmen","Änderungen verwerfen"};
+                String[] labels={"Intent mit Änderungen erstellen","Intent ohne Änderungen erstellen","Durch Integrator übernehmen","Änderungen verwerfen"};
                 JSONObject proposal=preview.optJSONObject("proposal");
                 String title=proposal==null?"Direct abschließen":"Vorschlag: "+proposal.optString("title");
                 new AlertDialog.Builder(this).setTitle(title).setItems(labels,(dialog,index)->{
@@ -4926,7 +4919,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String reason=path.equals("/v1/projects")?"Das Projekt wird gerade angelegt."
                 :path.endsWith("/pause")?body.optBoolean("paused")?"Das Projekt wird gerade pausiert.":"Das Projekt wird gerade fortgesetzt."
                 :releaseMutationPath(path)?"Der Release-Auftrag wird gerade übermittelt."
-                :ProjectAutomation.mergerPrompt(path)||ProjectAutomation.mergerRetry(path)?"Der Merger-Auftrag wird gerade übermittelt."
+                 :ProjectAutomation.mergerPrompt(path)||ProjectAutomation.mergerRetry(path)?"Der Integrator-Auftrag wird gerade übermittelt."
                 :"DELETE".equals(method)?"Das Projekt wird gerade gelöscht.":"Die Projekteinstellungen werden gerade gespeichert.";
             retry(reason);
         }else retry(sessionPromptPath(path)||liveConversation!=null&&path.startsWith("/v1/questions/")
@@ -4993,8 +4986,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         toast("Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an.");
                     }
                 }else if(rejected){
-                    toast(mergerPrompt?"Die Factory hat den Merger-Prompt abgelehnt ("+failure.getMessage()+"). Der Entwurf bleibt erhalten."
-                        :mergerRetry?"Die Factory hat die Merger-Wiederholung abgelehnt ("+failure.getMessage()+")."
+                     toast(mergerPrompt?"Die Factory hat den Integrator-Prompt abgelehnt ("+failure.getMessage()+"). Der Entwurf bleibt erhalten."
+                         :mergerRetry?"Die Factory hat die Integrator-Wiederholung abgelehnt ("+failure.getMessage()+")."
                         :projectMutation?"Öffne die Projekteinstellungen und prüfe den aktuellen Projektstatus."
                         :releaseMutation?"Öffne Releases und prüfe Lauf und Runner-Verbindung."
                         :path.endsWith("/session-options")?"Session-Einstellungen wurden nicht gespeichert: "+failure.getMessage()
@@ -5018,12 +5011,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 try{
                     if(!client.base.equals(api().base))return;
                     MergerTimeline active=mergerTimeline;
-                    if(mergerPrompt&&clearSentDraft(sessionDraftKey(client.base,path),submitted,submitted,"prompt")&&active!=null
-                        &&path.equals("/v1/projects/"+active.project+"/merger/prompt")&&submitted.optString("prompt").contentEquals(active.prompt.getText()))
-                        active.prompt.setText("");
+                     if(mergerPrompt)clearSentDraft(sessionDraftKey(client.base,path),submitted,submitted,"prompt");
                     if(active!=null&&path.startsWith("/v1/projects/"+active.project+"/merger/"))active.schedule(0);
-                    toast(mergerPrompt?"Prompt für den Projekt-Merger eingereiht.":"Merger-Wiederholung angefordert.");
-                }catch(Exception failure){toast("Auftrag übermittelt. Der lokale Merger-Entwurf konnte nicht abgeglichen werden.");}
+                     toast(mergerPrompt?"Früherer Integrator-Prompt eingereiht.":"Integrator-Wiederholung angefordert.");
+                 }catch(Exception failure){toast("Auftrag übermittelt. Der lokale Integrator-Entwurf konnte nicht abgeglichen werden.");}
             });return;
         }
         if(path.startsWith("/v1/questions/")){

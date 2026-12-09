@@ -16,10 +16,6 @@ fn may_send_initial(admitted: bool, active: bool) -> bool {
     !admitted && !active
 }
 
-fn may_send_queued(attempted: bool, active: bool) -> bool {
-    !attempted || !active
-}
-
 fn turn_ended(prompt: Option<f64>, idle: Option<f64>) -> bool {
     prompt.zip(idle).is_some_and(|(prompt,idle)|idle>=prompt)
 }
@@ -204,33 +200,6 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
         return Ok(());
     }
-    if !execution.archive_complete {
-        if let Some((request,prompt,attempted,_retry))=store.factory_merger_pending_prompt(project).map_err(store_error)? {
-            let id=queued_prompt_message_id(request);
-            let delivered=client.message(&session,&id).await?;
-            let pending=inbox.as_array().context("Invalid inbox")?.iter().find(|m|m["id"]==id);
-            if delivered.is_none() && pending.is_none() {
-                if !may_send_queued(attempted,client.active(&session).await?) {
-                    store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),
-                        Some("prompt_unconfirmed")).map_err(store_error)?;
-                    store.factory_merger_progress(command.id,AgentPhase::Unknown,
-                        "OpenCode bearbeitet noch einen Turn; der nachgereichte Prompt wird nach dessen Ende automatisch erneut abgeglichen.").map_err(store_error)?;
-                    return Ok(());
-                }
-                store.factory_merger_queued_attempt(request).map_err(store_error)?;
-                if attempted {
-                    if !deliver_missing(client,&session,&id,&prompt,true).await? {return Ok(());}
-                } else {
-                    client.queue_prompt_with_files(&session,&id,&prompt,&[],&[]).await?;
-                }
-            } else {
-                let text=delivered.as_ref().map(|m|&m["text"]).or_else(||pending.map(|m|&m["payload"]["text"]));
-                ensure!(text.and_then(|v|v.as_str())==Some(prompt.as_str()),"Queued Merger prompt differs");
-            }
-            store.factory_merger_assign_prompt(project,request,command.id).map_err(store_error)?;
-            return Ok(());
-        }
-    }
     let mut external=Vec::new();
     for (kind,name) in [(QuestionKind::Form,"form"),(QuestionKind::Permission,"permission")] {
         let values=client.session_items(&session,name).await?;
@@ -280,9 +249,9 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     if !final_page {
         store.factory_merger_progress(command.id,if stalled {AgentPhase::Unknown} else if waiting {AgentPhase::WaitingInput}
             else if active {AgentPhase::Running} else {AgentPhase::Starting},
-            if stalled {"OpenCode ist ohne bestätigten Abschluss inaktiv. Im Merger-Tab mit einem Prompt fortsetzen."}
-            else if active {"Factory-Merger führt den Auftrag aus."} else if waiting {"Factory-Merger wartet auf eine Antwort."}
-            else {"Factory-Merger archiviert den Verlauf."}).map_err(store_error)?;
+            if stalled {"OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis."}
+            else if active {"Integrator führt den Auftrag aus."} else if waiting {"Integrator wartet auf eine Antwort."}
+            else {"Integrator archiviert den Verlauf."}).map_err(store_error)?;
         return Ok(());
     }
     let success=latest["outcome"]=="succeeded";
@@ -312,7 +281,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             Err(error)=>{
                 store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
                     session_id:session,message_id:message,phase:AgentPhase::Failed,
-                    summary:format!("Git-Prüfung fehlgeschlagen: {error:#}. Arbeitsstand bleibt erhalten; im Merger-Tab fortsetzen."),
+                    summary:format!("Git-Prüfung fehlgeschlagen: {error:#}. Arbeitsstand bleibt erhalten."),
                 }},None).map_err(store_error)?;
                 return Ok(());
             }
@@ -320,7 +289,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     } else {None};
     store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
         session_id:session,message_id:message,phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
-        summary:if success {MERGER_HANDOFF_SUMMARY.into()} else {"Factory-Merger fehlgeschlagen; Arbeitsstand und Verlauf bleiben erhalten.".into()},
+        summary:if success {MERGER_HANDOFF_SUMMARY.into()} else {"Integrator fehlgeschlagen; Arbeitsstand und Verlauf bleiben erhalten.".into()},
     }},result.as_deref()).map_err(store_error)?;
     Ok(())
 }
@@ -469,14 +438,6 @@ mod tests {
                 assert_eq!(may_send_initial(admitted,active),!(admitted||active));
             }
         }
-    }
-
-    #[test]
-    fn missing_queued_receipts_retry_automatically_only_after_native_session_is_idle() {
-        assert!(may_send_queued(false,true),"A new assistance prompt may be queued during work");
-        assert!(may_send_queued(false,false));
-        assert!(may_send_queued(true,false),"After native reconciliation, retry the same absent message ID automatically");
-        assert!(!may_send_queued(true,true),"Neither automatic nor operator retry may replay during an active turn");
     }
 
     #[test]

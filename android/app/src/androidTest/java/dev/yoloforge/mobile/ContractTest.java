@@ -210,9 +210,9 @@ public final class ContractTest {
              ]}
             """);
         var choices=new IntentFlow(snapshot).runChoices(ticket);
-        assertEquals(List.of("Git Merge","Merger Versuch 1","Merger Versuch 2"),
+        assertEquals(List.of("Git Merge","Integrator Versuch 1","Integrator Versuch 2"),
             choices.stream().map(IntentFlow.RunChoice::label).collect(Collectors.toList()));
-        assertEquals("Merger Versuch 1",choices.get(1).selectedLabel());
+        assertEquals("Integrator Versuch 1",choices.get(1).selectedLabel());
     }
 
     @Test public void internetRouteDoesNotLabelPrivateMixedOrSpecialAddresses()throws Exception{

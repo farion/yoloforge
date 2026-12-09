@@ -1264,7 +1264,7 @@ public final class AppFlowTest {
             }
             waitLabel("Review abgeschlossen");
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Implementierung abgeschlossen")));
-            click("Merger");
+            click("Integrator");
             waitLabel("Merge abgeschlossen");
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Review abgeschlossen")));
         });

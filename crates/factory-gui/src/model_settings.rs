@@ -341,10 +341,10 @@ fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut R
         ("Reviewer", &mut models.reviewer),
         ("Supervisor", &mut models.supervisor),
         ("Memorizer", &mut models.memorizer),
-        ("Merger", &mut models.merger),
+        ("Integrator", &mut models.merger),
     ] {
         design::settings_field(ui, name, |ui| {
-            choice(ui, (scope, name), if name == "Merger" { &server_catalog } else { catalog }, selection, "Default", blocked);
+            choice(ui, (scope, name), if name == "Integrator" { &server_catalog } else { catalog }, selection, "Default", blocked);
         });
     }
 }
@@ -1596,7 +1596,7 @@ mod tests {
             }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| pane.show(ui, &mut app, 730.0));
             });
-            for role in ["Memorizer", "Merger", "Reviewer"] {
+            for role in ["Memorizer", "Integrator", "Reviewer"] {
                 assert!(output.shapes.iter().any(|s| matches!(
                     &s.shape, egui::epaint::Shape::Text(text) if text.galley.job.text == role
                 )), "{role} not visible");

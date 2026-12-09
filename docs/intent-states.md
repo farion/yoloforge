@@ -90,14 +90,14 @@ UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 | `validation_exhausted` | Nacharbeit benötigt Entscheidung | Rework needs a decision | Validierung | user |
 | `integration_queued` | Reintegrieren | Reintegrating | Validierung | technical |
 | `integration_retry` | Integration wird erneut versucht | Retrying integration | Validierung | working |
-| `integration_checkout_blocked` | Merger wird fortgesetzt | Resuming Merger | Validierung | working |
+| `integration_checkout_blocked` | Integrator wird fortgesetzt | Resuming Integrator | Validierung | working |
 | `integration_checkout_resume` | Git-Übernahme wird fortgesetzt | Resuming Git delivery | Validierung | working |
 | `target_main_pending` | Factory-Integration läuft | Factory integration in progress | Validierung | working |
 | `target_main_confirmed` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
 | `waiting_acceptance` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
 | `accepted` | Abgeschlossen | Completed | Nicht im Overview | ready |
 | `legacy_factory_confirmed` | Factory-Stand wird geprüft | Checking Factory state | Validierung | user |
-| `merger_exhausted` | Merger benötigt Entscheidung | Merger needs a decision | Validierung | user |
+| `merger_exhausted` | Integrator benötigt Entscheidung | Integrator needs a decision | Validierung | user |
 | `recovery_queued` | Recovery eingereiht | Recovery queued | Orchestrator | technical |
 | `recovery_needs_reply` | Recovery: Antwort benötigt | Recovery: reply needed | Orchestrator | user |
 | `state_unresolved` | Altabschluss prüfen | Check legacy completion | Orchestrator | user |

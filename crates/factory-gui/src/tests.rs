@@ -5452,7 +5452,7 @@ fn reviewer_runs_remain_on_the_intent_and_out_of_directs() {
         ("orchestrator-question", "Orchestrator", true),
         ("supervisor", "Supervisor", true),
         ("orchestrator-memory", "Memorizer", true),
-        (MERGER_ROLE, "Merger", false),
+        (MERGER_ROLE, "Integrator", false),
     ] {
         let mut command = s.commands[0].clone();
         command.id = CommandId::new();
@@ -6834,7 +6834,7 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
         let agent_id = agent.id;
         snapshot.tickets[0].execution_command = Some(agent_id);
         snapshot.commands.extend([git, agent.clone()]);
-        assert_eq!(intent_stage_attempt(snapshot, &snapshot.tickets[0], &agent, "Merger"), Some(1));
+        assert_eq!(intent_stage_attempt(snapshot, &snapshot.tickets[0], &agent, "Integrator"), Some(1));
         assert!(!crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).contains("Versuch 2"));
 
         app.view_intent_run(ticket, Some(agent_id));
@@ -6848,9 +6848,9 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
         let mut text = Vec::new();
         for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
         assert!(text.iter().any(|text| text == "Git Merge"));
-        assert!(text.iter().any(|text| text == "Merger Versuch 1"));
+        assert!(text.iter().any(|text| text == "Integrator Versuch 1"));
         assert!(!text.iter().any(|text| text.contains("Versuch 2")));
-        assert!(rect("Git Merge").right() < rect("Merger").left());
+        assert!(rect("Git Merge").right() < rect("Integrator").left());
         let _ = draw(&mut app, click_events(rect("Git Merge").center()));
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(git_id));
 
@@ -6858,7 +6858,7 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
         agent.id = CommandId::new();
         agent.created_unix_ms += 1;
         snapshot.commands.push(agent.clone());
-        assert_eq!(intent_stage_attempt(snapshot, &snapshot.tickets[0], &agent, "Merger"), Some(2));
+        assert_eq!(intent_stage_attempt(snapshot, &snapshot.tickets[0], &agent, "Integrator"), Some(2));
     }
 }
 
@@ -6925,7 +6925,7 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         let toggle = egui::Id::new("test-intent-sidebar-toggle");
         let close = egui::Id::new("test-dialog-close-rect");
         let more = egui::Id::new("test-session-more");
-        let roles = ["Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"]
+        let roles = ["Discussion", "Implementer", "Reviewer", "Git Merge", "Integrator"]
             .map(|role| egui::Id::new(("test-session-role", role)));
         let reviewer = roles[2];
         let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(

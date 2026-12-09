@@ -66,14 +66,14 @@ validation_blocked	ValidationBlocked	Blocked	Validation	Validierung blockiert	Va
 validation_exhausted	ValidationExhausted	Blocked	Validation	Nacharbeit benötigt Entscheidung	Rework needs a decision	prompt,manual,validate,approve,cancel
 integration_queued	IntegrationQueued	InProgress	Validation	Reintegrieren	Reintegrating	cancel
 integration_retry	IntegrationRetry	InProgress	Validation	Integration wird erneut versucht	Retrying integration	retry,cancel
-integration_checkout_blocked	IntegrationCheckoutBlocked	InProgress	Validation	Merger wird fortgesetzt	Resuming Merger	cancel
+integration_checkout_blocked	IntegrationCheckoutBlocked	InProgress	Validation	Integrator wird fortgesetzt	Resuming Integrator	cancel
 integration_checkout_resume	IntegrationCheckoutResume	InProgress	Validation	Git-Übernahme wird fortgesetzt	Resuming Git delivery	cancel
 target_main_pending	TargetMainPending	InProgress	Validation	Factory-Integration läuft	Factory integration in progress	cancel
 target_main_confirmed	TargetMainConfirmed	Done	Completed	Warten auf Abnahme	Waiting for acceptance	accept,implementation_prompt
 waiting_acceptance	WaitingAcceptance	Done	Completed	Warten auf Abnahme	Waiting for acceptance	accept,implementation_prompt
 accepted	Accepted	Done	Completed	Abgeschlossen	Completed	reopen,implementation_prompt
 legacy_factory_confirmed	LegacyFactoryConfirmed	InProgress	Validation	Factory-Stand wird geprüft	Checking Factory state	reconcile,cancel
-merger_exhausted	MergerExhausted	Blocked	Validation	Merger benötigt Entscheidung	Merger needs a decision	validate,approve,cancel
+merger_exhausted	MergerExhausted	Blocked	Validation	Integrator benötigt Entscheidung	Integrator needs a decision	validate,approve,cancel
 recovery_queued	RecoveryQueued	Backlog	Orchestrator	Recovery eingereiht	Recovery queued	cancel
 recovery_needs_reply	RecoveryNeedsReply	Blocked	Orchestrator	Recovery: Antwort benötigt	Recovery: reply needed	answer,cancel
 state_unresolved	StateUnresolved	Blocked	Orchestrator	Altabschluss prüfen	Check legacy completion	reconcile,enqueue,cancel

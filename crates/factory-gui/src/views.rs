@@ -1173,7 +1173,7 @@ impl App {
         ui.add_enabled_ui(project.is_some(),|ui| {
         let blocked = design::no_project(project.is_none());
         let settings=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekteinstellungen …"),false,None), blocked);
-        let merger=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekt-Merger öffnen"),false,None),
+        let merger=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Integrator öffnen"),false,None),
             blocked.or(design::offline(self.online)).or(self.snapshot.as_ref().is_none_or(|s|
                 !server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY))
                  .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
@@ -2448,10 +2448,10 @@ impl App {
                 crate::project_merger_view::blocker(ui,self,index);
             } else if self.tabs[index].merger_preparing {
                 conversation::factory_order_block(ui, |ui| {
-                    ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Projekt-Merger wird vorbereitet."));});
+                    ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Integrator wird vorbereitet."));});
                 });
             } else if self.tabs[index].merger_integration.is_none() {
-                ui.label(crate::tr!("Der Merger ist bereit. Er startet bei einer Integration oder deinem Prompt."));
+                ui.label(crate::tr!("Der Integrator ist bereit und startet bei einem Factory-Auftrag."));
             }
         } else if self.tabs[index].merger {
             crate::project_merger_view::blocker(ui,self,index);
@@ -2575,7 +2575,7 @@ impl App {
             let only_current_discussion = runs.iter().all(|run|
                 intent_run_stage(run) == "Discussion" && run.session_root() == tab.root);
             let shows_phases = runs.len() > 1 || runs.iter().any(|run|
-                matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Reviewer" | "Git Merge" | "Merger"));
+                matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Reviewer" | "Git Merge" | "Integrator"));
             if shows_phases && !only_current_discussion {
                 if let Some(run) = self.session_run_controls(ui, s, ticket, &runs, index).cloned() {
                     self.switch_intent_run(index, s, ticket.id, &run);
@@ -2595,7 +2595,7 @@ impl App {
         let working_color = self.header_tab_status(tab_index).color;
         let mut choice = None;
         ui.horizontal_wrapped(|ui| {
-            for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"] {
+            for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Integrator"] {
                 let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role).collect();
                 let Some(latest) = group.last() else { continue; };
                 let active = group.iter().any(|run| Some(run.id) == selected
@@ -2618,13 +2618,13 @@ impl App {
                     "Implementer" => crate::tr!("Implementierung").into(),
                     "Reviewer" => "Reviewer".into(),
                     "Git Merge" => crate::tr!("Git Merge").into(),
-                    "Merger" => crate::tr!("Merger Versuch {}", index + 1),
+                    "Integrator" => crate::tr!("Integrator Versuch {}", index + 1),
                     _ => crate::tr!("Versuch {}", index + 1),
                 };
                 let run = attempts[index];
                 let title = match role {
                     "Discussion" => crate::tr!("Diskussion").into(),
-                    "Implementer" | "Git Merge" | "Merger" => label(index),
+                    "Implementer" | "Git Merge" | "Integrator" => label(index),
                     _ => role.into(),
                 };
                 let status = self.run_tab_status(snapshot, ticket.project_id, run, &group, working_color);
@@ -3187,6 +3187,11 @@ impl App {
         let passive_frame = ui.input(|input| !input.pointer.any_down()
             && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
         let merger_tab=self.tabs[index].merger;
+        let factory_agent = if merger_tab { Some("Integrator") } else {
+            execution.or_else(|| self.tabs[index].phase_commands.get(&selected.unwrap_or(root)))
+                .and_then(|command| command.agent_spec.as_ref())
+                .and_then(|spec| factory_core::factory_agent_name(&spec.role))
+        };
         let panel_id = ui.make_persistent_id(("session-prompt", root));
         let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT + conversation::SURFACE_INSET.sum().y + 8.0;
         let previous_height = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
@@ -3200,8 +3205,12 @@ impl App {
                         crate::directs::tab_controls(ui, self, index, direct, prompt_blocked, &mut footer));
                        if let Some(question) = composer_question {
                            ui.push_id(root, |ui| crate::dialogs::session_question_prompt(ui, self, root, question, &mut footer));
-                      } else if merger_tab {
-                          return crate::project_merger_view::composer(ui,self,index,&mut footer);
+                       } else if let Some(agent) = factory_agent {
+                           egui::Frame::new().fill(design::HOVER_FILL)
+                               .inner_margin(egui::Margin::symmetric(13, 11)).show(ui, |ui| {
+                                   ui.set_width(ui.available_width());
+                                   ui.colored_label(MUTED, crate::tr!("Der {} ist ein Factory-Agent und kann nicht direkt gesteuert werden.", agent));
+                               });
                       } else if awaiting_session && !show_composer {
                          let blocked = design::offline(self.online)
                              .unwrap_or(crate::tr!("Senden ist erst nach dem Start der OpenCode-Session möglich."));

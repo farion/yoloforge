@@ -3,26 +3,6 @@ use factory_protocol::{project_checks as wire, releases};
 
 const LEASE: u64=30_000;
 
-#[derive(Debug,PartialEq,Eq)]
-enum DiagnosisAction {Retry,Engineer,Merger}
-
-fn diagnosis_action(product:bool,retry:bool,failed_checks:u64,previous_diagnosis:bool) -> DiagnosisAction {
-    // A completed diagnosis is not a repair. Bound unchanged retries and
-    // escalate to the existing code-repair Merger instead of repeating analysis.
-    if product || failed_checks>=2 || previous_diagnosis {DiagnosisAction::Merger}
-    else if retry {DiagnosisAction::Retry}
-    else {DiagnosisAction::Engineer}
-}
-
-#[test]
-fn stateless_unsuccessful_engineer_diagnoses_escalate_without_bypassing_validation() {
-    assert_eq!(diagnosis_action(false,true,1,false),DiagnosisAction::Retry);
-    assert_eq!(diagnosis_action(false,false,1,false),DiagnosisAction::Engineer);
-    assert_eq!(diagnosis_action(true,false,1,false),DiagnosisAction::Merger);
-    assert_eq!(diagnosis_action(false,true,2,false),DiagnosisAction::Merger);
-    assert_eq!(diagnosis_action(false,false,1,true),DiagnosisAction::Merger);
-}
-
 fn engineer_validation_reader(runner:RunnerId,command:&RunnerCommand,owner:&Workstream) -> bool {
     command.runner_id==runner && owner.runner_id==runner && command.stream_id==owner.id
         && command.ownership_epoch==owner.ownership_epoch && command.state==CommandState::Accepted
@@ -98,7 +78,7 @@ pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>
         (i.status='integrated' OR EXISTS(SELECT 1 FROM project_validation_runs newer
             WHERE newer.integration=v.integration AND newer.sequence>v.sequence)),v.queued_ms
         FROM project_validation_runs v JOIN project_integrations i ON i.sequence=v.integration
-        LEFT JOIN release_agents d ON d.project_id=i.project_id
+        LEFT JOIN release_agents d ON d.project_id=i.project_id AND v.engineer_command IS NOT NULL
         WHERE i.project_id=$1 ORDER BY v.sequence DESC LIMIT 32")?
         .query_map([project.to_string()],|r| {
             let state:String=r.get(3)?;
@@ -113,8 +93,7 @@ pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>
                 "succeeded"=>"validated",
                 "failed"|"script_error" if repair.is_some() && script_repair.is_some()=>"repair_integration",
                 "failed"|"script_error" if repair.is_some()=>"repair_product",
-                "script_error" if engineer.is_some()=>"repair_scripts",
-                "failed"=>"diagnosing",
+                 "failed"|"script_error"=>"diagnosing",
                 "interrupted"=>"runner_reconnect",
                 _=>"diagnosing",
             }.to_owned();
@@ -126,10 +105,6 @@ pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>
                 engineer:engineer.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,next_action})
         })?.collect::<pg::Result<Vec<_>>>()?;
     Ok(rows)
-}
-
-pub(super) fn request_engineer(db: &Transaction<'_>, project: ProjectId, reason: &str) -> Result<()> {
-    request_source(db,project,Some(reason.as_bytes()),None,None)
 }
 
 pub(super) fn request_release_repair(db:&Transaction<'_>,project:ProjectId,release:RequestId) -> Result<()> {
@@ -172,7 +147,7 @@ fn request_source(db:&Transaction<'_>,project:ProjectId,reason:Option<&[u8]>,
     Ok(())
 }
 
-fn excerpt(bytes:&[u8]) -> String {
+pub(super) fn excerpt(bytes:&[u8]) -> String {
     let mut start=bytes.len().saturating_sub(32*1024);
     while start<bytes.len() && bytes[start]&0xc0==0x80 {start+=1;}
     format!("{}{}",if start>0 {"[Output tail; the complete log remains in the run history]\n"} else {""},
@@ -209,9 +184,7 @@ impl Store {
             Ok(values)=>values,
             Err(error)=>{
                 db.execute("UPDATE project_engineer_release_requests SET configuration_blocked=true WHERE command_id=$1",[&id])?;
-                request_engineer(&db,project,&format!("The chat release request has invalid or missing manifest inputs: {error}. \
-                    Ask for necessary inputs in this conversation, then issue a corrected FACTORY_RELEASE_REQUEST control line. \
-                    No release was started."))?;
+                eprintln!("Project {project}: release request {id} rejected: {error}");
                 db.commit()?;
                 return Ok(None);
             },
@@ -286,60 +259,6 @@ impl Store {
                     WHERE integration=$2 AND commit_oid=$3",
                     params![input.command.to_string(),sequence,candidate])?;
                 record_handoff(&db,project,"script_conflict",None,Some(sequence))?;
-            } else {
-                // A diagnosis without changes must trigger the appropriate repair,
-                // not falsely revalidate the same failing tree.
-                let command=super::command_storage::load(&db,input.command)?;
-                let summary=match &command.result {
-                    Some(CommandOutput::Agent{agent})=>agent.summary.as_str(),
-                    _=>"",
-                };
-                let retry=summary.lines().find_map(|line|line.strip_prefix("FACTORY_CHECK_RETRY:"))
-                    .and_then(|id|id.parse::<RequestId>().ok());
-                let diagnosis=match &command.result {
-                    Some(CommandOutput::Agent{agent})=>agent.summary.lines()
-                        .find_map(|line|line.strip_prefix("FACTORY_CHECK_PRODUCT_ERROR:"))
-                        .and_then(|id|id.parse::<RequestId>().ok()),
-                    _=>None,
-                };
-                let product=if let Some(id)=diagnosis {
-                    db.query_row("SELECT EXISTS(SELECT 1 FROM project_validation_runs WHERE id=$1
-                        AND integration=$2 AND commit_oid=$3 AND state IN ('failed','script_error'))",
-                        params![id.to_string(),sequence,candidate],|r|r.get::<_,bool>(0))?
-                } else {false};
-                let tooling_retry=if let Some(id)=retry {
-                    db.query_row("SELECT EXISTS(SELECT 1 FROM project_validation_runs WHERE id=$1
-                        AND integration=$2 AND commit_oid=$3 AND state IN ('failed','script_error'))",
-                        params![id.to_string(),sequence,candidate],|r|r.get::<_,bool>(0))?
-                } else {false};
-                let failed_checks:u64=db.query_row("SELECT COUNT(*) FROM project_validation_runs
-                    WHERE integration=$1 AND state IN ('failed','script_error')",[sequence],|r|r.get(0))?;
-                let previous_diagnosis:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications p
-                    JOIN commands c ON c.id=p.command_id JOIN streams s ON s.id=c.stream_id
-                    WHERE s.project_id=$1 AND p.command_id<>$2 AND c.created_ms>=
-                        (SELECT MIN(finished_ms) FROM project_validation_runs
-                         WHERE integration=$3 AND state IN ('failed','script_error')))",
-                    params![project.to_string(),input.command.to_string(),sequence],|r|r.get(0))?;
-                let action=diagnosis_action(product,tooling_retry,failed_checks,previous_diagnosis);
-                if action==DiagnosisAction::Retry {
-                    record_handoff(&db,project,"validation_retry",None,Some(sequence))?;
-                    db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
-                        SELECT $1,$2,$3,'queued',$4,$4 WHERE NOT EXISTS(SELECT 1 FROM project_validation_runs
-                            WHERE integration=$2 AND commit_oid=$3 AND state IN ('queued','running','succeeded'))
-                        ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
-                        params![RequestId::new().to_string(),sequence,candidate,crate::unix_ms()])?;
-                } else if action==DiagnosisAction::Merger {
-                    db.execute("UPDATE project_integrations SET status='conflict',oid=resolution_oid,
-                        resolution_oid=NULL,merger_command=NULL,merger_prepare=NULL,retry_after_ms=0 WHERE sequence=$1",[sequence])?;
-                    db.execute("UPDATE project_validation_runs SET repair_command=$1 WHERE integration=$2
-                        AND commit_oid=$3 AND state IN ('failed','script_error')",
-                        params![input.command.to_string(),sequence,candidate])?;
-                    record_handoff(&db,project,"product_repair",None,Some(sequence))?;
-                } else {
-                    request_engineer(&db,project,"The validation still fails and the last Engineer turn made no script change. \
-                        Inspect the failing candidate, repair tooling and request FACTORY_CHECK_RETRY:<run-id>, or identify a product defect with FACTORY_CHECK_PRODUCT_ERROR:<run-id>. \
-                        Do not report completion without the correction or diagnosis.")?;
-                }
             }
         } else {
             let head=db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
@@ -383,8 +302,6 @@ impl Store {
             AND (EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
                 OR EXISTS(SELECT 1 FROM project_mirrors m WHERE m.project_id=p.id AND m.runner_id=$1))
             AND (p.mapping_kind IS DISTINCT FROM 'runner' OR p.mapping_runner=$1)
-            AND NOT EXISTS(SELECT 1 FROM release_agents a JOIN directs d ON d.id=a.direct_id
-                WHERE a.project_id=p.id AND d.selection_runner IS NOT NULL AND d.selection_runner<>$1)
             AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.project_id=p.id AND r.active=1)
             ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED",
             [runner.to_string()],|r|Ok(wire::Job {
@@ -440,16 +357,13 @@ impl Store {
             finished_ms=$4,lease_until=$5 WHERE id=$6",
             params![state,log,input.exit_code,input.exit_code.map(|_|crate::unix_ms()),crate::unix_ms()+LEASE,id.to_string()])?;
         let project:ProjectId=project.parse().map_err(|_|StoreError::Internal)?;
-        if matches!(state,"failed"|"script_error") {
-            request_source(&db,project,None,Some(id),None)?;
-        }
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
         self.wake_scheduler();
         Ok(true)
     }
 
-    pub(crate) fn engineer_observe(&self, project: ProjectId, candidate: releases::AvailableRunner,
+    pub(crate) fn integrator_observe(&self, project: ProjectId, candidate: releases::AvailableRunner,
         observation: &wire::Observation) -> Result<()> {
         {
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
@@ -460,75 +374,81 @@ impl Store {
         }
         {
             let db=self.0.get().map_err(|_|StoreError::Internal)?;
-            // The first prompt initially points at PrepareWorkspace. Follow
-            // its actual RunAgent turn so failed setup is automatically resumed.
-            db.execute("UPDATE project_engineer_requests q SET command_id=d.current_command_id
-                FROM release_agents a JOIN directs d ON d.id=a.direct_id
-                JOIN commands old ON old.stream_id=d.stream_id
-                WHERE q.project_id=$1 AND a.project_id=q.project_id AND old.id=q.command_id
-                AND old.kind='prepare_workspace' AND old.state='succeeded'
-                AND d.current_command_id IS NOT NULL AND d.current_command_id<>old.id",
-                [project.to_string()])?;
+            if observation.validation.is_none() || !matches!(candidate.configuration,releases::Configuration::Ready(_)) {
+                db.execute("INSERT INTO project_engineer_requests(project_id,reason_utf8,requested_ms)
+                    VALUES($1,$2,$3) ON CONFLICT(project_id) DO NOTHING",
+                    params![project.to_string(),SETUP_AUTOMATION.as_bytes(),crate::unix_ms()])?;
+            } else {
+                db.execute("DELETE FROM project_engineer_requests WHERE project_id=$1 AND reason_utf8=$2",
+                    params![project.to_string(),SETUP_AUTOMATION.as_bytes()])?;
+            }
         }
-        let reason={
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
-            let missing=observation.validation.is_none() || !matches!(candidate.configuration,releases::Configuration::Ready(_));
-            let requested=db.query_row("SELECT reason_utf8,validation_run,release_id FROM project_engineer_requests WHERE project_id=$1
-                AND (command_id IS NULL OR EXISTS(SELECT 1 FROM commands c WHERE c.id=command_id AND c.state='failed'))",
-                [project.to_string()],|r|Ok((r.get::<_,Option<Vec<u8>>>(0)?,r.get::<_,Option<String>>(1)?,
-                    r.get::<_,Option<String>>(2)?))).optional()?;
-            let requested=match requested {
-                Some((Some(reason),_,_))=>Some(String::from_utf8_lossy(&reason).into_owned()),
-                Some((_,Some(id),_))=>{
-                    let (integration,commit,log)=db.query_row("SELECT integration,commit_oid,log_utf8
-                        FROM project_validation_runs WHERE id=$1",[&id],
-                        |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Vec<u8>>(2)?)))?;
-                    Some(format!("Validation of integration #{integration}, commit {commit}, failed.\n\
-                        Inspect the exact candidate (git show {commit}) and diagnose the failure. Repair script/tooling \
-                        problems only. Do not weaken tests. If a tooling repair needs no new commit, request another \
-                        deterministic run with FACTORY_CHECK_RETRY:{id}. For a product defect do not change product code; finish with \
-                        the exact line FACTORY_CHECK_PRODUCT_ERROR:{id}\nRunner output:\n{}",excerpt(&log)))
-                },
-                Some((_,_,Some(id)))=>{
+        self.wake_scheduler();
+        Ok(())
+    }
+
+    pub(super) fn integrator_maintenance_tick(&self) -> Result<()> {
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        let rows=db.prepare("SELECT q.project_id,q.reason_utf8,q.release_id FROM project_engineer_requests q
+            JOIN active_projects p ON p.id=q.project_id
+            LEFT JOIN commands c ON c.id=q.command_id
+            WHERE NOT p.paused AND q.validation_run IS NULL AND q.requested_ms<=$1
+            AND (c.id IS NULL OR c.state='failed')
+            AND NOT EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=q.project_id AND i.status<>'integrated')
+            ORDER BY q.requested_ms LIMIT 16 FOR UPDATE OF q SKIP LOCKED")?
+            .query_map([crate::unix_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<Vec<u8>>>(1)?,
+                r.get::<_,Option<String>>(2)?)))?.collect::<pg::Result<Vec<_>>>()?;
+        for (project,reason,release) in rows {
+            let id=project.parse().map_err(|_|StoreError::Internal)?;
+            db.execute("UPDATE project_engineer_requests SET requested_ms=$2 WHERE project_id=$1",
+                params![project,crate::unix_ms().saturating_add(30_000)])?;
+            let head=match super::project_sync::confirmed_checkout_base(&db,id) {
+                Ok(head)=>head,Err(StoreError::Invalid(_))=>continue,Err(error)=>return Err(error),
+            };
+            let reason=match release {
+                Some(release_id)=>{
                     let (release,log,_)=super::catalog_storage::query_releases(&db,
-                        "WHERE project_id=$1 AND id=$2",params![project.to_string(),id])?
+                        "WHERE project_id=$1 AND id=$2",params![project,release_id])?
                         .pop().ok_or(StoreError::NotFound)?;
                     Some(format!("Release {} failed. Diagnose and repair technical script/tooling errors without \
-                        weakening checks. Preserve the run history. Inspect tags, uploads and deployment receipts \
-                        before any retry; never repeat external effects blindly. Product errors belong to the Merger. \
+                        weakening checks. Fix product defects as well if they caused the failure. Preserve the run history. \
+                        Do not rerun release or repeat any external effects. \
                         Previous attributes: {}\nOutput:\n{}",release.id,serde_json::to_string(&release.attributes)?,excerpt(log.as_bytes())))
                 },
-                _=>None,
+                None=>reason.map(|bytes|String::from_utf8_lossy(&bytes).into_owned()),
             };
-            requested.or_else(||missing.then(||
-                "Set up .factory/release.sh and .factory/validate.sh for this project. Inspect its actual language, \
-                build system and existing CI. Run the validation without test services, repair tooling problems, \
-                commit the scripts and report the result. Never weaken or remove tests.".into()))
-        };
-        let Some(reason)=reason else {return Ok(());};
-        if !candidate.agent_ready {return Ok(());}
-        let direct=self.release_agent(project,vec![candidate.clone()])?;
-        let body=factory_protocol::directs::PromptDirect {request_id:RequestId::new(),prompt:reason.clone(),
-            images:vec![],files:vec![],selection:if direct.selection.is_none() {
-                Some(factory_protocol::directs::DirectSelection {runner_id:candidate.id,model:None,optional_mcps:None})
-            } else {None}};
-        // The existing Direct lifecycle fences active turns and keeps questions
-        // in the same persistent session. Never interrupt an operator's chat.
-        match self.prompt_direct(direct.id,body) {
-            Ok(updated)=>{
-                let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-                let db=connection.transaction()?;
-                db.execute("INSERT INTO project_engineer_requests(project_id,reason_utf8,requested_ms,command_id)
-                    VALUES($1,$2,$3,$4) ON CONFLICT(project_id) DO UPDATE SET command_id=excluded.command_id",
-                    params![project.to_string(),reason.as_bytes(),crate::unix_ms(),updated.current_command_id.map(|c|c.to_string())])?;
-                db.commit()?;
-            },
-            Err(StoreError::WorkConflict|StoreError::Invalid(_))=>{},
-            Err(error)=>return Err(error),
+            let Some(reason)=reason else {continue;};
+            db.execute_batch("SAVEPOINT integrator_maintenance")?;
+            let policy=factory_core::embedded_prompt!("merger/maintenance.md");
+            match super::project_merger::enqueue(&db,id,format!("{PROJECT_MERGER_PREFIX}{head}\n\n{policy}\n\n{reason}")) {
+                Ok(Some(command))=>{
+                    db.execute("UPDATE project_engineer_requests SET command_id=$2 WHERE project_id=$1",
+                        params![project,command.id.to_string()])?;
+                },Ok(None)=>{},
+                Err(StoreError::WorkConflict|StoreError::Invalid(_)|StoreError::RevisionConflict(_))=>{
+                    db.execute_batch("ROLLBACK TO integrator_maintenance")?;
+                },
+                Err(error)=>return Err(error),
+            }
+            db.execute_batch("RELEASE integrator_maintenance")?;
         }
+        db.commit()?;
         Ok(())
     }
 }
+
+pub(super) fn retry_failed_candidate(db:&Transaction<'_>,integration:u64,commit:&str)->Result<()> {
+    db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
+        SELECT $1,$2,$3,'queued',$4,$4 WHERE EXISTS(SELECT 1 FROM project_validation_runs
+            WHERE integration=$2 AND commit_oid=$3 AND state IN ('failed','script_error'))
+        ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
+        params![RequestId::new().to_string(),integration,commit,crate::unix_ms()])?;
+    Ok(())
+}
+
+const SETUP_AUTOMATION:&str="Set up or repair .factory/release.sh and .factory/validate.sh. Inspect the existing scripts and release configuration; preserve working configuration and commit any corrections.";
+
 
 #[cfg(test)]
 mod tests {

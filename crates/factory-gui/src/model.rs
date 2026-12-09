@@ -85,7 +85,7 @@ impl Page {
             Self::Orchestrator => "Orchestrator",
             Self::Supervisor => "Supervisor",
             Self::Memorizer => "Memorizer",
-            Self::Merger => "Merger",
+            Self::Merger => "Integrator",
             Self::Diagnostics => "Log",
             Self::Settings => crate::tr!("Einstellungen"),
             Self::Overview => "Overview",
@@ -193,7 +193,7 @@ pub(crate) fn intent_runs<'a>(s: &'a Snapshot, t: &Ticket) -> Vec<&'a RunnerComm
     let mut runs: Vec<_> = s.commands.iter().filter(|c| c.kind == CommandKind::RunAgent
         && (Some(c.id) == routing || Some(c.id) == t.execution_command
             || c.agent_spec.as_ref().is_some_and(|a| a.review_of == Some(t.id))
-            || (matches!(intent_run_role(c), "Implementer" | "Merger" | "Git Merge") && s.streams.iter()
+            || (matches!(intent_run_role(c), "Implementer" | "Integrator" | "Git Merge") && s.streams.iter()
                 .any(|stream| stream.id == c.stream_id && stream.ticket_ids.contains(&t.id)))))
         .collect();
     runs.sort_by_key(|c| (c.created_unix_ms, c.id));
@@ -745,7 +745,7 @@ pub(crate) fn intent_run_role(c: &RunnerCommand) -> &'static str {
         Some("orchestrator" | "orchestrator-question") => "Orchestrator",
         Some("reviewer") => "Reviewer",
         Some(MERGER_ROLE) if direct_merge_source(c).is_some() => "Git Merge",
-        Some(MERGER_ROLE) => "Merger",
+        Some(MERGER_ROLE) => "Integrator",
         Some(APPROVED_PUBLICATION_ROLE) => "Git Merge",
         Some("supervisor") => "Supervisor",
         Some("memorizer" | "orchestrator-memory") => "Memorizer",
@@ -820,7 +820,7 @@ pub(crate) fn intent_run_summary(
         };
     }
     if let Some(result) = result {
-        if matches!(role, "Merger" | "Git Merge") && publication_was_confirmed(result) {
+        if matches!(role, "Integrator" | "Git Merge") && publication_was_confirmed(result) {
             return (crate::tr!("Merge erfolgreich durchgeführt.").into(), Some(Success));
         }
         if role == "Implementer" {

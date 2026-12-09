@@ -10,6 +10,15 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void factoryAgentsAreReadOnlyButImplementerAndEngineerAreNot(){
+        assertEquals("Integrator",IntentFlow.factoryAgentName("merger"));
+        assertEquals("Orchestrator",IntentFlow.factoryAgentName("orchestrator-question"));
+        assertEquals("Memorizer",IntentFlow.factoryAgentName("memorizer"));
+        assertEquals("Supervisor",IntentFlow.factoryAgentName("supervisor"));
+        assertEquals("Reviewer",IntentFlow.factoryAgentName("reviewer"));
+        assertEquals("",IntentFlow.factoryAgentName("implementer"));
+        assertEquals("",IntentFlow.factoryAgentName("release-agent"));
+    }
     @Test public void intentContextPreservesQuestionDetailsUnlessSnapshotIsNewer() throws Exception {
         JSONObject context=new JSONObject("""
             {"questions":[{"id":"answer","revision":4,"state":"answered",
@@ -52,11 +61,11 @@ public final class IntentFlowTest {
         IntentSessionContext.apply(snapshot,context,true);
         IntentFlow flow=new IntentFlow(snapshot);
         var tabs=flow.phaseTabs(ticket);
-        assertEquals(List.of("Orchestrator","Implementer","Review","Merger"),tabs.stream().map(tab->tab.phase().label).toList());
+        assertEquals(List.of("Orchestrator","Implementer","Review","Integrator"),tabs.stream().map(tab->tab.phase().label).toList());
         assertEquals(List.of("route","work","review","merge"),tabs.stream().map(tab->tab.shown(null).run().optString("id")).toList());
         assertEquals("discussion",tabs.get(1).shown(flow.find("commands","discussion")).run().optString("id"));
         assertEquals("supervise",tabs.get(2).shown(flow.find("commands","supervise")).run().optString("id"));
-        assertEquals(List.of("Git Merge","Merger Versuch 1"),tabs.get(3).attempts().stream().map(IntentFlow.RunChoice::label).toList());
+        assertEquals(List.of("Git Merge","Integrator Versuch 1"),tabs.get(3).attempts().stream().map(IntentFlow.RunChoice::label).toList());
         assertEquals("succeeded",flow.currentRun(ticket).getString("state"));
         assertEquals(List.of("route"),ConversationHistory.sources(flow,flow.find("commands","route"),ticket));
         assertNull(flow.find("questions","open"));

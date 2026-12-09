@@ -14,19 +14,20 @@ final class ProjectAutomation {
     static String blocker(String code){
         return switch(code){
             case "" -> "";
-            case "server_upgrade" -> "Factory und App für den Projekt-Merger gemeinsam aktualisieren.";
-            case "workspace_failed" -> "Der Merger-Arbeitsbereich konnte nicht vorbereitet werden.";
+            case "server_upgrade" -> "Factory und App für den Integrator gemeinsam aktualisieren.";
+            case "workspace_failed" -> "Der Integrator-Arbeitsbereich konnte nicht vorbereitet werden.";
             case "prompt_unconfirmed" -> "Der Prompt ist bisher weder im OpenCode-Verlauf noch in der Inbox sichtbar.";
-            case "legacy_takeover_required", "worker_missing" -> "Der bestehende Merger muss vor der Factory-Übernahme geprüft werden. Arbeitsstand und Verlauf bleiben erhalten.";
-            case "model_missing" -> "Merger-Modell oder Zugang nicht bereit. Prüfe Default-Modelle und Provider in den Desktop-Settings.";
+            case "legacy_takeover_required", "worker_missing" -> "Die Factory wartet auf die Übernahme des bestehenden Integrators. Arbeitsstand und Verlauf bleiben erhalten.";
+            case "model_missing" -> "Integrator-Modell oder Zugang nicht bereit. Prüfe Default-Modelle und Provider in den Desktop-Settings.";
             case "factory_state" -> "Prüfe zuerst den Factory-Stand unter Synchronisierung.";
             case "paused" -> "Projekt pausiert. Setze die Verarbeitung im Projektmenü fort.";
-            case "busy" -> "Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot.";
-            case "agent_failed", "execution_idle" -> "Setze den Projekt-Merger mit einem Prompt fort. Der Arbeitsstand bleibt erhalten.";
+            case "busy" -> "Der Integrator wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot.";
+            case "agent_failed" -> "Der Integrator-Auftrag ist fehlgeschlagen. Arbeitsstand und Verlauf bleiben erhalten.";
+            case "execution_idle" -> "OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis.";
             case "opencode_unavailable" -> "Die Factory erreicht OpenCode nicht. Ein automatischer Wiederholungsversuch folgt.";
-            case "archive_failed" -> "Der Merger-Verlauf konnte nicht gespeichert werden. Prüfe Factory-Speicher und Log.";
+            case "archive_failed" -> "Der Integrator-Verlauf konnte nicht gespeichert werden. Prüfe Factory-Speicher und Log.";
             case "git_failed" -> "Git-Integration fehlgeschlagen. Prüfe Factory-Log und Git-Speicher. Ein automatischer Wiederholungsversuch folgt.";
-            default -> "Projekt-Merger meldet: "+code;
+            default -> "Integrator meldet: "+code;
         };
     }
     static final class TimelineEntry {
@@ -153,13 +154,13 @@ final class ProjectAutomation {
     }
     static String handoff(String reason){
         return switch(reason){
-            case "release_failed" -> "Factory → Projekt-Engineer: Fehlgeschlagenes Release untersuchen.";
+            case "release_failed" -> "Factory → Integrator: Fehlgeschlagenes Release untersuchen.";
             case "engineer_release" -> "Projekt-Engineer → Factory: Release-Skript ausführen.";
             case "script_changes" -> "Projekt-Engineer → Factory: Skriptänderungen integrieren und validieren.";
-            case "script_conflict" -> "Projekt-Engineer → Projekt-Merger: Konflikt beim Integrieren der Skriptänderungen auflösen.";
+            case "script_conflict" -> "Project Engineer → Integrator: Konflikt beim Integrieren der Skriptänderungen auflösen.";
             case "validation_retry" -> "Projekt-Engineer → Factory: Validierung nach der Diagnose erneut ausführen.";
-            case "product_repair" -> "Projekt-Engineer → Projekt-Merger: Fehlgeschlagenen Integrationskandidaten reparieren.";
-            case "validation_failed" -> "Factory → Projekt-Engineer: Validierung fehlgeschlagen; Skript und Fehlerursache prüfen.";
+            case "product_repair" -> "Factory → Integrator: Fehlgeschlagene Validierung reparieren.";
+            case "validation_failed" -> "Factory → Integrator: Fehlgeschlagene Validierung reparieren.";
             default -> reason;
         };
     }
@@ -179,11 +180,11 @@ final class ProjectAutomation {
             case "running" -> "Validierung läuft";
             case "validated" -> "Validierung erfolgreich";
             case "rechecked" -> "Durch neueren Validierungslauf ersetzt";
-            case "repair_product" -> "Merger repariert den Produktfehler";
-            case "repair_integration" -> "Merger integriert die Skriptreparatur";
-            case "repair_scripts" -> "Projekt-Engineer prüft und repariert das Validierungsskript";
+            case "repair_product" -> "Integrator repariert die fehlgeschlagene Validierung";
+            case "repair_integration" -> "Integrator integriert die Skriptreparatur";
+            case "repair_scripts" -> "Integrator repariert die fehlgeschlagene Validierung";
             case "runner_reconnect" -> "Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt";
-            case "diagnosing" -> "Projekt-Engineer untersucht den Ausführungsfehler";
+            case "diagnosing" -> "Wartet auf den Integrator";
             default -> action;
         };
     }

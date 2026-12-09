@@ -30512,8 +30512,8 @@
             "code": "integration_checkout_blocked",
             "overview": "Validation",
             "labels": {
-              "de": "Merger wird fortgesetzt",
-              "en": "Resuming Merger"
+              "de": "Integrator wird fortgesetzt",
+              "en": "Resuming Integrator"
             },
             "actions": [
               "cancel"
@@ -30593,8 +30593,8 @@
             "code": "merger_exhausted",
             "overview": "Validation",
             "labels": {
-              "de": "Merger benötigt Entscheidung",
-              "en": "Merger needs a decision"
+              "de": "Integrator benötigt Entscheidung",
+              "en": "Integrator needs a decision"
             },
             "actions": [
               "validate",
