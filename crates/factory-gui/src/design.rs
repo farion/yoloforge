@@ -455,7 +455,6 @@ pub fn ticket_pill(ui: &mut egui::Ui, key: &str) -> egui::Response {
 pub enum ListEntryKind {
     Intent,
     Question,
-    Problem,
     Session,
     Memorizer,
     Supervisor,
@@ -463,11 +462,10 @@ pub enum ListEntryKind {
 
 impl ListEntryKind {
     fn show(self, ui: &mut egui::Ui) {
-        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW, WARNING};
+        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW};
         let (icon, label) = match self {
             Self::Intent => (TARGET, crate::tr!("Intent")),
             Self::Question => (QUESTION, crate::tr!("Frage")),
-            Self::Problem => (WARNING, crate::tr!("Problem")),
             Self::Session => (TERMINAL_WINDOW, "Session"),
             Self::Memorizer => (BRAIN, "Memorizer"),
             Self::Supervisor => (EYE, "Supervisor"),
@@ -2244,12 +2242,11 @@ mod tests {
 
     #[test]
     fn list_entry_type_icon_precedes_the_reference_or_title() {
-        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW, WARNING};
+        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW};
         let ctx = egui::Context::default();
         for (kind, icon, reference) in [
             (super::ListEntryKind::Intent, TARGET, "YOLO-25"),
             (super::ListEntryKind::Question, QUESTION, "YOLO-25"),
-            (super::ListEntryKind::Problem, WARNING, "YOLO-25"),
             (super::ListEntryKind::Session, TERMINAL_WINDOW, ""),
             (super::ListEntryKind::Memorizer, BRAIN, ""),
             (super::ListEntryKind::Supervisor, EYE, ""),

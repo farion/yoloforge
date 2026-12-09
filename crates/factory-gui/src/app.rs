@@ -143,7 +143,7 @@ mod indexed_context_tests {
         app.tabs.clear();app.active_tab=0;
         app.snapshot=Some(std::sync::Arc::new(list.clone()));
         app.view_intent(id);
-        assert_eq!(app.opening_indexed_intent,Some((id,None)));
+        assert_eq!(app.opening_indexed_intent,Some((id,None,false)));
         assert!(app.tabs.is_empty(),"A list row must not be mistaken for loaded details");
         app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
             review_outcomes: Default::default(),
@@ -188,7 +188,7 @@ mod indexed_context_tests {
         for _ in 0..3 { draw(&mut app, vec![]); }
         let card = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-flow-task", id)))).unwrap();
         draw(&mut app, crate::tests::click_events(card.center()));
-        assert_eq!(app.opening_indexed_intent, Some((id, None)));
+        assert_eq!(app.opening_indexed_intent, Some((id, None, false)));
         app.backend.emit_for_test(Event::IntentContext(id, Err("Request timed out".into())));
         app.receive();
 
@@ -595,7 +595,7 @@ pub struct App {
     pub(crate) intent_integrations: BTreeMap<TicketId, std::sync::Arc<desktop_reads::IntentIntegration>>,
     pub(crate) intent_review_outcomes: BTreeMap<TicketId, BTreeMap<CommandId, desktop_reads::ReviewOutcome>>,
     intent_phase_poll: Option<(TicketId,Revision,Instant)>,
-    opening_indexed_intent: Option<(TicketId,Option<CommandId>)>,
+    opening_indexed_intent: Option<(TicketId, Option<CommandId>, bool)>,
     pub(crate) session_context_next: BTreeMap<CommandId,u64>,
     pub(crate) session_context_loading: BTreeSet<CommandId>,
     session_context_loaded: BTreeSet<CommandId>,
@@ -1105,7 +1105,7 @@ impl App {
                     self.notice(crate::tr!("Session ist im aktuellen Serverstand nicht verfügbar. Projekt und Verbindung prüfen."));
                 }
             }
-            Target::IntentProblem(project, ticket) => { self.set_project(Some(project)); self.view_intent(ticket); }
+            Target::IntentProblem(project, ticket) => { self.set_project(Some(project)); self.open_intent(ticket, None, true); }
             Target::Session(project, root) => self.open_session(project, root),
             Target::RunDetails(id) => self.read(crate::tr!("Laufdetails …"), format!("/v1/commands/{id}")),
             Target::Release(project, id) => crate::releases::open(self, project, id),
@@ -1912,17 +1912,31 @@ impl App {
     }
 
     pub(crate) fn view_intent_run(&mut self, id: TicketId, execution: Option<CommandId>) {
+        self.open_intent(id, execution, false);
+    }
+
+    fn open_intent(&mut self, id: TicketId, execution: Option<CommandId>, details: bool) {
         if self.snapshot.as_ref().is_some_and(|s| s.server_capabilities.iter()
             .any(|c| c==factory_protocol::desktop_reads::CAPABILITY)) && !self.indexed_contexts.contains(&id) {
             if self.opening_indexed_intent.is_none() {
-                self.opening_indexed_intent=Some((id,execution));
+                self.opening_indexed_intent=Some((id,execution,details));
                 self.intent_context_pending.insert(id);
                 self.backend.intent_context(id,None);
             }
             return;
         }
+        self.finish_open_intent(id, execution, details);
+    }
+
+    fn finish_open_intent(&mut self, id: TicketId, execution: Option<CommandId>, details: bool) -> bool {
         if self.select_intent_tab(id, execution) {
+            if details {
+                self.tabs[self.active_tab - 1].phase_log = Some("intent");
+            }
             self.dialog = None;
+            true
+        } else {
+            false
         }
     }
 
@@ -4026,16 +4040,16 @@ impl App {
                                 }
                             }
                             self.indexed_contexts.insert(id);
-                            if let Some((_,execution))=self.opening_indexed_intent.filter(|(ticket,_)| *ticket==id) {
+                            if let Some((_,execution,details))=self.opening_indexed_intent.filter(|(ticket,_,_)| *ticket==id) {
                                 self.opening_indexed_intent=None;
-                                self.view_intent_run(id,execution);
+                                self.finish_open_intent(id,execution,details);
                             }
                             for tab in self.tabs.iter_mut().filter(|tab|tab.intent==Some(id)) {
                                 tab.remember_phases(phases.clone());
                             }
                         }
                         Err(error) => {
-                            if let Some((_, execution)) = self.opening_indexed_intent.filter(|(ticket, _)| *ticket == id) {
+                            if let Some((_, execution, details)) = self.opening_indexed_intent.filter(|(ticket, _, _)| *ticket == id) {
                                 self.opening_indexed_intent=None;
                                 // The selected Intent can use the compact view and read its
                                 // transcript independently of the additional phase history.
@@ -4043,9 +4057,7 @@ impl App {
                                     self.ticket_for_view(snapshot, id).is_some_and(|ticket|
                                         execution.is_none() || Self::intent_tab_command(snapshot, ticket, execution).is_some())
                                 });
-                                if can_open && self.select_intent_tab(id, execution) {
-                                    self.dialog = None;
-                                } else {
+                                if !can_open || !self.finish_open_intent(id, execution, details) {
                                     self.notice_error(crate::tr!("Intent-Daten konnten nicht geladen werden. Kachel erneut öffnen, um es noch einmal zu versuchen."));
                                 }
                             }

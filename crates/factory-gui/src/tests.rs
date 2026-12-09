@@ -5536,13 +5536,24 @@ fn sidebar_version_opens_about_with_current_version_and_github_link() {
             }
         },
     );
-    draw(&mut app, vec![]);
     let rect = |key| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
+    for _ in 0..3 { draw(&mut app, vec![]); }
+    let viewport = rect("test-sidebar-viewport");
+    if !viewport.contains_rect(rect("test-sidebar-version")) {
+        draw(&mut app, vec![egui::Event::PointerMoved(viewport.center()), egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -1000.0),
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        for _ in 0..30 { draw(&mut app, vec![]); }
+    }
     let about = rect("test-sidebar-version");
+    assert!(viewport.contains_rect(about));
     let hover = draw(&mut app, vec![egui::Event::PointerMoved(about.center())]);
     assert_eq!(hover.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
     draw(&mut app, click_events(about.center()));
     assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::About)));
+    draw(&mut app, vec![]);
     let output = draw(&mut app, vec![]);
     let (image, info, link) = ctx.data_mut(|d| {
         d.get_temp::<(egui::Rect, egui::Rect, egui::Rect)>(egui::Id::new("test-about-layout"))
@@ -6998,7 +7009,11 @@ fn discussion_is_selectable_and_implementation_is_unnumbered() {
     let text = texts(draw(&mut app, vec![]));
     assert!(text.iter().any(|text| text == "Diskussion"));
     assert!(text.iter().any(|text| text == "Implementierung"));
-    assert!(rect(discussion).right() < rect(implementation).left());
+    let (discussion_rect, implementation_rect) = (rect(discussion), rect(implementation));
+    assert!(discussion_rect.bottom() <= implementation_rect.top()
+        || (discussion_rect.y_range().intersects(implementation_rect.y_range())
+            && discussion_rect.right() < implementation_rect.left()),
+        "Discussion must precede implementation in reading order: {discussion_rect:?}, {implementation_rect:?}");
     assert!(!text.iter().any(|text| text.starts_with("Implementierung –")));
 
     let _ = draw(&mut app, click_events(rect(discussion).center()));
@@ -7192,6 +7207,10 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
         assert!(!crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).contains("Versuch 2"));
 
         app.view_intent_run(ticket, Some(agent_id));
+        // Inspect the start of the timeline rather than the live tail.
+        let tab = &mut app.tabs[app.active_tab - 1];
+        tab.follow = false;
+        tab.scroll_to_end = false;
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -7227,13 +7246,30 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
                 command_id: Some(git_id), factory_order: None }], next_before: None,
         }))));
         app.receive();
-        let _ = draw(&mut app, vec![]);
-        let output = draw(&mut app, vec![]);
-        let mut text = Vec::new();
-        for shape in output.shapes {shape_text(&shape.shape,&mut text);}
-        let positions = ["merge-tree", "Git archive", "Factory log entry", "Git-Konflikt erkannt", "OpenCode repair", "Im Factory-Stand übernommen"]
-            .map(|label| text.iter().position(|line| line.contains(label)).unwrap_or_else(|| panic!("{label}: {text:?}")));
-        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
+        let expected = ["merge-tree", "Git archive", "Factory log entry", "Git-Konflikt erkannt",
+            "OpenCode repair", "Im Factory-Stand übernommen"];
+        let visible_steps = |output: egui::FullOutput| {
+            let mut text = Vec::new();
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            text.iter().filter_map(|line| expected.iter().copied().find(|label| line.contains(label))).collect::<Vec<_>>()
+        };
+        draw(&mut app, vec![]);
+        let start = visible_steps(draw(&mut app, vec![]));
+        if size.x < 1000.0 {
+            // A short viewport virtualizes the last rows. Check both ends with
+            // overlapping entries, so neither a gap nor a reordering can pass.
+            assert!(!start.is_empty() && start.len() < expected.len(), "{start:?}");
+            assert_eq!(start, expected[..start.len()]);
+            app.tabs[app.active_tab - 1].scroll_to_end = true;
+            draw(&mut app, vec![]);
+            let end = visible_steps(draw(&mut app, vec![]));
+            assert!(end.len() <= expected.len(), "{end:?}");
+            let first_at_end = expected.len() - end.len();
+            assert!(first_at_end < start.len(), "Expected overlapping rows: {start:?}, {end:?}");
+            assert_eq!(end, expected[first_at_end..]);
+        } else {
+            assert_eq!(start, expected);
+        }
 
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         agent.id = CommandId::new();
@@ -8731,8 +8767,13 @@ fn offline_runner_still_opens_the_exact_orchestrator_session() {
     assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), TicketState::Backlog.label_de());
     app.view_intent(id);
     assert!(app.dialog.is_none());
-    assert_eq!(app.tabs[app.active_tab - 1].root, root);
-    assert!(!app.tabs[0].awaiting_session);
+    let index = app.active_tab - 1;
+    let tab = &app.tabs[index];
+    assert_eq!(tab.root, root);
+    assert_eq!(tab.selected_execution, Some(root));
+    // Routing is selected, but no implementation session has been assigned.
+    assert!(tab.awaiting_session);
+    assert_eq!(crate::project_agents::log_role(&app, index), Some("orchestrator"));
 }
 
 #[test]
@@ -9382,9 +9423,19 @@ fn intent_delete_dialog_fits_its_content_and_only_scrolls_on_overflow() {
 #[test]
 fn offline_intent_restart_is_only_in_the_session_header_menu() {
     let mut app = fixture();
-    let ticket = app.snapshot.as_ref().unwrap().tickets[0].id;
-    let revision = app.snapshot.as_ref().unwrap().tickets[0].revision;
+    use factory_protocol::desktop_reads::{IntentContext, IntentRow, CAPABILITY};
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(CAPABILITY.into());
+    snapshot.runners[0].connection = ConnectionState::Unreachable;
+    let (ticket, revision) = (snapshot.tickets[0].id, snapshot.tickets[0].revision);
+    let context = IntentContext {
+        intent: IntentRow::from_ticket(&snapshot.tickets[0]), commands: snapshot.commands.clone(),
+        streams: snapshot.streams.clone(), questions: vec![], next_before: None,
+        problem: None, integration: None, review_outcomes: Default::default(), runner_offline: true,
+    };
     app.view_intent(ticket);
+    app.backend.emit_for_test(crate::backend::Event::IntentContext(ticket, Ok(context)));
+    app.receive();
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| {
         let output = ctx.run(egui::RawInput {
@@ -9397,18 +9448,18 @@ fn offline_intent_restart_is_only_in_the_session_header_menu() {
     };
     let label = crate::tr!("Auf anderem Runner neu starten …");
     let button = egui::Id::new("test-session-offline-restart");
-    app.offline_restart_revisions.insert(ticket, revision);
+    assert_eq!(app.offline_restart_revisions.get(&ticket), Some(&revision));
     for _ in 0..3 {
         let text = draw(&mut app, vec![]);
         assert!(!text.iter().any(|line| line.contains(crate::tr!("Auf anderem Runner neu starten"))));
     }
     let more: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-session-more"))).unwrap();
-    app.offline_restart_revisions.insert(ticket, Revision(revision.0 + 1));
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].revision = Revision(revision.0 + 1);
     draw(&mut app, click_events(more.center()));
     assert!(!draw(&mut app, vec![]).iter().any(|line| line == label));
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(button)).is_none());
 
-    app.offline_restart_revisions.insert(ticket, revision);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].revision = revision;
     draw(&mut app, vec![]);
     assert!(draw(&mut app, vec![]).iter().any(|line| line == label));
     let restart: egui::Rect = ctx.data(|d| d.get_temp(button)).unwrap();
@@ -10311,13 +10362,17 @@ fn settings_menu_and_copy_use_normal_body_size_and_sidebar_hover_style() {
         1,
         "Section name belongs in the sidebar only"
     );
-    assert_eq!(
-        text.iter()
-            .filter(|t| t.as_str() == crate::tr!("Factory-Einstellungen"))
-            .count(),
-        1,
-        "Settings dialog needs one shared header"
-    );
+    let dialog = ctx.memory(|m| m.area_rect(egui::Id::new("factory-settings-dialog"))).unwrap();
+    let factory_navigation = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-factory-navigation", Page::Settings)))).unwrap();
+    let title_positions: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::Text(t) if t.galley.job.text == crate::tr!("Factory-Einstellungen") => Some(t.pos),
+        _ => None,
+    }).collect();
+    assert_eq!(title_positions.len(), 2, "Only the dialog and shell navigation should use this title");
+    assert_eq!(title_positions.iter().filter(|pos| dialog.contains(**pos)).count(), 1,
+        "Settings dialog needs one shared header: {title_positions:?}");
+    assert_eq!(title_positions.iter().filter(|pos| factory_navigation.contains(**pos)).count(), 1,
+        "The shell retains its own navigation label: {title_positions:?}");
     assert!(
         hover,
         "Settings must retain the sidebar hover color through the modal fade-in"
@@ -11275,7 +11330,7 @@ fn opencode_question_answers_show_pending_delivery_and_permissions_without_hidde
 }
 
 #[test]
-fn opencode_shows_the_runner_failure_when_no_message_was_archived() {
+fn opencode_shows_the_runner_failure_but_recovery_only_appears_in_intent_details() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -11289,14 +11344,37 @@ fn opencode_shows_the_runner_failure_when_no_message_was_archived() {
     command.result = Some(CommandOutput::Agent { agent });
     snapshot.tickets[0].execution_command = Some(root);
     snapshot.tickets[0].prompt = Some("Ursprünglicher Prompt trotz Startfehler".into());
-    app.open_session(project, root);
+    snapshot.tickets[0].status = TicketState::Blocked;
+    let ticket = snapshot.tickets[0].id;
+    let reason = "Die automatische Fortsetzung ist fehlgeschlagen.";
+    snapshot.intent_problems.push(IntentProblem {
+        ticket_id: ticket, command_id: root, reason: reason.into(), solution: None, mcp: None,
+    });
+    app.view_intent_run(ticket, Some(root));
     let ctx = app.backend.context().clone();
-    let output = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
-    let mut text = vec![];
-    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    let draw = |app: &mut App| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 700.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let text = draw(&mut app);
     assert!(text.iter().any(|line| line.contains("Worktree dieser Session")), "{text:?}");
     assert!(text.iter().any(|line| line == "Factory · Fehlgeschlagen"), "{text:?}");
     assert!(text.iter().any(|line| line.contains("Ursprünglicher Prompt trotz Startfehler")), "{text:?}");
+    let retry = crate::tr!("Erneut einreihen");
+    assert!(!text.iter().any(|line| line == reason || line == retry), "{text:?}");
+    assert!(app.dialog.is_none());
+
+    app.navigate(Target::IntentProblem(project, ticket));
+    assert_eq!(app.tabs[app.active_tab - 1].phase_log, Some("intent"));
+    let text = draw(&mut app);
+    assert!(text.iter().any(|line| line == reason), "{text:?}");
+    assert!(text.iter().any(|line| line == retry), "{text:?}");
+    assert!(app.dialog.is_none());
 }
 
 fn opencode_indicator(ctx: &egui::Context) -> (egui::Rect, bool) {

@@ -4335,19 +4335,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 bindIntentAcceptButton(titleAccept,flow,namedIntent);
                 String title=namedIntent==null?(run!=null?sessionTitle(run):"OpenCode"):IntentFlow.field(namedIntent,"intent_title");
                 if(phaseStrip!=null)updatePhaseTabs(flow,namedIntent);
-                IntentRecovery recovery=IntentRecovery.resolve(flow,ticket,online,flow::problemOpen);
                 List<JSONObject> clarifications=finishedIntent(namedIntent)?List.of():flow.intentClarifications(namedIntent);
-                String blockerDetail="";
-                if(IntentFlow.intentHasBlocker(ticket)&&(recovery==null||IntentFlow.field(recovery.problem(),"reason").isBlank())){
-                    blockerDetail=flow.intentBlockerDetail(ticket);
-                    if(blockerDetail.isEmpty()&&clarifications.isEmpty()&&!loadingIntentContext)
-                        blockerDetail=getString(R.string.intent_blocked_without_error_details);
-                }
                 String followupStatus=reopeningImplementation&&reopeningRevision>0
                     ?IntentFlow.implementationFollowupStatus(ticket,reopeningRevision):"";
                 String key=online+"/"+loadingIntentContext+"/"+IntentFlow.field(ticket,"revision")+"/"+(run==null?"waiting":"session")+"\n"+title+"\n"+status+"\n"+followupStatus+"\n"+
                     IntentFlow.field(namedIntent,"id")+"\n"+IntentFlow.field(namedIntent,"intent_title_requested_unix_ms")+
-                    (recovery==null?"":"\n"+recovery.renderKey())+clarifications+"\n"+blockerDetail;
+                     clarifications;
                 if(!key.equals(infoKey)){
                     infoKey=key;info.removeAllViews();
                     clarificationDrafts.forEach(Runnable::run);inlineDrafts.removeAll(clarificationDrafts);clarificationDrafts.clear();
@@ -4369,12 +4362,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     int start=inlineDrafts.size();
                     for(JSONObject question:clarifications)inlineQuestion(question,info);
                     clarificationDrafts.addAll(inlineDrafts.subList(start,inlineDrafts.size()));
-                    if(!blockerDetail.isEmpty()){
-                        TextView detail=label(MainActivity.this,blockerDetail,14,RED);
-                        detail.setTextIsSelectable(true);
-                        addControl(info,detail,true);
-                    }
-                    if(recovery!=null)renderIntentRecovery(info,recovery,ticket);
+                    info.setVisibility(info.getChildCount()==0?View.GONE:View.VISIBLE);
                 }
                 if(passive){
                     controls=null;updateFactoryNotice("");updateEditor(null,null,null);
@@ -4435,12 +4423,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         private void renderPassive(){
             boolean details=intentPane==IntentPane.INTENT;
+            IntentRecovery recovery=null;
+            String blockerDetail="";
+            if(details){
+                IntentFlow flow=new IntentFlow(snapshot);
+                recovery=IntentRecovery.resolve(flow,ticket,online,flow::problemOpen);
+                if(IntentFlow.intentHasBlocker(ticket)&&(recovery==null||IntentFlow.field(recovery.problem(),"reason").isBlank())){
+                    blockerDetail=flow.intentBlockerDetail(ticket);
+                    if(blockerDetail.isEmpty()&&flow.intentClarifications(ticket).isEmpty()&&!loadingIntentContext)
+                        blockerDetail=getString(R.string.intent_blocked_without_error_details);
+                }
+            }
             String key=details+"/"+online+"/"+IntentFlow.field(ticket,"revision")+"/"+intentReadError+"/"+
                 (details?IntentFlow.field(intentPayload,"revision")+"/"+IntentFlow.field(intentSettings,"revision")+"/"+intentSettingsUnavailable
+                    +"\n"+blockerDetail+"\n"+(recovery==null?"":recovery.renderKey())
                     :(integrationLogReadAt>0)+"/"+integrationLog.keySet());
             if(key.equals(passiveRenderKey))return;
             passiveRenderKey=key;messages.removeAllViews();
             if(details){
+                if(!blockerDetail.isEmpty())intentIntegrationLabel(messages,blockerDetail,RED);
+                if(recovery!=null)renderIntentRecovery(messages,recovery,ticket);
                 intentIntegrationLabel(messages,"Prompt",TEXT);
                 if(intentPayload!=null&&intentPayload.optLong("revision")>=ticket.optLong("revision")){
                     List<String> names=new ArrayList<>();
