@@ -141,7 +141,6 @@ pub(crate) enum DisplayRow<'a> {
     Original(&'a TranscriptRow),
     MessageSlice(CommandId, &'a ArchivedMessage, Range<usize>, bool),
     Activity(Vec<Activity<'a>>),
-    Thinking(&'a ArchivedMessage),
 }
 
 fn message_identity(entry: &ArchivedMessage) -> (Option<&str>,u64) {
@@ -157,7 +156,6 @@ impl DisplayRow<'_> {
             Self::Original(TranscriptRow::Question(q)) => egui::Id::new(("question", q.id)),
             Self::Original(TranscriptRow::Factory(step)) => egui::Id::new(("factory", step.key())),
             Self::MessageSlice(_, entry, range, _) => egui::Id::new(("slice", message_identity(entry), range.start)),
-            Self::Thinking(entry) => egui::Id::new(("thinking", message_identity(entry))),
             Self::Activity(items) => {
                 // Prepending can extend a group at its beginning, not its end.
                 let last = items.last().unwrap();
@@ -300,13 +298,13 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
             display.push(DisplayRow::Activity(std::mem::take(pending)));
         }
     }
-    for (row_index, row) in rows.iter().enumerate() {
+    for row in rows {
         if let TranscriptRow::Message(command, entry) = row {
+            let message = &entry.message;
             if !versions {
                 if pending.last().is_some_and(|activity| activity.command != *command) {
                     flush(&mut display, &mut pending);
                 }
-                let message = &entry.message;
                 let kind = match message["type"].as_str().or(message["role"].as_str()) {
                     Some("system" | "skill") => Some(ActivityKind::Instruction),
                     Some("synthetic") if background_shell_result(message).is_some() => {
@@ -329,17 +327,18 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                     pending.push(Activity { command: *command, entry, part: None, value: message, kind });
                     continue;
                 }
+            }
+            if versions {
                 if message["type"].as_str().or(message["role"].as_str()) == Some("assistant") {
                     let parts = parts(message);
-                    let has_tail = response_footer(message, &parts).is_some()
-                        || !message["error"].is_null() || !message["retry"].is_null()
-                        || !message["_factory_turn_marker"]["error"].is_null()
-                        || message[ARCHIVE_FILES_KEY].as_array().is_some_and(|files| !files.is_empty())
-                        || !archive_inline_files(message).is_empty();
-                    // Ciphertext-only parts are transient status, not activity boundaries.
-                    let thinking = row_index + 1 == rows.len() && !has_tail
-                        && message["finish"].is_null() && message["time"]["completed"].is_null()
-                        && matches!(parts.last(), Some(Part::EncryptedReasoning));
+                    if encrypted_reasoning_only(&parts) && !has_response_tail(message, &parts) {
+                        continue;
+                    }
+                }
+            } else {
+                if message["type"].as_str().or(message["role"].as_str()) == Some("assistant") {
+                    let parts = parts(message);
+                    let has_tail = has_response_tail(message, &parts);
                     if parts.iter().any(|part| matches!(part, Part::Tool(_))) {
                         let mut start = None;
                         for (index, part) in parts.iter().enumerate() {
@@ -369,13 +368,9 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                             flush(&mut display, &mut pending);
                             display.push(DisplayRow::MessageSlice(*command, entry, start.unwrap_or(parts.len())..parts.len(), true));
                         }
-                    } else if has_tail || parts.is_empty() || parts.iter().any(|part| !matches!(part, Part::EncryptedReasoning)) {
+                    } else if has_tail || !encrypted_reasoning_only(&parts) {
                         flush(&mut display, &mut pending);
                         display.push(DisplayRow::Original(row));
-                    }
-                    if thinking {
-                        flush(&mut display, &mut pending);
-                        display.push(DisplayRow::Thinking(entry));
                     }
                     continue;
                 }
@@ -386,6 +381,18 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
     }
     flush(&mut display, &mut pending);
     display
+}
+
+fn encrypted_reasoning_only(parts: &[Part<'_>]) -> bool {
+    !parts.is_empty() && parts.iter().all(|part| matches!(part, Part::EncryptedReasoning))
+}
+
+fn has_response_tail(message: &Value, parts: &[Part<'_>]) -> bool {
+    response_footer(message, parts).is_some()
+        || !message["error"].is_null() || !message["retry"].is_null()
+        || !message["_factory_turn_marker"]["error"].is_null()
+        || message[ARCHIVE_FILES_KEY].as_array().is_some_and(|files| !files.is_empty())
+        || !archive_inline_files(message).is_empty()
 }
 
 fn activity_summary(items: &[Activity<'_>]) -> String {
@@ -1208,10 +1215,10 @@ pub fn parts(message: &Value) -> Vec<Part<'_>> {
                 }
                 Some("reasoning") => {
                     match part["text"].as_str() {
-                        Some("") if part["native"]["reasoningEncryptedContent"].as_str()
+                        Some("") | None if part["native"]["reasoningEncryptedContent"].as_str()
                             .is_some_and(|encrypted| !encrypted.is_empty()) =>
                         {
-                            // This V2 part is not empty even when it has no readable text.
+                            // Keep the index for slicing and avoid the raw-message fallback.
                             out.push(Part::EncryptedReasoning);
                         }
                         Some("") => {}
@@ -1902,10 +1909,6 @@ pub fn show_display_row(
             });
         }
         DisplayRow::Activity(items) => return activity_group(ui, items).clicked(),
-        DisplayRow::Thinking(_) => log_line(ui, LOG_INSET, |ui| {
-            let label = RichText::new(crate::tr!("Überlege …")).monospace().color(MUTED);
-            ui.add(egui::Label::new(label).selectable(false));
-        }),
     }
     false
 }
