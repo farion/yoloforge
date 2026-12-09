@@ -337,6 +337,17 @@ mod tests {
     }
 
     #[test]
+    fn stateless_workspace_failure_history_keeps_the_storage_cause() {
+        let mut row = history_row();
+        row.command_kind = Some("prepare_workspace".into());
+        row.agent_role = None;
+        row.reason = Some("Cannot create the linked Git worktree: No space left on device".into());
+        let (message, level) = summarize(&row).unwrap();
+        assert!(message.contains("No space left on device"));
+        assert_eq!(level, TaskHistoryLevel::Error);
+    }
+
+    #[test]
     fn recovery_failure_history_preserves_concrete_error() {
         let mut row = history_row();
         row.kind = "publication.recovery_failed".into();

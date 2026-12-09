@@ -94,6 +94,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn workspace_health_probes_writes_and_reports_missing_storage_without_leaving_files() {
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(workspace_error(directory.path()), None);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+        let error = workspace_error(&directory.path().join("missing")).unwrap();
+        assert!(error.starts_with("Workspace storage unavailable:"));
+        assert!(!directory.path().join("missing").exists());
+    }
+
+    #[test]
     fn telemetry_does_not_count_threads_as_independent_processes() {
         assert!(!refresh_kind().tasks());
         let mut system = System::new();
