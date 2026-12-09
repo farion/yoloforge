@@ -49,6 +49,7 @@ final class FactoryStyle {
         });
     }
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
+    static final int FLOW_ACTION_TEXT=0xffadd8ff;
     static final int FLOW_TITLE_SIZE=14, FLOW_META_SIZE=12;
     static final int LIST_CARD_TITLE_SIZE=16, LIST_CARD_DETAIL_SIZE=14;
 

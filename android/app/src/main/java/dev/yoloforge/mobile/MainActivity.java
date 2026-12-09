@@ -1898,14 +1898,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return spec==null?"":spec.optString("role");
     }
 
-    private static final String[][] PROJECT_AGENTS={
-        {"orchestrator","Orchestrator","Ordnet Intents ein und wählt den nächsten Schritt."},
-        {"implementer","Implementer","Setzt die Änderungen eines Intents um."},
-        {"reviewer","Reviewer","Prüft das Ergebnis eines Intents."},
-        {"merger","Integrator","Integriert geprüfte Änderungen."},
-        {"memorizer","Memorizer","Speichert wiederverwendbare Erkenntnisse."},
-        {"supervisor","Supervisor","Prüft laufende Arbeit auf Blockaden."},
-        {"engineer","Engineer","Betreut Projektprüfungen und Releases."}
+    private record ProjectAgent(String key,String name,int icon,String description) {}
+    private record ProjectAgentStatus(String label,int color) {}
+    private static final ProjectAgent[] PROJECT_AGENTS={
+        new ProjectAgent("orchestrator","Orchestrator",R.drawable.ic_funnel_simple,"Ordnet Intents ein und wählt den nächsten Schritt."),
+        new ProjectAgent("implementer","Implementer",R.drawable.ic_pencil_simple,"Setzt die Änderungen eines Intents um."),
+        new ProjectAgent("reviewer","Reviewer",R.drawable.ic_shield_check,"Prüft das Ergebnis eines Intents."),
+        new ProjectAgent("merger","Integrator",R.drawable.ic_plugs_connected,"Integriert geprüfte Änderungen."),
+        new ProjectAgent("memorizer","Memorizer",R.drawable.ic_tray,"Speichert wiederverwendbare Erkenntnisse."),
+        new ProjectAgent("supervisor","Supervisor",R.drawable.ic_pulse,"Prüft laufende Arbeit auf Blockaden."),
+        new ProjectAgent("engineer","Engineer",R.drawable.ic_gear,"Betreut Projektprüfungen und Releases.")
     };
     private void projectAgents(){
         if(projectId==null){projectPage(null);return;}
@@ -1925,34 +1927,72 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(current.equals(previous))return;
             cards.removeAllViews();
             List<JSONObject> all=records(data.optJSONArray("sessions"));
-            for(String[] role:PROJECT_AGENTS){
-                List<JSONObject> assignments=records(data.optJSONArray(role[0]));
-                List<JSONObject> sessions=new ArrayList<>(all);sessions.removeIf(s->!role[0].equals(s.optString("role")));
+            for(ProjectAgent role:PROJECT_AGENTS){
+                List<JSONObject> assignments=records(data.optJSONArray(role.key()));
+                List<JSONObject> sessions=new ArrayList<>(all);sessions.removeIf(s->!role.key().equals(s.optString("role")));
                 JSONObject latest=sessions.isEmpty()?null:sessions.get(0);
-                boolean scoped=role[0].equals("implementer")||role[0].equals("reviewer");
-                String state=scoped?assignments.size()+" aktiv · im Rahmen eines Intents":latest==null?"Noch keine Session":switch(latest.optString("state")){
-                    case "accepted" -> "In Arbeit";
-                    case "waiting_input" -> "Wartet auf Eingabe";
-                    case "finalizing" -> "Wird abgeschlossen";
-                    case "pending" -> "Wartet auf Start";
-                    case "failed" -> "Letzter Lauf fehlgeschlagen";
-                    default -> "Bereit";
-                };
-                JSONObject cleanup=IntentFlow.child(data.optJSONObject("cleanup"),role[0]);
-                String deletion=cleanup==null?"":"\n"+cleanup.optInt("pending")+" Sessions warten auf Löschung"
-                    +(cleanup.isNull("error")?"":" · "+cleanup.optString("error"));
-                Button tile=FactoryStyle.button(this,role[1]+"\n"+role[2]+"\n"+state+deletion,false);
-                tile.setContentDescription(role[1]);
-                addControl(cards,tile,true);
-                tile.setOnClickListener(v->{
-                    if(scoped)agentAssignments(role[1],assignments);
-                    else if(latest!=null)openAgentSession(project,role[0],role[1],latest,sessions);
-                    else if("engineer".equals(role[0]))openProjectEngineer(project);
-                    else if("merger".equals(role[0]))projectMerger(project);
-                    else new AlertDialog.Builder(this).setTitle(role[1]).setMessage(state).setPositiveButton("Schließen",null).show();
+                boolean scoped=role.key().equals("implementer")||role.key().equals("reviewer");
+                ProjectAgentStatus status=projectAgentStatus(scoped,assignments.size(),latest);
+                JSONObject cleanup=IntentFlow.child(data.optJSONObject("cleanup"),role.key());
+                addAgentCard(cards,role,status,cleanup,()->{
+                    if(scoped)agentAssignments(role.name(),assignments);
+                    else if(latest!=null)openAgentSession(project,role.key(),role.name(),latest,sessions);
+                    else if("engineer".equals(role.key()))openProjectEngineer(project);
+                    else if("merger".equals(role.key()))projectMerger(project);
+                    else new AlertDialog.Builder(this).setTitle(role.name()).setMessage(status.label()).setPositiveButton("Schließen",null).show();
                 });
             }
         });
+    }
+    private static ProjectAgentStatus projectAgentStatus(boolean scoped,int count,JSONObject latest){
+        if(scoped)return new ProjectAgentStatus(count+" aktiv · im Rahmen eines Intents",count==0?MUTED:BLUE);
+        if(latest==null)return new ProjectAgentStatus("Noch keine Session",MUTED);
+        return switch(latest.optString("state")){
+            case "accepted" -> new ProjectAgentStatus("In Arbeit",BLUE);
+            case "waiting_input" -> new ProjectAgentStatus("Wartet auf Eingabe",AMBER);
+            case "finalizing" -> new ProjectAgentStatus("Wird abgeschlossen",BLUE);
+            case "pending" -> new ProjectAgentStatus("Wartet auf Start",PURPLE);
+            case "failed" -> new ProjectAgentStatus("Letzter Lauf fehlgeschlagen",RED);
+            default -> new ProjectAgentStatus("Bereit",GREEN);
+        };
+    }
+    private void addAgentCard(LinearLayout list,ProjectAgent role,ProjectAgentStatus status,JSONObject cleanup,Runnable open){
+        LinearLayout card=newIntentCard(status.color()==MUTED?LINE:status.color());
+        LinearLayout header=new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon=new ImageView(this);
+        icon.setImageResource(role.icon());
+        icon.setColorFilter(FLOW_ACTION_TEXT);
+        icon.setPadding(dp(5),dp(5),dp(5),dp(5));
+        icon.setBackground(fill(this,SELECTED,6));
+        var iconParams=new LinearLayout.LayoutParams(dp(28),dp(28));
+        iconParams.setMarginEnd(dp(8));header.addView(icon,iconParams);
+        TextView title=label(this,role.name(),LIST_CARD_TITLE_SIZE,TEXT);
+        title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        header.addView(title);card.addView(header);
+
+        TextView badge=intentCardStatusPill(this,"",status.label(),status.color());
+        var badgeParams=new LinearLayout.LayoutParams(-2,-2);
+        badgeParams.topMargin=dp(4);card.addView(badge,badgeParams);
+        badge.setOnClickListener(v->card.performClick());badge.setFocusable(false);
+        TextView description=label(this,role.description(),LIST_CARD_DETAIL_SIZE,MUTED);
+        var descriptionParams=new LinearLayout.LayoutParams(-1,-2);
+        descriptionParams.topMargin=dp(4);card.addView(description,descriptionParams);
+
+        String accessibility=role.name()+". "+status.label()+". "+role.description();
+        if(cleanup!=null){
+            String pending=cleanup.optInt("pending")+" Sessions warten auf Löschung";
+            card.addView(label(this,pending,FLOW_META_SIZE,MUTED));
+            accessibility+=" "+pending+".";
+            if(!cleanup.isNull("error")){
+                String error=cleanup.optString("error");
+                card.addView(label(this,error,LIST_CARD_DETAIL_SIZE,RED));
+                accessibility+=" "+error;
+            }
+        }
+        card.setContentDescription(accessibility);
+        for(int i=0;i<card.getChildCount();i++)card.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        addClickableIntentCard(list,card,open);
     }
     private void readProjectAgents(String project,int started,java.util.function.Consumer<JSONObject> render){
         background(()->{
@@ -2323,13 +2363,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return body;
     }
     private void finishIntentCard(LinearLayout list,LinearLayout card,TextView body,boolean overview,Runnable open){
-        card.setFocusable(true);card.setOnClickListener(v->open.run());
         if(!overview){
             // The title's tooltip makes it handle touch events itself.
             body.setOnClickListener(v->card.performClick());
             body.setFocusable(false);
             body.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
+        addClickableIntentCard(list,card,open);
+    }
+    private void addClickableIntentCard(LinearLayout list,LinearLayout card,Runnable open){
+        card.setFocusable(true);card.setOnClickListener(v->open.run());
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
         params.bottomMargin=dp(10);list.addView(card,params);
     }

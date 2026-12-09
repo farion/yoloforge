@@ -559,6 +559,7 @@
   "Projektaktivität": ["Projektaktivität", "Project activity"],
   "Agenten": ["Agenten", "Agents"],
   "Ordnet Intents ein und wählt den nächsten Schritt.": ["Ordnet Intents ein und wählt den nächsten Schritt.", "Classifies intents and chooses the next step."],
+  "Agenten konnten nicht geladen werden.": ["Agenten konnten nicht geladen werden.", "Could not load agents."],
   "Setzt die Änderungen eines Intents um.": ["Setzt die Änderungen eines Intents um.", "Implements the changes for an intent."],
   "Prüft das Ergebnis eines Intents.": ["Prüft das Ergebnis eines Intents.", "Reviews an intent’s result."],
   "Integriert geprüfte Änderungen.": ["Integriert geprüfte Änderungen.", "Integrates reviewed changes."],

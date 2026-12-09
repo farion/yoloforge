@@ -3852,18 +3852,60 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     });
     app.set_page(Page::ProjectActivity);
     let ctx = app.backend.context().clone();
-    let draw = |app: &mut App| ctx.run(egui::RawInput {
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360., 900.))),
+        events,
         ..Default::default()
     }, |ctx| app.draw_shell(ctx));
-    let _ = draw(&mut app);
+    let _ = draw(&mut app, vec![]);
     let mut text = Vec::new();
-    for shape in draw(&mut app).shapes { shape_text(&shape.shape, &mut text); }
-    for role in ["Orchestrator", "Implementer", "Reviewer", "Integrator", "Memorizer", "Supervisor", "Engineer"] {
-        assert!(text.iter().any(|label| label.starts_with(&format!("{role}\n"))), "missing tile: {role}");
+    for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
+    use egui_phosphor::regular as icons;
+    let card = |role: &'static str| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap();
+    for (role, icon) in [("Orchestrator", icons::FUNNEL_SIMPLE), ("Implementer", icons::PENCIL_SIMPLE),
+        ("Reviewer", icons::SHIELD_CHECK), ("Integrator", icons::PLUGS_CONNECTED), ("Memorizer", icons::TRAY),
+        ("Supervisor", icons::PULSE), ("Engineer", icons::GEAR)] {
+        assert!(text.iter().any(|label| label == role), "missing tile: {role}");
+        assert!(text.iter().any(|label| label == icon), "missing icon: {role}");
     }
-    assert!(text.iter().any(|label| label.starts_with("Implementer\n") && label.contains("1 aktiv")));
-    assert!(text.iter().any(|label| label.starts_with("Reviewer\n") && label.contains("0 aktiv")));
+    assert!(text.iter().any(|label| label == "1 aktiv · im Rahmen eines Intents"));
+    assert!(text.iter().any(|label| label == "0 aktiv · im Rahmen eines Intents"));
+    let first = card("orchestrator");
+    let second = card("implementer");
+    let third = card("reviewer");
+    assert_eq!(first.top(), second.top());
+    assert_eq!(second.top(), third.top());
+    assert!((first.width() - second.width()).abs() < 1.0);
+    assert!((second.left() - first.right() - design::FLOW_COLUMN_GAP).abs() < 1.0);
+    assert!((third.left() - second.right() - design::FLOW_COLUMN_GAP).abs() < 1.0);
+    assert!(card("merger").top() > first.bottom().max(second.bottom()).max(third.bottom()));
+
+    let _ = draw(&mut app, click_events(second.left_center() + egui::vec2(6.0, 0.0)));
+    let mut text = Vec::new();
+    for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|label| label == "Assigned intent"));
+}
+
+#[test]
+fn agents_dashboard_wraps_into_fewer_columns_at_narrow_widths() {
+    let mut app = fixture();
+    crate::project_agents::set_test_data(&mut app, Default::default());
+    let ctx = app.backend.context().clone();
+    for (width, columns) in [(360.0, 1), (500.0, 2), (760.0, 3)] {
+        let _ = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1000.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| crate::project_agents::show(&mut app, ui));
+        });
+        let rects = ["orchestrator", "implementer", "reviewer", "merger", "memorizer", "supervisor", "engineer"]
+            .map(|role| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap());
+        for row in rects.chunks(columns) {
+            assert!(row.iter().all(|rect| rect.top() == row[0].top() && rect.right() <= width));
+            assert!(row.windows(2).all(|pair| pair[0].right() < pair[1].left()));
+        }
+        assert!(rects[columns].top() > rects[0].bottom());
+    }
 }
 
 #[test]
