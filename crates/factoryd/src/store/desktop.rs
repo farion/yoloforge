@@ -614,15 +614,16 @@ impl Store {
         // Resolve the explicit Intent even before a RunAgent command has been assigned to it.
         let mut stmt = db.prepare(&format!("SELECT intent.status,intent.awaiting_title,
             CASE
+                WHEN d.state='archived' THEN 'closed'
+                WHEN d.state='archiving' THEN 'paused'
                 WHEN closed.root_command_id IS NOT NULL THEN 'closed'
-                WHEN turn.status IS NOT NULL THEN turn.status
                 WHEN d.preparation_failed THEN 'failed'
-                WHEN d.root_command_id IS NULL AND d.current_command_id IS NOT NULL THEN 'working'
+                WHEN turn.status IS NOT NULL THEN turn.status
                 ELSE 'idle'
             END
             FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS tab(project,root,intent,position)
             LEFT JOIN directs d ON d.id=tab.root AND d.project_id=tab.project
-            LEFT JOIN commands root ON root.id=COALESCE(d.root_command_id,tab.root)
+            LEFT JOIN commands root ON root.id=COALESCE(d.root_command_id,d.current_command_id,tab.root)
             LEFT JOIN streams stream ON stream.id=root.stream_id AND stream.project_id=tab.project
             LEFT JOIN command_agents agent ON agent.command_id=root.id
             LEFT JOIN session_closures closed ON closed.root_command_id=root.id AND stream.id IS NOT NULL
@@ -631,10 +632,13 @@ impl Store {
                     WHEN termination.state='stopped' THEN 'stopped'
                     WHEN termination.state IS NOT NULL THEN 'stopping'
                     WHEN control.state<>'released' THEN 'paused'
+                    WHEN d.id IS NOT NULL AND c.state IN ('pending','accepted')
+                        AND NOT (c.runner_id=ANY($4::text[])) THEN 'waiting_runner'
                     WHEN c.state='pending' THEN 'queued'
                     WHEN c.state='failed' OR progress.phase IN ('failed','interrupted') THEN 'failed'
                     WHEN c.state='succeeded' OR progress.phase='succeeded' THEN 'done'
                     WHEN c.runner_id<>$5 AND NOT (c.runner_id=ANY($4::text[])) THEN 'waiting_runner'
+                    WHEN c.kind='prepare_workspace' THEN 'queued'
                     WHEN (c.runner_id=$5 OR c.runner_id=ANY($4::text[])) AND {LIVE_AGENT_SQL} THEN 'working'
                     WHEN EXISTS (SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
                         AND NOT (q.state='pending' AND q.orchestration_note=$6)
@@ -655,7 +659,8 @@ impl Store {
                 LEFT JOIN controls control ON control.stream_id=c.stream_id
                 LEFT JOIN runtime_terminations termination ON termination.command_id=c.id
                 LEFT JOIN command_progress progress ON progress.command_id=c.id
-                WHERE stream.id IS NOT NULL AND c.kind='run_agent'
+                WHERE stream.id IS NOT NULL AND (CASE WHEN d.id IS NOT NULL THEN d.current_command_id=c.id
+                    ELSE c.kind='run_agent' END)
                 ORDER BY c.rowid DESC NULLS LAST LIMIT 1
             ) turn ON true
             LEFT JOIN LATERAL (

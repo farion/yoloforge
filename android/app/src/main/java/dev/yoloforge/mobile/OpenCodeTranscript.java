@@ -352,11 +352,15 @@ final class OpenCodeTranscript {
         user(text,instructions,false);
     }
     private void user(String text,String instructions,boolean factoryOrder){
+        user(text,instructions,factoryOrder,factoryOrder?PURPLE:BLUE);
+    }
+    void submittedPrompt(String text,int marker){user(text,"",false,marker);}
+    private void user(String text,String instructions,boolean factoryOrder,int color){
         if(text.isEmpty()&&instructions.isEmpty())return;
         LinearLayout block=new LinearLayout(context);block.setBackgroundColor(factoryOrder?FACTORY_BACKGROUND:CELL);
         block.setBaselineAligned(false);
         String key=blockKey();block.setTag(key);
-        View marker=new View(context);marker.setBackgroundColor(factoryOrder?PURPLE:BLUE);
+        View marker=new View(context);marker.setBackgroundColor(color);
         block.addView(marker,new LinearLayout.LayoutParams(dp(6),-1));
         LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(12),0,dp(12),0);

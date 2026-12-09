@@ -2475,7 +2475,7 @@ impl QuestionAnswer {
 #[derive(Default)]
 pub(crate) struct SessionPromptFooter {
     pub(crate) details: String,
-    pub(crate) status: Option<&'static str>,
+    pub(crate) status: Option<(&'static str, egui::Color32)>,
     pub(crate) discussion: Option<(CommandId, Option<&'static str>)>,
     pub(crate) discussion_action: Option<DiscussionAction>,
     indicator: Option<crate::conversation::WorkingIndicator>,
@@ -2505,11 +2505,18 @@ impl SessionPromptFooter {
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui));
-                let details = self.status.into_iter().chain((!self.details.is_empty()).then_some(self.details.as_str()))
-                    .collect::<Vec<_>>().join(" · ");
-                if !details.is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(&details).monospace().color(MUTED)).truncate())
-                        .on_hover_text(&details);
+                if let Some((label, color)) = self.status {
+                    let mut details = egui::text::LayoutJob::default();
+                    let font_id = egui::TextStyle::Monospace.resolve(ui.style());
+                    details.append(label, 0., egui::TextFormat { font_id: font_id.clone(), color, ..Default::default() });
+                    if !self.details.is_empty() {
+                        details.append(&format!(" · {}", self.details), 0., egui::TextFormat { font_id, color: MUTED, ..Default::default() });
+                    }
+                    let tooltip = details.text.clone();
+                    ui.add(egui::Label::new(details).truncate()).on_hover_text(tooltip);
+                } else if !self.details.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(&self.details).monospace().color(MUTED)).truncate())
+                        .on_hover_text(&self.details);
                 }
             });
             response
@@ -3357,7 +3364,7 @@ impl FormDialog {
         } else if self.path.starts_with("/v1/projects/") && self.path.ends_with("/session-limit") {
             let mut limit = self.body["max_sessions"].as_u64()
                 .unwrap_or_else(|| u64::from(default_session_limit()));
-            design::settings_field(ui, crate::tr!("Gleichzeitig arbeitende Sessions"), |ui| {
+            design::settings_field(ui, crate::tr!("Gleichzeitig arbeitende Factory-Sessions"), |ui| {
                 let viewport = ui.ctx().content_rect();
                 let anchor = ui.cursor().top();
                 let room = (anchor - viewport.top())
@@ -4576,7 +4583,7 @@ fn field_label(key: &str) -> &str {
         "runner_ids" => "Runner-IDs",
         "runner_id" => "Runner-ID",
         "max_parallel" => crate::tr!("Maximal parallele Aufträge"),
-        "max_sessions" => crate::tr!("Maximal arbeitende Sessions"),
+        "max_sessions" => crate::tr!("Maximal arbeitende Factory-Sessions"),
         "evaluation_budget" => crate::tr!("Auswertungsbudget"),
         "interval_seconds" => crate::tr!("Intervall in Sekunden"),
         "stream_id" => crate::tr!("Arbeitsbereich-ID"),

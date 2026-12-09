@@ -1,4 +1,4 @@
-use crate::{app::{App, AMBER, MUTED, RED}, design, dialogs::{Dialog,TaskDialog}, model::*};
+use crate::{app::{App, AMBER, BLUE, MUTED, PURPLE, RED}, design, dialogs::{Dialog,TaskDialog}, model::*};
 use factory_core::*;
 use factory_protocol::{directs::*, models::ModelSelection, AnswerQuestion, Snapshot};
 use serde_json::json;
@@ -40,24 +40,60 @@ pub(crate) fn card_title<'a>(s: &'a Snapshot, direct: &Direct) -> &'a str {
     }).unwrap_or(crate::tr!("Manuelle Session"))
 }
 
-pub(crate) fn status(s: &Snapshot, direct: &Direct) -> (&'static str, egui::Color32) {
+pub(crate) fn activity(label: &'static str, color: egui::Color32, working: bool) -> design::SessionTabStatus {
+    design::SessionTabStatus { label: Some(label), glyph: design::labeled_status_icon(label, color), color, working }
+}
+
+pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Succeeded || command.state == CommandState::Accepted
+        && command.agent_progress.as_ref().is_some_and(|p|
+            matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput | AgentPhase::Finalizing | AgentPhase::Succeeded))
+}
+
+pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, ended: bool) -> design::SessionTabStatus {
+    let active = |label| activity(label, BLUE, true);
+    let input = || activity(crate::tr!("Eingabe nötig"), AMBER, false);
+    let failed = || activity(crate::tr!("Fehlgeschlagen"), RED, false);
+    let wait = || activity(crate::tr!("Wartet auf Runner-Rückmeldung"), PURPLE, false);
+    if !online { return activity(crate::tr!("Keine Verbindung zur Factory."), MUTED, false); }
     match direct.state {
-        DirectState::Archived => (crate::tr!("Archiviert"), MUTED),
-        DirectState::Archiving => (crate::tr!("Abschluss offen"), crate::app::PURPLE),
-        DirectState::Open if direct.preparation_failed => (crate::tr!("Fehlgeschlagen"), RED),
-        DirectState::Open => {
-            if let Some(c) = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id)) {
-                if c.state == CommandState::Failed {
-                    return (crate::tr!("Fehlgeschlagen"), RED);
-                }
-                if matches!(c.state, CommandState::Pending | CommandState::Accepted) {
-                    let status = session_status(s, c);
-                    let color = crate::views::pill_status_color(status);
-                    return (status, color);
-                }
-            }
-            (crate::tr!("Offen"), AMBER)
-        }
+        DirectState::Archived => return activity(crate::tr!("Archiviert"), MUTED, false),
+        DirectState::Archiving => return activity(crate::tr!("Abschluss offen"), PURPLE, false),
+        DirectState::Open => {}
+    }
+    if sending { return active(crate::tr!("Wird gesendet …")); }
+    if direct.preparation_failed { return failed(); }
+    let Some(id) = direct.current_command_id else { return input(); };
+    let Some(command) = s.commands.iter().find(|c| c.id == id) else {
+        // The prompt receipt can arrive before the first scoped command read.
+        if direct.selection.as_ref().is_some_and(|selection| s.runners.iter().any(|runner|
+            runner.id == selection.runner_id && runner.connection == ConnectionState::Unreachable)) { return wait(); }
+        return active(if direct.root_command_id.is_none() { crate::tr!("Wird vorbereitet") }
+            else { crate::tr!("Session wird geladen …") });
+    };
+    if command.state == CommandState::Pending && s.projects.iter().any(|p| p.id == direct.project_id && p.paused) {
+        return activity(crate::tr!("Projekt pausiert"), MUTED, false);
+    }
+    let label = session_status(s, command);
+    if label != command_status(command) && !crate::overview::agent_running(s, command) {
+        if label == crate::tr!("Braucht Antwort") { return input(); }
+        let color = crate::views::pill_status_color(label);
+        return activity(label, if color == BLUE { MUTED } else { color }, false);
+    }
+    if runner_offline_for_command(s, command) { return wait(); }
+    if command.state == CommandState::Failed { return failed(); }
+    if direct.root_command_id.is_none() { return active(crate::tr!("Wird vorbereitet")); }
+    match (command.state, command.agent_progress.as_ref().map(|p| p.phase)) {
+        (CommandState::Succeeded, _) => input(),
+        (CommandState::Pending, _) => active(crate::tr!("Wird gestartet")),
+        (CommandState::Accepted, Some(AgentPhase::Failed | AgentPhase::Interrupted)) => failed(),
+        (CommandState::Accepted, Some(AgentPhase::Unknown)) => wait(),
+        (CommandState::Accepted, _) if ended => input(),
+        (CommandState::Accepted, Some(AgentPhase::Succeeded)) => input(),
+        (CommandState::Accepted, _) if label == crate::tr!("Braucht Antwort") => input(),
+        (CommandState::Accepted, _) if !prompt_received(command) => active(crate::tr!("Wird gestartet")),
+        (CommandState::Accepted, _) => active(crate::tr!("Überlege …")),
+        (CommandState::Failed, _) => failed(),
     }
 }
 

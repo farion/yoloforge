@@ -940,7 +940,7 @@ mod tests {
     }
 
     #[test]
-    fn engineer_gear_waits_for_the_current_native_prompt() {
+    fn engineer_animates_while_starting_and_marks_the_prompt_on_receipt() {
         use factory_core::{agent_message_id, AgentPhase, AgentProgress, CommandKind, CommandState};
         use factory_protocol::directs::{Direct, DirectState};
         let mut app = crate::tests::fixture();
@@ -963,19 +963,17 @@ mod tests {
         snapshot.directs.push(direct.clone());
         app.open_direct(&direct);
         let index = app.active_tab - 1;
+        app.queued_session_prompts.insert((direct.id, 1), (None, Some(id),
+            crate::conversation::SubmittedPrompt::new("Test", std::iter::empty())));
         assert_eq!(app.top_tab_status(index).label, Some(crate::tr!("Wird gestartet")));
-        assert!(!app.top_tab_status(index).working);
+        assert!(app.top_tab_status(index).working);
+        assert_eq!(app.submitted_session_prompts(index)[&1].1, crate::conversation::PENDING_PROMPT_MARKER);
 
         std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0]
             .agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        assert_eq!(app.top_tab_status(index).label, Some(crate::tr!("Überlege …")));
         assert!(app.top_tab_status(index).working);
-        app.queued_session_prompts.insert((direct.id, 1), (None, Some(id),
-            crate::conversation::SubmittedPrompt::new("Test", std::iter::empty())));
-        app.tabs[index].message_positions.insert(agent_message_id(factory_core::CommandId::new()), 1);
-        assert_eq!(app.top_tab_status(index).label, Some(crate::tr!("Session wird geladen …")));
-        assert!(!app.top_tab_status(index).working);
-        app.tabs[index].message_positions.insert(agent_message_id(id), 2);
-        assert!(app.top_tab_status(index).working);
+        assert_eq!(app.submitted_session_prompts(index)[&1].1, crate::app::BLUE);
     }
 
     #[test]

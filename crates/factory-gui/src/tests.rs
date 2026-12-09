@@ -9268,7 +9268,7 @@ fn project_limits_only_expose_one_value_and_save_with_the_revision_internally() 
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut text);
     }
-    assert_eq!(text.iter().filter(|t| *t == "Gleichzeitig arbeitende Sessions").count(), 1);
+    assert_eq!(text.iter().filter(|t| *t == crate::tr!("Gleichzeitig arbeitende Factory-Sessions")).count(), 1);
     assert_eq!(text.iter().filter(|t| *t == "Limits").count(), 2, "{text:?}");
     for forbidden in ["Serverrevision", "Anfragedaten", "Request-ID", "Startbudget", "Verteilung", "Sessionlimit",
         "Tokenbudget", "Nutzung und Kosten", "Projektwissen", "Wissenskontext", "Wissen hinzufügen"] {
