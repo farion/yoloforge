@@ -4293,7 +4293,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 boolean queuedFollowup=sentSessionPrompts.entrySet().stream().anyMatch(e->e.getKey().startsWith("msg_factory_queue_")
                     &&command.equals(e.getValue().command()));
                 boolean ended=history.finalScanComplete(command)||!queuedFollowup&&ConversationHistory.currentTurnEnded(lastMessages,command);
-                var status=flow.directActivity(direct,run,online,sending,ended);
+                // Archived IDs have already been removed from sentSessionPrompts.
+                var status=flow.directActivity(direct,run,online,sending,ended,sentSessionPrompts.containsKey(TranscriptPrompt.messageId(command)));
                 activityStatus.setText(status.label());
                 activityStatus.setVisibility(View.VISIBLE);
                 thinking.display(online&&(sending||!submittedAnswers.isEmpty()||status.working()),true);

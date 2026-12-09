@@ -84,6 +84,34 @@ async fn claude_catalog_uses_the_registered_opencode_server() {
 }
 
 #[tokio::test]
+async fn live_archive_shows_new_prompt_without_traversing_older_pages() {
+    use axum::{extract::Query, routing::get, Json, Router};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    let server = Router::new().route("/api/session/ses_test/message", get(
+        |Query(query): Query<BTreeMap<String, String>>| async move {
+            assert_eq!(query.get("limit").map(String::as_str), Some("16"));
+            Json(match (query.get("order").map(String::as_str), query.get("cursor").map(String::as_str)) {
+                (Some("desc"), None) => json!({"data":[{"id":"reply"},{"id":"current-prompt"}],"cursor":{"next":"older"}}),
+                (Some("asc"), None) => json!({"data":[{"id":"old-prompt"}],"cursor":{"next":"newer"}}),
+                (None, Some("newer")) => json!({"data":[{"id":"current-prompt"},{"id":"reply"}],"cursor":{"next":null}}),
+                _ => panic!("unexpected archive request: {query:?}"),
+            })
+        },
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let client = OpenCodeClient::from_credentials(url, "test".into()).unwrap();
+    let live = client.live_archive_page("ses_test").await.unwrap();
+    assert_eq!(live, vec![json!({"id":"current-prompt"}), json!({"id":"reply"})]);
+    let (old, next) = client.archive_page("ses_test", None).await.unwrap();
+    assert_eq!(old, vec![json!({"id":"old-prompt"})]);
+    assert_eq!(client.archive_page("ses_test", next.as_deref()).await.unwrap(), (live, None));
+    server.abort();
+}
+
+#[tokio::test]
 async fn switches_model_and_checks_the_native_session_receipt() {
     use axum::{http::StatusCode, routing::get, Json, Router};
     use std::sync::{Arc, Mutex};
@@ -335,6 +363,22 @@ impl OpenCodeClient {
         session: &str,
         cursor: Option<&str>,
     ) -> Result<(Vec<serde_json::Value>, Option<String>)> {
+        self.archive_page_in_order(session, cursor, "asc").await
+    }
+
+    /// Sample the live end of a shared session in chronological order.
+    pub async fn live_archive_page(&self, session: &str) -> Result<Vec<serde_json::Value>> {
+        let (mut messages, _) = self.archive_page_in_order(session, None, "desc").await?;
+        messages.reverse();
+        Ok(messages)
+    }
+
+    async fn archive_page_in_order(
+        &self,
+        session: &str,
+        cursor: Option<&str>,
+        order: &str,
+    ) -> Result<(Vec<serde_json::Value>, Option<String>)> {
         safe_id(session)?;
         let mut request = self
             .client
@@ -347,7 +391,7 @@ impl OpenCodeClient {
         request = if let Some(cursor) = cursor {
             request.query(&[("cursor", cursor)])
         } else {
-            request.query(&[("order", "asc")])
+            request.query(&[("order", order)])
         };
         let mut response = request.send().await?;
         ensure!(response.status().is_success(), "Archive page unavailable");
