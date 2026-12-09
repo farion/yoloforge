@@ -9953,7 +9953,7 @@ fn project_settings_keep_general_and_runner_drafts_separate() {
 }
 
 #[test]
-fn internet_globe_marks_only_active_public_or_explicit_tunnel_connections() {
+fn internet_globe_marks_public_or_tunnel_connections_in_details_but_not_overview() {
     let mut app = fixture();
     app.settings.page = Page::Overview;
     app.server = "http://127.0.0.1:17432".into();
@@ -9983,7 +9983,7 @@ fn internet_globe_marks_only_active_public_or_explicit_tunnel_connections() {
         for _ in 0..3 {
             details = ctx.run(input(), |ctx| { dialog.show(ctx, &mut app); });
         }
-        for output in [overview, details] {
+        for (output, expected) in [(overview, false), (details, expected)] {
             let mut text = vec![];
             for shape in &output.shapes {
                 shape_text(&shape.shape, &mut text);

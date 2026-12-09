@@ -648,7 +648,7 @@ pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::
         .unwrap_or_else(||status.label().to_owned());
     if status == Status::Syncing {
         return design::navigation_row_with_activity(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
-            selected, app.factory_flow.motion, status.color(), &hint);
+            selected, app.factory_flow.animations_enabled(), status.color(), &hint);
     }
     design::navigation_row_with_status_icon(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
         selected, status.icon(), status.color(), &hint)

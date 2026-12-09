@@ -469,7 +469,7 @@ impl App {
                                     let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                        let selected = self.page() == page;
                                        if page == Page::Overview {
-                                           crate::overview::navigation(ui, selected, attention, self.factory_flow.motion)
+                                            crate::overview::navigation(ui, selected, attention, self.factory_flow.animations_enabled())
                                        } else if page == Page::Sessions {
                                            let row = design::navigation_row_with_badges(ui, Some(page.icon()), page.title(), selected, &[]);
                                            let rect = egui::Rect::from_center_size(
@@ -487,7 +487,7 @@ impl App {
                                            crate::project_sync_view::navigation(ui, self, selected)
                                        } else if release_running {
                                            design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
-                                                self.factory_flow.motion, BLUE, crate::tr!("Release läuft"))
+                                                 self.factory_flow.animations_enabled(), BLUE, crate::tr!("Release läuft"))
                                        } else {
                                            design::navigation_row_with_badges(ui, Some(page.icon()), page.title(), selected, &badges)
                                        }
@@ -883,7 +883,7 @@ impl App {
                                      let title = tab.display_title(self.snapshot.as_deref());
                                      let (response, closed) = design::session_tab(
                                            ui, status, &title, self.active_tab == index + 1, TAB_WIDTH,
-                                           design::offline(self.online), self.factory_flow.motion,
+                                            design::offline(self.online), self.factory_flow.animations_enabled(),
                                     );
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d| d.insert_temp(
@@ -1296,7 +1296,7 @@ impl App {
                     ui.push_id(t.id, |ui| {
                         let (color, border, working) = crate::overview::intent_card_appearance(&s, t);
                         let gear_angle = working.then(|| if intent_analyzing(t) {
-                            analysis_gear_angle(ui, self.online && self.factory_flow.motion)
+                             analysis_gear_angle(ui, self.online && self.factory_flow.animations_enabled())
                         } else { 0.0 });
                         let draft = t.status == TicketState::Draft;
                         let card = design::intent_list_card(ui, border, true, |ui| {
@@ -1321,7 +1321,7 @@ impl App {
                             let attachments = self.desktop_attachments.get(&t.id).copied()
                                 .unwrap_or(t.images.len() + t.files.len());
                             intent_list_metadata(ui, attachments, t.created_unix_ms,
-                                crate::overview::intent_milestones(&s, t), self.online && self.factory_flow.motion);
+                                 crate::overview::intent_milestones(&s, t), self.online && self.factory_flow.animations_enabled());
                         });
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-card", t.id)), card.rect));
@@ -1539,7 +1539,7 @@ impl App {
             }
         }
         ui.horizontal_wrapped(|ui| {
-            intent_status_badge(ui, &s, t, self.online && self.factory_flow.motion);
+             intent_status_badge(ui, &s, t, self.online && self.factory_flow.animations_enabled());
             design::token_pill(ui, design::token_label(task_tokens(&s, t)).as_deref());
             if t.status.permits("accept") {
                 ui.menu_button(crate::tr!("Weitere Intent-Aktionen"), |ui| self.intent_accept_menu(ui, &s, t));
@@ -2598,7 +2598,7 @@ impl App {
                     } else { design::RunTabStatus::Idle }, |run|
                         self.run_tab_status(snapshot, ticket, run, &group));
                     let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
-                    let (button, _) = design::run_tab(ui, id, role, active, status, false, self.factory_flow.motion);
+                     let (button, _) = design::run_tab(ui, id, role, active, status, false, self.factory_flow.animations_enabled());
                     #[cfg(test)]
                     ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect));
                     if button.clicked() && !active || log.is_none() && choice.is_none()
@@ -2639,7 +2639,7 @@ impl App {
                 let status = self.run_tab_status(snapshot, ticket, run, &attempts);
                 let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
                 let (tab, menu) = design::run_tab(ui, id, &title, active, status,
-                    attempts.len() > 1, self.factory_flow.motion);
+                     attempts.len() > 1, self.factory_flow.animations_enabled());
                 #[cfg(test)]
                 ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), tab.rect));
                 if tab.clicked() && !active {
