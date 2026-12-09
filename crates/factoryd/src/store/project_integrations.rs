@@ -147,6 +147,20 @@ fn validate_resolution(repo: &Path, base: &str, source: &str, resolution: &str) 
     Ok(())
 }
 
+// Keep the clean queue prefix when a later submission conflicts. Only the
+// final candidate is validated; intermediate merge trees never become main.
+fn merge_queue(
+    base: &str, tips: impl IntoIterator<Item=String>,
+    mut merge: impl FnMut(&str, &str) -> Result<Option<String>>,
+) -> Result<Option<String>> {
+    let mut candidate=None;
+    for tip in tips {
+        let Some(next)=merge(candidate.as_deref().unwrap_or(base),&tip)? else {break;};
+        candidate=Some(next);
+    }
+    Ok(candidate)
+}
+
 impl Store {
     pub(crate) fn integrations(&self, project: ProjectId, query: wire::IntegrationQuery) -> Result<wire::IntegrationPage> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -323,7 +337,7 @@ impl Store {
     /// lock, then compare the exact target and queue row before changing either.
     fn process_integration(&self, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
         let token=RequestId::new().to_string();
-        let (row,head)={
+        let (row,head,tips)={
             let mut conn=self.0.get().map_err(|_|StoreError::Internal)?;
             let db=conn.transaction()?;
             let row=entry(&db,project,sequence)?;
@@ -336,16 +350,27 @@ impl Store {
                 params![project.to_string(),now,MERGER_ROLE],|r|r.get(0))?;
             if row.status!=Status::Queued || busy {return Ok(row);}
             let head=base(&db,project)?;
+            // Snapshot a bounded, contiguous queue prefix. Later arrivals join
+            // the next batch; a conflict/proposal is never overtaken.
+            let tips=db.prepare("SELECT oid FROM project_integrations i
+                WHERE project_id=$1 AND sequence>=$2 AND status='queued'
+                AND NOT EXISTS(SELECT 1 FROM project_integrations stop
+                    WHERE stop.project_id=i.project_id AND stop.sequence>=$2
+                    AND stop.sequence<i.sequence AND stop.status NOT IN ('queued','integrated'))
+                ORDER BY sequence LIMIT 64")?
+                .query_map(params![project.to_string(),sequence],|r|r.get::<_,String>(0))?
+                .collect::<pg::Result<Vec<_>>>()?;
             db.execute("UPDATE project_integrations SET processing_token=$1,processing_until_ms=$2,processing_failed=false
                 WHERE sequence=$3",params![token,now.saturating_add(600_000),sequence])?;
             super::sync_targets::changed(&db,project)?;
             db.commit()?;
-            (row,head)
+            (row,head,tips)
         };
         let capture=super::git_journal::Capture::start();
         let candidate=(|| {
             let repo = self.sync_repo(project, &head)?;
-            let merged = git::merge_tips(&repo, &head, std::slice::from_ref(&row.oid))?;
+            let merged = merge_queue(&head,tips,|base,tip|
+                git::merge_tips(&repo,base,&[tip.to_owned()]))?;
             if let Some(commit) = &merged { git::keep(&repo, commit)?; }
             Ok::<_,StoreError>(merged)
         })();
@@ -445,6 +470,24 @@ impl Store {
     }
 
     pub(crate) fn approve_resolution(&self, project: ProjectId, sequence: u64, input: wire::ApproveResolution) -> Result<wire::Integration> {
+        // Git ancestry, not copied batch membership, determines which queued
+        // submissions the exact validated candidate contains. Do expensive Git
+        // reads outside the writer and recheck each row when applying results.
+        let queued={
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let rows=db.prepare("SELECT sequence,oid FROM project_integrations
+                WHERE project_id=$1 AND status='queued' ORDER BY sequence")?
+                .query_map([project.to_string()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
+                .collect::<pg::Result<Vec<_>>>()?;
+            rows
+        };
+        let mut covered=Vec::new();
+        if !queued.is_empty() {
+            let repo=self.sync_repo(project,&input.resolution)?;
+            for (id,oid) in queued {
+                if git::ancestor(&repo,&oid,&input.resolution)? {covered.push((id,oid));}
+            }
+        }
         // Script repair merges must retain both the original candidate and the
         // Engineer's commit. Run ancestry checks before acquiring a DB writer.
         let repair_commits=self.engineer_repair_commits(project,sequence)?;
@@ -474,6 +517,15 @@ impl Store {
             advance(&db, project, &input.base, &input.resolution)?;
             db.execute("UPDATE project_integrations SET status='integrated',result_oid=resolution_oid,resolution_oid=NULL WHERE sequence=$1", [sequence])?;
             super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::FactoryMerged,&input.resolution,None,None)?;
+            for (id,oid) in covered {
+                if db.execute("UPDATE project_integrations SET status='integrated',base_oid=$1,result_oid=$2,
+                    processing_token=NULL,processing_until_ms=0,processing_failed=false,retry_after_ms=0
+                    WHERE project_id=$3 AND sequence=$4 AND oid=$5 AND status='queued'",
+                    params![input.base,input.resolution,project.to_string(),id,oid])?>0 {
+                    super::git_journal::milestone(&db,project,id,MergerIntegrationStep::FactoryMerged,&input.resolution,None,None)?;
+                    super::intent_state::integration_transition(&db,project,id)?;
+                }
+            }
         } else {
             // The original candidate is still pinned. Do not silently use a
             // different tree than the one the operator has just approved.
@@ -601,6 +653,34 @@ fn delivery_command(db: &Transaction<'_>, project: ProjectId, runner: RunnerId, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_queue_validates_only_the_combined_candidate() {
+        let mut merges=Vec::new();
+        let result=merge_queue("main",["a","b","c"].map(str::to_owned),|base,tip| {
+            merges.push((base.to_owned(),tip.to_owned()));
+            Ok(Some(format!("{base}+{tip}")))
+        }).unwrap();
+        assert_eq!(result.as_deref(),Some("main+a+b+c"));
+        assert_eq!(merges,vec![("main".into(),"a".into()),
+            ("main+a".into(),"b".into()),("main+a+b".into(),"c".into())]);
+    }
+
+    #[test]
+    fn stateless_queue_preserves_clean_prefix_without_skipping_conflicts() {
+        for conflict in 0..3 {
+            let mut calls=0;
+            let result=merge_queue("main",["a","b","c"].map(str::to_owned),|_,tip| {
+                let fails=calls==conflict;
+                calls+=1;
+                Ok((!fails).then(||tip.to_owned()))
+            }).unwrap();
+            assert_eq!(calls,conflict+1);
+            assert_eq!(result.as_deref(),match conflict {0=>None,1=>Some("a"),_=>Some("b")});
+        }
+        assert!(merge_queue("main",["a".into()],|_,_|Err(StoreError::Internal)).is_err());
+        assert_eq!(merge_queue("main",[],|_,_|panic!("empty queue")).unwrap(),None);
+    }
 
     #[test]
     #[ignore = "Requires explicit permission to start a test database"]
