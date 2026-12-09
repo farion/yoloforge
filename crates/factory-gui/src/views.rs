@@ -2439,7 +2439,8 @@ impl App {
                             } else {
                                 ui.colored_label(MUTED, if self.online { crate::tr!("Wird geladen …") } else { crate::tr!("Offline") });
                             }
-                            ui.add_space(conversation::line_height(ui));
+                            let line_height = conversation::line_height(ui);
+                            ui.add_space(line_height);
                             ui.strong(crate::tr!("Settings"));
                             let runner = ticket.requested_runner.map(|id| snapshot.runners.iter()
                                 .find(|runner| runner.id == id).map(|runner| runner.name.clone())

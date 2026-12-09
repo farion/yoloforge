@@ -5368,7 +5368,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     assert_eq!(output.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t)
         if top.contains(t.pos) && t.galley.job.text == "·")).count(), 0);
     assert_eq!(local.height(), crate::design::ICON_BUTTON_SIZE);
-    assert_eq!((cloud.top(), cloud.bottom()), (settings.top(), settings.bottom()));
+    assert_eq!((cloud.top(), cloud.bottom()), (local.top(), local.bottom()));
     let name = text(&output, local, |s| s.starts_with("Büro:"));
     let version = text(&output, local, |s| s == "v0.2.11");
     assert!(name.pos.y < version.pos.y && name.galley.size().x <= 120.0);
