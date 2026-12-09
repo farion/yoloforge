@@ -146,12 +146,15 @@ impl Runtime {
         .into_iter()
         .map(|(name, dir)| Ok((name, private_dir(&root.join(dir))?)))
         .collect::<Result<Vec<_>>>()?;
-        ensure!(claude_config_dir.is_none_or(Path::is_absolute),
-            "--claude-agent-config-dir must be an absolute path");
+        ensure!(claude_config_dir.is_none_or(|dir| dir.is_absolute() && dir.to_str().is_some()),
+            "--claude-agent-config-dir must be an absolute UTF-8 path");
         #[cfg(target_os = "macos")]
         if let Some((_, home)) = environment.iter().find(|(name, _)| *name == "HOME") {
-            factory_platform::link_login_keychain(home, claude_config_dir.is_some(),
-                std::env::var_os("HOME").map(PathBuf::from).as_deref())?;
+            // A broken link only disables Claude Agent, never the Factory's OpenCode.
+            if let Err(error) = factory_platform::link_login_keychain(home, claude_config_dir.is_some(),
+                std::env::var_os("HOME").map(PathBuf::from).as_deref()) {
+                eprintln!("Claude Agent: macOS-Schlüsselbund nicht verfügbar: {error:#}");
+            }
         }
         let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
         let binary = distribution::binary(&root, binary).await?;

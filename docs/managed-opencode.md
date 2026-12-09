@@ -187,9 +187,13 @@ ausgeführte Merger Claude Agent verwenden. Dafür `factoryd` mit
 `--claude-agent-config-dir <absoluter Pfad, z. B. ~/.claude>` auf demselben Rechner
 und mit demselben Benutzer starten, der in Claude Code angemeldet ist. Das
 Factory-eigene OpenCode verbindet Claude Agent dann selbst; die Factory speichert
-oder überträgt dabei kein Claude-Token. Ohne diese Option lehnt der Merger einen
-Claude-Agent-Auftrag mit einem Hinweis ab. Auf einem entfernten Server ist das
-nicht möglich. Ist eine Rolle auf Claude Agent festgelegt,
+oder überträgt dabei kein Claude-Token. Ohne diese Option lässt sich Claude Agent nicht neu als
+Merger oder Standardmodell wählen; ein bereits gesetzter Merger meldet im
+Merger-Tab, dass die Option fehlt. Auf einem entfernten Server ist das nicht
+möglich. Gedacht ist das für eine lokale Factory eines einzelnen Benutzers:
+Mit der Option kann jedes Projekt den Merger auf das Claude-Abo dieses
+Benutzers stellen, und das Factory-eigene OpenCode erhält dessen `PATH` und
+Zugriff auf den Login-Schlüsselbund. Ist eine Rolle auf Claude Agent festgelegt,
 wird der Intent ausschließlich auf dem zugeordneten Runner gestartet. Ist dieser
 offline, bleiben seine zuletzt erkannten Modelle sichtbar und der Intent wartet.
 Es gibt keinen automatischen Kontowechsel. Meldet OpenCode ein Modell nicht mehr,

@@ -211,8 +211,11 @@ pub(crate) async fn start(
     prepare_loopback_port(port, &root, &binary).await?;
     write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local).await?;
     #[cfg(target_os = "macos")]
-    factory_platform::link_login_keychain(&home, settings.claude_agent_config_dir.is_some(),
-        std::env::var_os("HOME").map(PathBuf::from).as_deref())?;
+    // A broken link only disables Claude Agent, never the managed OpenCode.
+    if let Err(error) = factory_platform::link_login_keychain(&home, settings.claude_agent_config_dir.is_some(),
+        std::env::var_os("HOME").map(PathBuf::from).as_deref()) {
+        eprintln!("Claude Agent: macOS-Schlüsselbund nicht verfügbar: {error:#}");
+    }
     let claude_agent = settings.claude_agent_config_dir.is_some();
     let password = format!("{}{}", RequestId::new(), RequestId::new());
     let url = format!("http://127.0.0.1:{port}");

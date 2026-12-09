@@ -42,9 +42,9 @@ pub(super) async fn set_factory(
             let unchanged = existing.is_ok_and(|s| {
                 s.is_ok_and(|current| current.default_model.as_ref() == Some(model))
             });
-            let status = gateway.access_status(app.store.clone(), model.access_id.clone()).await;
             // Claude Agent is served by the user's local Runner and the Factory's own OpenCode, not the gateway.
-            if !unchanged && status != "ready" && status != "local_only"
+            if !unchanged && !matches!(gateway.access_status(app.store.clone(), model.access_id.clone()).await,
+                "ready" | "local_only")
             {
                 return error(
                     StatusCode::CONFLICT,

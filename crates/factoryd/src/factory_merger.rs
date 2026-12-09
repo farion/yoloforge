@@ -345,7 +345,10 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
             if stopping.load(Ordering::Relaxed) {break;}
             if let Err(error)=run_command(&store,&client,&execution,&api,claude.as_deref()).await {
                 eprintln!("Factory Merger {}: {error:#}",execution.command.id);
-                let blocker=if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
+                let claude_unconfigured=claude.is_none() && execution.command.agent_spec.as_ref()
+                    .is_some_and(|spec|spec.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS);
+                let blocker=if claude_unconfigured {"claude_agent_unconfigured"}
+                    else if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
                 let _=store.factory_merger_receipt(execution.command.id,execution.prompt_admitted,
                     execution.archive_cursor.as_deref(),Some(blocker));
                 let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,
