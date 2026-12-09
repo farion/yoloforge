@@ -2982,7 +2982,7 @@ mod tests {
     }
 
     #[test]
-    fn encrypted_reasoning_is_a_static_label_not_a_disclosure() {
+    fn encrypted_reasoning_stays_out_of_transcript_without_mutating_native_message() {
         use super::*;
         let native = json!({
             "id":"reasoning-only-message", "type":"assistant", "agent":"build",
@@ -3022,7 +3022,9 @@ mod tests {
                     ..Default::default()
                 }, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        show_display_row(ui, &mut app, &DisplayRow::Original(&rows[0]), false, false);
+                        for row in display_rows(&rows, false) {
+                            show_display_row(ui, &mut app, &row, false, false);
+                        }
                     });
                 })
             };
@@ -3034,15 +3036,9 @@ mod tests {
                 text.join("\n")
             };
             let initial = render(vec![]);
-            let label = crate::tr!("Überlege …");
-            let line = initial.shapes.iter().find(|shape| {
-                let mut text = Vec::new();
-                crate::tests::shape_text(&shape.shape, &mut text);
-                text.iter().any(|text| text == label)
-            }).unwrap();
-            let clicked = render(crate::tests::click_events(line.shape.visual_bounding_rect().center()));
+            let clicked = render(crate::tests::click_events(size.to_pos2() * 0.5));
             for output in [initial, clicked, render(vec![])] {
-                assert_eq!(painted(&output), label);
+                assert!(painted(&output).is_empty());
             }
             assert_eq!(entry.message, native);
         }
