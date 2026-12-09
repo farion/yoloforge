@@ -450,7 +450,7 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
         {
             eprintln!("OpenCode continuation {} stopped before prompt submission: {error:#}", command.id);
             Ok(progress(&command, AgentPhase::Failed,
-                factory_protocol::releases::CONTINUATION_NOT_SENT))
+                format!("{}\nUrsache: {error:#}", factory_protocol::releases::CONTINUATION_NOT_SENT)))
         }
         Err(error) => {
             eprintln!("OpenCode reconciliation for {}: {error:#}", command.id);
@@ -908,10 +908,10 @@ async fn advance(
                 && matches!(&previous.result, Some(CommandOutput::Agent { agent })
                     if agent.summary == factory_protocol::releases::CONTINUATION_NOT_SENT);
             ensure!(previous.archive.finished || unsent, "Continuation predecessor archive is incomplete");
-            ensure!(
-                !client.active(&session_id).await?,
-                "Session already active before continuation"
-            );
+            if client.active(&session_id).await? {
+                return Ok(progress(&command, AgentPhase::Starting,
+                    "Session arbeitet noch; Fortsetzung wartet auf das Ende des laufenden Turns. Der Prompt wurde noch nicht gesendet."));
+            }
             for kind in ["inbox", "form", "permission"] {
                 ensure!(
                     client

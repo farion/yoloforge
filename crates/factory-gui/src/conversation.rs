@@ -1175,9 +1175,8 @@ pub(crate) fn execution_outcome(
             WORKSPACE_IDENTITY_FAILURE => crate::tr!(
                 "Der Runner konnte den Worktree dieser Session nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet."
             ).into(),
-            _ if summary.starts_with(SESSION_STOPPED_PREFIX) => crate::tr!(
-                "Die OpenCode-Session wurde unterbrochen. Der Worktree ist erhalten. Zum manuellen Fortsetzen unten „continue“ senden."
-            ).into(),
+            _ if summary.starts_with(SESSION_STOPPED_PREFIX) =>
+                summary.lines().skip(1).collect::<Vec<_>>().join("\n"),
             _ => summary.into_owned(),
         });
     // The assistant footer already reports whether the worktree was integrated.

@@ -2340,7 +2340,6 @@ impl App {
                     }
                 }
             }
-            self.intent_problems(ui, &snapshot, problems);
         }
         if let Some(id) = intent.filter(|_| show_details) {
             self.intent_overview_tab(ui, index, id);
