@@ -2603,7 +2603,10 @@ mod tests {
         let publish = |app: &mut App, high, acceptance| {
             let mut page = crate::scroll_window::tests::page(&snapshot, high);
             page.overview_counts = Some(OverviewCounts { acceptance, ..Default::default() });
-            for row in &mut page.rows { row.status = TicketState::WaitingAcceptance; }
+            for row in &mut page.rows {
+                row.status = TicketState::WaitingAcceptance;
+                row.project_id = query.project.unwrap();
+            }
             page.snapshot.tickets = page.rows.iter().map(|row| row.list_ticket()).collect();
             app.backend.emit_for_test(crate::backend::Event::DesktopView(query.clone(), page, vec![]));
             app.receive();
@@ -2978,7 +2981,7 @@ mod tests {
             Page::Infrastructure
         );
         for page in [Page::Overview, Page::Infrastructure] {
-            assert!(page.global());
+            assert_eq!(page.global(), page == Page::Infrastructure);
             let encoded = serde_json::to_string(&page).unwrap();
             assert_eq!(serde_json::from_str::<Page>(&encoded).unwrap(), page);
         }
