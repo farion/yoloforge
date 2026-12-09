@@ -34,7 +34,9 @@ impl Store {
                   UNION SELECT source_id FROM validations WHERE ticket_id=$1
                   UNION SELECT reviewer_id FROM validations WHERE ticket_id=$1
                   UNION SELECT command_id FROM task_routing WHERE ticket_id=$1
-                UNION SELECT command_id FROM events WHERE aggregate_id=$1 AND kind IN ('task.routing_run','task.title_run')
+                 UNION SELECT command_id FROM events WHERE aggregate_id=$1 AND kind IN ('task.routing_run','task.title_run')
+                 UNION SELECT command_id FROM workspace_recoveries WHERE ticket_id=$1
+                 UNION SELECT controller_id FROM workspace_recoveries WHERE ticket_id=$1
                 UNION SELECT command_id FROM events WHERE aggregate_id=$1 AND kind='intent.draft_reset_requested'
              ), integration_commands(id) AS (
                 SELECT i.merger_command FROM project_integrations i
@@ -86,7 +88,7 @@ impl Store {
                            AND EXISTS(SELECT 1 FROM events launch WHERE launch.aggregate_id=$1
                                AND launch.kind IN ('task.title_run','task.routing_run') AND launch.sequence<heading.sequence)
                            AND h.event_sequence>=COALESCE((SELECT MAX(sequence) FROM events WHERE aggregate_id=$1 AND kind='intent.returned_to_draft'),0)))
-                     OR (kind IN ('command.updated','command.created') AND agent_role IN ('orchestrator','orchestrator-question')
+                      OR (kind IN ('command.updated','command.created') AND (agent_role IN ('orchestrator','orchestrator-question') OR command_kind='prepare_workspace')
                          AND aggregate_id IN (SELECT id FROM assigned_commands))))
                  OR ($3='integrator' AND (
                      (kind IN ('command.updated','command.created') AND agent_role IN ('merger','approved-publication')
