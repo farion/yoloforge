@@ -361,6 +361,7 @@ pub struct SessionTab {
     pub(crate) merger_git_next: Option<u64>,
     pub intent: Option<TicketId>,
     pub(crate) phase_log: Option<&'static str>,
+    pub(crate) intent_settings: crate::model_settings::Load<factory_protocol::IntentSettings>,
     pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
     pub(crate) implementation_after: Option<Revision>,
@@ -1402,6 +1403,7 @@ impl App {
             intent_caption: None,
             intent: None,
             phase_log: None,
+            intent_settings: Default::default(),
             sidebar_visible: false,
             awaiting_session: false,
             implementation_after: None,
@@ -1946,7 +1948,8 @@ impl App {
                 // A link from the history still points to a specific execution.
                 let selected = (execution.is_some() || !ticket.status.completed() && intent_run_stage(command) != "Reviewer")
                     .then_some(command.id);
-                (command.session_root(), selected, session_title(snapshot, command))
+                (command.session_root(), selected, session_title(snapshot, command),
+                    execution.is_none() && intent_run_stage(command) == "Orchestrator")
             });
             Some((ticket.project_id, task_intent_text(ticket), session))
         }) else {
@@ -1962,7 +1965,7 @@ impl App {
             }
         }
         match session {
-            Some((root, execution, title)) => self.activate_intent_tab(project, id, root, title, execution, false, None),
+            Some((root, execution, title, awaiting)) => self.activate_intent_tab(project, id, root, title, execution, awaiting, None),
             // An Intent without a session still needs a stable key for its prompt draft.
             None => self.activate_intent_tab(project, id, CommandId(id.0), title, None, true, None),
         };
@@ -2019,6 +2022,7 @@ impl App {
             self.tabs.len() - 1
         };
         let tab = &mut self.tabs[index];
+        if tab.intent != Some(intent) { tab.intent_settings = Default::default(); }
         tab.phase_log = None;
         tab.awaiting_session = awaiting_session;
         tab.title = title;
@@ -4267,9 +4271,12 @@ impl App {
             .and_then(|tab| tab.intent)
             .filter(|id| self.snapshot.as_ref().is_some_and(|s| s.tickets.iter()
                 .find(|ticket| ticket.id == *id)
-                .is_some_and(|ticket| current_intent_run(s, ticket).is_some())));
+                .is_some_and(|ticket| current_intent_run(s, ticket)
+                    .is_some_and(|run| intent_run_stage(run) != "Orchestrator"))));
         if let Some(id) = assigned_intent {
+            let phase = self.tabs[self.active_tab - 1].phase_log;
             self.select_intent_tab(id, None);
+            self.tabs[self.active_tab - 1].phase_log = phase;
         }
         let index = self.active_tab.checked_sub(1).filter(|&index| index < self.tabs.len())
             .map(|index| self.resolve_discussion_transition(index));

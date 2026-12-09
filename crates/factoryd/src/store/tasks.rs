@@ -595,6 +595,21 @@ impl Store {
         if result.is_ok() { self.wake_scheduler(); }
         result
     }
+    pub fn intent_settings(&self, id: TicketId) -> Result<IntentSettings> {
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let revision = tx.query_row("SELECT revision FROM tickets t WHERE id=$1
+            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+            [id.to_string()], |row| row.get::<_, u64>(0)).optional()?.ok_or(StoreError::NotFound)?;
+        Ok(IntentSettings {
+            revision: Revision(revision),
+            include_project_knowledge: super::intent_knowledge::enabled(&tx, id)?,
+            grill_me: interview_enabled(&tx, id)?,
+            local_mcps: super::mcp::task_optional(&tx, id)?,
+            models: super::catalog_storage::load_task_models(&tx, id)?,
+        })
+    }
+
     pub fn begin_task_edit(&self, id: TicketId, body: BeginTaskEdit) -> Result<TaskEdit> {
         self.mutate(body.request_id,&format!("task.edit/{id}"),&body,|tx| {
             let mut ticket=super::relational::load_ticket(tx,id)?;

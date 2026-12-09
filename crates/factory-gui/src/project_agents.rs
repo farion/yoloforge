@@ -310,7 +310,8 @@ pub(crate) fn session_cleanup_status(app: &App, ui: &mut egui::Ui, index: usize)
 pub(crate) fn log_role(app: &App, index: usize) -> Option<&'static str> {
     let tab = &app.tabs[index];
     tab.intent?;
-    if tab.phase_log.is_some() { return tab.phase_log; }
+    if let Some(phase) = tab.phase_log { return (phase == "orchestrator").then_some(phase); }
+    if tab.awaiting_session { return Some("orchestrator"); }
     let run = tab.selected_execution.unwrap_or(tab.root);
     let stage = tab.phase_commands.get(&run).or_else(|| app.snapshot.as_ref()?.commands.iter().find(|c| c.id == run))
         .map(crate::model::intent_run_stage);
@@ -319,7 +320,6 @@ pub(crate) fn log_role(app: &App, index: usize) -> Option<&'static str> {
 
 pub(crate) fn intent_log(app: &mut App, ui: &mut egui::Ui, index: usize) -> bool {
     let Some((ticket, role)) = app.tabs[index].intent.zip(log_role(app, index)) else { return false; };
-    if role == "integrator" { return false; }
     refresh_intent_log(app, ui, ticket, role);
     let log = app.agents.log.as_ref().unwrap();
     if let Some(before) = show_log(ui, log, app.online) {

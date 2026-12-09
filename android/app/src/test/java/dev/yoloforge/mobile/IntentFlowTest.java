@@ -76,6 +76,17 @@ public final class IntentFlowTest {
         assertNotNull(flow.find("questions","answered"));
     }
 
+    @Test public void integrationTabRequiresActivityForTheSelectedIntent() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"waiting_source\"}");
+        JSONObject snapshot=new JSONObject("""
+            {"commands":[{"id":"other-run","kind":"run_agent","agent_spec":{"role":"merger"}}],
+             "_intent_context":{"intent":{"id":"other"},"integration":{"progress":{"integration":1}}}}
+            """);
+        assertFalse(new IntentFlow(snapshot).hasIntegration(ticket));
+        snapshot.getJSONObject("_intent_context").getJSONObject("intent").put("id","intent");
+        assertTrue(new IntentFlow(snapshot).hasIntegration(ticket));
+    }
+
     @Test public void intentTimelineMergesFactoryLogWithIntegrationStepsByTime() throws Exception {
         JSONObject integration=new JSONObject("""
             {"progress":{"integration":1},"steps":[

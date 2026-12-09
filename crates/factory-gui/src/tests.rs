@@ -6643,16 +6643,34 @@ fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
     let intent = snapshot.tickets[0].id;
     snapshot.tickets[0].status = TicketState::Backlog;
     snapshot.tickets[0].execution_command = None;
+    snapshot.tickets[0].prompt = Some("Originaler Testprompt".into());
     snapshot.streams[0].ticket_ids.clear();
+    snapshot.questions.clear();
+    let revision = snapshot.tickets[0].revision;
     app.view_intent(intent);
     assert!(app.tabs[app.active_tab - 1].awaiting_session);
     let ctx = app.backend.context().clone();
-    let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
-    assert!(opencode_indicator(&ctx).1);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].paused = true;
-    let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
-    assert!(!opencode_indicator(&ctx).1);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].paused = false;
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let rect = |role| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", role))));
+    let _ = draw(&mut app, vec![]);
+    assert_eq!(crate::project_agents::log_role(&app, 0), Some("orchestrator"));
+    assert!(rect("Integrator").is_none());
+    assert!(rect("Implementer").is_none());
+    assert!(rect("Intent").unwrap().right() <= rect("Orchestrator").unwrap().left());
+
+    app.tabs[0].intent_settings.value = Some(factory_protocol::IntentSettings {
+        revision, include_project_knowledge: true, grill_me: false,
+        local_mcps: vec!["docs".into()], models: None,
+    });
+    let _ = draw(&mut app, click_events(rect("Intent").unwrap().center()));
+    let mut text = vec![];
+    for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
+    assert_eq!(app.tabs[0].phase_log, Some("intent"));
+    assert!(text.iter().any(|line| line == "Originaler Testprompt"), "{text:?}");
+    assert!(text.iter().any(|line| line == "MCPs: docs"), "{text:?}");
 
     // The session is opened separately while assignment to the Intent is still pending.
     app.open_session(project, root);
@@ -6670,8 +6688,15 @@ fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
     assert_eq!(tab.root, root);
     assert_eq!(tab.intent, Some(intent));
     assert!(!tab.awaiting_session);
+    assert_eq!(tab.phase_log, Some("intent"), "Assignment must not replace the chosen view");
     assert!(tab.sidebar_visible, "Preserve the existing session tab state");
     assert!(matches!(app.dialog, Some(Dialog::ConnectionInfo)));
+    app.dialog = None;
+    let _ = draw(&mut app, vec![]);
+    let _ = draw(&mut app, click_events(rect("Orchestrator").unwrap().center()));
+    assert_eq!(crate::project_agents::log_role(&app, 0), Some("orchestrator"));
+    let _ = draw(&mut app, click_events(rect("Intent").unwrap().center()));
+    assert_eq!(app.tabs[0].phase_log, Some("intent"));
 }
 
 #[test]

@@ -2352,8 +2352,9 @@ impl App {
             self.active_tab = 0;
             return;
         }
-        crate::project_agents::session_cleanup_status(self, ui, index);
-        if crate::project_agents::intent_log(self, ui, index) { return; }
+        if self.tabs[index].phase_log != Some("intent") {
+            crate::project_agents::session_cleanup_status(self, ui, index);
+        }
         if self.tabs[index].merger && self.tabs[index].awaiting_session {
             if self.tabs[index].merger_blocker.is_some() {
                 crate::project_merger_view::blocker(ui,self,index);
@@ -2369,13 +2370,16 @@ impl App {
         }
         let intent=self.tabs[index].intent;
         let root=self.tabs[index].root;
-        if let Some((id,before))=intent.and_then(|id|self.intent_context_next.get(&id).map(|before|(id,*before))) {
+        let show_details = self.tabs[index].phase_log == Some("intent") || intent.is_some_and(|id|
+            self.snapshot.as_ref().and_then(|s| self.ticket_for_view(s, id)).is_some_and(|ticket| ticket.draft));
+        let show_session = !show_details && crate::project_agents::log_role(self, index).is_none();
+        if let Some((id,before))=intent.filter(|_| show_session).and_then(|id|self.intent_context_next.get(&id).map(|before|(id,*before))) {
             if design::button(ui,egui::Button::new(crate::tr!("Ältere Läufe laden")),
                 self.intent_context_pending.contains(&id).then_some(crate::tr!("Wird bereits geladen."))).clicked() {
                 self.intent_context_pending.insert(id);
                 self.backend.intent_context(id,Some(before));
             }
-        } else if let Some(before)=self.session_context_next.get(&root).copied() {
+        } else if let Some(before)=self.session_context_next.get(&root).copied().filter(|_| show_session) {
             if design::button(ui,egui::Button::new(crate::tr!("Ältere Läufe laden")),
                 self.session_context_loading.contains(&root).then_some(crate::tr!("Wird bereits geladen."))).clicked() {
                 self.session_context_loading.insert(root);
@@ -2406,7 +2410,77 @@ impl App {
                 }
             }
         }
-        self.session_body(ui, index, ui.available_height());
+        if let Some(id) = intent.filter(|_| show_details) {
+            self.intent_overview_tab(ui, index, id);
+        } else if !crate::project_agents::intent_log(self, ui, index) {
+            self.session_body(ui, index, ui.available_height());
+        }
+    }
+
+    fn intent_overview_tab(&mut self, ui: &mut egui::Ui, index: usize, id: TicketId) {
+        let Some(snapshot) = self.snapshot.clone() else { return; };
+        let Some(ticket) = self.ticket_for_view(&snapshot, id).cloned() else { return; };
+        let payload = self.task_data(&ticket);
+        let mut settings = std::mem::take(&mut self.tabs[index].intent_settings);
+        let path = format!("/v1/tasks/{id}/settings");
+        settings.settle(self);
+        if settings.value.as_ref().is_some_and(|s| s.revision.0 < ticket.revision.0) {
+            settings.value = None;
+        }
+        settings.load(self, &path);
+        conversation::session_surface(ui, ui.available_height(), |ui| {
+            egui::ScrollArea::vertical().id_salt(("intent-overview", id)).auto_shrink([false, false])
+                .scroll_source(egui::scroll_area::ScrollSource { drag: false, ..Default::default() })
+                .show_viewport(ui, |ui, viewport| {
+                    let visible = viewport.translate(ui.max_rect().min.to_vec2()).intersect(ui.clip_rect());
+                    conversation::transcript_surface(ui, visible, None, |ui| {
+                        conversation::transcript_text(ui, |ui| {
+                            ui.strong(crate::tr!("Prompt"));
+                            if let Some(payload) = payload.as_deref() {
+                                conversation::SubmittedPrompt::new(task_intent_source(payload),
+                                    payload.images.iter().map(|i| i.name.as_str())
+                                        .chain(payload.files.iter().map(|f| f.name.as_str())))
+                                    .show(ui, BLUE);
+                            } else if let Some((_, error)) = self.task_errors.get(&id) {
+                                ui.colored_label(RED, error);
+                                if self.online && ui.button(crate::tr!("Erneut versuchen")).clicked() {
+                                    self.task_errors.remove(&id);
+                                }
+                            } else {
+                                ui.colored_label(MUTED, if self.online { crate::tr!("Wird geladen …") } else { crate::tr!("Offline") });
+                            }
+                            ui.add_space(conversation::line_height(ui));
+                            ui.strong(crate::tr!("Settings"));
+                            let runner = ticket.requested_runner.map(|id| snapshot.runners.iter()
+                                .find(|runner| runner.id == id).map(|runner| runner.name.clone())
+                                .unwrap_or_else(|| id.to_string())).unwrap_or_else(|| crate::tr!("Auto Runner").into());
+                            ui.label(format!("Runner: {runner}"));
+                            if let Some(value) = &settings.value {
+                                let catalog = self.models.factory.value.as_ref().map_or(&[][..], |m| m.accesses.as_slice());
+                                let model = value.models.as_ref().and_then(|models| models.implementer_override.as_ref()
+                                    .or(models.implementer.as_ref())).map(|model| crate::model_settings::label(catalog, model));
+                                let model = match (value.models.as_ref().and_then(|m| m.implementer_override.as_ref()), model) {
+                                    (None, Some(model)) => format!("Default ({model})"),
+                                    (_, Some(model)) => model,
+                                    _ => "Default".into(),
+                                };
+                                ui.label(format!("{}: {model}", crate::tr!("Modell")));
+                                let toggle = |enabled| if enabled { crate::tr!("Aktiviert") } else { crate::tr!("Deaktiviert") };
+                                ui.label(format!("{}: {}", crate::tr!("Grill me"), toggle(value.grill_me)));
+                                ui.label(format!("{}: {}", crate::tr!("Projektwissen"), toggle(value.include_project_knowledge)));
+                                ui.label(format!("MCPs: {}", if value.local_mcps.is_empty() { crate::tr!("Keine").into() }
+                                    else { value.local_mcps.join(", ") }));
+                            } else if let Some(error) = &settings.error {
+                                ui.colored_label(RED, error);
+                                if self.online && ui.button(crate::tr!("Erneut versuchen")).clicked() { settings.fetch(self, &path); }
+                            } else {
+                                ui.colored_label(MUTED, if self.online { crate::tr!("Wird geladen …") } else { crate::tr!("Offline") });
+                            }
+                        });
+                    });
+                });
+        });
+        self.tabs[index].intent_settings = settings;
     }
 
     fn session_header(&mut self, ui: &mut egui::Ui, index: usize) {
@@ -2515,9 +2589,19 @@ impl App {
                 if let Some(log) = log { self.tabs[index].phase_log = Some(log); }
                 return;
             }
+            self.intent_details_control(ui, ticket.id, true);
+            return;
         }
         // A rendered phase row already reaches the frame edge, even if it wraps.
         ui.expand_to_include_y(ui.min_rect().bottom() + f32::from(PAGE_HEADER_PADDING));
+    }
+
+    fn intent_details_control(&self, ui: &mut egui::Ui, ticket: TicketId, active: bool) -> bool {
+        let button = ui.push_id(("intent-stage-tab", ticket, "Intent"), |ui|
+            design::tab(ui, crate::tr!("Intent"), active, 72.0, false).0).inner;
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", "Intent")), button.rect));
+        button.clicked()
     }
 
     fn session_run_controls<'a>(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
@@ -2528,10 +2612,14 @@ impl App {
         let mut choice = None;
         let mut log = None;
         ui.horizontal_wrapped(|ui| {
+            let details = tab.phase_log == Some("intent");
+            if self.intent_details_control(ui, ticket.id, details) && !details { log = Some("intent"); }
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"] {
                 let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role
                     || role == "Integrator" && intent_run_stage(run) == "Git Merge").collect();
                 if matches!(role, "Orchestrator" | "Integrator") {
+                    if role == "Integrator" && group.is_empty() && !self.intent_integrations.contains_key(&ticket.id)
+                        && !tab.showing_intent_integrator(Some(snapshot)) { continue; }
                     let key = if role == "Orchestrator" { "orchestrator" } else { "integrator" };
                     let active = if role == "Integrator" { tab.showing_intent_integrator(Some(snapshot)) }
                         else { crate::project_agents::log_role(self, tab_index) == Some(key) };
@@ -2543,7 +2631,8 @@ impl App {
                     let (button, _) = design::run_tab(ui, id, role, active, status, false, self.factory_flow.motion);
                     #[cfg(test)]
                     ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect));
-                    if button.clicked() && !active || role == "Integrator" && tab.phase_log == Some(key) && !group.is_empty() {
+                    if button.clicked() && !active || log.is_none() && choice.is_none()
+                        && role == "Integrator" && tab.phase_log == Some(key) && !group.is_empty() {
                         if let Some(run) = group.last().filter(|_| role == "Integrator") { choice = Some(*run); }
                         else { log = Some(key); }
                     }

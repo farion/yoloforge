@@ -4129,6 +4129,8 @@
     "Keine",
     "None"
   ],
+  "Projektwissen": ["Projektwissen", "Project knowledge"],
+  "Settings": ["Settings", "Settings"],
   "Bearer-Token": [
     "Bearer-Token",
     "Bearer token"
