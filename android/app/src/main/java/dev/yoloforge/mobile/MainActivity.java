@@ -3630,7 +3630,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private boolean reopeningImplementation;
         private JSONObject reopeningPrompt;
         private String reopeningBlocker(){
-            return reopeningImplementation?"Folgeprompt eingereiht. Warte auf die Implementer-Session …":"Warte, bis die Diskussion gestartet ist.";
+            return reopeningImplementation?IntentFlow.implementationFollowupStatus(ticket,reopeningRevision):"Warte, bis die Diskussion gestartet ist.";
+        }
+        private void followIntentScope(String id,JSONObject selectedRun){
+            String root=IntentFlow.root(selectedRun);
+            try{viewQuery=intentSessionQuery(id,root.isEmpty()?null:root);viewKey="";}
+            catch(JSONException failure){throw new IllegalStateException(failure);}
         }
         private SessionEditor editor;
         private Button extraAction,decisionCloseAction;
@@ -3698,7 +3703,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(inFlight)return;
             if(olderRequested){readOlder();return;}
             final boolean manual=forceNext;forceNext=false;
-            boolean active=thinking.active()||IntentFlow.live(run)||reply!=null;
+            boolean active=thinking.active()||IntentFlow.live(run)||reply!=null||reopeningRevision>0;
             // A known Overview run can load its first history page from cached metadata.
             final boolean readSnapshot=snapshotNext||manual||!cachedFirst&&(snapshotEvents==null||!snapshotEvents.connected()
                 ||active&&android.os.SystemClock.elapsedRealtime()-snapshotReadAt>=5000);
@@ -3756,7 +3761,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         }
                         if(restartRevision>0&&reopeningRevision==restartRevision
                             &&(restartStarted||currentTicket!=null&&IntentFlow.state(currentTicket)==IntentState.Cancelled)){
-                            if(restartStarted&&reopeningPrompt!=null&&editor!=null)rememberSentPrompt(latest.optString("id"),editor.key,reopeningPrompt,false);
+                             if(restartStarted){
+                                 followIntentScope(ticketId,latest);
+                                 if(reopeningPrompt!=null&&editor!=null)rememberSentPrompt(latest.optString("id"),editor.key,reopeningPrompt,false);
+                             }
                             reopeningRevision=0;reopeningPrompt=null;
                         }
                         if((waitingForRun||restartStarted)&&latest!=null){
@@ -3924,7 +3932,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 IntentRecovery recovery=IntentRecovery.resolve(flow,ticket,online,flow::problemOpen);
                 boolean restart=offlineRestartAvailable(ticket);
                 List<JSONObject> clarifications=finishedIntent(namedIntent)?List.of():flow.intentClarifications(namedIntent);
-                String key=online+"/"+restart+"/"+loadingIntentContext+"/"+IntentFlow.field(ticket,"revision")+"/"+(run==null?"waiting":"session")+"\n"+title+"\n"+status+"\n"+
+                String followupStatus=reopeningImplementation&&reopeningRevision>0
+                    ?IntentFlow.implementationFollowupStatus(ticket,reopeningRevision):"";
+                String key=online+"/"+restart+"/"+loadingIntentContext+"/"+IntentFlow.field(ticket,"revision")+"/"+(run==null?"waiting":"session")+"\n"+title+"\n"+status+"\n"+followupStatus+"\n"+
                     IntentFlow.field(namedIntent,"id")+"\n"+IntentFlow.field(namedIntent,"intent_title_requested_unix_ms")+
                     (recovery==null?"":"\n"+recovery.renderKey())+clarifications;
                 if(!key.equals(infoKey)){
@@ -3944,6 +3954,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(run==null)addControl(info,label(MainActivity.this,implementationRevision>=0?
                         "Umsetzung eingereiht. Warte auf die Implementer-Session …":loadingIntentContext?
                         "OpenCode-Verlauf wird geladen …":"Für diesen Intent gibt es noch keine OpenCode-Session.",14,MUTED),true);
+                    if(!followupStatus.isEmpty())addControl(info,label(MainActivity.this,followupStatus,14,MUTED),true);
                     int start=inlineDrafts.size();
                     for(JSONObject question:clarifications)inlineQuestion(question,info);
                     clarificationDrafts.addAll(inlineDrafts.subList(start,inlineDrafts.size()));
@@ -5121,10 +5132,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(reopen&&liveConversation!=null&&liveConversation.editor!=null&&key.equals(liveConversation.editor.key)){
                     LiveConversation live=liveConversation;
                     openTicket=result.optString("id");
+                    // A standalone session query stops returning the Intent as
+                    // soon as its current command is detached from the old root.
+                    live.followIntentScope(openTicket,live.run);
                     live.reopeningRevision=result.optLong("revision");live.reopeningPrompt=sent;live.reopeningImplementation=restartImplementation;
                     live.editor.delivered(key,sent);
                     live.normalEditorBlocker=live.reopeningBlocker();
                     if(live.editor.answerAction==null)live.showNormalPrompt();
+                    live.update(new IntentFlow(snapshot),live.run,live.ticket,live.direct);
                     live.renderMessages();live.request(true);return;
                 }
                 if(path.startsWith("/v1/directs/")&&result.isNull("root_command_id"))preparingDirectPrompts.put(result.optString("id"),sent);

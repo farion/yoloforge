@@ -142,6 +142,16 @@ public final class IntentFlowTest {
         ticket.put("execution_command","replacement");
         assertNull(IntentRecovery.resolve(flow,ticket,true,flow::problemOpen));
     }
+    @Test public void implementationFollowupShowsTheNewQueueNotTheOldCompletion() throws Exception {
+        JSONObject ticket=new JSONObject().put("status","waiting_acceptance").put("revision",12);
+        assertEquals("Folgeprompt eingereiht. Warte auf die Implementer-Session …",IntentFlow.implementationFollowupStatus(ticket,13));
+        ticket.put("status","waiting_runner").put("revision",14).put("routing_note","Der gewählte Runner ist offline.");
+        assertEquals("Wartet auf Runner\nDer gewählte Runner ist offline.",IntentFlow.implementationFollowupStatus(ticket,13));
+        ticket.put("status","implementation_preparing").put("revision",15)
+            .put("routing_note","Implementer kann nicht starten: Modellzugang fehlt.");
+        assertEquals("Wird vorbereitet\nImplementer kann nicht starten: Modellzugang fehlt.",IntentFlow.implementationFollowupStatus(ticket,13));
+    }
+
     @Test public void everyCanonicalStateControlsLabelsActionsBucketsAndOverview() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         for(IntentState state:IntentState.values()){

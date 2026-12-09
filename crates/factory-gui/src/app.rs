@@ -1154,7 +1154,7 @@ impl App {
             tab.direct_id.filter(|id| *id != tab.root).into_iter().flat_map(queue)) {
             let ticket = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| Some(t.id) == *ticket_id));
             let preparing_direct = direct.filter(|d| key.0 == d.id && execution.is_none());
-            let command = ticket.and_then(|t| t.execution_command).or(*execution)
+            let command = execution.or_else(|| ticket.and_then(|t| t.execution_command))
                 .or_else(|| preparing_direct.and_then(|d| d.root_command_id));
             let durable_history = prompt.native_message_id.is_none() && command.is_some_and(|id|
                 self.snapshot.as_ref().is_some_and(|snapshot| snapshot.commands.iter().any(|command|
@@ -1897,9 +1897,17 @@ impl App {
         tab.implementation_after=Some(ticket.revision);
     }
 
+    pub(crate) fn waiting_for_implementation_followup(&self, index: usize) -> bool {
+        let tab = &self.tabs[index];
+        tab.implementation_after.is_some() && self.queued_session_prompts
+            .range((tab.root, 0)..=(tab.root, u64::MAX))
+            .any(|(_, (intent, _, _))| intent.is_some() && *intent == tab.intent)
+    }
+
     fn resolve_discussion_transition(&mut self, index: usize) -> usize {
         let tab = &self.tabs[index];
         let discussion = tab.discussion_after.is_some();
+        let followup = self.waiting_for_implementation_followup(index);
         let Some((revision, intent)) = tab.implementation_after.or(tab.discussion_after).zip(tab.intent) else { return index; };
         if self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
             t.id == intent && t.revision.0 >= revision.0 && t.status == TicketState::Cancelled))
@@ -1915,11 +1923,11 @@ impl App {
             let execution = ticket.execution_command?;
             let command = s.commands.iter().find(|c| c.id == execution && c.kind == CommandKind::RunAgent
                 && if discussion { c.agent_spec.as_ref().is_some_and(|spec| spec.discussion) }
-                    else { c.state != CommandState::Pending && intent_run_stage(c) == "Implementer" })?;
+                    else { (followup || c.state != CommandState::Pending) && intent_run_stage(c) == "Implementer" })?;
             Some((command.session_root(), execution, session_title(s, command),
                 !matches!(command.state,CommandState::Pending|CommandState::Accepted)))
         }) else { return index; };
-        if !discussion && root!=tab.root && !terminal
+        if !discussion && !followup && root!=tab.root && !terminal
             && tab.archives.get(&execution).is_none_or(Vec::is_empty) {
             // Acceptance is not native content. Read the new phase separately
             // while the completed discussion stays visible in the viewport.
@@ -1952,7 +1960,8 @@ impl App {
             let queued: Vec<_> = self.queued_session_prompts.range((placeholder, 0)..=(placeholder, u64::MAX))
                 .filter_map(|(&key, (ticket, _, _))| (*ticket == Some(intent)).then_some(key)).collect();
             for key in queued {
-                if let Some(prompt) = self.queued_session_prompts.remove(&key) {
+                if let Some(mut prompt) = self.queued_session_prompts.remove(&key) {
+                    prompt.1 = Some(execution);
                     self.queued_session_prompts.insert((root, key.1), prompt);
                 }
             }
@@ -1963,6 +1972,11 @@ impl App {
         tab.awaiting_session = false;
         tab.implementation_after = None;
         tab.discussion_after = None;
+        if followup {
+            tab.scroll_to_end = true;
+            tab.remember_phases(self.snapshot.iter().flat_map(|s| &s.commands)
+                .filter(|command| command.session_root() == placeholder || command.id == execution).cloned());
+        }
         tab.select_intent(intent, (!discussion).then_some(execution));
         tab.next_poll = Instant::now();
         index
