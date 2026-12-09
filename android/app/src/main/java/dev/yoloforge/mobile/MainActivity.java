@@ -226,7 +226,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(signInAttempt!=null)signInAttempt.schedule(0);if(mergerTimeline!=null)mergerTimeline.schedule(0);}
     @Override protected void onStop(){foreground=false;stopSnapshotEvents();connectionWatch++;connectionHandler.removeCallbacks(connectionProbe);if(liveConversation!=null)liveConversation.stop();
         if(signInAttempt!=null)connectionHandler.removeCallbacks(signInAttempt);if(mergerTimeline!=null)connectionHandler.removeCallbacks(mergerTimeline);super.onStop();}
-    @Override public void onDestroy() { if(releaseOutput!=null)releaseOutput.dialog.dismiss();if(validationOutput!=null)validationOutput.dialog.dismiss();if(nativeScriptOutput!=null)nativeScriptOutput.dialog.dismiss();if(archiveImageDialog!=null)archiveImageDialog.dismiss();if(liveConversation!=null)liveConversation.close();worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
+    @Override public void onDestroy() { if(releaseOutput!=null)releaseOutput.dialog.dismiss();if(validationOutput!=null)validationOutput.dialog.dismiss();if(nativeScriptOutput!=null)nativeScriptOutput.dialog.dismiss();if(toolOutput!=null)toolOutput.dialog.dismiss();if(archiveImageDialog!=null)archiveImageDialog.dismiss();if(liveConversation!=null)liveConversation.close();worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
     private void stopSnapshotEvents(){
         eventWatch++;connectionHandler.removeCallbacks(eventRefresh);
         eventRefreshScheduled=false;
@@ -409,6 +409,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(mergerTimeline!=null){connectionHandler.removeCallbacks(mergerTimeline);mergerTimeline=null;}
         if(validationOutput!=null)validationOutput.dialog.dismiss();
         if(nativeScriptOutput!=null)nativeScriptOutput.dialog.dismiss();
+        if(toolOutput!=null)toolOutput.dialog.dismiss();
         if(releaseOutput!=null){releaseOutput.dialog.dismiss();releaseOutput=null;}
         releaseList=null;
         releaseOverviewFailed=false;
@@ -2530,6 +2531,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String blocker=IntentFlow.field(view,"blocker");
             List<ProjectAutomation.TimelineEntry> entries=ProjectAutomation.withNativeScripts(ProjectAutomation.timeline(view),nativePage.messages());
             if(nativeScriptOutput!=null)nativeScriptOutput.refresh(entries);
+            if(toolOutput!=null)toolOutput.refresh(nativePage.messages());
             JSONObject progress=ProjectAutomation.integrationProgress(view);
             boolean retry=List.of("workspace_failed","prompt_unconfirmed").contains(blocker);
             retryMerger.setVisibility(retry?View.VISIBLE:View.GONE);retryMerger.setEnabled(online);
@@ -2574,7 +2576,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 renderer=factoryRows.before(row,renderer);
                 if(renderer==null||!row.source().equals(source)){
                     if(renderer!=null)renderer.finish(false);source=row.source();
-                    renderer=new OpenCodeTranscript(timeline,specs.get(source),expanded,MainActivity.this::previewArchiveImage,true);
+                     renderer=new OpenCodeTranscript(timeline,specs.get(source),expanded,MainActivity.this::previewArchiveImage,true,toolLinks(source));
                 }
                 String messageId=row.value().optString("id",source+"/"+row.sequence());
                 renderer.append(row.value(),messageId,List.of(),nativePage.prompts().get(messageId));
@@ -2652,6 +2654,68 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private ValidationOutput validationOutput;
     private NativeScriptOutput nativeScriptOutput;
+    private ToolOutput toolOutput;
+
+    private java.util.function.BiConsumer<OpenCodeTranscript.ToolKey,OpenCodeTranscript.Activity> toolLinks(String source){
+        return (key,activity)->{
+            if(toolOutput!=null)toolOutput.dialog.dismiss();
+            toolOutput=new ToolOutput(source,key,activity);
+            toolOutput.dialog.show();
+        };
+    }
+
+    private final class ToolOutput {
+        final String source;
+        final OpenCodeTranscript.ToolKey key;
+        final AlertDialog dialog;
+        final ScrollView scroll;
+        final LinearLayout log;
+        OpenCodeTranscript.Activity rendered;
+
+        ToolOutput(String source,OpenCodeTranscript.ToolKey key,OpenCodeTranscript.Activity activity){
+            this.source=source;this.key=key;
+            LinearLayout header=new LinearLayout(MainActivity.this);
+            header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(24),dp(12),dp(8),0);
+            header.addView(label(MainActivity.this,getString(R.string.open_code_tool_title),20,TEXT),new LinearLayout.LayoutParams(0,-2,1));
+            scroll=new ScrollView(MainActivity.this);
+            log=column();log.setPadding(dp(24),dp(8),dp(24),dp(24));scroll.addView(log);
+            dialog=new AlertDialog.Builder(MainActivity.this).setCustomTitle(header).setView(scroll).create();
+            dialog.setOnShowListener(d->sizeOutputDialog(dialog));
+            dialog.setOnDismissListener(d->{if(toolOutput==this)toolOutput=null;});
+            iconButton(header,R.drawable.ic_x,getString(R.string.open_code_close_tool),dialog::dismiss);
+            update(activity);
+        }
+
+        void refresh(List<ConversationHistory.Message> rows){
+            for(var row:rows){
+                if(!source.equals(row.source())||!key.message().equals(row.value().optString("id",source+"/"+row.sequence())))continue;
+                if(rendered.value()==row.value()&&key.index()<0)return;
+                var activity=key.resolve(row.value());
+                if(activity!=null)update(activity);
+                return;
+            }
+        }
+
+        private void update(OpenCodeTranscript.Activity activity){
+            if(rendered!=null&&rendered.value()==activity.value())return;
+            boolean initial=rendered==null;
+            int position=scroll.getScrollY();
+            boolean follow=!initial&&!scroll.canScrollVertically(1);
+            rendered=activity;
+            log.removeAllViews();
+            new OpenCodeTranscript(log).renderActivity(log,activity);
+            if(!initial&&scroll.isAttachedToWindow()){
+                scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener(){
+                    @Override public boolean onPreDraw(){
+                        scroll.getViewTreeObserver().removeOnPreDrawListener(this);
+                        if(rendered==activity)scroll.scrollTo(0,follow?log.getHeight():position);
+                        return true;
+                    }
+                });
+            }
+        }
+    }
+
     private void openNativeScript(ProjectAutomation.TimelineEntry entry){
         if(nativeScriptOutput!=null)nativeScriptOutput.dialog.dismiss();
         nativeScriptOutput=new NativeScriptOutput(entry);
@@ -4543,6 +4607,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 &&(direct==null||"open".equals(direct.optString("state"))));
             emptyArchive.setVisibility(intentIntegration.getVisibility()!=View.VISIBLE&&finishedIntent(ticket)&&confirmedEmpty&&!hasOlder&&lastMessages.isEmpty()
                 &&toolQuestions.isEmpty()&&provisional.isEmpty()?View.VISIBLE:View.GONE);
+            if(toolOutput!=null)toolOutput.refresh(lastMessages);
             if(lastMessages.equals(renderedMessages)&&key.equals(provisionalKey)&&questionState.equals(renderedQuestions)&&showEmpty==renderedEmpty
                 &&automationKey.equals(renderedAutomation)&&displayedPrompts.equals(renderedPrompts))return;
             renderedMessages=lastMessages;provisionalKey=key;renderedQuestions=questionState;renderedEmpty=showEmpty;
@@ -4566,7 +4631,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(renderer==null||!row.source().equals(source)){
                     if(renderer!=null)renderer.finish(false);source=row.source();
                     renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)),expandedTranscriptBlocks,
-                         MainActivity.this::previewArchiveImage,engineer);
+                          MainActivity.this::previewArchiveImage,engineer,toolLinks(source));
                 }
                 List<OpenCodeQuestion> anchored=questionsAfter.getOrDefault(i,List.of());
                 renderQuestions(renderer,questionsBefore.get(i));
@@ -4680,7 +4745,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(before>0){
                 button(target,"Neueste Einträge anzeigen",()->readSubagentPage(command,child,target,0));
             }
-            OpenCodeTranscript renderer=new OpenCodeTranscript(target,null,new HashSet<>(),this::previewArchiveImage);
+            OpenCodeTranscript renderer=new OpenCodeTranscript(target,null,new HashSet<>(),this::previewArchiveImage,false,toolLinks(command));
             for(JSONObject entry:records(reply.optJSONArray("entries"))){
                 JSONObject value=entry.optJSONObject("message");
                 if(value!=null)renderer.append(value,value.optString("id",command+"/"+entry.optLong("sequence")),List.of());

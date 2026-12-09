@@ -281,13 +281,13 @@ impl App {
                         if let Some(page) = &view.page {
                             let mut older = None;
                             let mut latest = false;
+                            let rows = conversation::transcript_rows(page.history.entries.iter().cloned()
+                                .map(|entry| (command, std::sync::Arc::new(entry))).collect(), None, command, None);
                             egui::ScrollArea::vertical().id_salt((command, child)).show(ui, |ui| {
                                 if page.history.more_newer && ui.button(crate::tr!("Neueste Einträge anzeigen")).clicked() { latest=true; }
                                 if let Some(cursor) = page.history.next_before {
                                     if ui.button(crate::tr!("Ältere Einträge laden...")).clicked() { older = Some(cursor); }
                                 }
-                                let rows = conversation::transcript_rows(page.history.entries.iter().cloned()
-                                    .map(|entry| (command, std::sync::Arc::new(entry))).collect(), None, command, None);
                                 for row in conversation::display_rows(&rows, false) {
                                     conversation::show_display_row(ui, self, &row, false, true);
                                 }
@@ -297,6 +297,7 @@ impl App {
                                     }
                                 }
                             });
+                            conversation::show_tool_dialog(ui.ctx(), &rows, self.online);
                             if latest { self.subagent_read(&mut view, true, format!("{path}/{child}")); }
                             else if let Some(cursor) = older { self.subagent_read(&mut view, true, format!("{path}/{child}?before={cursor}")); }
                         } else if view.request.is_some() { ui.spinner(); }
@@ -3571,6 +3572,7 @@ impl App {
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-row-positions"), row_positions));
         if load_older { self.load_older_archive(index); }
+        conversation::show_tool_dialog(ui.ctx(), &rows, self.online);
     }
 
     fn discussion_ready(&self, root: CommandId) -> bool {

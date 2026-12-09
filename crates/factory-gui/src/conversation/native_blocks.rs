@@ -182,7 +182,7 @@ pub(super) fn question(ui: &mut egui::Ui,part: &Value) -> bool {
                 });
             }
         }
-        if !output.is_empty() && expected.as_deref()!=Some(output.as_str()) {
+        if !output.is_empty() && expected.as_deref()!=Some(output.as_ref()) {
             ui.scope(|ui| {
                 ui.visuals_mut().override_text_color=Some(Color32::WHITE);
                 read_text(ui,&output,true);

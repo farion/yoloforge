@@ -40,14 +40,29 @@ final class OpenCodeTranscript {
     private final java.util.Set<String> expanded;
     private final java.util.function.Consumer<JSONObject> preview;
     private final boolean projectedScripts;
+    private final java.util.function.BiConsumer<ToolKey,Activity> toolDialog;
     private String messageKey="";
     private int blockOrdinal;
     private TextView answerFooter;
     private boolean thinking;
-    private record Activity(String kind,JSONObject value,String command,String output,String key){
+    record Activity(String kind,JSONObject value,String command,String output,String key,ToolKey toolKey){
         boolean running(){
             return (output==null||"shell".equals(value.optString("type",value.optString("role"))))
                 &&ProjectAutomation.toolRunning(value);
+        }
+    }
+    record ToolKey(String message,int index,String id){
+        Activity resolve(JSONObject value){
+            if(index<0)return commandActivity(value,message);
+            JSONArray parts=nativeParts(value);
+            if(parts==null)return null;
+            JSONObject part=parts.optJSONObject(index);
+            if(isTool(part)&&(id.isEmpty()||id.equals(callId(part))))return toolActivity(part,message,index);
+            if(!id.isEmpty())for(int i=0;i<parts.length();i++){
+                part=parts.optJSONObject(i);
+                if(isTool(part)&&id.equals(callId(part)))return toolActivity(part,message,i);
+            }
+            return null;
         }
     }
     private final List<Activity> activities=new ArrayList<>();
@@ -62,7 +77,45 @@ final class OpenCodeTranscript {
         this(rows,spec,expanded,preview,false);
     }
     OpenCodeTranscript(LinearLayout rows,JSONObject spec,java.util.Set<String> expanded,java.util.function.Consumer<JSONObject> preview,boolean projectedScripts){
+        this(rows,spec,expanded,preview,projectedScripts,null);
+    }
+    OpenCodeTranscript(LinearLayout rows,JSONObject spec,java.util.Set<String> expanded,java.util.function.Consumer<JSONObject> preview,boolean projectedScripts,
+                       java.util.function.BiConsumer<ToolKey,Activity> toolDialog){
         this.rows=rows;context=rows.getContext();this.spec=spec;this.expanded=expanded;this.preview=preview;this.projectedScripts=projectedScripts;
+        this.toolDialog=toolDialog;
+    }
+
+    private static Activity commandActivity(JSONObject message,String key){
+        String role=message.optString("type",message.optString("role"));
+        ToolKey selection=new ToolKey(key,-1,"");
+        if("shell".equals(role)){
+            Object output=message.opt("output");
+            return new Activity("command",message,string(message,"command"),output instanceof JSONObject object?string(object,"output"):string(message,"output"),key,selection);
+        }
+        if("synthetic".equals(role)){
+            var match=SHELL_RESULT.matcher(string(message,"text").trim());
+            if(match.matches())return new Activity("command",message,match.group(3),match.group(4),key,selection);
+        }
+        return null;
+    }
+
+    private static boolean isTool(JSONObject part){
+        return part!=null&&switch(part.optString("type")){
+            case "tool","tool-call","tool_call","tool-result","tool_result" -> true;
+            default -> false;
+        };
+    }
+
+    private static String callId(JSONObject part){
+        for(String key:new String[]{"callId","callID","id"}){
+            String id=string(part,key);if(!id.isEmpty())return id;
+        }
+        return "";
+    }
+
+    private static Activity toolActivity(JSONObject part,String key,int index){
+        String name=part.optString("name",part.optString("tool"));
+        return new Activity("bash".equals(name)||"shell".equals(name)?"command":"tool",part,"",null,key+"/"+index,new ToolKey(key,index,callId(part)));
     }
     static JSONArray nativeParts(JSONObject message){
         JSONArray content=message.optJSONArray("content");
@@ -123,19 +176,12 @@ final class OpenCodeTranscript {
             return;
         }
         JSONArray parts=nativeParts(message);
-        if("shell".equals(role)){
-            Object output=message.opt("output");
-            activities.add(new Activity("command",message,string(message,"command"),output instanceof JSONObject?string((JSONObject)output,"output"):string(message,"output"),key));
-            return;
-        }
-        if("synthetic".equals(role)){
-            var match=SHELL_RESULT.matcher(text.trim());
-            if(match.matches()){activities.add(new Activity("command",message,match.group(3),match.group(4),key));return;}
-        }
+        Activity command=commandActivity(message,key);
+        if(command!=null){activities.add(command);return;}
         JSONObject metadata=message.optJSONObject("metadata");
         if("system".equals(role)||"skill".equals(role)||"synthetic".equals(role)&&
             (text.startsWith("Instructions from: ")||metadata!=null&&metadata.optJSONObject("instruction")!=null)){
-            activities.add(new Activity("instruction",message,"",text,key));return;
+            activities.add(new Activity("instruction",message,"",text,key,null));return;
         }
         if("user".equals(role)){
             flushTools();
@@ -171,8 +217,7 @@ final class OpenCodeTranscript {
                 case "tool","tool-call","tool_call","tool-result","tool_result" -> {
                     thinking=false;
                     if(projectedScripts&&!ProjectAutomation.scriptCommand(part).isEmpty()){flushTools();continue;}
-                    activities.add(new Activity(java.util.Arrays.asList("bash","shell").contains(part.optString("tool",part.optString("name")))
-                        ?"command":"tool",part,"",null,key+"/"+i));
+                    activities.add(toolActivity(part,key,i));
                     String question=OpenCodeQuestion.archivedText(part);
                     if(!question.isEmpty()&&forms.stream().noneMatch(form->form.matchesPart(part))){flushTools();markdown(question);}
                 }
@@ -466,7 +511,6 @@ final class OpenCodeTranscript {
         code(target,body,base,highlight,"");
     }
     private void code(LinearLayout target,String body,int base,boolean highlight,String language){
-        String[] lines=body.split("\n",-1);
         boolean patch=java.util.Arrays.asList("diff","patch").contains(language)||body.startsWith("diff --git")||body.startsWith("@@")||body.startsWith("*** Begin Patch")
             ||body.startsWith("Index: ")||body.startsWith("--- ");
         if(!patch){
@@ -474,6 +518,7 @@ final class OpenCodeTranscript {
             if(highlight)row.setText(syntax(body,0,language));
             return;
         }
+        String[] lines=body.split("\n",-1);
         String fileLanguage="";long removed=0,added=0;
         for(int i=0;i<lines.length;i++){
             String value=lines[i];
@@ -528,9 +573,7 @@ final class OpenCodeTranscript {
         if(instructions>0)counts.add(instructions+(instructions==1?" Anweisung":" Anweisungen"));
         String key="activity/"+group.get(group.size()-1).key();
         LinearLayout block=collapsible(String.join(" · ",counts),false,key,group,details->{
-            for(Activity activity:group){
-                if(activity.output()==null)tool(details,activity.value());else nativeActivity(details,activity);
-            }
+            for(Activity activity:group)renderActivity(details,activity);
         });
         block.setTag(key);addBlock(block);
     }
@@ -574,57 +617,124 @@ final class OpenCodeTranscript {
         if(caret!=null){caret=caret.mutate();caret.setTint(MUTED);caret.setBounds(0,0,dp(16),dp(16));}
         toggle.setCompoundDrawablePadding(dp(8));OpenCodeRowActivity.set(toggle,active,caret);
     }
-    private void nativeActivity(LinearLayout target,Activity activity){
+    void renderActivity(LinearLayout target,Activity activity){
+        if(activity.output()==null){tool(target,activity);return;}
+        ToolPreview budget=budget(activity);
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(CELL);
         block.setPadding(dp(8),dp(6),dp(8),dp(6));
         String title=activity.kind().equals("command")?"$ "+activity.command():activity.value().optString("name",activity.value().optString("description","Anweisung"));
-        OpenCodeRowActivity.set(line(block,title,MUTED),activity.running());
+        OpenCodeRowActivity.set(line(block,budget.take(title),MUTED),activity.running());
         JSONObject output=activity.value().optJSONObject("output");
         if(output!=null&&output.optBoolean("truncated"))line(block,"Die erfasste Toolausgabe ist gekürzt.",AMBER);
-        if(!activity.output().trim().isEmpty())code(block,activity.output(),MUTED,false);
+        toolText(block,budget,activity.output(),MUTED);
         target.addView(block);
+        detailsLink(target,budget,activity);
     }
 
-    private void tool(LinearLayout target,JSONObject part){
-        JSONObject state=part.optJSONObject("state");
-        JSONObject input=state==null?null:state.optJSONObject("input");
-        if(input==null)input=part.optJSONObject("input");
-        String name=part.optString("name",part.optString("tool","Tool"));
-        String argument="";
-        if(input!=null)for(String key:new String[]{"command","filePath","path","pattern","query"}){
-            argument=string(input,key);if(!argument.isEmpty())break;
+    private ToolPreview budget(Activity activity){return new ToolPreview(toolDialog!=null&&activity.toolKey()!=null);}
+
+    private void detailsLink(LinearLayout target,ToolPreview budget,Activity activity){
+        if(!budget.cut)return;
+        Button link=button(context,context.getString(R.string.open_code_full_tool),false);
+        link.setTextColor(BLUE);
+        link.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
+        link.setOnClickListener(v->toolDialog.accept(activity.toolKey(),activity));
+        target.addView(link,new LinearLayout.LayoutParams(-1,-2));
+    }
+
+    private void toolText(LinearLayout block,ToolPreview budget,String text,int color){
+        String visible=budget.take(text);
+        if(!visible.isEmpty())line(block,visible,color);
+    }
+
+    private static Object field(JSONObject state,JSONObject part,String key){
+        return state==null||state.isNull(key)?part.opt(key):state.opt(key);
+    }
+
+    private static String toolValue(Object value){
+        try{
+            if(value instanceof JSONObject object)return object.toString(2);
+            if(value instanceof JSONArray array)return array.toString(2);
+        }catch(org.json.JSONException ignored){}
+        return value==null||value==JSONObject.NULL?"":value.toString();
+    }
+
+    private static String toolOutput(Object value){
+        if(value instanceof JSONArray items){
+            StringBuilder output=new StringBuilder();
+            for(int i=0;i<items.length();i++){
+                if(i>0)output.append('\n');
+                Object item=items.opt(i);
+                output.append(item instanceof JSONObject object&&object.opt("text") instanceof String text?text:toolValue(item));
+            }
+            return output.toString();
         }
+        return toolValue(value);
+    }
+
+    private void tool(LinearLayout target,Activity activity){
+        JSONObject part=activity.value();
+        JSONObject state=part.optJSONObject("state");
+        Object rawInput=field(state,part,"input");
+        JSONObject input=rawInput instanceof JSONObject object?object:null;
+        String name=part.optString("name",part.optString("tool","Tool"));
+        String argument=rawInput instanceof String text?text:"", argumentKey="";
+        if(input!=null)for(String key:new String[]{"command","filePath","path","pattern","description","query"}){
+            argument=string(input,key);if(!argument.isEmpty()){argumentKey=key;break;}
+        }
+        String status=ProjectAutomation.nativeScriptStatus(part);
+        ToolPreview budget=budget(activity);
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(CELL);
         line(block," ",MUTED);
-        OpenCodeRowActivity.set(line(block,"$ "+name+(argument.isEmpty()?"":" "+argument),MUTED),ProjectAutomation.toolRunning(part));
-        Object output=state==null?null:state.opt("content");
-        if(output==null||output==JSONObject.NULL)output=state==null?null:state.opt("output");
-        if(output==null||output==JSONObject.NULL)output=part.opt("output");
-        StringBuilder body=new StringBuilder();
-        if(output instanceof String)body.append((String)output);
-        else if(output instanceof JSONObject){
-            JSONObject object=(JSONObject)output;
-            appendLine(body,string(object,"text"));appendLine(body,string(object,"output"));
-            if(body.length()==0){JSONArray items=object.optJSONArray("content");if(items!=null)for(int i=0;i<items.length();i++)appendLine(body,string(items.optJSONObject(i),"text"));}
-        }else if(output instanceof JSONArray){
-            JSONArray items=(JSONArray)output;
-            for(int i=0;i<items.length();i++)appendLine(body,string(items.optJSONObject(i),"text"));
+        String title="$ "+name;
+        String shown=budget.take(title+(argument.isEmpty()?"":" "+argument));
+        OpenCodeRowActivity.set(line(block,shown,MUTED),activity.running());
+        if(toolDialog==null)line(block,status,MUTED);
+        if(input!=null){
+            var keys=input.keys();
+            while(keys.hasNext()&&!budget.cut){
+                String key=keys.next();
+                if(key.equals(argumentKey))continue;
+                if("patchText".equals(key)&&input.opt(key) instanceof String patch){
+                    String visible=budget.take(patch);
+                    if(!visible.isEmpty())code(block,visible,MUTED,true,"patch");
+                }else toolText(block,budget,key+": "+toolValue(input.opt(key)),MUTED);
+            }
+        }else if(!(rawInput instanceof String))toolText(block,budget,toolValue(rawInput),MUTED);
+        JSONObject metadata=state==null?null:state.optJSONObject("metadata");
+        if(metadata!=null){
+            JSONArray files=metadata.optJSONArray("files");
+            boolean patchShown=input!=null&&!string(input,"patchText").isEmpty();
+            if(!patchShown&&files!=null)for(int i=0;i<files.length()&&!budget.cut;i++){
+                JSONObject file=files.optJSONObject(i);
+                toolText(block,budget,string(file,"file"),MUTED);
+                String patch=budget.take(string(file,"patch"));
+                if(!patch.isEmpty()){code(block,patch,MUTED,true,"patch");patchShown=true;}
+            }
+            if(!patchShown){
+                String patch=budget.take(string(metadata,"diff"));
+                if(!patch.isEmpty())code(block,patch,MUTED,true,"patch");
+            }
+            if(metadata.optBoolean("truncated"))line(block,context.getString(R.string.open_code_tool_truncated),AMBER);
         }
-        if(body.length()>0){
-            String text=body.toString();
+        Object output=state==null?null:state.opt("content");
+        if(output==null||output==JSONObject.NULL)output=field(state,part,"output");
+        String error=toolValue(field(state,part,"error"));
+        if(!budget.cut){
+            String text=budget.take(toolOutput(output));
             if(fileRead(name,text))fileReadBlock(block,text);
-            else code(block,text,MUTED,false);
+            else if(!text.isEmpty())code(block,text,MUTED,false);
+            if(!error.isEmpty())toolText(block,budget,error,RED);
+            if((rawInput==null||rawInput==JSONObject.NULL)&&(output==null||output==JSONObject.NULL)&&error.isEmpty())
+                toolText(block,budget,toolValue(part),MUTED);
         }
         line(block," ",MUTED);
         target.addView(block);
+        detailsLink(target,budget,activity);
     }
 
     void scriptOutput(JSONObject part){
-        tool(rows,part);
-        JSONObject state=part.optJSONObject("state");
-        String error=string(state,"error");
-        if(error.isEmpty())error=string(part,"error");
-        if(!error.isEmpty())line(rows,error,RED);
+        tool(rows,toolActivity(part,"",0));
     }
 
     private static boolean fileRead(String name,String output){
