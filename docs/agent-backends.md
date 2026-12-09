@@ -909,5 +909,10 @@ Geprüft nach dem Rebase:
 - Rauchtest mit echtem Claude (Haiku, Abo) auf dem Claude-Runner. Die lokale
   Test-Datenbank wurde dabei von Upstream migriert.
 
-Nicht ausgeführt: factoryd-Tests, die `TEST_DATABASE_URL` (PostgreSQL)
-brauchen, darunter `claude_code_access_is_keyless…`.
+Datenbank-Tests: `cargo test -p factoryd --no-fail-fast` lief gegen ein
+temporäres PostgreSQL 16 auf dem Stand von `main` vom 9.12.
+
+- Alle Integrationstests sind grün.
+- Unit-Tests: 263 bestanden, 1 fehlgeschlagen. Der fehlgeschlagene Test
+  `desktop_reads::tests::scoped_reads_bind_native_arrays_without_json_parameter_shredding`
+  scheitert auf `main` genauso.
