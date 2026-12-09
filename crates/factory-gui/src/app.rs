@@ -1903,7 +1903,7 @@ impl App {
     }
     pub(crate) fn retain_indexed_contexts(&mut self) {
         self.indexed_contexts.retain(|id|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
-        self.offline_restart_revisions.retain(|id,_|self.indexed_contexts.contains(id));
+        self.offline_restart_revisions.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_context_next.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_integrations.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_review_outcomes.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
@@ -1953,7 +1953,7 @@ impl App {
                 let selected = (execution.is_some() || !ticket.status.completed() && intent_run_stage(command) != "Reviewer")
                     .then_some(command.id);
                 (command.session_root(), selected, session_title(snapshot, command),
-                    execution.is_none() && intent_run_stage(command) == "Orchestrator")
+                    false)
             });
             Some((ticket.project_id, task_intent_text(ticket), session))
         }) else {
