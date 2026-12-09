@@ -248,7 +248,16 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
         let _ = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
             events, ..Default::default()
-        }, |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
+        }, |ctx| {
+            if app.dialog.is_none() {
+                let snapshot = app.snapshot.clone().unwrap();
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let problems = active_intent_problems(&snapshot, project).collect();
+                    app.intent_problems(ui, &snapshot, problems);
+                });
+            }
+            app.draw_dialog(ctx);
+        });
     };
     draw(&mut app, vec![]);
     let action: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-intent-recovery-complete", ticket)))).unwrap();
@@ -1738,9 +1747,11 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
         };
         let _ = draw(&mut app, vec![]);
         let before_menu = texts(&draw(&mut app, vec![]));
-        for label in [crate::tr!("Umsetzung starten"), crate::tr!("Umsetzung einreihen"), crate::tr!("Ohne Umsetzung abschließen"), crate::tr!("Diskussion")] {
+        for label in [crate::tr!("Umsetzung starten"), crate::tr!("Umsetzung einreihen"), crate::tr!("Ohne Umsetzung abschließen")] {
             assert!(!before_menu.iter().any(|text| text == label), "Unexpected {label}");
         }
+        assert!(before_menu.iter().any(|text| text == crate::tr!("Diskussion")),
+            "The discussion phase remains available above the transcript");
         assert!(!before_menu.iter().any(|text| text.contains(crate::tr!("OpenCode · schreibgeschützt"))));
         assert!(before_menu.iter().any(|label| label == "PARITY"));
         let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
@@ -1784,7 +1795,10 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
             assert!(completed_turn.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::Shape::Rect(rect) if rect.fill == crate::app::BLUE.gamma_multiply(0.7)
                     && rect.rect.expand(1.0).contains_rect(submit))));
-            assert!((transcript.top() - more.bottom() - 4.0).abs() <= 1.0, "No extra strip between header and transcript");
+            let phase = ctx.data(|d| d.get_temp::<egui::Rect>(
+                egui::Id::new(("test-session-role", "Discussion")))).unwrap();
+            assert!((transcript.top() - phase.bottom() - 4.0).abs() <= 1.0,
+                "No extra strip between phase tabs and transcript: {transcript:?} vs {phase:?}");
             assert!(completed_turn.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK
                     && rect.rect.expand(1.0).contains_rect(transcript)
@@ -11268,6 +11282,17 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     app.view_intent(ticket);
     assert!(app.dialog.is_none());
     assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(merger));
+    let request = app.next_request;
+    let _ = render(&mut app, vec![]);
+    assert_eq!(crate::project_agents::log_role(&app, app.active_tab - 1), Some("integrator"));
+    app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskHistoryPage {
+        entries: vec![TaskHistoryEntry {
+            sequence: 1, created_unix_ms: 1, message: "Integration blockiert: test.rs".into(),
+            level: TaskHistoryLevel::Error, command_id: Some(merger), factory_order: None,
+        }],
+        next_before: None,
+    }))));
+    app.receive();
     let text = render(&mut app, vec![]);
     assert!(text.iter().any(|s| s.contains("test.rs")), "{text:?}");
     assert!(!text.iter().any(|s| s.contains(PUBLICATION_BLOCKED_PREFIX)

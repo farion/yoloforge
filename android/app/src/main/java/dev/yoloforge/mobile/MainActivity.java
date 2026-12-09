@@ -4149,7 +4149,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             List<IntentFlow.PhaseTab> phases=allPhases.stream()
                 .filter(p->p.phase()!=IntentFlow.RunPhase.ORCHESTRATOR)
                 .map(p->p.phase()!=IntentFlow.RunPhase.MERGER?p:new IntentFlow.PhaseTab(p.phase(),p.attempts().stream()
-                    .filter(a->"Git Merge".equals(IntentFlow.runRole(a.run())).collect(java.util.stream.Collectors.toList())))
+                    .filter(a->"Git Merge".equals(IntentFlow.runRole(a.run()))).collect(java.util.stream.Collectors.toList())))
                 .filter(p->!p.attempts().isEmpty()).collect(java.util.stream.Collectors.toList());
             java.util.function.Function<IntentFlow.PhaseTab,IntentFlow.PhaseStatus> status=phase->flow.phaseStatus(owner,phase,phase.shown(run).run(),online,c->{
                 String id=IntentFlow.field(c,"id");
