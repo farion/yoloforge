@@ -911,7 +911,6 @@ mod title_input_tests {
     }
 }
 
-const RECOVERY_BLOCKED_NOTE: &str = "Automatisches Fortsetzen fehlgeschlagen. Prüfe die Provider-Verbindung und sende anschließend einen Prompt in der bestehenden OpenCode-Session, um manuell fortzusetzen.";
 const LEGACY_EXECUTION_FAILED: &str = "OpenCode execution failed; inspect session history";
 const ROLLOUT_GATEWAY_ERROR: &str = "Provider request failed with HTTP 404: 404 page not found";
 
@@ -932,7 +931,7 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
              LEFT JOIN command_agents ca ON ca.command_id=c.id
              JOIN command_results cr ON cr.command_id=c.id
              LEFT JOIN archive_status a ON a.command_id=c.id
-              WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked')
+              WHERE t.project_id=$1 AND (factory_intent_lifecycle(t.status) IN ('in_progress','blocked') OR t.status='recovery_queued')
                AND t.status<>'state_unresolved'
                AND c.state='failed' AND c.kind='run_agent'
                 AND (cr.session_stopped OR (
@@ -961,11 +960,12 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
             request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: previous,
         }, true) {
             Ok(_) => {}
-            Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::RevisionConflict(_)) => {
+            Err(error @ (StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::RevisionConflict(_))) => {
                 tx.execute_batch("ROLLBACK TO resume_stopped_intent")?;
                 let mut blocked = super::relational::load_ticket(tx, ticket.id)?;
-                blocked.status = TicketState::RecoveryNeedsReply;
-                super::routing::note(tx, &mut blocked, RECOVERY_BLOCKED_NOTE)?;
+                blocked.status = TicketState::RecoveryQueued;
+                super::routing::note(tx, &mut blocked,
+                    &format!("Factory konnte den Folgeauftrag noch nicht einreihen: {error:?}. Der bestehende Intent wird automatisch erneut versucht."))?;
             }
             Err(error) => return Err(error),
         }
@@ -1040,7 +1040,7 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
         params![next.id.to_string(), ticket.id.to_string(), failed.id.to_string()])?;
     ticket.execution_command = Some(next.id);
-    ticket.status = TicketState::ImplementationStarting;
+    ticket.status = TicketState::ImplementationQueued;
     super::routing::note(tx, ticket, INTENT_CONTINUED_AFTER_FAILURE_NOTE)?;
     event(tx, "task.session_recovered", ticket.id.to_string(), &serde_json::json!({
         "ticket":ticket,"previous_command":failed.id,"command":next.id
@@ -1056,7 +1056,8 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     if ticket.revision != body.expected_revision {
         return Err(StoreError::RevisionConflict(ticket.revision));
     }
-    if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+    if ticket.draft || !(matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+        || automatic && ticket.status == TicketState::RecoveryQueued)
         || ticket.execution_command != Some(body.previous_command) {
         return Err(StoreError::Invalid("Intent hat keinen erneut einreihbaren fehlgeschlagenen Auftrag"));
     }
@@ -1133,11 +1134,6 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     if automatic && continue_session {
         let unsent = matches!(&failed.result, Some(CommandOutput::Agent { agent })
             if agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT));
-        if is_intent_recovery(&failed) && !unsent {
-            ticket.status = TicketState::RecoveryNeedsReply;
-            super::routing::note(tx, &mut ticket, RECOVERY_BLOCKED_NOTE)?;
-            return Ok(ticket);
-        }
         if super::manual_sessions::held(tx, owner.id)? {
             // Only a positively identified provider outage resumes a manually
             // controlled session automatically, never an explicit user stop.

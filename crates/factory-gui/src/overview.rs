@@ -1680,6 +1680,26 @@ mod tests {
     }
 
     #[test]
+    fn three_running_intents_and_three_waiting_intents_do_not_make_six_implementers() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.questions.clear();
+        let template = s.tickets[0].clone();
+        s.tickets.clear();
+        for status in [TicketState::InProgress, TicketState::InProgress, TicketState::InProgress,
+            TicketState::ReworkQueued, TicketState::ReworkQueued, TicketState::RecoveryQueued] {
+            let mut ticket = template.clone();
+            ticket.id = TicketId::new();
+            ticket.status = status;
+            s.tickets.push(ticket);
+        }
+        let columns = lanes(&s, &FlowState::default(), Some(template.project_id));
+        assert_eq!(columns[0].cards.len(), 3);
+        assert_eq!(columns[1].cards.len(), 3);
+        assert_eq!(columns.iter().map(|lane| lane.cards.len()).sum::<usize>(), 6,
+            "Queued intents must remain visible, not disappear behind a count limit");
+    }
+
+    #[test]
     fn publication_and_snapshot_recovery_stay_in_validation() {
         let mut snapshot = (*crate::tests::fixture().snapshot.unwrap()).clone();
         snapshot.tickets[0].status = TicketState::IntegrationQueued;

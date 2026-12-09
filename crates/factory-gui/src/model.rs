@@ -312,6 +312,9 @@ pub(crate) fn intent_blocker_detail<'a>(s: &'a Snapshot, t: &'a Ticket) -> Optio
         CommandOutput::TargetGit { git_summary, git_succeeded: false } => Some(git_summary.as_str()),
         _ => None,
     }).filter(|detail| !detail.trim().is_empty())
+        .or_else(|| s.intent_problems.iter().find(|problem| problem.ticket_id == t.id
+            && Some(problem.command_id) == t.execution_command && !problem.reason.trim().is_empty())
+            .map(|problem| problem.reason.as_str()))
         .or_else(|| visible_routing_note(t).filter(|note| !note.trim().is_empty()))
 }
 

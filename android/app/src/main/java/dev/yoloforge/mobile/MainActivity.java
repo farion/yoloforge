@@ -4369,7 +4369,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 bindIntentAcceptButton(titleAccept,flow,namedIntent);
                 String title=namedIntent==null?(run!=null?sessionTitle(run):"OpenCode"):IntentFlow.field(namedIntent,"intent_title");
                 if(phaseStrip!=null)updatePhaseTabs(flow,namedIntent);
-                List<JSONObject> clarifications=finishedIntent(namedIntent)?List.of():flow.intentClarifications(namedIntent);
+                List<JSONObject> clarifications=finishedIntent(namedIntent)||intentPane!=IntentPane.INTENT?List.of():flow.intentClarifications(namedIntent);
                 String followupStatus=reopeningImplementation&&reopeningRevision>0
                     ?IntentFlow.implementationFollowupStatus(ticket,reopeningRevision):"";
                 String key=online+"/"+loadingIntentContext+"/"+IntentFlow.field(ticket,"revision")+"/"+(run==null?"waiting":"session")+"\n"+title+"\n"+status+"/"+headerActivity+"\n"+followupStatus+"\n"+
