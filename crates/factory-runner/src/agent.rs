@@ -1254,6 +1254,9 @@ async fn advance(
                         .is_some_and(|(reply, prompt)| reply >= prompt)
             );
     if current_reply && session["outcome"] == "failed" {
+        if client.active(&session_id).await? {
+            return Ok(progress(&command, AgentPhase::Running, "OpenCode execution active"));
+        }
         if last.is_some_and(transient_provider_failure) {
             return Ok(progress(&command, AgentPhase::Failed,
                 PROVIDER_INTERRUPTED_SUMMARY));
@@ -1281,6 +1284,11 @@ async fn advance(
                 .join("\n");
             if !final_response_follows_form(last, &summary, crate::questions::last_form_reply_boundary(record)) {
                 return settle_inactive(journal, record, client, &command).await;
+            }
+            // Session and message reads are not atomic. A turn can resume
+            // between the first active read and this terminal response.
+            if client.active(&session_id).await? {
+                return Ok(progress(&command, AgentPhase::Running, "OpenCode execution active"));
             }
             // Byte-bound the wire result without splitting UTF-8 characters.
             let mut end = summary.len().min(24000);
