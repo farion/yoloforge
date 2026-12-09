@@ -442,13 +442,13 @@ impl OpenCodeClient {
             ))
             .basic_auth("opencode", Some(&self.registration.password))
             .send()
-            .await?;
-        ensure!(
-            response.status().is_success(),
-            "Session excerpt unavailable"
-        );
+            .await.context(ObservationReadFailed("OpenCode excerpt transport unavailable".into()))?;
+        if !response.status().is_success() {
+            return Err(ObservationReadFailed(format!("OpenCode excerpt HTTP {}", response.status().as_u16())).into());
+        }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
+        while let Some(chunk) = response.chunk().await
+            .context(ObservationReadFailed("OpenCode excerpt response interrupted".into()))? {
             ensure!(
                 bytes.len() + chunk.len() <= 8 * 1024 * 1024,
                 "Session excerpt response too large"
