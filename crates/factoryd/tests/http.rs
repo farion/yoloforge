@@ -12,6 +12,7 @@ async fn runner_resource_telemetry_is_live_optional_and_registration_fenced() {
     let registration = client.register(&runner).await.unwrap();
     assert!(registration.resource_telemetry);
     let usage = factory_core::resources::ResourceUsage {
+        workspace_error: None,
         captured_unix_ms: 0, host_cpu_percent: Some(79.0),
         host_memory_used_bytes: 100, host_memory_total_bytes: 200,
         process_cpu_percent: Some(125.0), process_memory_bytes: 42,
