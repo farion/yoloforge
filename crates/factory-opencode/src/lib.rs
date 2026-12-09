@@ -393,10 +393,14 @@ impl OpenCodeClient {
         } else {
             request.query(&[("order", order)])
         };
-        let mut response = request.send().await?;
-        ensure!(response.status().is_success(), "Archive page unavailable");
+        let mut response = request.send().await
+            .context(ObservationReadFailed("OpenCode archive transport unavailable".into()))?;
+        if !response.status().is_success() {
+            return Err(ObservationReadFailed(format!("OpenCode archive HTTP {}", response.status().as_u16())).into());
+        }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
+        while let Some(chunk) = response.chunk().await
+            .context(ObservationReadFailed("OpenCode archive response interrupted".into()))? {
             ensure!(
                 bytes.len() + chunk.len() <= 8 * 1024 * 1024 - 4096,
                 "Archive page exceeds 8 MiB; no truncation applied"
