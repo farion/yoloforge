@@ -55,7 +55,10 @@ final class Infrastructure {
 
     static JSONObject withPresence(JSONObject snapshot,JSONObject presence)throws org.json.JSONException{
         JSONObject merged=new JSONObject();
-        for(var keys=snapshot.keys();keys.hasNext();){String key=keys.next();merged.put(key,snapshot.get(key));}
+        for(var keys=snapshot.keys();keys.hasNext();){String key=keys.next();
+            if(!"runner_activity".equals(key))merged.put(key,snapshot.get(key));}
+        JSONObject activity=presence.optJSONObject("runner_activity");
+        if(activity!=null)merged.put("runner_activity",activity);
         return merged.put("runners",presence.getJSONArray("runners"));
     }
 
@@ -80,19 +83,31 @@ final class Infrastructure {
         IntentFlow flow=new IntentFlow(snapshot);
         Activity total=new Activity();
         Map<String,Activity> perRunner=new HashMap<>();
-        Map<String,Boolean> questions=new HashMap<>();
-        for(JSONObject question:records(snapshot.optJSONArray("questions")))
-            questions.merge(field(question,"command_id"),MainActivity.questionOpen(question),Boolean::logicalOr);
-        for(JSONObject command:records(snapshot.optJSONArray("commands"))){
-            String state=field(command,"state");
-            if(!"pending".equals(state)&&!"accepted".equals(state))continue;
-            if(!current(flow,command))continue;
-            String phase=IntentFlow.phase(command);
-            boolean waiting="accepted".equals(state)&&!"finalizing".equals(phase)
-                &&(questions.getOrDefault(field(command,"id"),false)||"waiting_input".equals(phase));
-            if("accepted".equals(state)&&!waiting&&!List.of("","starting","running","finalizing").contains(phase))continue;
-            total.add(state,waiting);
-            perRunner.computeIfAbsent(field(command,"runner_id"),id->new Activity()).add(state,waiting);
+        JSONObject observed=snapshot.optJSONObject("runner_activity");
+        if(observed!=null){
+            for(var ids=observed.keys();ids.hasNext();){
+                String id=ids.next();JSONObject counts=observed.optJSONObject(id);
+                if(counts==null)continue;
+                Activity activity=new Activity();
+                activity.active=counts.optInt("running");activity.waiting=counts.optInt("waiting");activity.queued=counts.optInt("queued");
+                perRunner.put(id,activity);
+                total.active+=activity.active;total.waiting+=activity.waiting;total.queued+=activity.queued;
+            }
+        }else{
+            Map<String,Boolean> questions=new HashMap<>();
+            for(JSONObject question:records(snapshot.optJSONArray("questions")))
+                questions.merge(field(question,"command_id"),MainActivity.questionOpen(question),Boolean::logicalOr);
+            for(JSONObject command:records(snapshot.optJSONArray("commands"))){
+                String state=field(command,"state");
+                if(!"pending".equals(state)&&!"accepted".equals(state))continue;
+                if(!current(flow,command))continue;
+                String phase=IntentFlow.phase(command);
+                boolean waiting="accepted".equals(state)&&!"finalizing".equals(phase)
+                    &&(questions.getOrDefault(field(command,"id"),false)||"waiting_input".equals(phase));
+                if("accepted".equals(state)&&!waiting&&!List.of("","starting","running","finalizing").contains(phase))continue;
+                total.add(state,waiting);
+                perRunner.computeIfAbsent(field(command,"runner_id"),id->new Activity()).add(state,waiting);
+            }
         }
 
         List<Node> result=new ArrayList<>();

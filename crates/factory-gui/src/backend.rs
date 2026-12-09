@@ -457,8 +457,11 @@ impl Backend {
                                             Ok(state) => {
                                                 let sync = state.runners.iter().any(|runner| runner.connection == ConnectionState::Online
                                                     && runner.project_sync.is_some_and(|sync| sync.projects > 0));
+                                                let working = state.runner_activity.as_ref().is_some_and(|activity|
+                                                    state.runners.iter().any(|runner| runner.connection == ConnectionState::Online
+                                                        && activity.get(&runner.id).is_some_and(|counts| counts.running > 0)));
                                                 sender.send(Event::Presence(state));
-                                                if sync { 2 } else { 10 }
+                                                if sync || working { 2 } else { 10 }
                                             }
                                             // Recheck the full connection through the existing
                                             // error/reconnect path, without discarding cached data.

@@ -295,6 +295,9 @@ wählt man pro Factory-Skill genau eine Version für den Implementer.
 Im globalen Header öffnet die Factory-Anzeige die **Verbindungsübersicht** mit einer
 Statusgrafik für Desktop und Factory sowie den direkten Aktionen
 **Trennen** bzw. **Verbinden…** und **Lokale Factory**.
+Runner-Symbole pulsieren bei laufender Arbeit oder einem aktiven Release,
+solange der Runner online ist. Die Aktivität kommt aus dem globalen Presence-Abruf
+und bleibt beim Wechsel zwischen Overview, Synchronisierung und anderen Ansichten sichtbar.
 Ein Klick auf die GUI-Version links unten öffnet den **About**-Dialog.
 
 ### Projekt-Overview

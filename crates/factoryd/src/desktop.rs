@@ -255,10 +255,12 @@ pub(super) async fn clients(State(app): State<App>) -> Response {
 }
 
 pub(super) async fn presence(State(app): State<App>) -> Response {
+    let runner_ids = app.registry.read().await.entries.keys().map(ToString::to_string).collect::<Vec<_>>();
     let store = app.store.clone();
-    let (overview, releasing) = tokio::task::spawn_blocking(move || (
+    let (overview, releasing, runner_activity) = tokio::task::spawn_blocking(move || (
         store.project_sync_overview().ok(),
         store.active_release_runners().unwrap_or_default(),
+        store.runner_activity(runner_ids).ok(),
     )).await.unwrap_or_default();
     let registry = app.registry.read().await;
     let now = unix_ms();
@@ -269,6 +271,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
             runner.release_running = releasing.contains(&(*id, entry.registration));
             runner
         }).collect(),
+        runner_activity,
         instances: registry.instances.values().flatten().filter(|instance|
             now.saturating_sub(instance.observed_unix_ms) < 30_000
                 && registry.entries.get(&instance.runner_id)
