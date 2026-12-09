@@ -5519,8 +5519,10 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
 fn sidebar_version_opens_about_with_current_version_and_github_link() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
+    let time = std::cell::Cell::new(0.0);
     let draw = |app: &mut App, events| ctx.run(
         egui::RawInput {
+            time: Some({ let next = time.get() + 1.0 / 60.0; time.set(next); next }),
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO, egui::vec2(820.0, 680.0),
             )),
@@ -5538,8 +5540,19 @@ fn sidebar_version_opens_about_with_current_version_and_github_link() {
     );
     draw(&mut app, vec![]);
     let rect = |key| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
+    let viewport = rect("test-sidebar-viewport");
+    if !viewport.contains_rect(rect("test-sidebar-version")) {
+        draw(&mut app, vec![egui::Event::PointerMoved(viewport.center())]);
+        draw(&mut app, vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -1000.0),
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        for _ in 0..30 { draw(&mut app, vec![]); }
+    }
     let about = rect("test-sidebar-version");
-    let hover = draw(&mut app, vec![egui::Event::PointerMoved(about.center())]);
+    assert!(rect("test-sidebar-viewport").contains_rect(about));
+    draw(&mut app, vec![egui::Event::PointerMoved(about.center())]);
+    let hover = draw(&mut app, vec![]);
     assert_eq!(hover.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
     draw(&mut app, click_events(about.center()));
     assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::About)));
@@ -7001,8 +7014,10 @@ fn discussion_is_selectable_and_implementation_is_unnumbered() {
     let text = texts(draw(&mut app, vec![]));
     assert!(text.iter().any(|text| text == "Diskussion"));
     assert!(text.iter().any(|text| text == "Implementierung"));
-    assert!(rect(discussion).top() < rect(implementation).top()
-        || rect(discussion).right() < rect(implementation).left());
+    let (discussion_rect, implementation_rect) = (rect(discussion), rect(implementation));
+    assert!(discussion_rect.bottom() <= implementation_rect.top()
+        || (discussion_rect.top() == implementation_rect.top() && discussion_rect.right() <= implementation_rect.left()),
+        "Discussion must precede Implementation without overlap, even when the row wraps: {discussion_rect:?}, {implementation_rect:?}");
     assert!(!text.iter().any(|text| text.starts_with("Implementierung –")));
 
     let _ = draw(&mut app, click_events(rect(discussion).center()));
@@ -7132,9 +7147,24 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         let _ = draw(&mut app, 0.35, click_events(rect("Implementer").center()));
         let running = draw(&mut app, 0.4, vec![]);
         let (header, _) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-header-tab", app.active_tab)))).unwrap();
-        let (_, header_color) = gear(&running, header).expect("running session gear");
+        let (header_angle, header_color) = gear(&running, header).expect("running session gear");
         assert_eq!(header_color, crate::app::BLUE);
-        assert_eq!(gear(&running, rect("Implementer")).unwrap().1, header_color);
+        assert_eq!(gear(&running, rect("Implementer")).unwrap(), (header_angle, header_color));
+        let later = draw(&mut app, 0.42, vec![]);
+        assert_ne!(gear(&later, header).unwrap().0, header_angle);
+        app.factory_flow.motion = false;
+        let still = draw(&mut app, 0.425, vec![]);
+        assert_eq!(gear(&still, header).unwrap().0, 0.0);
+        assert_eq!(gear(&still, rect("Implementer")).unwrap().0, 0.0);
+        app.factory_flow.motion = true;
+
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
+        let waiting = draw(&mut app, 0.43, vec![]);
+        assert!(gear(&waiting, header).is_none());
+        assert!(icon(&waiting, "Implementer", CLOCK, crate::app::PURPLE));
+        let status = app.top_tab_status(app.active_tab - 1);
+        assert_eq!((status.glyph, status.color, status.working), (CLOCK, crate::app::PURPLE, false));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Online;
 
         let _ = draw(&mut app, 0.45, click_events(rect("Discussion").center()));
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(discussion_id));
@@ -7196,6 +7226,9 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
         assert!(!crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).contains("Versuch 2"));
 
         app.view_intent_run(ticket, Some(agent_id));
+        // Inspect the complete timeline from the beginning, not the live tail.
+        app.tabs[app.active_tab - 1].follow = false;
+        app.tabs[app.active_tab - 1].scroll_to_end = false;
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -7231,13 +7264,27 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
                 command_id: Some(git_id), factory_order: None }], next_before: None,
         }))));
         app.receive();
+        let assert_timeline_order = |output: egui::FullOutput, labels: &[&str]| {
+            let mut text = Vec::new();
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            let positions: Vec<_> = labels.iter().map(|label| {
+                text.iter().position(|line| line.contains(label)).unwrap_or_else(|| panic!("{label}: {text:?}"))
+            }).collect();
+            assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
+        };
+        let labels = ["merge-tree", "Git archive", "Factory log entry", "Git-Konflikt erkannt", "OpenCode repair", "Im Factory-Stand übernommen"];
         let _ = draw(&mut app, vec![]);
-        let output = draw(&mut app, vec![]);
-        let mut text = Vec::new();
-        for shape in output.shapes {shape_text(&shape.shape,&mut text);}
-        let positions = ["merge-tree", "Git archive", "Factory log entry", "Git-Konflikt erkannt", "OpenCode repair", "Im Factory-Stand übernommen"]
-            .map(|label| text.iter().position(|line| line.contains(label)).unwrap_or_else(|| panic!("{label}: {text:?}")));
-        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
+        let start = draw(&mut app, vec![]);
+        if size.y == 560.0 {
+            // The narrow viewport cannot paint the whole virtualized history
+            // at once. Check overlapping ranges to verify every adjacent pair.
+            assert_timeline_order(start, &labels[..4]);
+            app.tabs[app.active_tab - 1].scroll_to_end = true;
+            draw(&mut app, vec![]);
+            assert_timeline_order(draw(&mut app, vec![]), &labels[2..]);
+        } else {
+            assert_timeline_order(start, &labels);
+        }
 
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         agent.id = CommandId::new();
@@ -8735,8 +8782,16 @@ fn offline_runner_still_opens_the_exact_orchestrator_session() {
     assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), TicketState::Backlog.label_de());
     app.view_intent(id);
     assert!(app.dialog.is_none());
-    assert_eq!(app.tabs[app.active_tab - 1].root, root);
-    assert!(!app.tabs[app.active_tab - 1].awaiting_session);
+    let active = app.active_tab - 1;
+    assert_eq!(app.tabs[active].root, root);
+    assert!(app.tabs[active].awaiting_session, "The default view follows the Orchestrator log until implementation is assigned");
+    assert_eq!(crate::project_agents::log_role(&app, active), Some("orchestrator"));
+    app.view_intent_run(id, Some(root));
+    assert_eq!(app.tabs.len(), 1);
+    let tab = &app.tabs[app.active_tab - 1];
+    assert_eq!(tab.root, root);
+    assert_eq!(tab.selected_execution, Some(root));
+    assert!(!tab.awaiting_session, "An explicit execution link still selects the known run");
 }
 
 #[test]
@@ -9385,10 +9440,25 @@ fn intent_delete_dialog_fits_its_content_and_only_scrolls_on_overflow() {
 
 #[test]
 fn offline_intent_restart_is_only_in_the_session_header_menu() {
+    use factory_protocol::desktop_reads::{IntentContext, IntentRow, CAPABILITY};
     let mut app = fixture();
-    let ticket = app.snapshot.as_ref().unwrap().tickets[0].id;
-    let revision = app.snapshot.as_ref().unwrap().tickets[0].revision;
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(CAPABILITY.into());
+    snapshot.runners[0].connection = ConnectionState::Unreachable;
+    let ticket = snapshot.tickets[0].id;
+    let mut row = IntentRow::from_ticket(&snapshot.tickets[0]);
+    let revision = row.revision;
+    let context = IntentContext {
+        intent: row.clone(), runner_offline: true,
+        commands: snapshot.commands.clone(), streams: snapshot.streams.clone(), questions: snapshot.questions.clone(),
+        review_outcomes: Default::default(), integration: None, problem: None, next_before: None,
+    };
     app.view_intent(ticket);
+    let receive_context = |app: &mut App, context| {
+        app.backend.emit_for_test(crate::backend::Event::IntentContext(ticket, Ok(context)));
+        app.receive();
+    };
+    receive_context(&mut app, context.clone());
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| {
         let output = ctx.run(egui::RawInput {
@@ -9401,18 +9471,19 @@ fn offline_intent_restart_is_only_in_the_session_header_menu() {
     };
     let label = crate::tr!("Auf anderem Runner neu starten …");
     let button = egui::Id::new("test-session-offline-restart");
-    app.offline_restart_revisions.insert(ticket, revision);
     for _ in 0..3 {
         let text = draw(&mut app, vec![]);
         assert!(!text.iter().any(|line| line.contains(crate::tr!("Auf anderem Runner neu starten"))));
     }
     let more: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-session-more"))).unwrap();
-    app.offline_restart_revisions.insert(ticket, Revision(revision.0 + 1));
+    row.revision = Revision(revision.0 + 1);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].revision = row.revision;
     draw(&mut app, click_events(more.center()));
     assert!(!draw(&mut app, vec![]).iter().any(|line| line == label));
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(button)).is_none());
 
-    app.offline_restart_revisions.insert(ticket, revision);
+    let revision = row.revision;
+    receive_context(&mut app, IntentContext { intent: row, ..context });
     draw(&mut app, vec![]);
     assert!(draw(&mut app, vec![]).iter().any(|line| line == label));
     let restart: egui::Rect = ctx.data(|d| d.get_temp(button)).unwrap();
@@ -10315,9 +10386,12 @@ fn settings_menu_and_copy_use_normal_body_size_and_sidebar_hover_style() {
         1,
         "Section name belongs in the sidebar only"
     );
+    // The background navigation also has a Factory Settings entry. Count the
+    // heading inside the dialog, not the matching label behind the modal.
+    let modal = ctx.memory(|m| m.area_rect(egui::Id::new("factory-settings-dialog"))).unwrap();
     assert_eq!(
-        text.iter()
-            .filter(|t| t.as_str() == crate::tr!("Factory-Einstellungen"))
+        output.shapes.iter().filter(|shape| matches!(&shape.shape,
+            egui::Shape::Text(t) if modal.contains(t.pos) && t.galley.job.text == crate::tr!("Factory-Einstellungen")))
             .count(),
         1,
         "Settings dialog needs one shared header"

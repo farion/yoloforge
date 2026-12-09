@@ -416,7 +416,9 @@ mod tests {
             let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, height));
             let mut selected = Some(projects[0].id);
             let picker = std::cell::Cell::new((egui::Id::NULL, Rect::NOTHING));
+            let mut time = 0.0;
             let mut draw = |events| ctx.run(egui::RawInput {
+                time: Some({ time += 1.0 / 60.0; time }),
                 screen_rect: Some(screen), events, ..Default::default()
             }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
@@ -437,12 +439,14 @@ mod tests {
             assert!(clip.height() > 200.0, "{clip:?}");
             assert_eq!(row.x_range(), option(0).0.x_range());
             if !clip.contains_rect(row) {
-                draw(vec![egui::Event::PointerMoved(clip.center()), egui::Event::MouseWheel {
+                // The clip can be wider than the popup. Hit an actual row.
+                draw(vec![egui::Event::PointerMoved(option(0).0.center())]);
+                draw(vec![egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(0.0, -180.0),
                     modifiers: egui::Modifiers::NONE,
                 }]);
-                draw(vec![]);
+                for _ in 0..30 { draw(vec![]); }
             }
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             let target = loop {

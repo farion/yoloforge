@@ -363,6 +363,10 @@ final class FactoryStyle {
         updateStatusPill(view,text,color,labeledStatusIcon(text,color));
     }
 
+    static void updatePhasePill(TextView view,String text,IntentFlow.PhaseStatus status) {
+        updateStatusPill(view,text,status.color,status.icon);
+    }
+
     private static void updateStatusPill(TextView view,String text,int color,int icon) {
         if(view instanceof StatusPill pill) {
             if(pill.spin!=null){pill.spin.cancel();pill.spin=null;}
