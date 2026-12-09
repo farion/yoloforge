@@ -93,7 +93,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean overviewPreview=true;
     private boolean overviewSession;
     private static final String[] OVERVIEW_STAGES={"Orchestrator","Implementer","Validierung","Warten auf Abnahme"};
-    private static final String[] OVERVIEW_COUNT_KEYS={"orchestrator","implementer","validation","acceptance"};
     private static final int[] OVERVIEW_ICONS={R.drawable.ic_robot,R.drawable.ic_robot,R.drawable.ic_shield_check,R.drawable.ic_check_circle};
     private int overviewStage;
     private int[] overviewScrollY=new int[OVERVIEW_STAGES.length];
@@ -2248,7 +2247,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!scopedView("overview","","",false,"active",()->overview(reopenMenu)))return;
         sectionScreen("Overview",false);
         if(reopenMenu)frame.post(()->{if("Overview".equals(screenTitle))openFlyout();});
-        pageNavigation(this::overview);
         int count=OVERVIEW_STAGES.length;
         OverviewLane[] lanes=new OverviewLane[count];
         overviewScrolls=new ScrollView[count];
@@ -2306,13 +2304,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             int stage=flow.stage(t);
             if(stage>=0)lanes.get(stage).add(t);
         }
-        JSONObject counts=snapshot==null?null:snapshot.optJSONObject("_overview_counts");
         JSONObject project=find("projects",projectId);
         int implementationLimit=project==null?0:project.optInt("max_sessions");
         for(int i=0;i<OVERVIEW_STAGES.length;i++){
             List<JSONObject> lane=lanes.get(i);
             flow.sortOverviewLane(i,lane);
-            columns[i].setCount(counts==null?lane.size():counts.optInt(OVERVIEW_COUNT_KEYS[i],lane.size()),
+            columns[i].setCount(lane.size(),
                 i==IntentFlow.EXECUTION?implementationLimit:0);
             LinearLayout cards=columns[i].cards;
             cards.removeAllViews();

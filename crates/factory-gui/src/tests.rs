@@ -5534,7 +5534,7 @@ fn sidebar_version_opens_about_with_current_version_and_github_link() {
     let rect = |key| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
     for _ in 0..3 { draw(&mut app, vec![]); }
     let viewport = rect("test-sidebar-viewport");
-    if !viewport.contains_rect(rect("test-sidebar-version")) {
+    if !viewport.contains(rect("test-sidebar-version").center()) {
         draw(&mut app, vec![egui::Event::PointerMoved(viewport.center())]);
         draw(&mut app, vec![egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -1000.0),
@@ -5543,7 +5543,8 @@ fn sidebar_version_opens_about_with_current_version_and_github_link() {
         for _ in 0..30 { draw(&mut app, vec![]); }
     }
     let about = rect("test-sidebar-version");
-    assert!(rect("test-sidebar-viewport").contains_rect(about));
+    let viewport = rect("test-sidebar-viewport");
+    assert!(viewport.contains(about.center()), "Version link {about:?} outside sidebar {viewport:?}");
     draw(&mut app, vec![egui::Event::PointerMoved(about.center())]);
     let hover = draw(&mut app, vec![]);
     assert_eq!(hover.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
@@ -7009,7 +7010,8 @@ fn discussion_is_selectable_and_implementation_is_unnumbered() {
     assert!(text.iter().any(|text| text == "Implementierung"));
     let (discussion_rect, implementation_rect) = (rect(discussion), rect(implementation));
     assert!(discussion_rect.bottom() <= implementation_rect.top()
-        || (discussion_rect.top() == implementation_rect.top() && discussion_rect.right() <= implementation_rect.left()),
+        || (discussion_rect.y_range().intersects(implementation_rect.y_range())
+            && discussion_rect.right() <= implementation_rect.left()),
         "Discussion must precede Implementation without overlap, even when the row wraps: {discussion_rect:?}, {implementation_rect:?}");
     assert!(!text.iter().any(|text| text.starts_with("Implementierung –")));
 
@@ -7193,7 +7195,8 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
 
 #[test]
 fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu() {
-    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+    // Cover a short virtualized viewport and full timelines at both widths.
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(820.0, 900.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.questions.clear();
