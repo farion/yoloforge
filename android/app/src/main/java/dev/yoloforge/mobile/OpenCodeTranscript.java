@@ -573,7 +573,7 @@ final class OpenCodeTranscript {
         if(instructions>0)counts.add(instructions+(instructions==1?" Anweisung":" Anweisungen"));
         String key="activity/"+group.get(group.size()-1).key();
         LinearLayout block=collapsible(String.join(" · ",counts),false,key,group,details->{
-            for(Activity activity:group)renderActivity(details,activity);
+            for(Activity activity:group)renderActivity(details,activity,CELL);
         });
         block.setTag(key);addBlock(block);
     }
@@ -617,10 +617,10 @@ final class OpenCodeTranscript {
         if(caret!=null){caret=caret.mutate();caret.setTint(MUTED);caret.setBounds(0,0,dp(16),dp(16));}
         toggle.setCompoundDrawablePadding(dp(8));OpenCodeRowActivity.set(toggle,active,caret);
     }
-    void renderActivity(LinearLayout target,Activity activity){
-        if(activity.output()==null){tool(target,activity);return;}
+    void renderActivity(LinearLayout target,Activity activity,int background){
+        if(activity.output()==null){tool(target,activity,background);return;}
         ToolPreview budget=budget(activity);
-        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(CELL);
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(background);
         block.setPadding(dp(8),dp(6),dp(8),dp(6));
         String title=activity.kind().equals("command")?"$ "+activity.command():activity.value().optString("name",activity.value().optString("description","Anweisung"));
         OpenCodeRowActivity.set(line(block,budget.take(title),MUTED),activity.running());
@@ -672,7 +672,7 @@ final class OpenCodeTranscript {
         return toolValue(value);
     }
 
-    private void tool(LinearLayout target,Activity activity){
+    private void tool(LinearLayout target,Activity activity,int background){
         JSONObject part=activity.value();
         JSONObject state=part.optJSONObject("state");
         Object rawInput=field(state,part,"input");
@@ -684,7 +684,7 @@ final class OpenCodeTranscript {
         }
         String status=ProjectAutomation.nativeScriptStatus(part);
         ToolPreview budget=budget(activity);
-        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(CELL);
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(background);
         line(block," ",MUTED);
         String title="$ "+name;
         String shown=budget.take(title+(argument.isEmpty()?"":" "+argument));
@@ -734,7 +734,7 @@ final class OpenCodeTranscript {
     }
 
     void scriptOutput(JSONObject part){
-        tool(rows,toolActivity(part,"",0));
+        tool(rows,toolActivity(part,"",0),CELL);
     }
 
     private static boolean fileRead(String name,String output){

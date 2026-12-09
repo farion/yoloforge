@@ -2670,22 +2670,30 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final class ToolOutput {
         final String source;
         final OpenCodeTranscript.ToolKey key;
-        final AlertDialog dialog;
+        final Dialog dialog;
         final ScrollView scroll;
         final LinearLayout log;
         OpenCodeTranscript.Activity rendered;
 
         ToolOutput(String source,OpenCodeTranscript.ToolKey key,OpenCodeTranscript.Activity activity){
             this.source=source;this.key=key;
+            dialog=new Dialog(MainActivity.this);
+            dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dialog.setCanceledOnTouchOutside(true);
+            LinearLayout body=column();body.setBackground(fill(MainActivity.this,PANEL,8));body.setClipToOutline(true);
             LinearLayout header=new LinearLayout(MainActivity.this);
             header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(24),dp(12),dp(8),0);
             header.addView(label(MainActivity.this,getString(R.string.open_code_tool_title),20,TEXT),new LinearLayout.LayoutParams(0,-2,1));
-            scroll=new ScrollView(MainActivity.this);
-            log=column();log.setPadding(dp(24),dp(8),dp(24),dp(24));scroll.addView(log);
-            dialog=new AlertDialog.Builder(MainActivity.this).setCustomTitle(header).setView(scroll).create();
-            dialog.setOnShowListener(d->sizeOutputDialog(dialog));
-            dialog.setOnDismissListener(d->{if(toolOutput==this)toolOutput=null;});
             iconButton(header,R.drawable.ic_x,getString(R.string.open_code_close_tool),dialog::dismiss);
+            body.addView(header,new LinearLayout.LayoutParams(-1,-2));
+            scroll=new ScrollView(MainActivity.this);
+            scroll.setBackgroundColor(android.graphics.Color.BLACK);
+            log=column();log.setPadding(dp(24),dp(8),dp(24),dp(24));scroll.addView(log);
+            body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            dialog.setContentView(body);
+            dialog.setOnShowListener(d->sizeOutputDialog(dialog,Integer.MAX_VALUE));
+            dialog.setOnDismissListener(d->{if(toolOutput==this)toolOutput=null;});
             update(activity);
         }
 
@@ -2706,7 +2714,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean follow=!initial&&!scroll.canScrollVertically(1);
             rendered=activity;
             log.removeAllViews();
-            new OpenCodeTranscript(log).renderActivity(log,activity);
+            new OpenCodeTranscript(log).renderActivity(log,activity,android.graphics.Color.TRANSPARENT);
             if(!initial&&scroll.isAttachedToWindow()){
                 scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener(){
                     @Override public boolean onPreDraw(){
@@ -2797,11 +2805,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     private void sizeOutputDialog(AlertDialog dialog){
+        sizeOutputDialog(dialog,dp(1100));
+    }
+    private void sizeOutputDialog(Dialog dialog,int maxWidth){
         View viewport=findViewById(android.R.id.content);
         int width=viewport.getWidth(),height=viewport.getHeight();
         if(width==0)width=getResources().getDisplayMetrics().widthPixels;
         if(height==0)height=getResources().getDisplayMetrics().heightPixels;
-        dialog.getWindow().setLayout(Math.min(dp(1100),Math.max(1,width-dp(32))),Math.max(1,height-dp(32)));
+        dialog.getWindow().setLayout(Math.min(maxWidth,Math.max(1,width-dp(32))),Math.max(1,height-dp(32)));
     }
     private LinearLayout factoryOrderRow(LinearLayout target){
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.VERTICAL);

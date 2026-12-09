@@ -1851,9 +1851,12 @@ fn paint_loading_overlay(
 }
 
 pub fn dialog_content_size(viewport: egui::Vec2) -> egui::Vec2 {
+    wide_dialog_content_size(viewport).min(egui::vec2(780.0, f32::INFINITY))
+}
+
+pub fn wide_dialog_content_size(viewport: egui::Vec2) -> egui::Vec2 {
     (viewport - egui::Vec2::splat(2.0 * (DIALOG_OUTER_GAP + DIALOG_PADDING as f32)))
         .max(egui::vec2(80.0, 80.0))
-        .min(egui::vec2(780.0, f32::INFINITY))
 }
 
 pub fn section_heading(ui: &mut egui::Ui, title: &str) -> egui::Response {

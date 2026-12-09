@@ -469,7 +469,7 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
                     } else {
                         let source = (!matches!(item.kind, ActivityKind::Instruction))
                             .then(|| ToolSelection::new(item.command, item.entry, None, item.value, false));
-                        native_activity(ui, item.value, source);
+                        native_activity(ui, item.value, source, TOOL_BACKGROUND);
                     }
                 });
             }
@@ -777,7 +777,7 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
         }
         let active = matches!(question.state, QuestionState::Pending | QuestionState::AnswerQueued | QuestionState::Rejected)
             && !question.answer.as_ref().is_some_and(|answer| answer["decision"] == "reject");
-        let block = activity_block(ui, status, active, |ui| {
+        let block = activity_block(ui, status, active, TOOL_BACKGROUND, |ui| {
             if !question.orchestration_note.is_empty() {
                 read_text(ui, &question.orchestration_note, true);
             }
@@ -2418,7 +2418,7 @@ fn background_shell_result(value: &Value) -> Option<(&str, &str)> {
     }
 }
 
-fn native_activity(ui: &mut egui::Ui, value: &Value, source: Option<ToolSelection>) {
+fn native_activity(ui: &mut egui::Ui, value: &Value, source: Option<ToolSelection>, fill: Color32) {
     let role = value["type"].as_str().or(value["role"].as_str());
     let result = (role == Some("synthetic")).then(|| background_shell_result(value)).flatten();
     let (title, output) = if let Some((command, output)) = result {
@@ -2433,7 +2433,7 @@ fn native_activity(ui: &mut egui::Ui, value: &Value, source: Option<ToolSelectio
     };
     let mut budget = ToolPreview::new(source.is_some());
     let visible_title = budget.take(&title).unwrap_or("");
-    let block = activity_block(ui, visible_title, role == Some("shell") && tool_running(value), |ui| {
+    let block = activity_block(ui, visible_title, role == Some("shell") && tool_running(value), fill, |ui| {
         if value["output"]["truncated"] == true {
             ui.colored_label(AMBER, crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
         }
@@ -2475,8 +2475,8 @@ pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash
     focus || block.inner.header_response.clicked()
 }
 
-fn activity_block(ui: &mut egui::Ui, title: &str, active: bool, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
-    transcript_block(ui, TOOL_BACKGROUND, |ui| {
+fn activity_block(ui: &mut egui::Ui, title: &str, active: bool, fill: Color32, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+    transcript_block(ui, fill, |ui| {
         ui.visuals_mut().override_text_color = Some(TOOL_OUTPUT);
         activity_prefix(ui, active, |ui| ui.add(egui::Label::new(RichText::new(title).monospace().color(TOOL_CALL)).wrap()));
         contents(ui);
@@ -2499,14 +2499,14 @@ fn transcript_block(ui: &mut egui::Ui, fill: Color32, contents: impl FnOnce(&mut
 }
 
 pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
-    render_tool_row(ui, part, None);
+    render_tool_row(ui, part, None, TOOL_BACKGROUND);
 }
 
 fn archived_tool_row(ui: &mut egui::Ui, part: &Value, command: CommandId, entry: &ArchivedMessage, index: Option<usize>, revision: bool) {
-    render_tool_row(ui, part, Some(ToolSelection::new(command, entry, index, part, revision)));
+    render_tool_row(ui, part, Some(ToolSelection::new(command, entry, index, part, revision)), TOOL_BACKGROUND);
 }
 
-fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection>) {
+fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection>, fill: Color32) {
     if native_blocks::question(ui,part) {return;}
     let status = tool_status(part);
     let state = if status == "pending" {
@@ -2558,7 +2558,7 @@ fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection
         .then(|| crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
     let mut budget = ToolPreview::new(source.is_some());
     let heading = title(summary);
-    let block = activity_block(ui, budget.take(&heading).unwrap_or(""), tool_running(part), |ui| {
+    let block = activity_block(ui, budget.take(&heading).unwrap_or(""), tool_running(part), fill, |ui| {
         if input.is_null() && output.is_empty() && error.is_none() {
             budget.text(ui, &pretty_tool_value(part));
         }
@@ -2737,17 +2737,18 @@ pub(crate) fn show_tool_dialog(ctx: &egui::Context, rows: &[TranscriptRow], onli
         ctx.data_mut(|data| data.remove::<ToolSelection>(id));
         return;
     };
-    let size = design::dialog_content_size(ctx.content_rect().size());
+    let size = design::wide_dialog_content_size(ctx.content_rect().size());
     let modal = egui::Modal::new(id)
         .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
         .show(ctx, |ui| {
-            ui.set_width(size.x.min(1050.0));
+            ui.set_width(size.x);
+            ui.set_max_height(size.y);
             let close = design::dialog_header(ui, crate::tr!("Toolcall")).clicked();
             if !online { ui.label(crate::tr!("Keine Verbindung zur Factory.")); }
             ui.separator();
             let scroll_id = ui.make_persistent_id("tool-content");
             let scroll = egui::ScrollArea::vertical().id_salt("tool-content")
-                .max_height((size.y - 80.0).max(24.0)).auto_shrink([false, false])
+                .max_height(ui.available_height()).auto_shrink([false, false])
                 .stick_to_bottom(true);
             // Start at the call's input; stick to the bottom only once the reader gets there.
             let first = ui.data_mut(|data| {
@@ -2756,11 +2757,17 @@ pub(crate) fn show_tool_dialog(ctx: &egui::Context, rows: &[TranscriptRow], onli
                 first
             });
             let scroll = if first { scroll.vertical_scroll_offset(0.0).stick_to_bottom(false) } else { scroll };
-            let scroll = scroll.show_viewport(ui, |ui, viewport| {
-                transcript_style(ui);
-                if selection.index.is_some() { tool_row(ui, tool); } else { native_activity(ui, tool, None); }
-                viewport.top()
-            });
+            let scroll = egui::Frame::new().fill(Color32::BLACK).show(ui, |ui| {
+                scroll.show_viewport(ui, |ui, viewport| {
+                    transcript_style(ui);
+                    if selection.index.is_some() {
+                        render_tool_row(ui, tool, None, Color32::TRANSPARENT);
+                    } else {
+                        native_activity(ui, tool, None, Color32::TRANSPARENT);
+                    }
+                    viewport.top()
+                })
+            }).inner;
             if (scroll.state.offset.y - scroll.inner).abs() > 0.5 { ctx.request_repaint(); }
             (close, scroll_id)
         });
@@ -2864,7 +2871,45 @@ mod tests {
     }
 
     #[test]
-    fn long_tool_renders_a_bounded_preview_and_opens_live_output_in_a_dialog() {
+    fn tool_dialog_fills_the_available_space_with_a_black_output_viewport() {
+        use super::*;
+        for size in [egui::vec2(520.0, 360.0), egui::vec2(1440.0, 1000.0)] {
+            let ctx = egui::Context::default();
+            ctx.style_mut(|style| style.animation_time = 0.0);
+            let command = CommandId::new();
+            let entry = Arc::new(ArchivedMessage {
+                sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                message: json!({"id":"m","type":"assistant","content":[{
+                    "type":"tool","callId":"call","name":"example",
+                    "state":{"status":"completed","output":"short output"}
+                }]}),
+            });
+            let selection = ToolSelection::new(command, &entry, Some(0), archived_tool(&entry, 0).unwrap(), false);
+            let rows = [TranscriptRow::Message(command, entry)];
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            ctx.data_mut(|data| data.insert_temp(tool_dialog_id(), selection));
+
+            let viewport = (0..4).find_map(|_| {
+                let output = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() },
+                    |ctx| show_tool_dialog(ctx, &rows, true));
+                output.shapes.into_iter().find_map(|shape| match shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == Color32::BLACK => Some(rect.rect),
+                    _ => None,
+                })
+            }).expect("visible black output viewport");
+            let dialog = ctx.memory(|memory| memory.area_rect(tool_dialog_id())).expect("dialog bounds");
+            let edge_gap = design::DIALOG_OUTER_GAP;
+            assert!(screen.shrink(edge_gap - 2.0).contains_rect(dialog), "{screen:?}: {dialog:?}");
+            assert!((dialog.size() - (size - egui::Vec2::splat(2.0 * edge_gap))).abs().max_elem() <= 2.0,
+                "{screen:?}: {dialog:?}");
+            assert!(dialog.contains_rect(viewport), "{dialog:?}: {viewport:?}");
+            assert!(viewport.height() > design::wide_dialog_content_size(size).y - 60.0,
+                "{screen:?}: {viewport:?}");
+        }
+    }
+
+    #[test]
+    fn long_tool_renders_a_bounded_preview_and_opens_live_output_in_the_tool_dialog() {
         let ctx = egui::Context::default();
         let command = CommandId::new();
         let row = |sequence, status, tail| TranscriptRow::Message(command, Arc::new(ArchivedMessage {
@@ -3768,8 +3813,8 @@ mod tests {
                         transcript_style(ui);
                         match index {
                             0 => tool_row(ui, &tool),
-                            1 => native_activity(ui, &native, None),
-                            _ => native_activity(ui, &background, None),
+                            1 => native_activity(ui, &native, None, TOOL_BACKGROUND),
+                            _ => native_activity(ui, &background, None, TOOL_BACKGROUND),
                         }
                     });
                 });
