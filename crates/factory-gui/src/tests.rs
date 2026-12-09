@@ -9060,6 +9060,55 @@ fn pages_keep_the_breadcrumb_without_repeating_the_page_heading() {
 }
 
 #[test]
+fn overview_opens_the_project_integrator_from_the_right_of_the_breadcrumb() {
+    use factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY;
+
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
+        let mut app = fixture();
+        app.settings.page = Page::Overview;
+        let project = app.settings.project.unwrap();
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let rect = |name| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+
+        draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let header = rect("test-page-header");
+        let action = rect("test-open-project-merger");
+        assert!(header.contains_rect(action));
+        assert!((header.right() - action.right() - 22.0).abs() < 1.0);
+        let title = format!("Projekt 界  ›  {}", Page::Overview.title());
+        let breadcrumb = output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == title => Some(t.galley.rect.translate(t.pos.to_vec2())),
+            _ => None,
+        }).expect("overview breadcrumb");
+        assert!(header.contains_rect(breadcrumb) && breadcrumb.right() < action.left());
+        assert!((breadcrumb.center().y - action.center().y).abs() < 2.0);
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if action.contains(t.pos) && t.galley.job.text == crate::tr!("Integrator öffnen"))));
+
+        draw(&mut app, click_events(action.center()));
+        assert_eq!(app.active_tab, 0, "Older factories cannot open the Integrator");
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(FACTORY_MERGER_CAPABILITY.into());
+        app.online = false;
+        app.connecting = true;
+        draw(&mut app, vec![]);
+        draw(&mut app, click_events(rect("test-open-project-merger").center()));
+        assert_eq!(app.active_tab, 0, "Connecting clients cannot open the Integrator");
+        app.online = true;
+        app.connecting = false;
+        draw(&mut app, vec![]);
+        draw(&mut app, click_events(rect("test-open-project-merger").center()));
+        assert!(app.active_tab > 0);
+        assert!(app.tabs[app.active_tab - 1].merger);
+        assert_eq!(app.tabs[app.active_tab - 1].project, project);
+    }
+}
+
+#[test]
 fn draft_cards_open_the_prefilled_editor_without_optional_editable_task_metadata() {
     for target in ["test-task-row-title", "test-task-row-prompt", "test-task-card"] {
         assert_draft_card_opens_editor(target);

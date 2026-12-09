@@ -1426,13 +1426,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });return;
         }
         section=Section.SYNC;
-        LinearLayout header=sectionScreen("Synchronisierung",true,selectedProject);
+        sectionScreen("Synchronisierung",true,selectedProject);
         String project=projectId;
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
-        ImageButton integrator=iconButton(header,R.drawable.ic_terminal_window,"Integrator öffnen",()->projectMerger(project));
-        actionAvailability(integrator,!online?"Keine Verbindung zur Factory."
-            :!new IntentFlow(snapshot).supports(ProjectAutomation.MERGER_CAPABILITY)?"Diese Factory-Version unterstützt den Integrator noch nicht.":null,
-            "Integrator öffnen");
         ProjectSync sync=projectSyncStatus(project);
         if(sync.state!=null&&IntentFlow.child(sync.state,"local_targets")!=null
             &&IntentFlow.child(sync.state,"local_targets").optLong("waiting")>0){
@@ -2300,7 +2296,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return;
         }
         if(!scopedView("overview","","",false,"active",()->overview(reopenMenu)))return;
-        sectionScreen("Overview",false);
+        LinearLayout header=sectionScreen("Overview",false,find("projects",projectId));
         if(reopenMenu)frame.post(()->{if("Overview".equals(screenTitle))openFlyout();});
         int count=OVERVIEW_STAGES.length;
         OverviewLane[] lanes=new OverviewLane[count];
@@ -2339,8 +2335,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
         page.addView(pager,new LinearLayout.LayoutParams(-1,-1));
         Runnable render=()->renderStages(lanes);
-        ImageButton menu=iconButton((LinearLayout)surface.getChildAt(0),R.drawable.ic_dots_three,"Overview-Optionen",null);
+        ImageButton menu=iconButton(header,R.drawable.ic_dots_three,"Overview-Optionen",null);
         menu.setOnClickListener(v->showOverviewOptions(menu,render));
+        String project=projectId;
+        ImageButton integrator=iconButton(header,R.drawable.ic_terminal_window,"Integrator öffnen",()->projectMerger(project));
+        actionAvailability(integrator,!online?"Keine Verbindung zur Factory."
+            :!new IntentFlow(snapshot).supports(ProjectAutomation.MERGER_CAPABILITY)?"Diese Factory-Version unterstützt den Integrator noch nicht.":null,
+            "Integrator öffnen");
         render.run();
     }
     private void showOverviewOptions(View anchor,Runnable render){

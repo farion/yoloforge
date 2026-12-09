@@ -577,11 +577,32 @@ impl App {
                 if let Some(index) = session_index {
                     self.session_header(ui, index);
                 } else {
-                    let project = (!self.page().global()).then(|| self.project()).flatten();
+                    let page = self.page();
+                    let project = (!page.global()).then(|| self.project()).flatten();
                     let name = project.map_or("Factory", |p| p.name.as_str());
+                    let breadcrumb = egui::Label::new(RichText::new(format!("{name}  ›  {}", page.title()))
+                        .size(design::PAGE_TITLE_FONT_SIZE)).truncate();
+                    let integrator = project.filter(|_| page == Page::Overview).map(|p| p.id)
+                        .zip(snapshot.as_deref());
                     page_header_row(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(format!("{name}  ›  {}", self.page().title()))
-                            .size(design::PAGE_TITLE_FONT_SIZE)).truncate());
+                        if let Some((project, snapshot)) = integrator {
+                            let blocked = design::offline(self.online).or((!server_supports(snapshot,
+                                factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY))
+                                .then_some(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren.")));
+                            let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let open = design::button(ui, egui::Button::new(crate::tr!("Integrator öffnen")), blocked);
+                                // Give the breadcrumb only the width left by the action.
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(breadcrumb));
+                                open
+                            }).inner;
+                            #[cfg(test)]
+                            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-open-project-merger"), open.rect));
+                            if open.clicked() {
+                                crate::project_merger_view::open(self, project);
+                            }
+                        } else {
+                            ui.add(breadcrumb);
+                        }
                     });
                     ui.expand_to_include_y(ui.min_rect().bottom() + f32::from(PAGE_HEADER_PADDING));
                 }
