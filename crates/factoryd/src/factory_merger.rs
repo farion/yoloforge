@@ -151,9 +151,11 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     }
     configure(execution,api,claude)?;
     let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
-    if agent.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS
-        && client.claude_agent_models().await?.is_empty() {
-        client.connect_claude_agent().await?;
+    if agent.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS {
+        // Already connected locations can answer 404; the prompt reports a missing model itself.
+        if let Err(error)=client.connect_claude_agent(&execution.directory.to_string_lossy()).await {
+            eprintln!("Factory Merger {}: {error:#}",command.id);
+        }
     }
     let session=command.session_id();
     let message=agent_message_id(command.id);

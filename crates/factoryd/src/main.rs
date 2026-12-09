@@ -118,6 +118,7 @@ async fn main() -> Result<()> {
         #[cfg(windows)]
         let _ = tokio::signal::ctrl_c().await;
     });
+    if args.claude_agent_config_dir.is_some() { factoryd::store::enable_factory_claude_agent(); }
     let (mut opencode, gateway) = tokio::select! {
         result = managed_opencode::Runtime::start(&args.database, binary.as_deref(),
             args.claude_agent_config_dir.as_deref()) => result?,
