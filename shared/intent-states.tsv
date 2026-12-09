@@ -15,7 +15,7 @@
 backlog	Backlog	Backlog	Orchestrator	Eingereiht	Queued	edit,enqueue,implement,cancel
 ready	Ready	Ready	Orchestrator	Bereit	Ready	edit,enqueue,implement,cancel
 in_progress	InProgress	InProgress	Implementer	Implementieren	Implementing	prompt,manual,cancel
-blocked	Blocked	Blocked	Implementer	Blockiert	Blocked	prompt,manual,retry,cancel
+blocked	Blocked	Blocked	Orchestrator	Fehler	Error	prompt,manual,retry,cancel
 review	Review	Review	Validation	Wartet auf Review	Waiting for review	validate,cancel
 validating	Validating	Validating	Validation	In Validierung	In validation	validate,approve,manual,cancel
 validation_queued	ValidationQueued	Validating	Validation	Wartet auf Reviewer	Waiting for Reviewer	manual,cancel
@@ -23,7 +23,7 @@ validation_starting	ValidationStarting	Validating	Validation	Reviewer wird gesta
 validation_recovering	ValidationRecovering	Validating	Validation	Reviewer wird wiederhergestellt	Recovering Reviewer	manual,cancel
 validation_needs_reply	ValidationNeedsReply	Validating	Validation	Reviewer benötigt Antwort	Reviewer needs a reply	answer,manual,cancel
 validation_finalizing	ValidationFinalizing	Validating	Validation	Review wird gespeichert	Saving review	manual,cancel
-rework_queued	ReworkQueued	ReworkQueued	Implementer	Nacharbeit hat Vorrang	Rework takes priority	manual,cancel
+rework_queued	ReworkQueued	ReworkQueued	Orchestrator	Nacharbeit eingereiht	Rework queued	manual,cancel
 done	Done	Done	Completed	Abgeschlossen	Completed	reopen,implementation_prompt
 cancelled	Cancelled	Cancelled	Hidden	Abgebrochen	Cancelled	reopen
 draft	Draft	Backlog	Hidden	Entwurf	Draft	edit,enqueue
@@ -59,7 +59,7 @@ execution_waiting_prompt_receipt	ExecutionWaitingPromptReceipt	InProgress	Implem
 execution_waiting_runtime	ExecutionWaitingRuntime	InProgress	Implementer	Wartet auf OpenCode-Laufzeitumgebung	Waiting for OpenCode runtime	cancel
 manual_held	ManualHeld	InProgress	Implementer	Session wird manuell geführt	Session under manual control	prompt,manual,handoff,cancel
 handoff_pending	HandoffPending	InProgress	Implementer	Übergabe an Factory läuft	Handing over to Factory	prompt,manual,cancel
-handoff_blocked	HandoffBlocked	Blocked	Implementer	Übergabe blockiert	Handoff blocked	prompt,manual,retry,cancel
+handoff_blocked	HandoffBlocked	Blocked	Orchestrator	Fehler bei der Übergabe	Handoff error	prompt,manual,retry,cancel
 snapshot_retry	SnapshotRetry	InProgress	Validation	Review-Snapshot wird erneut gesichert	Retrying review snapshot	manual,cancel
 validation_manual_queued	ValidationManualQueued	Validating	Validation	Wartet auf Reviewer	Waiting for Reviewer	manual,cancel
 validation_blocked	ValidationBlocked	Blocked	Validation	Validierung blockiert	Validation blocked	prompt,manual,validate,approve,cancel
