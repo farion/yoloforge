@@ -493,7 +493,7 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_question,labeledStatusIcon("Braucht Antwort",AMBER));
     }
 
-    @Test public void overviewQuestionsTakePriorityOverWaitingAcceptance() throws Exception {
+    @Test public void overviewWorkTakesPriorityOverAcceptanceButNotQuestions() throws Exception {
         JSONObject ticket=new JSONObject().put("status","waiting_runner").put("project_id","demo");
         JSONObject other=new JSONObject().put("status","waiting_runner").put("project_id","demo");
         JSONObject blockedElsewhere=new JSONObject().put("status","blocked").put("project_id","elsewhere");
@@ -503,6 +503,11 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_clock,flow.overviewAttention("demo").icon());
         ticket.put("status","waiting_acceptance");
         assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("demo").icon());
+        other.put("status","in_progress");
+        assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+        ticket.put("status","implementation_needs_reply");
+        assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
+        ticket.put("status","waiting_acceptance");
         other.put("status","implementation_needs_reply");
         assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
         ticket.put("status","blocked");
@@ -515,6 +520,8 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_warning_circle,flow.overviewAttention("elsewhere").icon());
         navigation.put("overview_waiting_acceptance",false);
         assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
+        navigation.put("overview_attention","working");
+        assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
     }
 
     @Test public void automaticActivityHasNoOpenUserTaskAndTerminalRunsAreHistory() throws Exception {
