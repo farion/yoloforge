@@ -288,6 +288,10 @@ pub struct ViewResponse {
     /// independent of the selected bucket, cursor and page size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity_counts: Option<ActivityCounts>,
+    /// Both Directs buckets for the selected project and search, independent
+    /// of the selected bucket, cursor and page size. Excludes release agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_counts: Option<ActivityCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navigation: Option<NavigationCounts>,
     #[serde(default)]
@@ -305,6 +309,7 @@ pub struct OverviewCounts {
     pub validation: usize,
     pub acceptance: usize,
 }
+/// Full counts for the two buckets of a scoped session list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivityCounts {
     pub active: usize,
@@ -468,6 +473,7 @@ mod tests {
             runner_offline: false,
             overview_counts: Some(OverviewCounts { acceptance: 1_000_000, ..Default::default() }),
             activity_counts: Some(ActivityCounts { active: 0, archive: 1_000_000 }),
+            direct_counts: Some(ActivityCounts { active: 32, archive: 67 }),
             navigation: Some(NavigationCounts {
                 overview_attention: Some(OverviewAttention::Blocked),
                 overview_waiting_acceptance: false,
@@ -483,6 +489,10 @@ mod tests {
             counts: vec![],
         };
         assert!(encode_view_response(&response).unwrap().len() < 2000);
+        let mut wire = serde_json::to_value(&response).unwrap();
+        assert_eq!(wire["direct_counts"], serde_json::json!({"active": 32, "archive": 67}));
+        wire.as_object_mut().unwrap().remove("direct_counts");
+        assert!(serde_json::from_value::<ViewResponse>(wire).unwrap().direct_counts.is_none());
         response.snapshot.commands.push(serde_json::from_value(serde_json::json!({
             "id":factory_core::CommandId::new(),"stream_id":factory_core::StreamId::new(),
             "runner_id":factory_core::RunnerId::new(),"ownership_epoch":1,

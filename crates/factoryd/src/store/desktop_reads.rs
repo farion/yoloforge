@@ -111,6 +111,7 @@ pub struct DesktopRead {
     pub runner_offline: bool,
     pub overview_counts: Option<OverviewCounts>,
     pub activity_counts: Option<ActivityCounts>,
+    pub direct_counts: Option<ActivityCounts>,
     pub navigation: Option<NavigationCounts>,
     pub previous: Option<PageCursor>,
     pub snapshot: DurableSnapshot,
@@ -142,6 +143,7 @@ impl Store {
         let mut runner_offline = false;
         let mut overview_counts = (query.view == "overview").then(OverviewCounts::default);
         let mut activity_counts = None;
+        let mut direct_counts = None;
         let mut snapshot = DurableSnapshot::default();
         let navigation;
         {
@@ -207,7 +209,7 @@ impl Store {
             snapshot.token_totals.by_execution=usage::execution_totals(&db,
                 &list_rows.iter().filter_map(|row|row.execution_command).collect::<Vec<_>>())?;
             snapshot.tickets.clear();
-            return Ok(DesktopRead {overview_counts,activity_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
+            return Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
         }
         {
             let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -220,7 +222,11 @@ impl Store {
                 snapshot.directs=page.directs;
                 next=page.next;
                 previous=page.previous;
-                activity_counts=page.activity_counts;
+                if query.role == "directs" {
+                    direct_counts = page.counts;
+                } else {
+                    activity_counts = page.counts;
+                }
             } else if query.view=="infrastructure" {
                 let mut sql = String::from("SELECT c.rowid,c.id FROM commands c
                     WHERE c.kind='run_agent' AND c.state IN ('pending','accepted')");
@@ -381,7 +387,7 @@ impl Store {
             if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
         }
         snapshot.tickets.clear();
-        Ok(DesktopRead {overview_counts,activity_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})
+        Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})
     }
 
     pub fn desktop_project_detail(&self,id: ProjectId) -> Result<Project> {
@@ -633,7 +639,7 @@ struct SessionPage {
     directs: Vec<factory_protocol::directs::Direct>,
     next: Option<PageCursor>,
     previous: Option<PageCursor>,
-    activity_counts: Option<ActivityCounts>,
+    counts: Option<ActivityCounts>,
 }
 
 fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>) -> Result<SessionPage> {
@@ -646,7 +652,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
                 AND c.state IN ('succeeded','failed'))) AS archived
         FROM commands c JOIN streams s ON s.id=c.stream_id
         LEFT JOIN command_agents a ON a.command_id=c.id WHERE s.project_id=$1
-        AND c.kind='run_agent'
+        AND c.kind='run_agent' AND $2<>'directs'
         AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
         AND ($2='all'
             OR ($2='activity' AND a.role IN ('supervisor','memorizer','orchestrator-memory','orchestrator','orchestrator-question'))
@@ -676,7 +682,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
     }
     // Both tabs use the same project/role/search predicate as the rows, before
     // adding the selected bucket and cursor. The transaction shares one snapshot.
-    let activity_counts=if matches!(query.role.as_str(),"activity"|"supervisor"|"memorizer"|"orchestrator") {
+    let counts=if matches!(query.role.as_str(),"directs"|"activity"|"supervisor"|"memorizer"|"orchestrator") {
         Some(tx.query_row(&format!("SELECT count(*) FILTER (WHERE NOT archived),
             count(*) FILTER (WHERE archived) {scope}"),values.clone(),|row|Ok(ActivityCounts {
                 active:row.get(0)?,archive:row.get(1)?,
@@ -710,7 +716,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
         .chain(directs.iter().filter_map(|d|d.current_command_id).map(|id|id.to_string())).collect::<Vec<_>>();
     let commands=super::command_storage::list_select(tx,"SELECT c.id FROM commands c
         WHERE c.id=ANY($1::text[]) ORDER BY c.rowid",[ids])?;
-    Ok(SessionPage {commands,directs,next,previous,activity_counts})
+    Ok(SessionPage {commands,directs,next,previous,counts})
 }
 
 #[cfg(test)]
@@ -791,6 +797,49 @@ mod tests {
         let empty=store.desktop_view(&ViewQuery {q:"no match".into(),..query}).unwrap();
         assert!(empty.snapshot.commands.is_empty());
         assert_eq!(empty.activity_counts,Some(ActivityCounts::default()));
+    }
+
+    #[test]
+    #[ignore = "Requires explicit permission to start a test database"]
+    fn direct_totals_cover_both_buckets_before_pagination() {
+        let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
+        let project=|name: &str|store.create_project(CreateProject {request_id:RequestId::new(),
+            name:name.into(),key:None,logo:None,repository:"factory:managed".into(),
+            base_branch:"main".into(),runner_mapping:None}).unwrap().id;
+        let selected=project("Selected Directs");
+        let other=project("Other Directs");
+        {
+            let db=store.0.get().unwrap();
+            for (project,state,time,release,deleted,reference) in [
+                (selected,"open",1,false,false,"DEMO-D1"),
+                (selected,"archiving",2,false,false,"DEMO-D2"),
+                (selected,"archived",3,false,false,"DEMO-D3"),
+                (selected,"archived",4,true,false,"DEMO-D4"),
+                (selected,"open",5,false,true,"DEMO-D5"),
+                (other,"archived",6,false,false,"OTHER-D1"),
+            ] {
+                db.execute("INSERT INTO directs(id,project_id,state,created_ms,release_agent,deleted,reference,preparation_failed)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,false)",
+                    params![CommandId::new().to_string(),project.to_string(),state,time,release,deleted,reference]).unwrap();
+            }
+        }
+        let query=ViewQuery {view:"sessions".into(),project:Some(selected),role:"directs".into(),
+            page_size:Some(1),..Default::default()};
+        let first=store.desktop_view(&query).unwrap();
+        assert_eq!(first.direct_counts,Some(ActivityCounts {active:2,archive:1}));
+        assert!(first.activity_counts.is_none());
+        assert_eq!(first.snapshot.directs[0].reference.as_deref(),Some("DEMO-D2"));
+        let cursor=first.next.unwrap();
+        let older=store.desktop_view(&ViewQuery {before_key:Some(cursor.sort_key),before_id:Some(cursor.id),
+            ..query.clone()}).unwrap();
+        assert_eq!(older.direct_counts,first.direct_counts);
+        assert_eq!(older.snapshot.directs[0].reference.as_deref(),Some("DEMO-D1"));
+        let archive=store.desktop_view(&ViewQuery {closed:true,..query.clone()}).unwrap();
+        assert_eq!(archive.direct_counts,first.direct_counts);
+        assert_eq!(archive.snapshot.directs[0].reference.as_deref(),Some("DEMO-D3"));
+        let filtered=store.desktop_view(&ViewQuery {q:"demo-d3".into(),..query}).unwrap();
+        assert!(filtered.snapshot.directs.is_empty());
+        assert_eq!(filtered.direct_counts,Some(ActivityCounts {active:0,archive:1}));
     }
 
     #[test]

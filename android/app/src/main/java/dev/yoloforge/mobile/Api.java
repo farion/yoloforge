@@ -70,6 +70,7 @@ final class Api {
         snapshot.put("_counts",response.opt("counts"));
         snapshot.put("_overview_counts",response.opt("overview_counts"));
         snapshot.put("_activity_counts",response.opt("activity_counts"));
+        snapshot.put("_direct_counts",response.opt("direct_counts"));
         snapshot.put("_navigation",response.opt("navigation"));
         snapshot.put("_runner_offline",response.optBoolean("runner_offline"));
         snapshot.put("_query",new JSONObject(query.toString()));

@@ -1869,12 +1869,17 @@ impl App {
         } else { page };
         let previous_filter = filter;
         let indexed = s.server_capabilities.iter().any(|c| c == factory_protocol::desktop_reads::CAPABILITY);
-        let activity_scope = self.desktop_window.as_ref().map(|(query, ..)| query)
-            .filter(|query| page == Page::ProjectActivity && query.view == "sessions"
+        let totals_scope = self.desktop_window.as_ref().map(|(query, ..)| query)
+            .filter(|query| query.view == "sessions"
                 && query.project == Some(project) && query.role == session_query_role(filter)
                 && query.q == self.query);
-        let activity_counts = activity_scope.and(self.activity_counts);
-        let loaded_bucket = activity_scope.filter(|_| activity_counts.is_some()).map(|query| query.closed);
+        let totals = totals_scope.and(match page {
+            Page::ProjectActivity => self.activity_counts,
+            Page::Sessions => self.direct_counts,
+            _ => None,
+        });
+        let loaded_bucket = totals_scope.filter(|_| page == Page::ProjectActivity && totals.is_some())
+            .map(|query| query.closed);
         let mut sessions = sessions_for_page(&s, project, filter);
         let mut manual: Vec<_> = s.directs.iter()
              .filter(|d| page == Page::Sessions && d.project_id == project && !d.release_agent)
@@ -1893,7 +1898,6 @@ impl App {
                         && c.agent_spec.as_ref().is_some_and(|a| a.review_of == Some(t.id)))));
                 awaiting_review.sort_by_key(|t| (t.updated_unix_ms, t.id));
             }
-            let manual_closed = manual.iter().filter(|d| manual_archived(d)).count();
             let mut failures = Vec::new();
             let mut next_archive = None;
             let mut closed = 0;
@@ -1915,11 +1919,10 @@ impl App {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(deadline.saturating_sub(now)));
             }
             let mut selected = usize::from(self.sessions_closed);
-            let (active_count, archive_count) = if indexed && page == Page::ProjectActivity {
-                (activity_counts.map(|counts| counts.active), activity_counts.map(|counts| counts.archive))
+            let (active_count, archive_count) = if page == Page::Sessions || indexed && page == Page::ProjectActivity {
+                (totals.map(|counts| counts.active), totals.map(|counts| counts.archive))
             } else {
-                (Some(sessions.len() - closed + awaiting_review.len() + manual.len() - manual_closed),
-                    Some(closed + manual_closed))
+                (Some(sessions.len() - closed + awaiting_review.len()), Some(closed))
             };
             let archive_all = design::section_toolbar_action(
                 ui,
