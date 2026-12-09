@@ -2761,12 +2761,7 @@ impl App {
     }
 
     fn session_body_contents(&mut self, ui: &mut egui::Ui, index: usize, height: f32) {
-        let width = ui.available_width();
-        let (_, session_bounds) = ui.allocate_space(egui::vec2(width, height));
-        let mut session = ui.new_child(egui::UiBuilder::new().id_salt("session-body").max_rect(session_bounds));
-        session.shrink_clip_rect(session_bounds);
-        session.painter().rect_filled(session_bounds, 0, egui::Color32::BLACK);
-        self.session_content(&mut session, index);
+        conversation::session_surface(ui, height, |ui| self.session_content(ui, index));
     }
 
     fn intent_list(&mut self, ui: &mut egui::Ui, index: usize) {
@@ -3555,15 +3550,12 @@ impl App {
         // loading indicator on and off on each automatic retry.
         let direct_loading = direct_id.is_some() && direct.is_none();
         if direct_loading || (empty && !archive_failed) {
-            let mut status = ui.new_child(egui::UiBuilder::new()
-                .max_rect(scroll.inner_rect.shrink(12.0)));
-            status.set_clip_rect(ui.clip_rect().intersect(scroll.inner_rect));
             if archive_loading || direct_loading {
-                status.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(14.0));
-                    ui.colored_label(MUTED, crate::tr!("OpenCode-Verlauf wird geladen …"));
-                });
+                conversation::loading_spinner(ui, scroll.inner_rect);
             } else {
+                let mut status = ui.new_child(egui::UiBuilder::new()
+                    .max_rect(scroll.inner_rect.shrink(12.0)));
+                status.set_clip_rect(ui.clip_rect().intersect(scroll.inner_rect));
                 if let Some(direct) = direct.as_ref().filter(|d| d.selection.is_none() && d.state == factory_protocol::directs::DirectState::Open) {
                     crate::directs::show_initial_choices(&mut status, self, index, direct);
                 } else {

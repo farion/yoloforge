@@ -855,6 +855,9 @@ final class OpenCodeTranscript {
         TextView view=mono(value,color);parent.addView(view,new LinearLayout.LayoutParams(-1,-2));return view;
     }
     private TextView mono(String value,int color){
+        return mono(context,value,color);
+    }
+    static TextView mono(Context context,String value,int color){
         TextView view=label(context,value,14,color);view.setTypeface(Typeface.MONOSPACE);view.setIncludeFontPadding(false);
         view.setTextIsSelectable(true);return view;
     }

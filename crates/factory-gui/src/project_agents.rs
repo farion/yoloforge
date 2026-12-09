@@ -1,4 +1,4 @@
-use crate::{app::{AMBER, App, BLUE, GREEN, MUTED, PURPLE, RED}, backend::Failure, design};
+use crate::{app::{AMBER, App, BLUE, GREEN, MUTED, PURPLE, RED}, backend::Failure, conversation, design};
 use egui_phosphor::regular as icons;
 use factory_core::{CommandId, ProjectId, RequestId, TicketId};
 use factory_protocol::{project_agents::{AgentSession, DeleteSessions, ProjectAgents}, TaskHistoryPage};
@@ -323,30 +323,117 @@ pub(crate) fn intent_log(app: &mut App, ui: &mut egui::Ui, index: usize) -> bool
         app.agents.log = Some(Log { ticket, role, page: None, pending: None, error: None, refresh: Instant::now() });
     }
     let log = app.agents.log.as_ref().unwrap();
-    let mut request = (log.pending.is_none() && log.refresh <= Instant::now() && log.page.as_ref().is_none_or(|p| p.entries.len() <= 100)).then_some(None);
-    if let Some(error) = &log.error { ui.label(error); }
-    egui::ScrollArea::vertical().id_salt((ticket, role)).show(ui, |ui| {
-        if role == "integrator" {
-            if let Some(integration) = app.intent_integrations.get(&ticket) {
-                crate::project_merger_view::show_intent_integration(ui, integration);
-            }
-        }
-        if let Some(page) = &log.page {
-            if let Some(next) = page.next_before {
-                if ui.add_enabled(log.pending.is_none(), egui::Button::new(crate::tr!("Ältere Einträge laden"))).clicked() { request = Some(Some(next)); }
-            }
-            if page.entries.is_empty() { ui.label(crate::tr!("Noch keine Einträge.")); }
-            for entry in page.entries.iter().rev() {
-                ui.small(crate::model::timestamp(entry.created_unix_ms));
-                ui.label(&entry.message);
-            }
-        } else if log.pending.is_some() { ui.spinner(); }
-    });
-    if let Some(before) = request.filter(|_| app.online) {
-        let query = before.map(|id| format!("?before={id}")).unwrap_or_default();
-        let pending = read(app, format!("/v1/tasks/{ticket}/agent-log/{role}{query}"));
-        app.agents.log.as_mut().unwrap().pending = Some(pending);
+    if app.online && log.pending.is_none() && log.refresh <= Instant::now()
+        && log.page.as_ref().is_none_or(|p| p.entries.len() <= 100) {
+        request_log(app, ticket, role, None);
+    }
+    let log = app.agents.log.as_ref().unwrap();
+    let integration = if role == "integrator" { app.intent_integrations.get(&ticket).map(AsRef::as_ref) } else { None };
+    if let Some(before) = show_log(ui, log, integration, app.online) {
+        request_log(app, ticket, role, Some(before));
     }
     ui.ctx().request_repaint_after(Duration::from_secs(5));
     true
+}
+
+fn request_log(app: &mut App, ticket: TicketId, role: &str, before: Option<u64>) {
+    let query = before.map(|id| format!("?before={id}")).unwrap_or_default();
+    let pending = read(app, format!("/v1/tasks/{ticket}/agent-log/{role}{query}"));
+    app.agents.log.as_mut().unwrap().pending = Some(pending);
+}
+
+fn show_log(ui: &mut egui::Ui, log: &Log,
+    integration: Option<&factory_protocol::desktop_reads::IntentIntegration>, online: bool) -> Option<u64> {
+    let mut older = None;
+    conversation::session_surface(ui, ui.available_height(), |ui| {
+        if online && log.page.is_none() && log.error.is_none() && log.pending.is_some() {
+            conversation::loading_spinner(ui, ui.max_rect());
+            return;
+        }
+        egui::ScrollArea::vertical().id_salt((log.ticket, log.role)).auto_shrink([false, false])
+            .scroll_source(egui::scroll_area::ScrollSource { drag: false, ..Default::default() })
+            .show_viewport(ui, |ui, viewport| {
+                let visible = viewport.translate(ui.max_rect().min.to_vec2()).intersect(ui.clip_rect());
+                conversation::transcript_surface(ui, visible, None, |ui| {
+                    ui.set_width(ui.available_width());
+                    if let Some(error) = &log.error {
+                        conversation::transcript_text(ui, |ui| ui.colored_label(RED, error));
+                    }
+                    if let Some(integration) = integration {
+                        crate::project_merger_view::show_intent_integration(ui, integration);
+                    }
+                    if let Some(page) = &log.page {
+                        if let Some(next) = page.next_before {
+                            if conversation::transcript_text(ui, |ui| conversation::older_history_control(
+                                ui, false, design::offline(online).or_else(|| design::pending(log.pending.is_some())))).inner {
+                                older = Some(next);
+                            }
+                        }
+                        if page.entries.is_empty() && integration.is_none() {
+                            conversation::transcript_text(ui, |ui| ui.colored_label(MUTED, crate::tr!("Noch keine Einträge.")));
+                        }
+                        for entry in page.entries.iter().rev() {
+                            conversation::transcript_text(ui, |ui| {
+                                ui.colored_label(MUTED, crate::model::timestamp(entry.created_unix_ms));
+                                ui.colored_label(design::history_color(entry.level, conversation::TEXT), &entry.message);
+                            });
+                            let height = conversation::line_height(ui);
+                            ui.add_space(height);
+                        }
+                    } else if !online && log.error.is_none() {
+                        conversation::transcript_text(ui, |ui| ui.colored_label(MUTED, crate::tr!("Offline")));
+                    }
+                });
+            });
+    });
+    older
+}
+
+#[test]
+fn phase_logs_use_the_transcript_surface_and_center_only_initial_loading() {
+    use factory_protocol::{TaskHistoryEntry, TaskHistoryLevel};
+
+    for (role, width) in [("orchestrator", 360.0), ("integrator", 840.0)] {
+        let ctx = egui::Context::default();
+        let spinner = egui::Id::new("test-transcript-spinner");
+        let mut log = Log { ticket: TicketId::new(), role, page: None, pending: Some(1),
+            error: None, refresh: Instant::now() };
+        let render = |log: &Log| {
+            let mut bounds = egui::Rect::NOTHING;
+            ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner));
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 420.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.add_space(65.0); // header and phase tabs
+                    bounds = ui.available_rect_before_wrap();
+                    show_log(ui, log, None, true);
+                });
+            });
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK && rect.rect == bounds)));
+            (output, bounds)
+        };
+        let (_, bounds) = render(&log);
+        let (visible, indicator) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).unwrap();
+        assert_eq!(visible, bounds);
+        assert_eq!(indicator.center(), bounds.center());
+
+        let message = "Git: erster Schritt\nDetails bleiben sichtbar.";
+        log.page = Some(TaskHistoryPage { entries: vec![TaskHistoryEntry {
+            sequence: 1, created_unix_ms: 0, message: message.into(), level: TaskHistoryLevel::Info,
+            command_id: None, factory_order: None,
+        }], next_before: Some(1) });
+        // A refresh is still pending, but it must not replace the visible log.
+        let (output, bounds) = render(&log);
+        assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_none());
+        let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == message => Some(text),
+            _ => None,
+        }).expect("original multiline log entry must be visible");
+        assert!(text.pos.x >= bounds.left() + f32::from(conversation::SURFACE_INSET.left));
+        assert!(text.galley.job.sections.iter().all(|section|
+            section.format.font_id == egui::FontId::monospace(conversation::CLI_FONT_SIZE)));
+    }
 }
