@@ -1038,14 +1038,10 @@ fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut labels);
     }
-    assert!(!labels.iter().any(|label| label == crate::tr!("Lösung annehmen")),
-        "Recovery actions must not be an inline session dialog");
+    assert_eq!(app.tabs[app.active_tab - 1].phase_log, Some("intent"));
+    assert!(labels.iter().any(|label| label == crate::tr!("Lösung annehmen")),
+        "Explicit approval belongs to Intent details, not the native session transcript");
     assert!(!labels.iter().any(|label| label.contains("Alter Lauf")));
-    let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
-    let _ = ctx.run(egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
-        events: click_events(more.center()), ..Default::default()
-    }, |ctx| app.draw_shell(ctx));
     let _ = ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
         ..Default::default()
