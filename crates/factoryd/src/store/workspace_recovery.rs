@@ -533,6 +533,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stateless_failed_recovery_is_reevaluated_without_a_terminal_intent_state() {
+        assert!(!reevaluate_recovery(TicketState::RecoveryQueued, "escalated: connection refused", 59_999, 0));
+        assert!(reevaluate_recovery(TicketState::RecoveryQueued, "escalated: connection refused", 60_000, 0));
+        assert!(reevaluate_recovery(TicketState::RecoveryQueued, "discarded: intent changed", 60_000, 0));
+        for outcome in ["pending", "repair", "awaiting clarification"] {
+            assert!(!reevaluate_recovery(TicketState::RecoveryQueued, outcome, 120_000, 0));
+        }
+        assert!(!reevaluate_recovery(TicketState::Cancelled, "escalated: connection refused", 120_000, 0));
+        assert!(!reevaluate_recovery(TicketState::RecoveryNeedsReply, "awaiting clarification", 120_000, 0));
+    }
+
+    #[test]
     fn stateless_workspace_retry_waits_for_runner_health_and_backoff() {
         assert!(!workspace_retry_due(60_001, 1, false));
         assert!(!workspace_retry_due(60_000, 1, true));
