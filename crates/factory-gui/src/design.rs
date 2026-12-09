@@ -2085,7 +2085,7 @@ fn content_header_impl<const N: usize>(
         let response = if enabled {
             ui.interact(rect, id.with(("header-action", index)), egui::Sense::click())
         } else {
-            let mut action_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).disabled());
+            let action_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).disabled());
             action_ui.interact(rect, id.with(("header-action", index)), egui::Sense::click())
         };
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));

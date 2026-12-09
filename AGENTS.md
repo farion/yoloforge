@@ -30,3 +30,7 @@
 
 - Die OpenCode Ansicht stellt die Daten des OpenCode Servers möglichst genauso dar wie das echte OpenCode.
 - Es dürfen keine OpenCode Inhalte versteckt werden. Im Zweifel als Plaintext anzeigen.
+
+## Technik
+
+- Das Projekt verwendet Rust Edition 2021
