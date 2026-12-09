@@ -859,6 +859,11 @@ pub enum RunTabStatus {
 }
 
 impl RunTabStatus {
+    pub(crate) fn waiting(label: &'static str) -> Self {
+        let color = crate::app::PURPLE;
+        Self::Glyph(status_icon(color), color, label)
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Working(_) => crate::tr!("Ausführung läuft"),

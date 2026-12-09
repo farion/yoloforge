@@ -136,6 +136,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
 - **Icons:** Phosphor über `egui-phosphor` verwenden. Keine Emoji oder zufälligen
   Unicode-Zeichen als Icon-Ersatz. Icon-Aktionen erhalten lokalisierte Tooltips und
   zugängliche Namen. Icons nur einsetzen, wenn sie eine Funktion unterstützen.
+  Die Statusuhr für Wartezustände ist im oberen Intent-Tab und in allen
+  Phasen-Tabs lila, unabhängig davon, welcher Tab ausgewählt ist.
 - **Handlungsbedarf:** Wiederherstellungsaktionen und Factory-Rückfragen am
   betroffenen Intent anzeigen. Native OpenCode-Fragen bleiben in der Session.
   Fehlerdetails und Wiederherstellungsaktionen gehören in den scrollbaren
