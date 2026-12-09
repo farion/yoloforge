@@ -7,6 +7,13 @@ import static org.junit.Assert.*;
 
 /** Admission validation runs before a delivery may be acknowledged or rendered. */
 public final class ApiIntentStateTest {
+    @Test public void missingIntentSettingsRouteIsNotTheSameAsAMissingIntent(){
+        assertTrue(Api.missingIntentSettingsRoute("{\"code\":\"not_found\",\"message\":\"Route not found\"}"));
+        assertFalse(Api.missingIntentSettingsRoute("{\"code\":\"not_found\",\"message\":\"Requested aggregate not found\"}"));
+        assertFalse(Api.missingIntentSettingsRoute("{\"code\":\"unauthorized\",\"message\":\"Route not found\"}"));
+        assertFalse(Api.missingIntentSettingsRoute("<html>404 Not Found</html>"));
+    }
+
     @Test public void releaseWaitNamesTheAutomaticGateWithoutAskingForAnAnswer() throws Exception {
         IntentState state=IntentState.parse("waiting_release");
         JSONObject ticket=new JSONObject().put("status",state.code);

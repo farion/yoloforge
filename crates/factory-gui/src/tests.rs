@@ -6679,12 +6679,20 @@ fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
     assert!(rect("Implementer").is_none());
     assert!(rect("Intent").unwrap().right() <= rect("Orchestrator").unwrap().left());
 
-    app.tabs[0].intent_settings.value = Some(factory_protocol::IntentSettings {
-        revision, include_project_knowledge: true, grill_me: false,
-        local_mcps: vec!["docs".into()], models: None,
-    });
+    app.tabs[0].intent_settings.value = Some(None);
     let _ = draw(&mut app, click_events(rect("Intent").unwrap().center()));
     let mut text = vec![];
+    for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|line| line == "Originaler Testprompt"), "{text:?}");
+    assert!(text.iter().any(|line| line.contains("Runner: ")), "{text:?}");
+    assert!(text.iter().any(|line| line.contains("Aktualisiere die Factory") || line.contains("Update the Factory")), "{text:?}");
+    assert!(!text.iter().any(|line| line.contains("Factory HTTP") || line.starts_with("MCPs:")), "{text:?}");
+
+    app.tabs[0].intent_settings.value = Some(Some(factory_protocol::IntentSettings {
+        revision, include_project_knowledge: true, grill_me: false,
+        local_mcps: vec!["docs".into()], models: None,
+    }));
+    text.clear();
     for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
     assert_eq!(app.tabs[0].phase_log, Some("intent"));
     assert!(text.iter().any(|line| line == "Originaler Testprompt"), "{text:?}");

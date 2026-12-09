@@ -4138,6 +4138,10 @@
   ],
   "Projektwissen": ["Projektwissen", "Project knowledge"],
   "Settings": ["Settings", "Settings"],
+  "Diese Factory stellt die übrigen Intent-Settings noch nicht bereit. Aktualisiere die Factory und lade die Settings erneut.": [
+    "Diese Factory stellt die übrigen Intent-Settings noch nicht bereit. Aktualisiere die Factory und lade die Settings erneut.",
+    "This Factory does not provide the remaining Intent settings. Update the Factory and reload the settings."
+  ],
   "Bearer-Token": [
     "Bearer-Token",
     "Bearer token"

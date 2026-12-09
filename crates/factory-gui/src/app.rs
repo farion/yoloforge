@@ -361,7 +361,8 @@ pub struct SessionTab {
     pub(crate) merger_git_next: Option<u64>,
     pub intent: Option<TicketId>,
     pub(crate) phase_log: Option<&'static str>,
-    pub(crate) intent_settings: crate::model_settings::Load<factory_protocol::IntentSettings>,
+    // A settled None inside the load means this Factory lacks the Settings route.
+    pub(crate) intent_settings: crate::model_settings::Load<Option<factory_protocol::IntentSettings>>,
     pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
     pub(crate) implementation_after: Option<Revision>,

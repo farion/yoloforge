@@ -156,10 +156,25 @@ final class Api {
                 try (var stream = connection.getOutputStream()) { stream.write(bytes); }
             }
             int status = connection.getResponseCode();
-            if (status < 200 || status >= 300) throw new HttpFailure(status);
+            if (status < 200 || status >= 300) {
+                if(status==404&&"GET".equals(method)&&path.matches("/v1/tasks/[^/?]+/settings")){
+                    // This optional read must distinguish an old Factory from a deleted Intent.
+                    try(InputStream error=connection.getErrorStream()){
+                        if(error!=null&&missingIntentSettingsRoute(new String(read(error,4096),StandardCharsets.UTF_8)))
+                            return JSONObject.NULL;
+                    }catch(Exception ignored){/* Keep the original HTTP failure. */}
+                }
+                throw new HttpFailure(status);
+            }
             int limit=path.equals(VIEW_PATH)?200_000:16 * 1024 * 1024;
             try (InputStream in = connection.getInputStream()) { return new JSONTokener(new String(read(in,limit), StandardCharsets.UTF_8)).nextValue(); }
         } finally { connection.disconnect(); }
+    }
+    static boolean missingIntentSettingsRoute(String body){
+        try{
+            JSONObject error=new JSONObject(body);
+            return "not_found".equals(error.optString("code"))&&"Route not found".equals(error.optString("message"));
+        }catch(org.json.JSONException malformed){return false;}
     }
     static byte[] read(InputStream input, int maximum) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream(); byte[] buffer = new byte[8192]; int count;
