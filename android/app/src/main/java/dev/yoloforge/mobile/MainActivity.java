@@ -2013,17 +2013,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void addAgentCard(LinearLayout list,ProjectAgent role,ProjectAgentStatus status,int border,boolean working,JSONObject cleanup,Runnable open){
         LinearLayout card=newIntentCard(border);
-        TextView badge=intentCardStatusPill(this,"",status.label(),status.color());
-        LinearLayout header=new LinearLayout(this){
-            @Override protected void onMeasure(int widthSpec,int heightSpec){
-                // Reserve space for the title even with a long status or large system fonts.
-                if(MeasureSpec.getMode(widthSpec)!=MeasureSpec.UNSPECIFIED){
-                    int maxWidth=(int)(MeasureSpec.getSize(widthSpec)*.6f);
-                    if(badge.getMaxWidth()!=maxWidth)badge.setMaxWidth(maxWidth);
-                }
-                super.onMeasure(widthSpec,heightSpec);
-            }
-        };
+        LinearLayout header=new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBaselineAligned(false);
         ImageView icon=icon(role.icon(),working?BLUE:TEXT);
@@ -2035,9 +2025,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
         truncate(title);title.setTooltipText(role.name());
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        var badgeParams=new LinearLayout.LayoutParams(-2,-2);
-        badgeParams.setMarginStart(dp(8));header.addView(badge,badgeParams);
         card.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        TextView badge=intentCardStatusPill(this,"",status.label(),status.color());
+        var badgeParams=new LinearLayout.LayoutParams(-2,-2);
+        badgeParams.gravity=Gravity.START;
+        badgeParams.topMargin=dp(4);card.addView(badge,badgeParams);
         badge.setOnClickListener(v->card.performClick());badge.setFocusable(false);
         TextView description=label(this,role.description(),LIST_CARD_DETAIL_SIZE,MUTED);
         var descriptionParams=new LinearLayout.LayoutParams(-1,-2);
