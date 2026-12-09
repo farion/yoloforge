@@ -606,6 +606,19 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void intentDetailKeepsNavigationAvailableAlongsideBack() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            click("Anmelden");click("Navigation öffnen");click("Intents");click("Testintent");
+            waitLabel("Testintent");
+            View back=windowControl("Zurück",false);
+            instrument.runOnMainSync(()->assertSame(back,((ViewGroup)back.getParent()).getChildAt(0)));
+            click("Navigation öffnen");click("Overview");waitLabel("Overview");
+            assertFalse(controlExists("Zurück"));
+            click("Navigation öffnen");click("Intents");click("Testintent");waitLabel("Testintent");
+            click("Zurück");waitLabel("Intents");
+        });
+    }
+
     @Test public void openCodeQuestionChoiceAppearsInReadOnlyPromptAndRequiresSubmit() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));

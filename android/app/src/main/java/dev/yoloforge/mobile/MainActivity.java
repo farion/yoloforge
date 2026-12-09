@@ -405,10 +405,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void screen(String title,Runnable back){screen(title,back,find("projects",projectId));}
     private LinearLayout screen(String title,Runnable back,JSONObject project){return screen(title,true,back,project);}
     private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project) {
-        return screen(title,scrollContent,back,project,false);
+        return screen(title,scrollContent,back,project,false,false);
     }
-    private LinearLayout conversationScreen(String title,Runnable back,JSONObject project){return screen(title,true,back,project,true);}
-    private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project,boolean conversation) {
+    private LinearLayout intentScreen(String title,Runnable back,JSONObject project){return screen(title,true,back,project,false,true);}
+    private LinearLayout conversationScreen(String title,Runnable back,JSONObject project){return screen(title,true,back,project,true,true);}
+    private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project,boolean conversation,boolean detailMenu) {
         if(signInAttempt!=null){connectionHandler.removeCallbacks(signInAttempt);signInAttempt=null;}
         if(mergerTimeline!=null){connectionHandler.removeCallbacks(mergerTimeline);mergerTimeline=null;}
         if(validationOutput!=null)validationOutput.dialog.dismiss();
@@ -474,7 +475,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(Arrays.asList("Overview","Intents","Sessions","Agenten","Releases","Infrastructure").contains(title)
             ||("Synchronisierung".equals(title)&&!separateSyncStatus()))
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
-        if(snapshot!=null&&!List.of("Anmeldung","Verbinden","Laden").contains(title)){
+        if(detailMenu&&back!=null&&snapshot!=null){
+            iconButton(header,R.drawable.ic_menu,"Navigation öffnen",this::openFlyout);
+        }else if(snapshot!=null&&!List.of("Anmeldung","Verbinden","Laden").contains(title)){
             iconButton(header,R.drawable.ic_gear,"App-Einstellungen",this::appSettings);
         }
         divider(surface);
@@ -517,7 +520,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void openFlyout(){
-        if(flyout!=null||detailBack!=null)return;
+        if(flyout!=null)return;
         drawerBack.setEnabled(true);
         flyout=new FrameLayout(this);flyout.setBackgroundColor(0x99000000);flyout.setOnClickListener(v->dismissFlyout());
         frame.addView(flyout,new FrameLayout.LayoutParams(-1,-1));
@@ -1649,7 +1652,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!selectedContext(selected,null,()->intentDetails(find("tickets",selected))))return;
         IntentFlow flow=new IntentFlow(snapshot);
         JSONObject command=flow.command(ticket),run=flow.currentRun(ticket);
-        LinearLayout header=screen("Intent",this::showSection,find("projects",ticket.optString("project_id")));
+        LinearLayout header=intentScreen("Intent",this::showSection,find("projects",ticket.optString("project_id")));
         bindIntentTitle(screenHeading,ticket,true);
         openTicket=ticket.optString("id");
         intentDetailActions(header,flow,ticket,command,run);
