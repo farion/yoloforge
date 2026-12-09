@@ -318,7 +318,7 @@ impl App {
         crate::tab_activity::poll(self, ctx);
         if !self.online {
             self.enter_offline_mode();
-            if !self.available_projects().iter().any(|p| Some(p.id) == self.settings.project) {
+            if !self.connecting && !self.available_projects().iter().any(|p| Some(p.id) == self.settings.project) {
                 let first = self.available_projects().first().map(|p| p.id);
                 self.set_project(first);
             }
@@ -655,6 +655,10 @@ impl App {
                 }
                 if self.active_tab == 0 && self.page() == Page::Synchronization && self.settings.project.is_some() {
                     crate::project_sync_view::show(ui, self);
+                    return;
+                }
+                if self.active_tab == 0 && self.page() == Page::Overview && !self.online {
+                    crate::overview::show_loading(ui);
                     return;
                 }
                 if !self.online && self.page() != Page::Diagnostics {

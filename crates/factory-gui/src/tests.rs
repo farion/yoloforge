@@ -57,6 +57,7 @@ fn enter_events(modifiers: egui::Modifiers) -> Vec<egui::Event> {
 pub(crate) fn fixture() -> App {
     let ctx = egui::Context::default();
     let mut app = App::new(&ctx, "http://127.0.0.1:1".into(), None, None);
+    app.settings.page = Page::Tasks;
     let p = ProjectId::new();
     let w = StreamId::new();
     let runner = RunnerId::new();
@@ -550,6 +551,27 @@ fn task_advanced_options_use_two_rows_without_widening_the_dialog() {
         }
     }
     assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn overview_is_the_start_destination_and_survives_offline_fallback() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&ctx, String::new(), None, None);
+    assert_eq!(app.settings.page, Page::Overview);
+    app.enter_offline_mode();
+    assert_eq!(app.page(), Page::Tasks);
+    app.connecting = true;
+    let output = ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1340.0, 900.0))),
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    assert_eq!(app.page(), Page::Overview);
+    let mut text = vec![];
+    for entry in &output.shapes { shape_text(&entry.shape, &mut text); }
+    assert!(text.iter().any(|text| text == crate::tr!("Wird geladen …")));
+    app.connecting = false;
+    app.online = true;
+    assert_eq!(app.page(), Page::Overview);
 }
 
 #[test]
@@ -6757,7 +6779,7 @@ fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
     assert!(tab.sidebar_visible, "Preserve the existing session tab state");
     assert!(matches!(app.dialog, Some(Dialog::ConnectionInfo)));
     app.dialog = None;
-    let _ = draw(&mut app, vec![]);
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
     let _ = draw(&mut app, click_events(rect("Orchestrator").unwrap().center()));
     assert_eq!(crate::project_agents::log_role(&app, 0), Some("orchestrator"));
     let _ = draw(&mut app, click_events(rect("Intent").unwrap().center()));
@@ -7267,10 +7289,12 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", "Git Merge")))).is_none());
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-attempt-menu"))).is_none());
         let tab = &mut app.tabs[app.active_tab - 1];
-        for (command, time, text) in [(git_id, 2, "Git archive"), (agent_id, 4, "OpenCode repair")] {
-            tab.archives.insert(command, vec![Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1,
+        for (sequence, command, time, text) in [(1, git_id, 2, "Git archive"), (2, agent_id, 4, "OpenCode repair")] {
+            tab.archives.insert(command, vec![Arc::new(ArchivedMessage { sequence, sample_revision: 1,
                 captured_unix_ms: time, message: json!({"type":"assistant","id":command.to_string(),"text":text}) })]);
         }
+        tab.follow = false;
+        tab.scroll_to_end = false;
 
         let integration = serde_json::from_value(serde_json::json!({
             "progress":{"integration":1,"status":"integrated","target_confirmed":false,"working":false},
@@ -10334,7 +10358,6 @@ fn project_delete_only_asks_for_name_and_closes_with_a_toast_after_confirmation(
 fn settings_menu_and_copy_use_normal_body_size_and_sidebar_hover_style() {
     use crate::project_settings::ProjectSection;
     let mut app = fixture();
-    app.set_page(Page::Settings);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| {
         ctx.run(
@@ -10357,6 +10380,16 @@ fn settings_menu_and_copy_use_normal_body_size_and_sidebar_hover_style() {
     for _ in 0..4 {
         let _ = draw(&mut app, vec![]);
     }
+    let title = crate::tr!("Factory-Einstellungen");
+    let count_title = |output: &egui::FullOutput| {
+        let mut text = vec![];
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        text.iter().filter(|label| label.as_str() == title).count()
+    };
+    let background_titles = count_title(&draw(&mut app, vec![]));
+    assert_eq!(background_titles, 1, "The shell has a single Settings navigation entry");
+    app.set_page(Page::Settings);
+    for _ in 0..4 { let _ = draw(&mut app, vec![]); }
     let row = ctx
         .data_mut(|d| {
             d.get_temp::<egui::Rect>(egui::Id::new((
