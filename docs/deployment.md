@@ -133,7 +133,7 @@ ihres bekannten lokalen Runners, niemals Pfade entfernter Runner.
 
 Unter **Releases → Neues Release** einen Linux-Runner mit lokalem, sauberem
 `main` auswählen. Das Skript erhöht die Patch-Version, committet `Cargo.toml`
-und `Cargo.lock` und legt einen annotierten lokalen Tag an. Anschließend führt
+ und `Cargo.lock` und legt einen annotierten lokalen Tag an. Anschließend führt
 es `cargo build --locked --workspace` aus und baut über `scripts/android-release.py`
 das signierte Android App Bundle (`dist/yoloforge-android-vVERSION.aab`, zusätzlich
 APK und Prüfsummen). Es baut Server und Runner aus dem Tag, lädt die geprüften
