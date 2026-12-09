@@ -485,10 +485,7 @@ pub fn prepare(
         Ok(workspace) => CommandOutput::Workspace { workspace },
         // Errors here are ours, never Git stderr (which could contain credentials).
         Err(error) => {
-            #[cfg(test)]
             let message = format!("{error:#}");
-            #[cfg(not(test))]
-            let message = error.to_string();
             CommandOutput::WorkspaceError {
                 workspace_error: message.chars().take(240).collect(),
             }

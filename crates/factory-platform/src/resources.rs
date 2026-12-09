@@ -4,6 +4,24 @@ use std::{collections::BTreeSet, sync::{Mutex, OnceLock}, time::{Duration, Syste
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 static LATEST: OnceLock<Mutex<Option<ResourceUsage>>> = OnceLock::new();
+static WORKSPACE_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+pub fn set_workspace_root(path: std::path::PathBuf) {
+    let _ = WORKSPACE_ROOT.set(path);
+}
+
+fn workspace_error(path: &std::path::Path) -> Option<String> {
+    use std::io::Write;
+    let probe = || -> std::io::Result<()> {
+        if fs2::available_space(path)? < 128 * 1024 * 1024 {
+            return Err(std::io::Error::other("Workspace storage full: less than 128 MiB available; waiting for free disk space"));
+        }
+        let mut file = tempfile::NamedTempFile::new_in(path)?;
+        file.write_all(b"workspace health probe")?;
+        file.as_file().sync_all()
+    };
+    probe().err().map(|error| format!("Workspace storage unavailable: {error}"))
+}
 
 pub fn latest() -> Option<ResourceUsage> {
     let cache = LATEST.get_or_init(|| {
@@ -53,6 +71,7 @@ fn sample() {
             }
         }
         let usage = ResourceUsage {
+            workspace_error: WORKSPACE_ROOT.get().and_then(|path| workspace_error(path)),
             captured_unix_ms: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
             host_cpu_percent: primed.then(|| system.global_cpu_usage()),
             host_memory_used_bytes: system.used_memory(),

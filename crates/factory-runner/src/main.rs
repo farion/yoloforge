@@ -969,7 +969,9 @@ async fn run(mut args: Args) -> Result<()> {
     let root = args.workspace_root.as_deref().expect("workspace root was resolved");
     std::fs::create_dir_all(root).context("Cannot create runner worktree root")?;
     let root = root.canonicalize().context("Cannot resolve runner worktree root")?;
-    tempfile::NamedTempFile::new_in(&root).context("Runner worktree root is not writable")?.as_file().sync_all()?;
+    // Keep heartbeats alive on storage failure so the Factory can fence this
+    // runner and show the actual error, rather than advertising a healthy service.
+    factory_platform::resources::set_workspace_root(root.clone());
     eprintln!("Runner {} worktree root ({:?} runner filesystem): {}", args.id, args.location, root.display());
     args.workspace_root = Some(root);
     if let Some(id) = args.publish_result {
