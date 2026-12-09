@@ -1140,7 +1140,7 @@ mod tests {
             assert_eq!(observed["permissions"], expected);
         }
         native.delete_session(session).await.unwrap();
-        child.child.kill().await.unwrap();
+        child.child.as_mut().unwrap().kill().await.unwrap();
         mock.abort();
     }
 }

@@ -2451,7 +2451,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert!(text.iter().any(|line| line == "Nicht angenommener Prompt"), "{text:?}");
     assert!(!text.iter().any(|line| line == crate::tr!("Fehlgeschlagen")));
     assert_eq!(app.notices.len(), notices + 2);
-    assert!(app.notices.last().unwrap().0.contains(crate::tr!("Session-Prompt konnte nicht gesendet werden. Dein Entwurf bleibt erhalten. Details stehen im Log.")));
+    assert_eq!(app.notices.last().unwrap().0, crate::tr!("Session-Prompt nicht gesendet: {}", "Request rejected"));
     assert!(app.action_errors.last().unwrap().1.contains("Request rejected"));
     assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht angenommener Prompt");
 }

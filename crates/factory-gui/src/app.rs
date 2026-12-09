@@ -3537,7 +3537,7 @@ impl App {
                             if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
                                 self.project_notice(if error.uncertain { ToastKind::Warning } else { ToastKind::Error }, toast_project,
                                     if error.uncertain {
-                                        crate::tr!("Bestätigung fehlt. Die Anfrage wird erneut geprüft; bitte nicht nochmals absenden.")
+                                        crate::tr!("Bestätigung fehlt. Die Anfrage wird erneut geprüft; bitte nicht nochmals absenden.").to_owned()
                                     } else {
                                         crate::tr!("Session-Prompt nicht gesendet: {}", error.message)
                                     });
