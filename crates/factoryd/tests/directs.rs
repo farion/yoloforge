@@ -74,7 +74,7 @@ fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
     assert!(store.set_session_options(agent.id, SetSessionOptions {request_id:RequestId::new(),
         change:SessionOptionChange::OptionalMcps(vec![])}, &[runner]).is_err());
     assert!(store.snapshot().unwrap().tickets.is_empty());
-    assert!(store.set_direct_archived(direct.id, archive(false)).is_err());
+    assert_eq!(store.set_direct_archived(direct.id, archive(false)).unwrap().state, DirectState::Open);
     store.acknowledge(runner, agent.id, ack()).unwrap();
     let running = AgentProgress { session_id: agent.session_id(), message_id: agent_message_id(agent.id),
         phase: AgentPhase::Running, summary: "OpenCode execution active".into() };
@@ -125,7 +125,6 @@ fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
     assert!(store.steer_session_prompt(agent.id, SteerSessionPrompt {
         request_id: RequestId::new(), prompt_request_id: third.request_id, ..steer
     }, &[runner]).is_err());
-    assert_eq!(store.set_direct_archived(direct.id, archive(true)).unwrap().state, DirectState::Archiving);
     let proposal = |id: &str| ExternalQuestion {
         kind: QuestionKind::Permission,
         external_id: id.into(),
@@ -142,7 +141,12 @@ fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
     let proposed = observe();
     assert_eq!(proposed[0].state, QuestionState::AnswerQueued);
     observe();
+    assert_eq!(store.list_directs(project.id).unwrap()[0].state, DirectState::Open);
     assert!(store.snapshot().unwrap().tickets.is_empty());
+    assert!(store.direct_finish_preview(direct.id).is_err());
+    assert_eq!(store.set_direct_archived(direct.id, archive(true)).unwrap().state, DirectState::Archiving);
+    assert_eq!(store.set_direct_archived(direct.id, archive(false)).unwrap().state, DirectState::Open);
+    assert_eq!(store.set_direct_archived(direct.id, archive(true)).unwrap().state, DirectState::Archiving);
     let finish = FinishDirect {request_id:RequestId::new(),action:DirectFinishAction::Discard,source:Some(agent.id)};
     assert!(!store.direct_finish_preview(direct.id).unwrap().ready);
     assert!(store.finish_direct(direct.id,finish.clone()).is_err());

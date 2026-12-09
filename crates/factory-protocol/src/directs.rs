@@ -6,6 +6,7 @@ pub const ROLE: &str = "direct";
 pub const CAPABILITY: &str = "direct-sessions-v1";
 pub const INTENT_APPROVAL: &str = "factory_direct_intent";
 pub const COMPLETION_CAPABILITY: &str = "direct-confirmed-close-v1";
+pub const RESUME_CAPABILITY: &str = "direct-cancel-close-v1";
 pub const PROPOSE_FINISH: &str = "factory_direct_propose_finish";
 pub const SESSION_OPTIONS_CAPABILITY: &str = "session-options-v1";
 pub const DELETE_CAPABILITY: &str = "direct-delete-v1";
@@ -124,6 +125,7 @@ pub struct PromptDirect {
 #[serde(deny_unknown_fields)]
 pub struct SetDirectArchived {
     pub request_id: RequestId,
+    /// True prepares the close; false cancels it without reopening an archived Direct.
     pub archived: bool,
 }
 
