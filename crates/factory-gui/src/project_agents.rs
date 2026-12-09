@@ -151,7 +151,6 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
     let response = ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_width(width);
         design::intent_list_card(ui, border, true, |ui| {
-            ui.set_min_height(84.0);
             let header_size = egui::vec2(ui.available_width(), 24.0);
             ui.allocate_ui_with_layout(header_size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 // Leave room for the title on narrow cards; the pill already supports elision.
@@ -185,6 +184,43 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
     }).inner;
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), name));
     response
+}
+
+#[test]
+fn agent_card_height_follows_wrapped_description_and_cleanup_details() {
+    use factory_protocol::project_agents::CleanupStatus;
+
+    let ctx = egui::Context::default();
+    let role = ROLES[0];
+    let mut view = View { data: Some(ProjectAgents::default()), ..Default::default() };
+    let render = |view: &View, width| {
+        let mut card = egui::Rect::NOTHING;
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                card = show_card(ui, width, role, view, true).rect;
+            });
+        });
+        let last_line = view.data.as_ref().unwrap().cleanup.get(role.0)
+            .and_then(|cleanup| cleanup.error.as_deref()).unwrap_or_else(|| (role.3)());
+        let text_bottom = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == last_line => {
+                Some(text.pos.y + text.galley.rect.bottom())
+            }
+            _ => None,
+        }).expect("last text block is visible");
+        assert!((card.bottom() - text_bottom - f32::from(design::FLOW_CARD_INSET)).abs() <= 1.0);
+        card.height()
+    };
+
+    let wide = render(&view, 420.0);
+    let narrow = render(&view, 210.0);
+    assert!(wide < 80.0 && narrow > wide);
+
+    view.data.as_mut().unwrap().cleanup.insert(role.0.into(), CleanupStatus {
+        pending: 2,
+        error: Some("HTTP 503".into()),
+    });
+    assert!(render(&view, 210.0) > narrow);
 }
 
 #[test]
