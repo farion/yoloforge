@@ -290,14 +290,16 @@ public final class IntentFlowTest {
         assertNull(IntentRecovery.resolve(flow,ticket,true,flow::problemOpen));
     }
     @Test public void blockedIntentUsesCurrentFailedCommandAndThenFactoryNote() throws Exception {
-        JSONObject ticket=new JSONObject().put("status","recovery_queued").put("execution_command","current")
-            .put("routing_note","Factory: Runner-Zuordnung prüfen.");
+        JSONObject ticket=new JSONObject().put("routing_note","Factory: Runner-Zuordnung prüfen.");
         JSONObject command=new JSONObject().put("id","current").put("state","failed").put("result",
             new JSONObject().put("agent",new JSONObject().put("summary","OpenCode: model provider returned HTTP 503")));
         IntentFlow flow=new IntentFlow(new JSONObject().put("commands",new JSONArray().put(command)));
-        assertEquals("OpenCode: model provider returned HTTP 503",flow.intentBlockerDetail(ticket));
-        ticket.put("execution_command","replacement");
-        assertEquals("Factory: Runner-Zuordnung prüfen.",flow.intentBlockerDetail(ticket));
+        for(String status:new String[]{"recovery_queued","handoff_blocked"}){
+            ticket.put("status",status).put("execution_command","current");
+            assertEquals("OpenCode: model provider returned HTTP 503",flow.intentBlockerDetail(ticket));
+            ticket.put("execution_command","replacement");
+            assertEquals("Factory: Runner-Zuordnung prüfen.",flow.intentBlockerDetail(ticket));
+        }
         ticket.put("status","in_progress");
         assertEquals("",flow.intentBlockerDetail(ticket));
         ticket.put("status","dispatch_blocked").put("routing_note"," ");
@@ -415,7 +417,7 @@ public final class IntentFlowTest {
         assertNotNull(flow.actionBlocker(ticket,IntentAction.Validate));
         JSONObject run=new JSONObject().put("id","run").put("stream_id","stream").put("kind","run_agent").put("state","accepted");
         snapshot.put("commands",new JSONArray().put(run));
-        ticket.put("status","recovery_queued").put("execution_command","run");
+        ticket.put("status","handoff_blocked").put("execution_command","run");
         flow=new IntentFlow(snapshot);
         assertNotNull(flow.actionBlocker(ticket,IntentAction.Requeue));
         run.put("state","failed");
