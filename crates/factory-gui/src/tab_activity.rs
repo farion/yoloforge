@@ -1,7 +1,7 @@
 //! Status for open tabs, independent of the currently displayed transcript.
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
-use factory_core::BootId;
+use factory_core::{BootId, CommandId};
 use factory_protocol::desktop_reads::{TabSessionStatus, TabStatus, TabStatusTarget, TAB_STATUS_CAPABILITY};
 
 use crate::{app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED}, design::SessionTabStatus, model::server_supports};
@@ -21,13 +21,33 @@ fn server(app: &App) -> Option<(u64, BootId)> {
     server_supports(snapshot, TAB_STATUS_CAPABILITY).then_some((app.backend.generation, snapshot.boot_id))
 }
 
-fn target(tab: &crate::app::SessionTab) -> TabStatusTarget {
-    TabStatusTarget { project: tab.project, root: tab.direct_id.unwrap_or(tab.root), intent: tab.intent }
+fn target(app: &App, tab: &crate::app::SessionTab, server: Option<(u64, BootId)>) -> TabStatusTarget {
+    // The top tab represents the Intent; its phase tabs only select a transcript.
+    // An indexed snapshot can omit the current run while viewing another phase.
+    let root = tab.direct_id.unwrap_or_else(|| match tab.intent {
+        None => tab.root,
+        Some(intent) => app.snapshot.as_deref().and_then(|snapshot| {
+            let ticket = tab.title_intent(snapshot)?;
+            let run = crate::model::current_intent_run(snapshot, ticket)?;
+            // Do not mistake a historical command in the same stream for the
+            // assigned execution when the latter is outside the current view.
+            let assigned = snapshot.intent_routing_commands.get(&intent).copied().or(ticket.execution_command);
+            if assigned.is_some_and(|id| !snapshot.commands.iter().any(|command| command.id == id)) {
+                return None;
+            }
+            Some(run.session_root())
+        }).or_else(|| {
+            if app.tab_activity.server != server { return None; }
+            app.tab_activity.tabs.iter().find(|target| target.project == tab.project && target.intent == Some(intent))
+                .map(|target| target.root)
+        }).unwrap_or(CommandId(intent.0)),
+    });
+    TabStatusTarget { project: tab.project, root, intent: tab.intent }
 }
 
 pub(crate) fn poll(app: &mut App, ctx: &egui::Context) {
     let server = server(app);
-    let mut tabs = app.tabs.iter().map(target).collect::<Vec<_>>();
+    let mut tabs = app.tabs.iter().map(|tab| target(app, tab, server)).collect::<Vec<_>>();
     tabs.sort_unstable();
     tabs.dedup();
     let read = &mut app.tab_activity;
@@ -63,7 +83,8 @@ pub(crate) fn receive(app: &mut App, request: u64, statuses: Vec<(TabStatusTarge
 pub(crate) fn session(app: &App, index: usize) -> Option<TabSessionStatus> {
     let server = server(app)?;
     let read = &app.tab_activity;
-    read.statuses.get(&target(&app.tabs[index])).filter(|_| read.server == Some(server)).map(|summary| summary.session)
+    read.statuses.get(&target(app, &app.tabs[index], Some(server)))
+        .filter(|_| read.server == Some(server)).map(|summary| summary.session)
 }
 
 /// None means this server predates the status contract, not that a read is pending.
@@ -72,9 +93,10 @@ pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
 
     let server = server(app)?;
     let read = &app.tab_activity;
-    let summary = read.statuses.get(&target(&app.tabs[index])).filter(|_| read.server == Some(server));
+    let target = target(app, &app.tabs[index], Some(server));
+    let summary = read.statuses.get(&target).filter(|_| read.server == Some(server));
     let session = summary.map_or(Idle, |summary| summary.session);
-    let pending = app.online && app.tab_prompt_pending(index);
+    let pending = app.online && app.tab_prompt_pending_for(index, target.root);
     if let Some(intent) = summary.and_then(|summary| summary.intent_status) {
         let color = crate::views::intent_pill_color(intent);
         let label = if summary.is_some_and(|summary| summary.awaiting_title)
@@ -137,8 +159,8 @@ mod tests {
         app.push_session_tab(project, CommandId::new(), "Queued".into(), None);
         app.tabs[1].intent = Some(app.snapshot.as_ref().unwrap().tickets[0].id);
         let request = ready_read(&mut app);
-        let active = target(&app.tabs[0]);
-        let queued = target(&app.tabs[1]);
+        let active = target(&app, &app.tabs[0], server(&app));
+        let queued = target(&app, &app.tabs[1], server(&app));
         let running = TabStatus { intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
         let waiting = TabStatus { intent_status: Some(TicketState::Backlog), awaiting_title: true, session: TabSessionStatus::Idle };
         receive(&mut app, request, vec![(active, running), (queued, waiting)]);
@@ -167,14 +189,67 @@ mod tests {
     }
 
     #[test]
+    fn switching_intent_phases_keeps_the_top_tab_status_and_poll_target() {
+        use factory_core::{AgentPhase, CommandState, TicketState};
+        use std::sync::Arc;
+
+        let mut app = crate::tests::fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let implementation = snapshot.commands[0].clone();
+        let mut discussion = implementation.clone();
+        discussion.id = CommandId::new();
+        discussion.state = CommandState::Succeeded;
+        discussion.agent_spec.as_mut().unwrap().discussion = true;
+        snapshot.commands.push(discussion.clone());
+        let intent = snapshot.tickets[0].id;
+        app.view_intent(intent);
+        let legacy = icon(&app, 0);
+        assert!(legacy.2);
+        let snapshot = app.snapshot.clone().unwrap();
+        app.switch_intent_run(0, &snapshot, intent, &discussion);
+        assert_eq!(icon(&app, 0), legacy);
+
+        let request = ready_read(&mut app);
+        let status_target = app.tab_activity.tabs[0];
+        assert_eq!(status_target.root, implementation.id);
+        let running = TabStatus { intent_status: Some(TicketState::InProgress), awaiting_title: false, session: TabSessionStatus::Working };
+        receive(&mut app, request, vec![(status_target, running)]);
+        let before = icon(&app, 0);
+        assert!(before.2);
+
+        let ctx = app.backend.context().clone();
+        for run in [&implementation, &discussion, &implementation] {
+            app.switch_intent_run(0, &snapshot, intent, run);
+            assert_eq!(app.tabs[0].root, run.id);
+            poll(&mut app, &ctx);
+            assert_eq!(app.tab_activity.request, request);
+            assert_eq!(icon(&app, 0), before);
+        }
+
+        // A scoped snapshot can temporarily contain only the viewed transcript.
+        app.switch_intent_run(0, &snapshot, intent, &discussion);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.retain(|c| c.id == discussion.id);
+        poll(&mut app, &ctx);
+        assert_eq!(app.tab_activity.tabs, vec![status_target]);
+        assert_eq!(icon(&app, 0), before);
+
+        let done = TabStatus { intent_status: Some(TicketState::Done), session: TabSessionStatus::Done, ..running };
+        receive(&mut app, request, vec![(status_target, done)]);
+        assert_eq!(icon(&app, 0).0, crate::design::status_icon(GREEN));
+        assert!(!icon(&app, 0).2);
+    }
+
+    #[test]
     fn a_replaced_tab_does_not_inherit_stale_status() {
         let mut app = crate::tests::fixture();
         let project = app.settings.project.unwrap();
         app.push_session_tab(project, CommandId::new(), "Session".into(), None);
         let old_request = ready_read(&mut app);
-        let old = target(&app.tabs[0]);
+        let old = target(&app, &app.tabs[0], server(&app));
         app.tabs[0].root = CommandId::new();
-        let current = target(&app.tabs[0]);
+        let current = target(&app, &app.tabs[0], server(&app));
         let ctx = app.backend.context().clone();
         poll(&mut app, &ctx);
         let request = app.tab_activity.request;
@@ -206,7 +281,7 @@ mod tests {
         s.directs.push(direct.clone());
         app.open_direct(&direct);
         let request = ready_read(&mut app);
-        let key = target(&app.tabs[0]);
+        let key = target(&app, &app.tabs[0], server(&app));
         receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
             awaiting_title: false, session: TabSessionStatus::Working })]);
 

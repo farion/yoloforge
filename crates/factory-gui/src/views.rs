@@ -883,6 +883,9 @@ impl App {
 
         const TAB_WIDTH: f32 = 188.0;
         const LOGO_GAP: f32 = 8.0;
+        type TabKey = (ProjectId, Option<TicketId>, Option<CommandId>);
+        let tab_key = |tab: &crate::app::SessionTab| -> TabKey { (tab.project, tab.intent,
+            tab.direct_id.or_else(|| tab.intent.is_none().then_some(tab.root))) };
         let state_id = ui.id().with("session-tab-strip-state");
         let delta_id = state_id.with("pending-scroll");
         let logo_size = egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT);
@@ -930,11 +933,11 @@ impl App {
                 2.0 * (design::ICON_BUTTON_SIZE + gap)
             } else { 0.0 }).max(1.0);
             let active_index = self.active_tab.checked_sub(1).filter(|&i| i < self.tabs.len());
-            let active_root = active_index.map(|i| self.tabs[i].root);
+            let active_key = active_index.map(|i| tab_key(&self.tabs[i]));
             let (previous_offset, previous_active, previous_width) = ui.ctx().data_mut(|d| {
-                d.get_temp::<(f32, Option<CommandId>, f32)>(state_id).unwrap_or_default()
+                d.get_temp::<(f32, Option<TabKey>, f32)>(state_id).unwrap_or_default()
             });
-            let reveal_active = active_root != previous_active || (viewport_width - previous_width).abs() > 1.0;
+            let reveal_active = active_key != previous_active || (viewport_width - previous_width).abs() > 1.0;
             // Pixel scrolling deliberately does not snap to tab boundaries. Partial
             // tabs at the edges make the strip's continuation visible.
             let step = (viewport_width * 0.65).max(40.0);
@@ -960,7 +963,7 @@ impl App {
                         ui.horizontal(|ui| {
                              for (index, tab) in self.tabs.iter().enumerate() {
                                  let status = self.top_tab_status(index);
-                                 ui.push_id(tab.root, |ui| {
+                                 ui.push_id(tab_key(tab), |ui| {
                                      let title = tab.display_title(self.snapshot.as_deref());
                                      let (response, closed) = design::session_tab(
                                           ui, status, &title, self.active_tab == index + 1, TAB_WIDTH, design::offline(self.online),
@@ -996,7 +999,7 @@ impl App {
                     self.active_tab -= 1;
                 }
             }
-            ui.ctx().data_mut(|d| d.insert_temp(state_id, (scroll.state.offset.x, active_root, viewport_width)));
+            ui.ctx().data_mut(|d| d.insert_temp(state_id, (scroll.state.offset.x, active_key, viewport_width)));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(
                 egui::Id::new("test-header-tab-scroll"),
@@ -1049,6 +1052,16 @@ impl App {
             label: None, glyph: TERMINAL_WINDOW, color: MUTED, working: false,
         };
         let Some(s) = self.snapshot.as_deref() else { return status; };
+        if let Some(ticket) = tab.title_intent(s).filter(|_| tab.intent.is_some()) {
+            let label = task_display_status(s, ticket);
+            let color = intent_pill_color(ticket.status);
+            let run = current_intent_run(s, ticket);
+            let root = run.map_or(CommandId(ticket.id.0), RunnerCommand::session_root);
+            return design::SessionTabStatus { label: Some(label), glyph: design::labeled_status_icon(label, color), color,
+                working: self.online && ticket.status.pill_status() == "working"
+                    && (self.tab_prompt_pending_for(index, root) || run.is_some_and(|command|
+                        crate::overview::agent_running(s, command) && !self.session_turn_has_ended(index, command, true))) };
+        }
         let execution = viewed_execution(s, tab.root, tab.selected_execution);
         let execution_status = execution.map(|command| session_status(s, command));
         let label = tab.title_intent(s).map(|ticket| task_display_status(s, ticket)).or(execution_status);
@@ -3093,7 +3106,7 @@ impl App {
         // A native follow-up may be accepted while the same command still shows
         // the previous turn's terminal archive event.
         let queued_followup = current && self.queued_session_prompts
-            .range((tab.root, 0)..=(tab.root, u64::MAX)).any(|(_, (_, execution, prompt))| {
+            .range((command.session_root(), 0)..=(command.session_root(), u64::MAX)).any(|(_, (_, execution, prompt))| {
                 *execution == Some(command.id) && prompt.native_message_id.as_ref()
                     .is_some_and(|id| !tab.message_positions.contains_key(id))
             });

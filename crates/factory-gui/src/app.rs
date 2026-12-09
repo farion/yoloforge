@@ -259,9 +259,9 @@ fn completed_prompt_target(request: &PendingWrite) -> Option<(TicketId, bool)> {
     Some((id.parse().ok()?, implementation))
 }
 
-fn prompt_targets_tab(request: &PendingWrite, tab: &SessionTab) -> bool {
+fn prompt_targets_root(request: &PendingWrite, tab: &SessionTab, root: CommandId) -> bool {
     session_prompt_target(request).is_some_and(|(target, direct)| {
-        if direct { tab.direct_id == Some(target) } else { tab.root == target }
+        if direct { tab.direct_id == Some(target) } else { root == target }
     }) || completed_prompt_target(request).is_some_and(|(id, _)| tab.intent == Some(id))
 }
 pub const AMBER: Color32 = Color32::from_rgb(244, 190, 84);
@@ -1157,7 +1157,7 @@ impl App {
         let archived_messages: BTreeSet<_> = tab.archives.values().flatten()
             .filter_map(|entry| entry.message["id"].as_str()).collect();
 
-        for request in self.settings.pending.iter().filter(|r| r.server == self.server && prompt_targets_tab(r, tab)) {
+        for request in self.settings.pending.iter().filter(|r| r.server == self.server && prompt_targets_root(r, tab, tab.root)) {
             if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
                 if request.path.ends_with("/queued-prompt") {
                     prompt.native_message_id = serde_json::from_value(request.body["request_id"].clone())
@@ -1221,9 +1221,13 @@ impl App {
     }
 
     pub(crate) fn tab_prompt_pending(&self, index: usize) -> bool {
+        self.tab_prompt_pending_for(index, self.tabs[index].root)
+    }
+
+    pub(crate) fn tab_prompt_pending_for(&self, index: usize, root: CommandId) -> bool {
         let tab = &self.tabs[index];
         self.settings.pending.iter().any(|r|
-            r.server == self.server && prompt_targets_tab(r, tab))
+            r.server == self.server && prompt_targets_root(r, tab, root))
     }
 
     pub(crate) fn question_answer_pending(&self, question: &Question) -> bool {
