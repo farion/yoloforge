@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloForge GUI OAuth Loopback",
-    "version": "0.2.65",
+    "version": "0.2.66",
     "description": "Temporary native desktop OAuth callback, not a general REST service. Binds only to IPv4 loopback during login; closes after a matching callback, cancellation or 600 seconds. A connection has a two-second timeout and a 16384-byte request-header limit. No Factory authentication or protocol header."
   },
   "servers": [
