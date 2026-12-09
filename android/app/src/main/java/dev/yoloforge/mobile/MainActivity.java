@@ -551,19 +551,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         navigationRow(rows,R.drawable.ic_list_checks,"Alle Projekte auswählen",false,0,()->projectPage(null));
         intentShortcut(rows,project);
         IntentFlow flow=new IntentFlow(snapshot);
-        LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",section==Section.OVERVIEW,0,AMBER,this::overview);
+        Section selectedSection=detailBack==null?section:null;
+        LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",selectedSection==Section.OVERVIEW,0,AMBER,this::overview);
         actionAvailability(overviewRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Overview");
         overviewIndicator(flow,overviewRow);
-        navigationRow(rows,R.drawable.ic_list_checks,"Intents",section==Section.INTENTS,0,this::project);
-        LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",section==Section.SESSIONS,0,BLUE,this::sessionList);
+        navigationRow(rows,R.drawable.ic_list_checks,"Intents",selectedSection==Section.INTENTS,0,this::project);
+        LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",selectedSection==Section.SESSIONS,0,BLUE,this::sessionList);
         ImageButton quickDirect=iconButton(directsRow,R.drawable.ic_plus,"Neues Direct",()->{
             closeFlyout();createDirect();
         });
         quickDirect.setBackground(FactoryStyle.navigationActionBackground(this));
         actionAvailability(quickDirect,!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,"Neues Direct");
-        navigationRow(rows,R.drawable.ic_pulse,"Agenten",section==Section.ACTIVITY,0,this::projectAgents);
+        navigationRow(rows,R.drawable.ic_pulse,"Agenten",selectedSection==Section.ACTIVITY,0,this::projectAgents);
         if(flow.supports("project-releases-v1")){
-            releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",section==Section.RELEASES,0,AMBER,this::releases);
+            releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",selectedSection==Section.RELEASES,0,AMBER,this::releases);
             releaseMenuRunning=false;
         }
         if(project!=null){
@@ -573,7 +574,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             navigationRow(rows,R.drawable.ic_gear,"Projekt-Engineer öffnen",false,0,()->{
                 closeFlyout();openProjectEngineer(project.optString("id"));
             });
-            syncMenuRow=navigationRow(rows,R.drawable.ic_arrow_clockwise,"Synchronisierung",section==Section.SYNC,0,AMBER,this::projectSync);
+            syncMenuRow=navigationRow(rows,R.drawable.ic_arrow_clockwise,"Synchronisierung",selectedSection==Section.SYNC,0,AMBER,this::projectSync);
             syncIndicator=new ImageView(this);
             syncIndicatorStatus=null;
             syncMenuRow.addView(syncIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
@@ -582,8 +583,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         View space=new View(this);rows.addView(space,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"FACTORY");
-        navigationRow(rows,R.drawable.ic_hard_drives,"Infrastructure",section==Section.INFRASTRUCTURE,0,this::infrastructure);
-        navigationRow(rows,R.drawable.ic_chart_line,"Log",section==Section.LOG,0,this::showLog);
+        navigationRow(rows,R.drawable.ic_hard_drives,"Infrastructure",selectedSection==Section.INFRASTRUCTURE,0,this::infrastructure);
+        navigationRow(rows,R.drawable.ic_chart_line,"Log",selectedSection==Section.LOG,0,this::showLog);
         View appSpace=new View(this);rows.addView(appSpace,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"APP");
         navigationRow(rows,R.drawable.ic_gear,"App-Einstellungen",false,0,this::appSettings);
