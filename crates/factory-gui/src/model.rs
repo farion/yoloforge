@@ -87,7 +87,7 @@ impl Page {
             Self::Memorizer => "Memorizer",
             Self::Merger => "Integrator",
             Self::Diagnostics => "Log",
-            Self::Settings => crate::tr!("Einstellungen"),
+            Self::Settings => crate::tr!("Factory-Einstellungen"),
             Self::Overview => "Overview",
             Self::Infrastructure => "Infrastructure",
         }
