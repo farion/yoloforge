@@ -3011,7 +3011,7 @@ mod tests {
             row(3, json!({"type":"assistant", "content":[reasoning,{"type":"tool", "name":"grep"},reasoning,reasoning]})),
         ];
         assert!(matches!(display_rows(&rows, false).as_slice(),
-            [DisplayRow::Activity(items), DisplayRow::Thinking(_)] if items.len() == 2));
+            [DisplayRow::Activity(items)] if items.len() == 2));
         let mut completed = rows.clone();
         let TranscriptRow::Message(_, last) = &mut completed[2] else { unreachable!() };
         Arc::make_mut(last).message["finish"] = json!("stop");
