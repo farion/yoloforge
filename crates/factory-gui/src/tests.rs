@@ -2627,7 +2627,7 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     draw(&mut app, vec![]);
     assert!(app.backend.desktop_query_is_current(&ViewQuery {
         view: "intent".into(), direct: Some(direct.id), project: Some(direct.project_id),
-        navigation_project: Some(direct.project_id), ..Default::default()
+        navigation_project: Some(direct.project_id), overview_project: Some(direct.project_id), ..Default::default()
     }));
 
     let prompt = "Erster Prompt im Direct";
@@ -5096,7 +5096,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     let _ = draw(&mut app, click(session.0.center()));
     assert_eq!(app.active_tab, 1);
     let _ = draw(&mut app, vec![]);
-    let overview = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-factory-navigation", Page::Overview)))).unwrap();
+    let overview = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Overview)))).unwrap();
     let _ = draw(&mut app, click(overview.center()));
     assert_eq!(app.page(), Page::Overview);
     assert_eq!(app.active_tab, 0);
