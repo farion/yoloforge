@@ -3735,13 +3735,7 @@ impl App {
                     crate::tab_activity::receive(self, request, statuses);
                 }
                 Event::IntegrationPage(project, revision, result) => {
-                    if self.sync_details.matches(project, revision) {
-                        self.sync_details.loading = false;
-                        match result {
-                            Ok(page) => self.sync_details.page = Some(page),
-                            Err(_) => self.notice_error(crate::tr!("Integrationsverlauf konnte nicht geladen werden. Erneut abrufen.")),
-                        }
-                    }
+                    crate::project_sync_view::receive_integrations(self, project, revision, result);
                 }
                 Event::LocalCopyFolder(project, path) => {
                     if self.local_copy_picker.as_ref().is_some_and(|(_, id)| *id == project) {
@@ -3758,17 +3752,8 @@ impl App {
                     }
                 }
                 Event::Merger(project,result)=>crate::project_merger_view::receive(self,project,result),
-                Event::LocalTargets(project,request,result)=>{
-                    if self.sync_details.matches(project,request) {
-                        match result {
-                            Ok(page)=>self.sync_details.targets=Some(page),
-                            Err(error)=>{
-                                self.action_errors.push((crate::overview::now_ms(),error.message));
-                                if self.action_errors.len()>50 {self.action_errors.remove(0);}
-                                self.notice_error(crate::tr!("Sync-Targets konnten nicht geladen werden. Erneut abrufen."));
-                            }
-                        }
-                    }
+                Event::LocalTargets(project, request, result) => {
+                    crate::project_sync_view::receive_targets(self, project, request, result);
                 }
                 Event::LocalTarget(project,report)=>{
                     let failed=report.phase==factory_protocol::project_sync::TargetPhase::Unavailable;

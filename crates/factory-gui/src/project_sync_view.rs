@@ -4,6 +4,9 @@ use egui::{Color32, RichText};
 use factory_core::*;
 use factory_protocol::{project_sync as wire, RunnerView, Snapshot};
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+const DETAIL_POLL_INTERVAL: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub(crate) struct StatusRead {
@@ -105,11 +108,15 @@ pub(crate) fn migrate_local_copy(app: &mut App) {
 pub(crate) struct Details {
     pub project: Option<ProjectId>,
     generation: u64,
+    boot: Option<BootId>,
     request: u64,
     head: Option<String>,
     pub page: Option<wire::IntegrationPage>,
     pub targets: Option<wire::TargetPage>,
-    pub loading: bool,
+    loading: bool,
+    targets_loading: bool,
+    integration_error: Option<String>,
+    targets_error: Option<String>,
     pub writing: bool,
     pub refresh: bool,
     polled: Option<std::time::Instant>,
@@ -117,25 +124,87 @@ pub(crate) struct Details {
 }
 
 impl Details {
-    pub fn matches(&self, project: ProjectId, request: u64) -> bool {
+    fn matches(&self, project: ProjectId, request: u64) -> bool {
         self.project == Some(project) && self.request == request
+    }
+
+    fn pending(&self) -> bool {
+        self.loading || self.targets_loading
+    }
+
+    fn poll_delay(&self, now: Instant) -> Option<Duration> {
+        (!self.pending()).then(|| {
+            if self.refresh { return Duration::ZERO; }
+            self.polled.map_or(Duration::ZERO, |t| {
+                DETAIL_POLL_INTERVAL.saturating_sub(now.saturating_duration_since(t))
+            })
+        })
     }
 }
 
-fn request_details(app: &mut App, project: ProjectId) {
-    let Some(snapshot) = app.snapshot.as_ref() else { return; };
-    let integrations = server_supports(snapshot, wire::FACTORY_MERGER_CAPABILITY)
-        && server_supports(snapshot, wire::MAIN_DELIVERY_CAPABILITY);
-    let targets = server_supports(snapshot, wire::TARGETS_CAPABILITY);
-    if !integrations && !targets { return; }
+fn detail_endpoints(snapshot: &Snapshot) -> (bool, bool) {
+    (server_supports(snapshot, wire::FACTORY_MERGER_CAPABILITY)
+        && server_supports(snapshot, wire::MAIN_DELIVERY_CAPABILITY),
+        server_supports(snapshot, wire::TARGETS_CAPABILITY))
+}
+
+fn request_details(app: &mut App, project: ProjectId, (integrations, targets): (bool, bool)) {
     let details = &mut app.sync_details;
+    if details.pending() || !app.online || !app.backend.is_connected() || (!integrations && !targets) { return; }
+    details.refresh = false;
     details.request = details.request.wrapping_add(1);
     details.loading = integrations;
-    details.polled=Some(std::time::Instant::now());
+    details.targets_loading = targets;
     if integrations { app.backend.integrations(project, details.request); }
     if targets {
         app.backend.local_targets(project,details.request,details.target_after.clone());
     }
+}
+
+fn accepts_details(app: &App, project: ProjectId, request: u64) -> bool {
+    app.sync_details.generation == app.backend.generation
+        && app.sync_details.boot == app.snapshot.as_ref().map(|s| s.boot_id)
+        && app.sync_details.matches(project, request)
+}
+
+fn complete_read<T>(page: &mut Option<T>, error: &mut Option<String>, result: Result<T, Failure>) -> Option<String> {
+    match result {
+        Ok(value) => { *page = Some(value); *error = None; None }
+        Err(failure) if error.as_ref() == Some(&failure.message) => None,
+        Err(failure) => { *error = Some(failure.message.clone()); Some(failure.message) }
+    }
+}
+
+fn finish_details(app: &mut App, project: ProjectId, endpoint: &str, error: Option<String>) {
+    if !app.sync_details.pending() {
+        app.sync_details.polled = Some(Instant::now());
+    }
+    if let Some(error) = error {
+        app.action_errors.push((crate::overview::now_ms(), format!("GET /v1/projects/{project}/{endpoint}: {error}")));
+        if app.action_errors.len() > 50 { app.action_errors.remove(0); }
+    }
+}
+
+pub(crate) fn receive_integrations(app: &mut App, project: ProjectId, request: u64, result: Result<wire::IntegrationPage, Failure>) {
+    if !accepts_details(app, project, request) || !app.sync_details.loading { return; }
+    let details = &mut app.sync_details;
+    details.loading = false;
+    let error = complete_read(&mut details.page, &mut details.integration_error, result);
+    finish_details(app, project, "integrations", error);
+}
+
+pub(crate) fn receive_targets(app: &mut App, project: ProjectId, request: u64, result: Result<wire::TargetPage, Failure>) {
+    if !accepts_details(app, project, request) || !app.sync_details.targets_loading { return; }
+    let details = &mut app.sync_details;
+    details.targets_loading = false;
+    let error = complete_read(&mut details.targets, &mut details.targets_error, result);
+    finish_details(app, project, "local-targets", error);
+}
+
+fn show_read_error(ui: &mut egui::Ui, online: bool, label: &str, error: &str) {
+    let next = if online { crate::tr!("Der Abruf wird wiederholt.") }
+        else { crate::tr!("Offline · Warte auf Verbindung") };
+    ui.colored_label(AMBER, format!("{label} {next}")).on_hover_text(error);
 }
 
 pub(crate) fn personal_status(app: &App, project: ProjectId) -> (crate::connection_info::SyncBar, &'static str) {
@@ -197,24 +266,6 @@ fn check_message(check:&wire::IntegrationCheck) -> String {
 
 fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State) {
     let supports_integration = server_supports(snapshot, wire::INTEGRATION_CAPABILITY);
-    let changed = app.sync_details.project != Some(project) || app.sync_details.generation != app.backend.generation;
-    if changed {
-        app.sync_details = Details { project: Some(project), generation: app.backend.generation, refresh: true, ..Default::default() };
-    }
-    if app.sync_details.head != state.head {
-        app.sync_details.head.clone_from(&state.head);
-        app.sync_details.refresh = true;
-    }
-    if app.sync_details.page.is_none() && app.sync_details.polled.is_none() {
-        app.sync_details.refresh=true;
-    }
-    if !app.sync_details.loading && app.sync_details.polled.is_some_and(|t|t.elapsed().as_secs()>=3) {
-        app.sync_details.refresh=true;
-    }
-    if app.sync_details.refresh && app.online {
-        app.sync_details.refresh = false;
-        request_details(app, project);
-    }
     let active=app.sync_details.page.as_ref().and_then(|page|page.entries.iter()
         .find(|row|!row.factory_integrated())).cloned();
     let waiting=state.integration.waiting>0 || state.integration.blocked
@@ -244,6 +295,9 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working,
         clickable: false, commit: state.head.as_deref(), distance: Some(crate::tr!("Referenzstand")),
     }, |ui| {
+        if let Some(error) = &app.sync_details.integration_error {
+            show_read_error(ui, app.online, crate::tr!("Integrationsverlauf konnte nicht geladen werden."), error);
+        }
         if let Some(check)=&state.integration.check {
             ui.add(egui::Label::new(RichText::new(check_message(check)).size(design::LIST_CARD_DETAIL_SIZE).color(color)).wrap());
             let button=design::button(ui,egui::Button::new(crate::tr!("Prüfprotokoll öffnen")),design::offline(app.online));
@@ -308,7 +362,11 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             phase:report.map_or(wire::TargetPhase::Waiting,|r|r.phase),seen_ms:crate::overview::now_ms(),
             operating_system:Some(factory_protocol::client_operating_system().into())});
     }
-    if targets.is_empty() {
+    if let Some(error) = &app.sync_details.targets_error {
+        show_read_error(ui, app.online, crate::tr!("Lokale Kopien konnten nicht geladen werden."), error);
+    } else if app.sync_details.targets.is_none() && app.online {
+        ui.label(crate::tr!("Lokale Kopien werden geladen."));
+    } else if targets.is_empty() && app.sync_details.targets.is_some() && app.sync_details.target_after.is_none() {
         ui.label(crate::tr!("Im Projektmenü eine lokale Kopie einrichten."));
     }
     for target in targets {
@@ -358,16 +416,21 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             });
         });
     }
+    let pagination_blocker = design::offline(app.online).or(design::pending(app.sync_details.pending()));
     ui.horizontal_wrapped(|ui| {
         if app.sync_details.target_after.is_some() && design::button(ui,
-            egui::Button::new(crate::tr!("Erste lokale Kopien")), design::offline(app.online)).clicked() {
+            egui::Button::new(crate::tr!("Erste lokale Kopien")), pagination_blocker).clicked() {
             app.sync_details.target_after = None;
-            request_details(app, project);
+            app.sync_details.targets = None;
+            app.sync_details.refresh = true;
+            ui.ctx().request_repaint();
         }
         if let Some(next) = app.sync_details.targets.as_ref().and_then(|p|p.next.clone()) {
-            if design::button(ui, egui::Button::new(crate::tr!("Weitere lokale Kopien")), design::offline(app.online)).clicked() {
+            if design::button(ui, egui::Button::new(crate::tr!("Weitere lokale Kopien")), pagination_blocker).clicked() {
                 app.sync_details.target_after = Some(next);
-                request_details(app, project);
+                app.sync_details.targets = None;
+                app.sync_details.refresh = true;
+                ui.ctx().request_repaint();
             }
         }
     });
@@ -647,6 +710,21 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Noch keine Sync-Daten vorhanden."));
         return;
     };
+    let details = &mut app.sync_details;
+    if details.project != Some(project) || details.generation != app.backend.generation
+        || details.boot != Some(snapshot.boot_id) {
+        *details = Details { project: Some(project), generation: app.backend.generation,
+            boot: Some(snapshot.boot_id), request: details.request, ..Default::default() };
+    }
+    let state = state(app, project).cloned();
+    if let Some(state) = &state {
+        if app.sync_details.head != state.head {
+            app.sync_details.head.clone_from(&state.head);
+            app.sync_details.refresh = true;
+        }
+    }
+    let endpoints = detail_endpoints(&snapshot);
+    let can_read = app.online && app.backend.is_connected() && (endpoints.0 || endpoints.1);
     let status=summary(app);
     if !app.settings.project.is_some_and(|project|local_copy_behind(app,project)) {
         crate::app::badge(ui,status.label(),status.color());
@@ -659,13 +737,20 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         #[cfg(test)]
         ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-open-project-merger"),open.rect));
         if open.clicked() {crate::project_merger_view::open(app,project);}
-        if design::button(ui,egui::Button::new(crate::tr!("Sync aktualisieren")),
-            design::offline(app.online).or(design::pending(app.sync_details.loading))).clicked() {
-            request_details(app,project);
+        if (endpoints.0 || endpoints.1) && design::button(ui,egui::Button::new(crate::tr!("Sync aktualisieren")),
+            design::offline(app.online && app.backend.is_connected()).or(design::pending(app.sync_details.pending()))).clicked() {
+            app.sync_details.refresh = true;
         }
     });
+    if can_read {
+        match app.sync_details.poll_delay(Instant::now()) {
+            Some(delay) if delay.is_zero() => request_details(app, project, endpoints),
+            Some(delay) => ui.ctx().request_repaint_after(delay),
+            None => {}
+        }
+    }
     ui.add_space(12.0);
-    let Some(state) = state(app, project).cloned() else {
+    let Some(state) = state else {
         ui.label(crate::tr!("Noch keine Sync-Daten vorhanden."));
         return;
     };
@@ -781,6 +866,65 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn sync_read_failures_are_inline_preserve_data_and_clear_after_retry() {
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.extend([wire::TARGETS_CAPABILITY.into(),
+            wire::FACTORY_MERGER_CAPABILITY.into(), wire::MAIN_DELIVERY_CAPABILITY.into()]);
+        app.sync_details = Details {
+            project: Some(project), generation: app.backend.generation, boot: Some(snapshot.boot_id),
+            request: 1, loading: true, targets_loading: true, head: Some("a".repeat(40)),
+            page: Some(serde_json::from_value(serde_json::json!({"entries": [], "next_before": 42})).unwrap()),
+            targets: Some(wire::TargetPage { entries: vec![wire::LocalTarget {
+                desktop: RequestId::new(), name: "My PC".into(), path: r"C:\work\repo".into(),
+                commit: None, phase: wire::TargetPhase::Waiting, seen_ms: 0, operating_system: Some("Windows".into()),
+            }], next: None, comparison: None }),
+            ..Default::default()
+        };
+        let failure = || Err(Failure { message: "Factory HTTP 500".into(), uncertain: true });
+        let targets_failure = || Err(Failure { message: "Invalid target response".into(), uncertain: false });
+        receive_integrations(&mut app, project, 1, failure());
+        assert_eq!(app.sync_details.poll_delay(Instant::now()), None, "Wait for the other request");
+        receive_targets(&mut app, project, 1, targets_failure());
+        assert_eq!(app.sync_details.poll_delay(app.sync_details.polled.unwrap()), Some(DETAIL_POLL_INTERVAL));
+        assert_eq!(app.sync_details.poll_delay(app.sync_details.polled.unwrap() + DETAIL_POLL_INTERVAL), Some(Duration::ZERO));
+        assert_eq!(app.sync_details.page.as_ref().unwrap().next_before, Some(42));
+        assert_eq!(app.action_errors.len(), 2);
+        assert!(app.action_errors[0].1.ends_with("/integrations: Factory HTTP 500"));
+        assert!(app.action_errors[1].1.ends_with("/local-targets: Invalid target response"));
+
+        let size = egui::vec2(1440.0, 900.0);
+        frame(&mut app, size, vec![]);
+        let output = frame(&mut app, size, vec![]);
+        let retry = crate::tr!("Der Abruf wird wiederholt.");
+        let integrations_status = format!("{} {retry}", crate::tr!("Integrationsverlauf konnte nicht geladen werden."));
+        let targets_status = format!("{} {retry}", crate::tr!("Lokale Kopien konnten nicht geladen werden."));
+        assert!(shows(&output, &integrations_status));
+        assert!(shows(&output, &targets_status));
+        assert!(shows(&output, r"C:\work\repo"));
+
+        app.sync_details.request = 2;
+        app.sync_details.loading = true;
+        app.sync_details.targets_loading = true;
+        receive_targets(&mut app, project, 1, targets_failure());
+        assert!(app.sync_details.targets_loading, "A response from the previous request cannot finish the retry");
+        receive_integrations(&mut app, project, 2, failure());
+        receive_targets(&mut app, project, 2, targets_failure());
+        assert_eq!(app.action_errors.len(), 2, "Repeated failures do not spam diagnostics");
+
+        app.sync_details.request = 3;
+        app.sync_details.loading = true;
+        app.sync_details.targets_loading = true;
+        receive_integrations(&mut app, project, 3, Ok(serde_json::from_value(serde_json::json!({"entries": []})).unwrap()));
+        receive_targets(&mut app, project, 3, Ok(wire::TargetPage { entries: vec![], next: None, comparison: None }));
+        let output = frame(&mut app, size, vec![]);
+        assert!(!shows(&output, &integrations_status));
+        assert!(!shows(&output, &targets_status));
+        assert!(shows(&output, crate::tr!("Im Projektmenü eine lokale Kopie einrichten.")));
+    }
+
+    #[test]
     fn comparison_belongs_to_the_current_factory_head_and_copy() {
         let state = wire::State { head: Some("head".into()), ..Default::default() };
         let mut comparison = wire::CommitComparison { head: "head".into(), distances: BTreeMap::from([
@@ -853,6 +997,7 @@ mod tests {
             Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities
                 .extend([wire::INTEGRATION_CAPABILITY.into(),wire::TARGETS_CAPABILITY.into(),wire::FACTORY_MERGER_CAPABILITY.into(),wire::MAIN_DELIVERY_CAPABILITY.into()]);
             app.sync_details=Details {project:Some(project),generation:app.backend.generation,
+                boot:Some(app.snapshot.as_ref().unwrap().boot_id),
                 head:Some("a".repeat(40)),page:Some(wire::IntegrationPage {
                     entries:vec![wire::Integration {
                         target_confirmed,delivery_reason:(!target_confirmed).then(||
@@ -912,6 +1057,7 @@ mod tests {
                 name:"Desktop".into(),path:"/local/project".into(),commit:Some("b".repeat(40)),phase:wire::TargetPhase::LocalChanges,
             });
             app.sync_details=Details {project:Some(project),generation:app.backend.generation,
+                boot:Some(app.snapshot.as_ref().unwrap().boot_id),
                 head:Some("a".repeat(40)),..Default::default()};
             let mut output=frame(&mut app,size,vec![]);
             for _ in 0..2 {output=frame(&mut app,size,vec![]);}
