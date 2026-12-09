@@ -119,6 +119,7 @@ pub const FLOW_CARD_TITLE_SIZE: f32 = 12.0;
 pub const FLOW_CARD_META_SIZE: f32 = 10.5;
 pub(crate) const LIST_CARD_TITLE_SIZE: f32 = 14.0;
 pub(crate) const LIST_CARD_DETAIL_SIZE: f32 = 13.0;
+pub(crate) const SYNC_ITEM_GAP: f32 = 8.0;
 pub const FLOW_CARD_INSET: i8 = 12;
 pub(crate) const FLOW_PILL_HEIGHT: f32 = 18.0;
 pub(crate) const FLOW_PILL_RADIUS: u8 = 6;
@@ -2985,6 +2986,5 @@ pub(crate) fn sync_status_tile(ui: &mut egui::Ui, tile: SyncTile<'_>, body: impl
         data.insert_temp(egui::Id::new(("test-sync-tile",tile.title)),(response.rect,tile.color));
         data.insert_temp(egui::Id::new(("test-sync-tile-width",tile.title)),width);
     });
-    ui.add_space(12.0);
     response
 }

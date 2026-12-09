@@ -1361,7 +1361,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ?"Nicht alle betroffenen Runner unterstützen sichere Sync-Reparaturen. Bitte aktualisiere die betroffenen Runner."
             :targets.isEmpty()&&!sync.conflict?"Keine weiteren Syncprobleme behebbar.":null,null);
         all.setOnClickListener(v->confirmSyncRepair(project,sync,targets,true));
-        LinearLayout factoryCard=syncCard("Factory","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
+        syncHeading("Factory");
+        LinearLayout factoryCard=syncCard("Projektstand","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
         if(!sync.validationDetail().isEmpty())
             factoryCard.addView(label(this,sync.validationDetail(),LIST_CARD_DETAIL_SIZE,sync.validationColor()));
         JSONObject check=IntentFlow.child(IntentFlow.child(sync.state,"integration"),"check");
@@ -1370,9 +1371,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             factoryCard.addView(checks);checks.setOnClickListener(v->projectMerger(project,check.optLong("integration",-1)));
         }
         if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
-            if(sync.copiesReadFailed)text("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
-            else if(sync.copies==null)text(online?"Lokale Kopien werden geladen.":"Keine Verbindung zur Factory.");
-            else if(records(sync.copies.optJSONArray("entries")).isEmpty())text("Keine lokale Kopie registriert.");
+            syncHeading("Lokale Kopien");
+            if(sync.copiesReadFailed)syncMessage("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
+            else if(sync.copies==null)syncMessage(online?"Lokale Kopien werden geladen.":"Keine Verbindung zur Factory.");
+            else if(records(sync.copies.optJSONArray("entries")).isEmpty())syncMessage("Keine lokale Kopie registriert.");
             if(sync.copies!=null){
                 for(JSONObject copy:records(sync.copies.optJSONArray("entries"))){
                     String os=IntentFlow.field(copy,"operating_system"), commit=IntentFlow.field(copy,"commit");
@@ -1393,7 +1395,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(!next.isEmpty())button("Weitere lokale Kopien",()->showSyncCopiesAfter(next));
             }
         }
-        if(sync.rows.isEmpty())text("Noch kein Runner für dieses Projekt bekannt.");
+        syncHeading("Runner");
+        if(sync.rows.isEmpty())syncMessage("Noch kein Runner für dieses Projekt bekannt.");
         for(ProjectSync.Row row:sync.rows){
             String ip=IntentFlow.field(row.runner(),"ip");
             LinearLayout card=syncCard(row.name(),ip.isEmpty()?"IP nicht gemeldet":ip,row.status(),row.applied(),
@@ -1423,13 +1426,31 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         renderProjectSync();
     }
 
+    private void addSyncItem(View item){
+        LinearLayout.LayoutParams bounds=new LinearLayout.LayoutParams(-1,-2);
+        bounds.bottomMargin=dp(8);
+        page.addView(item,bounds);
+    }
+
+    private void syncHeading(String title){
+        TextView heading=label(this,title,16,TEXT);
+        heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
+        addSyncItem(heading);
+    }
+
+    private void syncMessage(String message){
+        TextView view=label(this,message,15,TEXT);
+        view.setTextIsSelectable(true);
+        addSyncItem(view);
+    }
+
     private LinearLayout syncCard(String title,String subtitle,ProjectSync.Status status,String commit,String distance,Runnable open){
         LinearLayout card=column();
         boolean syncing=status==ProjectSync.Status.RUNNING;
         card.setBackground(syncCardBackground(this,status.color(),syncing));
         card.setPadding(dp(12),dp(10),dp(12),dp(10));
-        LinearLayout.LayoutParams bounds=new LinearLayout.LayoutParams(-1,-2);bounds.bottomMargin=dp(8);
-        page.addView(card,bounds);
+        addSyncItem(card);
         LinearLayout header=new LinearLayout(this);
         card.addView(header,new LinearLayout.LayoutParams(-1,-2));
         ImageView glyph=icon(status.icon(),status.color());
