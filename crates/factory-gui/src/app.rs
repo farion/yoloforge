@@ -410,17 +410,31 @@ impl SessionTab {
         }
     }
 
-    // The project Integrator can reuse a session across Intents. Only show the
-    // selected execution's archive here, not the rest of the project session.
-    fn intent_integration_execution(&self, snapshot: Option<&Snapshot>) -> Option<CommandId> {
-        self.intent?;
+    pub(crate) fn showing_intent_integrator(&self, snapshot: Option<&Snapshot>) -> bool {
+        if self.intent.is_none() { return false; }
+        if let Some(role) = self.phase_log { return role == "integrator"; }
         let id = self.selected_execution.unwrap_or(self.root);
         self.phase_commands.get(&id).or_else(|| snapshot?.commands.iter().find(|c| c.id == id))
-            .filter(|c| matches!(intent_run_stage(c), "Integrator" | "Git Merge")).map(|c| c.id)
+            .is_some_and(|c| matches!(intent_run_stage(c), "Integrator" | "Git Merge"))
+    }
+
+    // The project Integrator can reuse a session across Intents. Ownership
+    // comes from the Intent's runs, not from a shared OpenCode session root.
+    pub(crate) fn intent_integrator_runs<'a>(&'a self, snapshot: Option<&'a Snapshot>) -> Vec<&'a RunnerCommand> {
+        let mut runs = self.intent.zip(snapshot).and_then(|(id, s)|
+            s.tickets.iter().find(|t| t.id == id).map(|t| intent_runs(s, t))).unwrap_or_default();
+        for command in self.phase_commands.values() {
+            if !runs.iter().any(|c| c.id == command.id) { runs.push(command); }
+        }
+        runs.retain(|c| matches!(intent_run_stage(c), "Integrator" | "Git Merge"));
+        runs.sort_by_key(|c| (c.created_unix_ms, c.id));
+        runs
     }
 
     pub(crate) fn archive_in_phase(&self,snapshot: Option<&Snapshot>,id: CommandId) -> bool {
-        if let Some(selected) = self.intent_integration_execution(snapshot) { return id == selected; }
+        if self.showing_intent_integrator(snapshot) {
+            return self.intent_integrator_runs(snapshot).iter().any(|run| run.id == id);
+        }
         id==self.root || snapshot.into_iter().flat_map(|s|&s.commands).chain(self.phase_commands.values())
             .any(|command|command.id==id&&command.session_root()==self.root)
     }
@@ -473,9 +487,9 @@ impl SessionTab {
     }
 
     fn archive_sources(&self, snapshot: &Snapshot) -> Vec<CommandId> {
-        if let Some(id) = self.intent_integration_execution(Some(snapshot)) {
-            return snapshot.commands.iter().find(|c| c.id == id).or_else(|| self.phase_commands.get(&id))
-                .filter(|c| c.state != CommandState::Pending).map(|c| c.id).into_iter().collect();
+        if self.showing_intent_integrator(Some(snapshot)) {
+            return self.intent_integrator_runs(Some(snapshot)).into_iter().rev()
+                .filter(|c| c.state != CommandState::Pending).map(|c| c.id).collect();
         }
         let mut commands = snapshot.commands.iter().rev().filter(|c|
             c.kind == CommandKind::RunAgent && c.session_root() == self.root
@@ -516,6 +530,9 @@ impl SessionTab {
     }
 
     pub(crate) fn has_question(&self, snapshot: &Snapshot, question: &Question) -> bool {
+        if self.showing_intent_integrator(Some(snapshot)) {
+            return self.archive_in_phase(Some(snapshot), question.command_id);
+        }
         snapshot.commands.iter().any(|c| c.id == question.command_id && c.session_root() == self.root)
             || self.direct_id.is_some_and(|id| snapshot.directs.iter().any(|direct|
                 direct.id == id && direct.current_command_id == Some(question.command_id)))
@@ -4275,8 +4292,9 @@ impl App {
             }
             // Start with just the newest run. Older runs belong to backward
             // pagination; only follow live changes for runs we have opened.
+            let integration = tab.showing_intent_integrator(Some(snapshot));
             let mut commands = tab.archive_sources(snapshot).into_iter().enumerate().filter_map(|(i, id)|
-                ((i == 0 || tab.initialized.contains(&id)) && !tab.loading.contains_key(&id)
+                ((integration || i == 0 || tab.initialized.contains(&id)) && !tab.loading.contains_key(&id)
                     && !tab.statuses.get(&id).is_some_and(|s| s.final_scan_complete)).then_some(id)
             ).collect::<Vec<_>>();
             if !commands.is_empty() {

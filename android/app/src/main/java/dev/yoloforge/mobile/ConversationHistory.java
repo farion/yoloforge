@@ -35,10 +35,16 @@ final class ConversationHistory {
     }
 
     static List<String> sources(IntentFlow flow,JSONObject run,JSONObject ticket) {
+        return sources(flow,run,ticket,ticket!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.MERGER);
+    }
+
+    static List<String> sources(IntentFlow flow,JSONObject run,JSONObject ticket,boolean integrator) {
+        // A project Integrator can reuse an OpenCode session across Intents.
+        if(integrator)return ticket==null?List.of():flow.runs(ticket).stream()
+            .filter(c->IntentFlow.RunPhase.of(c)==IntentFlow.RunPhase.MERGER)
+            .map(c->c.optString("id")).collect(java.util.stream.Collectors.toList());
         if(!IntentFlow.agent(run))return List.of();
         String selected=run.optString("id");
-        // A project Integrator session may include turns from other Intents.
-        if(ticket!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.MERGER)return List.of(selected);
         Set<String> owned=ticket!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.ORCHESTRATOR
             ?new HashSet<>(flow.runs(ticket).stream().map(command->command.optString("id"))
                 .collect(java.util.stream.Collectors.toList())):null;
@@ -70,16 +76,21 @@ final class ConversationHistory {
         }
 
         Page read(Api client,List<String> sources,boolean force,String active)throws Exception{
+            return read(client,sources,force,active,false);
+        }
+
+        Page read(Api client,List<String> sources,boolean force,String active,boolean multiRun)throws Exception{
             this.sources=sources;
             if(!liveSource.equals(active)&&!sources.contains(liveSource))liveTail=List.of();
             Exception failure=null;
             boolean needRecent=true;
+            int additionalRuns=4;
             for(int i=sources.size()-1;i>=0;i--){
                 checkCancelled();
                 String id=sources.get(i);Window previous=cache.get(id);
                 try{
                     if(previous==null){
-                        if(needRecent)remember(client,id,latest(client,id));
+                        if(needRecent||multiRun&&additionalRuns-->0)remember(client,id,latest(client,id));
                     }else if(force||!previous.complete()){
                         remember(client,id,force&&emptyArchive(previous)?latest(client,id):
                             previous.sequence()<0?excerpt(client,id):delta(client,id,previous));

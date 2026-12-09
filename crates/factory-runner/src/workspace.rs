@@ -186,7 +186,7 @@ pub(crate) fn git_blob(repository: &Path, object: &str) -> Result<String> {
     // `cat-file blob` preserves the committed bytes including final newlines.
     git(repository, &["cat-file", "blob", object])
 }
-fn git_with_timeout(
+pub(crate) fn git_with_timeout(
     repository: &Path,
     args: &[&str],
     env: &[(&str, &str)],
