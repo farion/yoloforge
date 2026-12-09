@@ -1933,8 +1933,15 @@ pub fn settings_save_button(ui: &mut egui::Ui, blocked: Option<&str>) -> egui::R
 }
 
 pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
-    content_header(ui, title, [], None, None, false, true).0.expect("dialog close button")
+    dialog_header_with_logo(ui, title, None)
 }
+
+pub fn dialog_header_with_logo(ui: &mut egui::Ui, title: &str, logo: Option<&factory_core::ProjectLogo>) -> egui::Response {
+    let logo = logo.and_then(|logo| crate::project_logo::image_widget(ui.ctx(), logo, HEADER_LOGO_SIZE));
+    content_header_impl(ui, title, [], None, None, false, true, logo).0.expect("dialog close button")
+}
+
+const HEADER_LOGO_SIZE: f32 = 24.0;
 
 // Let the available width, not a line break in an intent title, decide where to elide.
 pub(crate) fn single_line_title(title: &str) -> String {
@@ -1952,12 +1959,21 @@ pub fn content_header<const N: usize>(
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
     single_line: bool, with_close: bool,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
+    content_header_impl(ui, title, actions, status, pill_action, single_line, with_close, None)
+}
+
+fn content_header_impl<const N: usize>(
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str); N],
+    status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
+    single_line: bool, with_close: bool, logo: Option<egui::Image<'static>>,
+) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
     let width = ui.available_width();
+    let logo_width = logo.as_ref().map_or(0.0, |_| HEADER_LOGO_SIZE + 8.0);
     let control_step = ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
     let close_slot = usize::from(with_close);
     let controls_width = (N + close_slot) as f32 * control_step;
     let pill_action_width = pill_action.map_or(0.0, |_| FLOW_PILL_ACTION_SIZE.x + ui.spacing().item_spacing.x);
-    let available = (width - controls_width - pill_action_width).max(1.0);
+    let available = (width - logo_width - controls_width - pill_action_width).max(1.0);
     let status = status.map(|(text, color)| {
         (text, color, compact_status_galley(ui, text, color, available * 0.45))
     });
@@ -2000,7 +2016,15 @@ pub fn content_header<const N: usize>(
         icon_center,
         egui::Vec2::splat(ICON_BUTTON_SIZE),
     );
-    let title_pos = row.left_top() + egui::vec2(0.0, if with_close { title_y } else { (height - galley.size().y) / 2.0 });
+    let title_pos = row.left_top() + egui::vec2(logo_width, if with_close { title_y } else { (height - galley.size().y) / 2.0 });
+    if let Some(logo) = logo {
+        let line_height = galley.rows.first().map_or(0.0, |line| line.rect().height());
+        let top = (title_pos.y + (line_height - HEADER_LOGO_SIZE) / 2.0).max(row.top());
+        ui.new_child(egui::UiBuilder::new().id_salt("title-logo")
+            .layout(egui::Layout::top_down(egui::Align::LEFT))
+            .max_rect(egui::Rect::from_min_size(egui::pos2(row.left(), top), egui::Vec2::splat(HEADER_LOGO_SIZE))))
+            .add(logo);
+    }
     let title_rect = egui::Rect::from_min_size(title_pos, galley.size());
     ui.interact(title_rect, id.with("title"), egui::Sense::hover())
         .on_hover_text(title)

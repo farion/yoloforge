@@ -587,8 +587,14 @@ impl Dialog {
                 // Give the auto-sized Area the full available limit, not a fixed
                 // height or its previous small content height.
                  ui.set_max_height(content_size.y);
-                let header_top = ui.cursor().top();
-                  header_close = design::dialog_header(ui, &title).clicked();
+                 let header_top = ui.cursor().top();
+                   let logo = match self {
+                       Self::Task(task) if !task.read_only && task.draft.ticket.is_none() => app.available_projects()
+                           .iter().find(|project| project.id == task.draft.project)
+                           .and_then(|project| project.logo.as_ref()),
+                       _ => None,
+                   };
+                   header_close = design::dialog_header_with_logo(ui, &title, logo).clicked();
                   ui.separator();
                   let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
                   if let Self::SessionOptions(options) = self {
