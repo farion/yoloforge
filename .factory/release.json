@@ -2,6 +2,24 @@
   "runner_selection": true,
   "attributes": [
     {
+      "key": "DEPLOY_RS9TM",
+      "label": "Deploy to rs9tm",
+      "kind": "checkbox",
+      "default": false
+    },
+    {
+      "key": "PUSH_GITHUB",
+      "label": "Push to GitHub",
+      "kind": "checkbox",
+      "default": false
+    },
+    {
+      "key": "DEPLOY_PLAY_INTERNAL",
+      "label": "Deploy to Google Play Internal Testing",
+      "kind": "checkbox",
+      "default": false
+    },
+    {
       "key": "RESUME_TAG",
       "label": "Vorhandenen Release-Tag wiederholen (optional, vX.Y.Z)",
       "kind": "text"
