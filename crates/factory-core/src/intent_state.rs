@@ -70,9 +70,10 @@ mod tests {
     }
 
     #[test]
-    fn queued_recovery_keeps_retry_and_concrete_blocker_actions() {
+    fn queued_recovery_is_automatic_and_keeps_manual_recovery_actions() {
         let state = TicketState::RecoveryQueued;
         assert_eq!(state.lifecycle(), state);
+        assert_eq!(state.overview(), IntentOverviewColumn::Orchestrator);
         assert_eq!(state.pill_status(), "technical");
         assert!(!state.requires_attention());
         for action in ["retry", "prompt", "manual", "cancel"] {
