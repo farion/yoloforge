@@ -270,8 +270,6 @@ pub(super) fn install_contract(tx: &Transaction<'_>) -> Result<()> {
         ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_status_check;
         UPDATE tickets SET status=CASE WHEN execution_command IS NULL THEN 'backlog'
             ELSE 'recovery_queued' END,
-            routing_note=CASE WHEN execution_command IS NULL THEN ''
-                ELSE 'Orchestrator übernimmt die Wiederaufnahme des vorhandenen Laufs.' END,
             revision=revision+1
             WHERE status='blocked';
         ALTER TABLE tickets ADD CONSTRAINT tickets_status_check CHECK(status IN ({codes}));
