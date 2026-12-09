@@ -11397,7 +11397,7 @@ fn opencode_shows_the_runner_failure_but_recovery_only_appears_in_intent_details
     command.result = Some(CommandOutput::Agent { agent });
     snapshot.tickets[0].execution_command = Some(root);
     snapshot.tickets[0].prompt = Some("Ursprünglicher Prompt trotz Startfehler".into());
-    snapshot.tickets[0].status = TicketState::Blocked;
+    snapshot.tickets[0].status = TicketState::HandoffBlocked;
     let ticket = snapshot.tickets[0].id;
     let reason = "Die automatische Fortsetzung ist fehlgeschlagen.";
     snapshot.intent_problems.push(IntentProblem {

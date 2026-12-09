@@ -457,7 +457,7 @@ public final class IntentFlowTest {
             ticket.put("routing_note",note);
             for(IntentState state:IntentState.values()){
                 ticket.put("status",state.code);
-                boolean relevant=state.requiresAttention()&&("in_progress".equals(state.lifecycle)||"blocked".equals(state.lifecycle));
+                boolean relevant=state.requiresAttention()&&("in_progress".equals(state.lifecycle)||"recovery_queued".equals(state.lifecycle));
                 assertEquals(state.code,relevant,flow.problemOpen(problem));
                 assertEquals(state.code,state.requiresAttention(),flow.attention(ticket)<2);
             }
