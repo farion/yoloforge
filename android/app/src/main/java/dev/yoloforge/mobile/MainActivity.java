@@ -2360,12 +2360,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,action);
         TextView body=addIntentCardTitle(card,"",overview);
         bindIntentTitle(body,ticket,false,card);
-        card.setTooltipText(detailPreview(intentPrompt(ticket)));
         TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),FLOW_META_SIZE,MUTED);truncate(meta);
-        meta.setPadding(0,dp(4),0,0);
-        card.addView(meta);
-        if(!overview)intentListMetadata(card,ticket);
-        if(preview&&run!=null){
+        boolean inlinePreview=preview&&run!=null;
+        if(!overview||inlinePreview){meta.setPadding(0,dp(4),0,0);card.addView(meta);}
+        if(!overview)addIntentListPreview(card,intentPrompt(ticket));
+        TextView footerText=overview?(inlinePreview?null:meta):intentListFooterText(ticket);
+        if(inlinePreview){
             LinearLayout previewPanel=new LinearLayout(this);previewPanel.setOrientation(LinearLayout.VERTICAL);
             previewPanel.setVisibility(View.GONE);
             LinearLayout.LayoutParams previewParams=new LinearLayout.LayoutParams(-1,-2);
@@ -2384,10 +2384,49 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             loadOverviewText(flow,run,new OverviewTarget(previewPanel,lines));
         }
+        String milestones=addIntentMilestones(card,footerText,IntentFlow.state(ticket),flow.milestoneWorking(ticket));
+        card.setTooltipText(detailPreview(intentPrompt(ticket))+"\n"+milestones);
         finishIntentCard(list,card,body,overview,()->{
             if(!overview){openIntentCard(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);
         });
+    }
+    private String addIntentMilestones(LinearLayout card,TextView metadata,IntentState status,boolean working){
+        int[] icons={R.drawable.ic_clock,R.drawable.ic_gear_six,R.drawable.ic_shield_check,
+            R.drawable.ic_plugs_connected,R.drawable.ic_check_circle};
+        int[] names={R.string.milestone_queued,R.string.milestone_implemented,R.string.milestone_reviewed,
+            R.string.milestone_integrated,R.string.milestone_accepted};
+        LinearLayout row=new LinearLayout(this);
+        row.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        row.setBaselineAligned(false);
+        if(metadata!=null){
+            truncate(metadata);
+            row.addView(metadata,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        LinearLayout milestones=new LinearLayout(this);
+        milestones.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        StringJoiner summary=new StringJoiner(" · ");
+        for(int i=0;i<icons.length;i++){
+            boolean complete=i<status.completedMilestones;
+            boolean active=working&&i==status.completedMilestones;
+            int state=i==3&&status==IntentState.WaitingAcceptance?R.string.milestone_not_needed:
+                complete?R.string.milestone_complete:active?R.string.milestone_working:R.string.milestone_open;
+            summary.add(getString(R.string.milestone_summary,getString(names[i]),getString(state)));
+            ImageView image=icon(icons[i],complete?GREEN:active?MUTED:0xff808080);
+            var params=new LinearLayout.LayoutParams(dp(14),dp(14));
+            params.setMarginStart(dp(i==0?0:4));
+            milestones.addView(image,params);
+            if(active&&online)pulseWorkIcon(image);
+        }
+        milestones.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        milestones.setContentDescription(summary.toString());
+        var params=new LinearLayout.LayoutParams(-2,-2);
+        params.setMarginStart(dp(metadata==null?0:8));
+        row.addView(milestones,params);
+        var footer=new LinearLayout.LayoutParams(-1,-2);
+        footer.topMargin=dp(4);
+        card.addView(row,footer);
+        return summary.toString();
     }
     private LinearLayout newIntentCard(int statusColor){
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
@@ -2454,8 +2493,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             card.addView(preview);
         }
     }
-    private void intentListMetadata(LinearLayout card,JSONObject ticket){
-        addIntentListPreview(card,intentPrompt(ticket));
+    private TextView intentListFooterText(JSONObject ticket){
         int attachments=ticket.optInt("attachment_count",records(ticket.optJSONArray("files")).size()+records(ticket.optJSONArray("images")).size());
         boolean draft=IntentFlow.state(ticket)==IntentState.Draft;
         String tokenLabel="";
@@ -2465,7 +2503,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(tokens>0)tokenLabel=" · "+String.format(Locale.GERMANY,"%,d",tokens)+" Tks";
         }
         String date=ticket.optLong("created_unix_ms")==0?"":" · "+date(ticket.optLong("created_unix_ms"));
-        card.addView(label(this,attachments+(attachments==1?" Anhang":" Anhänge")+date+tokenLabel,FLOW_META_SIZE,MUTED));
+        return label(this,attachments+(attachments==1?" Anhang":" Anhänge")+date+tokenLabel,FLOW_META_SIZE,MUTED);
     }
     private record OverviewTarget(View panel,List<TextView> rows){
         void show(List<OpenCodeTranscript.PreviewLine> lines){

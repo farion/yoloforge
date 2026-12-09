@@ -34,6 +34,10 @@ Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = b
 technical = lila, user = gelb, error = rot, inactive = grau.
 UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 
+Die Intent-Kachel zeigt fünf Meilensteine: Eingereiht, Implementiert, Gereviewed,
+Integriert und Abgenommen. Ist nach dem Review keine Git-Übernahme nötig, gilt
+die Integrationsstufe als erledigt. Warten auf Abnahme animiert das Icon nicht.
+
 | Kennung | Deutsch | English | Overview | Pill-Status |
 | --- | --- | --- | --- | --- |
 | `backlog` | Eingereiht | Queued | Orchestrator | technical |

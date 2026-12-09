@@ -33,6 +33,14 @@ final class IntentFlow {
         catch(IllegalArgumentException unknown){throw new IncompatibleServer();}
     }
     static boolean permits(JSONObject ticket,String action){return ticket!=null&&state(ticket).permits(action);}
+    boolean milestoneWorking(JSONObject ticket){
+        IntentState status=state(ticket);
+        if(status!=IntentState.IntegrationQueued)return status.milestoneWorking;
+        JSONObject assigned=find("commands",field(ticket,"execution_command"));
+        String role=role(assigned);
+        return "accepted".equals(field(assigned,"state"))
+            &&("merger".equals(role)||"approved-publication".equals(role));
+    }
     static boolean discussionIntent(JSONObject ticket){return ticket!=null&&state(ticket).code.startsWith("discussion_")&&state(ticket)!=IntentState.DiscussionClosed;}
     static String lifecycle(JSONObject ticket){return state(ticket).lifecycle;}
     static String listPreview(String prompt){

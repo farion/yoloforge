@@ -395,6 +395,15 @@ pub(crate) fn intent_card_appearance(s: &Snapshot, ticket: &Ticket) -> (Color32,
     (c.color(s), card_border_color(s, &c, false, 0), c.working)
 }
 
+pub(crate) fn intent_milestones(s: &Snapshot, ticket: &Ticket) -> design::IntentMilestones {
+    let merging = ticket.status == TicketState::IntegrationQueued
+        && ticket.execution_command.is_some_and(|id| s.commands.iter().any(|command|
+            command.id == id && command.state == CommandState::Accepted
+                && command.agent_spec.as_ref().is_some_and(|spec|
+                    matches!(spec.role.as_str(), MERGER_ROLE | APPROVED_PUBLICATION_ROLE))));
+    design::IntentMilestones::new(ticket.status, merging)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CardMotion {
     Still,
@@ -1054,7 +1063,7 @@ const ACTIVITY_ROWS: usize = 3;
 const TOOLTIP_ROWS: usize = 5;
 const ACTIVITY_PADDING: f32 = 6.0;
 const ACTIVITY_HEADER_HEIGHT: f32 = 16.0;
-const ACTIVITY_BOTTOM_MARGIN: f32 = 12.0;
+const ACTIVITY_BOTTOM_MARGIN: f32 = 28.0;
 
 fn activity_font() -> FontId {
     FontId::monospace(11.0)
@@ -1158,13 +1167,15 @@ fn draw_card(
     let metadata = model.as_ref().map_or_else(|| actor.clone(), |model| format!("{actor} · {model}"));
     let activity_height = if activity.is_some() { activity_height(ui) } else { 0.0 };
     let body_height = layout_rect.height() - activity_height;
+    let milestones = intent_milestones(s, c.ticket);
+    let milestone_rect = design::IntentMilestones::rect(rect.right() - CARD_INSET, rect.bottom() - 16.0);
     text(
         ui,
         at(12.0, body_height - 23.0),
         &metadata,
         design::FLOW_CARD_META_SIZE,
         MUTED,
-        content_width,
+        if activity.is_some() { content_width } else { content_width - design::IntentMilestones::WIDTH - 8.0 },
     );
     if let Some((agent, activity)) = activity {
         text(ui, at(CARD_INSET, body_height), agent, 11.0, MUTED, content_width);
@@ -1173,10 +1184,12 @@ fn draw_card(
         ui.painter().rect_filled(panel, 5, Color32::BLACK);
         paint_activity_lines(ui, panel, activity, activity_font());
     }
+    milestones.paint(ui, milestone_rect, animate);
     let response = response.on_hover_ui(|ui| {
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
         ui.set_width(width);
         design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).show(ui);
+        ui.label(milestones.summary());
         if let Some(activity) = c.merge_activity() {
             ui.label(activity);
         }
@@ -1212,7 +1225,7 @@ fn draw_card(
         egui::WidgetInfo::labeled(
             egui::WidgetType::Button,
             true,
-            label,
+            format!("{label} · {}", milestones.summary()),
         )
     });
     #[cfg(test)]
@@ -1270,6 +1283,62 @@ mod tests {
     use super::*;
     use crate::{app::{AMBER, RED}, model::{Page, task_bucket, TaskBucket}};
     use std::sync::Arc;
+
+    #[test]
+    fn intent_milestone_states_follow_the_current_workflow() {
+        use TicketState::*;
+        for (state, completed, working) in [
+            (Draft, 0, false), (Backlog, 1, false), (InProgress, 1, true),
+            (ValidationQueued, 2, false), (Validating, 2, true), (ReworkQueued, 1, false),
+            (IntegrationQueued, 3, false), (TargetMainPending, 3, true),
+            (TargetMainConfirmed, 4, false), (WaitingAcceptance, 4, false), (Accepted, 5, false),
+        ] {
+            assert_eq!(state.completed_milestones(), completed, "{state:?}");
+            assert_eq!(state.milestone_working(), working, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn intent_milestones_are_bottom_right_and_only_active_icon_fades() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
+        snapshot.tickets[0].status = TicketState::Validating;
+        let card = card(&snapshot, &snapshot.tickets[0]);
+        let icons = [icons::CLOCK, icons::GEAR_SIX, icons::SHIELD_CHECK, icons::PLUGS_CONNECTED, icons::CHECK_CIRCLE];
+        for preview in [false, true] {
+            let render = |time| {
+                let mut bounds = Rect::NOTHING;
+                let output = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let width = design::FLOW_MIN_CARD_WIDTH;
+                        let height = card_height(ui, &card, width) + if preview { activity_height(ui) } else { 0.0 };
+                        bounds = Rect::from_min_size(ui.cursor().min, egui::vec2(width, height));
+                        draw_card(ui, &snapshot, &card, &[], bounds, width,
+                            preview.then_some(("Reviewer", &[][..])), None, true, 0);
+                    });
+                });
+                let expected = design::IntentMilestones::rect(bounds.right() - CARD_INSET, bounds.bottom() - 16.0);
+                let mut found = Vec::new();
+                for entry in output.shapes {
+                    if let egui::Shape::Text(text) = entry.shape {
+                        let center = text.visual_bounding_rect().center();
+                        if expected.expand(1.0).contains(center) && icons.contains(&text.galley.job.text.as_str()) {
+                            found.push((text.galley.job.text.clone(), text.pos.x, text.fallback_color));
+                        }
+                    }
+                }
+                assert!(found.windows(2).all(|pair| pair[0].1 < pair[1].1));
+                assert_eq!(found.iter().map(|(icon, _, _)| icon.as_str()).collect::<Vec<_>>(), icons);
+                found.into_iter().map(|(_, _, color)| color).collect::<Vec<_>>()
+            };
+            let start = if preview { 1.6 } else { 0.0 };
+            let bright = render(start);
+            let faded = render(start + 0.8);
+            assert_eq!(bright, [GREEN, GREEN, MUTED, Color32::from_gray(128), Color32::from_gray(128)]);
+            assert_eq!(faded, [bright[0], bright[1], MUTED.gamma_multiply(0.35), bright[3], bright[4]]);
+        }
+    }
 
     #[test]
     fn yolo_151_animated_card_keeps_title_wrap_at_the_width_boundary() {

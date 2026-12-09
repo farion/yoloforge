@@ -223,6 +223,91 @@ pub(crate) fn intent_list_metadata(ui: &mut egui::Ui, text: String) -> egui::Res
         .truncate().selectable(false))
 }
 
+pub(crate) struct IntentMilestones {
+    completed: usize,
+    working: bool,
+    integration_skipped: bool,
+}
+
+impl IntentMilestones {
+    const SIZE: f32 = 14.0;
+    const STEP: f32 = 18.0;
+    pub(crate) const WIDTH: f32 = 4.0 * Self::STEP + Self::SIZE;
+
+    pub(crate) fn new(status: factory_core::TicketState, merging: bool) -> Self {
+        Self {
+            completed: status.completed_milestones(),
+            working: status.milestone_working()
+                || (status == factory_core::TicketState::IntegrationQueued && merging),
+            integration_skipped: status == factory_core::TicketState::WaitingAcceptance,
+        }
+    }
+
+    fn stages() -> [(&'static str, &'static str); 5] {
+        use egui_phosphor::regular as icons;
+        [
+            (icons::CLOCK, crate::tr!("Eingereiht")),
+            (icons::GEAR_SIX, crate::tr!("Implementiert")),
+            (icons::SHIELD_CHECK, crate::tr!("Gereviewed")),
+            (icons::PLUGS_CONNECTED, crate::tr!("Integriert")),
+            (icons::CHECK_CIRCLE, crate::tr!("Abgenommen")),
+        ]
+    }
+
+    pub(crate) fn summary(&self) -> String {
+        Self::stages().into_iter().enumerate().map(|(index, (_, label))| {
+            let state = if index == 3 && self.integration_skipped { crate::tr!("Nicht nötig") }
+                else if index < self.completed { crate::tr!("Erfüllt") }
+                else if self.working && index == self.completed { crate::tr!("In Bearbeitung") }
+                else { crate::tr!("Offen") };
+            format!("{label}: {state}")
+        }).collect::<Vec<_>>().join(" · ")
+    }
+
+    pub(crate) fn rect(right: f32, center_y: f32) -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(right - Self::WIDTH, center_y - Self::SIZE / 2.0),
+            egui::vec2(Self::WIDTH, Self::SIZE))
+    }
+
+    fn color(&self, index: usize, pulse: f32) -> Color32 {
+        if index < self.completed { crate::app::GREEN }
+        else if index == self.completed && self.working { crate::app::MUTED.gamma_multiply(pulse) }
+        else { Color32::from_gray(128) }
+    }
+
+    pub(crate) fn paint(&self, ui: &egui::Ui, rect: egui::Rect, animate: bool) {
+        if !ui.is_rect_visible(rect) { return; }
+        let pulse = if animate && self.working {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            let time = ui.input(|input| input.time);
+            (0.675 + 0.325 * (time * std::f64::consts::TAU / 1.6).cos()) as f32
+        } else { 1.0 };
+        for (index, (icon, _)) in Self::stages().into_iter().enumerate() {
+            ui.painter().text(rect.left_center() + egui::vec2(Self::SIZE / 2.0 + index as f32 * Self::STEP, 0.0),
+                egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(Self::SIZE), self.color(index, pulse));
+        }
+    }
+}
+
+pub(crate) fn intent_footer_height(ui: &egui::Ui) -> f32 {
+    ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(FLOW_CARD_META_SIZE)))
+        .max(IntentMilestones::SIZE)
+}
+
+pub(crate) fn intent_list_footer(ui: &mut egui::Ui, text: String, milestones: IntentMilestones, animate: bool) {
+    let height = intent_footer_height(ui);
+    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let rect = IntentMilestones::rect(row.right(), row.center().y);
+    let text = ui.painter().layout_job(elided_text_job(text, egui::FontId::proportional(FLOW_CARD_META_SIZE),
+        crate::app::MUTED, (rect.left() - row.left() - 8.0).max(0.0), 1));
+    ui.painter().galley(row.left_center() - egui::vec2(0.0, text.size().y / 2.0), text, crate::app::MUTED);
+    milestones.paint(ui, rect, animate);
+    let summary = milestones.summary();
+    ui.interact(rect, ui.id().with("intent-milestones"), egui::Sense::hover())
+        .on_hover_text(&summary)
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &summary));
+}
+
 pub(crate) fn flow_status_text(status: &str) -> &str {
     if status == crate::tr!("In Bearbeitung") { crate::tr!("Bearbeitung") } else { status }
 }

@@ -3509,6 +3509,12 @@
     "Eingereiht",
     "Queued"
   ],
+  "Implementiert": ["Implementiert", "Implemented"],
+  "Gereviewed": ["Gereviewed", "Reviewed"],
+  "Integriert": ["Integriert", "Integrated"],
+  "Abgenommen": ["Abgenommen", "Accepted"],
+  "Erfüllt": ["Erfüllt", "Complete"],
+  "Nicht nötig": ["Nicht nötig", "Not needed"],
   "Antwort eingereiht": [
     "Antwort eingereiht",
     "Answer queued"
