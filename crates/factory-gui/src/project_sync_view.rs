@@ -1245,6 +1245,7 @@ mod tests {
         assert_eq!(personal_status(&app, project).0, SyncBar::Technical);
         let head=app.snapshot.as_ref().unwrap().project_sync[&project].head.clone();
         app.header_presence = Some(crate::connection_info::HeaderPresence {
+            activity: None,
             runners: vec![],
             projects: Some([(project, wire::HeaderProject { head: head.clone(), ..Default::default() })].into()),
         });

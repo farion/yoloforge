@@ -6,6 +6,16 @@ const LIVE_AGENT_SQL: &str = "c.kind='run_agent' AND c.state='accepted'
     AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected'))
     AND NOT EXISTS(SELECT 1 FROM runtime_terminations t WHERE t.command_id=c.id)";
 
+fn count_runner_command(activity: &mut factory_protocol::RunnerActivity, state: &str, phase: Option<&str>, question: bool) {
+    match (state, phase) {
+        ("pending", _) => activity.queued += 1,
+        ("accepted", Some("waiting_input")) => activity.waiting += 1,
+        ("accepted", phase) if question && phase != Some("finalizing") => activity.waiting += 1,
+        ("accepted", None | Some("starting" | "running" | "finalizing")) => activity.running += 1,
+        _ => {}
+    }
+}
+
 const EVENT_HISTORY_SQL: &str = "SELECT sequence,kind,aggregate_id,created_unix_ms,
     entity_state,command_kind,agent_phase,runner_id FROM events WHERE sequence<$1
     ORDER BY sequence DESC NULLS LAST LIMIT 101";
@@ -576,6 +586,43 @@ impl Store {
         } else {None};
         Ok(ResourceListPage {entries,next})
     }
+    pub(crate) fn runner_activity(&self, runner_ids: Vec<String>) -> Result<std::collections::BTreeMap<RunnerId, factory_protocol::RunnerActivity>> {
+        if runner_ids.is_empty() { return Ok(Default::default()); }
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        // Read only active commands and the relations that identify their current work.
+        // Never load the commands or history of a particular desktop view for presence.
+        let mut stmt = db.prepare("SELECT c.runner_id,c.state,progress.phase,
+            EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
+                AND NOT (q.state='pending' AND q.orchestration_note IS NOT DISTINCT FROM $1)
+                AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
+                    AND n.permission_action=convert_to($2,'UTF8'))) AS question
+            FROM commands c JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
+            LEFT JOIN command_agents a ON a.command_id=c.id
+            LEFT JOIN command_progress progress ON progress.command_id=c.id
+            WHERE c.runner_id=ANY($3::text[]) AND c.state IN ('pending','accepted') AND c.kind<>'check_open_code'
+                AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
+                AND NOT EXISTS(SELECT 1 FROM runtime_terminations rt WHERE rt.command_id=c.id)
+                AND (EXISTS(SELECT 1 FROM tickets t WHERE NOT t.draft
+                        AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')
+                        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+                        AND (t.execution_command=c.id OR (t.id=a.review_of AND t.execution_command=a.review_source)))
+                    OR EXISTS(SELECT 1 FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
+                        WHERE r.command_id=c.id AND NOT r.resolved AND r.input NOT LIKE 'title-only:%'
+                        AND t.status IN ('backlog','ready') AND t.execution_command IS NULL AND NOT t.draft
+                        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
+                    OR EXISTS(SELECT 1 FROM directs d WHERE d.current_command_id=c.id AND NOT d.deleted AND d.state<>'archived')
+                    OR EXISTS(SELECT 1 FROM manual_sessions m WHERE m.root_id=COALESCE(a.continuation_root,c.id) AND m.held=1))")?;
+        let mut activity = std::collections::BTreeMap::new();
+        for row in stmt.query_map(params![QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION, runner_ids], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, bool>(3)?))
+        })? {
+            let (runner, state, phase, question) = row?;
+            let counts = activity.entry(runner.parse().map_err(|_| StoreError::Internal)?).or_default();
+            count_runner_command(counts, &state, phase.as_deref(), question);
+        }
+        Ok(activity)
+    }
+
     pub(crate) fn tab_activity(&self, roots: &[CommandId], online: &[String]) -> Result<std::collections::BTreeMap<CommandId, bool>> {
         if roots.len() > factory_protocol::desktop_reads::PAGE_SIZE {
             return Err(StoreError::Invalid("Too many tab activity roots"));
@@ -911,6 +958,24 @@ impl Store {
 #[cfg(test)]
 mod event_history_tests {
     use super::*;
+
+    #[test]
+    fn stateless_runner_activity_distinguishes_work_waiting_and_queue() {
+        use factory_protocol::RunnerActivity;
+        for (state, phase, question, expected) in [
+            ("pending", None, false, RunnerActivity { queued: 1, ..Default::default() }),
+            ("accepted", None, false, RunnerActivity { running: 1, ..Default::default() }),
+            ("accepted", Some("running"), true, RunnerActivity { waiting: 1, ..Default::default() }),
+            ("accepted", Some("waiting_input"), false, RunnerActivity { waiting: 1, ..Default::default() }),
+            ("accepted", Some("finalizing"), true, RunnerActivity { running: 1, ..Default::default() }),
+            ("accepted", Some("succeeded"), false, RunnerActivity::default()),
+            ("succeeded", Some("running"), false, RunnerActivity::default()),
+        ] {
+            let mut actual = RunnerActivity::default();
+            count_runner_command(&mut actual, state, phase, question);
+            assert_eq!(actual, expected, "{state}, {phase:?}, question={question}");
+        }
+    }
 
 
     fn summary(sequence: u64) -> FactoryEvent {

@@ -8,6 +8,24 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DesktopParityTest {
+    @Test public void runnerActivityUsesGlobalPresenceWithoutScopedCommands() throws Exception {
+        JSONObject presence=new JSONObject().put("runners",new JSONArray()
+            .put(new JSONObject().put("id","working").put("connection","online").put("last_seen_unix_ms",1000))
+            .put(new JSONObject().put("id","waiting").put("connection","online").put("last_seen_unix_ms",1000)))
+            .put("runner_activity",new JSONObject()
+                .put("working",new JSONObject().put("running",1))
+                .put("waiting",new JSONObject().put("waiting",1)));
+        JSONObject sync=new JSONObject();
+        JSONObject observed=Infrastructure.withPresence(sync,presence);
+        var nodes=Infrastructure.nodes(observed,java.util.List.of(),"","Online",0,true,false,1000);
+        assertTrue(nodes.get(2).working());
+        assertFalse(nodes.get(3).working());
+        assertTrue(nodes.get(3).facts().contains("1 wartet auf Antwort"));
+        assertFalse(Infrastructure.nodes(observed,java.util.List.of(),"","Offline",0,false,false,1000).get(2).working());
+        presence.put("runner_activity",new JSONObject());
+        assertFalse(Infrastructure.nodes(Infrastructure.withPresence(sync,presence),java.util.List.of(),"","Online",0,true,false,1000).get(2).working());
+        assertFalse(sync.has("runner_activity"));
+    }
     @Test public void onlyTransientSignInFailuresRetry() {
         assertTrue(Api.retrySignIn(new SocketTimeoutException()));
         for(int status:new int[]{408,429,500,502,503,504})assertTrue(Api.retrySignIn(new Api.HttpFailure(status)));

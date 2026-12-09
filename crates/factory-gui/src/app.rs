@@ -2782,6 +2782,7 @@ impl App {
                     self.header_presence = Some(crate::connection_info::HeaderPresence {
                         runners: presence.runners,
                         projects: presence.project_sync,
+                        activity: presence.runner_activity,
                     });
                     self.instances = presence.instances;
                     self.clients = presence.clients;

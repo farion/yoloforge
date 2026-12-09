@@ -32569,6 +32569,19 @@
               "$ref": "#/components/schemas/protocol.RunnerView"
             }
           },
+          "runner_activity": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/protocol.RunnerActivity"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "instances": {
             "type": "array",
             "items": {
@@ -33830,6 +33843,29 @@
           "request_id",
           "expected_revision",
           "action"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.RunnerActivity": {
+        "type": "object",
+        "properties": {
+          "running": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "queued": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "running",
+          "waiting",
+          "queued"
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
