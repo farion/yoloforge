@@ -56,11 +56,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     let failed = || activity(crate::tr!("Fehlgeschlagen"), RED, false);
     let wait = || activity(crate::tr!("Wartet auf Runner-Rückmeldung"), PURPLE, false);
     if !online { return activity(crate::tr!("Keine Verbindung zur Factory."), MUTED, false); }
-    match direct.state {
-        DirectState::Archived => return activity(crate::tr!("Archiviert"), MUTED, false),
-        DirectState::Archiving => return activity(crate::tr!("Wartet auf Abschlussentscheidung"), PURPLE, false),
-        DirectState::Open => {}
-    }
+    if direct.state == DirectState::Archived { return activity(crate::tr!("Archiviert"), MUTED, false); }
     if sending { return active(crate::tr!("Wird gesendet …")); }
     if direct.preparation_failed { return failed(); }
     let Some(id) = direct.current_command_id else { return input(); };
@@ -97,30 +93,16 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     }
 }
 
-pub(crate) fn finish_menu(ui: &mut egui::Ui, app: &mut App, direct: &Direct) {
+pub(crate) fn follow_up_menu(ui: &mut egui::Ui, app: &mut App, direct: &Direct) {
     if direct.release_agent || direct.state == DirectState::Archived { return; }
     let path = format!("/v1/directs/{}",direct.id);
-    let archive_path = format!("{path}/archive");
-    let supports = |capability| app.snapshot.as_ref().is_some_and(|s|server_supports(s,capability));
-    let can_resume = direct.state == DirectState::Archiving && supports(RESUME_CAPABILITY);
+    let supported = app.snapshot.as_ref().is_some_and(|s|server_supports(s,FOLLOW_UP_CAPABILITY));
     let blocked = design::offline(app.online)
-        .or(design::incompatible(!supports(COMPLETION_CAPABILITY)))
-        .or(design::pending(pending(app,&archive_path) || pending(app,&format!("{path}/finish"))));
-    let label = crate::tr!("Direct abschließen …");
+        .or(design::incompatible(!supported));
+    let label = crate::tr!("Folge-Intent erstellen …");
     if design::button(ui,egui::Button::new(label),blocked).clicked() {
-        if direct.state == DirectState::Open {
-            app.dialog = Some(Dialog::form(label,
-                crate::tr!("Der laufende Turn endet regulär. Bis zur Entscheidung oder bis du die Session fortsetzt, sind weitere Prompts gesperrt. Es wird noch nichts übernommen oder verworfen."),
-                "POST", archive_path.clone(), json!(SetDirectArchived {request_id:RequestId::new(),archived:true})));
-        } else { app.read(label,format!("{path}/finish")); }
+        app.read(label,format!("{path}/finish"));
         ui.close();
-    }
-    if can_resume {
-        let label = crate::tr!("Session fortsetzen");
-        if design::button(ui, egui::Button::new(label), blocked).clicked() {
-            app.write(label, "POST", archive_path, json!(SetDirectArchived { request_id: RequestId::new(), archived: false }));
-            ui.close();
-        }
     }
 }
 
@@ -166,7 +148,7 @@ pub(crate) fn show_initial_choices(ui: &mut egui::Ui, app: &mut App, index: usiz
 }
 
 fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize, direct: &Direct) -> Option<DirectSelection> {
-        if direct.selection.is_some() || direct.state != DirectState::Open { return None; }
+        if direct.selection.is_some() || direct.state == DirectState::Archived { return None; }
         let s = app.snapshot.clone()?;
         let project = s.projects.iter().find(|p| p.id == direct.project_id)?;
         let runners = s.runners.iter().filter(|r| project.runner_bindings.contains_key(&r.id)
@@ -349,13 +331,11 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
     let path = format!("/v1/directs/{}",direct.id);
     let busy = busy(&s,direct);
     let selection = initial_choices(None, app, index, direct);
-    let blocked = (direct.state == DirectState::Archiving).then_some(crate::tr!(
-        "Solange der Abschluss vorbereitet ist, kannst du keine Prompts senden. Wähle im Session-Menü „Session fortsetzen“."))
-        .or(design::pending(pending(app, &path) || pending(app, &format!("{path}/archive")) || pending(app, &format!("{path}/prompt"))))
+    let blocked = design::pending(pending(app, &path) || pending(app, &format!("{path}/prompt")))
         .or((busy && !direct.root_command_id.is_some_and(|root| app.native_prompt_queue(root)))
             .then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
         .or((direct.selection.is_none() && selection.is_none()).then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")));
-    if direct.state == DirectState::Open && direct.selection.is_none() {
+    if direct.selection.is_none() {
         footer.details = app.session_execution_details(None, selection.as_ref(), direct.project_id);
     }
     let mut composer = app.session_prompts.remove(&direct.id)

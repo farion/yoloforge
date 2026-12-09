@@ -56,9 +56,10 @@ impl Store {
     pub(crate) fn prompt_direct_with_runner_support(&self, id: CommandId, body: PromptDirect, runner_supports_directs: bool) -> Result<Direct> {
         self.mutate(body.request_id, &format!("direct.prompt/{id}"), &body, |tx| {
             let mut direct = load(tx, id)?;
-            if direct.state != DirectState::Open || busy(tx, &direct)? {
+            if direct.state == DirectState::Archived || busy(tx, &direct)? {
                 return Err(StoreError::WorkConflict);
             }
+            direct.state = DirectState::Open;
             validate_turn(&body)?;
             let project = project(tx, direct.project_id)?;
             if project.paused {
@@ -171,40 +172,17 @@ impl Store {
     }
 
     pub fn finish_direct(&self, id: CommandId, body: FinishDirect) -> Result<Direct> {
+        // Keep replaying existing receipts without accepting any new close actions.
         self.mutate(body.request_id, &format!("direct.finish/{id}"), &body, |tx| {
-            let mut direct = load(tx, id)?;
-            let preview = finish_preview(tx, &direct)?;
-            if !preview.ready || preview.source != body.source
-                || preview.changes.is_none() {
-                return Err(StoreError::Invalid("Endgültige Änderungsvorschau fehlt. Warte auf den Runner und lade die Vorschau erneut."));
-            }
-            if body.action == DirectFinishAction::Adopt {
-                if !preview.can_adopt { return Err(StoreError::Invalid("Kein veränderter Git-Snapshot zur Übernahme vorhanden.")); }
-                let source = super::command_storage::load(tx, body.source.ok_or(StoreError::WorkConflict)?)?;
-                let owner = super::work::stream(tx, direct.stream_id.ok_or(StoreError::WorkConflict)?)?;
-                let next = Store::enqueue_reviewed_delivery(tx, &owner, &EnqueueCommand {
-                    request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent,
-                    prompt: Some(format!("{DIRECT_MERGE_PREFIX}{}",source.id)),
-                }, None, &source, direct.reference.as_deref().unwrap_or("Direct"))?;
-                event(tx, "publication.manually_approved", id.to_string(), &serde_json::json!({
-                    "command_id":next.id,"source_command_id":source.id,"request_id":body.request_id,
-                }))?;
-                queue_worktree_discard(tx, &direct, body.request_id, false)?;
-                direct.current_command_id = Some(next.id);
-            } else {
-                queue_worktree_discard(tx, &direct, body.request_id, true)?;
-            }
-            direct.state = DirectState::Archived;
-            save(tx, &direct)?;
-            event(tx, "direct.state", id.to_string(), &direct)?;
-            Ok(direct)
+            load(tx, id)?;
+            Err(StoreError::Invalid("Directs bleiben offen, bis du sie löschst."))
         })
     }
 }
 
 fn requested_archive_state(state: DirectState, archived: bool) -> Result<DirectState> {
     match (state, archived) {
-        (DirectState::Open, true) => Ok(DirectState::Archiving),
+        (_, true) => Err(StoreError::Invalid("Directs bleiben offen, bis du sie löschst.")),
         (DirectState::Archiving, false) => Ok(DirectState::Open),
         (DirectState::Archived, false) => Err(StoreError::Invalid("Archived Directs are read-only")),
         _ => Ok(state),
@@ -212,9 +190,10 @@ fn requested_archive_state(state: DirectState, archived: bool) -> Result<DirectS
 }
 
 fn finish_preview(tx: &Transaction<'_>, direct: &Direct) -> Result<DirectFinishPreview> {
-    if direct.release_agent || direct.state != DirectState::Archiving { return Err(StoreError::WorkConflict); }
+    if direct.release_agent || direct.state == DirectState::Archived { return Err(StoreError::WorkConflict); }
     let ready = !busy(tx, direct)?;
-    let proposal = tx.query_row("SELECT action,title,summary FROM direct_finish_proposals WHERE direct_id=$1",
+    let proposal = tx.query_row("SELECT action,title,summary FROM direct_finish_proposals WHERE direct_id=$1
+        AND action IN ('intent_with_changes','intent_without_changes')",
         [direct.id.to_string()], |r|Ok(DirectFinishProposal {action:r.get(0)?,title:r.get(1)?,summary:r.get(2)?})).optional()?;
     let mut preview = DirectFinishPreview { ready, source:direct.current_command_id, changes:None, can_adopt:false,
         can_convert_with_changes:false, proposal };
@@ -231,8 +210,8 @@ fn finish_preview(tx: &Transaction<'_>, direct: &Direct) -> Result<DirectFinishP
                 } else { None }
             }
         };
-        preview.can_adopt = preview.changes.as_deref().is_some_and(|s|s != NO_GIT_CHANGES_MARKER && !s.is_empty());
-        if let Some(id) = preview.source.filter(|_|preview.can_adopt) {
+        let has_changes = preview.changes.as_deref().is_some_and(|s|s != NO_GIT_CHANGES_MARKER && !s.is_empty());
+        if let Some(id) = preview.source.filter(|_|has_changes) {
             preview.can_convert_with_changes = tx.query_row("SELECT EXISTS(SELECT 1 FROM direct_snapshot_bundles WHERE command_id=$1)",
                 [id.to_string()], |r|r.get(0))?;
         }
@@ -240,54 +219,41 @@ fn finish_preview(tx: &Transaction<'_>, direct: &Direct) -> Result<DirectFinishP
     Ok(preview)
 }
 
-pub(super) fn stage_finish_proposal(tx: &Transaction<'_>, command: &RunnerCommand, q: &Question) -> Result<()> {
+pub(super) fn stage_follow_up_proposal(tx: &Transaction<'_>, command: &RunnerCommand, q: &Question) -> Result<()> {
     let direct = super::workflow_storage::direct_by_stream(tx,command.stream_id)?.ok_or(StoreError::WorkConflict)?;
     if direct.release_agent || direct.state == DirectState::Archived || direct.current_command_id != Some(command.id)
         || command.agent_spec.as_ref().is_none_or(|spec|spec.role!=ROLE) { return Err(StoreError::WorkConflict); }
     let payload=&q.external.payload;
     let action=payload["resources"].as_array().filter(|items|items.len()==1)
-        .and_then(|items|items[0].as_str()).filter(|action|matches!(*action,"intent_with_changes"|"intent_without_changes"|"adopt"|"discard"))
+        .and_then(|items|items[0].as_str()).filter(|action|matches!(*action,"intent_with_changes"|"intent_without_changes"))
         .ok_or(StoreError::Invalid("Invalid Direct proposal action"))?;
     let intent = serde_json::from_value::<DirectIntent>(payload["metadata"]["direct_intent"].clone())
         .map_err(|_|StoreError::Invalid("Invalid Direct proposal"))?;
     validate_intent(&intent)?;
     tx.execute("INSERT INTO direct_finish_proposals(direct_id,question_id,action,title,summary)
-        VALUES($1,$2,$3,$4,$5) ON CONFLICT(direct_id) DO NOTHING",
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT(direct_id) DO UPDATE SET
+        question_id=EXCLUDED.question_id,action=EXCLUDED.action,title=EXCLUDED.title,summary=EXCLUDED.summary",
         params![direct.id.to_string(),q.id.to_string(),action,intent.title,intent.prompt])?;
-    // Recording a suggestion must not lock the prompt or start the close flow.
     Ok(())
 }
 
 pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, project_id: ProjectId, source: Option<CommandId>, with_changes: bool) -> Result<()> {
     let direct = load(tx, direct_id)?;
-    let preview = finish_preview(tx, &direct)?;
-    if direct.project_id != project_id || !preview.ready || preview.source != source || preview.changes.is_none()
-        || with_changes && !preview.can_convert_with_changes {
+    if direct.project_id != project_id || direct.release_agent || direct.state == DirectState::Archived {
         return Err(StoreError::WorkConflict);
+    }
+    if with_changes {
+        let preview = finish_preview(tx, &direct)?;
+        if !preview.ready || preview.source != source || !preview.can_convert_with_changes {
+            return Err(StoreError::WorkConflict);
+        }
     }
     Ok(())
 }
 
-pub(super) fn converted(tx: &Transaction<'_>, id: CommandId, ticket: &Ticket, snapshot: Option<CommandId>, request: RequestId) -> Result<()> {
-    let mut direct = load(tx,id)?;
+pub(super) fn link_intent(tx: &Transaction<'_>, id: CommandId, ticket: &Ticket, snapshot: Option<CommandId>) -> Result<()> {
     tx.execute("INSERT INTO direct_result_intents(direct_id,ticket_id,snapshot_command_id) VALUES($1,$2,$3)",
         params![id.to_string(),ticket.id.to_string(),snapshot.map(|c|c.to_string())])?;
-    queue_worktree_discard(tx, &direct, request, snapshot.is_none())?;
-    direct.state = DirectState::Archived;
-    save(tx,&direct)?;
-    event(tx,"direct.state",id.to_string(),&direct)
-}
-
-fn queue_worktree_discard(tx: &Transaction<'_>, direct: &Direct, request: RequestId, remove_worktree: bool) -> Result<()> {
-    let (Some(stream),Some(last))=(direct.stream_id,direct.current_command_id) else { return Ok(()); };
-    let owner=super::work::stream(tx,stream)?;
-    let prepare: Option<String>=tx.query_row("SELECT id FROM commands WHERE stream_id=$1 AND ownership_epoch=$2
-        AND runner_id=$3 AND kind='prepare_workspace' AND state='succeeded' ORDER BY rowid DESC LIMIT 1",
-        params![stream.to_string(),owner.ownership_epoch,owner.runner_id.to_string()],|r|r.get(0)).optional()?;
-    if let Some(prepare)=prepare {
-        tx.execute("INSERT INTO direct_worktree_discards(direct_id,request_id,runner_id,prepare_id,last_command_id,remove_worktree)
-            VALUES($1,$2,$3,$4,$5,$6)",params![direct.id.to_string(),request.to_string(),owner.runner_id.to_string(),prepare,last.to_string(),remove_worktree])?;
-    }
     Ok(())
 }
 
@@ -328,7 +294,8 @@ impl Store {
     }
     pub fn direct_result_intent(&self, id: CommandId) -> Result<Option<TicketId>> {
         let db = self.0.read().map_err(|_|StoreError::Internal)?;
-        let ticket: Option<String> = db.query_row("SELECT ticket_id FROM direct_result_intents WHERE direct_id=$1",[id.to_string()], |r|r.get(0)).optional()?;
+        let ticket: Option<String> = db.query_row("SELECT r.ticket_id FROM direct_result_intents r JOIN tickets t ON t.id=r.ticket_id
+            WHERE r.direct_id=$1 ORDER BY t.created_ms DESC, r.ticket_id DESC LIMIT 1",[id.to_string()], |r|r.get(0)).optional()?;
         ticket.map(|key|key.parse().map_err(|_|StoreError::Internal)).transpose()
     }
 }
@@ -472,7 +439,7 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
     }
     if command.kind == CommandKind::PrepareWorkspace {
         direct.preparation_failed = true;
-        if command.state == CommandState::Succeeded && direct.state == DirectState::Open {
+        if command.state == CommandState::Succeeded && direct.state != DirectState::Archived {
             if let Some(turn) = super::workflow_storage::load_direct_pending_turn(tx, direct.id)? {
                 // Settings can be revoked while the workspace is preparing. Do not
                 // roll back a valid runner receipt if the queued turn now fails admission.
@@ -486,7 +453,7 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
                 }
             }
         }
-        if !direct.preparation_failed || direct.state == DirectState::Archiving {
+        if !direct.preparation_failed {
             super::workflow_storage::clear_direct_pending_turn(tx, direct.id)?;
         }
     }
@@ -552,12 +519,12 @@ fn validate_intent(intent: &DirectIntent) -> Result<()> {
 }
 
 #[test]
-fn stateless_direct_completion_can_be_cancelled_but_archival_cannot() {
+fn stateless_direct_closing_cannot_be_started_and_legacy_preparation_can_be_cleared() {
     use DirectState::*;
-    assert_eq!(requested_archive_state(Open, true).unwrap(), Archiving);
-    assert_eq!(requested_archive_state(Archiving, true).unwrap(), Archiving);
+    for state in [Open, Archiving, Archived] {
+        assert!(requested_archive_state(state, true).is_err());
+    }
     assert_eq!(requested_archive_state(Archiving, false).unwrap(), Open);
     assert_eq!(requested_archive_state(Open, false).unwrap(), Open);
-    assert_eq!(requested_archive_state(Archived, true).unwrap(), Archived);
     assert!(requested_archive_state(Archived, false).is_err());
 }

@@ -229,6 +229,17 @@ public final class IntentFlowTest {
         }
     }
 
+    @Test public void legacyDirectClosePreparationDoesNotOverrideSessionStatus() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject());
+        JSONObject direct=new JSONObject("{\"state\":\"archiving\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");
+        JSONObject run=new JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}");
+        assertTrue(IntentFlow.directOpen(direct));
+        assertEquals(new IntentFlow.DirectActivity("Eingabe nötig",false),flow.directActivity(direct,run,true,false,false));
+        direct.put("state","archived");
+        assertFalse(IntentFlow.directOpen(direct));
+        assertEquals(new IntentFlow.DirectActivity("Archiviert",false),flow.directActivity(direct,run,true,false,false));
+    }
+
     @Test public void overviewAcceptanceKeepsOrderWhenTheServerPageRefills() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject first=new JSONObject().put("id","b").put("status","waiting_acceptance").put("created_unix_ms",20);

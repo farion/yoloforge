@@ -25,7 +25,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 113;
+pub const SCHEMA_VERSION: u32 = 114;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -430,6 +430,11 @@ impl Store {
                 .map_err(|error|anyhow::anyhow!("Manual session status migration failed: {error:?}"))?;
             tx.execute_batch("UPDATE factory_schema SET version=113")?;
             version=113;
+        }
+        if version == 113 {
+            tx.execute_batch(include_str!("../postgres/114_open_directs.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=114")?;
+            version=114;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

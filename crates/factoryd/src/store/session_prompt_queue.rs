@@ -14,7 +14,7 @@ impl Store {
             validate_files(&body.files).map_err(StoreError::Invalid)?;
             let (command, owner) = if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {
                 super::workflow_storage::load_direct(tx, direct.id)?;
-                if direct.state != factory_protocol::directs::DirectState::Open {
+                if direct.state == factory_protocol::directs::DirectState::Archived {
                     return Err(StoreError::WorkConflict);
                 }
                 let owner = super::work::stream(tx, direct.stream_id.ok_or(StoreError::WorkConflict)?)?;
@@ -75,7 +75,7 @@ impl Store {
             check_poll(tx, command.runner_id, command.id, command.ownership_epoch, 0)?;
             if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {
                 super::workflow_storage::load_direct(tx, direct.id)?;
-                if direct.state != factory_protocol::directs::DirectState::Open {
+                if direct.state == factory_protocol::directs::DirectState::Archived {
                     return Err(StoreError::WorkConflict);
                 }
             }

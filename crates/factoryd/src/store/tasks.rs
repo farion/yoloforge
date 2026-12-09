@@ -874,7 +874,7 @@ impl Store {
                  tx.execute("UPDATE tickets SET title_input_event=$2 WHERE id=$1",
                      params![t.id.to_string(), saved_event])?;
              }
-            if let Some((id,source,with_changes)) = direct { super::directs::converted(tx,id,&t,source.filter(|_|with_changes),b.request_id)?; }
+             if let Some((id,source,with_changes)) = direct { super::directs::link_intent(tx,id,&t,source.filter(|_|with_changes))?; }
             Ok(t)
         });
         if result.is_ok() {

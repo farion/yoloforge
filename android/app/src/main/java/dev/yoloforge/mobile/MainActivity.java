@@ -3285,8 +3285,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 });
         });
         liveConversation=live;live.update(flow,run,null,direct);live.requestSnapshot();
-        String state=direct.optString("state");
-        if(!online||!"open".equals(state)||!direct.isNull("selection"))return;
+        if(!online||!IntentFlow.directOpen(direct)||!direct.isNull("selection"))return;
         directRunnerPicker(live,direct);
     }
     private static JSONObject directConversationRun(IntentFlow flow,JSONObject direct){
@@ -3307,7 +3306,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 ui(()->{
                     if(generation!=started||liveConversation!=live)return;
                     loading(false);
-                    if(!"open".equals(IntentFlow.field(live.direct,"state"))||!live.direct.isNull("selection"))return;
+                     if(!IntentFlow.directOpen(live.direct)||!live.direct.isNull("selection"))return;
                     List<JSONObject> choices=DirectOptions.runners(new IntentFlow(snapshot),detail,release);
                     if(choices.isEmpty()){
                         LinearLayout actions=live.startOptions();
@@ -3811,7 +3810,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         OverflowMenu.bind(actions,menu->{
             String optionsBlocked=!online?"Keine Verbindung zur Factory.":live.initialOptions!=null&&live.direct!=null&&live.direct.isNull("selection")?null:
                 !new IntentFlow(snapshot).supports("session-options-v1")?"Factory aktualisieren.":
-                live.run==null||live.showingOrchestrator()||live.intentPane==IntentPane.INTENT||live.direct!=null&&!"open".equals(live.direct.optString("state"))?
+                live.run==null||live.showingOrchestrator()||live.intentPane==IntentPane.INTENT||live.direct!=null&&"archived".equals(live.direct.optString("state"))?
                     "Für diese Ansicht können keine Session-Einstellungen gespeichert werden.":null;
             menu.action("Modell ändern",0,optionsBlocked,()->openSessionOptions(live,true));
             menu.action("MCPs ändern",0,optionsBlocked,()->openSessionOptions(live,false));
@@ -3840,10 +3839,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(live.ticket!=null)intentActionMenu(menu,new IntentFlow(snapshot),live.ticket,false);
             if(live.direct!=null&&!live.direct.optBoolean("release_agent")&&!"archived".equals(live.direct.optString("state"))){
                 IntentFlow flow=new IntentFlow(snapshot);
-                String blocked=!online?"Keine Verbindung zur Factory.":!flow.supports("direct-confirmed-close-v1")?"Factory aktualisieren.":null;
-                menu.action("Direct abschließen …",0,blocked,()->finishDirect(live.direct));
-                if("archiving".equals(live.direct.optString("state"))&&flow.supports("direct-cancel-close-v1"))
-                    menu.action("Session fortsetzen",0,blocked,()->setDirectArchived(live.direct,false));
+                String blocked=!online?"Keine Verbindung zur Factory.":!flow.supports("direct-follow-up-intent-v1")?"Factory aktualisieren.":null;
+                menu.action("Folge-Intent erstellen …",0,blocked,()->directFollowUp(live.direct));
             }
             if(live.direct!=null&&"archived".equals(live.direct.optString("state"))){
                 JSONObject direct=live.direct;
@@ -4794,7 +4791,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             renderReplyControls();updateReplyComposer();request(true);
         }
         private void updateDirect(IntentFlow flow){
-            boolean open="open".equals(direct.optString("state"));
+            boolean open=IntentFlow.directOpen(direct);
             if(direct.optBoolean("preparation_failed")&&(info==null||info.getVisibility()!=View.VISIBLE)){
                 if(info==null){info=column();info.setPadding(dp(14),dp(14),dp(14),dp(8));page.addView(info,0);info.addView(label(MainActivity.this,
                     "Die Vorbereitung ist fehlgeschlagen. Sende den Prompt erneut, um sie zu wiederholen.",14,MUTED));}
@@ -4912,7 +4909,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 boolean ended=history.finalScanComplete(command)||!queuedFollowup&&ConversationHistory.currentTurnEnded(lastMessages,command);
                 // Archived IDs have already been removed from sentSessionPrompts.
                 var status=flow.directActivity(direct,run,online,sending,ended);
-                if(online&&!sending&&"open".equals(IntentFlow.field(direct,"state"))){
+                if(online&&!sending&&IntentFlow.directOpen(direct)){
                     // The write receipt precedes the scoped snapshot. Don't flash idle between the two.
                     if(preparing!=null&&direct.isNull("current_command_id"))status=new IntentFlow.DirectActivity("Wird vorbereitet",true);
                     else if(awaitingRun)status=new IntentFlow.DirectActivity("Wird gestartet",true);
@@ -4932,9 +4929,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             String key=provisional+"\n"+provisional.stream().map(promptMarkers::get).collect(java.util.stream.Collectors.toList()),
                 questionState=toolQuestions+"\n"+submittedAnswers;
-            boolean newDirect=direct!=null&&"open".equals(direct.optString("state"))&&direct.isNull("selection");
+            boolean newDirect=IntentFlow.directOpen(direct)&&direct.isNull("selection");
             boolean showEmpty=!hasOlder&&!finishedIntent(ticket)&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)
-                &&(direct==null||"open".equals(direct.optString("state"))));
+                &&(direct==null||IntentFlow.directOpen(direct)));
             emptyArchive.setVisibility(!integrator&&finishedIntent(ticket)&&confirmedEmpty&&!hasOlder&&lastMessages.isEmpty()
                 &&toolQuestions.isEmpty()&&provisional.isEmpty()?View.VISIBLE:View.GONE);
             JSONObject integration=integrator?intentIntegrationData(ticket):null;
@@ -5028,48 +5025,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }).setOnCancelListener(dialog->{if(childSelected)main.run();}).show();
     }
 
-    private void setDirectArchived(JSONObject direct,boolean archived){
-        try{write("/v1/directs/"+direct.optString("id")+"/archive",newRequest().put("archived",archived));}
-        catch(Exception failure){toast(archived?"Abschluss konnte nicht vorbereitet werden.":"Session konnte nicht fortgesetzt werden.");}
-    }
-
-    private void finishDirect(JSONObject direct){
+    private void directFollowUp(JSONObject direct){
         String path="/v1/directs/"+direct.optString("id");
-        if("open".equals(direct.optString("state"))){
-            compactConfirmation("Direct abschließen","Der laufende Turn endet regulär. Bis zur Entscheidung oder bis du die Session fortsetzt, sind weitere Prompts gesperrt. Es wird noch nichts übernommen oder verworfen.",
-                "Abschluss vorbereiten",()->setDirectArchived(direct,true));
-            return;
-        }
         int started=generation;
         background(()->{try{
             JSONObject preview=api().request("GET",path+"/finish",null);
             ui(()->{if(generation!=started)return;
-                if(!preview.optBoolean("ready")){toast("Der laufende Turn wird noch abgeschlossen.");return;}
-                if(preview.isNull("changes")){toast("Keine gesicherte Änderungsvorschau verfügbar.");return;}
-                String diff=preview.optString("changes");
+                String diff=preview.isNull("changes")?"Keine gesicherte Änderungsvorschau verfügbar.":preview.optString("changes");
                 String message="[yoloforge:no-git-changes]".equals(diff)?"Keine Git-Änderungen.":diff;
-                boolean adopt=preview.optBoolean("can_adopt");
-                String[] labels={"Intent mit Änderungen erstellen","Intent ohne Änderungen erstellen","Durch Integrator übernehmen","Änderungen verwerfen"};
+                String[] labels={"Intent mit Änderungen erstellen","Intent ohne Änderungen erstellen"};
                 JSONObject proposal=preview.optJSONObject("proposal");
-                String title=proposal==null?"Direct abschließen":"Vorschlag: "+proposal.optString("title");
+                String title=proposal==null?"Folge-Intent erstellen":"Vorschlag: "+proposal.optString("title");
                 new AlertDialog.Builder(this).setTitle(title).setItems(labels,(dialog,index)->{
-                    if(index<2){
-                        if(index==0&&!preview.optBoolean("can_convert_with_changes")){toast("Kein übertragbarer Git-Stand verfügbar.");return;}
-                        String explanation=index==1?"Der lokale Direct-Arbeitsstand wird erst nach erfolgreichem Speichern oder Einreihen entfernt.\n\n"+message:message;
-                        compactConfirmation(labels[index],explanation,"Intent bearbeiten",()->{
-                             selectProject(direct.optString("project_id"));
-                            String source=preview.isNull("source")?"none":preview.optString("source");
-                            compose(null,null,direct,source+(index==0?"/with-changes":"/without-changes"),
-                                proposal==null?"Folge-Intent aus "+direct.optString("reference","Direct"):
-                                    proposal.optString("title")+"\n\n"+proposal.optString("summary"));
-                        });return;
-                    }
-                    if(index==2&&!adopt){toast("Keine Git-Änderungen.");return;}
-                    String action=index==2?"adopt":"discard";
-                    String confirmation=index==3?"Der lokale Direct-Arbeitsstand wird entfernt. Der archivierte Verlauf bleibt erhalten.\n\n"+message:message;
-                    compactConfirmation(labels[index],confirmation,"Bestätigen",()->{try{
-                        write(path+"/finish",newRequest().put("action",action).put("source",preview.opt("source")));
-                    }catch(Exception failure){toast("Direct konnte nicht abgeschlossen werden.");}});
+                    if(index==0&&!preview.optBoolean("can_convert_with_changes")){toast("Kein übertragbarer Git-Stand verfügbar.");return;}
+                    Runnable edit=()->{
+                        selectProject(direct.optString("project_id"));
+                        String source=preview.isNull("source")?"none":preview.optString("source");
+                        compose(null,null,direct,source+(index==0?"/with-changes":"/without-changes"),
+                            proposal==null?"Folge-Intent aus "+direct.optString("reference","Direct"):
+                                proposal.optString("title")+"\n\n"+proposal.optString("summary"));
+                    };
+                    if(index==0)compactConfirmation(labels[index],message,"Intent bearbeiten",edit);
+                    else edit.run();
                 }).setNegativeButton("Abbrechen",null).show();
             });
         }catch(Exception failure){ui(()->{if(generation==started)reportReadFailure(failure,"Änderungsvorschau konnte nicht geladen werden.");});}});

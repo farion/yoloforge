@@ -2659,13 +2659,6 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     });
     draw(&mut app, vec![]);
     assert!(ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).is_some());
-    assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(false));
-    draw(&mut app, click_events(button().center()));
-    assert!(app.settings.pending.is_empty());
-    assert_eq!(app.session_prompts[&direct.id].draft.prompt, prompt);
-
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = DirectState::Open;
-    draw(&mut app, vec![]);
     assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(true));
     let output = draw(&mut app, click_events(button().center()));
     let [request] = app.settings.pending.as_slice() else { panic!("Expected one Direct prompt"); };
@@ -5538,8 +5531,8 @@ fn sidebar_version_opens_about_with_current_version_and_github_link() {
             }
         },
     );
-    draw(&mut app, vec![]);
     let rect = |key| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
+    for _ in 0..3 { draw(&mut app, vec![]); }
     let viewport = rect("test-sidebar-viewport");
     if !viewport.contains_rect(rect("test-sidebar-version")) {
         draw(&mut app, vec![egui::Event::PointerMoved(viewport.center())]);
@@ -8763,7 +8756,7 @@ fn reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_ed
 }
 
 #[test]
-fn offline_runner_still_opens_the_exact_orchestrator_session() {
+fn offline_runner_keeps_its_routing_run_in_the_active_orchestrator_view() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.runners[0].connection = ConnectionState::Unreachable;
@@ -8784,6 +8777,7 @@ fn offline_runner_still_opens_the_exact_orchestrator_session() {
     assert!(app.dialog.is_none());
     let active = app.active_tab - 1;
     assert_eq!(app.tabs[active].root, root);
+    assert_eq!(app.tabs[active].selected_execution, Some(root));
     assert!(app.tabs[active].awaiting_session, "The default view follows the Orchestrator log until implementation is assigned");
     assert_eq!(crate::project_agents::log_role(&app, active), Some("orchestrator"));
     app.view_intent_run(id, Some(root));
@@ -9459,6 +9453,7 @@ fn offline_intent_restart_is_only_in_the_session_header_menu() {
         app.receive();
     };
     receive_context(&mut app, context.clone());
+    assert_eq!(app.offline_restart_revisions.get(&ticket), Some(&revision));
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| {
         let output = ctx.run(egui::RawInput {

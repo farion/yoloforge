@@ -615,7 +615,6 @@ impl Store {
         let mut stmt = db.prepare(&format!("SELECT intent.status,intent.awaiting_title,
             CASE
                 WHEN d.state='archived' THEN 'closed'
-                WHEN d.state='archiving' THEN 'paused'
                 WHEN closed.root_command_id IS NOT NULL THEN 'closed'
                 WHEN d.preparation_failed THEN 'failed'
                 WHEN turn.status IS NOT NULL THEN turn.status

@@ -615,15 +615,15 @@ final class IntentFlow {
         int color(){return working?BLUE:switch(label){
             case "Eingabe nötig" -> AMBER;
             case "Keine Verbindung zur Factory." -> MUTED;
-            case "Wartet auf Abschlussentscheidung" -> PURPLE;
             default -> pillColor(label);
         };}
     }
 
+    static boolean directOpen(JSONObject direct){return direct!=null&&!"archived".equals(field(direct,"state"));}
+
     DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){
         if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
-        if("archiving".equals(field(direct,"state")))return new DirectActivity("Wartet auf Abschlussentscheidung",false);
         if(sending)return new DirectActivity("Wird gesendet …",true);
         if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
         if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Eingabe nötig",false);

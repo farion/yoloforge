@@ -253,7 +253,7 @@ impl Store {
                     continue;
                 }
                 if direct_proposal {
-                    let decision = match super::directs::stage_finish_proposal(&tx,&command,&value) {
+                    let decision = match super::directs::stage_follow_up_proposal(&tx,&command,&value) {
                         Ok(()) => "once",
                         Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::NotFound) => "reject",
                         Err(error) => return Err(error),
@@ -261,7 +261,8 @@ impl Store {
                     value.answer=Some(serde_json::json!({"decision":decision}));
                     value.answer_request=Some(RequestId::new());
                     value.state=QuestionState::AnswerQueued;
-                    value.orchestration_note="Direct-Abschlussvorschlag; keine Abschlussaktion ausgeführt.".into();
+                    value.orchestration_note=if decision=="once" {"Folge-Intent vorgeschlagen; noch nicht eingereiht."}
+                        else {"Folge-Intent-Vorschlag abgelehnt."}.into();
                     save(&tx,&mut value)?;
                     existing.push(value);
                     continue;
@@ -368,7 +369,7 @@ impl Store {
             if body.answer["decision"] == "once" {
                 let mut proposal=value.clone();
                 proposal.external.payload["resources"]=serde_json::json!(["intent_without_changes"]);
-                super::directs::stage_finish_proposal(tx,&command,&proposal)?;
+                super::directs::stage_follow_up_proposal(tx,&command,&proposal)?;
             }
         }
         value.answer = Some(body.answer.clone());
