@@ -906,11 +906,10 @@ async fn advance(
             let unsent = !prior.prompt_attempted
                 && previous.command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
                 && matches!(&previous.result, Some(CommandOutput::Agent { agent })
-                    if agent.summary == factory_protocol::releases::CONTINUATION_NOT_SENT);
+                    if agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT));
             ensure!(previous.archive.finished || unsent, "Continuation predecessor archive is incomplete");
-            if client.active(&session_id).await? {
-                return Ok(progress(&command, AgentPhase::Starting,
-                    "Session arbeitet noch; Fortsetzung wartet auf das Ende des laufenden Turns. Der Prompt wurde noch nicht gesendet."));
+            if let Some(progress) = continuation_busy(client, &command).await? {
+                return Ok(progress);
             }
             for kind in ["inbox", "form", "permission"] {
                 ensure!(
