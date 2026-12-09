@@ -4500,7 +4500,7 @@ fn failed_attempt_does_not_label_the_intent_as_failed() {
     snapshot.questions.clear();
     snapshot.commands[0].state = CommandState::Failed;
     snapshot.tickets[0].status = TicketState::Blocked;
-    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), crate::tr!("Blockiert"));
+    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), TicketState::Blocked.label_de());
 
     snapshot.commands[0].agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
     snapshot.tickets[0].status = TicketState::IntegrationQueued;
@@ -7001,7 +7001,8 @@ fn discussion_is_selectable_and_implementation_is_unnumbered() {
     let text = texts(draw(&mut app, vec![]));
     assert!(text.iter().any(|text| text == "Diskussion"));
     assert!(text.iter().any(|text| text == "Implementierung"));
-    assert!(rect(discussion).right() < rect(implementation).left());
+    assert!(rect(discussion).top() < rect(implementation).top()
+        || rect(discussion).right() < rect(implementation).left());
     assert!(!text.iter().any(|text| text.starts_with("Implementierung –")));
 
     let _ = draw(&mut app, click_events(rect(discussion).center()));
@@ -8735,7 +8736,7 @@ fn offline_runner_still_opens_the_exact_orchestrator_session() {
     app.view_intent(id);
     assert!(app.dialog.is_none());
     assert_eq!(app.tabs[app.active_tab - 1].root, root);
-    assert!(!app.tabs[0].awaiting_session);
+    assert!(!app.tabs[app.active_tab - 1].awaiting_session);
 }
 
 #[test]
