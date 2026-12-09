@@ -337,6 +337,15 @@ final class FactoryStyle {
             color==MUTED?0:labeledStatusIcon(status,color));
     }
 
+    static void pulseWorkIcon(ImageView icon){
+        if(!android.animation.ValueAnimator.areAnimatorsEnabled())return;
+        var pulse=new android.view.animation.AlphaAnimation(1f,.44f);
+        pulse.setDuration(700);
+        pulse.setRepeatMode(android.view.animation.Animation.REVERSE);
+        pulse.setRepeatCount(android.view.animation.Animation.INFINITE);
+        icon.startAnimation(pulse);
+    }
+
     private static TextView statusPill(Context context,String text,int color,int icon) {
         TextView view=new StatusPill(context);
         view.setTextSize(12);

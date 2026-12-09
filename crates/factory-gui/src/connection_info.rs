@@ -175,7 +175,7 @@ impl RunnerDetails<'_> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SyncBar { Unknown, Current, Syncing, Technical, Failed, Action }
 
-fn pulse_color(ctx: &egui::Context, color: Color32) -> Color32 {
+pub(crate) fn pulse_color(ctx: &egui::Context, color: Color32) -> Color32 {
     if ctx.style().animation_time == 0.0 { return color; }
     ctx.request_repaint_after(std::time::Duration::from_millis(32));
     let wave = ctx.input(|i| (i.time * std::f64::consts::TAU / 1.4).cos()) as f32;

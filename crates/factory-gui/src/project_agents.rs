@@ -123,21 +123,25 @@ fn agents_dashboard_distinguishes_loading_from_a_failed_request() {
 
 fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: bool) -> egui::Response {
     let (key, name, icon, description) = role;
-    let (state, color) = match &view.data {
+    let (state, color, working) = match &view.data {
         Some(data) => {
-            let count = match key {
-                "implementer" => Some(data.implementer.len()),
-                "reviewer" => Some(data.reviewer.len()),
+            let assignments = match key {
+                "implementer" => Some(&data.implementer),
+                "reviewer" => Some(&data.reviewer),
                 _ => None,
             };
-            if let Some(count) = count {
-                (crate::tr!("{} aktiv · im Rahmen eines Intents", count), if count > 0 { BLUE } else { MUTED })
+            if let Some(assignments) = assignments {
+                let count = assignments.len();
+                (crate::tr!("{} aktiv · im Rahmen eines Intents", count), if count > 0 { BLUE } else { MUTED },
+                    assignments.iter().any(|assignment| assignment.working))
             } else {
                 let (state, color) = status(data, key);
-                (state.into(), color)
+                let working = data.sessions.iter().any(|session| session.role == key
+                    && matches!(session.state.as_str(), "accepted" | "finalizing"));
+                (state.into(), color, working)
             }
         }
-        None => (loading_status(view, online).into(), if view.error.is_some() { RED } else { MUTED }),
+        None => (loading_status(view, online).into(), if view.error.is_some() { RED } else { MUTED }, false),
     };
     let description = description();
     let cleanup = view.data.as_ref().and_then(|data| data.cleanup.get(key));
@@ -146,15 +150,25 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
         ui.set_width(width);
         design::intent_list_card(ui, border, true, |ui| {
             ui.set_min_height(84.0);
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 6, design::SELECTED_FILL);
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon,
-                    egui::FontId::proportional(18.0), design::FLOW_ACTION_TEXT);
-                ui.add(egui::Label::new(egui::RichText::new(name).size(design::LIST_CARD_TITLE_SIZE).strong())
-                    .truncate().selectable(false).show_tooltip_when_elided(false)).on_hover_text(name);
+            let header_size = egui::vec2(ui.available_width(), 24.0);
+            ui.allocate_ui_with_layout(header_size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                // Leave room for the title on narrow cards; the pill already supports elision.
+                let pill = design::IntentCardPill::status(ui, "", &state, color, None, header_size.x * 0.6);
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                let text_color = ui.visuals().strong_text_color();
+                let icon_color = if online && working && ui.is_rect_visible(rect) {
+                    crate::connection_info::pulse_color(ui.ctx(), BLUE)
+                } else { text_color };
+                let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(18.0), icon_color);
+                ui.painter().galley(rect.center() - glyph.mesh_bounds.center().to_vec2(), glyph, icon_color);
+                let title_width = (ui.available_width() - pill.width() - ui.spacing().item_spacing.x).max(0.0);
+                ui.allocate_ui_with_layout(egui::vec2(title_width, header_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(title_width);
+                    ui.add(egui::Label::new(egui::RichText::new(name).size(design::LIST_CARD_TITLE_SIZE + 2.0).strong())
+                        .truncate().selectable(false).show_tooltip_when_elided(false)).on_hover_text(name);
+                });
+                pill.show(ui);
             });
-            design::IntentCardPill::status(ui, "", &state, color, None, ui.available_width()).show(ui);
             ui.add(egui::Label::new(egui::RichText::new(description).size(design::LIST_CARD_DETAIL_SIZE).color(MUTED))
                 .wrap().selectable(false));
             if let Some(cleanup) = cleanup {
@@ -169,6 +183,57 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
     }).inner;
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), name));
     response
+}
+
+#[test]
+fn agent_card_header_aligns_title_icon_and_pill_and_only_pulses_for_work() {
+    use factory_protocol::project_agents::Assignment;
+
+    let ctx = egui::Context::default();
+    let mut fonts = egui::FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    ctx.set_fonts(fonts);
+    let mut view = View { data: Some(ProjectAgents {
+        implementer: vec![Assignment { id: TicketId::new(), title: "Intent".into(), key: String::new(), working: true }],
+        ..Default::default()
+    }), ..Default::default() };
+    let render = |view: &View, width, time| {
+        let mut card = egui::Rect::NOTHING;
+        let frame = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                card = show_card(ui, width, ROLES[1], view, true).rect;
+            });
+        });
+        let text = |name| frame.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == name => Some(text),
+            _ => None,
+        }).unwrap();
+        let icon = text(icons::PENCIL_SIMPLE);
+        let title = text("Implementer");
+        let pill = frame.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == BLUE.gamma_multiply(0.45) => Some(rect.rect),
+            _ => None,
+        }).unwrap();
+        let icon_center = icon.pos + icon.galley.mesh_bounds.center().to_vec2();
+        assert!((pill.right() - (card.right() - f32::from(design::FLOW_CARD_INSET))).abs() < 1.0);
+        assert!((icon_center.y - pill.center().y).abs() < 1.0);
+        assert!((title.pos.y + title.galley.rect.center().y - pill.center().y).abs() < 1.0);
+        assert!(icon_center.x < title.pos.x && title.pos.x + title.galley.size().x <= pill.left());
+        assert!(title.galley.job.sections[0].format.font_id.size > design::LIST_CARD_TITLE_SIZE);
+        assert!(!frame.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if rect.fill == design::SELECTED_FILL && rect.rect.contains(icon_center))));
+        icon.galley.job.sections[0].format.color
+    };
+
+    assert_eq!(render(&view, 390.0, 0.0), BLUE);
+    assert_eq!(render(&view, 258.0, 0.7), BLUE.gamma_multiply(0.44));
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    assert_eq!(render(&view, 258.0, 0.9), BLUE);
+    ctx.style_mut(|style| style.animation_time = 0.1);
+    view.data.as_mut().unwrap().implementer[0].working = false;
+    let text_color = ctx.style().visuals.strong_text_color();
+    assert_eq!(render(&view, 390.0, 1.4), text_color);
+    assert_eq!(render(&view, 390.0, 2.1), text_color);
 }
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {

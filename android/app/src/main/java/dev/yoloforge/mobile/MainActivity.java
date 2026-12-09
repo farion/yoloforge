@@ -1969,8 +1969,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject latest=sessions.isEmpty()?null:sessions.get(0);
                 boolean scoped=role.key().equals("implementer")||role.key().equals("reviewer");
                 ProjectAgentStatus status=projectAgentStatus(scoped,assignments.size(),latest);
+                boolean working=scoped?assignments.stream().anyMatch(a->a.optBoolean("working",true))
+                    :sessions.stream().anyMatch(s->switch(s.optString("state")){
+                        case "accepted", "finalizing" -> true;
+                        default -> false;
+                    });
                 JSONObject cleanup=IntentFlow.child(data.optJSONObject("cleanup"),role.key());
-                addAgentCard(cards,role,status,cleanup,()->{
+                addAgentCard(cards,role,status,online&&working,cleanup,()->{
                     if(scoped)agentAssignments(role.name(),assignments);
                     else if(latest!=null)openAgentSession(project,role.key(),role.name(),latest,sessions);
                     else if("engineer".equals(role.key()))openProjectEngineer(project);
@@ -1992,24 +1997,33 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             default -> new ProjectAgentStatus("Bereit",GREEN);
         };
     }
-    private void addAgentCard(LinearLayout list,ProjectAgent role,ProjectAgentStatus status,JSONObject cleanup,Runnable open){
+    private void addAgentCard(LinearLayout list,ProjectAgent role,ProjectAgentStatus status,boolean working,JSONObject cleanup,Runnable open){
         LinearLayout card=newIntentCard(status.color()==MUTED?LINE:status.color());
-        LinearLayout header=new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView icon=new ImageView(this);
-        icon.setImageResource(role.icon());
-        icon.setColorFilter(FLOW_ACTION_TEXT);
-        icon.setPadding(dp(5),dp(5),dp(5),dp(5));
-        icon.setBackground(fill(this,SELECTED,6));
-        var iconParams=new LinearLayout.LayoutParams(dp(28),dp(28));
-        iconParams.setMarginEnd(dp(8));header.addView(icon,iconParams);
-        TextView title=label(this,role.name(),LIST_CARD_TITLE_SIZE,TEXT);
-        title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
-        header.addView(title);card.addView(header);
-
         TextView badge=intentCardStatusPill(this,"",status.label(),status.color());
+        LinearLayout header=new LinearLayout(this){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                // Reserve space for the title even with a long status or large system fonts.
+                if(MeasureSpec.getMode(widthSpec)!=MeasureSpec.UNSPECIFIED){
+                    int maxWidth=(int)(MeasureSpec.getSize(widthSpec)*.6f);
+                    if(badge.getMaxWidth()!=maxWidth)badge.setMaxWidth(maxWidth);
+                }
+                super.onMeasure(widthSpec,heightSpec);
+            }
+        };
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBaselineAligned(false);
+        ImageView icon=icon(role.icon(),working?BLUE:TEXT);
+        var iconParams=new LinearLayout.LayoutParams(dp(18),dp(18));
+        iconParams.setMarginEnd(dp(8));header.addView(icon,iconParams);
+        if(working)pulseWorkIcon(icon);
+        TextView title=label(this,role.name(),LIST_CARD_TITLE_SIZE+2,TEXT);
+        title.setIncludeFontPadding(false);
+        title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        truncate(title);title.setTooltipText(role.name());
+        header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         var badgeParams=new LinearLayout.LayoutParams(-2,-2);
-        badgeParams.topMargin=dp(4);card.addView(badge,badgeParams);
+        badgeParams.setMarginStart(dp(8));header.addView(badge,badgeParams);
+        card.addView(header,new LinearLayout.LayoutParams(-1,-2));
         badge.setOnClickListener(v->card.performClick());badge.setFocusable(false);
         TextView description=label(this,role.description(),LIST_CARD_DETAIL_SIZE,MUTED);
         var descriptionParams=new LinearLayout.LayoutParams(-1,-2);

@@ -37468,6 +37468,9 @@
           },
           "key": {
             "type": "string"
+          },
+          "working": {
+            "type": "boolean"
           }
         },
         "required": [

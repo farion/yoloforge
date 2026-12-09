@@ -35,7 +35,12 @@ pub struct Assignment {
     pub title: String,
     #[serde(default)]
     pub key: String,
+    #[serde(default = "default_assignment_working")]
+    pub working: bool,
 }
+
+// Older servers report accepted assignments without their work phase.
+fn default_assignment_working() -> bool { true }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentSession {

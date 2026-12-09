@@ -3871,7 +3871,7 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let mut app = fixture();
     let ticket = &app.snapshot.as_ref().unwrap().tickets[0];
     let assignment = factory_protocol::project_agents::Assignment {
-        id: ticket.id, title: "Assigned intent".into(), key: "TEST-42".into(),
+        id: ticket.id, title: "Assigned intent".into(), key: "TEST-42".into(), working: true,
     };
     let legacy = serde_json::from_value(serde_json::json!({"id": TicketId::new(), "title": "Legacy assignment"})).unwrap();
     crate::project_agents::set_test_data(&mut app, factory_protocol::project_agents::ProjectAgents {
