@@ -30,6 +30,7 @@ pub(crate) const NESTED_ACTION_HOVER_FILL: Color32 = Color32::from_rgb(70, 81, 9
 pub const SELECTED_FILL: Color32 = Color32::from_rgb(30, 48, 69);
 /// Twice the main panel's RGB values: lighter, with the same blue-black hue.
 pub const SEPARATOR_COLOR: Color32 = Color32::from_rgb(44, 50, 62);
+pub(crate) const IDLE_AGENT_BORDER: Color32 = Color32::from_rgb(132, 144, 165);
 pub const PAGE_TITLE_FONT_SIZE: f32 = 20.0;
 pub const SESSION_INTENT_SIDEBAR_INSET: f32 = 12.0;
 pub const FLOW_CARD_SIZE: egui::Vec2 = egui::vec2(244.0, 106.0);
