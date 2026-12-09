@@ -284,7 +284,7 @@ final class IntentFlow {
                 ||source.startsWith("\\\\")||source.matches("^[A-Za-z]:[/\\\\].*")));
     }
     static boolean blocksImplementationPrompt(JSONObject ticket){
-        return ticket!=null&&"Validation".equals(state(ticket).column)&&!"blocked".equals(state(ticket).lifecycle);
+        return ticket!=null&&"Validation".equals(state(ticket).column)&&!"recovery_queued".equals(state(ticket).lifecycle);
     }
     static boolean canRestartImplementation(JSONObject ticket,JSONObject run){
         return permits(ticket,"implementation_prompt")&&agent(run)&&spec(run)!=null&&List.of("","implementer").contains(role(run))
@@ -529,7 +529,7 @@ final class IntentFlow {
         String status=lifecycle(ticket),command=field(problem,"command_id");
         for(JSONObject reset:list("draft_resets"))
             if(field(problem,"ticket_id").equals(field(reset,"ticket_id"))&&command.equals(field(reset,"command_id")))return false;
-        return command.equals(field(ticket,"execution_command"))&&("blocked".equals(status)||"in_progress".equals(status))
+        return command.equals(field(ticket,"execution_command"))&&("recovery_queued".equals(status)||"in_progress".equals(status))
             ||"reassign_session".equals(field(problem,"solution"))&&("backlog".equals(status)||"ready".equals(status))
                 &&ticket.isNull("execution_command")&&command.equals(field(ticket,"requested_session"));
     }
