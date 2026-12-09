@@ -204,7 +204,7 @@ const TICKET_COLUMNS: &str = "id,project_id,revision,key,draft,status,title,
     created_ms,updated_ms,state_changed_ms,requested_runner";
 
 fn legacy_ticket(raw: &str) -> anyhow::Result<Ticket> {
-    let value: serde_json::Value = serde_json::from_str(raw)?;
+    let mut value: serde_json::Value = serde_json::from_str(raw)?;
     let object = value
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("Expected a legacy intent object"))?;
@@ -254,6 +254,10 @@ fn legacy_ticket(raw: &str) -> anyhow::Result<Ticket> {
                 );
             }
         }
+    }
+    // Migration input only: removed states are never admitted by runtime parsers.
+    if value["status"] == "blocked" {
+        value["status"] = serde_json::json!("recovery_queued");
     }
     Ok(serde_json::from_value(value)?)
 }

@@ -156,7 +156,7 @@ final class CheckIntentStates {
                 state.column,state.de,state.en,state.actions,Boolean.toString(state.requiresAttention()),state.tone(),state.pillStatus(),
                 Integer.toString(state.completedMilestones),Boolean.toString(state.milestoneWorking)));
         }
-        for(String removed:new String[]{"target_main_blocked","discussion_uncertain","implementation_uncertain"}) {
+        for(String removed:new String[]{"blocked","target_main_blocked","discussion_uncertain","implementation_uncertain"}) {
             try {IntentState.parse(removed);throw new AssertionError("Removed state accepted: "+removed);}
             catch(IllegalArgumentException expected) {}
         }
