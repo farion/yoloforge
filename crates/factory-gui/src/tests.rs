@@ -313,6 +313,11 @@ fn intent_offers_reset_after_merger_only_with_a_compatible_runner() {
     assert!(labels.iter().any(|label| label == "Übernahme blockiert"), "The blocker must be visible even when the runner cannot reset it");
     assert!(!labels.iter().any(|label| label == reset_label));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].capabilities.push(MERGER_DRAFT_RESET_CAPABILITY.into());
+    let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+    let _ = ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events: click_events(more.center()), ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
     assert!(intent_labels(&mut app).iter().any(|label| label == reset_label));
 
     // Automatic Merger recovery does not offer a user action for an earlier failure.
@@ -1033,8 +1038,18 @@ fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut labels);
     }
-    assert!(labels.iter().any(|label| label.contains("Entscheidung zur Zielversion erforderlich")));
+    assert!(!labels.iter().any(|label| label == crate::tr!("Lösung annehmen")),
+        "Recovery actions must not be an inline session dialog");
     assert!(!labels.iter().any(|label| label.contains("Alter Lauf")));
+    let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+    let _ = ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events: click_events(more.center()), ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let _ = ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
     let rect: egui::Rect = ctx.data(|data| data.get_temp(egui::Id::new(("test-intent-recovery-accept", ticket)))).unwrap();
     let _ = ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
@@ -2525,7 +2540,7 @@ fn session_prompt_runner_failure_shows_one_toast_without_replaying_history() {
     use crate::backend::Event;
     for (summary, expected) in [
         (factory_protocol::releases::CONTINUATION_NOT_SENT, crate::tr!(
-            "Session konnte nicht fortgesetzt werden. Der Prompt wurde nicht gesendet. Intent erneut einreihen; der Worktree bleibt erhalten.")),
+            "Der Folgeprompt wurde nicht gesendet.")),
         (WORKSPACE_IDENTITY_FAILURE, crate::tr!(
             "Worktree konnte nicht verifiziert werden. Der Prompt wurde nicht gesendet. Runner-Zuordnung und Worktree prüfen.")),
         ("Technical error with HTTP details", crate::tr!("Session-Prompt fehlgeschlagen. Details stehen im Log.")),
@@ -10388,8 +10403,8 @@ fn settings_menu_and_copy_use_normal_body_size_and_sidebar_hover_style() {
         output.shapes.iter().filter(|shape| matches!(&shape.shape,
             egui::Shape::Text(t) if modal.contains(t.pos) && t.galley.job.text == crate::tr!("Factory-Einstellungen")))
             .count(),
-        1,
-        "Settings dialog needs one shared header"
+        2,
+        "One Settings title in navigation and one in the dialog header"
     );
     assert!(
         hover,

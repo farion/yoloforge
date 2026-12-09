@@ -4373,12 +4373,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 String title=namedIntent==null?(run!=null?sessionTitle(run):"OpenCode"):IntentFlow.field(namedIntent,"intent_title");
                 if(phaseStrip!=null)updatePhaseTabs(flow,namedIntent);
                 IntentRecovery recovery=IntentRecovery.resolve(flow,ticket,online,flow::problemOpen);
-                List<JSONObject> clarifications=finishedIntent(namedIntent)?List.of():flow.intentClarifications(namedIntent);
+                List<JSONObject> clarifications=finishedIntent(namedIntent)||intentPane!=IntentPane.INTENT?List.of():flow.intentClarifications(namedIntent);
                 String blockerDetail="";
-                if(IntentFlow.intentHasBlocker(ticket)&&(recovery==null||IntentFlow.field(recovery.problem(),"reason").isBlank())){
+                if(IntentFlow.intentHasBlocker(ticket)){
                     blockerDetail=flow.intentBlockerDetail(ticket);
-                    if(blockerDetail.isEmpty()&&clarifications.isEmpty()&&!loadingIntentContext)
-                        blockerDetail=getString(R.string.intent_blocked_without_error_details);
                 }
                 String followupStatus=reopeningImplementation&&reopeningRevision>0
                     ?IntentFlow.implementationFollowupStatus(ticket,reopeningRevision):"";
@@ -4413,7 +4411,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         detail.setTextIsSelectable(true);
                         addControl(info,detail,true);
                     }
-                    if(recovery!=null)renderIntentRecovery(info,recovery,ticket);
                 }
                 if(passive){
                     controls=null;updateFactoryNotice("");updateEditor(null,null,null);

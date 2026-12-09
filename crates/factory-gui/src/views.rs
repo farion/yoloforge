@@ -3016,7 +3016,13 @@ impl App {
                     return true;
                 }
             }
-            self.intent_management_actions(ui, s, ticket, true);
+            let problems: Vec<_> = active_intent_problems(s, ticket.project_id)
+                .filter(|(_, row)| row.id == ticket.id).collect();
+            if problems.is_empty() {
+                self.intent_management_actions(ui, s, ticket, true);
+            } else {
+                self.intent_problems(ui, s, problems);
+            }
             for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {
                 // Use the dedicated discussion handoff to preserve discussion history.
                 if action == IntentAction::Implement && ticket.status.is_discussion()
