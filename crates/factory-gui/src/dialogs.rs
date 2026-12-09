@@ -2249,17 +2249,6 @@ impl TaskDialog {
                     app.settings.task_include_project_knowledge = self.draft.include_project_knowledge;
                     app.settings_dirty = true;
                 }
-                if self.draft.grill_me == Some(true) || app.snapshot.as_deref()
-                    .is_some_and(|s| server_supports(s, INTENT_GRILL_ME_CAPABILITY))
-                {
-                    let mut enabled = self.draft.grill_me.unwrap_or_default();
-                    if design::action_widget(ui, egui::Checkbox::new(&mut enabled, crate::tr!("Grill me")),
-                        design::pending(!editable)).changed()
-                    {
-                        self.draft.grill_me = Some(enabled);
-                        self.dirty = true;
-                    }
-                }
                 let attachments = design::icon_button(ui, egui_phosphor::regular::PAPERCLIP,
                     crate::tr!("Bilder und Dateien hinzufügen"), design::pending(!editable));
                 #[cfg(test)]
@@ -2299,6 +2288,15 @@ impl TaskDialog {
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-advanced", self.id)), advanced.rect));
             if advanced.clicked() { self.advanced = !self.advanced; }
+            let mut enabled = self.draft.grill_me.unwrap_or_default();
+            let grill_me = design::action_widget(ui, egui::Checkbox::new(&mut enabled, crate::tr!("Grill me")),
+                design::pending(self.request.is_some()));
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-grill-me", self.id)), grill_me.rect));
+            if grill_me.changed() {
+                self.draft.grill_me = Some(enabled);
+                self.dirty = true;
+            }
             if let Some((ticket, deletion)) = app.snapshot.as_deref().and_then(|s| {
                 let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket && t.status == TicketState::Draft)?;
                 Some((ticket, crate::views::intent_deletion(s, ticket)?))

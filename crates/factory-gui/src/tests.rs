@@ -377,10 +377,13 @@ fn task_advanced_toggle_hides_choices_and_second_divider_by_default() {
         assert_eq!(text.iter().any(|t| t == "Projektwissen hinzufügen"), expanded);
         assert_eq!(text.iter().any(|t| t == "MCPs"), expanded);
         assert_eq!(text.iter().any(|t| t == "Auto Runner"), expanded);
+        assert_eq!(text.iter().filter(|t| t.as_str() == "Grill me").count(), 1);
         let advanced: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-task-advanced", id)))).unwrap();
+        let grill_me: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-task-grill-me", id)))).unwrap();
         let submit: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-task-action", id, false)))).unwrap();
-        assert!(advanced.right() < submit.left());
+        assert!(advanced.right() < grill_me.left() && grill_me.right() < submit.left());
         assert!((advanced.center().y - submit.center().y).abs() < 1.0);
+        assert!((grill_me.center().y - submit.center().y).abs() < 1.0);
         let Dialog::Task(task) = &dialog else { unreachable!() };
         assert_eq!(task.advanced, expanded);
         assert_eq!(task.draft.prompt, "Eingabe beim Einklappen behalten");
@@ -392,11 +395,19 @@ fn task_advanced_toggle_hides_choices_and_second_divider_by_default() {
         } else {
             assert!(ctx.memory(|m| m.area_rect(egui::Id::new(("factory-task", id)))).unwrap().height() < 400.0);
         }
+        if task.draft.grill_me.is_none() {
+            let _ = render(&mut dialog, &mut app, click_events(grill_me.center()));
+            let Dialog::Task(task) = &dialog else { unreachable!() };
+            assert_eq!(task.draft.grill_me, Some(true));
+        } else {
+            assert_eq!(task.draft.grill_me, Some(true));
+        }
         let _ = render(&mut dialog, &mut app, click_events(advanced.center()));
     }
     assert!(app.settings.pending.is_empty());
     let Dialog::Task(fresh) = Dialog::task(app.server.clone(), project, None) else { unreachable!() };
     assert!(!fresh.advanced);
+    assert_eq!(fresh.draft.grill_me, None);
 }
 
 #[test]

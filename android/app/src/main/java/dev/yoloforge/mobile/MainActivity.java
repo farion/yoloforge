@@ -3475,6 +3475,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(pickedImage!=null){android.net.Uri uri=pickedImage;pickedImage=null;addImage(uri);}
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);actions.setPadding(dp(10),0,dp(10),0);
         surface.addView(actions,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
+        ImageButton advanced=iconButton(actions,R.drawable.ic_funnel_simple,"Erweiterte Optionen",null);
+        advanced.setOnClickListener(v->showIntentComposerOptions(advanced));
+        CheckBox grillMe=new CheckBox(this);
+        grillMe.setText("Grill me");grillMe.setTextColor(TEXT);grillMe.setChecked(Boolean.TRUE.equals(composeGrillMe));
+        grillMe.setOnCheckedChangeListener((button,checked)->{
+            composeGrillMe=checked;
+            persistIntentDraft();
+        });
+        actions.addView(grillMe,new LinearLayout.LayoutParams(-2,-2));
         if(ticket!=null&&!queued)addDraftDeleteButton(actions,new IntentFlow(snapshot),ticket);
         var preferences=getPreferences(MODE_PRIVATE);
         IntentSubmitMode[] mode={queued?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
@@ -3486,7 +3495,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             modePicker.setTooltipText("Einreichmodus wählen");
             modePicker.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,R.drawable.ic_caret_down,0);
             modePicker.setCompoundDrawablePadding(dp(6));
-            actions.addView(modePicker,new LinearLayout.LayoutParams(-2,-2));
+            FrameLayout modeSlot=new FrameLayout(this);
+            actions.addView(modeSlot,new LinearLayout.LayoutParams(0,-2,1));
+            modeSlot.addView(modePicker,new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.CENTER_VERTICAL));
             modePicker.setOnClickListener(v->{
                 PopupMenu menu=new PopupMenu(this,modePicker,Gravity.START);
                 for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
@@ -3498,8 +3509,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 menu.getMenu().setGroupCheckable(1,true,true);
                 menu.show();
             });
-        }
-        actions.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
+        }else actions.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
         Button submit=FactoryStyle.button(this,queued?IntentSubmitMode.SAVE.label:"Senden",true);
         actions.addView(submit,new LinearLayout.LayoutParams(-2,-2));
         submit.setOnClickListener(v->submitDraft(mode[0]));
@@ -3568,7 +3578,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         removeIntentAttachments=menu.add("Anhänge entfernen").setOnMenuItemClickListener(item->{
             images.clear();promptFiles.clear();updateIntentAttachments();persistIntentDraft();return true;
         });
-        var advanced=menu.addSubMenu("Erweitert");
+    }
+    private void showIntentComposerOptions(View anchor){
+        PopupMenu options=new PopupMenu(this,anchor);
+        var advanced=options.getMenu();
         if(new IntentFlow(snapshot).supports(INTENT_RUNNER_CAPABILITY)||!composeRunner.isEmpty())
             advanced.add("Runner: "+intentRunnerLabel(composeRunner)).setOnMenuItemClickListener(item->{
                 chooseIntentRunner(item);return true;
@@ -3579,12 +3592,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 getPreferences(MODE_PRIVATE).edit().putBoolean("intent-project-knowledge",composeProjectKnowledge).apply();
                 persistIntentDraft();return true;
             });
-        if(new IntentFlow(snapshot).supports(INTENT_GRILL_ME_CAPABILITY)||Boolean.TRUE.equals(composeGrillMe))
-            advanced.add("Grill me").setCheckable(true).setChecked(Boolean.TRUE.equals(composeGrillMe))
-                .setOnMenuItemClickListener(item->{
-                    composeGrillMe=!item.isChecked();item.setChecked(composeGrillMe);
-                    persistIntentDraft();return true;
-                });
+        options.show();
     }
     private String intentRunnerLabel(String id){
         if(id.isEmpty())return "Auto Runner";

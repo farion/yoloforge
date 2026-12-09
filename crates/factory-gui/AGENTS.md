@@ -103,6 +103,7 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Zeile. Kein Einfügen-Icon; Strg+V bleibt verfügbar.
   Ein kleiner Phosphor-Reglerbutton links in der Aktionszeile blendet beide
   Optionszeilen einschließlich der Trennlinie vor der Aktionszeile ein und aus.
+  Direkt rechts daneben bleibt die Checkbox „Grill me“ sichtbar.
   Gespeicherte Intent-Entwürfe haben kein Drei-Punkt-Menü auf der Kachel.
   Ein Papierkorb links in der Aktionszeile des Entwurfs öffnet die Löschbestätigung.
   Die Aktionszeile enthält rechtsbündig genau einen Aktionsbutton, direkt
