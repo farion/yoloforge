@@ -566,11 +566,13 @@ public final class AppFlowTest {
             click("Offen (5)");
             assertFilterTabs(0,"Offen (5)","Archiviert (8)");
             factory.reply("/v1/projects/demo/agents",200,"""
-                {"implementer":[{"id":"intent","title":"Testintent"}],"reviewer":[],"sessions":[],"cleanup":{}}
+                {"implementer":[{"id":"intent","title":"Testintent","key":"DEMO-1"},
+                  {"id":"legacy","title":"Ohne Nummer"}],"reviewer":[],"sessions":[],"cleanup":{}}
                 """);
             click("Navigation öffnen");click("Agenten");
             click("Implementer");
-            View assigned=windowControl("Testintent",false,true);
+            assertNotNull(windowControl("Ohne Nummer",false,true));
+            View assigned=windowControl("DEMO-1: Testintent",false,true);
             tap(center(assigned));waitLabel("Testintent");
         });
     }

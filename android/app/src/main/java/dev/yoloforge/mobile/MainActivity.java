@@ -2044,7 +2044,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void agentAssignments(String title,List<JSONObject> assignments){
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(title).setNegativeButton("Schließen",null);
         if(assignments.isEmpty())dialog.setMessage("Keine aktiven Intents.");
-        else dialog.setItems(assignments.stream().map(a->a.optString("title")).toArray(String[]::new),(d,index)->{
+        else dialog.setItems(assignments.stream().map(a->{
+            String key=a.optString("key",""), name=a.optString("title");
+            return key.isEmpty()?name:key+": "+name;
+        }).toArray(String[]::new),(d,index)->{
             String id=assignments.get(index).optString("id");
             Runnable open=()->{JSONObject ticket=find("tickets",id);if(ticket!=null)openIntentCard(ticket);};
             if(selectedContext(id,null,open))open.run();

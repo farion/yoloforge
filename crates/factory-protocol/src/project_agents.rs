@@ -33,6 +33,8 @@ pub struct DeletionReport { pub error: Option<String> }
 pub struct Assignment {
     pub id: TicketId,
     pub title: String,
+    #[serde(default)]
+    pub key: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
