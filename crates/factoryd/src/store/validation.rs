@@ -459,7 +459,8 @@ fn compatible_review(next: &RunnerCommand, previous: &RunnerCommand) -> bool {
             Some(CommandOutput::Agent { agent }) => match agent.phase {
                 AgentPhase::Succeeded => previous.state == CommandState::Succeeded,
                 AgentPhase::Failed => previous.state == CommandState::Failed
-                    && !matches!(agent.summary.as_str(), factory_protocol::releases::CONTINUATION_NOT_SENT | WORKSPACE_IDENTITY_FAILURE),
+                    && !agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT)
+                    && agent.summary != WORKSPACE_IDENTITY_FAILURE,
                 _ => false,
             },
             _ => false,

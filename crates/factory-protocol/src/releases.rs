@@ -10,7 +10,7 @@ pub const AGENT_SESSION_MISSING: &str = "Release Agent session no longer exists;
 pub const AGENT_LOCATION_CHANGED: &str = "Release Agent session belongs to another checkout; reopening it in the verified target checkout.";
 pub const AGENT_CHECKOUT_UNAVAILABLE: &str = "Release Agent target checkout could not be verified. Check the project’s runner binding and make sure the target branch is checked out there. No prompt was sent.";
 pub const CONTINUATION_NOT_SENT: &str =
-    "[yoloforge:session-stopped]\nOpenCode continuation stopped before sending the prompt; worktree retained. Requeue the intent to start a fresh session.";
+    "[yoloforge:session-stopped]\nOpenCode continuation stopped before sending the prompt; worktree retained.";
 pub const SCRIPT: &str = ".factory/release.sh";
 pub const MANIFEST: &str = ".factory/release.json";
 pub const LOG_LIMIT: usize = 1024 * 1024;
@@ -24,7 +24,7 @@ pub fn unsent_agent_turn(command: &RunnerCommand) -> bool {
         && command.agent_spec.as_ref().is_some_and(|spec| spec.role == AGENT_ROLE)
         && matches!(&command.result, Some(CommandOutput::Agent { agent })
             if agent.phase == AgentPhase::Failed
-                && (matches!(agent.summary.as_str(), CONTINUATION_NOT_SENT | AGENT_CHECKOUT_UNAVAILABLE)
+                && (agent.summary.starts_with(CONTINUATION_NOT_SENT) || agent.summary == AGENT_CHECKOUT_UNAVAILABLE
                     || workspace_identity_failure(&agent.summary)))
 }
 
