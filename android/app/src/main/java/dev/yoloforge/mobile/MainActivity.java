@@ -3809,8 +3809,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             if(live.ticket!=null)intentActionMenu(menu,new IntentFlow(snapshot),live.ticket,false);
             if(live.direct!=null&&!live.direct.optBoolean("release_agent")&&!"archived".equals(live.direct.optString("state"))){
-                String blocked=!online?"Keine Verbindung zur Factory.":!new IntentFlow(snapshot).supports("direct-confirmed-close-v1")?"Factory aktualisieren.":null;
+                IntentFlow flow=new IntentFlow(snapshot);
+                String blocked=!online?"Keine Verbindung zur Factory.":!flow.supports("direct-confirmed-close-v1")?"Factory aktualisieren.":null;
                 menu.action("Direct abschließen …",0,blocked,()->finishDirect(live.direct));
+                if("archiving".equals(live.direct.optString("state"))&&flow.supports("direct-cancel-close-v1"))
+                    menu.action("Session fortsetzen",0,blocked,()->setDirectArchived(live.direct,false));
             }
             if(live.direct!=null&&"archived".equals(live.direct.optString("state"))){
                 JSONObject direct=live.direct;
@@ -4635,9 +4638,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 !online?"Keine Verbindung zur Factory."
                 :flow.promptQuestionBlocker(run)!=null?flow.promptQuestionBlocker(run)
                 :!queued&&IntentFlow.live(run)?"In dieser Session läuft noch ein Auftrag.":null);
-            if(!direct.optBoolean("release_agent")&&"archiving".equals(direct.optString("state")))
-                extraAction("Abschluss offen",online?null:"Keine Verbindung zur Factory.",()->finishDirect(direct));
-            else if(extraAction!=null)extraAction.setVisibility(View.GONE);
         }
         private void updateFactoryNotice(String agent){
             if(factoryNotice!=null&&!agent.equals(factoryNotice.getTag())){
@@ -4854,12 +4854,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }).setOnCancelListener(dialog->{if(childSelected)main.run();}).show();
     }
 
+    private void setDirectArchived(JSONObject direct,boolean archived){
+        try{write("/v1/directs/"+direct.optString("id")+"/archive",newRequest().put("archived",archived));}
+        catch(Exception failure){toast(archived?"Abschluss konnte nicht vorbereitet werden.":"Session konnte nicht fortgesetzt werden.");}
+    }
+
     private void finishDirect(JSONObject direct){
         String path="/v1/directs/"+direct.optString("id");
         if("open".equals(direct.optString("state"))){
-            compactConfirmation("Direct abschließen","Der laufende Turn endet regulär. Weitere Prompts sind bis zur Entscheidung gesperrt. Es wird noch nichts übernommen oder verworfen.",
-                "Abschluss vorbereiten",()->{try{write(path+"/archive",newRequest().put("archived",true));}
-                catch(Exception failure){toast("Abschluss konnte nicht vorbereitet werden.");}});
+            compactConfirmation("Direct abschließen","Der laufende Turn endet regulär. Bis zur Entscheidung oder bis du die Session fortsetzt, sind weitere Prompts gesperrt. Es wird noch nichts übernommen oder verworfen.",
+                "Abschluss vorbereiten",()->setDirectArchived(direct,true));
             return;
         }
         int started=generation;

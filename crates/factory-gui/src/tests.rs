@@ -2648,9 +2648,26 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
     ctx.memory_mut(|mem| mem.request_focus(editor));
     draw(&mut app, vec![egui::Event::Text(prompt.into())]);
-    assert!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", direct.id)))).unwrap());
-    let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
-    let output = draw(&mut app, click_events(button.center()));
+    let enabled_id = egui::Id::new(("test-session-prompt-enabled", direct.id));
+    let button = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
+    assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(true));
+
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = DirectState::Archiving;
+    ctx.data_mut(|d| {
+        d.remove::<bool>(enabled_id);
+        d.remove::<egui::Id>(egui::Id::new("test-task-prompt-id"));
+    });
+    draw(&mut app, vec![]);
+    assert!(ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).is_some());
+    assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(false));
+    draw(&mut app, click_events(button().center()));
+    assert!(app.settings.pending.is_empty());
+    assert_eq!(app.session_prompts[&direct.id].draft.prompt, prompt);
+
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = DirectState::Open;
+    draw(&mut app, vec![]);
+    assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(true));
+    let output = draw(&mut app, click_events(button().center()));
     let [request] = app.settings.pending.as_slice() else { panic!("Expected one Direct prompt"); };
     assert_eq!(request.path, format!("/v1/directs/{}/prompt", direct.id));
     assert_eq!(request.body["prompt"], prompt);

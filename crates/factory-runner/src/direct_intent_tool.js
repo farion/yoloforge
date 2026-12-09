@@ -43,7 +43,7 @@ export default Plugin.define({
       })
       editor.add({
         name: toolName,
-        description: "Propose how to finish this Direct. The turn ends normally; only the user's later GUI confirmation can act on its final Git snapshot.",
+        description: "Propose how to finish this Direct without closing it. The user can keep chatting or choose ‘Direct abschließen …’ in the session menu to review the proposal.",
         options: { codemode: false },
         input: {
           type: "object",
@@ -71,7 +71,7 @@ export default Plugin.define({
             save: [],
             metadata: { direct_intent: { title, prompt, enqueue: false } },
           })
-          return { content: "The proposal was recorded. No changes were adopted or discarded and no Intent was created. Finish the current turn; the user must make the final decision in the GUI." }
+          return { content: "The proposal was recorded. The Direct stays open unless the user has already started closing it. No changes were adopted or discarded and no Intent was created. Tell the user they can keep chatting or open ‘Direct abschließen …’ in the session menu to review and confirm the proposal." }
         },
       })
     })

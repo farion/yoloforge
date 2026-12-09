@@ -155,9 +155,9 @@ impl Store {
         self.mutate(body.request_id, &format!("direct.archive/{id}"), &body, |tx| {
             let mut direct = load(tx, id)?;
             if direct.release_agent { return Err(StoreError::Invalid("Project Engineer cannot be archived here")); }
-            if !body.archived { return Err(StoreError::Invalid("Archived Directs are read-only")); }
-            if direct.state != DirectState::Open { return Ok(direct); }
-            direct.state = DirectState::Archiving;
+            let next = requested_archive_state(direct.state, body.archived)?;
+            if next == direct.state { return Ok(direct); }
+            direct.state = next;
             save(tx, &direct)?;
             event(tx, "direct.state", id.to_string(), &direct)?;
             Ok(direct)
@@ -202,6 +202,15 @@ impl Store {
     }
 }
 
+fn requested_archive_state(state: DirectState, archived: bool) -> Result<DirectState> {
+    match (state, archived) {
+        (DirectState::Open, true) => Ok(DirectState::Archiving),
+        (DirectState::Archiving, false) => Ok(DirectState::Open),
+        (DirectState::Archived, false) => Err(StoreError::Invalid("Archived Directs are read-only")),
+        _ => Ok(state),
+    }
+}
+
 fn finish_preview(tx: &Transaction<'_>, direct: &Direct) -> Result<DirectFinishPreview> {
     if direct.release_agent || direct.state != DirectState::Archiving { return Err(StoreError::WorkConflict); }
     let ready = !busy(tx, direct)?;
@@ -232,7 +241,7 @@ fn finish_preview(tx: &Transaction<'_>, direct: &Direct) -> Result<DirectFinishP
 }
 
 pub(super) fn stage_finish_proposal(tx: &Transaction<'_>, command: &RunnerCommand, q: &Question) -> Result<()> {
-    let mut direct = super::workflow_storage::direct_by_stream(tx,command.stream_id)?.ok_or(StoreError::WorkConflict)?;
+    let direct = super::workflow_storage::direct_by_stream(tx,command.stream_id)?.ok_or(StoreError::WorkConflict)?;
     if direct.release_agent || direct.state == DirectState::Archived || direct.current_command_id != Some(command.id)
         || command.agent_spec.as_ref().is_none_or(|spec|spec.role!=ROLE) { return Err(StoreError::WorkConflict); }
     let payload=&q.external.payload;
@@ -245,9 +254,8 @@ pub(super) fn stage_finish_proposal(tx: &Transaction<'_>, command: &RunnerComman
     tx.execute("INSERT INTO direct_finish_proposals(direct_id,question_id,action,title,summary)
         VALUES($1,$2,$3,$4,$5) ON CONFLICT(direct_id) DO NOTHING",
         params![direct.id.to_string(),q.id.to_string(),action,intent.title,intent.prompt])?;
-    direct.state=DirectState::Archiving;
-    save(tx,&direct)?;
-    event(tx,"direct.state",direct.id.to_string(),&direct)
+    // Recording a suggestion must not lock the prompt or start the close flow.
+    Ok(())
 }
 
 pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, project_id: ProjectId, source: Option<CommandId>, with_changes: bool) -> Result<()> {
@@ -541,4 +549,15 @@ fn validate_intent(intent: &DirectIntent) -> Result<()> {
         return Err(StoreError::Invalid("Invalid Direct Intent text"));
     }
     Ok(())
+}
+
+#[test]
+fn stateless_direct_completion_can_be_cancelled_but_archival_cannot() {
+    use DirectState::*;
+    assert_eq!(requested_archive_state(Open, true).unwrap(), Archiving);
+    assert_eq!(requested_archive_state(Archiving, true).unwrap(), Archiving);
+    assert_eq!(requested_archive_state(Archiving, false).unwrap(), Open);
+    assert_eq!(requested_archive_state(Open, false).unwrap(), Open);
+    assert_eq!(requested_archive_state(Archived, true).unwrap(), Archived);
+    assert!(requested_archive_state(Archived, false).is_err());
 }
