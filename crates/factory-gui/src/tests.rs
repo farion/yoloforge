@@ -3870,9 +3870,12 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
 fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let mut app = fixture();
     let ticket = &app.snapshot.as_ref().unwrap().tickets[0];
-    let assignment = factory_protocol::project_agents::Assignment { id: ticket.id, title: "Assigned intent".into() };
+    let assignment = factory_protocol::project_agents::Assignment {
+        id: ticket.id, title: "Assigned intent".into(), key: "TEST-42".into(),
+    };
+    let legacy = serde_json::from_value(serde_json::json!({"id": TicketId::new(), "title": "Legacy assignment"})).unwrap();
     crate::project_agents::set_test_data(&mut app, factory_protocol::project_agents::ProjectAgents {
-        implementer: vec![assignment], ..Default::default()
+        implementer: vec![assignment, legacy], ..Default::default()
     });
     app.set_page(Page::ProjectActivity);
     let ctx = app.backend.context().clone();
@@ -3892,7 +3895,7 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
         assert!(text.iter().any(|label| label == role), "missing tile: {role}");
         assert!(text.iter().any(|label| label == icon), "missing icon: {role}");
     }
-    assert!(text.iter().any(|label| label == "1 aktiv · im Rahmen eines Intents"));
+    assert!(text.iter().any(|label| label == "2 aktiv · im Rahmen eines Intents"));
     assert!(text.iter().any(|label| label == "0 aktiv · im Rahmen eines Intents"));
     let first = card("orchestrator");
     let second = card("implementer");
@@ -3907,7 +3910,8 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let _ = draw(&mut app, click_events(second.left_center() + egui::vec2(6.0, 0.0)));
     let mut text = Vec::new();
     for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|label| label == "Assigned intent"));
+    assert!(text.iter().any(|label| label == "TEST-42: Assigned intent"));
+    assert!(text.iter().any(|label| label == "Legacy assignment"));
 }
 
 #[test]

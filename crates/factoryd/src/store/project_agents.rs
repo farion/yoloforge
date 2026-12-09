@@ -3,7 +3,7 @@ use factory_protocol::project_agents::{AgentSession, Assignment, CleanupStatus, 
 
 // Current assignments, not recent command history. A question keeps its
 // Implementer assigned; a queued Intent or one handed to Review does not.
-const ASSIGNMENTS: &str = "SELECT t.id,COALESCE(t.intent_title,t.title),a.role
+const ASSIGNMENTS: &str = "SELECT t.id,COALESCE(t.intent_title,t.title),t.key,a.role
     FROM tickets t
     JOIN commands c ON c.id=t.execution_command OR c.id=(SELECT v.reviewer_id FROM validations v
         WHERE v.ticket_id=t.id ORDER BY v.rowid DESC LIMIT 1)
@@ -81,7 +81,7 @@ impl Store {
         let mut result = ProjectAgents::default();
         for row in tx.prepare(ASSIGNMENTS)?.query_map([project.to_string()], |row| {
             Ok((Assignment { id: row.get::<_, String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
-                title: row.get(1)? }, row.get::<_,Option<String>>(2)?))
+                title: row.get(1)?, key: row.get(2)? }, row.get::<_,Option<String>>(3)?))
         })? {
             let (assignment, role) = row?;
             let list = if role.as_deref()==Some("reviewer") {&mut result.reviewer} else {&mut result.implementer};

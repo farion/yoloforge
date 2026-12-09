@@ -209,8 +209,13 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             });
             match assignments {
                 Some(list) if !list.is_empty() => {
+                    ui.set_width(360.0_f32.min(design::dialog_content_size(ui.ctx().content_rect().size()).x));
                     egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                        for intent in list { if ui.button(&intent.title).clicked() { selected = Some(intent.id); } }
+                        for intent in list {
+                            let label = if intent.key.is_empty() { intent.title.clone() }
+                                else { format!("{}: {}", intent.key, intent.title) };
+                            if design::picker_row(ui, &label, false).clicked() { selected = Some(intent.id); }
+                        }
                     });
                 }
                 Some(_) => { ui.label(crate::tr!("Keine aktiven Intents.")); }
