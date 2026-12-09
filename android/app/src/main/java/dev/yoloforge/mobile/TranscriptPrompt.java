@@ -13,15 +13,23 @@ final class TranscriptPrompt {
         static Metadata from(JSONObject spec){
             if(spec==null)return null;
             String role=IntentFlow.field(spec,"role"), prompt=IntentFlow.field(spec,"prompt");
+            String original=IntentFlow.field(spec,"user_prompt");
             boolean automatic=!spec.optBoolean("manual_turn");
             boolean factoryRole=automatic&&FACTORY_ROLES.contains(role);
-            boolean factoryOrder=automatic&&switch(role){
-                case "", "implementer", "orchestrator", "orchestrator-question", "orchestrator-memory",
-                     "reviewer", "supervisor", "memorizer" -> true;
-                case "merger" -> spec.isNull("user_prompt")&&!prompt.isBlank();
+            // A user prompt stays blue even when the execution adds Factory instructions.
+            boolean hasAttachments=hasAttachments(spec,"images")||hasAttachments(spec,"files");
+            boolean factoryOrder=automatic&&original.isEmpty()&&!hasAttachments&&switch(role){
+                case "", "implementer" -> !spec.isNull("user_prompt");
+                case "orchestrator", "orchestrator-question", "orchestrator-memory",
+                     "reviewer", "supervisor", "memorizer", "merger" -> true;
                 default -> false;
             };
-            return new Metadata(prompt,IntentFlow.field(spec,"user_prompt"),factoryRole,factoryOrder);
+            return new Metadata(prompt,original,factoryRole,factoryOrder);
+        }
+
+        private static boolean hasAttachments(JSONObject spec,String key){
+            var attachments=spec.optJSONArray(key);
+            return attachments!=null&&attachments.length()>0;
         }
 
         Parts split(String text){

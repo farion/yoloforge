@@ -41,7 +41,8 @@ pub(super) fn for_ids(db: &Connection,requested: &[CommandId]) -> Result<Vec<Run
     let mut statement=db.prepare(&format!("SELECT {HEADER} FROM commands WHERE id=ANY($1::text[])"))?;
     let mut commands=statement.query_map(values.clone(),header)?
         .map(|row|row.map(|command|(command.id,command))).collect::<pg::Result<BTreeMap<_,_>>>()?;
-    let mut statement=db.prepare(&format!("SELECT {AGENT_COLUMNS} FROM command_agents WHERE command_id=ANY($1::text[])"))?;
+    let mut statement=db.prepare(&format!("SELECT {AGENT_COLUMNS}, {AGENT_WITHOUT_USER_INPUT} AS without_user_input
+        FROM command_agents WHERE command_id=ANY($1::text[])"))?;
     for row in statement.query_map(values.clone(),|row|Ok((row.get::<_,String>("command_id")?,AgentSpec {
         role:row.get("role")?,read_only:row.get("read_only")?,factory_handoff:row.get("factory_handoff")?,
         discussion:row.get("discussion")?,manual_turn:row.get("manual_turn")?,defer_publication:row.get("defer_publication")?,
@@ -53,7 +54,9 @@ pub(super) fn for_ids(db: &Connection,requested: &[CommandId]) -> Result<Vec<Run
         })).transpose()?,
         prompt:markers(row.get("merge_source")?,row.get("merge_recovery")?,row.get("reviewed_merger")?),
         profile:ExecutionProfile {provider_id:row.get("provider_id")?,model_id:row.get("model_id")?,..Default::default()},
-        user_prompt:None,repo_skills:None,factory_skills:Vec::new(),local_mcps:Vec::new(),remote_mcps:Vec::new(),
+        // Preserve the empty sentinel, but never expose the original text here.
+        user_prompt:(row.get::<_,Option<bool>>("without_user_input")? == Some(true)).then(String::new),
+        repo_skills:None,factory_skills:Vec::new(),local_mcps:Vec::new(),remote_mcps:Vec::new(),
         files:Vec::new(),images:Vec::new(),
     })))? {
         let (id,agent)=row?;

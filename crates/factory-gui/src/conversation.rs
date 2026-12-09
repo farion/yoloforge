@@ -2058,16 +2058,6 @@ fn show_reviewer_decision(ui: &mut egui::Ui, decision: &ReviewerDecision) {
     }
 }
 
-fn is_factory_prompt(spec: &AgentSpec) -> bool {
-    !spec.manual_turn && match spec.role.as_str() {
-        "" | "implementer" | "orchestrator" | "orchestrator-question" | "orchestrator-memory"
-        | "reviewer" | "supervisor" | "memorizer" => true,
-        // Merger also accepts user turns. Use the full command, not the list placeholder.
-        MERGER_ROLE => spec.user_prompt.is_none() && !spec.prompt.trim().is_empty(),
-        _ => false,
-    }
-}
-
 fn message_content(
     ui: &mut egui::Ui,
     app: &mut App,
@@ -2106,7 +2096,19 @@ fn message_content(
     });
     let agent_spec=owner.or_else(||snapshot.as_ref().and_then(|s|s.commands.iter().find(|c|c.id==command)))
         .and_then(|c|c.agent_spec.as_ref());
-    let factory_prompt = user && owner.and_then(|c| c.agent_spec.as_ref()).is_some_and(is_factory_prompt);
+    let factory_prompt = user && owner.is_some_and(|c| c.agent_spec.as_ref().is_some_and(|spec| {
+        let user_input = if !spec.files.is_empty() || !spec.images.is_empty() {
+            Some(true)
+        } else {
+            // Compact Merger entries omit nonempty user text; only a full
+            // execution can treat an absent original as no user input.
+            spec.user_prompt.as_ref().map(|text| !text.is_empty()).or_else(|| {
+                (spec.role == MERGER_ROLE && app.tabs.iter().any(|tab| tab.execution_details.contains_key(&c.id)))
+                    .then_some(false)
+            })
+        };
+        is_factory_generated_prompt(&spec.role, spec.manual_turn, user_input)
+    }));
     let review_reply = can_show_decision && agent_spec.is_some_and(|spec| spec.role == "reviewer");
     let orchestrator_reply = can_show_decision && agent_spec.is_some_and(|spec|
         !spec.manual_turn && matches!(spec.role.as_str(), "orchestrator" | "orchestrator-question" | "orchestrator-memory"));
@@ -3272,6 +3274,45 @@ mod tests {
             }
         }
         assert_eq!(output.shapes.iter().map(|shape| bars(&shape.shape)).sum::<usize>(), 2);
+    }
+
+    #[test]
+    fn transcript_bars_follow_prompt_origin_not_factory_instructions() {
+        for (role, original, manual, own_message, expected) in [
+            ("", Some("Mein Intent"), false, true, BLUE),
+            ("implementer", None, false, true, BLUE),
+            ("implementer", Some(""), false, true, PURPLE),
+            ("implementer", Some(""), true, true, BLUE),
+            ("merger", Some("Mein Intent"), false, true, BLUE),
+            ("merger", Some(""), false, true, PURPLE),
+            ("reviewer", None, false, false, BLUE),
+        ] {
+            let mut app = crate::tests::fixture();
+            let ctx = app.backend.context().clone();
+            let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+            let spec = command.agent_spec.as_mut().unwrap();
+            spec.role = role.into();
+            spec.manual_turn = manual;
+            spec.user_prompt = original.map(str::to_owned);
+            let command = command.id;
+            let id = if own_message { agent_message_id(command) } else { "native-user-message".into() };
+            let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                message: json!({"id":id,"type":"user","text":"Mein Intent\nFactory workflow handoff:"}) };
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { message(ui, &mut app, command, &entry, false); });
+            });
+            fn markers(shape: &egui::epaint::Shape, colors: &mut Vec<Color32>) {
+                match shape {
+                    egui::epaint::Shape::Vec(children) => children.iter().for_each(|shape| markers(shape, colors)),
+                    egui::epaint::Shape::Rect(rect) if rect.rect.width() == USER_MARKER_WIDTH
+                        && (rect.fill == BLUE || rect.fill == PURPLE) => colors.push(rect.fill),
+                    _ => (),
+                }
+            }
+            let mut colors = Vec::new();
+            output.shapes.iter().for_each(|shape| markers(&shape.shape, &mut colors));
+            assert_eq!(colors, [expected], "{role:?} {original:?} manual={manual} own_message={own_message}");
+        }
     }
 
     #[test]

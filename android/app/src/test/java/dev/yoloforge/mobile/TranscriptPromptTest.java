@@ -1,5 +1,6 @@
 package dev.yoloforge.mobile;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -10,6 +11,7 @@ public final class TranscriptPromptTest {
         String factory="\n\nProject execution profile:\nTest command: ./test\n\nComplete this Intent.\n";
         String handoff="\nFactory workflow handoff:\nReturn this Intent.\n";
         var metadata=TranscriptPrompt.Metadata.from(new JSONObject().put("prompt",original+factory).put("user_prompt",original));
+        assertFalse(metadata.factoryOrder());
         assertEquals(new TranscriptPrompt.Parts(original,factory+handoff),metadata.split(original+factory+handoff));
     }
 
@@ -27,5 +29,15 @@ public final class TranscriptPromptTest {
         assertTrue(TranscriptPrompt.Metadata.from(spec).factoryOrder());
         assertFalse(TranscriptPrompt.Metadata.from(spec.put("user_prompt","Prüfen")).factoryOrder());
         assertFalse(TranscriptPrompt.Metadata.from(spec.put("role","direct")).factoryOrder());
+    }
+
+    @Test public void initialIntentsAndManualTurnsAreNotFactoryOrders()throws Exception{
+        var spec=new JSONObject().put("role","implementer").put("prompt","Intent mit Factory-Anweisungen");
+        assertFalse(TranscriptPrompt.Metadata.from(spec).factoryOrder());
+        assertFalse(TranscriptPrompt.Metadata.from(spec.put("user_prompt","Intent")).factoryOrder());
+        assertTrue(TranscriptPrompt.Metadata.from(spec.put("user_prompt","")).factoryOrder());
+        assertFalse(TranscriptPrompt.Metadata.from(spec.put("files",new JSONArray().put(new JSONObject()))).factoryOrder());
+        spec.remove("files");
+        assertFalse(TranscriptPrompt.Metadata.from(spec.put("manual_turn",true)).factoryOrder());
     }
 }

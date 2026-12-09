@@ -1,4 +1,5 @@
 use super::*;
+use super::command_storage::AGENT_WITHOUT_USER_INPUT;
 
 impl Store {
     pub fn task_history(&self, id: TicketId, before: Option<u64>) -> Result<TaskHistoryPage> {
@@ -12,7 +13,7 @@ impl Store {
         }
         // Consult the assignment journal, not all commands on a reused session.
         let mut statement = db.prepare(
-            "WITH assigned_commands(id) AS (
+            &format!("WITH assigned_commands(id) AS (
                 SELECT r.prepare_id FROM scheduler_runs r WHERE r.ticket_id=$1
                   AND r.rowid=(SELECT MIN(first.rowid) FROM scheduler_runs first WHERE first.prepare_id=r.prepare_id)
                 UNION SELECT agent_id FROM scheduler_runs WHERE ticket_id=$1 AND agent_id IS NOT NULL
@@ -38,7 +39,10 @@ impl Store {
                       action, outcome, reason, bool_flag,
                       CASE WHEN kind='command.created' AND command_kind='run_agent'
                            THEN (SELECT manual_turn FROM command_agents WHERE command_agents.command_id=e.command_id)
-                      END
+                       END,
+                       CASE WHEN kind='command.created' AND command_kind='run_agent'
+                            THEN (SELECT {AGENT_WITHOUT_USER_INPUT} FROM command_agents WHERE command_agents.command_id=e.command_id)
+                       END
                FROM events e
                WHERE sequence<$2
                  AND sequence>=COALESCE((SELECT MAX(sequence) FROM events
@@ -53,7 +57,7 @@ impl Store {
                       'validation.failed','validation.uncertain','validation.limit','validation.retry_queued',
                          'publication.recovered','publication.retry_queued','publication.recovery_failed','intent.action','implementation.restart','publication.manually_approved',
                       'supervisor.evaluation','memory.evaluation','intent.draft_reset_requested','intent.returned_to_draft')
-             ORDER BY sequence DESC NULLS LAST LIMIT 101",
+              ORDER BY sequence DESC NULLS LAST LIMIT 101"),
         )?;
         let rows = statement.query_map(
             params![id, before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],
@@ -74,6 +78,7 @@ impl Store {
                     .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
                 bool_flag: row.get(13)?,
                 manual_turn: row.get(14)?,
+                without_user_input: row.get(15)?,
             }),
         )?.collect::<std::result::Result<Vec<_>, _>>()?;
         let next_before = (rows.len() > 100).then(|| rows[99].sequence);
@@ -120,6 +125,7 @@ struct HistoryRow {
     reason: Option<String>,
     bool_flag: Option<bool>,
     manual_turn: Option<bool>,
+    without_user_input: Option<bool>,
 }
 
 fn factory_order(row: &HistoryRow) -> Option<FactoryOrderKind> {
@@ -132,10 +138,12 @@ fn factory_order(row: &HistoryRow) -> Option<FactoryOrderKind> {
         return None;
     }
     match row.command_kind.as_deref()? {
-        "run_agent" if row.direct_merge == Some(true)
-            || row.agent_role.as_deref() == Some(APPROVED_PUBLICATION_ROLE) => Some(Deterministic),
-        "run_agent" if row.manual_turn == Some(false)
-            && row.agent_role.as_deref() != Some(factory_protocol::directs::ROLE) => Some(Prompt),
+        "run_agent" if row.manual_turn == Some(false) && row.without_user_input != Some(false)
+            && (row.direct_merge == Some(true)
+                || row.agent_role.as_deref() == Some(APPROVED_PUBLICATION_ROLE)) => Some(Deterministic),
+        "run_agent" if row.manual_turn == Some(false) && is_factory_generated_prompt(
+            row.agent_role.as_deref().unwrap_or_default(), false, row.without_user_input.map(|value| !value),
+        ) => Some(Prompt),
         "prepare_workspace" | "checkpoint" | "review_checkpoint" | "integrate_review" | "target_git" => Some(Deterministic),
         _ => None,
     }
@@ -273,6 +281,7 @@ mod tests {
             reason: None,
             bool_flag: None,
             manual_turn: None,
+            without_user_input: None,
         }
     }
 
@@ -300,13 +309,21 @@ mod tests {
         row.entity_state = Some("pending".into());
         assert_eq!(factory_order(&row), None);
         row.kind = "command.created".into();
+        row.manual_turn = Some(false);
+        row.without_user_input = Some(true);
         assert_eq!(factory_order(&row), Some(FactoryOrderKind::Deterministic));
         row.direct_merge = Some(false);
-        row.manual_turn = Some(false);
         assert_eq!(factory_order(&row), Some(FactoryOrderKind::Prompt));
+        row.without_user_input = Some(false);
+        assert_eq!(factory_order(&row), None, "user prompt to the Merger");
+        row.agent_role = None;
+        assert_eq!(factory_order(&row), None, "intent with appended Factory instructions");
+        row.without_user_input = None;
+        assert_eq!(factory_order(&row), None, "legacy user intent without explicit origin");
+        row.without_user_input = Some(true);
+        assert_eq!(factory_order(&row), Some(FactoryOrderKind::Prompt), "automatic Implementer follow-up");
         row.manual_turn = Some(true);
         assert_eq!(factory_order(&row), None);
-        row.agent_role = None;
         row.command_kind = Some("target_git".into());
         assert_eq!(factory_order(&row), Some(FactoryOrderKind::Deterministic));
         assert!(summarize(&row).is_some());

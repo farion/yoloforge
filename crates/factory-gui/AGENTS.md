@@ -184,8 +184,10 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Lesefluss. Unter abgeschlossenen Antworten dezent Modell, Dauer und tok/s
   anzeigen, soweit die Nachricht die Daten enthält.
   Eingaben erhalten oben und unten jeweils eine hinterlegte Leerzeile in echter
-  Monospace-Zeilenhöhe. Der blaue Marker ist 6 pt breit und hat exakt dieselbe
-  obere und untere Kante wie der Hintergrund. Auch Eingaben haben kein Menü.
+  Monospace-Zeilenhöhe. Der Marker ist 6 pt breit und hat exakt dieselbe
+  obere und untere Kante wie der Hintergrund. Nutzereingaben bleiben auch mit
+  ergänzten Factory-Anweisungen blau; nur Factory-Aufträge erhalten lila Marker.
+  Auch Eingaben haben kein Menü.
    In der OpenCode-Ansicht kein „Ansicht und Archiv“-Button; Archivexport und
    technische Details gehören in die Verwaltungsmenüs.
   Toolblöcke dezent grau hinterlegen, Aufruf und Ausgabe in Grautönen. Keine

@@ -805,6 +805,22 @@ pub struct AgentSpec {
     pub profile: ExecutionProfile,
 }
 
+/// Classify the origin of a prompt, not the role of the agent executing it.
+/// `None` means no explicit origin was stored. For an Implementer that's
+/// also the legacy shape of an unmodified user prompt, so only an explicit
+/// absence of user input (`Some(false)`) identifies a Factory prompt.
+pub fn is_factory_generated_prompt(role: &str, manual_turn: bool, user_input: Option<bool>) -> bool {
+    if manual_turn || user_input == Some(true) {
+        return false;
+    }
+    match role {
+        "" | "implementer" | MERGER_ROLE => user_input == Some(false),
+        "orchestrator" | "orchestrator-question" | "orchestrator-memory"
+        | "reviewer" | "supervisor" | "memorizer" => true,
+        _ => false,
+    }
+}
+
 pub const FACTORY_HANDOFF_ACTION: &str = "factory_handoff";
 
 pub fn agent_can_handoff(command: &RunnerCommand) -> bool {
