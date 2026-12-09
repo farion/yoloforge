@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn new_intent_dialog_centers_its_project_logo_on_the_title() {
+    fn new_intent_dialog_centers_its_project_logo_without_moving_the_header() {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let mut other_project = snapshot.projects[0].clone();
@@ -367,6 +367,15 @@ mod tests {
         let project = other_project.id;
         snapshot.projects.push(other_project);
         let mut dialog = Dialog::task(app.server.clone(), project, None);
+        let Dialog::Task(task) = &dialog else { unreachable!() };
+        let modal_id = egui::Id::new(("factory-task", task.id));
+        let ctx = app.backend.context().clone();
+        let header_geometry = |title: egui::Pos2| {
+            let top = ctx.memory(|m| m.area_rect(modal_id)).unwrap().top();
+            let rect = |name| ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(name))).unwrap();
+            let close = rect("test-dialog-close-rect");
+            ([title.y - top, close.center().y - top, rect("test-task-prompt").top() - top], close)
+        };
 
         let logo_rect = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Rect(shape) if shape.brush.is_some() && shape.rect.size() == egui::Vec2::splat(28.0) => Some(shape.rect),
@@ -387,11 +396,18 @@ mod tests {
         };
         assert!((heading.x - image.right() - 8.0).abs() <= 1.0, "{image:?} vs {heading:?}");
         assert!((ink.center().y - image.center().y).abs() <= 1.5, "{image:?} vs {ink:?}");
+        let (with_logo, close) = header_geometry(heading);
+        assert!((image.center().y - close.center().y).abs() <= 1.0, "{image:?} vs {close:?}");
 
         Arc::make_mut(app.snapshot.as_mut().unwrap()).projects.last_mut().unwrap().logo = None;
         let output = render(&mut dialog, &mut app, vec![]);
         assert!(logo_rect(&output).is_none());
-        assert!((title(&output).0.x - image.left()).abs() <= 1.0);
+        let (plain_title, _) = title(&output);
+        assert!((plain_title.x - image.left()).abs() <= 1.0);
+        let (without_logo, _) = header_geometry(plain_title);
+        for ((with, without), element) in with_logo.into_iter().zip(without_logo).zip(["title", "X", "prompt"]) {
+            assert!((with - without).abs() <= 1.0, "The logo moved the {element}: {with} vs {without}");
+        }
     }
 
     #[test]
