@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloForge Factory API",
-    "version": "0.2.56",
+    "version": "0.2.57",
     "description": "Factory control API, runner protocol, SSE and MCP relay. All non-public control requests require Bearer credentials and x-factory-protocol: 1. Admin has full access; operators cannot access /v1/devices or /v1/runners; runner devices are limited to registration and their own runner prefix. Mutations use request_id and expected revisions where specified by their DTO. Dynamic responses are intentionally unconstrained; see x-rust-handler and linked source."
   },
   "servers": [
