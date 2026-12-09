@@ -162,6 +162,7 @@ pub fn router_with_shutdown(
         .route("/v1/desktop/events/stream", get(live::desktop_event_stream))
         .route("/v1/events/{id}", get(desktop::event_payload))
         .route("/v1/tasks/{id}", get(desktop::task_payload).delete(desktop::delete_failed_task))
+        .route("/v1/tasks/{id}/settings", get(desktop::intent_settings))
         .route("/v1/tasks/{id}/inactive", axum::routing::delete(desktop::delete_inactive_task))
         .route("/v1/tasks/{id}/intent", axum::routing::delete(desktop::delete_task))
         .route("/v1/tasks/{id}/history", get(desktop::task_history))

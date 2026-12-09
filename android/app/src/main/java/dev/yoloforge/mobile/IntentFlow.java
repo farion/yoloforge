@@ -429,6 +429,11 @@ final class IntentFlow {
     PhaseTab integrationTab(JSONObject ticket){
         return phaseTabs(ticket).stream().filter(tab->tab.phase()==RunPhase.MERGER).findFirst().orElse(null);
     }
+    boolean hasIntegration(JSONObject ticket){
+        JSONObject context=child(snapshot,"_intent_context");
+        return ticket!=null&&(integrationTab(ticket)!=null||field(ticket,"id").equals(field(child(context,"intent"),"id"))
+            &&child(context,"integration")!=null);
+    }
     private JSONObject publicationSource(JSONObject command){
         String stream=field(command,"stream_id");
         Set<String> seen=new HashSet<>();

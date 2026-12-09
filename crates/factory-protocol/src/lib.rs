@@ -1075,6 +1075,15 @@ pub struct TaskEdit {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_mcps: Vec<String>,
 }
+/// Saved Intent options, read without entering edit mode or taking an edit lock.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IntentSettings {
+    pub revision: Revision,
+    pub include_project_knowledge: bool,
+    pub grill_me: bool,
+    pub local_mcps: Vec<String>,
+    pub models: Option<models::TaskModels>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PauseProject {

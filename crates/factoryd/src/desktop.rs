@@ -401,6 +401,10 @@ pub(super) async fn event_payload(State(app): State<App>, Path(id): Path<u64>) -
 pub(super) async fn task_payload(State(app): State<App>, Path(id): Path<TicketId>) -> Response {
     db_call(RequestId::new(), move || app.store.task_payload(id)).await
 }
+
+pub(super) async fn intent_settings(State(app): State<App>, Path(id): Path<TicketId>) -> Response {
+    db_call(RequestId::new(), move || app.store.intent_settings(id)).await
+}
 pub(super) async fn intent_archive(
     State(app): State<App>, Path(id): Path<ProjectId>, Query(query): Query<IntentArchiveQuery>,
 ) -> Response {

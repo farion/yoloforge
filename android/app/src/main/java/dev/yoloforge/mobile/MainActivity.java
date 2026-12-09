@@ -1682,8 +1682,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Set<String> linked=new HashSet<>();
         if(run!=null)linked.add(run.optString("id"));
         if(IntentFlow.state(ticket)!=IntentState.Draft){
-            button("Orchestrator",()->intentAgentLog(ticket,"orchestrator",()->intentDetails(ticket)));
-            button("Integrator",()->openIntentIntegration(ticket,()->intentDetails(ticket)));
+            button("Orchestrator",()->openOrchestrator(ticket,()->intentDetails(ticket)));
+            if(flow.hasIntegration(ticket))button("Integrator",()->openIntentIntegration(ticket,()->intentDetails(ticket)));
             sectionLabel(page,"Verlauf");
             LinearLayout timeline=new LinearLayout(this);timeline.setOrientation(LinearLayout.VERTICAL);page.addView(timeline);
             loadIntentHistory(ticket,0,timeline,()->intentDetails(ticket),linked);
@@ -2086,53 +2086,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         IntentFlow.PhaseTab phase=new IntentFlow(snapshot).integrationTab(ticket);
         session(phase==null?null:phase.shown(null).run(),ticket,back,-1,true);
     }
-    private void intentAgentLog(JSONObject ticket,String role,Runnable back){
-        conversationScreen("orchestrator".equals(role)?"Orchestrator":"Integrator",back,find("projects",ticket.optString("project_id")));
-        ConversationViewport viewport=(ConversationViewport)pageBody;
-        viewport.setBackgroundColor(android.graphics.Color.BLACK);
-        viewport.scroll.pauseFollowing();
-        LinearLayout transcript=conversationTranscript();
-        LinearLayout timeline=column();transcript.addView(timeline);
-        readIntentAgentLog(ticket.optString("id"),role,0,timeline,viewport);
-    }
-    private void readIntentAgentLog(String ticket,String role,long before,LinearLayout timeline,
-                                    ConversationViewport viewport){
-        int started=generation;
-        if(before==0){viewport.scroll.setVisibility(View.INVISIBLE);viewport.showLoading(true);}
-        background(()->{
-            try{
-                JSONObject data=api().request("GET","/v1/tasks/"+ticket+"/agent-log/"+role+(before==0?"":"?before="+before),null);
-                ui(()->{
-                    if(generation!=started)return;
-                    if(before==0){
-                        viewport.scroll.pauseFollowing();
-                        viewport.scroll.setVisibility(View.VISIBLE);viewport.showLoading(false);
-                    }
-                    List<JSONObject> entries=records(data.optJSONArray("entries"));
-                     if(before==0&&entries.isEmpty())intentIntegrationLabel(timeline,"Noch keine Einträge.",MUTED);
-                    for(JSONObject entry:entries){
-                        LinearLayout row=column();OpenCodeTranscript.insetLog(row);
-                        row.addView(OpenCodeTranscript.mono(this,date(entry.optLong("created_unix_ms")),MUTED));
-                        int color=switch(entry.optString("level")){
-                            case "success" -> GREEN;case "warning" -> AMBER;case "error" -> RED;default -> TEXT;
-                        };
-                        row.addView(OpenCodeTranscript.mono(this,entry.optString("message"),color));
-                        row.addView(OpenCodeTranscript.mono(this," ",TEXT));
-                        timeline.addView(row,0);
-                    }
-                    long next=data.optLong("next_before");
-                    if(next>0){
-                        Button older=FactoryStyle.button(this,"Ältere Einträge laden",false);timeline.addView(older,0);
-                         older.setOnClickListener(v->{timeline.removeView(older);readIntentAgentLog(ticket,role,next,timeline,viewport);});
-                    }
-                });
-            }catch(Exception failure){ui(()->{if(generation==started){
-                if(before==0){viewport.scroll.setVisibility(View.VISIBLE);viewport.showLoading(false);}
-                reportReadFailure(failure,"Intent-Log konnte nicht geladen werden.");
-                Button retry=FactoryStyle.button(this,"Erneut versuchen",false);timeline.addView(retry,0);
-                 retry.setOnClickListener(v->{timeline.removeView(retry);readIntentAgentLog(ticket,role,before,timeline,viewport);});
-            }});}
-        });
+    private void openOrchestrator(JSONObject ticket,Runnable back){
+        session(null,ticket,back,-1,false,IntentPane.ORCHESTRATOR);
     }
     private JSONObject intentIntegrationData(JSONObject owner){
         JSONObject context=IntentFlow.child(snapshot,"_intent_context");
@@ -2449,13 +2404,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return;
         }
         String id=ticket.optString("id");
-        IntentFlow flow=new IntentFlow(snapshot);
-        JSONObject run=flow.currentRun(ticket);
+        JSONObject run=new IntentFlow(snapshot).currentRun(ticket);
         if(run!=null||finishedIntent(ticket)){session(run,ticket,this::project);return;}
         // Archived pages only carry the Intent row, not its execution context.
         if(!IntentFlow.field(ticket,"execution_command").isEmpty()&&
             !selectedContext(id,null,()->{JSONObject loaded=find("tickets",id);if(loaded!=null)openIntentCard(loaded);}))return;
-        intentDetails(ticket);
+        session(null,ticket,this::project);
     }
     private static boolean finishedIntent(JSONObject ticket){
         return ticket!=null&&List.of("done","cancelled").contains(IntentFlow.state(ticket).lifecycle);
@@ -3657,10 +3611,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void session(JSONObject latest,JSONObject ticket,Runnable back,long implementationRevision) {
         session(latest,ticket,back,implementationRevision,ticket!=null&&latest!=null&&IntentFlow.RunPhase.of(latest)==IntentFlow.RunPhase.MERGER);
     }
+    private enum IntentPane { SESSION, INTENT, ORCHESTRATOR }
     private void session(JSONObject latest,JSONObject ticket,Runnable back,long implementationRevision,boolean integrator) {
-        if(ticket!=null&&latest!=null&&IntentFlow.RunPhase.of(latest)==IntentFlow.RunPhase.ORCHESTRATOR){
-            intentAgentLog(ticket,"orchestrator",back);return;
-        }
+        session(latest,ticket,back,implementationRevision,integrator,IntentPane.SESSION);
+    }
+    private void session(JSONObject latest,JSONObject ticket,Runnable back,long implementationRevision,boolean integrator,IntentPane pane) {
         String selectedTicket=ticket==null?null:ticket.optString("id");
         String selectedRun=latest==null?null:latest.optString("id");
         if(ticket==null&&selectedRun!=null&&!selectedContext(null,IntentFlow.root(latest),
@@ -3676,8 +3631,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout header=(LinearLayout)surface.getChildAt(0);
         LinearLayout info=conversationControls(),transcript=conversationTranscript();
         info.setPadding(dp(14),dp(14),dp(14),dp(8));info.setBackgroundColor(PANEL);
-        LiveConversation live=new LiveConversation(id,null,back,transcript,followsRun(flow,latest,ticket));
+        boolean routing=ticket!=null&&latest!=null&&IntentFlow.RunPhase.of(latest)==IntentFlow.RunPhase.ORCHESTRATOR;
+        LiveConversation live=new LiveConversation(routing?"":id,null,back,transcript,followsRun(flow,latest,ticket));
         live.integrator=integrator;
+        live.intentPane=pane;
         live.titleStatus=statusPill(this,"",MUTED);
         live.titleStatus.setMaxWidth(dp(104));
         truncate(live.titleStatus);
@@ -3781,7 +3738,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         OverflowMenu.bind(actions,menu->{
             String optionsBlocked=!online?"Keine Verbindung zur Factory.":live.initialOptions!=null&&live.direct!=null&&live.direct.isNull("selection")?null:
                 !new IntentFlow(snapshot).supports("session-options-v1")?"Factory aktualisieren.":
-                live.run==null||live.direct!=null&&!"open".equals(live.direct.optString("state"))?
+                live.run==null||live.showingOrchestrator()||live.intentPane==IntentPane.INTENT||live.direct!=null&&!"open".equals(live.direct.optString("state"))?
                     "Für diese Ansicht können keine Session-Einstellungen gespeichert werden.":null;
             menu.action("Modell ändern",0,optionsBlocked,()->openSessionOptions(live,true));
             menu.action("MCPs ändern",0,optionsBlocked,()->openSessionOptions(live,false));
@@ -3790,7 +3747,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(editor!=null&&editor.answerAction==null&&editor.input.isEnabled()&&editor.container.getVisibility()==View.VISIBLE)
                 addAttachmentActions(menu,14,editor.images,editor.files,()->{editor.update.run();editor.persist.run();});
             if(live.ticket!=null&&!finishedIntent(live.ticket))
-                menu.action("Intent-Details",()->{
+                menu.action("Intent-Verlauf und Aktionen",()->{
                     intentDetails(live.ticket);
                 });
             if(finishedIntent(live.ticket)&&online&&new IntentFlow(snapshot).supports("delete-intent-v2"))
@@ -3915,6 +3872,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final LinearLayout messages=column(),questions,extra;
         private final TextView emptyArchive=label(MainActivity.this,"Für diesen Lauf ist kein OpenCode-Verlauf gespeichert.",14,MUTED);
         private boolean integrator;
+        private IntentPane intentPane=IntentPane.SESSION;
+        private JSONObject intentPayload,intentSettings;
+        private String intentReadError="",passiveRenderKey="";
         private final Map<Long,JSONObject> integrationLog=new HashMap<>();
         private long integrationBefore,integrationLogReadAt;
         private boolean integrationLogFailed;
@@ -4031,7 +3991,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(olderRequested){readOlder();return;}
             final boolean manual=forceNext;forceNext=false;
             boolean active=thinking.active()||IntentFlow.live(run)||reply!=null||reopeningRevision>0
-                ||integrator;
+                ||integrator||showingOrchestrator();
             // A known Overview run can load its first history page from cached metadata.
             final boolean readSnapshot=snapshotNext||manual||!cachedFirst&&(snapshotEvents==null||!snapshotEvents.connected()
                 ||active&&android.os.SystemClock.elapsedRealtime()-snapshotReadAt>=5000);
@@ -4040,6 +4000,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             inFlight=true;
             String ticketId=openTicket,selectedId=selected;
             boolean readLog=integrator&&(manual||android.os.SystemClock.elapsedRealtime()>=integrationLogReadAt);
+            boolean showIntent=intentPane==IntentPane.INTENT;
+            boolean showOrchestrator=intentPane==IntentPane.ORCHESTRATOR;
+            JSONObject priorPayload=intentPayload,priorSettings=intentSettings;
+            String priorError=intentReadError;
+            long logReadAt=integrationLogReadAt;
             boolean followSelected=follow;
             long restartRevision=reopeningRevision;
             boolean restartImplementation=reopeningImplementation;
@@ -4067,7 +4032,43 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         &&"Implementer".equals(IntentFlow.runRole(restartedRun)):IntentFlow.discussion(restartedRun);
                     if(restartStarted)observed=restartedRun;
                     IntentFlow.PhaseTab merger=integrator&&currentTicket!=null?flow.integrationTab(currentTicket):null;
-                    JSONObject latest=integrator?(merger==null?null:merger.shown(null).run()):observed;
+                     JSONObject latest=integrator?(merger==null?null:merger.shown(null).run()):observed;
+                     boolean orchestrator=showOrchestrator||!showIntent&&!integrator&&restartRevision==0&&currentTicket!=null
+                         &&(latest==null||IntentFlow.RunPhase.of(latest)==IntentFlow.RunPhase.ORCHESTRATOR);
+                     if(currentTicket!=null&&(showIntent||orchestrator)){
+                         JSONObject payload=priorPayload,settings=priorSettings,log=null;
+                         String error=priorError;
+                         long revision=currentTicket.optLong("revision");
+                         boolean refreshLog=orchestrator&&(manual||android.os.SystemClock.elapsedRealtime()>=logReadAt);
+                         try{
+                             if(showIntent&&(manual||error.isEmpty())){
+                                 error="";
+                                 if(manual||payload==null||payload.optLong("revision")<revision)
+                                     payload=client.request("GET","/v1/tasks/"+ticketId,null);
+                                 if(manual||settings==null||settings.optLong("revision")<revision)
+                                     settings=client.request("GET","/v1/tasks/"+ticketId+"/settings",null);
+                             }else if(refreshLog){log=readIntentLog(client,ticketId,"orchestrator",0);error="";}
+                         }catch(InterruptedException cancelled){return;}
+                         catch(Exception failure){error=showIntent?"Intent-Details konnten nicht vollständig geladen werden.":"Orchestrator-Verlauf konnte nicht geladen werden.";}
+                         JSONObject loadedPayload=payload,loadedSettings=settings,loadedLog=log;
+                         String readError=error;
+                         ui(()->{
+                             if(liveConversation!=this||!foreground){finish();return;}
+                             if(snapshotLoaded){
+                                 loadingIntentContext=false;snapshotReadAt=android.os.SystemClock.elapsedRealtime();
+                                 JSONObject previous=snapshot;setSnapshot(fresh);updateSnapshotEvents(fresh,previous);
+                                 if(!online)setOnline(true);
+                             }
+                             intentPayload=loadedPayload;intentSettings=loadedSettings;intentReadError=readError;
+                             if(refreshLog){
+                                 integrationLogReadAt=android.os.SystemClock.elapsedRealtime()+5000;
+                                 if(loadedLog!=null)mergeIntegrationLog(loadedLog,0);
+                             }
+                             update(flow,showOrchestrator?null:latest,currentTicket,null);
+                             finish();
+                         });
+                         return;
+                     }
                     List<String> archiveSources=ConversationHistory.sources(flow,latest,currentTicket,integrator);
                     Set<String> sources=new HashSet<>(archiveSources);
                     sources.add(IntentFlow.field(latest,"id"));
@@ -4098,7 +4099,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                              }
                             reopeningRevision=0;reopeningPrompt=null;
                         }
-                        if((waitingForRun||restartStarted)&&latest!=null){
+                         if((waitingForRun||restartStarted)&&latest!=null){
+                             if(waitingForRun&&showingOrchestrator()){
+                                 session(latest,currentTicket,back);return;
+                             }
                             selected=latest.optString("id");
                              follow=followsRun(flow,latest,currentTicket);
                         }else if(followSelected&&directId==null&&latest!=null)selected=latest.optString("id");
@@ -4128,7 +4132,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     }catch(Exception failure){android.util.Log.w("YoloForge","Project Engineer timeline read failed",failure);}
                     JSONObject observedAutomation=automationView;
                     JSONObject log=null;
-                    if(readLog)try{log=readIntegrationLog(client,ticketId,0);}
+                     if(readLog)try{log=readIntentLog(client,ticketId,"integrator",0);}
                     catch(Exception failure){android.util.Log.w("YoloForge","Integrator log read failed",failure);}
                     JSONObject observedLog=log;
                     ui(()->{
@@ -4167,7 +4171,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         private Runnable returnToMain(){
             JSONObject currentRun=run,currentTicket=ticket,currentDirect=direct;
-            return ()->{if(currentDirect!=null)directSession(currentDirect);else session(currentRun,currentTicket,back,-1,integrator);};
+            return ()->{if(currentDirect!=null)directSession(currentDirect);else session(currentRun,currentTicket,back,-1,integrator,intentPane);};
         }
         private void showSubagents(String command,JSONObject list){
             subagentCommand=command;subagents.removeAllViews();
@@ -4209,14 +4213,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             connectionHandler.removeCallbacks(poll);inFlight=true;olderRequested=false;
             long before=integrationBefore;
             String ticketId=openTicket;
+            boolean orchestrator=showingOrchestrator();
             pendingRead=conversationWorker.submit(()->{
                 ConversationHistory.Page loaded=null;
-                try{loaded=history.older(api());}
+                try{if(!orchestrator)loaded=history.older(api());}
                 catch(InterruptedException cancelled){return;}
                 catch(Exception failure){android.util.Log.w("YoloForge","Older OpenCode history read failed",failure);}
                 ConversationHistory.Page result=loaded;
                 JSONObject log=null;
-                if(before>0)try{log=readIntegrationLog(api(),ticketId,before);}
+                if(before>0)try{log=readIntentLog(api(),ticketId,orchestrator?"orchestrator":"integrator",before);}
                 catch(Exception failure){android.util.Log.w("YoloForge","Older Integrator log read failed",failure);}
                 JSONObject olderLog=log;
                 ui(()->{
@@ -4225,15 +4230,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     loadingOlder=false;connectionHandler.removeCallbacks(animateOlder);
                     if(anchor!=null)scroll.pauseFollowing();
                     if(olderLog!=null)mergeIntegrationLog(olderLog,before);
-                    if(result!=null)applyHistory(result);else{updateOlderLink();renderMessages();}
+                    if(orchestrator){updateOlderLink();renderPassive();}
+                    else if(result!=null)applyHistory(result);else{updateOlderLink();renderMessages();}
                     restoreTranscriptAnchor(anchor);
-                    if(foreground&&(result==null||before>0&&olderLog==null))toast("Ältere Einträge konnten nicht geladen werden.");
+                    if(foreground&&(!orchestrator&&result==null||before>0&&olderLog==null))toast("Ältere Einträge konnten nicht geladen werden.");
                     finish();
                 });
             });
         }
-        private JSONObject readIntegrationLog(Api client,String ticketId,long before)throws Exception{
-            return client.request("GET","/v1/tasks/"+ticketId+"/agent-log/integrator"+(before==0?"":"?before="+before),null);
+        private JSONObject readIntentLog(Api client,String ticketId,String role,long before)throws Exception{
+            return client.request("GET","/v1/tasks/"+ticketId+"/agent-log/"+role+(before==0?"":"?before="+before),null);
         }
         private void mergeIntegrationLog(JSONObject page,long before){
             if(before>0||integrationLog.isEmpty())integrationBefore=page.optLong("next_before");
@@ -4277,7 +4283,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             run=latest;ticket=currentTicket;direct=currentDirect;
             if(decisionCloseAction!=null)decisionCloseAction.setVisibility(View.GONE);
             if(directId==null){
-                transcript.setVisibility(!integrator&&run==null&&reopeningPrompt==null&&!IntentFlow.permits(ticket,"reopen")?View.GONE:View.VISIBLE);
+                boolean passive=showingOrchestrator()||intentPane==IntentPane.INTENT;
+                transcript.setVisibility(!passive&&!integrator&&run==null&&reopeningPrompt==null&&!IntentFlow.permits(ticket,"reopen")?View.GONE:View.VISIBLE);
                 String status=flow.conversationStatus(run,ticket);
                 JSONObject namedIntent=ticket!=null?ticket:run==null?null:flow.sessionIntent(IntentFlow.root(run));
                 bindIntentAcceptButton(titleAccept,flow,namedIntent);
@@ -4305,7 +4312,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         LinearLayout.LayoutParams badgeSpace=new LinearLayout.LayoutParams(-2,-2);
                         badgeSpace.setMargins(0,dp(8),0,dp(6));info.addView(badge,badgeSpace);
                     }
-                     if(run==null&&!integrator)addControl(info,label(MainActivity.this,implementationRevision>=0?
+                     if(run==null&&!integrator&&!passive)addControl(info,label(MainActivity.this,implementationRevision>=0?
                         "Umsetzung eingereiht. Warte auf die Implementer-Session …":loadingIntentContext?
                         "OpenCode-Verlauf wird geladen …":"Für diesen Intent gibt es noch keine OpenCode-Session.",14,MUTED),true);
                     if(!followupStatus.isEmpty())addControl(info,label(MainActivity.this,followupStatus,14,MUTED),true);
@@ -4314,6 +4321,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     clarificationDrafts.addAll(inlineDrafts.subList(start,inlineDrafts.size()));
                     if(recovery!=null)renderIntentRecovery(info,recovery,ticket);
                     if(restart)offlineRestart(info,ticket);
+                }
+                if(passive){
+                    controls=null;updateFactoryNotice("");updateEditor(null,null,null);
+                    if(extraAction!=null)extraAction.setVisibility(View.GONE);
+                    questions.setVisibility(View.GONE);updateQuestionTool(flow,List.of());
+                    renderPassive();return;
                 }
                  if(run==null){
                      controls=null;
@@ -4362,8 +4375,64 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 questionDrafts.addAll(inlineDrafts.subList(start,inlineDrafts.size()));
             }
         }
+        private boolean showingOrchestrator(){
+            return intentPane==IntentPane.ORCHESTRATOR||intentPane==IntentPane.SESSION&&!integrator&&ticket!=null
+                &&reopeningRevision==0&&(run==null||IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.ORCHESTRATOR);
+        }
+        private void renderPassive(){
+            boolean details=intentPane==IntentPane.INTENT;
+            String key=details+"/"+online+"/"+IntentFlow.field(ticket,"revision")+"/"+intentReadError+"/"+
+                (details?IntentFlow.field(intentPayload,"revision")+"/"+IntentFlow.field(intentSettings,"revision")
+                    :(integrationLogReadAt>0)+"/"+integrationLog.keySet());
+            if(key.equals(passiveRenderKey))return;
+            passiveRenderKey=key;messages.removeAllViews();
+            if(details){
+                intentIntegrationLabel(messages,"Prompt",TEXT);
+                if(intentPayload!=null&&intentPayload.optLong("revision")>=ticket.optLong("revision")){
+                    List<String> names=new ArrayList<>();
+                    for(String type:List.of("images","files"))for(JSONObject file:records(intentPayload.optJSONArray(type)))
+                        names.add(file.optString("name"));
+                    String prompt=intentPrompt(intentPayload);
+                    String attachments=String.join("\n",names);
+                    new OpenCodeTranscript(messages).submittedPrompt(prompt+(prompt.isEmpty()||attachments.isEmpty()?"":"\n")+attachments,BLUE);
+                }else if(intentReadError.isEmpty())intentIntegrationLabel(messages,online?"Prompt wird geladen …":"Offline",MUTED);
+                intentIntegrationLabel(messages,"Settings",TEXT);
+                intentIntegrationLabel(messages,"Runner: "+intentRunnerLabel(IntentFlow.field(ticket,"requested_runner")),MUTED);
+                if(intentSettings!=null&&intentSettings.optLong("revision")>=ticket.optLong("revision")){
+                    JSONObject models=IntentFlow.child(intentSettings,"models");
+                    String override=intentModel(IntentFlow.child(models,"implementer_override"),"access_id");
+                    String resolved=intentModel(IntentFlow.child(models,"implementer"),"access_id");
+                    intentIntegrationLabel(messages,"Modell: "+(!override.isEmpty()?override:resolved.isEmpty()?"Default":"Default ("+resolved+")"),MUTED);
+                    intentIntegrationLabel(messages,"Grill me: "+(intentSettings.optBoolean("grill_me")?"Aktiviert":"Deaktiviert"),MUTED);
+                    intentIntegrationLabel(messages,"Projektwissen: "+(intentSettings.optBoolean("include_project_knowledge")?"Aktiviert":"Deaktiviert"),MUTED);
+                    List<String> mcps=new ArrayList<>();
+                    JSONArray saved=intentSettings.optJSONArray("local_mcps");
+                    if(saved!=null)for(int i=0;i<saved.length();i++)mcps.add(saved.optString(i));
+                    intentIntegrationLabel(messages,"MCPs: "+(mcps.isEmpty()?"Keine":String.join(", ",mcps)),MUTED);
+                }else if(intentReadError.isEmpty())intentIntegrationLabel(messages,online?"Settings werden geladen …":"Offline",MUTED);
+            }else{
+                integrationLog.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry->{
+                    JSONObject row=entry.getValue();
+                    LinearLayout block=column();block.setTag(entry.getKey());
+                    intentIntegrationLabel(block,date(row.optLong("created_unix_ms")),MUTED);
+                    int color=switch(row.optString("level")){
+                        case "success" -> GREEN;case "warning" -> AMBER;case "error" -> RED;default -> TEXT;
+                    };
+                    intentIntegrationLabel(block,row.optString("message"),color);
+                    messages.addView(block);
+                });
+                if(integrationLog.isEmpty()&&intentReadError.isEmpty())intentIntegrationLabel(messages,
+                    !online?"Offline":integrationLogReadAt==0?"Orchestrator-Verlauf wird geladen …":"Noch keine Einträge.",MUTED);
+            }
+            if(!intentReadError.isEmpty()){
+                intentIntegrationLabel(messages,intentReadError,RED);
+                Button retry=FactoryStyle.button(MainActivity.this,"Erneut versuchen",false);
+                retry.setEnabled(online);retry.setOnClickListener(v->request(true));messages.addView(retry);
+            }
+        }
         private void updatePhaseTabs(IntentFlow flow,JSONObject owner){
-            boolean showLogs=owner!=null&&!owner.optBoolean("draft");
+            boolean showTabs=owner!=null,showLogs=showTabs&&!owner.optBoolean("draft");
+            boolean showIntegration=showLogs&&(integrator||flow.hasIntegration(owner));
             List<IntentFlow.PhaseTab> allPhases=showLogs?flow.phaseTabs(owner):List.of();
             List<IntentFlow.PhaseTab> phases=allPhases.stream()
                 .filter(p->p.phase()!=IntentFlow.RunPhase.ORCHESTRATOR)
@@ -4379,27 +4448,32 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             IntentFlow.PhaseStatus integrationStatus=allPhases.stream().filter(p->p.phase()==IntentFlow.RunPhase.MERGER)
                 .findFirst().map(status).orElseGet(()->flow.phaseStatus(owner,
                     new IntentFlow.PhaseTab(IntentFlow.RunPhase.MERGER,List.of()),null,online,c->false));
-            String key=IntentFlow.field(owner,"id")+"/"+showLogs+"/"+integrator+"/"+IntentFlow.field(run,"id")+"/"+phases.stream()
+            boolean orchestratorSelected=showingOrchestrator(),intentSelected=intentPane==IntentPane.INTENT;
+            String key=IntentFlow.field(owner,"id")+"/"+showLogs+"/"+showIntegration+"/"+integrator+"/"+orchestratorSelected+"/"+intentSelected+"/"+IntentFlow.field(run,"id")+"/"+phases.stream()
                 .map(phase->phase.phase()+":"+phase.attempts().stream().map(choice->choice.run().optString("id"))
                     .collect(java.util.stream.Collectors.joining(",")))
                 .collect(java.util.stream.Collectors.joining("/"))+statuses+orchestratorStatus+integrationStatus;
             if(key.equals(phaseKey))return;
             phaseKey=key;
             phaseStrip.removeAllViews();
-            phaseStrip.setVisibility(showLogs?View.VISIBLE:View.GONE);
-            if(!showLogs)return;
+            phaseStrip.setVisibility(showTabs?View.VISIBLE:View.GONE);
+            if(!showTabs)return;
             LinearLayout tabs=new LinearLayout(MainActivity.this);
             tabs.setGravity(Gravity.CENTER_VERTICAL);
             tabs.setPadding(dp(8),0,dp(8),0);
             phaseStrip.addView(tabs);
-            Button orchestrator=FactoryStyle.phaseTab(MainActivity.this,"Orchestrator",false,orchestratorStatus);
+            Button intent=FactoryStyle.phaseTab(MainActivity.this,"Intent",intentSelected,IntentFlow.PhaseStatus.IDLE);
+            tabs.addView(intent);
+            intent.setOnClickListener(v->{if(!intentSelected)session(null,owner,back,-1,false,IntentPane.INTENT);});
+            if(!showLogs)return;
+            Button orchestrator=FactoryStyle.phaseTab(MainActivity.this,"Orchestrator",orchestratorSelected,orchestratorStatus);
             tabs.addView(orchestrator);
-            orchestrator.setOnClickListener(v->intentAgentLog(owner,"orchestrator",returnToMain()));
+            orchestrator.setOnClickListener(v->{if(!orchestratorSelected)openOrchestrator(owner,back);});
             for(int i=0;i<phases.size();i++){
                 IntentFlow.PhaseTab phase=phases.get(i);
                 if(phase.phase()==IntentFlow.RunPhase.MERGER)continue;
                 IntentFlow.RunChoice shown=phase.shown(run);
-                boolean selected=!integrator&&shown.matches(run);
+                boolean selected=!integrator&&!orchestratorSelected&&!intentSelected&&shown.matches(run);
                 String phaseLabel=phase.phase().label;
                 Button tab=FactoryStyle.phaseTab(MainActivity.this,phaseLabel,selected,statuses.get(i));
                 tabs.addView(tab);
@@ -4420,6 +4494,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     });
                 }
             }
+            if(!showIntegration)return;
             Button integrationTab=FactoryStyle.phaseTab(MainActivity.this,"Integrator",integrator,integrationStatus);
             tabs.addView(integrationTab);
             integrationTab.setOnClickListener(v->{if(!integrator)openIntentIntegration(owner,back);});

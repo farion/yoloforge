@@ -2610,6 +2610,97 @@
         }
       }
     },
+    "/v1/tasks/{id}/settings": {
+      "get": {
+        "operationId": "get_v1_tasks_id_settings",
+        "tags": [
+          "desktop"
+        ],
+        "summary": "Intent settings",
+        "description": "Implemented by `desktop::intent_settings` in `crates/factoryd/src/desktop.rs`.",
+        "x-rust-handler": "desktop::intent_settings",
+        "x-rust-source": "crates/factoryd/src/desktop.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.TicketId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.IntentSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/tasks/{id}/inactive": {
       "delete": {
         "operationId": "delete_v1_tasks_id_inactive",
@@ -32918,6 +33009,43 @@
             ]
           }
         },
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.IntentSettings": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/core.Revision"
+          },
+          "include_project_knowledge": {
+            "type": "boolean"
+          },
+          "grill_me": {
+            "type": "boolean"
+          },
+          "local_mcps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "models": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.models.TaskModels"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "revision",
+          "include_project_knowledge",
+          "grill_me",
+          "local_mcps"
+        ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
       "protocol.IntentSolution": {
