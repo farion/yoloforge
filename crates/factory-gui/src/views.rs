@@ -2362,7 +2362,7 @@ impl App {
         let mut settings = std::mem::take(&mut self.tabs[index].intent_settings);
         let path = format!("/v1/tasks/{id}/settings");
         settings.settle(self);
-        if settings.value.as_ref().is_some_and(|s| s.revision.0 < ticket.revision.0) {
+        if settings.value.as_ref().and_then(Option::as_ref).is_some_and(|s| s.revision.0 < ticket.revision.0) {
             settings.value = None;
         }
         settings.load(self, &path);
@@ -2394,7 +2394,7 @@ impl App {
                                 .find(|runner| runner.id == id).map(|runner| runner.name.clone())
                                 .unwrap_or_else(|| id.to_string())).unwrap_or_else(|| crate::tr!("Auto Runner").into());
                             ui.label(format!("Runner: {runner}"));
-                            if let Some(value) = &settings.value {
+                            if let Some(Some(value)) = &settings.value {
                                 let catalog = self.models.factory.value.as_ref().map_or(&[][..], |m| m.accesses.as_slice());
                                 let model = value.models.as_ref().and_then(|models| models.implementer_override.as_ref()
                                     .or(models.implementer.as_ref())).map(|model| crate::model_settings::label(catalog, model));
@@ -2411,6 +2411,9 @@ impl App {
                                     else { value.local_mcps.join(", ") }));
                             } else if let Some(error) = &settings.error {
                                 ui.colored_label(RED, error);
+                                if self.online && ui.button(crate::tr!("Erneut versuchen")).clicked() { settings.fetch(self, &path); }
+                            } else if matches!(&settings.value, Some(None)) {
+                                ui.colored_label(MUTED, crate::tr!("Diese Factory stellt die übrigen Intent-Settings noch nicht bereit. Aktualisiere die Factory und lade die Settings erneut."));
                                 if self.online && ui.button(crate::tr!("Erneut versuchen")).clicked() { settings.fetch(self, &path); }
                             } else {
                                 ui.colored_label(MUTED, if self.online { crate::tr!("Wird geladen …") } else { crate::tr!("Offline") });

@@ -2025,6 +2025,29 @@ fn decode_integration<T: serde::de::DeserializeOwned>(value: Value) -> Result<T,
     serde_json::from_value(value).map_err(|error| Failure { message: error.to_string(), uncertain: true })
 }
 
+fn missing_intent_settings_route(method: &str, path: &str, failure: &factory_protocol::client::RequestFailure) -> bool {
+    method == "GET"
+        && path.strip_prefix("/v1/tasks/").and_then(|path| path.strip_suffix("/settings"))
+            .is_some_and(|id| id.parse::<TicketId>().is_ok())
+        && matches!(&failure.error, ClientError::Http { status, code: Some(ErrorCode::NotFound), .. } if status.as_u16() == 404)
+        && failure.message.as_deref() == Some("Route not found")
+}
+
+#[test]
+fn missing_settings_route_is_distinct_from_a_missing_intent() {
+    let path = format!("/v1/tasks/{}/settings", TicketId::new());
+    let failure = |status: u16, message: &str| factory_protocol::client::RequestFailure {
+        error: ClientError::Http { status: status.try_into().unwrap(), code: Some(ErrorCode::NotFound), current_revision: None },
+        message: Some(message.into()),
+    };
+    let missing_route = failure(404, "Route not found");
+    assert!(missing_intent_settings_route("GET", &path, &missing_route));
+    assert!(!missing_intent_settings_route("GET", &path, &failure(404, "Requested aggregate not found")));
+    assert!(!missing_intent_settings_route("GET", &path, &failure(503, "Route not found")));
+    assert!(!missing_intent_settings_route("GET", "/v1/model-settings", &missing_route));
+    assert!(!missing_intent_settings_route("POST", &path, &missing_route));
+}
+
 async fn perform_request(
     client: &FactoryClient,
     method: &str,
@@ -2039,7 +2062,12 @@ async fn perform_request(
     } else {
         let result = client
             .management_request_detailed(method, path, body)
-            .await
+            .await;
+        if result.as_ref().is_err_and(|error| missing_intent_settings_route(method, path, error)) {
+            // Older factories can still serve the prompt and runner assignment.
+            return Ok(Value::Null);
+        }
+        let result = result
             .map_err(|error| {
                 if path.starts_with("/v1/model-settings/accesses/") && path.contains("/oauth") {
                     let message = error.message.unwrap_or_else(|| crate::tr!("Die Anfrage zur ChatGPT-Anmeldung konnte nicht abgeschlossen werden.").into());

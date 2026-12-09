@@ -3909,6 +3909,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private boolean integrator;
         private IntentPane intentPane=IntentPane.SESSION;
         private JSONObject intentPayload,intentSettings;
+        private boolean intentSettingsUnavailable;
         private String intentReadError="",passiveRenderKey="";
         private final Map<Long,JSONObject> integrationLog=new HashMap<>();
         private long integrationBefore,integrationLogReadAt;
@@ -4038,6 +4039,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean showIntent=intentPane==IntentPane.INTENT;
             boolean showOrchestrator=intentPane==IntentPane.ORCHESTRATOR;
             JSONObject priorPayload=intentPayload,priorSettings=intentSettings;
+            boolean priorSettingsUnavailable=intentSettingsUnavailable;
             String priorError=intentReadError;
             long logReadAt=integrationLogReadAt;
             boolean followSelected=follow;
@@ -4072,6 +4074,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                          &&(latest==null||IntentFlow.RunPhase.of(latest)==IntentFlow.RunPhase.ORCHESTRATOR);
                      if(currentTicket!=null&&(showIntent||orchestrator)){
                          JSONObject payload=priorPayload,settings=priorSettings,log=null;
+                         boolean settingsUnavailable=priorSettingsUnavailable;
                          String error=priorError;
                          long revision=currentTicket.optLong("revision");
                          boolean refreshLog=orchestrator&&(manual||android.os.SystemClock.elapsedRealtime()>=logReadAt);
@@ -4080,12 +4083,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                                  error="";
                                  if(manual||payload==null||payload.optLong("revision")<revision)
                                      payload=client.request("GET","/v1/tasks/"+ticketId,null);
-                                 if(manual||settings==null||settings.optLong("revision")<revision)
-                                     settings=client.request("GET","/v1/tasks/"+ticketId+"/settings",null);
+                                 if(manual||(!settingsUnavailable&&(settings==null||settings.optLong("revision")<revision))){
+                                     settings=client.optionalObject("/v1/tasks/"+ticketId+"/settings");
+                                     settingsUnavailable=settings==null;
+                                 }
                              }else if(refreshLog){log=readIntentLog(client,ticketId,"orchestrator",0);error="";}
                          }catch(InterruptedException cancelled){return;}
                          catch(Exception failure){error=showIntent?"Intent-Details konnten nicht vollständig geladen werden.":"Orchestrator-Verlauf konnte nicht geladen werden.";}
                          JSONObject loadedPayload=payload,loadedSettings=settings,loadedLog=log;
+                         boolean loadedSettingsUnavailable=settingsUnavailable;
                          String readError=error;
                          ui(()->{
                              if(liveConversation!=this||!foreground){finish();return;}
@@ -4095,6 +4101,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                                  if(!online)setOnline(true);
                              }
                              intentPayload=loadedPayload;intentSettings=loadedSettings;intentReadError=readError;
+                             intentSettingsUnavailable=loadedSettingsUnavailable;
                              if(refreshLog){
                                  integrationLogReadAt=android.os.SystemClock.elapsedRealtime()+5000;
                                  if(loadedLog!=null)mergeIntegrationLog(loadedLog,0);
@@ -4426,7 +4433,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private void renderPassive(){
             boolean details=intentPane==IntentPane.INTENT;
             String key=details+"/"+online+"/"+IntentFlow.field(ticket,"revision")+"/"+intentReadError+"/"+
-                (details?IntentFlow.field(intentPayload,"revision")+"/"+IntentFlow.field(intentSettings,"revision")
+                (details?IntentFlow.field(intentPayload,"revision")+"/"+IntentFlow.field(intentSettings,"revision")+"/"+intentSettingsUnavailable
                     :(integrationLogReadAt>0)+"/"+integrationLog.keySet());
             if(key.equals(passiveRenderKey))return;
             passiveRenderKey=key;messages.removeAllViews();
@@ -4453,7 +4460,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     JSONArray saved=intentSettings.optJSONArray("local_mcps");
                     if(saved!=null)for(int i=0;i<saved.length();i++)mcps.add(saved.optString(i));
                     intentIntegrationLabel(messages,"MCPs: "+(mcps.isEmpty()?"Keine":String.join(", ",mcps)),MUTED);
-                }else if(intentReadError.isEmpty())intentIntegrationLabel(messages,online?"Settings werden geladen …":"Offline",MUTED);
+                }else if(intentReadError.isEmpty()){
+                    intentIntegrationLabel(messages,intentSettingsUnavailable?getString(R.string.intent_settings_update_factory):
+                        online?"Settings werden geladen …":"Offline",MUTED);
+                }
             }else{
                 integrationLog.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry->{
                     JSONObject row=entry.getValue();
@@ -4470,6 +4480,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             if(!intentReadError.isEmpty()){
                 intentIntegrationLabel(messages,intentReadError,RED);
+            }
+            if(!intentReadError.isEmpty()||(details&&intentSettingsUnavailable)){
                 Button retry=FactoryStyle.button(MainActivity.this,"Erneut versuchen",false);
                 retry.setEnabled(online);retry.setOnClickListener(v->request(true));messages.addView(retry);
             }

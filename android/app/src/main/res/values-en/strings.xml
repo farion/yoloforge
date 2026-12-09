@@ -14,6 +14,7 @@
     <string name="open_code_compacting">Compacting context …</string>
     <string name="open_code_compacted">Context compacted</string>
     <string name="open_code_handoff_requested">Handoff to Factory requested</string>
+    <string name="intent_settings_update_factory">This Factory does not provide the remaining Intent settings. Update the Factory and reload the settings.</string>
     <string name="open_code_handoff_confirming">Factory is acknowledging the handoff to OpenCode</string>
     <string name="open_code_handoff_retrying">Retrying Factory handoff delivery</string>
     <string name="open_code_handoff_processing">Processing Factory handoff</string>
