@@ -473,7 +473,7 @@ pub(super) async fn ack_command(
         .iter()
         .any(|c| c == SESSION_LIFECYCLE_CAPABILITY);
     if !guard.entries[&runner].input.capabilities.iter()
-        .any(|c|c==factory_core::INTENT_STATE_CAPABILITY) {
+        .any(|c|factory_core::supports_intent_state_capability(c)) {
         return error(StatusCode::CONFLICT,ErrorCode::WorkConflict,
             "Runner aktualisieren: Dieser Server benötigt typisierte Intent-Zustände mit Abnahme. Der Auftrag bleibt erhalten und wurde nicht gestartet.");
     }

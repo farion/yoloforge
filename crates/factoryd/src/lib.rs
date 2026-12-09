@@ -895,7 +895,7 @@ async fn register(
             && matches!(body.opencode, OpenCodeStatus::Ready { .. });
         let ready = matches!(body.opencode, OpenCodeStatus::Ready { .. })
             && !body.capabilities.iter().any(|c|c==WORKSPACE_HEALTH_CAPABILITY)
-            && body.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY);
+            && body.capabilities.iter().any(|c|factory_core::supports_intent_state_capability(c));
         let local_source =
             local_project_source(&principal, runner, body.location, local, addresses.peer);
         let checkpoint = body.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
@@ -1018,7 +1018,7 @@ async fn heartbeat(
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(input.opencode, OpenCodeStatus::Ready { .. });
         let ready = workspace_ready && matches!(input.opencode, OpenCodeStatus::Ready { .. })
-            && input.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY);
+            && input.capabilities.iter().any(|c|factory_core::supports_intent_state_capability(c));
         let local_source =
             local_project_source(&principal, id, input.location, local, addresses.peer);
         let checkpoint = input.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
@@ -1109,7 +1109,7 @@ async fn scoped_command_execution_context(State(app): State<App>, Path(id): Path
     if principal.role==DeviceRole::Runner {
         let registry=app.registry.read().await;
         let compatible=principal.runner_id.and_then(|runner|registry.entries.get(&runner))
-            .is_some_and(|entry|entry.input.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY));
+            .is_some_and(|entry|entry.input.capabilities.iter().any(|c|factory_core::supports_intent_state_capability(c)));
         if !compatible {
             return error(StatusCode::CONFLICT,ErrorCode::WorkConflict,
                 "Runner aktualisieren: Der Ausführungskontext benötigt typisierte Intent-Zustände mit Abnahme; kein Auftrag wurde erneut gestartet.");
@@ -1278,6 +1278,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::project_sync::MERGER_TIMELINE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_core::INTENT_STATE_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_core::PREVIOUS_INTENT_STATE_CAPABILITY.into());
     snapshot.server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());
     snapshot.server_capabilities.push(INTENT_GRILL_ME_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
