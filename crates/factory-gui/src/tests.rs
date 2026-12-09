@@ -2693,8 +2693,15 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     spec.role = releases::AGENT_ROLE.into();
     spec.prompt = format!("{}\n\n{prompt}", releases::AGENT_INSTRUCTIONS);
     let full_prompt = spec.prompt.clone(); // A legacy archive without user_prompt.
+    snapshot.commands[0].state = CommandState::Accepted;
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Starting;
     app.tabs[0].root = command.id;
-    assert_eq!(app.submitted_session_prompts(0).len(), 1);
+    assert_eq!(app.submitted_session_prompts(0).values().map(|(_, color)| *color).collect::<Vec<_>>(),
+        [crate::conversation::PENDING_PROMPT_MARKER]);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    assert!(app.tabs[0].archives.is_empty());
+    assert_eq!(app.submitted_session_prompts(0).values().map(|(_, color)| *color).collect::<Vec<_>>(),
+        [crate::app::BLUE]);
     app.tabs[0].loading.insert(command.id, (999, ArchiveRead::Latest));
     app.backend.emit_for_test(Event::Archive(command.id, 999, ArchiveRead::Latest, Ok(Box::new(ArchiveWindow {
         status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),

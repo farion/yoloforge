@@ -267,6 +267,15 @@ fn progress(
     }
 }
 
+fn validate_projected_prompt(message: &serde_json::Value, text: &str, spec: &AgentSpec) -> Result<()> {
+    ensure!(message["text"] == text && message["type"] == "user", "Projected prompt differs");
+    ensure!(spec.images.is_empty() || message["metadata"]["factory_images"] == image_digest(&spec.images),
+        "Projected image prompt differs");
+    ensure!(spec.files.is_empty() || message["metadata"]["factory_files"] == files_digest(&spec.files),
+        "Projected file prompt differs");
+    Ok(())
+}
+
 pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>) -> Result<AgentProgress> {
     ensure!(!record.inputs_purged, "Ein gelöschter Auftrag darf nicht erneut ausgeführt werden");
     // Keep the last confirmed question snapshot across polls and restarts.
@@ -610,6 +619,7 @@ async fn advance(
         .agent_spec
         .as_ref()
         .context("Agent specification missing")?;
+    let manual_session = factory_protocol::directs::is_manual_role(&spec.role);
     let mut mcp_names = spec.local_mcps.iter().map(crate::local_mcp::name).collect::<Result<Vec<_>>>()?;
     let remote_names = spec.remote_mcps.iter().map(crate::local_mcp::remote_name).collect::<Result<Vec<_>>>()?;
     mcp_names.extend(remote_names.iter().cloned());
@@ -1013,9 +1023,18 @@ async fn advance(
             )
             .await?;
         record.agent.as_mut().unwrap().recovery=None;
+        if manual_session {
+            // The POST receipt is for the inbox, not delivery. Check the exact
+            // message now, so a running turn needn't wait for another Runner poll.
+            if let Some(message) = client.message(&session_id, &message_id).await? {
+                validate_projected_prompt(&message, &prompt, spec)?;
+                return Ok(progress(&command, AgentPhase::Running, "OpenCode received the prompt"));
+            }
+            return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet auf Zustellung durch OpenCode"));
+        }
         return Ok(progress(
             &command,
-            if restartable_controller(spec) || spec.role == factory_protocol::releases::AGENT_ROLE {
+            if restartable_controller(spec) {
                 AgentPhase::Starting
             } else { AgentPhase::Running },
             "Prompt durably admitted",
@@ -1028,20 +1047,7 @@ async fn advance(
         .and_then(|v| v.as_f64());
     let mut prompt_queued = false;
     let admitted = if let Some(message) = &message {
-        ensure!(
-            message["text"] == execution.input_prompt.as_deref().unwrap_or(&spec.prompt) && message["type"] == "user",
-            "Projected prompt differs"
-        );
-        ensure!(
-            spec.images.is_empty()
-                || message["metadata"]["factory_images"] == image_digest(&spec.images),
-            "Projected image prompt differs"
-        );
-        ensure!(
-            spec.files.is_empty()
-                || message["metadata"]["factory_files"] == files_digest(&spec.files),
-            "Projected file prompt differs"
-        );
+        validate_projected_prompt(message, execution.input_prompt.as_deref().unwrap_or(&spec.prompt), spec)?;
         true
     } else {
         let inbox = client.session_items(&session_id, "inbox").await?;
@@ -1130,12 +1136,15 @@ async fn advance(
             process_steering(factory, registration, record, client, &session_id).await;
         }
     }
-    if spec.role == factory_protocol::releases::AGENT_ROLE && !admitted && prompt_queued {
+    if manual_session && prompt_queued {
         record_idle_observation(journal, record, false)?;
         return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet in der OpenCode-Warteschlange"));
     }
     if waiting > 0 {
         record_idle_observation(journal, record, false)?;
+        if manual_session && !admitted {
+            return Ok(progress(&command, AgentPhase::Starting, "Wartet auf den Prompt im OpenCode-Verlauf"));
+        }
         return Ok(progress(
             &command,
             AgentPhase::WaitingInput,
@@ -1144,7 +1153,7 @@ async fn advance(
     }
     if client.active(&session_id).await? {
         record_idle_observation(journal, record, false)?;
-        if spec.role == factory_protocol::releases::AGENT_ROLE && !admitted {
+        if manual_session && !admitted {
             return Ok(progress(&command, AgentPhase::Starting, "Wartet auf den Prompt im OpenCode-Verlauf"));
         }
         return Ok(progress(
@@ -1677,7 +1686,7 @@ mod tests {
         } else if path == "/api/model/default" {
             json!({"location":{"directory":"/prepared"},"data":{"providerID":"openai","id":if mode==0 {"test"}else{"changed-default"}}})
         } else if path == "/api/session/active" {
-            if matches!(mode, 6 | 15 | 17) {
+            if matches!(mode, 6 | 15 | 17 | 24) {
                 json!({"data":{id.clone():{}}})
             } else {
                 json!({"data":{}})
@@ -1700,10 +1709,10 @@ mod tests {
             return axum::http::StatusCode::NOT_FOUND.into_response();
         } else if path.ends_with("/inbox") && mode == 7 {
             json!({"data":[{"id":"msg_pending"}]})
-        } else if path.ends_with("/inbox") && mode == 16 {
+        } else if path.ends_with("/inbox") && matches!(mode, 16 | 24) {
             json!({"data":[{"id":agent_message_id(fake.command.id),"payload":{"text":spec.prompt}}]})
         } else if path.ends_with(&format!("/message/{}", agent_message_id(fake.command.id))) {
-            if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21 | 22) {
+            if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 24) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
             json!({"data":{"type":"user","text":if mode==3 {"different"} else {&spec.prompt}}})
@@ -1753,12 +1762,20 @@ mod tests {
         reconcile_case(false, None, true).await;
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn manual_prompt_stays_starting_until_its_own_message_is_delivered() {
+        for role in [factory_protocol::directs::ROLE, factory_protocol::releases::AGENT_ROLE] {
+            reconcile_case(false, Some(role), false).await;
+        }
+    }
+
     async fn reconcile(automatic_model: bool, controller_role: Option<&str>) {
         reconcile_case(automatic_model, controller_role, false).await;
     }
 
-    async fn reconcile_case(automatic_model: bool, controller_role: Option<&str>, initial_worker: bool) {
-        let reviewer=controller_role.is_some();
+    async fn reconcile_case(automatic_model: bool, role: Option<&str>, initial_worker: bool) {
+        let manual = role.is_some_and(factory_protocol::directs::is_manual_role);
+        let reviewer = role.is_some() && !manual;
         let dir = tempfile::tempdir().unwrap();
         let runner = RunnerId::new();
         let stream = StreamId::new();
@@ -1807,10 +1824,10 @@ mod tests {
             created_unix_ms: 1,
         };
         let mode = Arc::new(AtomicUsize::new(0));
-        if reviewer {
+        if let Some(role) = role {
             let spec=command.agent_spec.as_mut().unwrap();
-            spec.role=controller_role.unwrap().into();
-            spec.read_only=true;
+            spec.role=role.into();
+            spec.read_only=reviewer;
         }
         let posts = Arc::new(AtomicUsize::new(0));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1893,6 +1910,15 @@ mod tests {
         };
         record.command.agent_progress=Some(progress(&record.command,AgentPhase::Running,"Native execution confirmed"));
         journal.save(&record).unwrap();
+        if manual {
+            for (native_mode, phase) in [(24, AgentPhase::Starting), (17, AgentPhase::Starting), (15, AgentPhase::Running)] {
+                mode.store(native_mode, Ordering::SeqCst);
+                assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, phase);
+            }
+            assert_eq!(posts.load(Ordering::SeqCst), 0);
+            server.abort();
+            return;
+        }
         if initial_worker {
             mode.store(18, Ordering::SeqCst);
             assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, AgentPhase::Starting);

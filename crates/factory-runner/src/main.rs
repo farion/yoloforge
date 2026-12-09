@@ -500,6 +500,18 @@ async fn commands(
             {
                 return Ok(true);
             }
+            // Show delivery of a manual turn before compaction, questions,
+            // transcript sampling or archive transfers can delay the update.
+            let reported_running = progress.phase == AgentPhase::Running
+                && record.command.agent_spec.as_ref().is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
+                && !record.command.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Running);
+            if reported_running {
+                client.observe_agent_report(args.id, registration, record.command.id, &ObserveAgentReport {
+                    ownership_epoch: record.command.ownership_epoch,
+                    recovery: record.agent.as_ref().and_then(|a| a.recovery),
+                    progress: progress.clone(),
+                }).await?;
+            }
             if matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed)
                 && !agent::seal_followups(client, registration, &record).await?
             {
@@ -689,20 +701,21 @@ async fn commands(
                 tokio::task::block_in_place(|| journal.save(&record))?;
                 report(client, journal, registration, record, args).await?;
             } else {
-                client
-                    .observe_agent_report(
-                        args.id,
-                        registration,
-                        record.command.id,
-                        &ObserveAgentReport {
-                            ownership_epoch: record.command.ownership_epoch,
-                            recovery:record.agent.as_ref().and_then(|a|a.recovery)
-                                .or_else(||(record.agent.is_none() && progress.phase==AgentPhase::Unknown)
-                                    .then_some(AgentRecoveryAction::WaitForRuntime)),
-                            progress,
-                        },
-                    )
-                    .await?;
+                if !reported_running {
+                    client.observe_agent_report(
+                            args.id,
+                            registration,
+                            record.command.id,
+                            &ObserveAgentReport {
+                                ownership_epoch: record.command.ownership_epoch,
+                                recovery:record.agent.as_ref().and_then(|a|a.recovery)
+                                    .or_else(||(record.agent.is_none() && progress.phase==AgentPhase::Unknown)
+                                        .then_some(AgentRecoveryAction::WaitForRuntime)),
+                                progress,
+                            },
+                        )
+                        .await?;
+                }
                 sync_excerpt(client, registration, &record).await?;
                 archive::step(client, journal, &mut record, args, registration).await?;
             }
