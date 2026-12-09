@@ -3887,6 +3887,61 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
 }
 
 #[test]
+fn agent_session_actions_are_in_the_top_right_header() {
+    use factory_protocol::project_agents::{AgentSession, ProjectAgents};
+    let mut app = fixture();
+    let sessions: Vec<_> = [120_000, 60_000].into_iter().map(|created_unix_ms| {
+        let root = CommandId::new();
+        AgentSession { role: "engineer".into(), root, latest: root, state: "succeeded".into(), created_unix_ms }
+    }).collect();
+    let first = sessions[0].root;
+    let older = crate::model::timestamp(sessions[1].created_unix_ms);
+    crate::project_agents::set_test_data(&mut app, ProjectAgents { sessions, ..Default::default() });
+    app.set_page(Page::ProjectActivity);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, width, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 750.0))),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+    let delete = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-agent-session-delete"))).unwrap();
+    let choose = || rect(egui::Id::new("test-agent-session-choose"));
+    let text = |output: egui::FullOutput| {
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+
+    let _ = draw(&mut app, 1100.0, vec![]);
+    let engineer = rect(egui::Id::new(("test-agent-card", "Engineer")));
+    let _ = draw(&mut app, 1100.0, click_events(engineer.left_center() + egui::vec2(6.0, 0.0)));
+    assert_eq!(app.tabs[app.active_tab - 1].root, first);
+    for width in [820.0, 1100.0] {
+        let _ = draw(&mut app, width, vec![]);
+        let title = rect(egui::Id::new("test-intent-title"));
+        let more = rect(egui::Id::new("test-session-more"));
+        assert!(title.right() < choose().left());
+        assert!(choose().right() < delete().0.left() && delete().0.right() < more.left());
+        assert_eq!(choose().center().y, more.center().y);
+        assert_eq!(delete().0.center().y, more.center().y);
+        assert!(delete().1);
+    }
+    app.online = false;
+    let _ = draw(&mut app, 1100.0, vec![]);
+    assert!(!delete().1);
+    let _ = draw(&mut app, 1100.0, click_events(choose().center()));
+    assert!(text(draw(&mut app, 1100.0, vec![])).contains(&older));
+    egui::Popup::close_all(&ctx);
+    app.online = true;
+    let _ = draw(&mut app, 1100.0, vec![]);
+    let _ = draw(&mut app, 1100.0, click_events(delete().0.center()));
+    assert!(text(draw(&mut app, 1100.0, vec![])).iter().any(|label| {
+        label == crate::tr!("Beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Laufende Arbeit und Intent-Logs bleiben erhalten.")
+    }));
+}
+
+#[test]
 fn agents_dashboard_wraps_into_fewer_columns_at_narrow_widths() {
     let mut app = fixture();
     crate::project_agents::set_test_data(&mut app, Default::default());

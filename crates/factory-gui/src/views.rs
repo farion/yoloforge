@@ -2411,7 +2411,7 @@ impl App {
             self.active_tab = 0;
             return;
         }
-        crate::project_agents::session_controls(self, ui, index);
+        crate::project_agents::session_cleanup_status(self, ui, index);
         if crate::project_agents::intent_log(self, ui, index) { return; }
         if self.tabs[index].merger && self.tabs[index].awaiting_session {
             if self.tabs[index].merger_blocker.is_some() {
@@ -2466,6 +2466,7 @@ impl App {
     }
 
     fn session_header(&mut self, ui: &mut egui::Ui, index: usize, title_only_padding: i8) {
+        let agent_actions = crate::project_agents::session_actions(self, ui, index);
         let tab = &self.tabs[index];
         let snapshot = self.snapshot.clone();
         let full_intent = tab.intent.and_then(|id| self.task_payloads.get(&id)).cloned();
@@ -2508,7 +2509,15 @@ impl App {
                     }
                     ui.label(RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED));
                 }
-                if direct.is_some() {
+                if let Some((role, can_cleanup)) = agent_actions {
+                    let [more, delete, choose] = design::session_content_header(ui, &title, [
+                        (more_action.0, more_action.1, true),
+                        (egui_phosphor::regular::TRASH, crate::tr!("Alte Sessions löschen"), can_cleanup),
+                        (egui_phosphor::regular::LIST_CHECKS, crate::tr!("Sessions auswählen"), true),
+                    ], status);
+                    crate::project_agents::show_session_actions(self, ui, index, role, choose, delete);
+                    Some((more, None, false))
+                } else if direct.is_some() {
                     let (_, [trash, more], _) = design::content_header(ui, &title,
                         [(egui_phosphor::regular::TRASH, crate::tr!("Direct löschen")), more_action], status, None, true, false);
                     #[cfg(test)]

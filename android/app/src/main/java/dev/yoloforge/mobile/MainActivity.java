@@ -78,6 +78,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private Runnable saveProjectDraft;
     private String screenTitle;
     private TextView screenHeading;
+    private LinearLayout screenHeader;
     enum Section {
         OVERVIEW("overview.png"), INTENTS("intents.png"), SESSIONS("directs.png"),
         ACTIVITY("activity.png"), RELEASES("releases.png"), SYNC("synchronization.png"),
@@ -449,6 +450,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         frame.addView(surface,new FrameLayout.LayoutParams(available>960?dp(960):-1,-1,android.view.Gravity.CENTER_HORIZONTAL));
         setContentView(frame);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+        screenHeader=header;
         header.setBackgroundColor(SHELL); header.setPadding(dp(4),0,dp(12),0);
         surface.addView(header,new LinearLayout.LayoutParams(-1,dp(54)));
         if(back!=null){
@@ -2049,28 +2051,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(command==null){projectAgents();toast("Session ist nicht mehr verfügbar.");return;}
         JSONObject direct=records(array("directs")).stream().filter(d->d.optBoolean("release_agent")
             &&root.equals(d.optString("root_command_id"))).findFirst().orElse(null);
+        if("engineer".equals(role)&&direct!=null){
+            directSession(direct,header->addAgentSessionActions(header,project,role,name,row,sessions));
+            return;
+        }
         if("merger".equals(role)&&sessions.get(0)==row)projectMerger(project);
-        else if("engineer".equals(role)&&direct!=null)directSession(direct);
         else session(command,null,this::projectAgents);
-        LinearLayout controls=conversationControls();
-        Button choose=FactoryStyle.button(this,"Sessions auswählen",false);
-        addControl(controls,choose,false);
-        choose.setOnClickListener(v->new AlertDialog.Builder(this).setTitle(name)
+        addAgentSessionActions(screenHeader,project,role,name,row,sessions);
+    }
+    private void addAgentSessionActions(LinearLayout header,String project,String role,String name,JSONObject row,List<JSONObject> sessions){
+        iconButton(header,R.drawable.ic_list_checks,"Sessions auswählen",()->new AlertDialog.Builder(this).setTitle(name)
             .setSingleChoiceItems(sessions.stream().map(s->date(s.optLong("created_unix_ms"))).toArray(String[]::new),sessions.indexOf(row),
                 (dialog,index)->{dialog.dismiss();openAgentSession(project,role,name,sessions.get(index),sessions);})
             .setNegativeButton("Schließen",null).show());
-        addAgentCleanup(controls,project,role,sessions);
-    }
-    private void addAgentCleanup(LinearLayout controls,String project,String role,List<JSONObject> sessions){
-        Button delete=FactoryStyle.button(this,"Alte Sessions löschen",false);
-        addControl(controls,delete,false);
-        delete.setEnabled(online&&sessions.size()>1&&List.of("succeeded","failed").contains(sessions.get(0).optString("state")));
-        delete.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Alte Sessions löschen")
+        ImageButton delete=iconButton(header,R.drawable.ic_trash,"Alte Sessions löschen",()->new AlertDialog.Builder(this).setTitle("Alte Sessions löschen")
             .setMessage("Beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Laufende Arbeit und Intent-Logs bleiben erhalten.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(dialog,which)->{
                 try{write("/v1/projects/"+project+"/agents/"+role+"/cleanup",newRequest());}
                 catch(Exception failure){toast("Löschauftrag konnte nicht gespeichert werden.");}
             }).show());
+        boolean enabled=online&&sessions.size()>1&&List.of("succeeded","failed").contains(sessions.get(0).optString("state"));
+        delete.setEnabled(enabled);
+        delete.setAlpha(enabled?1f:.5f);
     }
     private void openIntentIntegration(JSONObject ticket,Runnable back){
         IntentFlow.PhaseTab phase=new IntentFlow(snapshot).integrationTab(ticket);
@@ -3196,7 +3198,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void releaseWrite(String method,String path,JSONObject body){
         try{write(method,path,body==null?newRequest():body);}catch(Exception e){toast("Release-Aktion konnte nicht ausgeführt werden.");}
     }
-    private void directSession(JSONObject direct){
+    private void directSession(JSONObject direct){directSession(direct,null);}
+    private void directSession(JSONObject direct,java.util.function.Consumer<LinearLayout> agentActions){
         String id=direct.optString("id");boolean agent=direct.optBoolean("release_agent");
         JSONObject loaded=snapshot==null?null:snapshot.optJSONObject("_query");
         if(loaded==null||!id.equals(loaded.optString("direct"))){
@@ -3207,9 +3210,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 background(()->{try{
                     JSONObject fresh=api().view(query);
                     ui(()->{if(generation!=started)return;JSONObject previous=snapshot;setSnapshot(fresh);
-                        updateSnapshotEvents(fresh,previous);directSession(find("directs",id));});
+                        updateSnapshotEvents(fresh,previous);directSession(find("directs",id),agentActions);});
                 }catch(Exception failure){ui(()->{if(generation==started){
-                    toast("Direct konnte nicht geladen werden.");button("Erneut versuchen",()->directSession(direct));}});}});
+                    toast("Direct konnte nicht geladen werden.");button("Erneut versuchen",()->directSession(direct,agentActions));}});}});
             }catch(Exception failure){toast("Direct konnte nicht geladen werden.");}
             return;
         }
@@ -3219,6 +3222,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout transcript=conversationTranscript();
         LiveConversation live=new LiveConversation(null,id,this::showSection,transcript,true);
         bindSessionMenu(header,live);
+        if(agentActions!=null)agentActions.accept(header);
         if(!agent)live.directTrash=iconButton(header,R.drawable.ic_trash,"Direct löschen",()->{
             if(live.direct!=null)compactConfirmation("Direct löschen",
                 "Diesen Direct löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten.","Löschen",()->{

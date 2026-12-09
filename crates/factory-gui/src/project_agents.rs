@@ -241,32 +241,46 @@ fn open_session(app: &mut App, project: ProjectId, role: &'static str, session: 
     if app.session_context_loading.insert(session.root) { app.backend.session_context(session.root, None); }
 }
 
-pub(crate) fn session_controls(app: &mut App, ui: &mut egui::Ui, index: usize) {
-    let (project, root) = (app.tabs[index].project, app.tabs[index].root);
-    let role = app.agents.sessions.get(&root).copied().or_else(|| app.tabs[index].merger.then_some("merger"))
+fn session_role(app: &App, index: usize) -> Option<&'static str> {
+    let tab = &app.tabs[index];
+    app.agents.sessions.get(&tab.root).copied().or_else(|| tab.merger.then_some("merger"))
         .or_else(|| {
-            let id = app.tabs[index].direct_id?;
+            let id = tab.direct_id?;
             app.snapshot.as_ref()?.directs.iter().any(|d| d.id == id && d.release_agent).then_some("engineer")
-        });
-    let Some(role) = role else { return; };
-    refresh(app, ui, project);
-    let sessions: Vec<_> = app.agents.data.iter().flat_map(|data| &data.sessions).filter(|s| s.role == role).cloned().collect();
-    let mut selected = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.menu_button(crate::tr!("Sessions auswählen"), |ui| {
-        for session in &sessions {
+        })
+}
+
+fn role_sessions<'a>(app: &'a App, role: &'static str) -> impl Iterator<Item = &'a AgentSession> {
+    app.agents.data.iter().flat_map(|data| &data.sessions).filter(move |s| s.role == role)
+}
+
+pub(crate) fn session_actions(app: &mut App, ui: &egui::Ui, index: usize) -> Option<(&'static str, bool)> {
+    let role = session_role(app, index)?;
+    refresh(app, ui, app.tabs[index].project);
+    let mut sessions = role_sessions(app, role);
+    let can_cleanup = app.online && sessions.next().is_some_and(|s| matches!(s.state.as_str(), "failed" | "succeeded"))
+        && sessions.next().is_some();
+    Some((role, can_cleanup))
+}
+
+pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, role: &'static str,
+    choose: egui::Response, delete: egui::Response) {
+    let (project, root) = (app.tabs[index].project, app.tabs[index].root);
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        d.insert_temp(egui::Id::new("test-agent-session-choose"), choose.rect);
+        d.insert_temp(egui::Id::new("test-agent-session-delete"), (delete.rect, delete.enabled()));
+    });
+    let selected = egui::Popup::menu(&choose).show(|ui| {
+        for session in role_sessions(app, role) {
             if ui.selectable_label(session.root == root, crate::model::timestamp(session.created_unix_ms)).clicked() {
-                selected = Some(session.clone()); ui.close();
+                ui.close();
+                return Some(session.clone());
             }
         }
-        });
-        if ui.add_enabled(app.online && sessions.len() > 1 && sessions.first().is_some_and(|s| matches!(s.state.as_str(), "failed" | "succeeded")),
-            egui::Button::new(crate::tr!("Alte Sessions löschen"))).clicked() { app.agents.confirm_cleanup = true; }
-        if let Some(cleanup) = app.agents.data.as_ref().and_then(|data| data.cleanup.get(role)) {
-            ui.label(crate::tr!("{} Sessions warten auf Löschung", cleanup.pending));
-            if let Some(error) = &cleanup.error { ui.label(error); }
-        }
-    });
+        None
+    }).and_then(|menu| menu.inner);
+    if delete.clicked() { app.agents.confirm_cleanup = true; }
     if app.agents.confirm_cleanup {
         let modal = egui::Modal::new(egui::Id::new("project-agent-session-cleanup")).show(ui.ctx(), |ui| {
             ui.heading(crate::tr!("Alte Sessions löschen"));
@@ -281,6 +295,16 @@ pub(crate) fn session_controls(app: &mut App, ui: &mut egui::Ui, index: usize) {
         }
     }
     if let Some(session) = selected { open_session(app, project, role, &session); }
+}
+
+pub(crate) fn session_cleanup_status(app: &App, ui: &mut egui::Ui, index: usize) {
+    let Some(role) = session_role(app, index) else { return; };
+    if let Some(cleanup) = app.agents.data.as_ref().and_then(|data| data.cleanup.get(role)) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(crate::tr!("{} Sessions warten auf Löschung", cleanup.pending));
+            if let Some(error) = &cleanup.error { ui.label(error); }
+        });
+    }
 }
 
 pub(crate) fn log_role(app: &App, index: usize) -> Option<&'static str> {

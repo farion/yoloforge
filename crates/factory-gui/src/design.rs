@@ -1963,11 +1963,17 @@ pub fn content_header<const N: usize>(
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
     single_line: bool, with_close: bool,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
-    content_header_impl(ui, title, actions, status, pill_action, single_line, with_close, None)
+    content_header_impl(ui, title, actions.map(|(glyph, label)| (glyph, label, true)), status, pill_action, single_line, with_close, None)
+}
+
+pub fn session_content_header<const N: usize>(
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str, bool); N], status: Option<(&str, Color32)>,
+) -> [egui::Response; N] {
+    content_header_impl(ui, title, actions, status, None, true, false, None).1
 }
 
 fn content_header_impl<const N: usize>(
-    ui: &mut egui::Ui, title: &str, actions: [(&str, &str); N],
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str, bool); N],
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
     single_line: bool, with_close: bool, logo: Option<egui::Image<'static>>,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
@@ -2069,21 +2075,30 @@ fn content_header_impl<const N: usize>(
         action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
     });
     let extra = std::array::from_fn(|index| {
-        let (glyph, label) = actions[index];
+        let (glyph, label, enabled) = actions[index];
         let rect = if with_close {
             close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0))
         } else {
             let center = egui::pos2(row.right() - ICON_BUTTON_SIZE / 2.0 - index as f32 * control_step, row.center().y);
             egui::Rect::from_center_size(center, egui::Vec2::splat(ICON_BUTTON_SIZE))
         };
-        let response = ui.interact(rect, id.with(("header-action", index)), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+        let response = if enabled {
+            ui.interact(rect, id.with(("header-action", index)), egui::Sense::click())
+        } else {
+            let mut action_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).disabled());
+            action_ui.interact(rect, id.with(("header-action", index)), egui::Sense::click())
+        };
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
         if response.hovered() || response.has_focus() {
             ui.painter().rect_filled(rect, 4, HOVER_FILL);
         }
         let icon = ui.painter().layout_no_wrap(glyph.into(), egui::FontId::proportional(20.0), Color32::PLACEHOLDER);
         ui.painter().galley(rect.center() - icon.mesh_bounds.center().to_vec2(), icon, ui.style().interact(&response).text_color());
-        action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+        if enabled {
+            action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+        } else {
+            response.on_disabled_hover_text(label)
+        }
     });
     let pill_action = pill_action.map(|(glyph, label, blocked)| {
         let origin = egui::pos2(row.right() - controls_width - FLOW_PILL_ACTION_SIZE.x,
