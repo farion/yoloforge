@@ -2307,10 +2307,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(stage>=0)lanes.get(stage).add(t);
         }
         JSONObject counts=snapshot==null?null:snapshot.optJSONObject("_overview_counts");
+        JSONObject project=find("projects",projectId);
+        int implementationLimit=project==null?0:project.optInt("max_sessions");
         for(int i=0;i<OVERVIEW_STAGES.length;i++){
             List<JSONObject> lane=lanes.get(i);
             flow.sortOverviewLane(i,lane);
-            columns[i].setCount(counts==null?lane.size():counts.optInt(OVERVIEW_COUNT_KEYS[i],lane.size()));
+            columns[i].setCount(counts==null?lane.size():counts.optInt(OVERVIEW_COUNT_KEYS[i],lane.size()),
+                i==IntentFlow.EXECUTION?implementationLimit:0);
             LinearLayout cards=columns[i].cards;
             cards.removeAllViews();
             for(JSONObject ticket:lane)intentCard(cards,flow,ticket,overviewPreview);
