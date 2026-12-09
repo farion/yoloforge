@@ -437,7 +437,10 @@ mod tests {
             assert!(clip.height() > 200.0, "{clip:?}");
             assert_eq!(row.x_range(), option(0).0.x_range());
             if !clip.contains_rect(row) {
-                draw(vec![egui::Event::PointerMoved(clip.center()), egui::Event::MouseWheel {
+                // The clip spans more than the popup; wheel input must target a visible option.
+                let pointer = option(0).0.center();
+                draw(vec![egui::Event::PointerMoved(pointer)]);
+                draw(vec![egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(0.0, -180.0),
                     modifiers: egui::Modifiers::NONE,

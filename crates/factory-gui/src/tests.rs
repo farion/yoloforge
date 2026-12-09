@@ -2659,13 +2659,6 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     });
     draw(&mut app, vec![]);
     assert!(ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).is_some());
-    assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(false));
-    draw(&mut app, click_events(button().center()));
-    assert!(app.settings.pending.is_empty());
-    assert_eq!(app.session_prompts[&direct.id].draft.prompt, prompt);
-
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = DirectState::Open;
-    draw(&mut app, vec![]);
     assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(true));
     let output = draw(&mut app, click_events(button().center()));
     let [request] = app.settings.pending.as_slice() else { panic!("Expected one Direct prompt"); };
@@ -5536,9 +5529,19 @@ fn sidebar_version_opens_about_with_current_version_and_github_link() {
             }
         },
     );
-    draw(&mut app, vec![]);
     let rect = |key| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
+    for _ in 0..3 { draw(&mut app, vec![]); }
+    let viewport = rect("test-sidebar-viewport");
+    assert!(rect("test-sidebar-version").bottom() > viewport.bottom());
+    draw(&mut app, vec![egui::Event::PointerMoved(viewport.center())]);
+    draw(&mut app, vec![egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -1000.0),
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    for _ in 0..30 { draw(&mut app, vec![]); }
     let about = rect("test-sidebar-version");
+    assert!(viewport.contains_rect(about));
     let hover = draw(&mut app, vec![egui::Event::PointerMoved(about.center())]);
     assert_eq!(hover.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
     draw(&mut app, click_events(about.center()));
@@ -6990,7 +6993,9 @@ fn discussion_is_selectable_and_implementation_is_unnumbered() {
     let text = texts(draw(&mut app, vec![]));
     assert!(text.iter().any(|text| text == "Diskussion"));
     assert!(text.iter().any(|text| text == "Implementierung"));
-    assert!(rect(discussion).right() < rect(implementation).left());
+    // At narrow widths the phase tabs can wrap onto the next row.
+    let (a, b) = (rect(discussion), rect(implementation));
+    assert!(a.bottom() <= b.top() || (a.top() == b.top() && a.right() <= b.left()), "{a:?} {b:?}");
     assert!(!text.iter().any(|text| text.starts_with("Implementierung –")));
 
     let _ = draw(&mut app, click_events(rect(discussion).center()));
@@ -7198,6 +7203,8 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", "Git Merge")))).is_none());
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-attempt-menu"))).is_none());
         let tab = &mut app.tabs[app.active_tab - 1];
+        // Inspect history from the beginning instead of following the latest entry.
+        tab.follow = false;
         for (command, time, text) in [(git_id, 2, "Git archive"), (agent_id, 4, "OpenCode repair")] {
             tab.archives.insert(command, vec![Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1,
                 captured_unix_ms: time, message: json!({"type":"assistant","id":command.to_string(),"text":text}) })]);
@@ -7219,13 +7226,23 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
                 command_id: Some(git_id), factory_order: None }], next_before: None,
         }))));
         app.receive();
+        let assert_order = |output: egui::FullOutput, labels: &[&str]| {
+            let mut text = Vec::new();
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            let positions: Vec<_> = labels.iter().map(|label| {
+                text.iter().position(|line| line.contains(label)).unwrap_or_else(|| panic!("{label}: {text:?}"))
+            }).collect();
+            assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
+        };
         let _ = draw(&mut app, vec![]);
-        let output = draw(&mut app, vec![]);
-        let mut text = Vec::new();
-        for shape in output.shapes {shape_text(&shape.shape,&mut text);}
-        let positions = ["merge-tree", "Git archive", "Factory log entry", "Git-Konflikt erkannt", "OpenCode repair", "Im Factory-Stand übernommen"]
-            .map(|label| text.iter().position(|line| line.contains(label)).unwrap_or_else(|| panic!("{label}: {text:?}")));
-        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
+        assert_order(draw(&mut app, vec![]),
+            &["merge-tree", "Git archive", "Factory log entry", "Git-Konflikt erkannt"]);
+        // A short viewport virtualizes the timeline. Check the end after scrolling,
+        // with the conflict row as the shared anchor for the full chronological order.
+        app.tabs[app.active_tab - 1].scroll_to_end = true;
+        let _ = draw(&mut app, vec![]);
+        assert_order(draw(&mut app, vec![]),
+            &["Git-Konflikt erkannt", "OpenCode repair", "Im Factory-Stand übernommen"]);
 
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         agent.id = CommandId::new();
@@ -8704,7 +8721,7 @@ fn reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_ed
 }
 
 #[test]
-fn offline_runner_still_opens_the_exact_orchestrator_session() {
+fn offline_runner_keeps_its_routing_run_in_the_active_orchestrator_view() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.runners[0].connection = ConnectionState::Unreachable;
@@ -8723,8 +8740,12 @@ fn offline_runner_still_opens_the_exact_orchestrator_session() {
     assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), TicketState::Backlog.label_de());
     app.view_intent(id);
     assert!(app.dialog.is_none());
-    assert_eq!(app.tabs[app.active_tab - 1].root, root);
-    assert!(!app.tabs[0].awaiting_session);
+    let index = app.active_tab - 1;
+    let tab = &app.tabs[index];
+    assert_eq!(tab.root, root);
+    assert_eq!(tab.selected_execution, Some(root));
+    assert!(tab.awaiting_session, "The routing run is not an implementation session");
+    assert_eq!(crate::project_agents::log_role(&app, index), Some("orchestrator"));
 }
 
 #[test]
@@ -9374,9 +9395,20 @@ fn intent_delete_dialog_fits_its_content_and_only_scrolls_on_overflow() {
 #[test]
 fn offline_intent_restart_is_only_in_the_session_header_menu() {
     let mut app = fixture();
-    let ticket = app.snapshot.as_ref().unwrap().tickets[0].id;
-    let revision = app.snapshot.as_ref().unwrap().tickets[0].revision;
+    use factory_protocol::desktop_reads::{self, IntentContext, IntentRow};
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(desktop_reads::CAPABILITY.into());
+    let intent = IntentRow::from_ticket(&snapshot.tickets[0]);
+    let (ticket, revision) = (intent.id, intent.revision);
+    let context = IntentContext {
+        intent, runner_offline: true, review_outcomes: Default::default(), integration: None,
+        problem: None, streams: snapshot.streams.clone(), commands: snapshot.commands.clone(),
+        questions: snapshot.questions.clone(), next_before: None,
+    };
     app.view_intent(ticket);
+    app.backend.emit_for_test(crate::backend::Event::IntentContext(ticket, Ok(context)));
+    app.receive();
+    assert_eq!(app.offline_restart_revisions.get(&ticket), Some(&revision));
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| {
         let output = ctx.run(egui::RawInput {
@@ -9389,7 +9421,6 @@ fn offline_intent_restart_is_only_in_the_session_header_menu() {
     };
     let label = crate::tr!("Auf anderem Runner neu starten …");
     let button = egui::Id::new("test-session-offline-restart");
-    app.offline_restart_revisions.insert(ticket, revision);
     for _ in 0..3 {
         let text = draw(&mut app, vec![]);
         assert!(!text.iter().any(|line| line.contains(crate::tr!("Auf anderem Runner neu starten"))));
@@ -10303,9 +10334,15 @@ fn settings_menu_and_copy_use_normal_body_size_and_sidebar_hover_style() {
         1,
         "Section name belongs in the sidebar only"
     );
+    // The shell paints its own Factory Settings navigation item behind the modal.
+    let factory_navigation: egui::Rect = ctx.data(|d| d.get_temp(
+        egui::Id::new(("test-factory-navigation", Page::Settings)),
+    )).unwrap();
     assert_eq!(
-        text.iter()
-            .filter(|t| t.as_str() == crate::tr!("Factory-Einstellungen"))
+        output.shapes.iter()
+            .filter(|shape| matches!(&shape.shape, egui::Shape::Text(t)
+                if t.galley.job.text == crate::tr!("Factory-Einstellungen")
+                    && !factory_navigation.contains(t.pos)))
             .count(),
         1,
         "Settings dialog needs one shared header"

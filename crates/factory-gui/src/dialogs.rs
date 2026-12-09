@@ -869,7 +869,7 @@ impl Dialog {
                 Self::Form(form) => close = form.show(ui, app, if form.is_project_editor() { body_height } else { height }),
                 Self::SessionOptions(_) => unreachable!("Session settings use a fixed footer"),
                 Self::Read { request, path, .. } if path.starts_with("/v1/directs/") && path.ends_with("/finish") => {
-                    use factory_protocol::directs::{DirectFinishAction,DirectFinishPreview,FinishDirect};
+                    use factory_protocol::directs::DirectFinishPreview;
                     match app.responses.get(request).map(|result|result.as_ref().ok()
                         .and_then(|v|serde_json::from_value::<DirectFinishPreview>(v.clone()).ok())) {
                         None => { ui.spinner(); }
@@ -883,23 +883,9 @@ impl Dialog {
                                 else if preview.changes.as_deref() == Some(NO_GIT_CHANGES_MARKER) { crate::tr!("Keine Git-Änderungen.") }
                                 else { preview.changes.as_deref().unwrap_or(crate::tr!("Keine gesicherte Änderungsvorschau verfügbar.")) };
                             egui::ScrollArea::vertical().max_height((body_height - 90.0).max(0.0)).show(ui, |ui| { ui.monospace(text); });
-                            let blocked = design::offline(app.online).or((!preview.ready || preview.changes.is_none())
-                                .then_some(crate::tr!("Keine gesicherte Änderungsvorschau verfügbar.")));
+                            let blocked = design::offline(app.online);
                             ui.horizontal_wrapped(|ui| {
-                                if ui.button(crate::tr!("Aktualisieren")).clicked() { app.read(crate::tr!("Direct abschließen …"),path.clone()); close=true; }
-                                for (action,label) in [(DirectFinishAction::Adopt,crate::tr!("Durch Merger übernehmen")),
-                                    (DirectFinishAction::Discard,crate::tr!("Änderungen verwerfen"))] {
-                                    let blocked = blocked.or((action==DirectFinishAction::Adopt && !preview.can_adopt).then_some(crate::tr!("Keine Git-Änderungen.")));
-                                    if design::button(ui,egui::Button::new(label),blocked).clicked() {
-                                        let confirmation=if action==DirectFinishAction::Discard {
-                                            format!("{}\n\n{text}",crate::tr!("Der lokale Direct-Arbeitsstand wird entfernt. Der archivierte Verlauf bleibt erhalten."))
-                                        } else { text.to_owned() };
-                                        app.dialog=Some(Dialog::form(label,&confirmation,"POST",path.clone(),json!(FinishDirect {
-                                            request_id: RequestId::new(), action, source:preview.source,
-                                        })));
-                                        close=true;
-                                    }
-                                }
+                                if ui.button(crate::tr!("Aktualisieren")).clicked() { app.read(crate::tr!("Folge-Intent erstellen …"),path.clone()); close=true; }
                                 for (with_changes,label) in [(true,crate::tr!("Intent mit Änderungen erstellen")),
                                     (false,crate::tr!("Intent ohne Änderungen erstellen"))] {
                                 let conversion_blocked=blocked.or((with_changes && !preview.can_convert_with_changes)

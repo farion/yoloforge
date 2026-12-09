@@ -55,7 +55,7 @@ test("handoff is visible only in an explicitly pinned top-level implementation",
     [{ ...implementation, permissions: [{ action: "factory_handoff", resource: "*", effect: "allow" }] }, false],
   ]) {
     const f = await fixture(session)
-    const event = { sessionID, tools: { factory_handoff: {}, factory_save_intent: {}, question: {} } }
+    const event = { sessionID, tools: { factory_handoff: {}, factory_propose_follow_up_intent: {}, question: {} } }
     await f.hook(event)
     assert.equal("factory_handoff" in event.tools, visible)
     if (!visible) await assert.rejects(f.call, /only available/u)
@@ -85,11 +85,28 @@ test("native permission errors propagate unchanged instead of claiming handoff",
   await assert.rejects(f.call, error => error === reason)
 })
 
-test("Direct Intent creation remains isolated from implementation sessions", async () => {
-  const f = await fixture({ metadata: { factory_direct: true } })
-  const event = { sessionID: "ses_direct", tools: { factory_handoff: {}, factory_save_intent: {}, question: {} } }
+test("the Direct tool proposes an Intent without closing the session or submitting anything", async () => {
+  let request
+  const f = await fixture({ metadata: { factory_direct: true } }, async input => { request = input })
+  const name = "factory_propose_follow_up_intent"
+  const event = { sessionID: "ses_direct", tools: { factory_handoff: {}, [name]: {}, question: {} } }
   await f.hook(event)
   assert.equal("factory_handoff" in event.tools, false)
-  assert.equal("factory_save_intent" in event.tools, true)
+  assert.equal(name in event.tools, true)
   assert.equal("question" in event.tools, false)
+  const tool = f.tools.get(name)
+  assert.deepEqual(Object.keys(tool.input.properties), ["title", "prompt"])
+  const result = await tool.execute({ title: "Follow up", prompt: " Write docs. " }, {
+    sessionID: event.sessionID, agent: "build", messageID: "msg_direct", id: "call_direct",
+  })
+  assert.deepEqual(JSON.parse(JSON.stringify(request.metadata)), {
+    direct_intent: { title: "Follow up", prompt: "Write docs.", enqueue: false },
+  })
+  assert.match(result.content, /No Intent has been created yet/u)
+  assert.match(result.content, /can receive more prompts/u)
+
+  const other = await fixture(implementation)
+  const otherEvent = { sessionID, tools: { [name]: {} } }
+  await other.hook(otherEvent)
+  assert.equal(name in otherEvent.tools, false)
 })

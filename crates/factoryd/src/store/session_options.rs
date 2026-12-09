@@ -25,7 +25,7 @@ pub(super) fn mcps(db: &Connection, root: CommandId, project: ProjectId) -> Resu
 fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Workstream)> {
     if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {
         super::workflow_storage::load_direct(tx, direct.id)?;
-        if direct.state != DirectState::Open { return Err(StoreError::WorkConflict); }
+        if direct.state == DirectState::Archived { return Err(StoreError::WorkConflict); }
         let owner = super::work::stream(tx,direct.stream_id.ok_or(StoreError::WorkConflict)?)?;
         let command = super::work::command(tx,direct.current_command_id.ok_or(StoreError::WorkConflict)?,owner.runner_id,owner.ownership_epoch)?;
         if command.session_root() != root || super::sessions::closed(tx,root)? { return Err(StoreError::WorkConflict); }

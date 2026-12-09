@@ -91,7 +91,7 @@ Ein fehlgeschlagener Turn, fehlender Snapshot oder unbestätigter Tool-Empfang
 führt zu einem konkreten Intent-Blocker mit Wiederaufnahmeaktion.
 
 Die bestehende Kopfmenü-Aktion „An Factory übergeben“ bleibt erhalten.
-`factory_save_intent` in Directs bleibt separat und erhält dadurch keine
+`factory_propose_follow_up_intent` in Directs bleibt separat und erhält dadurch keine
 Übergaberechte.
 
 Zusätzlicher zustandsloser Plugin-Test (Node.js ≥ 18):

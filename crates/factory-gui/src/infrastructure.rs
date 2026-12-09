@@ -154,7 +154,7 @@ impl Activity {
         });
         current_intent
             || snapshot.directs.iter().any(|direct|
-                direct.state == factory_protocol::directs::DirectState::Open
+                 direct.state != factory_protocol::directs::DirectState::Archived
                     && direct.current_command_id == Some(command.id))
             || snapshot.manual_sessions.contains(&command.session_root())
     }
