@@ -768,6 +768,7 @@ pub fn session_tab(ui: &mut egui::Ui, status: SessionTabStatus, text: &str,
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunTabStatus {
     Working(Color32),
+    Glyph(&'static str, Color32, &'static str),
     Promptable,
     Idle,
 }
@@ -776,6 +777,7 @@ impl RunTabStatus {
     fn label(self) -> &'static str {
         match self {
             Self::Working(_) => crate::tr!("Ausführung läuft"),
+            Self::Glyph(_, _, label) => label,
             Self::Promptable => crate::tr!("OpenCode: Prompt möglich"),
             Self::Idle => crate::tr!("Inaktiv · kein Prompt möglich"),
         }
@@ -917,8 +919,14 @@ fn tab_control(
             match status {
                 RunTabStatus::Working(color) => paint_gear(ui, center, 18.0, color, gear_angle(ui, animate)),
                 RunTabStatus::Promptable => paint_opencode_mark(ui, center),
-                RunTabStatus::Idle => { ui.painter().text(center, egui::Align2::CENTER_CENTER,
-                    egui_phosphor::regular::MOON_STARS, egui::FontId::proportional(18.0), crate::app::MUTED); }
+                status => {
+                    let (glyph, color) = match status {
+                        RunTabStatus::Glyph(glyph, color, _) => (glyph, color),
+                        _ => (egui_phosphor::regular::MOON_STARS, crate::app::MUTED),
+                    };
+                    ui.painter().text(center, egui::Align2::CENTER_CENTER, glyph,
+                        egui::FontId::proportional(18.0), color);
+                }
             }
         }
         None => {}

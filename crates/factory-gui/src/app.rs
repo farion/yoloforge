@@ -83,6 +83,7 @@ mod indexed_context_tests {
         app.snapshot=Some(std::sync::Arc::new(list));
         app.view_intent(id);
         app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+            review_outcomes: Default::default(),
             integration:None,
             intent:desktop_reads::IntentRow::from_ticket(&context.tickets[0]),commands:context.commands,
             streams:context.streams,questions:vec![],next_before:None, problem:None, runner_offline:false,
@@ -145,6 +146,7 @@ mod indexed_context_tests {
         assert_eq!(app.opening_indexed_intent,Some((id,None)));
         assert!(app.tabs.is_empty(),"A list row must not be mistaken for loaded details");
         app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+            review_outcomes: Default::default(),
             integration:None,
             intent:desktop_reads::IntentRow::from_ticket(&original.tickets[0]),commands:original.commands,
             streams:original.streams,questions:original.questions,next_before:Some(100), problem:None, runner_offline:false,
@@ -174,6 +176,7 @@ mod indexed_context_tests {
         app.snapshot = Some(std::sync::Arc::new(compact.clone()));
         app.view_intent_run(intent.id, Some(implementation.id));
         app.backend.emit_for_test(Event::IntentContext(intent.id, Ok(desktop_reads::IntentContext {
+            review_outcomes: Default::default(),
             integration:None,
             intent: desktop_reads::IntentRow::from_ticket(intent), commands: compact.commands.clone(),
             streams: compact.streams.clone(), questions: vec![], next_before: None, problem:None, runner_offline:false,
@@ -502,7 +505,8 @@ pub struct App {
     pub(crate) intent_context_next: BTreeMap<TicketId,u64>,
     pub(crate) intent_context_pending: BTreeSet<TicketId>,
     pub(crate) intent_integrations: BTreeMap<TicketId, std::sync::Arc<desktop_reads::IntentIntegration>>,
-    intent_integration_poll: Option<(TicketId,Instant)>,
+    pub(crate) intent_review_outcomes: BTreeMap<TicketId, BTreeMap<CommandId, desktop_reads::ReviewOutcome>>,
+    intent_phase_poll: Option<(TicketId,Revision,Instant)>,
     opening_indexed_intent: Option<(TicketId,Option<CommandId>)>,
     pub(crate) session_context_next: BTreeMap<CommandId,u64>,
     pub(crate) session_context_loading: BTreeSet<CommandId>,
@@ -684,7 +688,8 @@ impl App {
             intent_context_next: BTreeMap::new(),
             intent_context_pending: BTreeSet::new(),
             intent_integrations: BTreeMap::new(),
-            intent_integration_poll: None,
+            intent_review_outcomes: BTreeMap::new(),
+            intent_phase_poll: None,
             opening_indexed_intent: None,
             session_context_next: BTreeMap::new(),
             session_context_loading: BTreeSet::new(),
@@ -875,7 +880,8 @@ impl App {
         self.intent_context_next.clear();
         self.intent_context_pending.clear();
         self.intent_integrations.clear();
-        self.intent_integration_poll=None;
+        self.intent_review_outcomes.clear();
+        self.intent_phase_poll=None;
         self.opening_indexed_intent=None;
         self.session_context_next.clear();
         self.session_context_loading.clear();
@@ -1775,26 +1781,32 @@ impl App {
     pub(crate) fn view_intent(&mut self, id: TicketId) {
         self.view_intent_run(id, None);
     }
-    fn poll_intent_integration(&mut self) {
+    fn poll_intent_phases(&mut self) {
         let active = self.active_tab.checked_sub(1).and_then(|i| self.tabs.get(i));
-        let Some(id) = active.and_then(|tab| {
+        let Some((id, revision, integration)) = active.and_then(|tab| {
             let snapshot=self.snapshot.as_deref()?;
             if !self.online || !server_supports(snapshot,desktop_reads::CAPABILITY) {return None;}
+            let id=tab.intent?;
+            let revision=snapshot.tickets.iter().find(|t|t.id==id)?.revision;
             let run=viewed_execution(snapshot,tab.root,tab.selected_execution)
-                .or_else(||tab.phase_commands.get(&tab.selected_execution.unwrap_or(tab.root)))?;
-            tab.intent.filter(|_| matches!(intent_run_stage(run),"Git Merge" | "Integrator"))
-        }) else {self.intent_integration_poll=None;return;};
-        if self.intent_integration_poll.is_none_or(|(last,at)| last!=id || at.elapsed()>=Duration::from_secs(5)) {
-            self.intent_integration_poll=Some((id,Instant::now()));
-            self.backend.intent_integration(id);
+                .or_else(||tab.phase_commands.get(&tab.selected_execution.unwrap_or(tab.root)));
+            let integration = run.is_some_and(|run| matches!(intent_run_stage(run),"Git Merge" | "Integrator"))
+                || self.intent_integrations.get(&id).is_some_and(|data|data.progress.working);
+            Some((id,revision,integration))
+        }) else {self.intent_phase_poll=None;return;};
+        if self.intent_phase_poll.is_none_or(|(last,rev,at)| last!=id || rev!=revision
+            || integration && at.elapsed()>=Duration::from_secs(5)) {
+            self.intent_phase_poll=Some((id,revision,Instant::now()));
+            self.backend.refresh_intent_phases(id);
         }
-        self.backend.context().request_repaint_after(Duration::from_secs(5));
+        if integration { self.backend.context().request_repaint_after(Duration::from_secs(5)); }
     }
     pub(crate) fn retain_indexed_contexts(&mut self) {
         self.indexed_contexts.retain(|id|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.offline_restart_revisions.retain(|id,_|self.indexed_contexts.contains(id));
         self.intent_context_next.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_integrations.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
+        self.intent_review_outcomes.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.session_context_next.retain(|root,_|self.tabs.iter().any(|tab|tab.root==*root));
         self.session_context_loaded.retain(|root|self.tabs.iter().any(|tab|tab.root==*root));
     }
@@ -3868,6 +3880,7 @@ impl App {
                     self.intent_context_pending.remove(&id);
                     match result {
                         Ok(context) => {
+                            self.intent_review_outcomes.entry(id).or_default().extend(context.review_outcomes);
                             if let Some(integration) = context.integration {
                                 self.intent_integrations.insert(id,std::sync::Arc::new(integration));
                             }
@@ -3916,12 +3929,16 @@ impl App {
                         }
                     }
                 }
-                Event::IntentIntegration(id,result) => {
+                Event::IntentPhaseRefresh(id,result) => {
                     if self.tabs.iter().any(|tab|tab.intent==Some(id)) {
                         match result {
-                            Ok(Some(integration)) => {self.intent_integrations.insert(id,std::sync::Arc::new(integration));}
-                            Ok(None) => {self.intent_integrations.remove(&id);}
-                            Err(error) => self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent integration {id}: {error}")),
+                            Ok(context) => {
+                                self.intent_review_outcomes.entry(id).or_default().extend(context.review_outcomes);
+                                if let Some(integration) = context.integration {
+                                    self.intent_integrations.insert(id,std::sync::Arc::new(integration));
+                                } else {self.intent_integrations.remove(&id);}
+                            }
+                            Err(error) => self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent phases {id}: {error}")),
                         }
                     }
                 }
@@ -4273,7 +4290,7 @@ impl App {
         }
         self.receive();
         crate::project_merger_view::tick(self);
-        self.poll_intent_integration();
+        self.poll_intent_phases();
         if self.snapshot.as_ref().is_some_and(|s|crate::model::server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY)) {
             crate::project_sync_view::migrate_local_copy(self);
             self.backend.configure_local_copies(&self.server,&self.settings.local_copies);

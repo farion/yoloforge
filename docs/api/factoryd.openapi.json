@@ -34591,6 +34591,12 @@
       "protocol.desktop_reads.IntentContext": {
         "type": "object",
         "properties": {
+          "review_outcomes": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.desktop_reads.ReviewOutcome"
+            }
+          },
           "integration": {
             "anyOf": [
               {
@@ -35179,6 +35185,14 @@
           "expected_revision"
         ],
         "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.ReviewOutcome": {
+        "type": "string",
+        "enum": [
+          "approved",
+          "not_approved"
+        ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },
       "protocol.desktop_reads.SessionContext": {

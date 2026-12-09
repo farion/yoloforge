@@ -459,6 +459,25 @@ impl Store {
             }
         }
         commands.sort_by_key(|c| (c.created_unix_ms,c.id));
+        // A successful OpenCode turn can still request rework. Read the actual
+        // scheduler decision, not the (possibly truncated) Reviewer response.
+        let reviewers = commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer"))
+            .map(|c| c.id.to_string()).collect::<Vec<_>>();
+        let review_outcomes = if reviewers.is_empty() { Default::default() } else {
+            let mut statement = tx.prepare("SELECT DISTINCT ON (command_id) command_id,kind FROM events
+                WHERE aggregate_id=$1 AND command_id=ANY($2::text[])
+                  AND kind IN ('validation.approved','validation.rework_queued','validation.rework_exhausted',
+                               'validation.retry_queued','validation.failed','validation.uncertain','validation.limit')
+                ORDER BY command_id,sequence DESC")?;
+            let rows = statement.query_map(params![ticket.id.to_string(),reviewers], |row| {
+                let id = row.get::<_,String>(0)?.parse().map_err(|_| pg::Error::Conversion)?;
+                let outcome = if row.get::<_,String>(1)? == "validation.approved" {
+                    ReviewOutcome::Approved
+                } else { ReviewOutcome::NotApproved };
+                Ok((id,outcome))
+            })?.collect::<pg::Result<_>>()?;
+            rows
+        };
         let ids = commands.iter().map(|c| c.id.to_string()).collect::<Vec<_>>();
         let streams=super::relational::streams_for_ids(&tx,
             &commands.iter().map(|c|c.stream_id).collect::<Vec<_>>())?;
@@ -477,7 +496,7 @@ impl Store {
         let runner_offline = super::scheduler::offline_restart_available(&tx,&ticket)?;
         let integration = if before.is_none() { intent_integration(&tx, &ticket)? } else { None };
         tx.commit()?;
-        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration })
+        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration,review_outcomes })
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {

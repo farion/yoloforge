@@ -2549,7 +2549,6 @@ impl App {
     ) -> Option<&'a RunnerCommand> {
         let tab = &self.tabs[tab_index];
         let (root, selected) = (tab.root, tab.selected_execution);
-        let working_color = self.header_tab_status(tab_index).color;
         let mut choice = None;
         ui.horizontal_wrapped(|ui| {
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"] {
@@ -2589,7 +2588,7 @@ impl App {
                     "Implementer" => label(index),
                     _ => role.into(),
                 };
-                let status = self.run_tab_status(snapshot, ticket.project_id, run, &group, working_color);
+                let status = self.run_tab_status(snapshot, ticket, run, &attempts);
                 let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
                 let (tab, menu) = design::run_tab(ui, id, &title, active, status, attempts.len() > 1, self.factory_flow.motion);
                 #[cfg(test)]
@@ -2628,12 +2627,33 @@ impl App {
         choice
     }
 
-    fn run_tab_status(&self, snapshot: &Snapshot, project: ProjectId, run: &RunnerCommand,
-        group: &[&RunnerCommand], working_color: egui::Color32) -> design::RunTabStatus {
+    fn run_tab_status(&self, snapshot: &Snapshot, ticket: &Ticket, run: &RunnerCommand,
+        attempts: &[&RunnerCommand]) -> design::RunTabStatus {
         use design::RunTabStatus::*;
-        if !self.online { return Idle; }
+        use crate::app::PURPLE;
+        use egui_phosphor::regular::{CHECK, CLOCK, PAUSE, QUESTION, WARNING, X};
+        let stage = intent_run_stage(run);
+        let status = session_status(snapshot, run);
+        if stage == "Implementer" && status == crate::tr!("Braucht Antwort") {
+            return Glyph(QUESTION, AMBER, status);
+        }
+        if matches!(stage, "Integrator" | "Git Merge") {
+            if let Some(integration) = self.intent_integrations.get(&ticket.id) {
+                use factory_protocol::project_sync::IntegrationStatus;
+                let progress = &integration.progress;
+                if progress.status == IntegrationStatus::Integrated {
+                    return Glyph(CHECK, GREEN, crate::tr!("Abgeschlossen"));
+                }
+                if self.online && progress.working { return Working(BLUE); }
+                if progress.blocker.is_some() {
+                    return Glyph(WARNING, RED, crate::tr!("Übernahme blockiert"));
+                }
+                // A finished repair is only a candidate, not an integrated result.
+                return Glyph(CLOCK, MUTED, crate::tr!("Wartet auf Übernahme"));
+            }
+        }
         // A live attempt still belongs to this phase while an older attempt is being read.
-        if group.iter().any(|c| c.state == CommandState::Accepted
+        if self.online && attempts.iter().any(|c| c.state == CommandState::Accepted
             && !runner_offline_for_command(snapshot, c)
             && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung"), crate::tr!("Wird abgeschlossen")]
                 .contains(&session_status(snapshot, c))
@@ -2642,12 +2662,46 @@ impl App {
                     tab.statuses.get(&c.id).is_some_and(|status| status.final_scan_complete)
                         || tab.archives.get(&c.id).is_some_and(|entries| conversation::current_turn_ended(entries)))))
         {
-            return Working(working_color);
+            return Working(BLUE);
         }
+        if stage != "Discussion" {
+            if stage == "Reviewer" {
+                use factory_protocol::desktop_reads::ReviewOutcome::*;
+                return match self.intent_review_outcomes.get(&ticket.id).and_then(|outcomes| outcomes.get(&run.id)) {
+                    Some(Approved) => Glyph(CHECK, GREEN, crate::tr!("Freigegeben")),
+                    Some(NotApproved) => Glyph(X, RED, crate::tr!("Nicht freigegeben")),
+                    None if run.state == CommandState::Failed => Glyph(X, RED, crate::tr!("Fehlgeschlagen")),
+                    None if run.state == CommandState::Succeeded => Glyph(CLOCK, MUTED, crate::tr!("Wartet auf Review-Entscheidung")),
+                    _ => Idle,
+                };
+            }
+            if command_publication_blocked(run) {
+                return Glyph(WARNING, RED, crate::tr!("Übernahme blockiert"));
+            }
+            match run.state {
+                CommandState::Succeeded => return Glyph(CHECK, GREEN, crate::tr!("Abgeschlossen")),
+                CommandState::Failed => return Glyph(X, RED, crate::tr!("Fehlgeschlagen")),
+                _ => {}
+            }
+            if stage == "Implementer" {
+                if [crate::tr!("Pausiert"), crate::tr!("OpenCode-Turn pausiert"), crate::tr!("Unterbrochen")].contains(&status) {
+                    return Glyph(PAUSE, PURPLE, status);
+                }
+                if runner_offline_for_command(snapshot, run) {
+                    return Glyph(CLOCK, PURPLE, crate::tr!("Wartet auf Runner-Rückmeldung"));
+                }
+                if run.state == CommandState::Pending {
+                    return Glyph(CLOCK, PURPLE, status);
+                }
+            } else {
+                return Idle;
+            }
+        }
+        if !self.online { return Idle; }
         let root = run.session_root();
         let prompt_blocked = snapshot.questions.iter().any(|q| question_blocks_prompt(q)
             && snapshot.commands.iter().any(|c| c.id == q.command_id && c.session_root() == root));
-        let prompt = self.session_prompt_state(project, root, prompt_blocked);
+        let prompt = self.session_prompt_state(ticket.project_id, root, prompt_blocked);
         if prompt.show_composer && prompt.send_blocked.is_none() { Promptable } else { Idle }
     }
 

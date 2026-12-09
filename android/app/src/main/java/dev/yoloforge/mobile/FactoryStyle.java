@@ -227,6 +227,31 @@ final class FactoryStyle {
         return tab;
     }
 
+    static Button phaseTab(Context context,String title,boolean active,IntentFlow.PhaseStatus status){
+        Button tab=sessionTab(context,title,active);
+        String description=title+" — "+context.getString(status.label);
+        tab.setTooltipText(description);
+        tab.setContentDescription(description);
+        if(status.icon==0)return tab;
+        Drawable glyph=context.getDrawable(status.icon).mutate();
+        glyph.setTint(status.color);
+        if(status==IntentFlow.PhaseStatus.WORKING){
+            var rotation=new android.graphics.drawable.RotateDrawable();
+            rotation.setDrawable(glyph);
+            var spin=spin(rotation);
+            glyph=rotation;
+            tab.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+                @Override public void onViewAttachedToWindow(View view){spin.start();}
+                @Override public void onViewDetachedFromWindow(View view){spin.cancel();}
+            });
+        }
+        int size=dp(context,16);
+        glyph.setBounds(0,0,size,size);
+        tab.setCompoundDrawablesRelative(glyph,null,null,null);
+        tab.setCompoundDrawablePadding(dp(context,6));
+        return tab;
+    }
+
     static void selectFilterTab(Button tab,boolean active) {
         Context context=tab.getContext();
         tab.setSelected(active);
@@ -342,18 +367,24 @@ final class FactoryStyle {
         glyph.setTint(color);
         if(color==BLUE&&view instanceof StatusPill pill) {
             var rotation=new android.graphics.drawable.RotateDrawable();
-            rotation.setDrawable(glyph);rotation.setFromDegrees(0);rotation.setToDegrees(360);
+            rotation.setDrawable(glyph);
             glyph=rotation;
-            pill.spin=android.animation.ObjectAnimator.ofInt(rotation,"level",0,10000);
-            pill.spin.setDuration(2400);
-            pill.spin.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-            pill.spin.setInterpolator(new android.view.animation.LinearInterpolator());
+            pill.spin=spin(rotation);
         }
         int size=dp(view.getContext(),12);
         glyph.setBounds(0,0,size,size);
         view.setCompoundDrawablesRelative(glyph,null,null,null);
         view.setCompoundDrawablePadding(dp(view.getContext(),4));
         if(view instanceof StatusPill pill)pill.updateAnimation();
+    }
+
+    private static android.animation.ObjectAnimator spin(android.graphics.drawable.RotateDrawable rotation){
+        rotation.setFromDegrees(0);rotation.setToDegrees(360);
+        var spin=android.animation.ObjectAnimator.ofInt(rotation,"level",0,10000);
+        spin.setDuration(2400);
+        spin.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        spin.setInterpolator(new android.view.animation.LinearInterpolator());
+        return spin;
     }
 
     private static final class StatusPill extends TextView {

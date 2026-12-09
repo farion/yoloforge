@@ -18,8 +18,9 @@ final class IntentSessionContext {
         while(before>0){
             if(Thread.currentThread().isInterrupted())throw new InterruptedException();
             JSONObject older=client.request("GET",path+"?before="+before,null);
-            for(String key:new String[]{"commands","streams","questions"})
-                context.put(key,merge(older.optJSONArray(key),context.optJSONArray(key)));
+             for(String key:new String[]{"commands","streams","questions"})
+                 context.put(key,merge(older.optJSONArray(key),context.optJSONArray(key)));
+             mergeReviewOutcomes(context,older,false);
             long next=older.optLong("next_before");
             if(next>=before)throw new IllegalStateException("Intent context cursor did not advance");
             before=next;
@@ -34,7 +35,19 @@ final class IntentSessionContext {
         if(latest==null||!intent.equals(IntentFlow.field(latest.optJSONObject("intent"),"id")))return cached;
         JSONObject context=new JSONObject(cached.toString());
         context.put("integration",latest.optJSONObject("integration"));
+        mergeReviewOutcomes(context,latest,true);
         return context;
+    }
+
+    private static void mergeReviewOutcomes(JSONObject context,JSONObject page,boolean overwrite)throws Exception{
+        JSONObject source=page.optJSONObject("review_outcomes");
+        if(source==null)return;
+        JSONObject outcomes=context.optJSONObject("review_outcomes");
+        if(outcomes==null){outcomes=new JSONObject();context.put("review_outcomes",outcomes);}
+        for(var ids=source.keys();ids.hasNext();){
+            String id=ids.next();
+            if(overwrite||!outcomes.has(id))outcomes.put(id,source.getString(id));
+        }
     }
 
     static void apply(JSONObject fresh,JSONObject context,boolean cached)throws Exception{

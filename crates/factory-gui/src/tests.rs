@@ -6806,7 +6806,7 @@ fn discussion_is_selectable_and_implementation_is_unnumbered() {
 }
 
 #[test]
-fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
+fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
     for size in [egui::vec2(620.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -6815,6 +6815,16 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
         let mut question = snapshot.questions.remove(0);
         snapshot.questions.clear();
         snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+
+        let mut orchestrator = snapshot.commands[0].clone();
+        orchestrator.id = CommandId::new();
+        orchestrator.created_unix_ms = 0;
+        orchestrator.state = CommandState::Succeeded;
+        orchestrator.agent_progress = None;
+        orchestrator.agent_spec.as_mut().unwrap().role = "orchestrator".into();
+        orchestrator.agent_spec.as_mut().unwrap().read_only = true;
+        // The Intent owns the routing attempt as well as its implementation.
+        snapshot.intent_routing_commands.insert(intent, orchestrator.id);
 
         let mut discussion = snapshot.commands[0].clone();
         discussion.id = CommandId::new();
@@ -6847,7 +6857,9 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
         let spec = git.agent_spec.as_mut().unwrap();
         spec.role = MERGER_ROLE.into();
         spec.prompt = format!("{DIRECT_MERGE_PREFIX}{implementation}");
-        snapshot.commands.extend([discussion, review, git]);
+        snapshot.commands.extend([orchestrator, discussion, review, git]);
+        use factory_protocol::desktop_reads::ReviewOutcome;
+        app.intent_review_outcomes.entry(intent).or_default().insert(review_id, ReviewOutcome::Approved);
 
         app.view_intent_run(intent, Some(review_id));
         let ctx = app.backend.context().clone();
@@ -6863,7 +6875,11 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
             _ => None,
         });
         let moon = |output: &egui::FullOutput, role| output.shapes.iter().any(|s| matches!(&s.shape,
-            egui::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::MOON_STARS && rect(role).contains(t.pos)));
+             egui::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::MOON_STARS && rect(role).contains(t.pos)));
+        let icon = |output: &egui::FullOutput, role, glyph, color| output.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.job.text == glyph && rect(role).contains(t.pos)
+                && t.galley.job.sections[0].format.color == color));
+        use egui_phosphor::regular::{CHECK, CLOCK, QUESTION, X};
         let logo = |output: &egui::FullOutput, role| output.shapes.iter().filter(|s| matches!(&s.shape,
             egui::Shape::Rect(r) if r.fill == egui::Color32::from_gray(238) && rect(role).contains_rect(r.rect))).count() == 4;
         let selected = |output: &egui::FullOutput, role| output.shapes.iter().any(|s| matches!(&s.shape,
@@ -6873,13 +6889,14 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
         let first = draw(&mut app, 0.1, vec![]);
         let second = draw(&mut app, 0.3, vec![]);
         assert!(selected(&second, "Reviewer"));
-        assert!(moon(&second, "Reviewer"));
+        assert!(icon(&second, "Reviewer", CHECK, crate::app::GREEN));
+        assert!(icon(&second, "Orchestrator", CHECK, crate::app::GREEN));
         assert!(logo(&second, "Discussion"));
         for role in ["Implementer", "Integrator"] {
             assert!(gear(&second, rect(role)).unwrap().0 > gear(&first, rect(role)).unwrap().0);
             assert!(!selected(&second, role));
         }
-        let roles = ["Discussion", "Implementer", "Reviewer", "Integrator"];
+        let roles = ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"];
         for (i, role) in roles.iter().enumerate() {
             assert_eq!(rect(*role).height(), crate::design::SECTION_TAB_HEIGHT);
             assert!(rect(*role).right() < size.x);
@@ -6901,15 +6918,27 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
         assert!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", discussion_id)))).unwrap());
 
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Interrupted;
+        question.command_id = implementation;
+        question.session_id = agent_session_id(implementation);
         snapshot.commands.last_mut().unwrap().state = CommandState::Pending;
         snapshot.questions.push(question);
+        app.intent_review_outcomes.get_mut(&intent).unwrap().insert(review_id, ReviewOutcome::NotApproved);
         let blocked = draw(&mut app, 0.8, vec![]);
-        for role in ["Discussion", "Implementer", "Integrator"] {
-            assert!(moon(&blocked, role));
-            assert!(gear(&blocked, rect(role)).is_none());
-            assert!(!logo(&blocked, role));
+        assert!(moon(&blocked, "Integrator"));
+        assert!(icon(&blocked, "Implementer", QUESTION, crate::app::AMBER));
+        assert!(icon(&blocked, "Reviewer", X, crate::app::RED));
+        assert!(gear(&blocked, rect("Implementer")).is_none());
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.commands[0].state = CommandState::Succeeded;
+        snapshot.commands.last_mut().unwrap().state = CommandState::Succeeded;
+        app.intent_review_outcomes.clear();
+        let finished = draw(&mut app, 1.0, vec![]);
+        for role in ["Implementer", "Integrator"] {
+            assert!(icon(&finished, role, CHECK, crate::app::GREEN));
         }
+        assert!(icon(&finished, "Reviewer", CLOCK, crate::app::MUTED));
     }
 }
 
