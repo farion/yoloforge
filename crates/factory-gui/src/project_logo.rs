@@ -464,7 +464,8 @@ mod tests {
                     assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                         egui::Shape::Text(text) if row.contains(text.pos)
                             && text.galley.text() == design::ACCEPTANCE_ICON
-                            && text.fallback_color == crate::app::AMBER)));
+                            // Popup fade applies to the shape; the layout stores the status color.
+                            && text.galley.job.sections.iter().any(|section| section.format.color == crate::app::AMBER))));
                     break row.center();
                 }
                 assert!(std::time::Instant::now() < deadline, "Visible project logo was not painted: {row:?} vs {clip:?}");
