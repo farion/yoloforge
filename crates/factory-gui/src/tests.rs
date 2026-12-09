@@ -9410,6 +9410,55 @@ fn offline_intent_restart_is_only_in_the_session_header_menu() {
 }
 
 #[test]
+fn older_runs_are_loaded_only_from_the_session_header_menu() {
+    for intent_session in [false, true] {
+        let mut app = fixture();
+        let snapshot = app.snapshot.as_ref().unwrap();
+        let (project, root, ticket) = (snapshot.projects[0].id, snapshot.commands[0].id, snapshot.tickets[0].id);
+        let mut tab = App::new_session_tab(project, root, "Integrator".into(), None);
+        tab.intent = intent_session.then_some(ticket);
+        tab.merger = !intent_session;
+        app.tabs.push(tab);
+        app.active_tab = 1;
+
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0))),
+                events, ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+            let mut text = Vec::new();
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            text.iter().any(|line| line == crate::tr!("Ältere Läufe laden"))
+        };
+        let item = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-session-older-runs")));
+        for _ in 0..3 { assert!(!draw(&mut app, vec![])); }
+        let more: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-session-more"))).unwrap();
+        draw(&mut app, click_events(more.center()));
+        assert!(!draw(&mut app, vec![]));
+        assert!(item().is_none());
+        draw(&mut app, click_events(more.center()));
+
+        app.session_context_next.insert(root, 10);
+        if intent_session { app.intent_context_next.insert(ticket, 20); }
+        assert!(!draw(&mut app, vec![]), "The action must not appear above the transcript");
+        draw(&mut app, click_events(more.center()));
+        draw(&mut app, vec![]);
+        assert!(draw(&mut app, vec![]));
+        let (rect, enabled) = item().unwrap();
+        assert!(enabled);
+        draw(&mut app, click_events(rect.center()));
+        assert_eq!(app.intent_context_pending.contains(&ticket), intent_session);
+        assert_eq!(app.session_context_loading.contains(&root), !intent_session);
+        assert!(!draw(&mut app, vec![]), "Selecting the action must close the menu");
+
+        draw(&mut app, click_events(more.center()));
+        assert!(draw(&mut app, vec![]));
+        assert!(!item().unwrap().1, "A second request must be disabled while loading");
+    }
+}
+
+#[test]
 fn offline_intent_restart_is_compact_and_requires_confirmation() {
     for size in [egui::vec2(420.0, 360.0), egui::vec2(1200.0, 900.0)] {
         let mut app = fixture();

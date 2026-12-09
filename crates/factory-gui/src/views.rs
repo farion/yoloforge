@@ -2341,23 +2341,7 @@ impl App {
             crate::project_merger_view::blocker(ui,self,index);
         }
         let intent=self.tabs[index].intent;
-        let root=self.tabs[index].root;
-        let show_details = self.tabs[index].phase_log == Some("intent") || intent.is_some_and(|id|
-            self.snapshot.as_ref().and_then(|s| self.ticket_for_view(s, id)).is_some_and(|ticket| ticket.draft));
-        let show_session = !show_details && crate::project_agents::log_role(self, index).is_none();
-        if let Some((id,before))=intent.filter(|_| show_session).and_then(|id|self.intent_context_next.get(&id).map(|before|(id,*before))) {
-            if design::button(ui,egui::Button::new(crate::tr!("Ältere Läufe laden")),
-                self.intent_context_pending.contains(&id).then_some(crate::tr!("Wird bereits geladen."))).clicked() {
-                self.intent_context_pending.insert(id);
-                self.backend.intent_context(id,Some(before));
-            }
-        } else if let Some(before)=self.session_context_next.get(&root).copied().filter(|_| show_session) {
-            if design::button(ui,egui::Button::new(crate::tr!("Ältere Läufe laden")),
-                self.session_context_loading.contains(&root).then_some(crate::tr!("Wird bereits geladen."))).clicked() {
-                self.session_context_loading.insert(root);
-                self.backend.session_context(root,Some(before));
-            }
-        }
+        let show_details = self.session_shows_intent_details(index);
         if let Some(ticket) = intent.filter(|_| self.tabs[index].showing_intent_integrator(self.snapshot.as_deref())) {
             crate::project_agents::refresh_intent_log(self, ui, ticket, "integrator");
         }
@@ -2389,6 +2373,12 @@ impl App {
         } else if !crate::project_agents::intent_log(self, ui, index) {
             self.session_body(ui, index, ui.available_height());
         }
+    }
+
+    fn session_shows_intent_details(&self, index: usize) -> bool {
+        let tab = &self.tabs[index];
+        tab.phase_log == Some("intent") || tab.intent.is_some_and(|id|
+            self.snapshot.as_ref().and_then(|s| self.ticket_for_view(s, id)).is_some_and(|ticket| ticket.draft))
     }
 
     fn intent_overview_tab(&mut self, ui: &mut egui::Ui, index: usize, id: TicketId) {
@@ -2946,6 +2936,28 @@ impl App {
     fn session_more_menu(&mut self, ui: &mut egui::Ui, index: usize, intent: Option<(&Snapshot, &Ticket)>) -> bool {
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
+        if !self.session_shows_intent_details(index) && crate::project_agents::log_role(self, index).is_none() {
+            let older_runs = |ui: &mut egui::Ui, pending: bool| {
+                let item = session_menu_item(ui, crate::tr!("Ältere Läufe laden"),
+                    pending.then_some(crate::tr!("Wird bereits geladen.")));
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-session-older-runs"), (item.rect, item.enabled())));
+                item.clicked()
+            };
+            if let Some((id, before)) = self.tabs[index].intent.and_then(|id|
+                self.intent_context_next.get(&id).map(|&before| (id, before)))
+            {
+                if older_runs(ui, self.intent_context_pending.contains(&id)) {
+                    self.intent_context_pending.insert(id);
+                    self.backend.intent_context(id, Some(before));
+                }
+            } else if let Some(&before) = self.session_context_next.get(&root) {
+                if older_runs(ui, self.session_context_loading.contains(&root)) {
+                    self.session_context_loading.insert(root);
+                    self.backend.session_context(root, Some(before));
+                }
+            }
+        }
         let direct = self.tabs[index].direct_id.and_then(|id|self.snapshot.as_ref()?.directs.iter().find(|d|d.id==id)).cloned();
         let initial = direct.as_ref().filter(|d|d.selection.is_none() && d.state == factory_protocol::directs::DirectState::Open);
         let blocked = design::offline(self.online).or_else(|| if initial.is_some() { None } else {
