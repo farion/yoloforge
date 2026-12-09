@@ -331,6 +331,9 @@ pub struct ViewResponse {
     pub direct_counts: Option<ActivityCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navigation: Option<NavigationCounts>,
+    /// Picker metadata for every project in the compact snapshot, regardless of selection.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub project_picker: std::collections::BTreeMap<ProjectId, ProjectPickerEntry>,
     #[serde(default)]
     pub previous: Option<PageCursor>,
     pub snapshot: super::Snapshot,
@@ -373,6 +376,12 @@ pub struct NavigationCounts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OverviewAttention { Completed, Waiting, Working, Questions, Blocked }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectPickerEntry {
+    pub has_logo: bool,
+    pub overview_attention: Option<OverviewAttention>,
+    pub overview_waiting_acceptance: bool,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionCounts {
     pub total: usize,
@@ -523,6 +532,7 @@ mod tests {
                 working_agents:Some(10_000),
                 sync_attention:true,
             }),
+            project_picker: Default::default(),
             previous: None,
             snapshot,
             rows: vec![],
@@ -532,9 +542,19 @@ mod tests {
         };
         assert!(encode_view_response(&response).unwrap().len() < 2000);
         let mut wire = serde_json::to_value(&response).unwrap();
+        assert!(wire.get("project_picker").is_none());
         assert_eq!(wire["direct_counts"], serde_json::json!({"active": 32, "archive": 67}));
         wire.as_object_mut().unwrap().remove("direct_counts");
-        assert!(serde_json::from_value::<ViewResponse>(wire).unwrap().direct_counts.is_none());
+        let legacy = serde_json::from_value::<ViewResponse>(wire).unwrap();
+        assert!(legacy.direct_counts.is_none());
+        assert!(legacy.project_picker.is_empty());
+        let active = response.navigation.as_ref().unwrap().project_id;
+        let other = ProjectId::new();
+        response.project_picker.insert(active, ProjectPickerEntry { overview_attention: Some(OverviewAttention::Blocked), ..Default::default() });
+        response.project_picker.insert(other, ProjectPickerEntry { has_logo: true, overview_attention: Some(OverviewAttention::Questions), overview_waiting_acceptance: true });
+        let encoded = encode_view_response(&response).unwrap();
+        assert!(encoded.len() < 2000);
+        assert_eq!(serde_json::from_slice::<ViewResponse>(&encoded).unwrap().project_picker, response.project_picker);
         response.snapshot.commands.push(serde_json::from_value(serde_json::json!({
             "id":factory_core::CommandId::new(),"stream_id":factory_core::StreamId::new(),
             "runner_id":factory_core::RunnerId::new(),"ownership_epoch":1,

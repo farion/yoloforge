@@ -1201,7 +1201,7 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         snapshot.server_capabilities.push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::STATUS_CAPABILITY.into());
         let response = factory_protocol::desktop_reads::ViewResponse { overview_counts:read.overview_counts,activity_counts:read.activity_counts,direct_counts:read.direct_counts,navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
-            previous:read.previous,next_sequence:read.next_sequence,counts:read.counts,runner_offline:read.runner_offline };
+            previous:read.previous,next_sequence:read.next_sequence,counts:read.counts,runner_offline:read.runner_offline,project_picker:read.project_picker };
         match factory_protocol::desktop_reads::encode_view_response(&response) {
             Ok(body) =>
                 return ([(axum::http::header::CONTENT_TYPE,"application/json")],body).into_response(),

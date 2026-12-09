@@ -570,6 +570,15 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
         navigation.put("overview_attention","working");
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+
+        snapshot.put("tickets",new JSONArray());
+        snapshot.put("_project_picker",new JSONObject()
+            .put("demo",new JSONObject().put("overview_attention","blocked"))
+            .put("elsewhere",new JSONObject().put("overview_attention","questions").put("overview_waiting_acceptance",true))
+            .put("empty",new JSONObject().put("overview_attention",JSONObject.NULL)));
+        assertEquals(R.drawable.ic_warning_circle,flow.overviewAttention("demo").icon());
+        assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("elsewhere").icon());
+        assertNull(flow.overviewAttention("empty"));
     }
 
     @Test public void automaticActivityHasNoOpenUserTaskAndTerminalRunsAreHistory() throws Exception {

@@ -583,6 +583,7 @@ pub struct App {
         Option<u64>, Vec<factory_protocol::desktop_reads::IntentCounts>, Option<factory_protocol::desktop_reads::PageCursor>)>,
     pub(crate) desktop_attachments: BTreeMap<TicketId,usize>,
     pub(crate) navigation_counts: Option<desktop_reads::NavigationCounts>,
+    pub(crate) project_picker: std::collections::BTreeMap<ProjectId, desktop_reads::ProjectPickerEntry>,
     pub(crate) activity_counts: Option<desktop_reads::ActivityCounts>,
     pub(crate) direct_counts: Option<desktop_reads::ActivityCounts>,
     pub(crate) desktop_cached_pages: usize,
@@ -772,6 +773,7 @@ impl App {
             desktop_pages: Vec::new(),
             desktop_attachments: BTreeMap::new(),
             navigation_counts: None,
+            project_picker: Default::default(),
             indexed_contexts: BTreeSet::new(),
             offline_restart_revisions: BTreeMap::new(),
             intent_context_next: BTreeMap::new(),
@@ -965,6 +967,7 @@ impl App {
         self.desktop_pages.clear();
         self.desktop_attachments.clear();
         self.navigation_counts=None;
+        self.project_picker.clear();
         self.indexed_contexts.clear();
         self.offline_restart_revisions.clear();
         self.intent_context_next.clear();
@@ -2503,6 +2506,7 @@ impl App {
                     self.desktop_window=Some((query,view.next,view.next_sequence,view.counts,view.previous));
                     self.desktop_attachments=view.rows.iter().map(|r|(r.id,r.attachment_count)).collect();
                     self.navigation_counts=view.navigation;
+                    self.project_picker=view.project_picker;
                     self.activity_counts=view.activity_counts;
                     self.direct_counts=view.direct_counts;
                     Event::Snapshot(Ok(view.snapshot))

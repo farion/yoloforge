@@ -768,17 +768,11 @@ final class IntentFlow {
     }
     OverviewAttention overviewAttention(String project){
         if(project==null)return null;
+        JSONObject entry=child(child(snapshot,"_project_picker"),project);
+        if(entry!=null)return indexedOverviewAttention(entry);
         JSONObject navigation=child(snapshot,"_navigation");
         if(project.equals(field(navigation,"project_id"))&&navigation.has("overview_waiting_acceptance")){
-            return switch(field(navigation,"overview_attention")){
-                case "completed" -> OverviewAttention.COMPLETED;
-                case "waiting" -> OverviewAttention.WAITING;
-                case "working" -> OverviewAttention.WORKING;
-                case "questions" -> navigation.optBoolean("overview_waiting_acceptance")?
-                    OverviewAttention.WAITING_ACCEPTANCE:OverviewAttention.QUESTIONS;
-                case "blocked" -> OverviewAttention.BLOCKED;
-                default -> null;
-            };
+            return indexedOverviewAttention(navigation);
         }
         OverviewAttention attention=null;
         for(JSONObject ticket:list("tickets")){
@@ -793,6 +787,17 @@ final class IntentFlow {
             if(attention==null||candidate.compareTo(attention)>0)attention=candidate;
         }
         return attention;
+    }
+    private static OverviewAttention indexedOverviewAttention(JSONObject entry){
+        return switch(field(entry,"overview_attention")){
+            case "completed" -> OverviewAttention.COMPLETED;
+            case "waiting" -> OverviewAttention.WAITING;
+            case "working" -> OverviewAttention.WORKING;
+            case "questions" -> entry.optBoolean("overview_waiting_acceptance")?
+                OverviewAttention.WAITING_ACCEPTANCE:OverviewAttention.QUESTIONS;
+            case "blocked" -> OverviewAttention.BLOCKED;
+            default -> null;
+        };
     }
     // Technical execution/history/question labels are not canonical Intent state labels.
     static int color(String status){

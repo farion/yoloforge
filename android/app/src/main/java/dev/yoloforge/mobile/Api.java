@@ -22,6 +22,8 @@ final class Api {
     private final String token;
     private volatile long pingMillis = -1;
     private final java.util.function.Consumer<String> diagnostic;
+    private record ProjectArtwork(long revision,JSONObject logo) {}
+    private final java.util.Map<String,ProjectArtwork> projectArtwork=new java.util.concurrent.ConcurrentHashMap<>();
     Api(String base, String token) throws Exception { this(base,token,null); }
     Api(String base,String token,java.util.function.Consumer<String> diagnostic) throws Exception {
         this.base=normalize(base);this.token=token;this.diagnostic=diagnostic;
@@ -76,12 +78,45 @@ final class Api {
         snapshot.put("_activity_counts",response.opt("activity_counts"));
         snapshot.put("_direct_counts",response.opt("direct_counts"));
         snapshot.put("_navigation",response.opt("navigation"));
+        JSONObject picker=response.optJSONObject("project_picker");
+        snapshot.put("_project_picker",picker);
+        if(projects!=null&&picker!=null)attachPickerArtwork(projects,picker,
+            id->request("GET","/v1/desktop/projects/"+id+"/detail",null));
         snapshot.put("_runner_offline",response.optBoolean("runner_offline"));
         snapshot.put("_query",new JSONObject(query.toString()));
         JSONArray questions=snapshot.optJSONArray("questions");
         if(questions!=null)for(int i=0;i<questions.length();i++)questions.getJSONObject(i).put("_metadata",true);
         IntentFlow.validate(snapshot);
         return snapshot;
+    }
+
+    interface ProjectReader { JSONObject read(String id) throws Exception; }
+    void attachPickerArtwork(JSONArray projects,JSONObject picker,ProjectReader reader) throws Exception {
+        projectArtwork.keySet().removeIf(id->!picker.has(id));
+        for(int i=0;i<projects.length();i++){
+            JSONObject project=projects.getJSONObject(i);
+            String id=project.getString("id");
+            JSONObject entry=picker.optJSONObject(id);
+            if(entry==null||!entry.optBoolean("has_logo")){
+                projectArtwork.remove(id);
+                continue;
+            }
+            if(project.optJSONObject("logo")!=null)continue;
+            long revision=project.getLong("revision");
+            ProjectArtwork artwork=projectArtwork.get(id);
+            if(artwork==null||artwork.revision()!=revision){
+                if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+                try{
+                    JSONObject detail=reader.read(id);
+                    JSONObject logo=detail.optJSONObject("logo");
+                    if(!id.equals(detail.optString("id"))||detail.optLong("revision",-1)!=revision||logo==null)continue;
+                    artwork=new ProjectArtwork(revision,logo);
+                    projectArtwork.put(id,artwork);
+                }catch(InterruptedException cancelled){throw cancelled;}
+                catch(Exception failure){continue;} // Retry with the next view without dropping the list.
+            }
+            project.put("logo",artwork.logo());
+        }
     }
 
     interface ViewReader { JSONObject read(JSONObject query) throws Exception; }

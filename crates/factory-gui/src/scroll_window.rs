@@ -156,6 +156,7 @@ pub(crate) mod tests {
             activity_counts: None,
             direct_counts: None,
             navigation: None,
+            project_picker: Default::default(),
             snapshot:snapshot.clone(),previous:Some(PageCursor {sort_key:high,id:id(high).to_string()}),
             next:Some(PageCursor {sort_key:high-24,id:id(high-24).to_string()}),next_sequence:None,
             counts:Vec::new(),rows,
