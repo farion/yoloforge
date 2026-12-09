@@ -37,19 +37,41 @@ pub(crate) enum FactoryAttention {
     Blocked,
 }
 
+impl FactoryAttention {
+    pub(crate) fn from_indexed(attention: factory_protocol::desktop_reads::OverviewAttention, acceptance: bool) -> Self {
+        use factory_protocol::desktop_reads::OverviewAttention as A;
+        match attention {
+            A::Completed => Self::Completed,
+            A::Waiting => Self::Waiting,
+            A::Working => Self::Working,
+            A::Questions if acceptance => Self::WaitingAcceptance,
+            A::Questions => Self::Questions,
+            A::Blocked => Self::Blocked,
+        }
+    }
+
+    pub(crate) fn indicator(self) -> design::RowIndicator {
+        let (icon, color, hint) = match self {
+            Self::Working => return design::RowIndicator::Activity(BLUE, crate::tr!("Factory arbeitet")),
+            Self::Blocked => (icons::WARNING_CIRCLE, RED, crate::tr!("Blockierte oder fehlgeschlagene Intents")),
+            Self::Waiting => (icons::CLOCK, PURPLE, crate::tr!("Wartende Intents")),
+            Self::Questions => (icons::QUESTION, AMBER, crate::tr!("Antwort oder Entscheidung erforderlich")),
+            Self::WaitingAcceptance => (design::ACCEPTANCE_ICON, AMBER, crate::tr!("Warten auf Abnahme")),
+            Self::Completed => (icons::CHECK_CIRCLE, GREEN, crate::tr!("Nur erledigte Intents")),
+        };
+        design::RowIndicator::Status(icon, color, hint)
+    }
+}
+
 pub(crate) fn navigation(ui: &mut egui::Ui, selected: bool, attention: Option<FactoryAttention>, motion: bool) -> egui::Response {
     let page = Page::Overview;
-    let (icon, color, hint) = match attention {
-        Some(FactoryAttention::Working) => return design::navigation_row_with_activity(
-            ui, page.icon(), page.title(), selected, motion, BLUE, crate::tr!("Factory arbeitet")),
-        Some(FactoryAttention::Blocked) => (icons::WARNING_CIRCLE, RED, crate::tr!("Blockierte oder fehlgeschlagene Intents")),
-        Some(FactoryAttention::Waiting) => (icons::CLOCK, PURPLE, crate::tr!("Wartende Intents")),
-        Some(FactoryAttention::Questions) => (icons::QUESTION, AMBER, crate::tr!("Antwort oder Entscheidung erforderlich")),
-        Some(FactoryAttention::WaitingAcceptance) => (design::ACCEPTANCE_ICON, AMBER, crate::tr!("Warten auf Abnahme")),
-        Some(FactoryAttention::Completed) => (icons::CHECK_CIRCLE, GREEN, crate::tr!("Nur erledigte Intents")),
-        None => return design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected, None),
-    };
-    design::navigation_row_with_status_icon(ui, page.icon(), page.title(), selected, icon, color, hint)
+    match attention.map(FactoryAttention::indicator) {
+        Some(design::RowIndicator::Activity(color, hint)) => design::navigation_row_with_activity(
+            ui, page.icon(), page.title(), selected, motion, color, hint),
+        Some(design::RowIndicator::Status(icon, color, hint)) => design::navigation_row_with_status_icon(
+            ui, page.icon(), page.title(), selected, icon, color, hint),
+        None => design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected, None),
+    }
 }
 
 pub(crate) fn factory_attention(
@@ -62,6 +84,23 @@ pub(crate) fn factory_attention(
         .flat_map(|lane| lane.cards.iter().take(lane.shown_count(state)))
         .map(|card| card.attention())
         .max()
+}
+
+impl App {
+    pub(crate) fn project_overview_attention(&self, snapshot: Option<&Snapshot>, project: ProjectId) -> Option<FactoryAttention> {
+        if !self.online { return None; }
+        let snapshot = snapshot?;
+        if let Some(entry) = self.project_picker.get(&project) {
+            return entry.overview_attention.map(|state|
+                FactoryAttention::from_indexed(state, entry.overview_waiting_acceptance));
+        }
+        if crate::model::server_supports(snapshot, factory_protocol::desktop_reads::CAPABILITY) {
+            let counts = self.navigation_counts.as_ref().filter(|counts| counts.project_id == project)?;
+            return counts.overview_attention.map(|state|
+                FactoryAttention::from_indexed(state, counts.overview_waiting_acceptance));
+        }
+        factory_attention(snapshot, &self.factory_flow, Some(project))
+    }
 }
 
 pub struct FlowState {

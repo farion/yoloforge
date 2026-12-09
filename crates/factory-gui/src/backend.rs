@@ -412,30 +412,33 @@ impl Backend {
                         }
                         unsupported_scroll_reported=false;
                         if *scope.borrow()!=query { first=true; continue; }
-                        // Cache only list responses, not the full project settings
-                        // that the selected-project cache attaches below.
-                        let mut view=window.receive(&query,view);
-                        if let Some(id)=selected_project_for_view(&query,&view.snapshot.projects) {
-                            if let Some(metadata)=view.snapshot.projects.iter_mut().find(|p|p.id==id) {
-                                if project_details.get(&id).is_none_or(|p|p.revision!=metadata.revision) {
-                                    let result=tokio::select! {
-                                        result=client.desktop_project_detail(id)=>result,
-                                        _=scope.changed()=>{first=true;continue;}
-                                    };
-                                    if let Ok(project)=result {
-                                        if project_details.len()>=8 { project_details.clear(); }
-                                        project_details.insert(id,project);
-                                    }
-                                }
-                                if let Some(project)=project_details.get(&id).filter(|p|p.revision==metadata.revision) {
-                                    *metadata=project.clone();
-                                }
-                            }
-                        }
-                        // List metadata intentionally omits logos/settings. Reuse
-                        // matching cached details without treating omission as
-                        // deletion, including on an unfiltered Overview.
-                        attach_project_details(&mut view.snapshot.projects,&project_details);
+                         // Keep artwork out of the byte-bounded list response. Fetch
+                         // details only for the selected project and artwork cache misses.
+                         let mut view=window.receive(&query,view);
+                         project_details.retain(|id, detail| view.snapshot.projects.iter()
+                             .any(|p| p.id == *id && p.revision == detail.revision));
+                         let selected = selected_project_for_view(&query, &view.snapshot.projects);
+                         let missing = view.snapshot.projects.iter().filter(|p| {
+                             (selected == Some(p.id) || view.project_picker.get(&p.id).is_some_and(|entry| entry.has_logo))
+                                 && !project_details.contains_key(&p.id)
+                         }).map(|p| p.id).collect::<Vec<_>>();
+                         let fetch = async {
+                             for batch in missing.chunks(6) {
+                                 let mut requests = tokio::task::JoinSet::new();
+                                 for &id in batch {
+                                     let client = client.clone();
+                                     requests.spawn(async move { client.desktop_project_detail(id).await });
+                                 }
+                                 while let Some(result) = requests.join_next().await {
+                                     if let Ok(Ok(project)) = result { project_details.insert(project.id, project); }
+                                 }
+                             }
+                         };
+                         tokio::select! {
+                             _ = fetch => {},
+                             _ = scope.changed() => { first = true; continue; }
+                         }
+                         attach_project_details(&mut view.snapshot.projects,&project_details);
                         if *scope.borrow()!=query { first=true; continue; }
                          let snapshot = &mut view.snapshot;
                          snapshot.tickets=view.rows.iter().map(factory_protocol::desktop_reads::IntentRow::list_ticket).collect();

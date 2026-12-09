@@ -1605,11 +1605,22 @@ pub fn picker_row(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Respo
         .on_hover_text(title)
 }
 
-pub fn picker_row_with_logo(
+pub(crate) enum RowIndicator {
+    Activity(Color32, &'static str),
+    Status(&'static str, Color32, &'static str),
+}
+
+pub(crate) fn picker_row_with_logo(
     ui: &mut egui::Ui, title: &str, selected: bool, logo: Option<&factory_core::ProjectLogo>,
+    indicator: Option<RowIndicator>, motion: bool,
 ) -> egui::Response {
-    navigation_row_content(ui, Some(RowIcon::Logo(logo)), title, selected, &[], None, None, PICKER_ROW_HEIGHT)
-        .on_hover_text(title)
+    let (activity, status, hint) = match indicator {
+        Some(RowIndicator::Activity(color, hint)) => (Some((gear_angle(ui, motion), color, hint)), None, Some(hint)),
+        Some(RowIndicator::Status(icon, color, hint)) => (None, Some((icon, color, hint)), Some(hint)),
+        None => (None, None, None),
+    };
+    navigation_row_content(ui, Some(RowIcon::Logo(logo)), title, selected, &[], activity, status, PICKER_ROW_HEIGHT)
+        .on_hover_text(hint.map_or_else(|| title.to_owned(), |hint| format!("{title} · {hint}")))
 }
 
 pub fn navigation_row_with_icon(

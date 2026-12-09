@@ -35770,6 +35770,32 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },
+      "protocol.desktop_reads.ProjectPickerEntry": {
+        "type": "object",
+        "properties": {
+          "has_logo": {
+            "type": "boolean"
+          },
+          "overview_attention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.desktop_reads.OverviewAttention"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "overview_waiting_acceptance": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_logo",
+          "overview_waiting_acceptance"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
       "protocol.desktop_reads.QuestionDetailQuery": {
         "type": "object",
         "properties": {
@@ -36200,6 +36226,12 @@
                 "type": "null"
               }
             ]
+          },
+          "project_picker": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.desktop_reads.ProjectPickerEntry"
+            }
           },
           "previous": {
             "anyOf": [

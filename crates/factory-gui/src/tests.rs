@@ -3797,6 +3797,29 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
 }
 
 #[test]
+fn overview_attention_uses_the_requested_project_even_on_an_empty_indexed_page() {
+    use crate::overview::FactoryAttention;
+    use factory_protocol::desktop_reads::{OverviewAttention, ProjectPickerEntry};
+    let mut app = fixture();
+    let current = app.settings.project.unwrap();
+    let other = ProjectId::new();
+    let empty = ProjectId::new();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.tickets.clear();
+    snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
+    app.project_picker = [
+        (current, ProjectPickerEntry { overview_attention: Some(OverviewAttention::Working), ..Default::default() }),
+        (other, ProjectPickerEntry { overview_attention: Some(OverviewAttention::Questions), overview_waiting_acceptance: true, has_logo: true }),
+        (empty, ProjectPickerEntry::default()),
+    ].into();
+    assert_eq!(app.project_overview_attention(app.snapshot.as_deref(), current), Some(FactoryAttention::Working));
+    assert_eq!(app.project_overview_attention(app.snapshot.as_deref(), other), Some(FactoryAttention::WaitingAcceptance));
+    assert_eq!(app.project_overview_attention(app.snapshot.as_deref(), empty), None);
+    app.online = false;
+    assert_eq!(app.project_overview_attention(app.snapshot.as_deref(), other), None);
+}
+
+#[test]
 fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
     use crate::app::{BLUE, MUTED};
 

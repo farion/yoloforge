@@ -653,20 +653,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             @Override public boolean areAllItemsEnabled(){return !hasPlaceholder;}
             @Override public boolean isEnabled(int position){return options.get(position)!=null;}
             @Override public View getDropDownView(int position,View convertView,ViewGroup parent){
-                TextView row=(TextView)super.getDropDownView(position,convertView,parent);
+                LinearLayout row=convertView instanceof LinearLayout?(LinearLayout)convertView:new LinearLayout(MainActivity.this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setMinimumHeight(dp(48));
+                row.setPaddingRelative(dp(12),0,dp(12),0);
+                row.removeAllViews();
+                TextView title=label(MainActivity.this,labels.get(position),16,TEXT);
                 if(logos.indexOfKey(position)<0)logos.put(position,projectLogo(options.get(position)));
                 android.graphics.Bitmap bitmap=logos.get(position);
-                android.graphics.drawable.Drawable logo=bitmap==null?null:
-                    new android.graphics.drawable.BitmapDrawable(getResources(),bitmap);
-                if(logo!=null)logo.setBounds(0,0,dp(24),dp(24));
-                row.setCompoundDrawablePadding(dp(8));
-                row.setCompoundDrawablesRelative(logo,null,null,null);
-                row.setSingleLine(true);
-                row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                ImageView logo=new ImageView(MainActivity.this);
+                logo.setImageBitmap(bitmap);
+                LinearLayout.LayoutParams artwork=new LinearLayout.LayoutParams(dp(24),dp(24));
+                artwork.setMarginEnd(dp(8));
+                row.addView(logo,artwork);
+                truncate(title);
+                row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+                IntentFlow.OverviewAttention attention=online?new IntentFlow(snapshot)
+                    .overviewAttention(IntentFlow.field(options.get(position),"id")):null;
+                row.setContentDescription(labels.get(position));
+                addOverviewIndicator(row,attention,labels.get(position));
                 return row;
             }
         };
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         chooser.setAdapter(adapter);
         chooser.setSelection(selected);
         actionAvailability(chooser,options.size()>(hasPlaceholder?1:0)?null:"Es sind keine Projekte vorhanden.",prompt);
@@ -2328,10 +2336,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){
         if(!online||projectId==null)return;
-        IntentFlow.OverviewAttention attention=flow.overviewAttention(projectId);
+        addOverviewIndicator(row,flow.overviewAttention(projectId),"Overview");
+    }
+    private void addOverviewIndicator(LinearLayout row,IntentFlow.OverviewAttention attention,String label){
         if(attention==null)return;
         ImageView status=icon(attention.icon(),attention.color);
-        status.setTooltipText(attention.hint);row.setContentDescription("Overview · "+attention.hint);
+        status.setTooltipText(attention.hint);row.setContentDescription(label+" · "+attention.hint);
         row.addView(status,new LinearLayout.LayoutParams(dp(18),dp(18)));
         animateNavigationGear(status,attention==IntentFlow.OverviewAttention.WORKING);
     }

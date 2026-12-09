@@ -54,4 +54,30 @@ public final class ApiOverviewTest {
     public void repeatedOverviewCursorFailsInsteadOfLooping() throws Exception {
         Api.readView(new JSONObject().put("view","overview"),request->page(6,5,true));
     }
+
+    @Test public void logosLoadForUnselectedProjectsAndAreCachedOnlyAtTheMatchingRevision() throws Exception {
+        Api api=new Api("http://localhost",null);
+        JSONObject active=new JSONObject().put("id","active").put("revision",1);
+        JSONObject other=new JSONObject().put("id","other").put("revision",2);
+        JSONArray projects=new JSONArray().put(active).put(other);
+        JSONObject picker=new JSONObject().put("active",new JSONObject().put("has_logo",false))
+            .put("other",new JSONObject().put("has_logo",true));
+        JSONObject logo=new JSONObject().put("png_base64","test artwork");
+        api.attachPickerArtwork(projects,picker,id->{
+            assertEquals("other",id);
+            return new JSONObject().put("id",id).put("revision",2).put("logo",logo);
+        });
+        assertSame(logo,other.getJSONObject("logo"));
+        assertFalse(active.has("logo"));
+        other.remove("logo");
+        api.attachPickerArtwork(projects,picker,id->{throw new AssertionError("Expected cached artwork");});
+        assertSame(logo,other.getJSONObject("logo"));
+        other.remove("logo");
+        other.put("revision",3);
+        api.attachPickerArtwork(projects,picker,id->new JSONObject().put("id",id).put("revision",2).put("logo",logo));
+        assertFalse(other.has("logo"));
+        picker.getJSONObject("other").put("has_logo",false);
+        api.attachPickerArtwork(projects,picker,id->{throw new AssertionError("Project has no artwork");});
+        assertFalse(other.has("logo"));
+    }
 }

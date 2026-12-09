@@ -113,6 +113,7 @@ pub struct DesktopRead {
     pub activity_counts: Option<ActivityCounts>,
     pub direct_counts: Option<ActivityCounts>,
     pub navigation: Option<NavigationCounts>,
+    pub project_picker: std::collections::BTreeMap<ProjectId, ProjectPickerEntry>,
     pub previous: Option<PageCursor>,
     pub snapshot: DurableSnapshot,
     pub rows: Vec<IntentRow>,
@@ -146,29 +147,41 @@ impl Store {
         let mut direct_counts = None;
         let mut snapshot = DurableSnapshot::default();
         let navigation;
+        let mut project_picker = std::collections::BTreeMap::new();
         {
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
             timing.acquired();
             snapshot.cursor = db.query_row("SELECT COALESCE(MAX(sequence),0) FROM events",[],|row| row.get(0))?;
             // Project selection metadata. Original project settings are fetched
             // only for the selected project, not for every project in the list.
-            let mut statement=db.prepare("SELECT id,revision,name,key,created_ms,paused,max_sessions
-                FROM projects WHERE NOT deleted AND (id=$1 OR id=$2 OR id IN
+            let ranks = overview_pill_rank_sql();
+            let mut statement=db.prepare(&format!("SELECT id,revision,name,key,created_ms,paused,max_sessions,
+                logo_digest IS NOT NULL, (SELECT max(CASE t.status {ranks} END)
+                    FROM tickets t WHERE t.project_id=p.id
+                    AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
+                FROM projects p WHERE NOT deleted AND (id=$1 OR id=$2 OR id IN
                     (SELECT id FROM projects WHERE NOT deleted ORDER BY rowid,id LIMIT 49))
-                ORDER BY rowid,id")?;
+                ORDER BY rowid,id"))?;
             snapshot.projects=statement.query_map([
                 query.navigation_project.or(query.project).map(|id|id.to_string()),
                 query.direct.and(query.project).map(|id|id.to_string()),
-            ],|r|Ok(Project {
+            ],|r|Ok((Project {
                 id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 revision:Revision(r.get(1)?),name:r.get(2)?,key:r.get(3)?,
                 created_unix_ms:r.get(4)?,paused:r.get(5)?,max_sessions:r.get(6)?,
                 repository:String::new(),base_branch:String::new(),profile:Default::default(),
                 deleted:false,logo:None,runner_mapping:None,setup:None,
                 runner_bindings:Default::default(),mirrors:Default::default(),
-             }))?.collect::<pg::Result<Vec<_>>>()?;
+             }, r.get::<_, bool>(7)?, r.get::<_, Option<i32>>(8)?)))?
+                .map(|row| {
+                    let (project, has_logo, rank) = row?;
+                    let (overview_attention, overview_waiting_acceptance) = overview_attention_from_rank(rank);
+                    project_picker.insert(project.id, ProjectPickerEntry { has_logo, overview_attention, overview_waiting_acceptance });
+                    Ok(project)
+                }).collect::<pg::Result<Vec<_>>>()?;
             navigation=query.navigation_project.or(query.project)
-                .map(|project| navigation_counts(&db,project,query.overview_project)).transpose()?;
+                .map(|project| navigation_counts(&db,project,query.overview_project,
+                    query.overview_project.and_then(|id| project_picker.get(&id)))).transpose()?;
         }
         let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"infrastructure"))
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
@@ -209,7 +222,7 @@ impl Store {
             snapshot.token_totals.by_execution=usage::execution_totals(&db,
                 &list_rows.iter().filter_map(|row|row.execution_command).collect::<Vec<_>>())?;
             snapshot.tickets.clear();
-            return Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
+            return Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
         }
         {
             let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -387,7 +400,7 @@ impl Store {
             if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
         }
         snapshot.tickets.clear();
-        Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})
+        Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})
     }
 
     pub fn desktop_project_detail(&self,id: ProjectId) -> Result<Project> {
@@ -578,7 +591,8 @@ impl Store {
     }
 }
 
-fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Option<ProjectId>) -> Result<NavigationCounts> {
+fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Option<ProjectId>,
+    picker_entry: Option<&ProjectPickerEntry>) -> Result<NavigationCounts> {
     let (intents,drafts)=db.query_row(&format!(
         "SELECT count(*) FILTER(WHERE bucket='active'),count(*) FILTER(WHERE bucket='draft')
          FROM (SELECT {BUCKET_SQL} AS bucket FROM tickets t
@@ -608,6 +622,11 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
     result.working_sessions=working;
     result.activity_working=activity_working;
     result.activity_open=activity_open;
+    if let Some(entry) = picker_entry {
+        result.overview_attention = entry.overview_attention;
+        result.overview_waiting_acceptance = entry.overview_waiting_acceptance;
+        return Ok(result);
+    }
     let ranks=overview_pill_rank_sql();
     let rank: Option<i32> = db.query_row(
         &format!("SELECT max(CASE t.status {ranks} END)

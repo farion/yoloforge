@@ -362,9 +362,11 @@ impl App {
                                 let width =
                                     (ui.available_width() - 36.0 - ui.spacing().item_spacing.x)
                                         .max(60.0);
-                                let _selector = crate::project_logo::project_picker(
-                                    ui, width, self.available_projects(), &mut selected_project,
-                                );
+                                 let _selector = crate::project_logo::project_picker(
+                                     ui, width, self.available_projects(), &mut selected_project,
+                                     |project| self.project_overview_attention(snapshot.as_deref(), project),
+                                     self.factory_flow.animations_enabled(),
+                                 );
                                 if selected_project != self.settings.project {
                                     self.set_project(selected_project);
                                     self.active_tab = 0;
@@ -415,22 +417,8 @@ impl App {
                                     changed
                                 })
                             });
-                            let attention = self.online.then(|| {
-                                let project = self.settings.project?;
-                                let snapshot = snapshot.as_deref()?;
-                                if server_supports(snapshot, factory_protocol::desktop_reads::CAPABILITY) {
-                                    let n = self.navigation_counts.as_ref().filter(|n| n.project_id == project)?;
-                                    use factory_protocol::desktop_reads::OverviewAttention as A;
-                                    use crate::overview::FactoryAttention as B;
-                                    n.overview_attention.map(|state| match state {
-                                        A::Completed=>B::Completed, A::Waiting=>B::Waiting,
-                                        A::Questions if n.overview_waiting_acceptance => B::WaitingAcceptance,
-                                        A::Working=>B::Working, A::Questions=>B::Questions, A::Blocked=>B::Blocked,
-                                    })
-                                } else {
-                                    crate::overview::factory_attention(snapshot, &self.factory_flow, Some(project))
-                                }
-                            }).flatten();
+                             let attention = self.settings.project.and_then(|project|
+                                 self.project_overview_attention(snapshot.as_deref(), project));
                             #[cfg(test)]
                             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-overview-navigation-attention"), attention));
                               for page in [

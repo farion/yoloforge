@@ -230,6 +230,7 @@ pub(crate) fn show_image(ui: &mut Ui, image: &ProjectLogo, side: f32) -> Option<
 
 pub(crate) fn project_picker(
     ui: &mut Ui, width: f32, projects: &[Project], selected: &mut Option<ProjectId>,
+    attention: impl Fn(ProjectId) -> Option<crate::overview::FactoryAttention>, motion: bool,
 ) -> Response {
     fn label(project: &Project) -> String {
         if project.key.is_empty() {
@@ -255,6 +256,7 @@ pub(crate) fn project_picker(
             for project in projects {
                 let option = design::picker_row_with_logo(
                     ui, &label(project), Some(project.id) == *selected, project.logo.as_ref(),
+                    attention(project.id).map(crate::overview::FactoryAttention::indicator), motion,
                 );
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(
@@ -401,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn project_picker_uses_viewport_height_and_selects_a_logo_row() {
+    fn project_picker_uses_viewport_height_and_selects_an_inactive_row_with_logo_and_status() {
         for height in [300.0, 620.0] {
             let app = fixture();
             let ctx = app.backend.context().clone();
@@ -422,7 +424,11 @@ mod tests {
                 screen_rect: Some(screen), events, ..Default::default()
             }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let response = project_picker(ui, 240.0, &projects, &mut selected);
+                    let response = project_picker(ui, 240.0, &projects, &mut selected, |id| {
+                        if id == projects[7].id { Some(crate::overview::FactoryAttention::WaitingAcceptance) }
+                        else if id == projects[0].id { Some(crate::overview::FactoryAttention::Blocked) }
+                        else { None }
+                    }, false);
                     picker.set((response.id, response.rect));
                 });
             });
@@ -455,6 +461,10 @@ mod tests {
                 if clip.contains_rect(row) && output.shapes.iter().any(|shape| matches!(&shape.shape,
                     egui::Shape::Rect(image) if image.brush.is_some() && row.contains_rect(image.rect)
                         && image.rect.size() == egui::Vec2::splat(24.0))) {
+                    assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                        egui::Shape::Text(text) if row.contains(text.pos)
+                            && text.galley.text() == design::ACCEPTANCE_ICON
+                            && text.fallback_color == crate::app::AMBER)));
                     break row.center();
                 }
                 assert!(std::time::Instant::now() < deadline, "Visible project logo was not painted: {row:?} vs {clip:?}");
