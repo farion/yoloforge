@@ -2447,7 +2447,9 @@ impl App {
             if self.tabs[index].merger_blocker.is_some() {
                 crate::project_merger_view::blocker(ui,self,index);
             } else if self.tabs[index].merger_preparing {
-                ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Projekt-Merger wird vorbereitet."));});
+                conversation::factory_order_block(ui, |ui| {
+                    ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Projekt-Merger wird vorbereitet."));});
+                });
             } else if self.tabs[index].merger_integration.is_none() {
                 ui.label(crate::tr!("Der Merger ist bereit. Er startet bei einer Integration oder deinem Prompt."));
             }

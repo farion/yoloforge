@@ -1473,6 +1473,23 @@ impl TaskDialog {
         }
         for entry in entries {
             let open = ui.push_id(entry.sequence, |ui| {
+                if let Some(order) = entry.factory_order {
+                    return crate::conversation::factory_order_block(ui, |ui| {
+                        use factory_protocol::FactoryOrderKind::*;
+                        ui.colored_label(crate::app::PURPLE, match order {
+                            Prompt => crate::tr!("Factory-Auftrag · Prompt"),
+                            Deterministic => crate::tr!("Factory-Auftrag · deterministisch"),
+                        });
+                        history_line(ui, entry.created_unix_ms, crate::i18n::label(&entry.message), ui.visuals().text_color());
+                        if let Some(c) = entry.command_id.filter(|id| self.read_only && linked.insert(*id))
+                            .and_then(|id| snapshot.as_ref()?.commands.iter().find(|c| c.id == id))
+                            .filter(|c| c.kind == CommandKind::RunAgent)
+                        {
+                            return self.show_intent_run(ui, app, c, Some(entry), standalone);
+                        }
+                        false
+                    }).inner;
+                }
                 if self.read_only {
                     if let Some(c) = entry.command_id.filter(|id| linked.insert(*id))
                         .and_then(|id| snapshot.as_ref()?.commands.iter().find(|c| c.id == id))

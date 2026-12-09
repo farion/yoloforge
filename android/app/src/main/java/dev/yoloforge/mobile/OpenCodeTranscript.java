@@ -152,7 +152,7 @@ final class OpenCodeTranscript {
             StringBuilder last=instructions.length()>0?instructions:body;
             if(message.optBoolean("truncated")&&!last.toString().endsWith("…"))last.append('…');
             if(prompt==null&&body.length()>0)userPrompt(body.toString());
-            else user(body.toString(),instructions.toString());
+            else user(body.toString(),instructions.toString(),prompt!=null&&prompt.factoryOrder());
             return;
         }
         if(message.optBoolean("truncated")&&!text.endsWith("…"))text+="…";
@@ -349,15 +349,19 @@ final class OpenCodeTranscript {
     }
     private void user(String text){user(text,"");}
     private void user(String text,String instructions){
+        user(text,instructions,false);
+    }
+    private void user(String text,String instructions,boolean factoryOrder){
         if(text.isEmpty()&&instructions.isEmpty())return;
-        LinearLayout block=new LinearLayout(context);block.setBackgroundColor(CELL);
+        LinearLayout block=new LinearLayout(context);block.setBackgroundColor(factoryOrder?FACTORY_BACKGROUND:CELL);
         block.setBaselineAligned(false);
         String key=blockKey();block.setTag(key);
-        View marker=new View(context);marker.setBackgroundColor(BLUE);
+        View marker=new View(context);marker.setBackgroundColor(factoryOrder?PURPLE:BLUE);
         block.addView(marker,new LinearLayout.LayoutParams(dp(6),-1));
         LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(12),0,dp(12),0);
         block.addView(content,new LinearLayout.LayoutParams(0,-2,1));
+        if(factoryOrder)line(content,context.getString(R.string.factory_order_prompt),PURPLE);
         if(!instructions.isEmpty())content.addView(collapsible("Factory Prompt",true,key,null,
             details->code(details,instructions,MUTED,false)));
         if(!text.isEmpty())line(content,(instructions.isEmpty()?"\n":"")+text+"\n",TEXT);

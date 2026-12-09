@@ -1848,7 +1848,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         timeline.removeView(more);
                         if(before==0&&entries.isEmpty())emptyList(timeline,"Noch keine Einträge.");
                         for(JSONObject entry:entries){
-                            timeline.addView(label(this,date(entry.optLong("created_unix_ms")),12,MUTED));
+                            int orderLabel=switch(entry.optString("factory_order")){
+                                case "prompt" -> R.string.factory_order_prompt;
+                                case "deterministic" -> R.string.factory_order_deterministic;
+                                default -> 0;
+                            };
+                            LinearLayout row=orderLabel==0?timeline:factoryOrderRow(timeline);
+                            if(orderLabel!=0)row.addView(label(this,getString(orderLabel),14,PURPLE));
+                            row.addView(label(this,date(entry.optLong("created_unix_ms")),12,MUTED));
                             int color=switch(entry.optString("level")){
                                 case "error" -> RED;
                                 case "warning" -> AMBER;
@@ -1856,11 +1863,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                                 default -> TEXT;
                             };
                             TextView message=label(this,entry.optString("message"),15,color);
-                            message.setTextIsSelectable(true);message.setPadding(0,0,0,dp(8));timeline.addView(message);
+                            message.setTextIsSelectable(true);message.setPadding(0,0,0,dp(8));row.addView(message);
                             JSONObject run=find("commands",entry.optString("command_id",""));
                             if(isAgentRun(run)&&linked.add(run.optString("id"))){
                                 Button open=FactoryStyle.button(this,"OpenCode anzeigen",false);
-                                addControl(timeline,open,false);open.setOnClickListener(link->session(run,ticket,back));
+                                addControl(row,open,false);open.setOnClickListener(link->session(run,ticket,back));
                             }
                         }
                         if(next>0&&(before==0||next<before))loadIntentHistory(ticket,next,timeline,back,linked);
@@ -2368,7 +2375,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final Button retryMerger;
         final EditText prompt;
         final Set<String> expanded=new HashSet<>();
-        final ConversationHistory.Reader history=new ConversationHistory.Reader();
+        final ConversationHistory.Reader history=new ConversationHistory.Reader(true);
         final Map<String,JSONObject> specs=new HashMap<>();
         ConversationHistory.Page nativePage=new ConversationHistory.Page(List.of(),false,false);
         String nativeRoot="";
@@ -2443,11 +2450,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             retryMerger.setText("prompt_unconfirmed".equals(blocker)?"Prüfen und bei fehlender Zustellung erneut senden":"Merger-Vorbereitung erneut starten");
             notice(!blocker.isEmpty()?ProjectAutomation.blocker(blocker)
                 :focusIntegration>=0?"Für diese Integration liegt noch kein Prüfprotokoll vor."
-                :view.optBoolean("preparing")?"Der Projekt-Merger bereitet seinen Arbeitsbereich vor."
-                :entries.isEmpty()&&progress==null&&IntentFlow.field(view,"root").isEmpty()?"Noch keine Merger-Schritte vorhanden.":"");
-            if(pageKey.equals(renderedPage)&&nativePage.messages().equals(renderedMessages)&&nativePage.hasOlder()==renderedOlder)return;
+                :!view.optBoolean("preparing")&&entries.isEmpty()&&progress==null&&root.isEmpty()?"Noch keine Merger-Schritte vorhanden.":"");
+            if(pageKey.equals(renderedPage)&&nativePage.messages().equals(renderedMessages)&&nativePage.prompts().equals(renderedPrompts)
+                &&nativePage.hasOlder()==renderedOlder)return;
             renderedPage=pageKey;
-            renderedMessages=nativePage.messages();renderedOlder=nativePage.hasOlder();
+            renderedMessages=nativePage.messages();renderedPrompts=nativePage.prompts();renderedOlder=nativePage.hasOlder();
             Map<String,Integer> logOffsets=new HashMap<>();
             for(int i=0;i<timeline.getChildCount();i++){
                 View item=timeline.getChildAt(i);
@@ -2459,6 +2466,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             long next=view.optLong("git_next_before");
             if(next>0)button(timeline,"Ältere Factory-Schritte",()->page(next));
             if(nativePage.hasOlder())button(timeline,"Ältere OpenCode-Einträge laden …",()->{older=true;schedule(0);});
+            if(view.optBoolean("preparing")){
+                LinearLayout order=factoryOrderRow(timeline);
+                order.addView(label(MainActivity.this,getString(R.string.factory_order_deterministic),14,PURPLE));
+                TextView preparing=label(MainActivity.this,"Der Projekt-Merger bereitet seinen Arbeitsbereich vor.",14,TEXT);
+                order.addView(preparing);OpenCodeRowActivity.set(preparing,true);
+            }
             if(progress!=null){
                 String state=ProjectAutomation.integrationStatus(progress), blocked=IntentFlow.field(progress,"blocker");
                 String reason=blocked.isEmpty()||"target_main".equals(blocked)?IntentFlow.field(progress,"delivery_reason"):ProjectAutomation.blocker(blocked);
@@ -2476,7 +2489,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(renderer!=null)renderer.finish(false);source=row.source();
                     renderer=new OpenCodeTranscript(timeline,specs.get(source),expanded,MainActivity.this::previewArchiveImage,true);
                 }
-                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()));
+                String messageId=row.value().optString("id",source+"/"+row.sequence());
+                renderer.append(row.value(),messageId,List.of(),nativePage.prompts().get(messageId));
             }
             if(renderer!=null)renderer.finish(!factoryRows.remaining());
             factoryRows.rest();
@@ -2487,6 +2501,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
         }
         List<ConversationHistory.Message> renderedMessages=List.of();
+        Map<String,TranscriptPrompt.Metadata> renderedPrompts=Map.of();
         boolean renderedOlder;
     }
     private final class AutomationRows {
@@ -2513,20 +2528,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 case "git_operations" -> automationBlock(target,"git/"+row.optLong("sequence"),
                     "Factory · Git · "+ProjectAutomation.gitStatus(row),ProjectAutomation.gitDetails(row),
                     row.optInt("exit_code",-1)==0&&!row.optBoolean("spawn_failed")?GREEN:RED,expanded);
-                case "validations" -> button(target,"Factory · Integrationsvalidierung #"+row.optLong("integration")+" · "+
+                case "validations" -> button(factoryOrderRow(target),"Factory · Integrationsvalidierung #"+row.optLong("integration")+" · "+
                     ProjectAutomation.status(row.optString("state")),()->openValidation(row),"running".equals(row.optString("state")));
-                case "history" -> button(target,"Factory · "+ProjectRelease.title(row)+" · "+ProjectRelease.status(row),
+                case "history" -> button(factoryOrderRow(target),"Factory · "+ProjectRelease.title(row)+" · "+ProjectRelease.status(row),
                     ()->showReleaseOutput(project,row.optString("id"),row),"running".equals(row.optString("status")));
                 case "native_script" -> button(target,"OpenCode · $ "+ProjectAutomation.scriptCaption(row)+" · "+
                     ProjectAutomation.nativeScriptStatus(row),()->openNativeScript(entry),ProjectAutomation.toolRunning(row));
-                case "validation_handoff" -> button(target,"#"+row.optLong("integration")+" · "+
+                case "validation_handoff" -> button(factoryOrderRow(target),"#"+row.optLong("integration")+" · "+
                     ProjectAutomation.handoff("validation_failed"),()->openValidation(row));
                 case "handoffs" -> {
                     String text=ProjectAutomation.handoff(row.optString("reason"));
                     String release=IntentFlow.field(row,"release");
-                    addControl(target,label(MainActivity.this,row.isNull("integration")?text:"#"+row.optLong("integration")+" · "+text,14,TEXT),true);
+                    LinearLayout block=factoryOrderRow(target);
+                    addControl(block,label(MainActivity.this,row.isNull("integration")?text:"#"+row.optLong("integration")+" · "+text,14,TEXT),true);
                     if("release_failed".equals(row.optString("reason"))&&!release.isEmpty())
-                        button(target,"Zugehöriges Release-Log öffnen",()->showReleaseOutput(project,release,null));
+                        button(block,"Zugehöriges Release-Log öffnen",()->showReleaseOutput(project,release,null));
                 }
                 case "integration_events" -> {
                     String step=row.optString("step");
@@ -2633,10 +2649,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(height==0)height=getResources().getDisplayMetrics().heightPixels;
         dialog.getWindow().setLayout(Math.min(dp(1100),Math.max(1,width-dp(32))),Math.max(1,height-dp(32)));
     }
+    private LinearLayout factoryOrderRow(LinearLayout target){
+        LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.VERTICAL);
+        markFactoryOrder(row);row.setPadding(dp(12),dp(4),dp(12),dp(4));
+        target.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        return row;
+    }
     private View automationBlock(LinearLayout target,String key,String title,String details,int statusColor,Set<String> expanded){
         LinearLayout block=new LinearLayout(this);block.setOrientation(LinearLayout.VERTICAL);
         block.setTag(key);
-        block.setPadding(dp(12),dp(6),dp(12),dp(6));block.setBackground(fill(this,0xff231930,0));
+        markFactoryOrder(block);block.setPadding(dp(12),dp(6),dp(12),dp(6));
         int separator=title.lastIndexOf(" · ");
         String heading=separator>0?title.substring(0,separator):title;
         LinearLayout headingRow=new LinearLayout(this);headingRow.setGravity(Gravity.CENTER_VERTICAL);

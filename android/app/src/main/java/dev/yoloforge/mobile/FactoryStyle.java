@@ -34,6 +34,20 @@ final class FactoryStyle {
     private static final int NESTED_ACTION_HOVER=0xff465161;
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54, PURPLE=0xffb48feb;
+    static final int FACTORY_BACKGROUND=0xff231930;
+
+    static void markFactoryOrder(View view){
+        int width=dp(view.getContext(),6);
+        view.setBackground(new android.graphics.drawable.ColorDrawable(FACTORY_BACKGROUND){
+            private final android.graphics.Paint marker=new android.graphics.Paint();
+            @Override public void draw(android.graphics.Canvas canvas){
+                super.draw(canvas);
+                var bounds=getBounds();
+                marker.setColor(PURPLE);
+                canvas.drawRect(bounds.left,bounds.top,Math.min(bounds.right,bounds.left+width),bounds.bottom,marker);
+            }
+        });
+    }
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
     static final int FLOW_TITLE_SIZE=14, FLOW_META_SIZE=12;
     static final int LIST_CARD_TITLE_SIZE=16, LIST_CARD_DETAIL_SIZE=14;

@@ -370,28 +370,30 @@ impl TimelineStep {
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> bool {
         let (title,status,details)=match self {
             Self::Validation(run)=>{
-                if crate::conversation::activity_prefix(ui,run.state=="running",|ui|
+                if crate::conversation::factory_order_block(ui,|ui|crate::conversation::activity_prefix(ui,run.state=="running",|ui|
                     ui.link(format!("Factory · {} #{} · {}",crate::tr!("Integrationsvalidierung"),run.integration,
-                        validation_status(&run.state)))).clicked() {
+                        validation_status(&run.state))))).inner.clicked() {
                     ui.data_mut(|d|d.insert_temp(script_dialog_id(),run.as_ref().clone()));
                 }
                 return false;
             },
             Self::ValidationHandoff(run)=>{
-                if ui.link(format!("#{} · {}",run.integration,crate::tr!("Factory → Projekt-Engineer: Validierung fehlgeschlagen; Skript und Fehlerursache prüfen.")))
-                    .on_hover_text(crate::tr!("Prüfprotokoll öffnen")).clicked() {
+                if crate::conversation::factory_order_block(ui,|ui|ui.link(format!("#{} · {}",run.integration,
+                    crate::tr!("Factory → Projekt-Engineer: Validierung fehlgeschlagen; Skript und Fehlerursache prüfen.")))
+                    .on_hover_text(crate::tr!("Prüfprotokoll öffnen"))).inner.clicked() {
                     ui.data_mut(|d|d.insert_temp(script_dialog_id(),run.as_ref().clone()));
                 }
                 return false;
             },
             Self::Handoff(event)=>{
                 let text=handoff_label(event.reason);
-                ui.label(if let Some(integration)=event.integration {format!("#{integration} · {text}")} else {text.into()});
+                crate::conversation::factory_order_block(ui,|ui|
+                    ui.label(if let Some(integration)=event.integration {format!("#{integration} · {text}")} else {text.into()}));
                 return false;
             },
-            Self::Release(run)=>return crate::conversation::activity_prefix(ui,
+            Self::Release(run)=>return crate::conversation::factory_order_block(ui,|ui|crate::conversation::activity_prefix(ui,
                 run.status==factory_protocol::releases::Status::Running,|ui|ui.link(format!("Factory · {} · {}",
-                    run.display_tag().unwrap_or("Release"),crate::releases::pill(run.status,run.cancel_requested).0))).clicked(),
+                    run.display_tag().unwrap_or("Release"),crate::releases::pill(run.status,run.cancel_requested).0)))).inner.clicked(),
             Self::NativeScript(entry,index,_)=>{
                 let Some(tool)=crate::conversation::archived_tool(entry,*index) else {return false;};
                 let Some(command)=crate::conversation::project_script_command(tool) else {return false;};

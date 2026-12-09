@@ -14,8 +14,18 @@ public final class TranscriptPromptTest {
     }
 
     @Test public void leavesUnmatchedAndAmbiguousTextVisible(){
-        var metadata=new TranscriptPrompt.Metadata("Full prompt","Original",false);
+        var metadata=new TranscriptPrompt.Metadata("Full prompt","Original",false,false);
         for(String text:new String[]{"User quotes Factory workflow handoff:","Original quoted twice: Original"})
             assertEquals(new TranscriptPrompt.Parts(text,""),metadata.split(text));
+    }
+
+    @Test public void factoryOrderUsesDispatchMetadataNotPromptText()throws Exception{
+        var spec=new JSONObject().put("role","reviewer").put("prompt","Prüfen");
+        assertTrue(TranscriptPrompt.Metadata.from(spec).factoryOrder());
+        assertFalse(TranscriptPrompt.Metadata.from(spec.put("manual_turn",true)).factoryOrder());
+        spec.put("manual_turn",false).put("role","merger");
+        assertTrue(TranscriptPrompt.Metadata.from(spec).factoryOrder());
+        assertFalse(TranscriptPrompt.Metadata.from(spec.put("user_prompt","Prüfen")).factoryOrder());
+        assertFalse(TranscriptPrompt.Metadata.from(spec.put("role","direct")).factoryOrder());
     }
 }

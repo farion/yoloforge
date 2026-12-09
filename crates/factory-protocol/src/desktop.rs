@@ -85,6 +85,15 @@ pub struct TaskHistoryEntry {
     pub level: TaskHistoryLevel,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_id: Option<CommandId>,
+    /// Marks the dispatch, independently of subsequent execution results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub factory_order: Option<FactoryOrderKind>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FactoryOrderKind {
+    Prompt,
+    Deterministic,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

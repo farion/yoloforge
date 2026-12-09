@@ -4,6 +4,8 @@
     <string name="open_code_thinking">Überlege …</string>
     <string name="open_code_retry_scheduled">Modellanfrage: Wiederholung geplant (Versuch %1$d)</string>
     <string name="open_code_details">OpenCode-Details</string>
+    <string name="factory_order_prompt">Factory-Auftrag · Prompt</string>
+    <string name="factory_order_deterministic">Factory-Auftrag · deterministisch</string>
     <string name="open_code_compacting">Kontext wird komprimiert …</string>
     <string name="open_code_compacted">Kontext komprimiert</string>
     <string name="open_code_handoff_requested">Übergabe an Factory angefordert</string>

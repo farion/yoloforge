@@ -9,11 +9,19 @@ final class TranscriptPrompt {
         "reviewer","merger","supervisor","memorizer","approved-publication");
 
     record Parts(String user,String factory) {}
-    record Metadata(String prompt,String original,boolean factoryRole) {
+    record Metadata(String prompt,String original,boolean factoryRole,boolean factoryOrder) {
         static Metadata from(JSONObject spec){
             if(spec==null)return null;
-            return new Metadata(IntentFlow.field(spec,"prompt"),IntentFlow.field(spec,"user_prompt"),
-                !spec.optBoolean("manual_turn")&&FACTORY_ROLES.contains(IntentFlow.field(spec,"role")));
+            String role=IntentFlow.field(spec,"role"), prompt=IntentFlow.field(spec,"prompt");
+            boolean automatic=!spec.optBoolean("manual_turn");
+            boolean factoryRole=automatic&&FACTORY_ROLES.contains(role);
+            boolean factoryOrder=automatic&&switch(role){
+                case "", "implementer", "orchestrator", "orchestrator-question", "orchestrator-memory",
+                     "reviewer", "supervisor", "memorizer" -> true;
+                case "merger" -> spec.isNull("user_prompt")&&!prompt.isBlank();
+                default -> false;
+            };
+            return new Metadata(prompt,IntentFlow.field(spec,"user_prompt"),factoryRole,factoryOrder);
         }
 
         Parts split(String text){

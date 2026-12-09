@@ -3124,12 +3124,14 @@ fn intent_history_opens_the_exact_routing_run() {
             message: "Memorizer hat Wissen für den Branch gespeichert".into(),
             level: TaskHistoryLevel::Success,
             command_id: Some(memory_run),
+            factory_order: None,
         }, TaskHistoryEntry {
             sequence: 1,
             created_unix_ms: execution_created + 1000,
             message: "Orchestrator-Lauf abgeschlossen".into(),
             level: TaskHistoryLevel::Success,
             command_id: Some(run),
+            factory_order: None,
         }],
     }));
     let ctx = app.backend.context().clone();
@@ -3222,6 +3224,7 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
                 message: message.into(),
                 level: task_routing_level(message),
                 command_id: None,
+                factory_order: None,
             },
             TaskHistoryEntry {
                 sequence: 2,
@@ -3229,6 +3232,7 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
                 message: DISCUSSION_OPEN_NOTE.into(),
                 level: TaskHistoryLevel::Info,
                 command_id: None,
+                factory_order: None,
             },
         ],
     })));
@@ -3313,6 +3317,7 @@ fn draft_editor_hides_history_and_reports_revision_conflicts_without_a_compariso
                 message: "Vorhandener Verlaufseintrag".into(),
                 level: TaskHistoryLevel::Info,
                 command_id: None,
+                factory_order: None,
             }],
         }));
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3365,6 +3370,7 @@ fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
             message: "Merger eingereiht".into(),
             level: TaskHistoryLevel::Info,
             command_id: Some(command_id),
+            factory_order: None,
         }],
     }));
 
@@ -6539,6 +6545,7 @@ fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
             entries: vec![TaskHistoryEntry {
                 sequence: 1, created_unix_ms: 0, message: "Intent wurde eingeplant".into(),
                 level: TaskHistoryLevel::Info, command_id: None,
+                factory_order: None,
             }],
         }));
         app.backend.emit_for_test(event);

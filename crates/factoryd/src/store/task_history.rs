@@ -35,8 +35,11 @@ impl Store {
                       CASE WHEN kind='publication.recovery_failed' THEN aggregate_id ELSE command_id END,
                       retry_of_command_id,
                      entity_state, command_kind, agent_role, agent_phase, direct_merge,
-                     action, outcome, reason, bool_flag
-               FROM events
+                      action, outcome, reason, bool_flag,
+                      CASE WHEN kind='command.created' AND command_kind='run_agent'
+                           THEN (SELECT manual_turn FROM command_agents WHERE command_agents.command_id=e.command_id)
+                      END
+               FROM events e
                WHERE sequence<$2
                  AND sequence>=COALESCE((SELECT MAX(sequence) FROM events
                     WHERE aggregate_id=$1 AND kind='intent.returned_to_draft'),0)
@@ -70,6 +73,7 @@ impl Store {
                 reason: row.get::<_,Option<Vec<u8>>>(12)?
                     .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
                 bool_flag: row.get(13)?,
+                manual_turn: row.get(14)?,
             }),
         )?.collect::<std::result::Result<Vec<_>, _>>()?;
         let next_before = (rows.len() > 100).then(|| rows[99].sequence);
@@ -92,7 +96,8 @@ impl Store {
                     continue;
                 }
                 previous = dedup;
-                entries.push(TaskHistoryEntry { sequence: row.sequence, created_unix_ms: row.created_unix_ms, message, level, command_id });
+                entries.push(TaskHistoryEntry { sequence: row.sequence, created_unix_ms: row.created_unix_ms,
+                    message, level, command_id, factory_order: factory_order(&row) });
             }
         }
         Ok(TaskHistoryPage { entries, next_before })
@@ -114,6 +119,26 @@ struct HistoryRow {
     outcome: Option<String>,
     reason: Option<String>,
     bool_flag: Option<bool>,
+    manual_turn: Option<bool>,
+}
+
+fn factory_order(row: &HistoryRow) -> Option<FactoryOrderKind> {
+    use FactoryOrderKind::*;
+    if row.command_id.is_some() && (row.kind == "supervisor.evaluation" && row.bool_flag == Some(false)
+        || row.kind == "memory.evaluation" && row.outcome.as_deref() == Some("pending")) {
+        return Some(Prompt);
+    }
+    if row.kind != "command.created" || row.entity_state.as_deref() != Some("pending") {
+        return None;
+    }
+    match row.command_kind.as_deref()? {
+        "run_agent" if row.direct_merge == Some(true)
+            || row.agent_role.as_deref() == Some(APPROVED_PUBLICATION_ROLE) => Some(Deterministic),
+        "run_agent" if row.manual_turn == Some(false)
+            && row.agent_role.as_deref() != Some(factory_protocol::directs::ROLE) => Some(Prompt),
+        "prepare_workspace" | "checkpoint" | "review_checkpoint" | "integrate_review" | "target_git" => Some(Deterministic),
+        _ => None,
+    }
 }
 
 fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
@@ -209,6 +234,9 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
                 ("run_agent", "succeeded") => line("Bearbeitung abgeschlossen", Success),
                 ("run_agent", "failed") => line("Bearbeitung fehlgeschlagen", Error),
                 ("target_git", "pending") => line("Git-Schritte für den Ziel-Checkout eingeplant", Info),
+                ("checkpoint", "pending") => line("Snapshot zur Sicherung eingereiht", Info),
+                ("review_checkpoint", "pending") => line("Snapshot zur Prüfung eingereiht", Info),
+                ("integrate_review", "pending") => line("Geprüften Snapshot zur Integration eingereiht", Info),
                 ("target_git", state @ ("succeeded" | "failed")) => {
                     let level = if state == "succeeded" { Success } else { Error };
                     line(row.reason.as_deref().unwrap_or("Git-Schritte beendet"), level)
@@ -244,6 +272,7 @@ mod tests {
             outcome: None,
             reason: None,
             bool_flag: None,
+            manual_turn: None,
         }
     }
 
@@ -263,5 +292,23 @@ mod tests {
         assert_eq!(summarize(&row).unwrap().0, "Git Merge fehlgeschlagen");
         row.direct_merge = Some(false);
         assert_eq!(summarize(&row).unwrap().0, "Merger-Lauf fehlgeschlagen");
+    }
+
+    #[test]
+    fn stateless_factory_order_marks_only_dispatch_and_distinguishes_manual_prompts() {
+        let mut row = history_row();
+        row.entity_state = Some("pending".into());
+        assert_eq!(factory_order(&row), None);
+        row.kind = "command.created".into();
+        assert_eq!(factory_order(&row), Some(FactoryOrderKind::Deterministic));
+        row.direct_merge = Some(false);
+        row.manual_turn = Some(false);
+        assert_eq!(factory_order(&row), Some(FactoryOrderKind::Prompt));
+        row.manual_turn = Some(true);
+        assert_eq!(factory_order(&row), None);
+        row.agent_role = None;
+        row.command_kind = Some("target_git".into());
+        assert_eq!(factory_order(&row), Some(FactoryOrderKind::Deterministic));
+        assert!(summarize(&row).is_some());
     }
 }

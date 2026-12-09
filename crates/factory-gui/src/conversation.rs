@@ -1,7 +1,7 @@
 //! A native CLI-style transcript, not an archive-card inspector or terminal emulator.
 mod native_blocks;
 use crate::{
-    app::{App, AMBER, BLUE, GREEN, MUTED, RED},
+    app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED},
     design,
     model::timestamp,
     patch_view,
@@ -34,6 +34,18 @@ const TOOL_CALL: Color32 = Color32::from_rgb(183, 188, 197);
 const TOOL_OUTPUT: Color32 = Color32::from_rgb(145, 151, 161);
 const USER_BACKGROUND: Color32 = Color32::from_rgb(30, 35, 43);
 const USER_MARKER_WIDTH: f32 = 6.0;
+const FACTORY_BACKGROUND: Color32 = Color32::from_rgb(35, 25, 48);
+
+pub(crate) fn factory_order_block<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    let width = ui.available_width();
+    let background = ui.painter().add(egui::epaint::Shape::Noop);
+    let block = egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
+        ui.set_min_width((width - 24.0).max(1.0));
+        content(ui)
+    });
+    paint_marked_background(ui, background, block.response.rect, FACTORY_BACKGROUND, PURPLE, USER_MARKER_WIDTH);
+    block
+}
 pub(crate) const PENDING_PROMPT_MARKER: Color32 = Color32::from_gray(128);
 const QUESTION_BACKGROUND: Color32 = Color32::from_rgb(17, 20, 25);
 const QUESTION_MARKER: Color32 = Color32::from_gray(47);
@@ -2046,6 +2058,16 @@ fn show_reviewer_decision(ui: &mut egui::Ui, decision: &ReviewerDecision) {
     }
 }
 
+fn is_factory_prompt(spec: &AgentSpec) -> bool {
+    !spec.manual_turn && match spec.role.as_str() {
+        "" | "implementer" | "orchestrator" | "orchestrator-question" | "orchestrator-memory"
+        | "reviewer" | "supervisor" | "memorizer" => true,
+        // Merger also accepts user turns. Use the full command, not the list placeholder.
+        MERGER_ROLE => spec.user_prompt.is_none() && !spec.prompt.trim().is_empty(),
+        _ => false,
+    }
+}
+
 fn message_content(
     ui: &mut egui::Ui,
     app: &mut App,
@@ -2084,6 +2106,7 @@ fn message_content(
     });
     let agent_spec=owner.or_else(||snapshot.as_ref().and_then(|s|s.commands.iter().find(|c|c.id==command)))
         .and_then(|c|c.agent_spec.as_ref());
+    let factory_prompt = user && owner.and_then(|c| c.agent_spec.as_ref()).is_some_and(is_factory_prompt);
     let review_reply = can_show_decision && agent_spec.is_some_and(|spec| spec.role == "reviewer");
     let orchestrator_reply = can_show_decision && agent_spec.is_some_and(|spec|
         !spec.manual_turn && matches!(spec.role.as_str(), "orchestrator" | "orchestrator-question" | "orchestrator-memory"));
@@ -2117,6 +2140,9 @@ fn message_content(
             if user {
                 let height = line_height(ui);
                 ui.add_space(height);
+            }
+            if factory_prompt {
+                ui.label(RichText::new(crate::tr!("Factory-Auftrag · Prompt")).monospace().color(PURPLE));
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
@@ -2219,7 +2245,8 @@ fn message_content(
         })
         .response;
     if let Some(background) = background {
-        paint_marked_background(ui, background, response.rect, USER_BACKGROUND, BLUE, USER_MARKER_WIDTH);
+        let (fill, marker) = if factory_prompt { (FACTORY_BACKGROUND, PURPLE) } else { (USER_BACKGROUND, BLUE) };
+        paint_marked_background(ui, background, response.rect, fill, marker, USER_MARKER_WIDTH);
         if let Some(text) = value["text"].as_str().filter(|text| !text.is_empty()) {
             copy_block(ui, &response, || text.to_owned());
         }
@@ -2415,10 +2442,7 @@ pub(crate) fn factory_step(ui: &mut egui::Ui, key: impl std::hash::Hash, title: 
 }
 
 pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str, expanded:bool, focus:bool) -> bool {
-    let width=ui.available_width();
-    let block=egui::Frame::new().fill(Color32::from_rgb(35,25,48))
-        .inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {
-            ui.set_min_width((width-24.0).max(1.0));
+    let block=factory_order_block(ui,|ui| {
             egui::CollapsingHeader::new(RichText::new(title).monospace().color(Color32::from_rgb(218,190,250)))
                 .id_salt(("factory-step",&key)).default_open(expanded).open(focus.then_some(true)).show(ui,|ui| {
                     // A growing script log must not turn a single virtual
@@ -3220,6 +3244,36 @@ mod tests {
             "{texts:?}"
         );
     }
+    #[test]
+    fn factory_prompt_and_deterministic_order_have_a_purple_bar() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let command = {
+            let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+            let spec = command.agent_spec.as_mut().unwrap();
+            spec.role = "reviewer".into();
+            spec.manual_turn = false;
+            command.id
+        };
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                message(ui, &mut app, command, &ArchivedMessage {
+                    sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                    message: json!({"id":agent_message_id(command),"type":"user","text":"Review this"}),
+                }, false);
+                factory_step(ui, "git", "Factory · Git Merge", "git merge-tree");
+            });
+        });
+        fn bars(shape: &egui::epaint::Shape) -> usize {
+            match shape {
+                egui::epaint::Shape::Vec(children) => children.iter().map(bars).sum(),
+                egui::epaint::Shape::Rect(rect) if rect.fill == PURPLE && rect.rect.width() == 6.0 => 1,
+                _ => 0,
+            }
+        }
+        assert_eq!(output.shapes.iter().map(|shape| bars(&shape.shape)).sum::<usize>(), 2);
+    }
+
     #[test]
     fn input_background_and_six_point_marker_share_the_exact_line_grid() {
         let mut app = crate::tests::fixture();

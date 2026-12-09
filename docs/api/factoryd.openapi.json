@@ -34427,6 +34427,14 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop.rs"
       },
+      "protocol.desktop.FactoryOrderKind": {
+        "type": "string",
+        "enum": [
+          "prompt",
+          "deterministic"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop.rs"
+      },
       "protocol.desktop.OpenCodeInstance": {
         "type": "object",
         "properties": {
@@ -34492,6 +34500,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "factory_order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.desktop.FactoryOrderKind"
               },
               {
                 "type": "null"
