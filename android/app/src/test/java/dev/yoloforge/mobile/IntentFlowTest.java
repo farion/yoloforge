@@ -10,6 +10,59 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void intentContextPreservesQuestionDetailsUnlessSnapshotIsNewer() throws Exception {
+        JSONObject context=new JSONObject("""
+            {"questions":[{"id":"answer","revision":4,"state":"answered",
+                "external":{"kind":"form","payload":{"fields":[]}}}]}
+            """);
+        JSONObject snapshot=new JSONObject("""
+            {"questions":[{"id":"answer","revision":4,"state":"answered",
+                "external":{"kind":"form","payload":{"questions":[]}}}]}
+            """);
+        JSONObject header=snapshot.getJSONArray("questions").getJSONObject(0);
+        IntentSessionContext.apply(snapshot,context,true);
+        assertFalse(ConversationQuestions.metadata(new IntentFlow(snapshot).find("questions","answer")));
+        snapshot.put("questions",new JSONArray().put(header.put("revision",5)));
+        IntentSessionContext.apply(snapshot,context,true);
+        JSONObject selected=new IntentFlow(snapshot).find("questions","answer");
+        assertEquals(5,selected.getLong("revision"));
+        assertTrue(ConversationQuestions.metadata(selected));
+    }
+
+    @Test public void intentPhaseTabsRestoreArchivedRolesWithoutBorrowingOtherIntents() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"done\",\"execution_command\":\"work\"}");
+        JSONObject context=new JSONObject("""
+            {"intent":{"id":"intent"},"commands":[
+              {"id":"route","kind":"run_agent","created_unix_ms":1,"agent_spec":{"role":"orchestrator-question"}},
+              {"id":"discussion","kind":"run_agent","created_unix_ms":2,"agent_spec":{"discussion":true}},
+              {"id":"work","kind":"run_agent","created_unix_ms":3,"state":"accepted"},
+              {"id":"review","kind":"run_agent","created_unix_ms":4,"agent_spec":{"role":"reviewer","review_of":"intent"}},
+              {"id":"git","kind":"run_agent","created_unix_ms":5,"agent_spec":{"role":"approved-publication"}},
+              {"id":"merge","kind":"run_agent","created_unix_ms":6,"agent_spec":{"role":"merger"}},
+              {"id":"supervise","kind":"run_agent","created_unix_ms":7,"agent_spec":{"role":"supervisor"}}
+            ],"questions":[{"id":"open","state":"pending"},{"id":"answered","state":"answered"}]}
+            """);
+        JSONObject snapshot=new JSONObject("""
+            {"commands":[
+              {"id":"work","kind":"run_agent","created_unix_ms":3,"state":"succeeded"},
+              {"id":"other-route","kind":"run_agent","created_unix_ms":0,"agent_spec":{"role":"orchestrator","continuation":{"root_command_id":"route"}}},
+              {"id":"other-review","kind":"run_agent","created_unix_ms":8,"agent_spec":{"role":"reviewer","review_of":"other"}}
+            ]}
+            """);
+        IntentSessionContext.apply(snapshot,context,true);
+        IntentFlow flow=new IntentFlow(snapshot);
+        var tabs=flow.phaseTabs(ticket);
+        assertEquals(List.of("Orchestrator","Implementer","Review","Merger"),tabs.stream().map(tab->tab.phase().label).toList());
+        assertEquals(List.of("route","work","review","merge"),tabs.stream().map(tab->tab.shown(null).run().optString("id")).toList());
+        assertEquals("discussion",tabs.get(1).shown(flow.find("commands","discussion")).run().optString("id"));
+        assertEquals("supervise",tabs.get(2).shown(flow.find("commands","supervise")).run().optString("id"));
+        assertEquals(List.of("Git Merge","Merger Versuch 1"),tabs.get(3).attempts().stream().map(IntentFlow.RunChoice::label).toList());
+        assertEquals("succeeded",flow.currentRun(ticket).getString("state"));
+        assertEquals(List.of("route"),ConversationHistory.sources(flow,flow.find("commands","route"),ticket));
+        assertNull(flow.find("questions","open"));
+        assertNotNull(flow.find("questions","answered"));
+    }
+
     @Test public void directActivityDistinguishesDeliveryWorkAndNativeCompletion() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject("{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");

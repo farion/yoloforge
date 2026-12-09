@@ -274,8 +274,12 @@ final class IntentFlow {
     }
     List<JSONObject> runs(JSONObject ticket){
         JSONObject routing=routing(ticket);
+        JSONObject context=snapshot.optJSONObject("_intent_context");
+        Set<String> owned=new HashSet<>();
+        if(context!=null&&field(ticket,"id").equals(field(child(context,"intent"),"id")))
+            for(JSONObject run:records(context.optJSONArray("commands")))owned.add(field(run,"id"));
         List<JSONObject> runs=new ArrayList<>();
-        for(JSONObject run:list("commands"))if(agent(run)&&(run==routing
+        for(JSONObject run:list("commands"))if(agent(run)&&(run==routing||owned.contains(field(run,"id"))
             || field(run,"id").equals(field(ticket,"execution_command"))
             || field(ticket,"id").equals(field(spec(run),"review_of"))
             || Arrays.asList("Implementer","Merger","Git Merge").contains(runRole(run))&&sameStream(run,ticket)))runs.add(run);
@@ -320,6 +324,44 @@ final class IntentFlow {
         }
         return choices;
     }
+    enum RunPhase {
+        ORCHESTRATOR("Orchestrator"), IMPLEMENTER("Implementer"), REVIEW("Review"), MERGER("Merger");
+        final String label;
+        RunPhase(String label){this.label=label;}
+        static RunPhase of(JSONObject run){
+            if(orchestratorRole(role(run)))return ORCHESTRATOR;
+            return switch(runRole(run)){
+                case "Reviewer","Supervisor" -> REVIEW;
+                case "Git Merge","Merger" -> MERGER;
+                default -> IMPLEMENTER;
+            };
+        }
+        boolean primary(JSONObject run){
+            return switch(this){
+                case ORCHESTRATOR -> "Orchestrator".equals(runRole(run));
+                case IMPLEMENTER -> "Implementer".equals(runRole(run))&&!discussion(run);
+                case REVIEW -> reviewerStage(run);
+                case MERGER -> mergerStage(run);
+            };
+        }
+    }
+    record PhaseTab(RunPhase phase,List<RunChoice> attempts){
+        RunChoice shown(JSONObject current){
+            for(RunChoice attempt:attempts)if(attempt.matches(current))return attempt;
+            for(int i=attempts.size()-1;i>=0;i--)if(phase.primary(attempts.get(i).run()))return attempts.get(i);
+            return attempts.get(attempts.size()-1);
+        }
+    }
+    List<PhaseTab> phaseTabs(JSONObject ticket){
+        List<RunChoice> choices=runChoices(ticket);
+        List<PhaseTab> tabs=new ArrayList<>();
+        for(RunPhase phase:RunPhase.values()){
+            List<RunChoice> attempts=choices.stream().filter(choice->RunPhase.of(choice.run())==phase)
+                .collect(java.util.stream.Collectors.toList());
+            if(!attempts.isEmpty())tabs.add(new PhaseTab(phase,attempts));
+        }
+        return tabs;
+    }
     private JSONObject publicationSource(JSONObject command){
         String stream=field(command,"stream_id");
         Set<String> seen=new HashSet<>();
@@ -353,7 +395,10 @@ final class IntentFlow {
             &&!field(spec(command),"prompt").startsWith("factory_direct_merge="))return command;
         JSONObject source=publicationSource(command);
         if(source!=null)return source;
-        return agent(command)?command:agent(route)?route:null;
+        if(agent(command))return command;
+        if(agent(route))return route;
+        List<JSONObject> related=runs(ticket);
+        return related.isEmpty()?null:related.get(related.size()-1);
     }
 
     JSONObject runner(JSONObject command){return find("runners",field(command,"runner_id"));}

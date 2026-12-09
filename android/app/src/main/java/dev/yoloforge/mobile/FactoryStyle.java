@@ -205,6 +205,14 @@ final class FactoryStyle {
         return tab;
     }
 
+    static Button sessionTab(Context context,String title,boolean active){
+        Button tab=button(context,title,false);
+        tab.setSingleLine(true);
+        tab.setPaddingRelative(dp(context,10),0,dp(context,10),0);
+        selectFilterTab(tab,active);
+        return tab;
+    }
+
     static void selectFilterTab(Button tab,boolean active) {
         Context context=tab.getContext();
         tab.setSelected(active);

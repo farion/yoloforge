@@ -598,6 +598,13 @@ public final class AppFlowTest {
                 assertSame(activity.getWindow().getDecorView(),option.getRootView());
                 assertFalse(input.isEnabled());assertFalse(submit.isEnabled());
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet"));
+                ViewGroup composer=(ViewGroup)input.getParent();
+                View footer=(View)submit.getParent();
+                assertSame(composer,footer.getParent());
+                assertEquals(composer.getPaddingLeft(),input.getLeft());
+                assertEquals(composer.getWidth()-composer.getPaddingRight(),input.getRight());
+                assertTrue(footer.getTop()>=input.getBottom());
+                assertEquals(footer.getWidth(),submit.getRight());
             });
             instrument.runOnMainSync(option::performClick);
             instrument.runOnMainSync(()->{
@@ -1214,6 +1221,15 @@ public final class AppFlowTest {
                 .put("agent_spec",new JSONObject().put("role","reviewer").put("review_of","intent")));
             commands.put(new JSONObject(root.toString()).put("id","merge").put("created_unix_ms",4)
                 .put("agent_spec",new JSONObject().put("role","merger")));
+            var route=new JSONObject(root.toString()).put("id","route").put("created_unix_ms",0)
+                .put("agent_spec",new JSONObject().put("role","orchestrator"));
+            factory.reply("GET /v1/desktop/intents/intent/context",200,new JSONObject()
+                .put("intent",sample.getJSONArray("tickets").getJSONObject(0)).put("commands",commands)
+                .put("streams",sample.getJSONArray("streams")).put("next_before",4).toString());
+            factory.reply("GET /v1/desktop/intents/intent/context?before=4",200,
+                new JSONObject().put("commands",new org.json.JSONArray().put(route)).toString());
+            // Overview and subsequent scoped snapshots contain only current turns, not historical phases.
+            commands.remove(3);commands.remove(2);
             factory.reply(SNAPSHOT,200,sample.toString());
             String empty="{\"status\":{\"final_scan_complete\":true},\"next_after\":0,\"entries\":[]}";
             factory.reply("GET /v1/commands/tail/archive/window?conversation=true",200,empty);
@@ -1221,40 +1237,37 @@ public final class AppFlowTest {
             factory.reply("GET /v1/commands/review/archive/window?conversation=true",200,empty);
             factory.reply("GET /v1/commands/run/archive/window?conversation=true",200,completedHistory("Implementierung abgeschlossen"));
             factory.reply("GET /v1/commands/merge/archive/window?conversation=true",200,completedHistory("Merge abgeschlossen"));
+            factory.reply("GET /v1/commands/route/archive/window?conversation=true",200,completedHistory("Plan erstellt"));
 
             vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
             click("Anmelden");
             var pager=ancestor(waitLabel("Orchestrator (0)"),androidx.viewpager.widget.ViewPager.class);
             instrument.runOnMainSync(()->pager.setCurrentItem(IntentFlow.RESULT,false));
             View card=windowControl("Testintent",false);
-            factory.reply(SNAPSHOT,503,"{}");
             // A slow refresh must not block opening a run already present in Overview.
             try(var refresh=factory.hold(SNAPSHOT,503,"{}")){
                 tap(center(card));
                 waitLabel("Implementierung abgeschlossen");
             }
+            factory.reply(SNAPSHOT,200,sample.toString());
             assertFalse(controlExists("Ältere Einträge laden..."));
-
-            click("Implementierung · Lauf wechseln");
+            assertTrue(windowControl("Implementer",false).isSelected());
+            assertFalse(controlExists("OpenCode-Prompt"));
+            click("Orchestrator");waitLabel("Plan erstellt");
+            click("Implementer");waitLabel("Implementierung abgeschlossen");
             try(var excerpt=factory.hold("GET /v1/commands/review/excerpt",200,
                 "{\"messages\":[{\"id\":\"review-msg\",\"kind\":\"assistant\",\"text\":\"Review abgeschlossen\"}]}")){
-                tapRunChoice("Reviewer");
+                click("Review");
                 excerpt.await();
                 instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),
                     "Starte mit prompten ...")));
             }
             waitLabel("Review abgeschlossen");
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Implementierung abgeschlossen")));
-            click("Reviewer · Lauf wechseln");
-            tapRunChoice("Merger Versuch 1");
+            click("Merger");
             waitLabel("Merge abgeschlossen");
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Review abgeschlossen")));
         });
-    }
-
-    private void tapRunChoice(String choice)throws Exception{
-        Rect bounds=new Rect();dialogNode(choice).getBoundsInScreen(bounds);
-        tap(new int[]{bounds.centerX(),bounds.centerY()});
     }
 
     private static String completedHistory(String text)throws Exception{
@@ -1469,7 +1482,8 @@ public final class AppFlowTest {
             openDemoSessions(factory,vault);click("Testsession");View dots=waitLabel("OpenCode arbeitet");waitLabel("Erste Antwort");
             EditText draft=(EditText)waitView("OpenCode-Prompt",true);
             View send=waitView("Prompt senden",false);
-            ViewGroup row=(ViewGroup)draft.getParent(),composer=(ViewGroup)row.getParent(),surface=(ViewGroup)composer.getParent();
+            ViewGroup composer=(ViewGroup)draft.getParent(),surface=(ViewGroup)composer.getParent();
+            View footer=(View)send.getParent();
             var scroll=ancestor(waitLabel("Erste Antwort"),android.widget.ScrollView.class);
             View viewport=(View)scroll.getParent();
             int[] heights=new int[2];
@@ -1481,16 +1495,14 @@ public final class AppFlowTest {
             instrument.runOnMainSync(()->{
                 assertSingleLinePromptCentered(draft);
                 assertTrue(send instanceof android.widget.Button);
-                assertEquals(0,((android.widget.Button)send).getText().length());
-                assertNotNull(((android.widget.Button)send).getCompoundDrawables()[0]);
-                assertSame(row,send.getParent());assertEquals(2,row.getChildCount());
-                assertEquals(row.getBottom()+composer.getPaddingBottom(),composer.getHeight());
-                assertTrue(send.getLeft()>=draft.getRight());
-                assertEquals(draft.getBottom(),send.getBottom());
+                assertEquals("Senden",((android.widget.Button)send).getText().toString());
+                assertSame(composer,footer.getParent());
+                assertEquals(composer.getWidth()-composer.getPaddingRight(),draft.getRight());
+                assertEquals(draft.getBottom(),footer.getTop());
+                assertEquals(footer.getWidth(),send.getRight());
                 assertEquals("Prompt senden",send.getTooltipText());
                 assertEquals(viewport.getBottom(),composer.getTop());
-                assertEquals(composer.getBottom(),dots.getTop());
-                assertEquals(composer.getLeft(),dots.getLeft());
+                assertSame(footer,((View)dots.getParent()).getParent());
                 View frame=(View)surface.getParent();
                 assertEquals(frame.getWidth()-frame.getPaddingLeft()-frame.getPaddingRight(),scroll.getWidth());
                 ViewGroup page=(ViewGroup)scroll.getChildAt(0);
@@ -1504,13 +1516,13 @@ public final class AppFlowTest {
             instrument.runOnMainSync(()->{
                 heights[1]=draft.getHeight();assertTrue(heights[1]>heights[0]);
                 assertFalse(draft.canScrollVertically(1)||draft.canScrollVertically(-1));
-                assertEquals(draft.getBottom(),send.getBottom());
+                assertEquals(draft.getBottom(),footer.getTop());
             });
             fill("OpenCode-Prompt","1\n2\n3\n4\n5\n6");instrument.waitForIdleSync();
             instrument.runOnMainSync(()->{
                 assertEquals(heights[1],draft.getHeight());
                 assertTrue(draft.canScrollVertically(1)||draft.canScrollVertically(-1));
-                assertEquals(draft.getBottom(),send.getBottom());
+                assertEquals(draft.getBottom(),footer.getTop());
             });
             fill("OpenCode-Prompt","Mein Entwurf");
             assertTrue(send.isEnabled());

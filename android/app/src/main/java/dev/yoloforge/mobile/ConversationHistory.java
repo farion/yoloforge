@@ -28,11 +28,19 @@ final class ConversationHistory {
     }
 
     static List<String> sources(IntentFlow flow, JSONObject run) {
+        return sources(flow,run,null);
+    }
+
+    static List<String> sources(IntentFlow flow,JSONObject run,JSONObject ticket) {
         if(!IntentFlow.agent(run))return List.of();
         String selected=run.optString("id");
+        Set<String> owned=ticket!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.ORCHESTRATOR
+            ?new HashSet<>(flow.runs(ticket).stream().map(command->command.optString("id"))
+                .collect(java.util.stream.Collectors.toList())):null;
         List<String> ids=new ArrayList<>();
         for(JSONObject command:flow.sessionRuns(IntentFlow.root(run))){
-            String id=command.optString("id");ids.add(id);
+            String id=command.optString("id");
+            if(owned==null||owned.contains(id)||selected.equals(id))ids.add(id);
             if(selected.equals(id))return ids;
         }
         return List.of(selected);

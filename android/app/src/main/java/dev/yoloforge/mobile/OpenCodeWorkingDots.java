@@ -25,13 +25,10 @@ final class OpenCodeWorkingDots extends View {
         setBackgroundColor(android.graphics.Color.BLACK);
     }
 
-    void update(IntentFlow flow,JSONObject run,boolean follow,JSONObject pending,Set<String> submitted,boolean promptInProgress){
-        display(isWorking(flow,run,follow,pending,submitted,promptInProgress),false);
-    }
-
     void display(boolean active,boolean alwaysVisible){
         this.active=active;
         setVisibility(active||alwaysVisible?VISIBLE:GONE);
+        setContentDescription(active?"OpenCode arbeitet":null);
         setImportantForAccessibility(active?IMPORTANT_FOR_ACCESSIBILITY_YES:IMPORTANT_FOR_ACCESSIBILITY_NO);
         invalidate();
     }
