@@ -455,6 +455,18 @@ public final class AppFlowTest {
             click("Navigation öffnen");selectProject("Projekt auswählen","Logoprojekt");
             assertLabel("Projektlogo: Logoprojekt");
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"LOGO")));
+            click("Neuer Intent");
+            View heading=waitLabel("neuer Intent");
+            View projectLogo=waitLabel("Projektlogo: Logoprojekt");
+            instrument.waitForIdleSync();
+            instrument.runOnMainSync(()->{
+                ViewGroup slot=(ViewGroup)projectLogo.getParent();
+                ViewGroup header=(ViewGroup)heading.getParent();
+                assertSame(header,slot.getParent());
+                assertSame(heading,header.getChildAt(header.indexOfChild(slot)+1));
+                assertTrue(projectLogo.getWidth()>0&&slot.getRight()<=heading.getLeft());
+            });
+            click("Zurück");waitLabel("Overview");click("Navigation öffnen");
             selectProject("LOGO · Logoprojekt","Testprojekt");assertLabel("DEMO");
             click("Neuer Intent");assertLabel("neuer Intent");assertLabel("DEMO");
             assertFalse(controlExists("Navigation öffnen"));assertFalse(controlExists("Entwurf schließen"));

@@ -216,16 +216,16 @@ fn image_source(ctx: &egui::Context, image: &ProjectLogo) -> Option<(String, Arc
     Some((format!("bytes://project-logo-{}.png", id.value()), bytes))
 }
 
+pub(crate) fn image_widget(ctx: &egui::Context, image: &ProjectLogo, side: f32) -> Option<egui::Image<'static>> {
+    let (uri, bytes) = image_source(ctx, image)?;
+    Some(egui::Image::from_bytes(uri, bytes)
+        .fit_to_exact_size(egui::Vec2::splat(side))
+        .alt_text(crate::tr!("Projektlogo")))
+}
+
 pub(crate) fn show_image(ui: &mut Ui, image: &ProjectLogo, side: f32) -> Option<Rect> {
-    let (uri, bytes) = image_source(ui.ctx(), image)?;
-    Some(
-        ui.add(
-            egui::Image::from_bytes(uri, bytes)
-                .fit_to_exact_size(egui::vec2(side, side))
-                .alt_text(crate::tr!("Projektlogo")),
-        )
-        .rect,
-    )
+    let image = image_widget(ui.ctx(), image, side)?;
+    Some(ui.add(image).rect)
 }
 
 pub(crate) fn intent_button(ui: &mut Ui, image: Option<&ProjectLogo>, enabled: bool) -> Response {
@@ -355,6 +355,41 @@ mod tests {
         }))
         .0
         .is_none());
+    }
+
+    #[test]
+    fn new_intent_dialog_places_its_project_logo_directly_before_the_title() {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let mut other_project = snapshot.projects[0].clone();
+        other_project.id = factory_core::ProjectId::new();
+        other_project.logo = Some(logo());
+        let project = other_project.id;
+        snapshot.projects.push(other_project);
+        let mut dialog = Dialog::task(app.server.clone(), project, None);
+
+        let logo_rect = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(shape) if shape.brush.is_some() && shape.rect.size() == egui::Vec2::splat(24.0) => Some(shape.rect),
+            _ => None,
+        });
+        let title_pos = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Neue Aufgabe") => Some(text.pos),
+            _ => None,
+        }).expect("New Intent dialog title");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let (image, heading) = loop {
+            let output = render(&mut dialog, &mut app, vec![]);
+            if let Some(image) = logo_rect(&output) { break (image, title_pos(&output)); }
+            assert!(std::time::Instant::now() < deadline, "The dialog did not paint its project logo");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert!((heading.x - image.right() - 8.0).abs() <= 1.0, "{image:?} vs {heading:?}");
+
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).projects.last_mut().unwrap().logo = None;
+        let output = render(&mut dialog, &mut app, vec![]);
+        assert!(logo_rect(&output).is_none());
+        assert!((title_pos(&output).x - image.left()).abs() <= 1.0);
     }
 
     #[test]
