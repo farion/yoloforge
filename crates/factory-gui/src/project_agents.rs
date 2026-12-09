@@ -1,16 +1,18 @@
-use crate::{app::App, backend::Failure};
+use crate::{app::{AMBER, App, BLUE, GREEN, MUTED, PURPLE, RED}, backend::Failure, design};
+use egui_phosphor::regular as icons;
 use factory_core::{CommandId, ProjectId, RequestId, TicketId};
 use factory_protocol::{project_agents::{AgentSession, DeleteSessions, ProjectAgents}, TaskHistoryPage};
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
-const ROLES: &[(&str, &str, fn() -> &'static str)] = &[
-    ("orchestrator", "Orchestrator", || crate::tr!("Ordnet Intents ein und wählt den nächsten Schritt.")),
-    ("implementer", "Implementer", || crate::tr!("Setzt die Änderungen eines Intents um.")),
-    ("reviewer", "Reviewer", || crate::tr!("Prüft das Ergebnis eines Intents.")),
-    ("merger", "Integrator", || crate::tr!("Integriert geprüfte Änderungen.")),
-    ("memorizer", "Memorizer", || crate::tr!("Speichert wiederverwendbare Erkenntnisse.")),
-    ("supervisor", "Supervisor", || crate::tr!("Prüft laufende Arbeit auf Blockaden.")),
-    ("engineer", "Engineer", || crate::tr!("Betreut Projektprüfungen und Releases.")),
+type Role = (&'static str, &'static str, &'static str, fn() -> &'static str);
+const ROLES: &[Role] = &[
+    ("orchestrator", "Orchestrator", icons::FUNNEL_SIMPLE, || crate::tr!("Ordnet Intents ein und wählt den nächsten Schritt.")),
+    ("implementer", "Implementer", icons::PENCIL_SIMPLE, || crate::tr!("Setzt die Änderungen eines Intents um.")),
+    ("reviewer", "Reviewer", icons::SHIELD_CHECK, || crate::tr!("Prüft das Ergebnis eines Intents.")),
+    ("merger", "Integrator", icons::PLUGS_CONNECTED, || crate::tr!("Integriert geprüfte Änderungen.")),
+    ("memorizer", "Memorizer", icons::TRAY, || crate::tr!("Speichert wiederverwendbare Erkenntnisse.")),
+    ("supervisor", "Supervisor", icons::PULSE, || crate::tr!("Prüft laufende Arbeit auf Blockaden.")),
+    ("engineer", "Engineer", icons::GEAR, || crate::tr!("Betreut Projektprüfungen und Releases.")),
 ];
 
 #[derive(Default)]
@@ -92,16 +94,81 @@ pub(crate) fn response(app: &mut App, id: u64, result: &Result<serde_json::Value
     false
 }
 
-fn status(data: &ProjectAgents, role: &str) -> &'static str {
+fn status(data: &ProjectAgents, role: &str) -> (&'static str, egui::Color32) {
     match data.sessions.iter().find(|s| s.role == role).map(|s| s.state.as_str()) {
-        Some("accepted") => crate::tr!("In Arbeit"),
-        Some("waiting_input") => crate::tr!("Wartet auf Eingabe"),
-        Some("finalizing") => crate::tr!("Wird abgeschlossen"),
-        Some("pending") => crate::tr!("Wartet auf Start"),
-        Some("failed") => crate::tr!("Letzter Lauf fehlgeschlagen"),
-        Some(_) => crate::tr!("Bereit"),
-        None => crate::tr!("Noch keine Session"),
+        Some("accepted") => (crate::tr!("In Arbeit"), BLUE),
+        Some("waiting_input") => (crate::tr!("Wartet auf Eingabe"), AMBER),
+        Some("finalizing") => (crate::tr!("Wird abgeschlossen"), BLUE),
+        Some("pending") => (crate::tr!("Wartet auf Start"), PURPLE),
+        Some("failed") => (crate::tr!("Letzter Lauf fehlgeschlagen"), RED),
+        Some(_) => (crate::tr!("Bereit"), GREEN),
+        None => (crate::tr!("Noch keine Session"), MUTED),
     }
+}
+
+fn loading_status(view: &View, online: bool) -> &'static str {
+    if view.error.is_some() { crate::tr!("Agenten konnten nicht geladen werden.") }
+    else if !online { crate::tr!("Offline") }
+    else { crate::tr!("Wird geladen …") }
+}
+
+#[test]
+fn agents_dashboard_distinguishes_loading_from_a_failed_request() {
+    let mut view = View::default();
+    assert_eq!(loading_status(&view, true), crate::tr!("Wird geladen …"));
+    assert_eq!(loading_status(&view, false), crate::tr!("Offline"));
+    view.error = Some("HTTP 404".into());
+    assert_eq!(loading_status(&view, true), crate::tr!("Agenten konnten nicht geladen werden."));
+}
+
+fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: bool) -> egui::Response {
+    let (key, name, icon, description) = role;
+    let (state, color) = match &view.data {
+        Some(data) => {
+            let count = match key {
+                "implementer" => Some(data.implementer.len()),
+                "reviewer" => Some(data.reviewer.len()),
+                _ => None,
+            };
+            if let Some(count) = count {
+                (crate::tr!("{} aktiv · im Rahmen eines Intents", count), if count > 0 { BLUE } else { MUTED })
+            } else {
+                let (state, color) = status(data, key);
+                (state.into(), color)
+            }
+        }
+        None => (loading_status(view, online).into(), if view.error.is_some() { RED } else { MUTED }),
+    };
+    let description = description();
+    let cleanup = view.data.as_ref().and_then(|data| data.cleanup.get(key));
+    let border = if color == MUTED { design::SEPARATOR_COLOR } else { color };
+    let response = ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_width(width);
+        design::intent_list_card(ui, border, true, |ui| {
+            ui.set_min_height(84.0);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 6, design::SELECTED_FILL);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon,
+                    egui::FontId::proportional(18.0), design::FLOW_ACTION_TEXT);
+                ui.add(egui::Label::new(egui::RichText::new(name).size(design::LIST_CARD_TITLE_SIZE).strong())
+                    .truncate().selectable(false).show_tooltip_when_elided(false)).on_hover_text(name);
+            });
+            design::IntentCardPill::status(ui, "", &state, color, None, ui.available_width()).show(ui);
+            ui.add(egui::Label::new(egui::RichText::new(description).size(design::LIST_CARD_DETAIL_SIZE).color(MUTED))
+                .wrap().selectable(false));
+            if let Some(cleanup) = cleanup {
+                ui.add(egui::Label::new(egui::RichText::new(crate::tr!("{} Sessions warten auf Löschung", cleanup.pending))
+                    .size(design::FLOW_CARD_META_SIZE).color(MUTED)).wrap().selectable(false));
+                if let Some(error) = &cleanup.error {
+                    ui.add(egui::Label::new(egui::RichText::new(error).size(design::LIST_CARD_DETAIL_SIZE).color(RED))
+                        .wrap().selectable(false));
+                }
+            }
+        })
+    }).inner;
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), name));
+    response
 }
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -111,22 +178,16 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut open = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
         let columns = if ui.available_width() >= 700.0 { 3 } else if ui.available_width() >= 420.0 { 2 } else { 1 };
-        let width = ((ui.available_width() - 12.0 * (columns - 1) as f32) / columns as f32).max(1.0);
+        let gap = design::FLOW_COLUMN_GAP;
+        let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).max(1.0);
         for row in ROLES.chunks(columns) {
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                for &(role, name, description) in row {
-                    let state = app.agents.data.as_ref().map(|data| match role {
-                        "implementer" => crate::tr!("{} aktiv · im Rahmen eines Intents", data.implementer.len()),
-                        "reviewer" => crate::tr!("{} aktiv · im Rahmen eines Intents", data.reviewer.len()),
-                        _ => match data.cleanup.get(role) {
-                            Some(c) => format!("{} · {}{}", status(data, role), crate::tr!("{} Sessions warten auf Löschung", c.pending),
-                                c.error.as_ref().map(|error| format!(" · {error}")).unwrap_or_default()),
-                            None => status(data, role).into(),
-                        },
-                    }).unwrap_or_else(|| crate::tr!("Wird geladen …").into());
-                    let title = format!("{name}\n{}\n{state}", description());
-                    if ui.add_sized([width, 102.0], egui::Button::new(title).wrap()).clicked() { open = Some(role); }
+                ui.spacing_mut().item_spacing.x = gap;
+                for &role in row {
+                    let card = show_card(ui, width, role, &app.agents, app.online);
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-agent-card", role.0)), card.rect));
+                    if card.clicked() { open = Some(role.0); }
                 }
             });
             ui.add_space(8.0);
@@ -153,7 +214,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     });
                 }
                 Some(_) => { ui.label(crate::tr!("Keine aktiven Intents.")); }
-                None => { ui.label(app.agents.data.as_ref().map(|d| status(d, role)).unwrap_or(crate::tr!("Wird geladen …"))); }
+                None => { ui.label(app.agents.data.as_ref().map(|d| status(d, role).0).unwrap_or_else(|| loading_status(&app.agents, app.online))); }
             }
         });
         if modal.should_close() || selected.is_some() { app.agents.dialog = None; }
