@@ -3829,7 +3829,31 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
 }
 
 #[test]
-fn project_activity_filter_only_shows_the_selected_background_role() {
+fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
+    let mut app = fixture();
+    let ticket = &app.snapshot.as_ref().unwrap().tickets[0];
+    let assignment = factory_protocol::project_agents::Assignment { id: ticket.id, title: "Assigned intent".into() };
+    crate::project_agents::set_test_data(&mut app, factory_protocol::project_agents::ProjectAgents {
+        implementer: vec![assignment], ..Default::default()
+    });
+    app.set_page(Page::ProjectActivity);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360., 900.))),
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let _ = draw(&mut app);
+    let mut text = Vec::new();
+    for shape in draw(&mut app).shapes { shape_text(&shape.shape, &mut text); }
+    for role in ["Orchestrator", "Implementer", "Reviewer", "Integrator", "Memorizer", "Supervisor", "Engineer"] {
+        assert!(text.iter().any(|label| label.starts_with(&format!("{role}\n"))), "missing tile: {role}");
+    }
+    assert!(text.iter().any(|label| label.starts_with("Implementer\n") && label.contains("1 aktiv")));
+    assert!(text.iter().any(|label| label.starts_with("Reviewer\n") && label.contains("0 aktiv")));
+}
+
+#[test]
+fn legacy_activity_list_filters_the_selected_background_role() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let mut add = |role: &str| {
@@ -3851,7 +3875,7 @@ fn project_activity_filter_only_shows_the_selected_background_role() {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
         events,
         ..Default::default()
-    }, |ctx| app.draw_shell(ctx));
+    }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.session_list(ui, Page::ProjectActivity)); });
     let count = |output: &egui::FullOutput, label: &str| output.shapes.iter().filter(|s|
         matches!(&s.shape, egui::epaint::Shape::Text(t) if t.galley.job.text == label)).count();
     let _ = render(vec![]);
@@ -3891,7 +3915,7 @@ fn project_activity_filter_only_shows_the_selected_background_role() {
 }
 
 #[test]
-fn indexed_project_activity_shows_server_totals_only_for_the_current_scope() {
+fn legacy_indexed_activity_list_shows_totals_only_for_its_scope() {
     let mut app = fixture();
     app.set_page(Page::ProjectActivity);
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3908,7 +3932,7 @@ fn indexed_project_activity_shows_server_totals_only_for_the_current_scope() {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
         events,
         ..Default::default()
-    }, |ctx| app.draw_shell(ctx));
+    }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.session_list(ui, Page::ProjectActivity)); });
     let tab = |index: usize| ctx.data(|d| d.get_temp::<(egui::Rect, bool, Option<usize>)>(
         egui::Id::new(("test-project-activity-bucket-tab", index)),
     )).unwrap();
@@ -4192,8 +4216,6 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
     for (page, labels, foreground, background) in [
         // Token pills on Intent cards use high-contrast text over a neutral fill.
         (Page::Tasks, &["1.234 Tks"][..], crate::design::FLOW_STATUS_TEXT, muted.gamma_multiply(0.45)),
-        // Project activity now uses the same high-contrast, neutral Intent-card pills.
-        (Page::ProjectActivity, &["42 Tks", "81 Tks"][..], crate::design::FLOW_STATUS_TEXT, muted.gamma_multiply(0.45)),
     ] {
         app.set_page(page);
         let _ = draw(&mut app);
@@ -6892,11 +6914,11 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         assert!(icon(&second, "Reviewer", CHECK, crate::app::GREEN));
         assert!(icon(&second, "Orchestrator", CHECK, crate::app::GREEN));
         assert!(logo(&second, "Discussion"));
-        for role in ["Implementer", "Integrator"] {
+        for role in ["Implementer", "Git Merge"] {
             assert!(gear(&second, rect(role)).unwrap().0 > gear(&first, rect(role)).unwrap().0);
             assert!(!selected(&second, role));
         }
-        let roles = ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"];
+        let roles = ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Integrator"];
         for (i, role) in roles.iter().enumerate() {
             assert_eq!(rect(*role).height(), crate::design::SECTION_TAB_HEIGHT);
             assert!(rect(*role).right() < size.x);
@@ -6924,7 +6946,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         snapshot.questions.push(question);
         app.intent_review_outcomes.get_mut(&intent).unwrap().insert(review_id, ReviewOutcome::NotApproved);
         let blocked = draw(&mut app, 0.8, vec![]);
-        assert!(moon(&blocked, "Integrator"));
+        assert!(moon(&blocked, "Git Merge"));
         assert!(icon(&blocked, "Implementer", QUESTION, crate::app::AMBER));
         assert!(icon(&blocked, "Reviewer", X, crate::app::RED));
         assert!(gear(&blocked, rect("Implementer")).is_none());
@@ -6935,7 +6957,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         snapshot.commands.last_mut().unwrap().state = CommandState::Succeeded;
         app.intent_review_outcomes.clear();
         let finished = draw(&mut app, 1.0, vec![]);
-        for role in ["Implementer", "Integrator"] {
+        for role in ["Implementer", "Git Merge"] {
             assert!(icon(&finished, role, CHECK, crate::app::GREEN));
         }
         assert!(icon(&finished, "Reviewer", CLOCK, crate::app::MUTED));
@@ -6978,13 +7000,12 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
         let _ = draw(&mut app, vec![]);
         let mut text = Vec::new();
         for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|text| text == "Git Merge"));
         assert!(text.iter().any(|text| text == "Integrator"));
-        assert!(!text.iter().any(|text| text == "Git Merge"));
-        let menu = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-attempt-menu"))).unwrap();
-        let _ = draw(&mut app, click_events(menu.center()));
-        let _ = draw(&mut app, vec![]);
-        let git_attempt = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-attempt",git_id)))).unwrap();
-        let _ = draw(&mut app, click_events(git_attempt.center()));
+        assert!(!text.iter().any(|text| text.contains("Versuch 2")));
+        let rect = |role: &'static str| ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", role)))).unwrap();
+        assert!(rect("Git Merge").right() < rect("Integrator").left());
+        let _ = draw(&mut app, click_events(rect("Git Merge").center()));
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(git_id));
 
         // A Runner receipt and the handoff status share the transcript text edge.
@@ -7098,7 +7119,7 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         let toggle = egui::Id::new("test-intent-sidebar-toggle");
         let close = egui::Id::new("test-dialog-close-rect");
         let more = egui::Id::new("test-session-more");
-        let roles = ["Discussion", "Implementer", "Reviewer", "Integrator"]
+        let roles = ["Discussion", "Implementer", "Reviewer", "Git Merge", "Integrator"]
             .map(|role| egui::Id::new(("test-session-role", role)));
         let reviewer = roles[2];
         let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(
@@ -7113,7 +7134,7 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
             assert!((header.width() - width).abs() <= 1.0, "{header:?}");
             assert!(header.contains_rect(rect(action)));
             assert!(roles.iter().all(|&id| header.contains_rect(rect(id))));
-            assert_eq!(rect(roles[0]).top() < rect(roles[3]).top(), wraps);
+            assert_eq!(rect(roles[0]).top() < rect(roles[4]).top(), wraps);
             let last_row_bottom = roles.iter().map(|&id| rect(id).bottom()).fold(f32::NEG_INFINITY, f32::max);
             assert!((last_row_bottom - header.bottom()).abs() <= 1.0,
                 "Phase tabs end at {last_row_bottom}, but the header ends at {}", header.bottom());
@@ -7191,6 +7212,11 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
             assert_eq!(app.tabs[0].selected_execution, Some(run));
         }
         assert!(app.settings.pending.is_empty());
+        let _ = draw(&mut app, click_events(rect(roles[4]).center()));
+        assert_eq!(app.tabs[0].phase_log, Some("integrator"));
+        let _ = draw(&mut app, click_events(rect(roles[3]).center()));
+        assert_eq!(app.tabs[0].phase_log, None);
+        assert_eq!(app.tabs[0].selected_execution, Some(git_id));
     }
 }
 

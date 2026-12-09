@@ -12,7 +12,7 @@ Navigation, ohne sie zu verschieben.
 Neben der Projektauswahl lässt sich das ausgewählte Projekt direkt pausieren
 oder fortsetzen. Projekte lassen sich auch in Android anlegen, bearbeiten und löschen.
 Unter der Auswahl stehen Projektlogo und **+ Intent**, gefolgt von Intents, Directs,
-Projektaktivität und (bei unterstütztem Server) Releases. Projekt-Merger,
+Agenten und (bei unterstütztem Server) Releases. Die Agenten-Kacheln zeigen aktive Intent-Zuweisungen und führen bei projektweiten Rollen zur aktuellen oder letzten OpenCode-Session. Ältere Sessions lassen sich dort auswählen oder nach Bestätigung dauerhaft löschen. Die neueste Session bleibt erhalten. In einem Intent zeigen Orchestrator und Integrator den fachlichen Verlauf dieses Intents statt des geteilten Chats. Dieser Verlauf bleibt bei einer Session-Löschung erhalten. Projekt-Merger,
 Projekt-Engineer und Synchronisierung sind ebenfalls im Projektmenü. Der Factory-Block enthält
 Overview, Infrastructure und Log. Die
 Factory-Settings bleiben dem Desktop vorbehalten.

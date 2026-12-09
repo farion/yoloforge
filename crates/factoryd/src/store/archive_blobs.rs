@@ -49,6 +49,7 @@ impl Store {
         let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
         if command.kind != CommandKind::RunAgent
             || command.state == CommandState::Pending
+            || super::project_agents::deleting(&tx, command.session_root())?
             || super::termination::load(&tx, id)?
                 .is_some_and(|v| v.state == TerminationState::Stopped)
         {

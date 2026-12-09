@@ -165,6 +165,9 @@ pub fn router_with_shutdown(
         .route("/v1/tasks/{id}/inactive", axum::routing::delete(desktop::delete_inactive_task))
         .route("/v1/tasks/{id}/intent", axum::routing::delete(desktop::delete_task))
         .route("/v1/tasks/{id}/history", get(desktop::task_history))
+        .route("/v1/tasks/{id}/agent-log/{role}", get(desktop::intent_agent_log))
+        .route("/v1/projects/{id}/agents", get(desktop::project_agents))
+        .route("/v1/projects/{id}/agents/{role}/cleanup", post(desktop::delete_project_agent_sessions))
         .route("/v1/tasks/{id}/models", get(model_routes::task))
         .route(
             "/v1/model-settings",
@@ -511,6 +514,8 @@ pub fn router_with_shutdown(
         .route("/v1/tasks/{id}/input-purge", get(input_purge_routes::status))
         .route("/v1/tasks/{id}/input-purge/scope", axum::routing::put(input_purge_routes::scope))
         .route("/v1/runners/{runner}/input-purges", get(input_purge_routes::pending))
+        .route("/v1/runners/{runner}/agent-session-deletions", get(input_purge_routes::agent_sessions))
+        .route("/v1/runners/{runner}/agent-session-deletions/{root}", axum::routing::put(input_purge_routes::agent_session_report))
         .route("/v1/runners/{runner}/input-purges/{request}", axum::routing::put(input_purge_routes::report))
         .route("/v1/runners/{runner}/direct-discard", get(direct_routes::pending_discard))
         .route("/v1/runners/{runner}/direct-discard/{request}", post(direct_routes::confirm_discard))

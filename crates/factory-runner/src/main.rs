@@ -10,6 +10,7 @@ use std::{path::PathBuf, time::Duration};
 mod agent;
 mod input_files;
 mod input_purges;
+mod agent_session_cleanup;
 mod archive;
 mod draft_reset;
 mod direct_cleanup;
@@ -308,6 +309,9 @@ async fn commands(
     }
     if let Err(error) = input_purges::step(client, journal, args, registration).await {
         eprintln!("Original input purge deferred: {error:#}");
+    }
+    if let Err(error) = agent_session_cleanup::step(client, journal, args, registration).await {
+        eprintln!("Agent session deletion deferred: {error:#}");
     }
     let outbox = tokio::task::block_in_place(|| journal.unreported())?;
     for id in outbox {

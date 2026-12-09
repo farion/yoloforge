@@ -670,7 +670,7 @@ impl App {
                     Page::Tasks=>"tasks",
                     Page::Overview=>"overview",
                     Page::Infrastructure=>"infrastructure",
-                    Page::Sessions|Page::ProjectActivity|Page::Orchestrator|Page::Reviewer|
+                    Page::Sessions|Page::Orchestrator|Page::Reviewer|
                         Page::Supervisor|Page::Memorizer|Page::Merger=>"sessions",
                     _=>"metadata",
                 }.into();
@@ -681,11 +681,7 @@ impl App {
                 if query.view=="sessions" {
                     query.closed=self.sessions_closed;
                     query.archived=self.settings.archived_orchestrator_failures.iter().copied().collect();
-                    let role = if self.page() == Page::ProjectActivity {
-                        ctx.data(|data| data.get_temp(egui::Id::new(("project-activity-role", &self.server, self.settings.project))))
-                            .unwrap_or(Page::ProjectActivity)
-                    } else { self.page() };
-                    query.role=session_query_role(role).into();
+                    query.role=session_query_role(self.page()).into();
                 }
                 if query.view=="overview" && !self.factory_flow.project_only { query.project=None; }
             }
@@ -758,7 +754,8 @@ impl App {
                       Page::Tasks => self.tasks(ui),
                      Page::Releases => {},
                      Page::Synchronization => {},
-                    Page::Sessions | Page::ProjectActivity | Page::Orchestrator | Page::Reviewer | Page::Supervisor | Page::Memorizer | Page::Merger => {
+                    Page::ProjectActivity => crate::project_agents::show(self, ui),
+                    Page::Sessions | Page::Orchestrator | Page::Reviewer | Page::Supervisor | Page::Memorizer | Page::Merger => {
                         self.session_list(ui, self.page())
                     }
                     Page::Diagnostics => self.diagnostics(ui),
@@ -1807,7 +1804,7 @@ impl App {
             json!(UpdateTicket { request_id: RequestId::new(), expected_revision: ticket.revision,
                 title: None, description: None, acceptance_criteria: None, priority: None, status: Some(status) })));
     }
-    fn session_list(&mut self, ui: &mut egui::Ui, page: Page) {
+    pub(crate) fn session_list(&mut self, ui: &mut egui::Ui, page: Page) {
         let controllers = page != Page::Sessions;
         let Some(s) = self.snapshot.clone() else {
             return;
@@ -2400,6 +2397,8 @@ impl App {
             self.active_tab = 0;
             return;
         }
+        crate::project_agents::session_controls(self, ui, index);
+        if crate::project_agents::intent_log(self, ui, index) { return; }
         if self.tabs[index].merger && self.tabs[index].awaiting_session {
             if self.tabs[index].merger_blocker.is_some() {
                 crate::project_merger_view::blocker(ui,self,index);
@@ -2529,14 +2528,12 @@ impl App {
                 if !runs.iter().any(|c|c.id==command.id) {runs.push(command);}
             }
             runs.sort_by_key(|c|(c.created_unix_ms,c.id));
-            let only_current_discussion = runs.iter().all(|run|
-                intent_run_stage(run) == "Discussion" && run.session_root() == tab.root);
-            let shows_phases = runs.len() > 1 || runs.iter().any(|run|
-                matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Reviewer" | "Git Merge" | "Integrator"));
-            if shows_phases && !only_current_discussion {
-                if let Some(run) = self.session_run_controls(ui, s, ticket, &runs, index).cloned() {
+            if !ticket.draft {
+                let (run, log) = self.session_run_controls(ui, s, ticket, &runs, index);
+                if let Some(run) = run.cloned() {
                     self.switch_intent_run(index, s, ticket.id, &run);
                 }
+                if let Some(log) = log { self.tabs[index].phase_log = Some(log); }
                 return;
             }
         }
@@ -2546,19 +2543,28 @@ impl App {
 
     fn session_run_controls<'a>(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
         runs: &[&'a RunnerCommand], tab_index: usize,
-    ) -> Option<&'a RunnerCommand> {
+    ) -> (Option<&'a RunnerCommand>, Option<&'static str>) {
         let tab = &self.tabs[tab_index];
         let (root, selected) = (tab.root, tab.selected_execution);
         let mut choice = None;
+        let mut log = None;
         ui.horizontal_wrapped(|ui| {
-            for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"] {
-                let group: Vec<_> = runs.iter().copied().filter(|run| {
-                    let stage=intent_run_stage(run);
-                    stage==role || role=="Integrator" && stage=="Git Merge"
-                }).collect();
-                let Some(latest) = group.iter().rev().find(|run| role=="Integrator" && intent_run_stage(run)=="Git Merge")
-                    .or_else(||group.last()) else { continue; };
-                let active = group.iter().any(|run| Some(run.id) == selected
+            for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Integrator"] {
+                let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role).collect();
+                if matches!(role, "Orchestrator" | "Integrator") {
+                    let key = if role == "Orchestrator" { "orchestrator" } else { "integrator" };
+                    let active = crate::project_agents::log_role(self, tab_index) == Some(key);
+                    let status = group.last().map_or(design::RunTabStatus::Idle, |run|
+                        self.run_tab_status(snapshot, ticket, run, &group));
+                    let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
+                    let (button, _) = design::run_tab(ui, id, role, active, status, false, self.factory_flow.motion);
+                    #[cfg(test)]
+                    ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect));
+                    if button.clicked() { log = Some(key); }
+                    continue;
+                }
+                let Some(latest) = group.last() else { continue; };
+                let active = tab.phase_log.is_none() && group.iter().any(|run| Some(run.id) == selected
                     || (selected.is_none() && run.session_root() == root));
                 let mut attempts: Vec<&RunnerCommand> = Vec::new();
                 let key = RunnerCommand::session_root;
@@ -2577,9 +2583,7 @@ impl App {
                     "Discussion" => format!("{} · {}", crate::tr!("Diskussion"), timestamp(attempts[index].created_unix_ms)),
                     "Implementer" => crate::tr!("Implementierung").into(),
                     "Reviewer" => "Reviewer".into(),
-                    "Integrator" if intent_run_stage(attempts[index])=="Git Merge" => crate::tr!("Git Merge").into(),
-                    "Integrator" => crate::tr!("Integrator Versuch {}", attempts[..=index].iter()
-                        .filter(|run| intent_run_stage(run)=="Integrator").count()),
+                    "Git Merge" => crate::tr!("Git Merge").into(),
                     _ => crate::tr!("Versuch {}", index + 1),
                 };
                 let run = attempts[index];
@@ -2599,7 +2603,7 @@ impl App {
                 if let Some(menu) = menu {
                     let popup = egui::Popup::menu(&menu).show(|ui| {
                             for (option_index, run) in attempts.iter().copied().enumerate() {
-                                let title = if matches!(role, "Implementer" | "Reviewer" | "Integrator") {
+                                let title = if matches!(role, "Implementer" | "Reviewer" | "Git Merge") {
                                     format!("{} · {}", label(option_index), timestamp(run.created_unix_ms))
                                 } else {
                                     label(option_index)
@@ -2624,7 +2628,7 @@ impl App {
                 }
             }
         });
-        choice
+        (choice, log)
     }
 
     fn run_tab_status(&self, snapshot: &Snapshot, ticket: &Ticket, run: &RunnerCommand,
