@@ -3,6 +3,27 @@ use super::*;
 const INDEPENDENT_SESSION_ROLES: [&str; 3] = [MERGER_ROLE, factory_protocol::directs::ROLE,
     factory_protocol::releases::AGENT_ROLE];
 
+const ACCEPTED_SESSION_COUNT_SQL: &str =
+    "SELECT COUNT(DISTINCT c.stream_id) FROM commands c JOIN streams s ON s.id=c.stream_id
+     LEFT JOIN command_agents a ON a.command_id=c.id
+     WHERE s.project_id=$1 AND c.state='accepted' AND c.kind='run_agent'
+         AND NOT COALESCE(a.read_only,false) AND NOT (COALESCE(a.role,'')=ANY($2::text[]))
+         AND (NOT EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id)
+              OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id
+                  AND NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)))";
+
+#[test]
+fn stateless_deleted_intents_do_not_consume_start_admission_slots() {
+    assert!(ACCEPTED_SESSION_COUNT_SQL.contains("COUNT(DISTINCT c.stream_id)"));
+    assert!(ACCEPTED_SESSION_COUNT_SQL.contains("c.state='accepted'"));
+    assert!(ACCEPTED_SESSION_COUNT_SQL.contains(
+        "NOT EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id)"));
+    assert!(ACCEPTED_SESSION_COUNT_SQL.contains(
+        "OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id"));
+    assert!(ACCEPTED_SESSION_COUNT_SQL.contains(
+        "NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)"));
+}
+
 fn uses_factory_session_slot(kind: CommandKind, agent: Option<(&str, bool)>) -> bool {
     kind == CommandKind::RunAgent && agent.is_some_and(|(role, read_only)|
         !read_only && !INDEPENDENT_SESSION_ROLES.contains(&role))
@@ -1096,10 +1117,7 @@ impl Store {
                             |r| r.get::<_, Option<u8>>(0),
                         )?.unwrap_or_else(default_session_limit);
                         let active: u64 = tx.query_row(
-                             "SELECT COUNT(DISTINCT c.stream_id) FROM commands c JOIN streams s ON s.id=c.stream_id
-                              LEFT JOIN command_agents a ON a.command_id=c.id
-                              WHERE s.project_id=$1 AND c.state='accepted' AND c.kind='run_agent'
-                                AND NOT COALESCE(a.read_only,false) AND NOT (COALESCE(a.role,'')=ANY($2::text[]))",
+                             ACCEPTED_SESSION_COUNT_SQL,
                             params![owner.project_id.to_string(), INDEPENDENT_SESSION_ROLES.map(str::to_owned).to_vec()], |r| r.get(0),
                         )?;
                         if active>=u64::from(limit) {return Err(StoreError::WorkConflict);}
