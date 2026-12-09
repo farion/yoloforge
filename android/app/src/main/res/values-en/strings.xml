@@ -37,4 +37,5 @@
     <string name="phase_waiting_integration">Waiting for integration</string>
     <string name="phase_blocked">Integration blocked</string>
     <string name="phase_idle">Idle</string>
+    <string name="intent_blocked_without_error_details">The Factory reports a blocker without error details. Check the history of this Intent’s Factory phases.</string>
 </resources>

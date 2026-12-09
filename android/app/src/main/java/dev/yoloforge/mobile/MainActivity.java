@@ -4293,11 +4293,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 IntentRecovery recovery=IntentRecovery.resolve(flow,ticket,online,flow::problemOpen);
                 boolean restart=offlineRestartAvailable(ticket);
                 List<JSONObject> clarifications=finishedIntent(namedIntent)?List.of():flow.intentClarifications(namedIntent);
+                String blockerDetail="";
+                if(IntentFlow.intentHasBlocker(ticket)&&(recovery==null||IntentFlow.field(recovery.problem(),"reason").isBlank())){
+                    blockerDetail=flow.intentBlockerDetail(ticket);
+                    if(blockerDetail.isEmpty()&&clarifications.isEmpty()&&!loadingIntentContext)
+                        blockerDetail=getString(R.string.intent_blocked_without_error_details);
+                }
                 String followupStatus=reopeningImplementation&&reopeningRevision>0
                     ?IntentFlow.implementationFollowupStatus(ticket,reopeningRevision):"";
                 String key=online+"/"+restart+"/"+loadingIntentContext+"/"+IntentFlow.field(ticket,"revision")+"/"+(run==null?"waiting":"session")+"\n"+title+"\n"+status+"\n"+followupStatus+"\n"+
                     IntentFlow.field(namedIntent,"id")+"\n"+IntentFlow.field(namedIntent,"intent_title_requested_unix_ms")+
-                    (recovery==null?"":"\n"+recovery.renderKey())+clarifications;
+                    (recovery==null?"":"\n"+recovery.renderKey())+clarifications+"\n"+blockerDetail;
                 if(!key.equals(infoKey)){
                     infoKey=key;info.removeAllViews();
                     clarificationDrafts.forEach(Runnable::run);inlineDrafts.removeAll(clarificationDrafts);clarificationDrafts.clear();
@@ -4319,6 +4325,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     int start=inlineDrafts.size();
                     for(JSONObject question:clarifications)inlineQuestion(question,info);
                     clarificationDrafts.addAll(inlineDrafts.subList(start,inlineDrafts.size()));
+                    if(!blockerDetail.isEmpty()){
+                        TextView detail=label(MainActivity.this,blockerDetail,14,RED);
+                        detail.setTextIsSelectable(true);
+                        addControl(info,detail,true);
+                    }
                     if(recovery!=null)renderIntentRecovery(info,recovery,ticket);
                     if(restart)offlineRestart(info,ticket);
                 }

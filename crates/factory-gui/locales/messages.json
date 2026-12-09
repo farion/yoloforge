@@ -2352,6 +2352,10 @@
     "Blockiert",
     "Blocked"
   ],
+  "Die Factory meldet eine Blockade ohne Fehlerdetails. Prüfe den Verlauf der Factory-Phasen dieses Intents.": [
+    "Die Factory meldet eine Blockade ohne Fehlerdetails. Prüfe den Verlauf der Factory-Phasen dieses Intents.",
+    "The Factory reports a blocker without error details. Check the history of this Intent’s Factory phases."
+  ],
   "Abgeschlossen": [
     "Abgeschlossen",
     "Completed"
