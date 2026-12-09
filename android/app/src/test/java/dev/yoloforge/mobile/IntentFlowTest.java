@@ -76,24 +76,34 @@ public final class IntentFlowTest {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject("{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");
         JSONObject run=new JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"pending\"}");
-        assertEquals(new IntentFlow.DirectActivity("Wird gesendet …",false),flow.directActivity(direct,run,true,true,false,false));
-        assertEquals(new IntentFlow.DirectActivity("Eingereiht",false),flow.directActivity(direct,run,true,false,false,false));
+        assertEquals(new IntentFlow.DirectActivity("Wird gesendet …",true),flow.directActivity(direct,run,true,true,false));
+        direct.remove("root_command_id");
+        assertEquals(new IntentFlow.DirectActivity("Wird vorbereitet",true),flow.directActivity(direct,run,true,false,false));
+        direct.put("root_command_id","run");
+        assertEquals(new IntentFlow.DirectActivity("Wird gestartet",true),flow.directActivity(direct,run,true,false,false));
+        assertFalse(IntentFlow.directPromptReceived(run));
         run.put("state","accepted").put("agent_progress",new JSONObject().put("phase","running"));
         var idle=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"idle\",\"outcome\":\"succeeded\"}"),1,1);
         var prompt=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"user\"}"),2,2);
         assertFalse(ConversationHistory.currentTurnEnded(List.of(idle),"other"));
         assertFalse(ConversationHistory.currentTurnEnded(List.of(prompt,idle),"run"));
-        assertEquals(new IntentFlow.DirectActivity("In Bearbeitung",true),flow.directActivity(direct,run,true,false,false,false));
-        assertEquals(new IntentFlow.DirectActivity("OpenCode-Turn beendet",false),
-            flow.directActivity(direct,run,true,false,ConversationHistory.currentTurnEnded(List.of(idle),"run"),false));
+        var active=flow.directActivity(direct,run,true,false,false);
+        assertEquals(new IntentFlow.DirectActivity("Überlege …",true),active);
+        assertEquals(FactoryStyle.BLUE,active.color());
+        assertTrue(IntentFlow.directPromptReceived(run));
+        var input=flow.directActivity(direct,run,true,false,ConversationHistory.currentTurnEnded(List.of(idle),"run"));
+        assertEquals(new IntentFlow.DirectActivity("Eingabe nötig",false),input);
+        assertEquals(FactoryStyle.AMBER,input.color());
         direct.put("release_agent",true);
         run.getJSONObject("agent_progress").put("phase","starting");
-        assertEquals(new IntentFlow.DirectActivity("Wird gestartet",false),flow.directActivity(direct,run,true,false,false,false));
-        run.getJSONObject("agent_progress").put("phase","running");
-        assertEquals(new IntentFlow.DirectActivity("Session wird geladen …",false),flow.directActivity(direct,run,true,false,false,true));
-        assertEquals(new IntentFlow.DirectActivity("In Bearbeitung",true),flow.directActivity(direct,run,true,false,false,false));
+        assertTrue(flow.directActivity(direct,run,true,false,false).working());
+        assertFalse(IntentFlow.directPromptReceived(run));
         run.getJSONObject("agent_progress").put("phase","waiting_input");
-        assertEquals(new IntentFlow.DirectActivity("Braucht Antwort",false),flow.directActivity(direct,run,true,false,false,true));
+        assertEquals(input,flow.directActivity(direct,run,true,false,false));
+        run.put("state","succeeded");
+        assertEquals(input,flow.directActivity(direct,run,true,false,false));
+        run.put("state","failed");
+        assertEquals(FactoryStyle.RED,flow.directActivity(direct,run,true,false,false).color());
     }
 
     @Test public void removedStateAliasesAreRejected() {

@@ -849,6 +849,7 @@
     "Überlegungen",
     "Reasoning"
   ],
+  "Eingabe nötig": ["Eingabe nötig", "Input needed"],
   "Überlege …": [
     "Überlege …",
     "Thinking …"
@@ -2090,9 +2091,9 @@
     "Mindestabstand zwischen zwei Supervisor-Prüfungen.",
     "Minimum interval between Supervisor checks."
   ],
-  "Gleichzeitig arbeitende Sessions": [
-    "Gleichzeitig arbeitende Sessions",
-    "Concurrently working Sessions"
+  "Gleichzeitig arbeitende Factory-Sessions": [
+    "Gleichzeitig arbeitende Factory-Sessions",
+    "Concurrent Factory sessions"
   ],
   "Vollständige Anfragedaten (einschließlich Request-ID)": [
     "Vollständige Anfragedaten (einschließlich Request-ID)",
@@ -2541,9 +2542,9 @@
     "Maximal parallele Aufträge",
     "Maximum concurrent jobs"
   ],
-  "Maximal arbeitende Sessions": [
-    "Maximal arbeitende Sessions",
-    "Maximum working Sessions"
+  "Maximal arbeitende Factory-Sessions": [
+    "Maximal arbeitende Factory-Sessions",
+    "Maximum working Factory sessions"
   ],
   "Auswertungsbudget": [
     "Auswertungsbudget",

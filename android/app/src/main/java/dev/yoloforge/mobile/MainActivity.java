@@ -1995,11 +1995,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         for(JSONObject direct:directs){
             if(sessionArchive!="archived".equals(direct.optString("state")))continue;
             JSONObject run=find("commands",IntentFlow.field(direct,"current_command_id"));
-            String status=sessionArchive?"Archiviert":run==null?"Bereit für Prompt":flow.sessionStatus(run);
+            var status=flow.directActivity(direct,run,online,false,false);
             JSONObject spec=IntentFlow.spec(run);
             String prompt=spec!=null&&spec.has("user_prompt")?IntentFlow.field(spec,"user_prompt"):IntentFlow.field(spec,"prompt");
             sessionListCard(list,IntentFlow.field(direct,"reference"),run==null?"Neues Direct":sessionTitle(run),
-                prompt,"Direct",status,IntentFlow.pillColor(status),IntentFlow.field(direct,"root_command_id"),run,
+                prompt,"Direct",status.label(),status.color(),IntentFlow.field(direct,"root_command_id"),run,
                 direct.optLong("created_unix_ms"),()->directSession(direct));
             empty=false;
         }
@@ -4288,6 +4288,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         void renderMessages(){
             List<JSONObject> provisional=new ArrayList<>();
+            Map<JSONObject,Integer> promptMarkers=new java.util.IdentityHashMap<>();
             Set<String> archived=new HashSet<>();
             for(var row:lastMessages){String id=row.value().optString("id");if(!id.isEmpty())archived.add(id);}
             sentSessionPrompts.keySet().removeAll(archived);
@@ -4297,11 +4298,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             Set<String> sources=new HashSet<>(ConversationHistory.sources(flow,run,ticket));
             JSONObject deferred=flow.deferredManualTurn(IntentFlow.root(run));
             boolean awaitingRun=false;
-            for(SentSessionPrompt sent:sentSessionPrompts.values()){
+            for(var entry:sentSessionPrompts.entrySet()){
+                SentSessionPrompt sent=entry.getValue();
                 boolean awaitingSnapshot=editor!=null&&editor.key.equals(sent.draftKey())
                     &&flow.find("commands",sent.command())==null&&!sent.command().equals(IntentFlow.field(deferred,"id"));
                 awaitingRun|=awaitingSnapshot;
-                if(sources.contains(sent.command())||awaitingSnapshot)provisional.add(sent.body());
+                if(sources.contains(sent.command())||awaitingSnapshot){
+                    provisional.add(sent.body());
+                    JSONObject command=flow.find("commands",sent.command());
+                    if(direct!=null)promptMarkers.put(sent.body(),"failed".equals(IntentFlow.field(command,"state"))?RED:
+                        !entry.getKey().startsWith("msg_factory_queue_")&&IntentFlow.directPromptReceived(command)?BLUE:MUTED);
+                }
             }
             if(follow&&"pending".equals(IntentFlow.field(deferred,"state"))){
                 String id="msg_factory_"+deferred.optString("id").replace("-","");
@@ -4312,10 +4319,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(reopeningPrompt!=null)provisional.add(reopeningPrompt);
             if(preparing!=null){
                 String root=IntentFlow.field(direct,"root_command_id");
-                if(root.isEmpty())provisional.add(preparing);
+                if(root.isEmpty()){
+                    provisional.add(preparing);
+                    promptMarkers.put(preparing,direct.optBoolean("preparation_failed")?RED:MUTED);
+                }
                 else{
                     preparingDirectPrompts.remove(directId);
-                    if(!archived.contains("msg_factory_"+root.replace("-",""))){rememberSentPrompt(root,null,preparing,false);provisional.add(preparing);}
+                    if(!archived.contains(TranscriptPrompt.messageId(root))){
+                        rememberSentPrompt(root,null,preparing,false);provisional.add(preparing);
+                        promptMarkers.put(preparing,IntentFlow.directPromptReceived(flow.find("commands",root))?BLUE:MUTED);
+                    }
                 }
             }
             if(preparing!=null&&direct!=null&&direct.optBoolean("preparation_failed"))preparing=null;
@@ -4331,8 +4344,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     &&command.equals(e.getValue().command()));
                 boolean ended=history.finalScanComplete(command)||!queuedFollowup&&ConversationHistory.currentTurnEnded(lastMessages,command);
                 // Archived IDs have already been removed from sentSessionPrompts.
-                var status=flow.directActivity(direct,run,online,sending,ended,sentSessionPrompts.containsKey(TranscriptPrompt.messageId(command)));
+                var status=flow.directActivity(direct,run,online,sending,ended);
+                if(online&&!sending&&"open".equals(IntentFlow.field(direct,"state"))){
+                    // The write receipt precedes the scoped snapshot. Don't flash idle between the two.
+                    if(preparing!=null&&direct.isNull("current_command_id"))status=new IntentFlow.DirectActivity("Wird vorbereitet",true);
+                    else if(awaitingRun)status=new IntentFlow.DirectActivity("Wird gestartet",true);
+                }
                 activityStatus.setText(status.label());
+                activityStatus.setTextColor(status.color());
                 activityStatus.setVisibility(View.VISIBLE);
                 thinking.display(online&&(sending||!submittedAnswers.isEmpty()||status.working()),true);
             }else{
@@ -4344,7 +4363,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 thinking.display(online&&OpenCodeWorkingDots.isWorking(flow,run,follow,pending,submittedAnswers.keySet(),
                     sending||awaitingRun||reopeningPrompt!=null||follow&&"pending".equals(IntentFlow.field(deferred,"state"))),composerVisible);
             }
-            String key=provisional.toString(),questionState=toolQuestions+"\n"+submittedAnswers;
+            String key=provisional+"\n"+provisional.stream().map(promptMarkers::get).collect(java.util.stream.Collectors.toList()),
+                questionState=toolQuestions+"\n"+submittedAnswers;
             boolean newDirect=direct!=null&&"open".equals(direct.optString("state"))&&direct.isNull("selection");
             boolean showEmpty=!hasOlder&&!finishedIntent(ticket)&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)
                 &&(direct==null||"open".equals(direct.optString("state"))));
@@ -4385,7 +4405,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             factoryRows.rest();
             renderQuestions(new OpenCodeTranscript(messages),questionsAfter.get(-1));
             for(JSONObject body:provisional){
-                showSentPrompt(messages,body);
+                showSentPrompt(messages,body,direct==null?BLUE:promptMarkers.getOrDefault(body,MUTED));
             }
             viewport.showPromptHint(messages.getChildCount()==0&&showEmpty);
         }
@@ -4639,9 +4659,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return state;
         }catch(Exception e){android.util.Log.w("YoloForge","Could not open session composer",e);toast("Prompt-Entwurf konnte nicht geöffnet werden.");return null;}
     }
-    private void showSentPrompt(LinearLayout transcript,JSONObject body){
+    private void showSentPrompt(LinearLayout transcript,JSONObject body,int marker){
         OpenCodeTranscript renderer=new OpenCodeTranscript(transcript);
-        try{renderer.append(new JSONObject().put("role","user").put("text",body.optString("prompt")));renderer.finish();}catch(JSONException ignored){}
+        renderer.submittedPrompt(body.optString("prompt"),marker);
+        renderer.finish();
         String attached=attachmentSummary(records(body.optJSONArray("images")),records(body.optJSONArray("files")));
         if(!attached.isEmpty())transcript.addView(label(this,attached,13,MUTED));
     }

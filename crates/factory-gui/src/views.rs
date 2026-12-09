@@ -1020,75 +1020,27 @@ impl App {
     /// delivery, not whether the session is executing a turn.
     fn direct_tab_status(&self, index: usize) -> design::SessionTabStatus {
         use factory_protocol::desktop_reads::TabSessionStatus::*;
-        let status = |session| crate::tab_activity::session_status(session, self.online);
-        let labeled = |session, label| design::SessionTabStatus { label: Some(label), ..status(session) };
+        use crate::directs::activity;
         let tab = &self.tabs[index];
-        if !self.online { return labeled(Idle, crate::tr!("Keine Verbindung zur Factory.")); }
-        if self.tab_prompt_pending(index) { return labeled(Queued, crate::tr!("Wird gesendet …")); }
-        let indexed = || crate::tab_activity::status(self, index);
+        if !self.online { return activity(crate::tr!("Keine Verbindung zur Factory."), MUTED, false); }
+        if self.tab_prompt_pending(index) { return activity(crate::tr!("Wird gesendet …"), BLUE, true); }
         let Some((s, direct)) = self.snapshot.as_deref().and_then(|s|
             Some((s, s.directs.iter().find(|d| Some(d.id) == tab.direct_id)?))) else {
-            return indexed().unwrap_or_else(|| labeled(Idle, crate::tr!("Session wird geladen …")));
-        };
-        use factory_protocol::directs::DirectState;
-        if direct.state == DirectState::Archived { return labeled(Closed, crate::tr!("Archiviert")); }
-        if direct.preparation_failed { return status(Failed); }
-        let Some(id) = direct.current_command_id else { return labeled(Idle, crate::tr!("Bereit für Prompt")); };
-        let command = s.commands.iter().find(|c| c.id == id);
-        if direct.root_command_id.is_none() {
-            return match command.map(|c| c.state) {
-                Some(CommandState::Failed) => status(Failed),
-                Some(CommandState::Pending) => status(Queued),
-                _ => labeled(Queued, crate::tr!("Wird vorbereitet")),
+            return match crate::tab_activity::session(self, index) {
+                Some(Queued) => activity(crate::tr!("Wird gestartet"), BLUE, true),
+                Some(Working) => activity(crate::tr!("Überlege …"), BLUE, true),
+                Some(Idle | Done | NeedsAnswer) => activity(crate::tr!("Eingabe nötig"), AMBER, false),
+                Some(other) => crate::tab_activity::session_status(other, self.online),
+                None => activity(crate::tr!("Session wird geladen …"), MUTED, false),
             };
-        }
-        let Some(command) = command else {
-            return indexed().filter(|s| s.label.is_some())
-                .unwrap_or_else(|| labeled(Idle, crate::tr!("Wartet auf Runner-Rückmeldung")));
         };
-        let label = session_status(s, command);
-        if command.state == CommandState::Accepted && runner_offline_for_command(s, command) {
-            return status(WaitingRunner);
-        }
-        // A terminal command can still carry the last in-flight progress sample.
-        // Preserve explicit session controls, but don't present that sample as work.
-        if label == command_status(command) {
-            match command.state {
-                CommandState::Pending => return status(Queued),
-                CommandState::Succeeded => return status(Done),
-                CommandState::Failed => return status(Failed),
-                CommandState::Accepted if command.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Unknown) => {
-                    return status(WaitingRunner);
-                }
-                CommandState::Accepted if direct.release_agent => {
-                    match command.agent_progress.as_ref().map(|p| p.phase) {
-                        None | Some(AgentPhase::Starting) => return labeled(Queued, crate::tr!("Wird gestartet")),
-                        _ => {}
-                    }
-                }
-                _ => {}
-            }
-        }
-        if crate::overview::agent_running(s, command) {
-            // Don't show the working gear alongside our gray placeholder. A
-            // tab opened mid-turn may not have loaded the original prompt, but
-            // it also has no placeholder to reconcile.
-            if direct.release_agent && !tab.message_positions.contains_key(&agent_message_id(id))
-                && self.queued_session_prompts.range((direct.id, 0)..=(direct.id, u64::MAX))
-                    .any(|(_, (_, execution, _))| *execution == Some(id)
-                        || execution.is_none() && direct.root_command_id == Some(id))
-            {
-                return labeled(Queued, crate::tr!("Session wird geladen …"));
-            }
-            if self.session_turn_has_ended(index, command, true) {
-                return labeled(Idle, crate::tr!("OpenCode-Turn beendet"));
-            }
-            return labeled(Working, label);
-        }
-        let color = pill_status_color(label);
-        let color = if color == BLUE { MUTED } else { color };
-        design::SessionTabStatus { label: Some(label), color,
-            glyph: design::labeled_status_icon(label, color), working: false }
+        self.direct_current_activity(s, direct, Some(index))
+    }
+
+    fn direct_current_activity(&self, s: &Snapshot, direct: &factory_protocol::directs::Direct, index: Option<usize>) -> design::SessionTabStatus {
+        let ended = index.is_some_and(|index| direct.current_command_id.and_then(|id|
+            s.commands.iter().find(|c| c.id == id)).is_some_and(|c| self.session_turn_has_ended(index, c, true)));
+        crate::directs::status(s, direct, self.online, index.is_some_and(|index| self.tab_prompt_pending(index)), ended)
     }
 
     fn header_tab_status(&self, index: usize) -> design::SessionTabStatus {
@@ -2244,12 +2196,14 @@ impl App {
     fn direct_list_card(&mut self, ui: &mut egui::Ui, s: &Snapshot, direct: &factory_protocol::directs::Direct,
         session_index: &SessionListIndex<'_>) {
         ui.push_id(("manual-session", direct.id), |ui| {
-            let (status, color) = crate::directs::status(s, direct);
+            let index = self.tabs.iter().position(|tab| tab.direct_id == Some(direct.id));
+            let status = self.direct_current_activity(s, direct, index);
+            let (label, color) = (status.label.unwrap_or_default(), status.color);
             let reference = direct.reference.as_deref().unwrap_or_default();
             let card = design::intent_list_card(ui, color.gamma_multiply(0.8), true, |ui| {
                 let (_title, _) = design::intent_list_header(ui, crate::directs::card_title(s, direct),
                     direct.root_command_id.and_then(|id| s.token_totals.by_session.get(&id).copied()), false,
-                    |ui, width| design::IntentCardPill::status(ui, reference, status, color, None, width), |_| {});
+                    |ui, width| design::IntentCardPill::status(ui, reference, label, color, None, width), |_| {});
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-manual-session-title", direct.id)), _title.rect));
                 if let Some(prompt) = direct.current_command_id.and_then(|id| session_index.command(id))
@@ -3191,7 +3145,10 @@ impl App {
             s.commands.iter().find(|c| c.id == id)
         });
         footer.details = self.session_execution_details(execution.or(starting_execution), direct.as_ref().and_then(|d| d.selection.as_ref()), project);
-        if direct_id.is_some() { footer.status = self.direct_tab_status(index).label; }
+        if direct_id.is_some() {
+            let status = self.direct_tab_status(index);
+            footer.status = status.label.map(|label| (label, status.color));
+        }
         // A second layout pass must not replay interaction with the question or composer.
         let passive_frame = ui.input(|input| !input.pointer.any_down()
             && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
@@ -3683,10 +3640,13 @@ impl App {
         if let Some(snapshot) = &self.snapshot {
             for cmd in snapshot.commands.iter().filter(|cmd| cmd.session_root() == root
                 && matches!(cmd.state, CommandState::Pending | CommandState::Accepted)) {
-                let Some(spec) = cmd.agent_spec.as_ref().filter(|spec| spec.manual_turn) else { continue; };
+                let Some(spec) = cmd.agent_spec.as_ref().filter(|spec| spec.manual_turn
+                    || (tab.direct_id.is_some() && factory_protocol::directs::is_manual_role(&spec.role))) else { continue; };
                 let id = agent_message_id(cmd.id);
                 if !archived.contains(id.as_str()) {
-                    result.push((conversation::SubmittedPrompt::from_agent(spec), conversation::PENDING_PROMPT_MARKER));
+                    let marker = if tab.direct_id.is_some() && crate::directs::prompt_received(cmd) { BLUE }
+                        else { conversation::PENDING_PROMPT_MARKER };
+                    result.push((conversation::SubmittedPrompt::from_agent(spec), marker));
                 }
             }
         }

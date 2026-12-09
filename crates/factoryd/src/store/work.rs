@@ -1,5 +1,25 @@
 use super::*;
 
+const INDEPENDENT_SESSION_ROLES: [&str; 3] = [MERGER_ROLE, factory_protocol::directs::ROLE,
+    factory_protocol::releases::AGENT_ROLE];
+
+fn uses_factory_session_slot(kind: CommandKind, agent: Option<(&str, bool)>) -> bool {
+    kind == CommandKind::RunAgent && agent.is_some_and(|(role, read_only)|
+        !read_only && !INDEPENDENT_SESSION_ROLES.contains(&role))
+}
+
+#[test]
+fn stateless_directs_do_not_need_a_factory_session_slot() {
+    for role in [factory_protocol::directs::ROLE, factory_protocol::releases::AGENT_ROLE, MERGER_ROLE] {
+        assert!(!uses_factory_session_slot(CommandKind::RunAgent, Some((role, false))));
+    }
+    assert!(!uses_factory_session_slot(CommandKind::PrepareWorkspace, None));
+    assert!(!uses_factory_session_slot(CommandKind::RunAgent, Some(("reviewer", true))));
+    for role in ["", "implementer"] {
+        assert!(uses_factory_session_slot(CommandKind::RunAgent, Some((role, false))));
+    }
+}
+
 /// Only an unstarted, fresh workspace/implementation can follow a newer sync
 /// head by starting over. Continuations and delivery jobs own an existing
 /// worktree (and possibly a reviewed snapshot), not the latest project checkout.
@@ -973,8 +993,9 @@ impl Store {
                      JOIN claude_runner_models m ON m.runner_id=k.runner_id
                      WHERE f.id=1 AND l.runner_id=c.runner_id AND l.server_runner=0 AND l.seen_ms >= $4
                          AND k.verified_ms >= $4 AND m.model_id=a.model_id)))
-             ORDER BY CASE WHEN c.state='accepted' THEN 0 WHEN EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id)
-                 THEN 1 ELSE 2 END NULLS FIRST,c.rowid NULLS FIRST,c.id LIMIT 16",
+             ORDER BY CASE WHEN EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
+                 THEN 0 WHEN c.state='accepted' THEN 1 WHEN EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id)
+                 THEN 2 ELSE 3 END NULLS FIRST,c.rowid NULLS FIRST,c.id LIMIT 16",
              params![runner.to_string(), directs, factory_protocol::models::CLAUDE_AGENT_ACCESS, super::models::fresh_after()])
     }
 
@@ -1039,10 +1060,9 @@ impl Store {
                             .map_err(|e| match e { StoreError::Invalid(_) => StoreError::WorkConflict, other => other })?;
                     }
                     let paused:bool=tx.query_row("SELECT p.paused FROM active_projects p JOIN streams s ON s.project_id=p.id WHERE s.id=$1",[value.stream_id.to_string()],|r|r.get(0))?;if paused{return Err(StoreError::WorkConflict);}
-                    // Merger jobs already have their own serialized publication queue.
-                    if value.kind == CommandKind::RunAgent
-                        && value.agent_spec.as_ref().is_some_and(|a| !a.read_only && a.role != MERGER_ROLE)
-                    {
+                    // Directs and the Project Engineer are started by the user, not
+                    // by the Factory scheduler. They neither need nor take its slots.
+                    if uses_factory_session_slot(value.kind, value.agent_spec.as_ref().map(|a| (a.role.as_str(), a.read_only))) {
                         let owner=stream(tx,value.stream_id)?;
                         let limit = tx.query_row(
                             "SELECT max_sessions FROM active_projects WHERE id=$1",
@@ -1053,8 +1073,8 @@ impl Store {
                              "SELECT COUNT(DISTINCT c.stream_id) FROM commands c JOIN streams s ON s.id=c.stream_id
                               LEFT JOIN command_agents a ON a.command_id=c.id
                               WHERE s.project_id=$1 AND c.state='accepted' AND c.kind='run_agent'
-                                AND NOT COALESCE(a.read_only,false) AND COALESCE(a.role,'')<>$2",
-                            params![owner.project_id.to_string(), MERGER_ROLE], |r| r.get(0),
+                                AND NOT COALESCE(a.read_only,false) AND NOT (COALESCE(a.role,'')=ANY($2::text[]))",
+                            params![owner.project_id.to_string(), INDEPENDENT_SESSION_ROLES.map(str::to_owned).to_vec()], |r| r.get(0),
                         )?;
                         if active>=u64::from(limit) {return Err(StoreError::WorkConflict);}
                     }

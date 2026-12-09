@@ -1159,7 +1159,7 @@ impl App {
             let preparing_direct = direct.filter(|d| key.0 == d.id && execution.is_none());
             let command = execution.or_else(|| ticket.and_then(|t| t.execution_command))
                 .or_else(|| preparing_direct.and_then(|d| d.root_command_id));
-            let durable_history = prompt.native_message_id.is_none() && command.is_some_and(|id|
+            let durable_history = tab.direct_id.is_none() && prompt.native_message_id.is_none() && command.is_some_and(|id|
                 self.snapshot.as_ref().is_some_and(|snapshot| snapshot.commands.iter().any(|command|
                     command.id == id && matches!(command.state, CommandState::Succeeded | CommandState::Failed)
                         && command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn))));
@@ -1169,11 +1169,15 @@ impl App {
                 archived.push(key);
                 continue;
             }
+            let run = command.and_then(|id| self.snapshot.as_ref().and_then(|s|
+                s.commands.iter().chain(&s.deferred_manual_turns).find(|c| c.id == id)));
             let color = if ticket.is_some_and(|t| t.status == TicketState::Cancelled)
                 || preparing_direct.is_some_and(|d| d.preparation_failed)
-                || command.is_some_and(|id| self.snapshot.as_ref().is_some_and(|s|
-                s.commands.iter().chain(&s.deferred_manual_turns).any(|c| c.id == id && c.state == CommandState::Failed))) {
+                || run.is_some_and(|c| c.state == CommandState::Failed) {
                 RED
+            } else if direct.is_some() && prompt.native_message_id.is_none()
+                && run.is_some_and(crate::directs::prompt_received) {
+                BLUE
             } else {
                 crate::conversation::PENDING_PROMPT_MARKER
             };

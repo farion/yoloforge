@@ -502,34 +502,46 @@ final class IntentFlow {
             &&!root(run).equals(root(command(ticket))))return null;
         return ticket;
     }
-    record DirectActivity(String label,boolean working) {}
+    record DirectActivity(String label,boolean working) {
+        int color(){return working?BLUE:switch(label){
+            case "Eingabe nötig" -> AMBER;
+            case "Keine Verbindung zur Factory." -> MUTED;
+            case "Abschluss offen" -> PURPLE;
+            default -> pillColor(label);
+        };}
+    }
 
-    DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended,boolean waitingForPrompt){
+    DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){
         if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);
-        if(sending)return new DirectActivity("Wird gesendet …",false);
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
+        if("archiving".equals(field(direct,"state")))return new DirectActivity("Abschluss offen",false);
+        if(sending)return new DirectActivity("Wird gesendet …",true);
         if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
-        if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Bereit für Prompt",false);
+        if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Eingabe nötig",false);
         String state=field(run,"state");
-        if(field(direct,"root_command_id").isEmpty())return new DirectActivity(switch(state){
-            case "failed" -> "Fehlgeschlagen";
-            case "pending" -> "Eingereiht";
-            default -> "Wird vorbereitet";
-        },false);
-        if(run==null)return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
-        if(runnerOffline(run)&&"accepted".equals(state))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
-        if("accepted".equals(state)&&"waiting_input".equals(phase(run))&&questions(run).isEmpty())
-            return new DirectActivity("Braucht Antwort",false);
-        String status=sessionStatus(run);
-        if("Wartet auf Start".equals(status))status="Eingereiht";
-        if("Fertig".equals(status))status="Abgeschlossen";
-        if(direct.optBoolean("release_agent")&&"accepted".equals(state)){
-            if("Wird gestartet".equals(status)||"In Bearbeitung".equals(status)&&phase(run).isEmpty())
-                return new DirectActivity("Wird gestartet",false);
+        JSONObject project=find("projects",field(direct,"project_id"));
+        if("pending".equals(state)&&project!=null&&project.optBoolean("paused"))return new DirectActivity("Projekt pausiert",false);
+        if(run==null){
+            JSONObject runner=find("runners",field(child(direct,"selection"),"runner_id"));
+            if("unreachable".equals(field(runner,"connection")))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
+            return new DirectActivity(field(direct,"root_command_id").isEmpty()?"Wird vorbereitet":"Session wird geladen …",true);
         }
-        boolean working="accepted".equals(state)&&List.of("Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen").contains(status);
-        if(working&&direct.optBoolean("release_agent")&&waitingForPrompt)return new DirectActivity("Session wird geladen …",false);
-        return working&&ended?new DirectActivity("OpenCode-Turn beendet",false):new DirectActivity(status,working);
+        if(runnerOffline(run))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
+        String status=sessionStatus(run);
+        if("Braucht Antwort".equals(status))return new DirectActivity("Eingabe nötig",false);
+        if("Fehlgeschlagen".equals(status))return new DirectActivity(status,false);
+        if(!List.of("Wartet auf Start","Fertig","Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen").contains(status))
+            return new DirectActivity(status,false);
+        if(field(direct,"root_command_id").isEmpty())return new DirectActivity("Wird vorbereitet",true);
+        if("pending".equals(state))return new DirectActivity("Wird gestartet",true);
+        if("succeeded".equals(state)||ended||"waiting_input".equals(phase(run))&&questions(run).isEmpty())
+            return new DirectActivity("Eingabe nötig",false);
+        return new DirectActivity(directPromptReceived(run)?"Überlege …":"Wird gestartet",true);
+    }
+
+    static boolean directPromptReceived(JSONObject command){
+        return "succeeded".equals(field(command,"state"))||"accepted".equals(field(command,"state"))
+            &&List.of("running","waiting_input","finalizing","succeeded").contains(phase(command));
     }
 
     private String sessionStatus(JSONObject c,boolean discussion){

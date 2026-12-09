@@ -422,6 +422,9 @@ keine Intents. Berechtigungen werden direkt im Tab entschieden. Das Tool
 `factory_save_intent` kann einen Entwurf anlegen oder einen formatierten
 Intent zur Bestätigung vorlegen: Erst **Intent einreihen** gibt den Auftrag an
 die Factory weiter. Orchestrator und Supervisor werten das Direct selbst nicht aus.
+Directs und der Projekt-Engineer belegen keine Factory-Scheduler-Slots. Sobald
+OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns
+steht **Überlege …** mit laufender Animation, danach **Eingabe nötig** in Gelb.
 
 Das Tab-X schließt nur die Ansicht. **Direct archivieren** lässt einen bereits
 angenommenen Prompt fertiglaufen, einschließlich ausstehender Freigaben.
