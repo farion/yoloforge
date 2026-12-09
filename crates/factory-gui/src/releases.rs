@@ -938,6 +938,45 @@ mod tests {
     }
 
     #[test]
+    fn engineer_gear_waits_for_the_current_native_prompt() {
+        use factory_core::{agent_message_id, AgentPhase, AgentProgress, CommandKind, CommandState};
+        use factory_protocol::directs::{Direct, DirectState};
+        let mut app = crate::tests::fixture();
+        app.online = true;
+        let project = app.settings.project.unwrap();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        let command = &mut snapshot.commands[0];
+        command.kind = CommandKind::RunAgent;
+        command.state = CommandState::Accepted;
+        let id = command.id;
+        command.agent_progress = Some(AgentProgress {
+            session_id: command.session_id(), message_id: agent_message_id(id),
+            phase: AgentPhase::Starting, summary: String::new(),
+        });
+        let direct = Direct { id: factory_core::CommandId::new(), project_id: project,
+            release_agent: true, reference: None, state: DirectState::Open, created_unix_ms: 1,
+            stream_id: Some(command.stream_id), selection: None, root_command_id: Some(id),
+            current_command_id: Some(id), preparation_failed: false };
+        snapshot.directs.push(direct.clone());
+        app.open_direct(&direct);
+        let index = app.active_tab - 1;
+        assert_eq!(app.top_tab_status(index).label, Some(crate::tr!("Wird gestartet")));
+        assert!(!app.top_tab_status(index).working);
+
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0]
+            .agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        assert!(app.top_tab_status(index).working);
+        app.queued_session_prompts.insert((direct.id, 1), (None, Some(id),
+            crate::conversation::SubmittedPrompt::new("Test", std::iter::empty())));
+        app.tabs[index].message_positions.insert(agent_message_id(factory_core::CommandId::new()), 1);
+        assert_eq!(app.top_tab_status(index).label, Some(crate::tr!("Session wird geladen …")));
+        assert!(!app.top_tab_status(index).working);
+        app.tabs[index].message_positions.insert(agent_message_id(id), 2);
+        assert!(app.top_tab_status(index).working);
+    }
+
+    #[test]
     fn release_navigation_gear_tracks_the_selected_project_from_other_pages() {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Tasks;

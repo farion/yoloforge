@@ -1060,10 +1060,26 @@ impl App {
                 CommandState::Accepted if command.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Unknown) => {
                     return status(WaitingRunner);
                 }
+                CommandState::Accepted if direct.release_agent => {
+                    match command.agent_progress.as_ref().map(|p| p.phase) {
+                        None | Some(AgentPhase::Starting) => return labeled(Queued, crate::tr!("Wird gestartet")),
+                        _ => {}
+                    }
+                }
                 _ => {}
             }
         }
         if crate::overview::agent_running(s, command) {
+            // Don't show the working gear alongside our gray placeholder. A
+            // tab opened mid-turn may not have loaded the original prompt, but
+            // it also has no placeholder to reconcile.
+            if direct.release_agent && !tab.message_positions.contains_key(&agent_message_id(id))
+                && self.queued_session_prompts.range((direct.id, 0)..=(direct.id, u64::MAX))
+                    .any(|(_, (_, execution, _))| *execution == Some(id)
+                        || execution.is_none() && direct.root_command_id == Some(id))
+            {
+                return labeled(Queued, crate::tr!("Session wird geladen …"));
+            }
             if self.session_turn_has_ended(index, command, true) {
                 return labeled(Idle, crate::tr!("OpenCode-Turn beendet"));
             }

@@ -1015,7 +1015,9 @@ async fn advance(
         record.agent.as_mut().unwrap().recovery=None;
         return Ok(progress(
             &command,
-            if restartable_controller(spec) {AgentPhase::Starting} else {AgentPhase::Running},
+            if restartable_controller(spec) || spec.role == factory_protocol::releases::AGENT_ROLE {
+                AgentPhase::Starting
+            } else { AgentPhase::Running },
             "Prompt durably admitted",
         ));
     }
@@ -1128,6 +1130,10 @@ async fn advance(
             process_steering(factory, registration, record, client, &session_id).await;
         }
     }
+    if spec.role == factory_protocol::releases::AGENT_ROLE && !admitted && prompt_queued {
+        record_idle_observation(journal, record, false)?;
+        return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet in der OpenCode-Warteschlange"));
+    }
     if waiting > 0 {
         record_idle_observation(journal, record, false)?;
         return Ok(progress(
@@ -1138,6 +1144,9 @@ async fn advance(
     }
     if client.active(&session_id).await? {
         record_idle_observation(journal, record, false)?;
+        if spec.role == factory_protocol::releases::AGENT_ROLE && !admitted {
+            return Ok(progress(&command, AgentPhase::Starting, "Wartet auf den Prompt im OpenCode-Verlauf"));
+        }
         return Ok(progress(
             &command,
             AgentPhase::Running,

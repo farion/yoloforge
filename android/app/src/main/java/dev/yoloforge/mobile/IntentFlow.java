@@ -494,7 +494,7 @@ final class IntentFlow {
     }
     record DirectActivity(String label,boolean working) {}
 
-    DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){
+    DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended,boolean waitingForPrompt){
         if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);
         if(sending)return new DirectActivity("Wird gesendet …",false);
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
@@ -513,7 +513,12 @@ final class IntentFlow {
         String status=sessionStatus(run);
         if("Wartet auf Start".equals(status))status="Eingereiht";
         if("Fertig".equals(status))status="Abgeschlossen";
+        if(direct.optBoolean("release_agent")&&"accepted".equals(state)){
+            if("Wird gestartet".equals(status)||"In Bearbeitung".equals(status)&&phase(run).isEmpty())
+                return new DirectActivity("Wird gestartet",false);
+        }
         boolean working="accepted".equals(state)&&List.of("Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen").contains(status);
+        if(working&&direct.optBoolean("release_agent")&&waitingForPrompt)return new DirectActivity("Session wird geladen …",false);
         return working&&ended?new DirectActivity("OpenCode-Turn beendet",false):new DirectActivity(status,working);
     }
 
