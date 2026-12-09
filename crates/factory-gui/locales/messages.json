@@ -16,6 +16,8 @@
   "Git-Konflikt auflösen": ["Git-Konflikt auflösen", "Resolve the Git conflict"],
   "Zugehöriges Release-Log öffnen": ["Zugehöriges Release-Log öffnen", "Open the related release log"],
   "OpenCode-Skriptlog": ["OpenCode-Skriptlog", "OpenCode script log"],
+  "Toolcall": ["Toolcall", "Tool call"],
+  "… Vollständigen Toolcall anzeigen": ["… Vollständigen Toolcall anzeigen", "… Show full tool call"],
   "Keine Verbindung zur Factory.": ["Keine Verbindung zur Factory.", "No connection to the Factory."],
   "Aktueller Integrationsstatus": ["Aktueller Integrationsstatus", "Current integration status"],
   "Direct löschen": ["Direct löschen", "Delete Direct"],

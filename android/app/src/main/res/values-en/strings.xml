@@ -4,6 +4,10 @@
     <string name="open_code_thinking">Thinking …</string>
     <string name="open_code_retry_scheduled">Model request: retry scheduled (attempt %1$d)</string>
     <string name="open_code_details">OpenCode details</string>
+    <string name="open_code_full_tool">… Show full tool call</string>
+    <string name="open_code_tool_title">Tool call</string>
+    <string name="open_code_close_tool">Close tool call</string>
+    <string name="open_code_tool_truncated">The captured tool output is truncated.</string>
     <string name="factory_order_prompt">Factory order · Prompt</string>
     <string name="factory_order_deterministic">Factory order · Deterministic</string>
     <string name="open_code_compacting">Compacting context …</string>
