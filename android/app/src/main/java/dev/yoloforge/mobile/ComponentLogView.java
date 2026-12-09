@@ -65,7 +65,8 @@ final class ComponentLogView {
 
     void show(ComponentLog log,boolean online,boolean loading){
         List<ComponentLog.Source> next=log.sources();
-        if(!next.equals(sources)){
+        boolean namesChanged=!next.equals(sources);
+        if(namesChanged){
             sources=next;names.clear();int selection=0;
             for(int i=0;i<sources.size();i++){
                 ComponentLog.Source source=sources.get(i);names.put(source.key(),source.label());
@@ -74,9 +75,8 @@ final class ComponentLogView {
             ArrayAdapter<ComponentLog.Source> options=new ArrayAdapter<>(root.getContext(),android.R.layout.simple_spinner_item,sources);
             options.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
             filter.setAdapter(options);filter.setSelection(selection);
-            adapter.notifyDataSetChanged();
         }
-        renderRows(log,true);
+        if(!renderRows(log,true)&&namesChanged)adapter.notifyDataSetChanged();
         availability(log,online,loading);
     }
 
@@ -85,21 +85,26 @@ final class ComponentLogView {
         actionAvailability(older,!online?"Keine Verbindung zur Factory.":loading?"Logeinträge werden gerade geladen.":null,null);
     }
 
-    private void renderRows(ComponentLog log,boolean keepPosition){
+    private boolean renderRows(ComponentLog log,boolean keepPosition){
         if(!keepPosition)older.setVisibility(log.before()!=0&&!ComponentLog.GUI.equals(log.selected)?View.VISIBLE:View.GONE);
         List<ComponentLog.Entry> next=log.entries();
-        if(keepPosition&&next.equals(rows))return;
+        if(keepPosition&&next==rows)return false;
         int first=list.getFirstVisiblePosition();View top=list.getChildAt(0);
-        int anchor=keepPosition&&first>0&&first<rows.size()?next.indexOf(rows.get(first)):-1;
         int offset=top==null?0:top.getTop()-list.getPaddingTop();
+        int anchor=keepPosition&&(first>0||offset<0)&&first<rows.size()?ComponentLog.indexOf(next,rows.get(first)):-1;
         rows=next;adapter.notifyDataSetChanged();
         list.setSelectionFromTop(Math.max(0,anchor),anchor>=0?offset:0);
+        return true;
     }
 
     private final class Rows extends BaseAdapter {
         @Override public int getCount(){return rows.size();}
         @Override public ComponentLog.Entry getItem(int position){return rows.get(position);}
-        @Override public long getItemId(int position){return position;}
+        @Override public boolean hasStableIds(){return true;}
+        @Override public long getItemId(int position){
+            ComponentLog.Entry entry=getItem(position);
+            return ComponentLog.GUI.equals(entry.source())?-entry.sequence():entry.sequence();
+        }
         @Override public View getView(int position,View recycled,ViewGroup parent){
             TextView line=(TextView)recycled;
             if(line==null){

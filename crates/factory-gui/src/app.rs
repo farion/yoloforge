@@ -632,7 +632,7 @@ pub struct App {
     pub notification_before: Option<u64>,
     pub notifications_initialized: bool,
     pub latest_notification: u64,
-    pub events: Vec<FactoryEvent>,
+    pub events: crate::log_view::Events,
     pub event_cursor: u64,
     confirmed_intent_deletions: BTreeSet<TicketId>,
     pub events_loading: bool,
@@ -653,6 +653,7 @@ pub struct App {
     pub sessions_closed: bool,
     pub(crate) log_source: Option<crate::views::LogSource>,
     pub(crate) log_severity: crate::diagnostics::Severity,
+    pub(crate) log_view: crate::log_view::View,
     pub connection_log: VecDeque<(u64, crate::diagnostics::Severity, String)>,
     pub(crate) runner_log: VecDeque<(u64, RunnerId, crate::diagnostics::Severity, String)>,
     pub(crate) runner_process_logs: crate::runner_logs::Monitor,
@@ -817,7 +818,7 @@ impl App {
             notification_before: None,
             notifications_initialized: false,
             latest_notification: 0,
-            events: vec![],
+            events: Default::default(),
             event_cursor: 0,
             confirmed_intent_deletions: BTreeSet::new(),
             events_loading: false,
@@ -835,6 +836,7 @@ impl App {
             sessions_closed: false,
             log_source: None,
             log_severity: crate::diagnostics::Severity::default(),
+            log_view: Default::default(),
             connection_log: VecDeque::new(),
             runner_log: VecDeque::new(),
             runner_process_logs: crate::runner_logs::Monitor::default(),
@@ -987,6 +989,7 @@ impl App {
         self.notification_states_loading = false;
         self.notification_states_updated = None;
         self.events.clear();
+        self.log_view = Default::default();
         self.event_cursor = 0;
         self.event_before = None;
         self.events_loading = false;
@@ -1132,7 +1135,7 @@ impl App {
         self.active_tab = 0;
         self.restore_view();
         self.settings_dirty = true;
-        if page == Page::Diagnostics && self.online && self.events.is_empty() && !self.events_loading {
+        if page == Page::Diagnostics && self.online && !self.events.initialized && !self.events_loading {
             self.events_loading = true;
             self.backend.history(None);
         }
@@ -2635,6 +2638,7 @@ impl App {
                         self.opening_archived_intent = None;
                         self.task_payloads.clear();
                         self.events.clear();
+                        self.log_view = Default::default();
                         self.event_cursor = 0;
                         self.event_before = None;
                         self.events_loading = false;
@@ -2862,9 +2866,7 @@ impl App {
                         Ok(p) => {
                             self.event_cursor = p.next_cursor;
                             for event in p.events {
-                                if !self.events.iter().any(|v| v.sequence == event.sequence) {
-                                    self.events.push(event);
-                                }
+                                self.events.push(event);
                             }
                         }
                         Err(e) => self.notice_error(e),
@@ -4243,14 +4245,12 @@ impl App {
                     self.events_loading = false;
                     match result {
                         Ok(p) => {
+                            self.events.initialized = true;
                             self.event_before = p.next_before;
                             for event in p.events {
                                 self.event_cursor = self.event_cursor.max(event.sequence);
-                                if !self.events.iter().any(|v| v.sequence == event.sequence) {
-                                    self.events.push(event);
-                                }
+                                self.events.push(event);
                             }
-                            self.events.sort_by_key(|v| v.sequence);
                         }
                         Err(e) => self.notice_error(e),
                     }
@@ -4456,7 +4456,7 @@ impl App {
         {
             self.events_loading = true;
             self.next_events_poll = Instant::now() + Duration::from_secs(2);
-            if self.events.is_empty() {
+            if !self.events.initialized {
                 self.backend.history(None);
             } else {
                 self.backend.events(self.event_cursor);

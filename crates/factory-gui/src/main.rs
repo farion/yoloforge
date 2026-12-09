@@ -20,6 +20,7 @@ mod i18n;
 pub(crate) use i18n::tr;
 mod local_runners;
 mod runner_logs;
+mod log_view;
 mod model;
 mod model_settings;
 mod mcp_settings;

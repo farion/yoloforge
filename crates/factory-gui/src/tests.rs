@@ -3901,7 +3901,7 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let first = card("orchestrator");
     let second = card("implementer");
     let third = card("reviewer");
-    for (rect, color) in [(first, design::SEPARATOR_COLOR), (second, BLUE), (third, design::IDLE_AGENT_BORDER)] {
+    for (rect, color) in [(first, design::SEPARATOR_COLOR), (second, crate::app::BLUE), (third, design::IDLE_AGENT_BORDER)] {
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Rect(r) if r.rect == rect && r.stroke.color == color)),
             "missing border {color:?} at {rect:?}");
@@ -6673,7 +6673,8 @@ fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
         events, ..Default::default()
     }, |ctx| app.draw_shell(ctx));
     let rect = |role| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", role))));
-    let _ = draw(&mut app, vec![]);
+    // Let egui settle the shell panels before using the tab rect for hit testing.
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
     assert_eq!(crate::project_agents::log_role(&app, 0), Some("orchestrator"));
     assert!(rect("Integrator").is_none());
     assert!(rect("Implementer").is_none());
@@ -9030,14 +9031,14 @@ fn log_filters_gui_factory_and_individual_runners() {
     let runner = app.snapshot.as_ref().unwrap().runners[0].id;
     let other = RunnerId::new();
     app.action_errors.push((1, "GUI error fixture".into()));
-    app.events = vec![
+    app.events = [
         FactoryEvent { sequence: 2, kind: "command.created".into(), aggregate_id: "scheduled-fixture".into(),
             created_unix_ms: 2, payload: json!({"runner_id": runner, "state": "pending"}) },
         FactoryEvent { sequence: 3, kind: "command.updated".into(), aggregate_id: "runner-fixture".into(),
             created_unix_ms: 3, payload: json!({"runner_id": runner, "state": "failed", "detail": "raw-private-fixture"}) },
         FactoryEvent { sequence: 4, kind: "command.updated".into(), aggregate_id: "other-fixture".into(),
             created_unix_ms: 4, payload: json!({"runner_id": other, "state": "succeeded"}) },
-    ];
+    ].into_iter().collect();
     use crate::views::LogSource;
     let ctx = app.backend.context().clone();
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
