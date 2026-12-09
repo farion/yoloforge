@@ -66,7 +66,7 @@ enum IntentState {
     RecoveryQueued("recovery_queued","recovery_queued","Orchestrator","Recovery eingereiht","Recovery queued","cancel",false,"info","technical",1,false),
     RecoveryNeedsReply("recovery_needs_reply","recovery_queued","Orchestrator","Recovery: Antwort benötigt","Recovery: reply needed","answer,cancel",true,"warning","user",1,false),
     StateUnresolved("state_unresolved","recovery_queued","Orchestrator","Altabschluss prüfen","Check legacy completion","reconcile,enqueue,cancel",true,"error","user",1,false);
-    static final String CAPABILITY="typed-intent-state-v2";
+    static final String CAPABILITY="typed-intent-state-v3";
     final String code,lifecycle,column,de,en,actions,tone,pillStatus;
     final boolean attention,milestoneWorking;
     final int completedMilestones;
