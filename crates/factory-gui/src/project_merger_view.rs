@@ -370,8 +370,9 @@ impl TimelineStep {
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> bool {
         let (title,status,details)=match self {
             Self::Validation(run)=>{
-                if ui.link(format!("Factory · {} #{} · {}",crate::tr!("Integrationsvalidierung"),run.integration,
-                    validation_status(&run.state))).clicked() {
+                if crate::conversation::activity_prefix(ui,run.state=="running",|ui|
+                    ui.link(format!("Factory · {} #{} · {}",crate::tr!("Integrationsvalidierung"),run.integration,
+                        validation_status(&run.state)))).clicked() {
                     ui.data_mut(|d|d.insert_temp(script_dialog_id(),run.as_ref().clone()));
                 }
                 return false;
@@ -388,8 +389,9 @@ impl TimelineStep {
                 ui.label(if let Some(integration)=event.integration {format!("#{integration} · {text}")} else {text.into()});
                 return false;
             },
-            Self::Release(run)=>return ui.link(format!("Factory · {} · {}",
-                run.display_tag().unwrap_or("Release"),crate::releases::pill(run.status,run.cancel_requested).0)).clicked(),
+            Self::Release(run)=>return crate::conversation::activity_prefix(ui,
+                run.status==factory_protocol::releases::Status::Running,|ui|ui.link(format!("Factory · {} · {}",
+                    run.display_tag().unwrap_or("Release"),crate::releases::pill(run.status,run.cancel_requested).0))).clicked(),
             Self::NativeScript(entry,index,_)=>{
                 let Some(tool)=crate::conversation::archived_tool(entry,*index) else {return false;};
                 let Some(command)=crate::conversation::project_script_command(tool) else {return false;};
@@ -400,7 +402,8 @@ impl TimelineStep {
                     "failed"|"error"=>validation_status("failed"),
                     other=>other,
                 };
-                if ui.link(format!("OpenCode · $ {} · {state}",design::elide_first_line(command,100))).clicked() {
+                if crate::conversation::activity_prefix(ui,crate::conversation::tool_running(tool),|ui|
+                    ui.link(format!("OpenCode · $ {} · {state}",design::elide_first_line(command,100)))).clicked() {
                     ui.data_mut(|d|d.insert_temp(native_dialog_id(),(entry.clone(),*index)));
                 }
                 return false;
@@ -501,7 +504,8 @@ pub(crate) fn show_script_dialog(ctx:&egui::Context,app:&App) {
                         let runner=run.runner.map(|id|id.to_string()).unwrap_or_else(||crate::tr!("Noch kein Runner").into());
                         let exit=run.exit_code.map(|code|code.to_string()).unwrap_or_else(||"—".into());
                         let details=format!("$ bash .factory/validate.sh\nCommit: {}\nRunner: {runner}\nExit: {exit}\n\n{}",run.commit,run.log);
-                        ui.add(egui::Label::new(egui::RichText::new(details).monospace()).wrap().selectable(true));
+                         crate::conversation::activity_prefix(ui,run.state=="running",|ui|
+                             ui.add(egui::Label::new(egui::RichText::new(details).monospace()).wrap().selectable(true)));
                     });
             });
             close

@@ -538,7 +538,9 @@ fn show_output(ctx: &egui::Context, app: &mut App, project: ProjectId, id: Reque
                             return;
                         };
                         let run = &detail.release;
-                        ui.label(crate::tr!("Script-Version: {}", run.script));
+                         crate::conversation::activity_prefix(ui, run.status == Status::Running, |ui| {
+                             ui.label(crate::tr!("Script-Version: {}", run.script));
+                         });
                         if let Some(commit) = &run.checkout_commit {
                             ui.label(crate::tr!("Checkout beim Start: {}", commit));
                             if run.checkout_dirty == Some(true) {

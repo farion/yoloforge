@@ -65,6 +65,17 @@ public class ProjectAutomationTest {
         assertSame(expected,ProjectAutomation.validationToOpen(view,4));
         assertNull(ProjectAutomation.validationToOpen(view,6));
     }
+    @Test public void toolActivityUsesTheCurrentExecutionState() throws Exception {
+        JSONObject tool=new JSONObject().put("status","running");
+        JSONObject state=new JSONObject();
+        assertTrue(ProjectAutomation.toolRunning(tool.put("state",state)));
+        assertTrue(ProjectAutomation.toolRunning(tool.put("state",state.put("status","streaming"))));
+        for(String status:java.util.List.of("pending","completed","success","failed","error","interrupted")){
+            state.put("status",status);
+            assertFalse(status,ProjectAutomation.toolRunning(tool));
+        }
+        assertFalse(ProjectAutomation.toolRunning(new JSONObject()));
+    }
     @Test public void gitLogUsesExactArgumentsAndDoesNotTreatAncestryAsAProcessError() throws Exception {
         JSONObject git=new JSONObject().put("arguments",new JSONArray().put("merge-base").put("--is-ancestor").put("a b'c").put(""))
             .put("directory","/worktree").put("exit_code",1).put("started_ms",10).put("finished_ms",25);

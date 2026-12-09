@@ -96,7 +96,7 @@ final class ProjectAutomation {
         if(tool==null||!List.of("tool","tool-call","tool_call","tool-result","tool_result").contains(tool.optString("type"))
             ||!List.of("bash","shell").contains(tool.optString("tool",tool.optString("name"))))return "";
         JSONObject state=tool.optJSONObject("state");
-        String status=state==null?tool.optString("status"):state.optString("status",tool.optString("status"));
+        String status=toolStatus(tool);
         if("pending".equals(status)&&timestamp(state,"start",-1)<0)return "";
         Object input=state==null?null:state.opt("input");
         if(input==null||input==JSONObject.NULL)input=tool.opt("input");
@@ -113,9 +113,17 @@ final class ProjectAutomation {
         return "";
     }
     private static String unquote(String word){return word.replaceAll("^[\"']+|[\"']+$","");}
-    static String nativeScriptStatus(JSONObject tool){
+    private static String toolStatus(JSONObject tool){
         JSONObject details=tool.optJSONObject("state");
-        String state=details==null?tool.optString("status"):details.optString("status",tool.optString("status"));
+        String status=IntentFlow.field(details,"status");
+        return status.isEmpty()?IntentFlow.field(tool,"status"):status;
+    }
+    static boolean toolRunning(JSONObject tool){
+        String status=toolStatus(tool);
+        return "running".equals(status)||"streaming".equals(status);
+    }
+    static String nativeScriptStatus(JSONObject tool){
+        String state=toolStatus(tool);
         return switch(state){
             case "running","streaming" -> status("running");
             case "pending" -> "Noch nicht gestartet";

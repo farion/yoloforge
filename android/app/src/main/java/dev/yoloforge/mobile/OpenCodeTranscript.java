@@ -44,7 +44,12 @@ final class OpenCodeTranscript {
     private int blockOrdinal;
     private TextView answerFooter;
     private boolean thinking;
-    private record Activity(String kind,JSONObject value,String command,String output,String key){}
+    private record Activity(String kind,JSONObject value,String command,String output,String key){
+        boolean running(){
+            return (output==null||"shell".equals(value.optString("type",value.optString("role"))))
+                &&ProjectAutomation.toolRunning(value);
+        }
+    }
     private final List<Activity> activities=new ArrayList<>();
     private static final Pattern SHELL_RESULT=Pattern.compile("(?s)^<background-result\\s+([^>]*?\\bkind=(?:\"shell\"|'shell'))\\s+[^>]*?\\bcommand=([\"'])(.*?)\\2>\\s*(.*?)\\s*</background-result>$");
 
@@ -538,7 +543,8 @@ final class OpenCodeTranscript {
             }
             return activity.value().optString("tool",activity.value().optString("name","Anweisung"));
         }).map(value->value.substring(0,Math.min(100,value.length()))).collect(java.util.stream.Collectors.joining(" · ")));
-        activityButton(toggle,caption,initiallyOpen,factory||group!=null);
+        boolean active=group!=null&&group.stream().anyMatch(Activity::running);
+        activityButton(toggle,caption,initiallyOpen,factory||group!=null,active);
         toggle.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
         block.addView(toggle,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout details=new LinearLayout(context);details.setOrientation(LinearLayout.VERTICAL);
@@ -548,23 +554,23 @@ final class OpenCodeTranscript {
             boolean open=details.getVisibility()==View.VISIBLE;
             if(!open&&details.getChildCount()==0)fill.accept(details);
             details.setVisibility(open?View.GONE:View.VISIBLE);
-            activityButton(toggle,caption,!open,factory||group!=null);
+            activityButton(toggle,caption,!open,factory||group!=null,active);
             List<String> keys=group==null?List.of(key):group.stream().map(a->"activity/"+a.key()).collect(java.util.stream.Collectors.toList());
             if(open)expanded.removeAll(keys);else expanded.addAll(keys);
         });
         return block;
     }
-    private void activityButton(Button toggle,String caption,boolean open,boolean plusMinus){
+    private void activityButton(Button toggle,String caption,boolean open,boolean plusMinus,boolean active){
         toggle.setText(caption);toggle.setContentDescription(caption+(open?" · einklappen":" · ausklappen"));
         var caret=context.getDrawable(plusMinus?(open?R.drawable.ic_minus:R.drawable.ic_plus):R.drawable.ic_caret_down);
         if(caret!=null){caret=caret.mutate();caret.setTint(MUTED);caret.setBounds(0,0,dp(16),dp(16));}
-        toggle.setCompoundDrawablesRelative(caret,null,null,null);toggle.setCompoundDrawablePadding(dp(8));
+        toggle.setCompoundDrawablePadding(dp(8));OpenCodeRowActivity.set(toggle,active,caret);
     }
     private void nativeActivity(LinearLayout target,Activity activity){
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(CELL);
         block.setPadding(dp(8),dp(6),dp(8),dp(6));
         String title=activity.kind().equals("command")?"$ "+activity.command():activity.value().optString("name",activity.value().optString("description","Anweisung"));
-        line(block,title,MUTED);
+        OpenCodeRowActivity.set(line(block,title,MUTED),activity.running());
         JSONObject output=activity.value().optJSONObject("output");
         if(output!=null&&output.optBoolean("truncated"))line(block,"Die erfasste Toolausgabe ist gekürzt.",AMBER);
         if(!activity.output().trim().isEmpty())code(block,activity.output(),MUTED,false);
@@ -581,7 +587,8 @@ final class OpenCodeTranscript {
             argument=string(input,key);if(!argument.isEmpty())break;
         }
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(CELL);
-        line(block,"\n$ "+name+(argument.isEmpty()?"":" "+argument),MUTED);
+        line(block," ",MUTED);
+        OpenCodeRowActivity.set(line(block,"$ "+name+(argument.isEmpty()?"":" "+argument),MUTED),ProjectAutomation.toolRunning(part));
         Object output=state==null?null:state.opt("content");
         if(output==null||output==JSONObject.NULL)output=state==null?null:state.opt("output");
         if(output==null||output==JSONObject.NULL)output=part.opt("output");
@@ -632,7 +639,7 @@ final class OpenCodeTranscript {
         target.addView(row,new LinearLayout.LayoutParams(-1,-2));
     }
 
-    record PreviewLine(CharSequence text,int color){}
+    record PreviewLine(CharSequence text,int color,boolean active){}
 
     static List<PreviewLine> previewLines(LinearLayout transcript){
         java.util.ArrayDeque<PreviewLine> lines=new java.util.ArrayDeque<>();
@@ -651,7 +658,7 @@ final class OpenCodeTranscript {
                 int start=end;
                 while(start>0&&text.charAt(start-1)!='\n'&&text.charAt(start-1)!='\r')start--;
                 CharSequence line=text.subSequence(start,end);
-                if(!line.toString().isBlank())lines.addFirst(new PreviewLine(line,row.getCurrentTextColor()));
+                if(!line.toString().isBlank())lines.addFirst(new PreviewLine(line,row.getCurrentTextColor(),start==0&&OpenCodeRowActivity.active(row)));
                 end=start-1;
             }
         }

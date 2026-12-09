@@ -8,6 +8,8 @@ use crate::{
     },
 };
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use crate::conversation::PreviewLine;
+#[cfg(test)]
 use egui::text::LayoutJob;
 use egui_phosphor::regular as icons;
 use factory_core::*;
@@ -66,7 +68,7 @@ struct ActivityPreview {
     next_poll: Option<Instant>,
     complete: bool,
     revisions: Vec<(CommandId, u64)>,
-    lines: Vec<LayoutJob>,
+    lines: Vec<PreviewLine>,
 }
 
 impl Default for FlowState {
@@ -116,7 +118,7 @@ impl FlowState {
         self.activity.clear();
     }
 
-    fn activity_lines(&self, execution: Option<CommandId>) -> Option<&[LayoutJob]> {
+    fn activity_lines(&self, execution: Option<CommandId>) -> Option<&[PreviewLine]> {
         self.activity.get(&execution?).map(|preview| preview.lines.as_slice()).filter(|lines| !lines.is_empty())
     }
 
@@ -1065,26 +1067,32 @@ fn activity_height(ui: &egui::Ui) -> f32 {
     ACTIVITY_HEADER_HEIGHT + ACTIVITY_ROWS as f32 * row_height + 2.0 * ACTIVITY_PADDING + ACTIVITY_BOTTOM_MARGIN
 }
 
-fn last_lines(lines: &[LayoutJob], count: usize) -> &[LayoutJob] {
+fn last_lines(lines: &[PreviewLine], count: usize) -> &[PreviewLine] {
     &lines[lines.len().saturating_sub(count)..]
 }
 
-fn paint_activity_lines(ui: &egui::Ui, panel: Rect, lines: &[LayoutJob], font: FontId) {
+fn paint_activity_lines(ui: &egui::Ui, panel: Rect, lines: &[PreviewLine], font: FontId) {
     let inner = panel.shrink(ACTIVITY_PADDING);
     let painter = ui.painter().with_clip_rect(inner);
     let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    let glyph_width = crate::conversation::activity_glyph_width(ui, &font);
     for (row, line) in lines.iter().enumerate() {
-        let mut job = line.clone();
+        let mut job = line.job.clone();
         for section in &mut job.sections {
             section.format.font_id.size = font.size;
             section.format.line_height = Some(row_height);
         }
         let galley = painter.layout_job(job);
-        painter.galley(inner.min + egui::vec2(0.0, row as f32 * row_height), galley, Color32::LIGHT_GRAY);
+        let mut start = inner.min + egui::vec2(0.0, row as f32 * row_height);
+        if line.active {
+            crate::conversation::paint_activity_spinner(ui, &painter, start, glyph_width, row_height);
+            start.x += 2.0 * glyph_width;
+        }
+        painter.galley(start, galley, Color32::LIGHT_GRAY);
     }
 }
 
-fn tooltip_log(ui: &mut egui::Ui, lines: &[LayoutJob]) {
+fn tooltip_log(ui: &mut egui::Ui, lines: &[PreviewLine]) {
     let font = FontId::monospace(crate::conversation::CLI_FONT_SIZE);
     let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
     let (panel, _) = ui.allocate_exact_size(
@@ -1102,8 +1110,8 @@ fn draw_card(
     accesses: &[ModelAccess],
     layout_rect: Rect,
     card_width:f32,
-    activity: Option<(&str, &[LayoutJob])>,
-    tooltip_activity: Option<&[LayoutJob]>,
+    activity: Option<(&str, &[PreviewLine])>,
+    tooltip_activity: Option<&[PreviewLine]>,
     animate: bool,
     clock: u64,
 ) -> egui::Response {
@@ -2480,7 +2488,7 @@ mod tests {
         // Let the shell observe the initial snapshot before populating the preview cache.
         let _ = frame(&mut app, size, vec![]);
         app.factory_flow.activity.entry(run.id).or_default().lines = vec![
-            LayoutJob::simple(preview.into(), activity_font(), Color32::LIGHT_GRAY, f32::INFINITY)];
+            LayoutJob::simple(preview.into(), activity_font(), Color32::LIGHT_GRAY, f32::INFINITY).into()];
         let output = frame(&mut app, size, vec![]);
         assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
             egui::Shape::Text(t) if t.galley.job.text == preview)));
@@ -3232,7 +3240,7 @@ mod tests {
         };
         let seed=|app: &mut App, id, text: &str| {
             app.factory_flow.activity.entry(id).or_default().lines=vec![
-                LayoutJob::simple(text.into(), activity_font(), Color32::LIGHT_GRAY, f32::INFINITY)];
+                LayoutJob::simple(text.into(), activity_font(), Color32::LIGHT_GRAY, f32::INFINITY).into()];
         };
         texts(&mut app);
         seed(&mut app, implementer, "Implementation output");
@@ -3260,7 +3268,7 @@ mod tests {
 
         app.factory_flow.activity.insert(root, ActivityPreview {
             request: Some(42),
-            lines: vec![LayoutJob::simple("Before rollback".into(), activity_font(), Color32::LIGHT_GRAY, f32::INFINITY)],
+            lines: vec![LayoutJob::simple("Before rollback".into(), activity_font(), Color32::LIGHT_GRAY, f32::INFINITY).into()],
             ..Default::default()
         });
         app.backend.emit_for_test(Event::Snapshot(Ok(rolled_back)));

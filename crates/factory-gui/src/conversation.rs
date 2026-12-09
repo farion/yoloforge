@@ -158,6 +158,13 @@ pub struct Activity<'a> {
     kind: ActivityKind,
 }
 
+impl Activity<'_> {
+    fn running(&self) -> bool {
+        (self.part.is_some() || self.value["type"].as_str().or(self.value["role"].as_str()) == Some("shell"))
+            && tool_running(self.value)
+    }
+}
+
 /// Use the latest revision of each message, in conversation rather than update order.
 pub fn ordered_messages(
     entries: impl Iterator<Item = (CommandId, Arc<ArchivedMessage>)>,
@@ -390,11 +397,15 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
     };
     let width = ui.available_width();
     let inset = f32::from(LOG_INSET);
+    let active = items.iter().any(Activity::running);
+    let font = FontId::monospace(CLI_FONT_SIZE);
+    let glyph_width = activity_glyph_width(ui, &font);
+    let prefix = if active { 2.0 * glyph_width } else { 0.0 };
     let galley = ui.painter().layout(
         format!("{marker} {summary}"),
-        FontId::monospace(CLI_FONT_SIZE),
+        font,
         Color32::PLACEHOLDER,
-        (width - 2.0 * inset).max(1.0),
+        (width - 2.0 * inset - prefix).max(1.0),
     );
     let height = line_height(ui).max(galley.size().y) + 8.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
@@ -406,8 +417,13 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
         )
     });
     let color = if response.hovered() || response.has_focus() { Color32::WHITE } else { MUTED };
+    let start = rect.left_top() + egui::vec2(inset, (height - galley.size().y) / 2.0);
+    if active {
+        let line = line_height(ui);
+        paint_activity_spinner(ui, ui.painter(), start, glyph_width, line);
+    }
     ui.painter().galley(
-        rect.left_top() + egui::vec2(inset, (height - galley.size().y) / 2.0),
+        start + egui::vec2(prefix, 0.0),
         galley,
         color,
     );
@@ -870,6 +886,52 @@ pub fn line_height(ui: &mut egui::Ui) -> f32 {
     ui.fonts_mut(|fonts| fonts.row_height(&FontId::monospace(CLI_FONT_SIZE)))
 }
 
+const ACTIVITY_RING: [(f32, f32); 6] = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0), (0.0, 1.0)];
+const ACTIVITY_TICK_MS: u64 = 100;
+
+pub(crate) fn activity_glyph_width(ui: &egui::Ui, font: &FontId) -> f32 {
+    ui.fonts_mut(|fonts| fonts.glyph_width(font, ' '))
+}
+
+fn activity_trail_age(head: usize, index: usize) -> usize {
+    (head + ACTIVITY_RING.len() - index) % ACTIVITY_RING.len()
+}
+
+pub(crate) fn paint_activity_spinner(ui: &egui::Ui, painter: &egui::Painter, top: egui::Pos2, width: f32, height: f32) {
+    let cell = egui::Rect::from_min_size(top, egui::vec2(width, height));
+    if !ui.is_rect_visible(cell) { return; }
+    // The Overview projects logical text lines offscreen and animates them only when painted.
+    if ui.data_mut(|data| {
+        let Some(mut rows) = data.get_temp::<Vec<f32>>(preview_activity_id()) else { return false; };
+        rows.push(top.y);
+        data.insert_temp(preview_activity_id(), rows);
+        true
+    }) { return; }
+    let tick = ACTIVITY_TICK_MS as f64 / 1000.0;
+    let frame = ui.input(|input| input.time) / tick;
+    let head = frame.floor() as usize % ACTIVITY_RING.len();
+    let step = (width / 2.0).min(height / 3.0);
+    for (index, (x, y)) in ACTIVITY_RING.into_iter().enumerate() {
+        let center = cell.center() + egui::vec2((x - 0.5) * step, (y - 1.0) * step);
+        painter.rect_filled(egui::Rect::from_center_size(center, egui::Vec2::splat(step * 0.72)), 0,
+            design::WORK_INDICATOR_COLORS[activity_trail_age(head, index)]);
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((1.0 - frame.fract()) * tick));
+}
+
+pub(crate) fn activity_prefix<T>(ui: &mut egui::Ui, active: bool, content: impl FnOnce(&mut egui::Ui) -> T) -> T {
+    if !active { return content(ui); }
+    ui.horizontal_top(|ui| {
+        let width = activity_glyph_width(ui, &FontId::monospace(CLI_FONT_SIZE));
+        let height = line_height(ui);
+        ui.spacing_mut().item_spacing.x = width;
+        let (cell, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, crate::tr!("OpenCode arbeitet")));
+        paint_activity_spinner(ui, ui.painter(), cell.min, width, height);
+        content(ui)
+    }).inner
+}
+
 pub(crate) struct WorkingIndicator(egui::Painter, egui::Response);
 
 impl WorkingIndicator {
@@ -1157,6 +1219,9 @@ pub fn tool_status(part: &Value) -> &str {
         .as_str()
         .or(part["status"].as_str())
         .unwrap_or("unknown")
+}
+pub(crate) fn tool_running(part: &Value) -> bool {
+    matches!(tool_status(part), "running" | "streaming")
 }
 pub fn tool_input(part: &Value) -> &Value {
     part.get("state")
@@ -1826,7 +1891,19 @@ pub fn show_display_row(
 
 /// Project painted transcript text instead of maintaining a second set of
 /// Markdown, tool, and message formatting rules for the Overview.
-pub fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId, Arc<ArchivedMessage>)>, count: usize) -> Vec<egui::text::LayoutJob> {
+#[derive(Debug)]
+pub(crate) struct PreviewLine {
+    pub job: egui::text::LayoutJob,
+    pub active: bool,
+}
+
+impl From<egui::text::LayoutJob> for PreviewLine {
+    fn from(job: egui::text::LayoutJob) -> Self { Self { job, active: false } }
+}
+
+fn preview_activity_id() -> egui::Id { egui::Id::new("preview-activity-rows") }
+
+pub(crate) fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId, Arc<ArchivedMessage>)>, count: usize) -> Vec<PreviewLine> {
     fold_turn_outcomes(&mut entries);
     fold_publication_into_footer(&mut entries, app.snapshot.as_deref());
     let mut rows = transcript_rows(entries, app.snapshot.as_deref(), root, None);
@@ -1842,12 +1919,14 @@ pub fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(160_000.0, 80_000.0))),
             ..Default::default()
         }, |ctx| {
+            ctx.data_mut(|data| data.insert_temp(preview_activity_id(), Vec::<f32>::new()));
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.disable();
                 transcript_style(ui);
                 show_display_row(ui, app, row, false, true);
             });
         });
+        let active_rows = ctx.data(|data| data.get_temp::<Vec<f32>>(preview_activity_id())).unwrap_or_default();
         let mut fragments = Vec::new();
         for shape in output.shapes {
             if let egui::Shape::Text(text) = shape.shape {
@@ -1886,6 +1965,7 @@ pub fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId
             }
         }
         lines.extend(rendered.into_iter().rev().take(count - lines.len()).map(|mut parts| {
+            let active = active_rows.iter().any(|top| (parts[0].0.top() - top).abs() <= 4.0);
             parts.sort_by(|(a, _), (b, _)| a.left().total_cmp(&b.left()));
             let mut line = egui::text::LayoutJob::default();
             let mut right = f32::INFINITY;
@@ -1898,7 +1978,7 @@ pub fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId
                 }
                 right = rect.right();
             }
-            line
+            PreviewLine { job: line, active }
         }));
         if lines.len() == count { break; }
     }
@@ -2310,7 +2390,7 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
             .unwrap_or(crate::tr!("Anweisung"));
         (title.to_owned(), value["text"].as_str())
     };
-    let block = activity_block(ui, &title, |ui| {
+    let block = activity_block(ui, &title, role == Some("shell") && tool_running(value), |ui| {
         if value["output"]["truncated"] == true {
             ui.colored_label(AMBER, crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
         }
@@ -2354,10 +2434,10 @@ pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash
     focus || block.inner.header_response.clicked()
 }
 
-fn activity_block(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+fn activity_block(ui: &mut egui::Ui, title: &str, active: bool, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
     transcript_block(ui, TOOL_BACKGROUND, |ui| {
         ui.visuals_mut().override_text_color = Some(TOOL_OUTPUT);
-        ui.add(egui::Label::new(RichText::new(title).monospace().color(TOOL_CALL)).wrap());
+        activity_prefix(ui, active, |ui| ui.add(egui::Label::new(RichText::new(title).monospace().color(TOOL_CALL)).wrap()));
         contents(ui);
     })
 }
@@ -2380,11 +2460,15 @@ fn transcript_block(ui: &mut egui::Ui, fill: Color32, contents: impl FnOnce(&mut
 pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
     if native_blocks::question(ui,part) {return;}
     let status = tool_status(part);
-    let state = match status {
-        "completed" | "success" => "",
-        "error" | "failed" => crate::tr!(" · Fehler"),
-        "running" | "streaming" | "pending" => crate::tr!(" · läuft"),
-        _ => crate::tr!(" · Status unbekannt"),
+    let state = if status == "pending" {
+        format!(" · {}", crate::tr!("Noch nicht gestartet"))
+    } else {
+        match status {
+            "completed" | "success" => "",
+            "error" | "failed" => crate::tr!(" · Fehler"),
+            "running" | "streaming" => crate::tr!(" · läuft"),
+            _ => crate::tr!(" · Status unbekannt"),
+        }.into()
     };
     let input = tool_input(part);
     let patches = patch_view::patches(part);
@@ -2424,7 +2508,7 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
     let error = part["state"].get("error").or_else(|| part.get("error")).filter(|value|!value.is_null());
     let truncated = (part["state"]["metadata"]["truncated"] == true)
         .then(|| crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
-    let block = activity_block(ui, &title(&short), |ui| {
+    let block = activity_block(ui, &title(&short), tool_running(part), |ui| {
         if input.is_null() && output.is_empty() && error.is_none() {
             json_read(ui,part);
         }
@@ -3859,6 +3943,48 @@ mod tests {
         assert!(texts.iter().any(|text| text == "+ 3 Befehle, 1 Anweisung"));
         assert!(!texts.iter().any(|text| text.contains("Repository rules")));
         assert_eq!(blocks, 0);
+    }
+
+    #[test]
+    fn activity_spinner_rotates_six_squares_and_stops_when_the_tool_finishes() {
+        use serde_json::json;
+        let ctx = egui::Context::default();
+        let command = CommandId::new();
+        let render = |status, time| {
+            let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+                sequence: 1, sample_revision: 1, captured_unix_ms: 0,
+                message: json!({"id":"tools","type":"assistant","content":[
+                    {"type":"tool","name":"bash","state":{"status":status,"input":{"command":"test"}}}
+                ]}),
+            }))];
+            let display = display_rows(&rows, false);
+            let DisplayRow::Activity(items) = &display[0] else { panic!("expected a collapsed activity group"); };
+            let output = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { activity_group(ui, items); });
+            });
+            output.shapes.into_iter().filter_map(|shape| match shape.shape {
+                egui::Shape::Rect(rect) if design::WORK_INDICATOR_COLORS.contains(&rect.fill) => Some(rect),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        let start = render("running", 0.01);
+        let next = render("streaming", 0.11);
+        assert_eq!(start.len(), 6);
+        assert_eq!(next.len(), 6);
+        for (index, rect) in start.iter().enumerate() {
+            assert!((rect.rect.width() - rect.rect.height()).abs() < 0.001);
+            assert_eq!(rect.fill, design::WORK_INDICATOR_COLORS[activity_trail_age(0, index)]);
+            assert_eq!(next[index].rect, rect.rect);
+            assert_eq!(next[index].fill, design::WORK_INDICATOR_COLORS[activity_trail_age(1, index)]);
+        }
+        assert!(start[1].rect.center().x > start[0].rect.center().x);
+        assert!(start[2].rect.center().y > start[1].rect.center().y);
+        assert!(start[3].rect.center().y > start[2].rect.center().y);
+        assert!(start[4].rect.center().x < start[3].rect.center().x);
+        assert_eq!(render("running", 0.61)[0].fill, start[0].fill);
+        for (i, status) in ["pending", "completed", "error"].into_iter().enumerate() {
+            assert!(render(status, 1.0 + i as f64).is_empty());
+        }
     }
 
     #[test]
