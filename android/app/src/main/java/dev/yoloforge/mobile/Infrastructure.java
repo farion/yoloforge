@@ -141,8 +141,10 @@ final class Infrastructure {
         String connection=field(runner,"connection");
         boolean fresh=online&&"online".equals(connection)&&age<30;
         boolean unreachable="unreachable".equals(connection)||observed>0&&age>=60;
-        int color=!online?MUTED:fresh?GREEN:unreachable?RED:AMBER;
-        String status=!online?"Stand veraltet":fresh?"Online":unreachable?"Nicht erreichbar":"Wartet auf Runner-Rückmeldung";
+        String workspaceError=field(runner.optJSONObject("resources"),"workspace_error");
+        boolean storageBlocked=fresh&&!workspaceError.isEmpty();
+        int color=!online?MUTED:storageBlocked?RED:fresh?GREEN:unreachable?RED:AMBER;
+        String status=!online?"Stand veraltet":storageBlocked?"Arbeitsbereich nicht verfügbar":fresh?"Online":unreachable?"Nicht erreichbar":"Wartet auf Runner-Rückmeldung";
         JSONObject opencode=runner.optJSONObject("opencode");
         String runtimeVersion=field(opencode,"version");
         String runtime=switch(field(opencode,"status")){
@@ -162,9 +164,9 @@ final class Infrastructure {
         if(releasing)work=(fresh?"Release läuft":"Release läuft (letzter Stand)")
             +(activity==null?"":" · "+work);
         return new Node(Kind.RUNNER,runner.optString("name","Runner"),R.drawable.ic_cpu,status,color,
-            fresh&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
+            fresh&&!storageBlocked&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
             List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
-                "OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
+                storageBlocked?workspaceError:"OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
                   work),observed,fresh&&(releasing||activity!=null&&activity.active>0));
     }
 

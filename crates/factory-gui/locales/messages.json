@@ -1,4 +1,5 @@
 {
+  "Arbeitsbereich nicht verfügbar": ["Arbeitsbereich nicht verfügbar", "Workspace unavailable"],
   "Grill me": ["Grill me", "Grill me"],
   "Diese Factory unterstützt Grill me nicht. Factory aktualisieren oder Grill me deaktivieren.": ["Diese Factory unterstützt Grill me nicht. Factory aktualisieren oder Grill me deaktivieren.", "This Factory does not support Grill me. Update Factory or disable Grill me."],
   "Bereit für Prompt": ["Bereit für Prompt", "Ready for a prompt"],
