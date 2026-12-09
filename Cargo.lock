@@ -1118,6 +1118,7 @@ version = "0.2.58"
 dependencies = [
  "anyhow",
  "factory-core",
+ "fs2",
  "libc",
  "serde",
  "sysinfo",
