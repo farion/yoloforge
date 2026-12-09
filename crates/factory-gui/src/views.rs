@@ -3392,13 +3392,7 @@ impl App {
             .auto_shrink([false, false])
             .animated(!history_prepended && !jump_to_end && !selecting)
             .stick_to_bottom(follow && !selecting);
-        let mut display_rows = conversation::display_rows(&rows, show_versions);
-        if matches!(display_rows.last(), Some(conversation::DisplayRow::Thinking(_)))
-            && (!submitted.is_empty() || !restored.is_empty() || !active_questions.is_empty()
-                || outcome.is_some() && !working && !prompt_blocked)
-        {
-            display_rows.pop();
-        }
+        let display_rows = conversation::display_rows(&rows, show_versions);
         let anchor_id = ui.make_persistent_id(("session-history-anchor", root));
         let prior_anchor = if history_prepended && !jump_to_end {
             ui.data(|data| data.get_temp::<Option<(egui::Id, f32)>>(anchor_id)).flatten()
