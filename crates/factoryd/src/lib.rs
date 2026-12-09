@@ -893,6 +893,7 @@ async fn register(
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(body.opencode, OpenCodeStatus::Ready { .. });
         let ready = matches!(body.opencode, OpenCodeStatus::Ready { .. })
+            && !body.capabilities.iter().any(|c|c==WORKSPACE_HEALTH_CAPABILITY)
             && body.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY);
         let local_source =
             local_project_source(&principal, runner, body.location, local, addresses.peer);
@@ -988,7 +989,9 @@ async fn heartbeat(
         resources.captured_unix_ms = entry.unix_ms;
         entry.resources = Some(resources);
     }
-    let workspace_ready = entry.resources.as_ref().is_none_or(|usage| usage.workspace_error.is_none());
+    let workspace_ready = entry.resources.as_ref().map_or_else(
+        || !entry.input.capabilities.iter().any(|c|c==WORKSPACE_HEALTH_CAPABILITY),
+        |usage| usage.workspace_error.is_none() && unix_ms().saturating_sub(usage.captured_unix_ms) < 30_000);
     let input = entry.input.clone();
     registry.revision.0 += 1;
     // Presence must stay available while database/recovery work is queued.

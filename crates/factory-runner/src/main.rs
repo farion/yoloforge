@@ -822,6 +822,7 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
         factory_protocol::project_sync::REPAIR_CAPABILITY,
         factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY,
         INTENT_STATE_CAPABILITY,
+        factory_protocol::WORKSPACE_HEALTH_CAPABILITY,
     ]
     .into_iter()
     .chain(managed.then_some([
@@ -845,12 +846,17 @@ fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
             && capability != factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY
             && capability != factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY
             && capability != INTENT_STATE_CAPABILITY
+            && capability != factory_protocol::WORKSPACE_HEALTH_CAPABILITY
     });
 }
 
 fn fit_registration_to_v018(capabilities: &mut Vec<String>) -> bool {
     if capabilities.len() <= 18 {
         return false;
+    }
+    if let Some(index)=capabilities.iter().position(|capability|capability==factory_protocol::WORKSPACE_HEALTH_CAPABILITY) {
+        capabilities.remove(index);
+        if capabilities.len()<=18 {return true;}
     }
     if let Some(index)=capabilities.iter().position(|capability|capability==INTENT_STATE_CAPABILITY) {
         capabilities.remove(index);

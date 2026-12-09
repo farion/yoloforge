@@ -182,6 +182,7 @@ pub struct RegisterRunner {
 }
 pub const SESSION_LIFECYCLE_CAPABILITY: &str = "session-lifecycle-v1";
 pub const RUNNER_MANAGEMENT_CAPABILITY: &str = "runner-management-v1";
+pub const WORKSPACE_HEALTH_CAPABILITY: &str = "workspace-health-v1";
 pub const RUNNER_WORKSPACE_HEADER: &str = "x-factory-runner-workspace";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
