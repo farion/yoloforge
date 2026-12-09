@@ -1637,10 +1637,10 @@ mod tests {
             s.commands[0].agent_spec.as_mut().unwrap().role = role.into();
             s.commands[0].state = CommandState::Failed;
             let tile = card(&s, &s.tickets[0]);
-            assert_eq!(tile.stage, Stage::Execution);
+            assert_eq!(tile.stage, Stage::Routing);
             assert!(!tile.success);
             assert!(tile.failure.is_none() && !tile.waiting);
-            assert_eq!(tile.status(&s), crate::tr!("Nacharbeit hat Vorrang"));
+            assert_eq!(tile.status(&s), TicketState::ReworkQueued.label_de());
         }
     }
 
@@ -1681,7 +1681,7 @@ mod tests {
         assert!(!tile.working);
         assert_eq!(tile.status(&snapshot), TicketState::SnapshotRetry.label_de());
         snapshot.tickets[0].status = TicketState::Blocked;
-        assert_eq!(card(&snapshot, &snapshot.tickets[0]).stage, Stage::Execution);
+        assert_eq!(card(&snapshot, &snapshot.tickets[0]).stage, Stage::Routing);
         snapshot.tickets[0].status = TicketState::Validating;
         snapshot.tickets[0].routing_note.clear();
         if let Some(CommandOutput::Agent { agent }) = &mut snapshot.commands[0].result {
@@ -1793,7 +1793,7 @@ mod tests {
         assert!(!card(&s, &s.tickets[0]).active);
         s.commands[0].state = CommandState::Failed;
         s.tickets[0].status = TicketState::Blocked;
-        assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Execution);
+        assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Routing);
         assert_eq!(card(&s, &s.tickets[0]).failure, Some(TicketState::Blocked.label_de()));
         s.commands[0].kind = CommandKind::PrepareWorkspace;
         s.tickets[0].status = TicketState::DispatchBlocked;
@@ -1900,7 +1900,7 @@ mod tests {
         let mut s = (*app.snapshot.unwrap()).clone();
         complete(&mut s);
         for (status, expected) in [(TicketState::Validating, Stage::Validation),
-            (TicketState::ReworkQueued, Stage::Execution), (TicketState::Done, Stage::Result)] {
+            (TicketState::ReworkQueued, Stage::Routing), (TicketState::Done, Stage::Result)] {
             s.tickets[0].status = status;
             let tile = card(&s, &s.tickets[0]);
             assert_eq!(tile.stage, expected);
@@ -2671,7 +2671,7 @@ mod tests {
         }
         let mut failed = s.tickets[0].clone();
         failed.id = TicketId::new();
-        failed.status = TicketState::Blocked;
+        failed.status = TicketState::ExecutionModelMissing;
         failed.routing_note = factory_protocol::DISCUSSION_OPEN_NOTE.into();
         failed.execution_command = None;
         s.tickets.push(failed);
