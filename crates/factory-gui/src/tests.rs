@@ -2562,35 +2562,59 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     app.open_direct(&direct);
 
     let ctx = app.backend.context().clone();
-    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0))),
+    let draw_at = |app: &mut App, width, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 750.0))),
         events, ..Default::default()
     }, |ctx| app.draw_shell(ctx));
+    let draw = |app: &mut App, events| draw_at(app, 1100.0, events);
+    let hint = crate::tr!("Starte mit prompten ...");
+    fn text_rect(shape: &egui::Shape, text: &str) -> Option<egui::Rect> {
+        match shape {
+            egui::Shape::Text(glyphs) if glyphs.galley.text() == text =>
+                Some(glyphs.galley.rect.translate(glyphs.pos.to_vec2())),
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| text_rect(shape, text)),
+            _ => None,
+        }
+    }
+    for (width, stacked) in [(1100.0, false), (300.0, true)] {
+        let output = draw_at(&mut app, width, vec![]);
+        let viewport = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().1;
+        let label = |text| output.shapes.iter().filter_map(|s| text_rect(&s.shape, text))
+            .find(|rect| viewport.contains_rect(*rect)).unwrap_or_else(|| panic!("No {text} in {viewport:?}"));
+        let hint_rect = label(hint);
+        let control = |text| {
+            let center = label(text).center();
+            fn background(shape: &egui::Shape, center: egui::Pos2, viewport: egui::Rect) -> Option<egui::Rect> {
+                match shape {
+                    egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT && r.rect.height() < 60.0
+                        && viewport.contains_rect(r.rect) && r.rect.contains(center) => Some(r.rect),
+                    egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| background(shape, center, viewport)),
+                    _ => None,
+                }
+            }
+            output.shapes.iter().find_map(|s| background(&s.shape, center, viewport))
+                .unwrap_or_else(|| panic!("No visible control for {text} at {center:?} in {viewport:?}"))
+        };
+        let [runner, model, mcps] = ["Test-Runner", "Default", "MCPs"].map(control);
+        let controls = runner.union(model).union(mcps);
+        assert!((hint_rect.center().x - viewport.center().x).abs() <= 1.0);
+        assert!((controls.center().x - viewport.center().x).abs() <= 1.0, "{controls:?} vs {viewport:?}");
+        assert!((hint_rect.union(controls).center().y - viewport.center().y).abs() <= 1.0);
+        assert!(hint_rect.bottom() < controls.top());
+        for r in [model, mcps] { assert!((r.height() - runner.height()).abs() <= 1.0); }
+        if stacked {
+            assert!(runner.bottom() < model.top() && model.bottom() < mcps.top());
+            for r in [runner, model, mcps] { assert!((r.center().x - viewport.center().x).abs() <= 1.0); }
+        } else {
+            assert!(runner.right() < model.left() && model.right() < mcps.left());
+            for r in [model, mcps] { assert!((r.top() - runner.top()).abs() <= 1.0); }
+        }
+    }
     draw(&mut app, vec![]);
-    let output = draw(&mut app, vec![]);
     assert!(app.backend.desktop_query_is_current(&ViewQuery {
         view: "intent".into(), direct: Some(direct.id), project: Some(direct.project_id),
         navigation_project: Some(direct.project_id), ..Default::default()
     }));
-    let hint = crate::tr!("Starte mit prompten ...");
-    fn text_center(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
-        match shape {
-            egui::Shape::Text(glyphs) if glyphs.galley.text() == text =>
-                Some(glyphs.galley.rect.translate(glyphs.pos.to_vec2()).center()),
-            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| text_center(shape, text)),
-            _ => None,
-        }
-    }
-    let hint_center = output.shapes.iter().find_map(|shape| text_center(&shape.shape, hint)).unwrap();
-    let viewport = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().1;
-    // The unconfigured Direct centers its hint together with the initial
-    // model/runner choices, rather than centering the hint on its own.
-    assert!((hint_center.x - viewport.center().x).abs() <= 1.0, "{hint_center:?} vs {viewport:?}");
-    let hint_font = egui::TextStyle::Body.resolve(&ctx.style());
-    let hint_height = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(
-        hint.into(), hint_font, crate::app::MUTED)).size().y;
-    let expected_y = viewport.center().y - 24.0 + hint_height / 2.0;
-    assert!((hint_center.y - expected_y).abs() <= 1.0, "{hint_center:?} vs {expected_y}");
 
     let prompt = "Erster Prompt im Direct";
     let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
@@ -2603,7 +2627,7 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     assert_eq!(request.path, format!("/v1/directs/{}/prompt", direct.id));
     assert_eq!(request.body["prompt"], prompt);
     assert_eq!(request.body["selection"]["runner_id"], json!(runner));
-    assert!(output.shapes.iter().all(|shape| text_center(&shape.shape, hint).is_none()));
+    assert!(output.shapes.iter().all(|shape| text_rect(&shape.shape, hint).is_none()));
 }
 
 #[test]

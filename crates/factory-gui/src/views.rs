@@ -3489,14 +3489,7 @@ impl App {
                 });
             } else {
                 if let Some(direct) = direct.as_ref().filter(|d| d.selection.is_none() && d.state == factory_protocol::directs::DirectState::Open) {
-                    let rect = status.max_rect();
-                    let width = rect.width().min(470.0);
-                    let mut choices = status.new_child(egui::UiBuilder::new().id_salt("direct-initial-choices")
-                        .max_rect(egui::Rect::from_min_size(egui::pos2(rect.center().x-width/2.0,rect.center().y-24.0),egui::vec2(width,60.0)))
-                        .layout(egui::Layout::top_down(egui::Align::Center)));
-                    choices.colored_label(MUTED, crate::tr!("Starte mit prompten ..."));
-                    choices.add_space(8.0);
-                    crate::directs::initial_choices(Some(&mut choices),self,index,direct);
+                    crate::directs::show_initial_choices(&mut status, self, index, direct);
                 } else {
                     status.centered_and_justified(|ui| { ui.colored_label(MUTED, crate::tr!("Starte mit prompten ...")); });
                 }

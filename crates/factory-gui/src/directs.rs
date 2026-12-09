@@ -79,7 +79,48 @@ pub(crate) fn finish_menu(ui: &mut egui::Ui, app: &mut App, direct: &Direct) {
     }
 }
 
-pub(crate) fn initial_choices(ui: Option<&mut egui::Ui>, app: &mut App, index: usize, direct: &Direct) -> Option<DirectSelection> {
+pub(crate) fn show_initial_choices(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct) {
+    const GAP: f32 = 8.0;
+    let viewport = ui.max_rect();
+    let width = viewport.width().min(420.0);
+    let padding = ui.spacing().button_padding;
+    let mcp_width = ui.painter().layout_no_wrap("MCPs".into(),
+        egui::TextStyle::Button.resolve(ui.style()), MUTED).size().x + 2.0 * padding.x;
+    let control_height = ui.text_style_height(&egui::TextStyle::Button).max(ui.spacing().icon_width)
+        + 2.0 * padding.y;
+    // Both dropdowns keep room for their value and caret. Stack the controls
+    // when the transcript is too narrow for the full row.
+    let stacked = width < 2.0 * 132.0 + mcp_width + 2.0 * GAP;
+    let height = control_height.max(ui.spacing().interact_size.y);
+    let hint_height = ui.text_style_height(&egui::TextStyle::Body);
+    let controls_height = if stacked { 3.0 * height + 2.0 * GAP } else { height };
+    let top = (viewport.center().y - (hint_height + GAP + controls_height) / 2.0).max(viewport.top());
+    let rect = |x, y, w, h| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+    let left = viewport.center().x - width / 2.0;
+    let mut hint = ui.new_child(egui::UiBuilder::new().id_salt("direct-start-hint")
+        .max_rect(rect(left, top, width, hint_height))
+        .layout(egui::Layout::top_down(egui::Align::Center)));
+    hint.add(egui::Label::new(egui::RichText::new(crate::tr!("Starte mit prompten ...")).color(MUTED)).truncate());
+
+    let row_top = top + hint_height + GAP;
+    let dropdown_width = if stacked { width.min(220.0) } else { (width - mcp_width - 2.0 * GAP) / 2.0 };
+    let slots = if stacked {
+        [dropdown_width, dropdown_width, mcp_width.min(width)].map(|w| (viewport.center().x - w / 2.0, w))
+    } else {
+        [(left, dropdown_width), (left + dropdown_width + GAP, dropdown_width), (left + width - mcp_width, mcp_width)]
+    };
+    let controls = std::array::from_fn(|i| {
+        let (x, w) = slots[i];
+        let y = row_top + if stacked { i as f32 * (height + GAP) } else { 0.0 };
+        let mut cell = ui.new_child(egui::UiBuilder::new().id_salt(("direct-start-control", i))
+            .max_rect(rect(x, y, w, height)).layout(egui::Layout::top_down(egui::Align::Min)));
+        cell.spacing_mut().interact_size.y = height;
+        cell
+    });
+    initial_choices(Some(controls), app, index, direct);
+}
+
+fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize, direct: &Direct) -> Option<DirectSelection> {
         if direct.selection.is_some() || direct.state != DirectState::Open { return None; }
         let s = app.snapshot.clone()?;
         let project = s.projects.iter().find(|p| p.id == direct.project_id)?;
@@ -92,30 +133,39 @@ pub(crate) fn initial_choices(ui: Option<&mut egui::Ui>, app: &mut App, index: u
             .or_else(|| runners.first().map(|r| r.id));
         let mut options = std::mem::take(&mut app.tabs[index].direct_options);
         let selected = options.runner.or(default);
-        if let Some(ui) = ui {
+        if let Some([mut runner_ui, mut model_ui, mut mcps_ui]) = controls {
             let blocked = design::offline(app.online).or(design::pending(pending(app, &format!("/v1/directs/{}/prompt", direct.id))));
-            ui.add_enabled_ui(blocked.is_none(), |ui| ui.horizontal(|ui| {
-            let runner = egui::ComboBox::from_id_salt(("direct-runner", direct.id))
-                .selected_text(runners.iter().find(|r| Some(r.id) == selected).map_or(crate::tr!("Kein verfügbarer Runner"), |r| r.name.as_str()))
-                .show_ui(ui, |ui| {
-                    for runner in &runners {
-                        if design::navigation_row(ui, &runner.name, selected == Some(runner.id), None).clicked() {
-                            options.runner = Some(runner.id);
-                            ui.close();
+            let runner_name = runners.iter().find(|r| Some(r.id) == selected)
+                .map_or(crate::tr!("Kein verfügbarer Runner"), |r| r.name.as_str());
+            let runner_width = runner_ui.available_width();
+            runner_ui.add_enabled_ui(blocked.is_none(), |ui| {
+                let runner = egui::ComboBox::from_id_salt(("direct-runner", direct.id))
+                    .selected_text(runner_name)
+                    .width(runner_width)
+                    .wrap_mode(egui::TextWrapMode::Truncate)
+                    .show_ui(ui, |ui| {
+                        for runner in &runners {
+                            if design::navigation_row(ui, &runner.name, selected == Some(runner.id), None)
+                                .on_hover_text(&runner.name).clicked() {
+                                options.runner = Some(runner.id);
+                                ui.close();
+                            }
                         }
-                    }
-                }).response.on_hover_text("Runner").on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui.allocate_ui(egui::vec2(ui.available_width().min(190.0), 0.0), |ui| {
-                crate::model_settings::choice(ui, ("direct-model", direct.id), &app.models.ready_catalog(), &mut options.model, "Default", blocked);
+                    }).response.on_hover_text(runner_name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                design::disabled_tooltip(runner, blocked);
             });
-            design::disabled_tooltip(runner, blocked);
-            let mcps = egui::containers::menu::MenuButton::new("MCPs")
-                .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
-                .ui(ui, |ui| {
-                    crate::mcp_settings::task_choices(ui, app, direct.project_id, &mut options.mcps);
-                }).0.on_hover_cursor(egui::CursorIcon::PointingHand);
-            design::disabled_tooltip(mcps, blocked);
-            }));
+            let model_width = model_ui.available_width();
+            crate::model_settings::choice_with_width(&mut model_ui, ("direct-model", direct.id),
+                &app.models.ready_catalog(), &mut options.model, "Default", blocked, model_width);
+            let mcps_size = mcps_ui.available_size();
+            mcps_ui.add_enabled_ui(blocked.is_none(), |ui| {
+                let mcps = egui::containers::menu::MenuButton::from_button(egui::Button::new("MCPs").min_size(mcps_size).truncate())
+                    .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+                    .ui(ui, |ui| {
+                        crate::mcp_settings::task_choices(ui, app, direct.project_id, &mut options.mcps);
+                    }).0.on_hover_cursor(egui::CursorIcon::PointingHand);
+                design::disabled_tooltip(mcps, blocked);
+            });
         }
         let selection = options.runner.or(default).filter(|id| runners.iter().any(|r| r.id == *id))
             .map(|runner_id| DirectSelection { runner_id, model: options.model.clone(), optional_mcps: options.mcps.clone() });

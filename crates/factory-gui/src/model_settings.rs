@@ -288,13 +288,26 @@ pub fn choice(
     inherited: &str,
     blocked: Option<&str>,
 ) -> bool {
+    let width = ui.available_width().clamp(132.0, 420.0);
+    choice_with_width(ui, id, catalog, value, inherited, blocked, width)
+}
+
+pub(crate) fn choice_with_width(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash,
+    catalog: &[ModelAccess],
+    value: &mut Option<ModelSelection>,
+    inherited: &str,
+    blocked: Option<&str>,
+    width: f32,
+) -> bool {
     let mut changed = false;
     let selected = value
         .as_ref()
         .map_or_else(|| inherited.into(), |model| label(catalog, model));
     let response = ui.add_enabled_ui(blocked.is_none(), |ui| egui::ComboBox::from_id_salt(id)
         .selected_text(&selected)
-        .width(ui.available_width().clamp(132.0, 420.0))
+        .width(width)
         .wrap_mode(egui::TextWrapMode::Truncate)
         .show_ui(ui, |ui| {
             ui.set_width(ui.available_width().max(180.0));
