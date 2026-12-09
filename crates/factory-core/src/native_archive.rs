@@ -12,9 +12,9 @@
 //! open. A read-only rs9tm schema-72 census confirms five native text attributes:
 //! itemId, responseId, serviceTier, phase, reasoningEncryptedContent. These have
 //! fixed columns at message/content-part level, preserving absent/null/empty
-//! shapes and exact string bytes. Every other provider-native key or non-text
-//! variant still fails closed. Fixtures contain synthetic values, never captured
-//! provider reasoning. This does not claim coverage of future provider variants.
+//! shapes and exact string bytes. Any other `native` shape (e.g. Claude Agent's
+//! rateLimit or messageID) is kept whole in open typed value rows instead.
+//! Fixtures contain synthetic values, never captured provider reasoning.
 use serde_json::Value;
 use std::fmt;
 
@@ -57,6 +57,9 @@ impl std::error::Error for AdapterError {}
 pub struct NativeArchiveMessage(Value);
 impl NativeArchiveMessage {
     pub fn from_wire(value:&Value)->Result<Self,AdapterError> {
+        if value.get(tool_payload::NATIVE_FIELD).is_some() {
+            return Err(missing(&format!("message.{}",tool_payload::NATIVE_FIELD),"field"));
+        }
         validate_record(0,&tool_payload::encode(value),"message")?;
         if let Some(kind)=value.get("type").and_then(Value::as_str) {
             if !["agent-switched","model-switched","location-switched","user","synthetic",
@@ -309,7 +312,7 @@ mod tests {
         }
     }
     #[test]
-    fn observed_provider_native_attributes_use_closed_lossless_text_fields() {
+    fn observed_provider_native_attributes_use_closed_lossless_text_fields_and_others_stay_open() {
         let value=json!({"id":"msg_fixture_native","type":"assistant",
             "native":{"responseId":"resp_fixture","serviceTier":"default"},
             "content":[
@@ -326,7 +329,10 @@ mod tests {
             json!({"itemId":{"unsupported":"object"}}),
             json!({"reasoningEncryptedContent":["unsupported"]}),
         ] {
-            assert!(NativeArchiveMessage::from_wire(&json!({"id":"msg_fixture","native":native})).is_err());
+            let value=json!({"id":"msg_fixture","native":native});
+            let stored=NativeArchiveMessage::from_wire(&value).unwrap().to_storage();
+            assert!(stored.get("native").is_none());
+            assert!(crate::native_value_exact_eq(&value,NativeArchiveMessage::from_storage(&stored).unwrap().as_wire()));
         }
     }
     #[test]
@@ -397,11 +403,6 @@ mod tests {
     #[test]
     fn unknown_adapters_fail_without_discarding_originals() {
         for value in [
-            json!({"id":"msg","native":{"providerRecord":{"a":1}}}),
-            json!({"id":"msg","content":[{"type":"text","text":"keep","native":{"unregistered":1}}]}),
-            json!({"id":"msg","content":[{"type":"reasoning","text":"keep","native":{"unregistered":1}}]}),
-            json!({"id":"msg","content":[{"type":"tool","name":"read","native":{"unregistered":1},
-                "state":{"status":"streaming","input":"original"}}]}),
             json!({"id":"msg","metadata":{"unknown":true}}),
             json!({"id":"msg","type":"future"}),
         ] {

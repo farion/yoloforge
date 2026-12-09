@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 28;
+pub(crate) const SCHEMA_VERSION: u32 = 29;
 
 mod storage;
 mod checkpoints;
@@ -177,6 +177,10 @@ impl Journal {
         if version < 28 {
             archive_outbox::migrate_generic_storage(&tx)?;
             tx.execute_batch("PRAGMA user_version=28")?;
+        }
+        if version < 29 {
+            archive_outbox::migrate_native_payload(&tx)?;
+            tx.execute_batch("PRAGMA user_version=29")?;
         }
         let json_artifacts: i64 = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",
