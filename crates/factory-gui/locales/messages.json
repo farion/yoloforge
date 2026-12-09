@@ -108,7 +108,6 @@
   "Auf anderem Runner neu starten …": ["Auf anderem Runner neu starten …", "Restart on another runner …"],
   "Intent neu starten": ["Intent neu starten", "Restart Intent"],
   "Projektwissen hinzufügen": ["Projektwissen hinzufügen", "Add project knowledge"],
-  "Erste Seite": ["Erste Seite", "First page"],
   "Die Suche darf höchstens 512 Bytes enthalten.": ["Die Suche darf höchstens 512 Bytes enthalten.", "Search must not exceed 512 bytes."],
   "Nur dieses Projekt": ["Nur dieses Projekt", "This project only"],
   "Fehler": ["Fehler", "Error"],
@@ -291,7 +290,6 @@
   "Der Abruf wird wiederholt.": ["Der Abruf wird wiederholt.", "The app will retry."],
   "Für automatische Listen ist ein Factory-Server-Update erforderlich.": ["Für automatische Listen ist ein Factory-Server-Update erforderlich.", "Automatic lists require a Factory server update."],
   "Vorherige Seite": ["Vorherige Seite", "Previous page"],
-  "Nächste Seite": ["Nächste Seite", "Next page"],
   "Bereits auf der ersten Seite.": ["Bereits auf der ersten Seite.", "Already on the first page."],
   "Keine weitere Seite.": ["Keine weitere Seite.", "No further page."],
   "Ältere Läufe laden": ["Ältere Läufe laden", "Load older runs"],
@@ -4255,14 +4253,11 @@
     "Weniger anzeigen",
     "Show less"
   ],
-  "{} weitere Aufgaben": [
+  "{} weitere Intents": [
     "{} weitere Intents",
     "{} more Intents"
   ],
-  "{} weitere Intents insgesamt": ["{} weitere Intents insgesamt", "{} more Intents in total"],
-  "{} weitere Intents auf dieser Seite": ["{} weitere Intents auf dieser Seite", "{} more Intents on this page"],
-  "Keine Intents auf dieser Seite": ["Keine Intents auf dieser Seite", "No Intents on this page"],
-  "Kacheln dieser Seite aufklappen": ["Kacheln dieser Seite aufklappen", "Expand cards on this page"],
+  "Keine Intents": ["Keine Intents", "No Intents"],
   "Aufgabenstapel zuklappen": [
     "Intent-Stapel zuklappen",
     "Collapse Intent stack"

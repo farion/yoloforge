@@ -551,8 +551,7 @@ fn lanes<'a>(s: &'a Snapshot, _state: &FlowState, project: Option<ProjectId>) ->
     }
     for lane in &mut result {
         if lane.stage == Stage::Result {
-            // Match the server's Overview page order so a previously unseen
-            // result from beyond the page boundary can only join at the end.
+            // Show the newest results first with a stable order for equal timestamps.
             lane.cards.sort_by_key(|c| std::cmp::Reverse((c.ticket.created_unix_ms, c.ticket.id)));
             continue;
         }
@@ -620,23 +619,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted)
         .map(|p| p.max_sessions);
     let project = Some(project);
-    let page = app.desktop_window.as_ref().filter(|(query, _, _, _, _)|
-        query.view == "overview" && query.project == project);
-    let counts = page.and(app.overview_counts);
-    let paged = page.is_some_and(|(query, next, _, _, _)| query.before_id.is_some() || next.is_some());
-    let page_anchor = page.and_then(|(query, _, _, _, _)| query.before_id.clone());
-    if let Some((query, next, _, _, _)) = page.cloned().filter(|_| paged) {
-        ui.horizontal(|ui| {
-            if query.before_id.is_some() && design::button(ui, egui::Button::new(crate::tr!("Erste Seite")), None).clicked() {
-                app.backend.revisit_desktop_page(crate::scroll_window::scope(query));
-            }
-            if let Some(next) = next {
-                if design::button(ui, egui::Button::new(crate::tr!("Nächste Seite")), None).clicked() {
-                    app.backend.next_desktop_page(Some(next), None);
-                }
-            }
-        });
-    }
     let lanes = lanes(&s, &app.factory_flow, project);
     let runs: BTreeMap<_, _> = lanes.iter()
         .flat_map(|lane| lane.cards.iter().take(lane.shown_count(&app.factory_flow)))
@@ -655,7 +637,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let mut task = None;
     let mut sync_project = None;
     egui::ScrollArea::both()
-        .id_salt(("factory-flow", project, page_anchor))
+        .id_salt(("factory-flow", project))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let inline_activity = |state: &FlowState, run: &RunnerCommand| {
@@ -669,7 +651,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let stride = card_width + design::FLOW_COLUMN_GAP;
             let preview_height = activity_height(ui);
             let card_heights: BTreeMap<_, _> = lanes.iter()
-                .flat_map(|lane| lane.cards.iter())
+                .flat_map(|lane| lane.cards.iter().take(lane.shown_count(&app.factory_flow)))
                 .map(|card| (card.ticket.id, card_height(ui, card, card_width)
                      + if runs.get(&card.ticket.id).is_some_and(|run| inline_activity(&app.factory_flow, run))
                     { preview_height } else { 0.0 }))
@@ -738,13 +720,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     Stroke::new(1.0_f32, design::SEPARATOR_COLOR),
                     egui::StrokeKind::Inside,
                 );
-                let total = counts.map(|counts| match lane.stage {
-                    Stage::Routing => counts.orchestrator,
-                    Stage::Execution => counts.implementer,
-                    Stage::Validation => counts.validation,
-                    Stage::Result => counts.acceptance,
-                });
-                let count = total.unwrap_or(lane.cards.len());
+                let count = lane.cards.len();
                 let title = match (lane.stage, implementation_limit) {
                     (Stage::Execution, Some(limit)) => format!("{} ({count}/{limit})", lane.title),
                     _ => format!("{} ({count})", lane.title),
@@ -775,26 +751,26 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     text(
                         ui,
                         origin + egui::vec2(12.0, 92.0),
-                        if paged { crate::tr!("Keine Intents auf dieser Seite") } else { crate::tr!("Keine Aufgaben") },
+                        crate::tr!("Keine Intents"),
                         13.0,
                         MUTED,
                         card_width - 24.0,
                     );
                 }
-                for (row, c) in lane.cards.iter().take(shown).enumerate() {
-                    let preceding_height: f32 = lane.cards.iter().take(row)
-                        .map(|card| card_heights[&card.ticket.id] + design::FLOW_CARD_GAP)
-                        .sum();
+                let mut row_top = 74.0;
+                for c in lane.cards.iter().take(shown) {
                     let target = origin - canvas.min
-                        + egui::vec2(
-                            0.0,
-                            74.0 + preceding_height,
-                        );
+                        + egui::vec2(0.0, row_top);
+                    let card_height = card_heights[&c.ticket.id];
+                    row_top += card_height + design::FLOW_CARD_GAP;
                     let position = app.factory_flow.position(c.ticket.id, lane.stage, target);
                     let rect = Rect::from_min_size(
                         canvas.min + position,
-                        egui::vec2(card_width, card_heights[&c.ticket.id]),
+                        egui::vec2(card_width, card_height),
                     );
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
                     let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
                     let run = runs.get(&c.ticket.id).copied();
                     let activity = app.factory_flow.activity_lines(run.map(|r| r.id));
@@ -831,6 +807,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         egui::vec2(card_width, 38.0),
                     );
                     // Equal-width stacked rows, not variable-width buttons.
+                    let toggle_label = if expanded { crate::tr!("Aufgabenstapel zuklappen") }
+                        else { crate::tr!("Aufgabenstapel aufklappen") };
                     let response = ui
                         .interact(
                             rect,
@@ -838,9 +816,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                             Sense::click(),
                         )
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(if expanded { crate::tr!("Aufgabenstapel zuklappen") }
-                            else if paged { crate::tr!("Kacheln dieser Seite aufklappen") }
-                            else { crate::tr!("Aufgabenstapel aufklappen") });
+                        .on_hover_text(toggle_label);
                     for inset in [0.0, 4.0, 8.0] {
                         let r = rect
                             .translate(egui::vec2(0.0, inset))
@@ -860,12 +836,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         rect.min + egui::vec2(12.0, 10.0),
                         &if expanded {
                             crate::tr!("Weniger anzeigen").into()
-                        } else if let Some(total) = total.filter(|&total| total > lane.cards.len()) {
-                            crate::tr!("{} weitere Intents insgesamt", total.saturating_sub(shown))
-                        } else if counts.is_none() && paged {
-                            crate::tr!("{} weitere Intents auf dieser Seite", lane.cards.len() - shown)
                         } else {
-                            crate::tr!("{} weitere Aufgaben", lane.cards.len() - shown)
+                            crate::tr!("{} weitere Intents", lane.cards.len() - shown)
                         },
                         13.0,
                         ui.visuals().text_color(),
@@ -875,13 +847,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         egui::WidgetInfo::labeled(
                             egui::WidgetType::Button,
                             true,
-                            if expanded {
-                                crate::tr!("Aufgabenstapel zuklappen")
-                            } else if paged {
-                                crate::tr!("Kacheln dieser Seite aufklappen")
-                            } else {
-                                crate::tr!("Aufgabenstapel aufklappen")
-                            },
+                            toggle_label,
                         )
                     });
                     if response.clicked() {
@@ -2570,7 +2536,7 @@ mod tests {
     }
 
     #[test]
-    fn overview_acceptance_keeps_order_when_the_server_page_refills() {
+    fn overview_acceptance_keeps_order_when_a_result_leaves() {
         let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
         let mut result = s.tickets[0].clone();
         result.status = TicketState::WaitingAcceptance;
@@ -2586,59 +2552,51 @@ mod tests {
         let order = |s: &Snapshot| lanes(s, &state, None)[Stage::Result as usize].cards.iter()
             .map(|card| card.ticket.id).collect::<Vec<_>>();
 
-        s.tickets = vec![second.clone(), first.clone()];
-        assert_eq!(order(&s), [first.id, second.id]);
+        s.tickets = vec![second.clone(), first.clone(), third.clone()];
+        assert_eq!(order(&s), [first.id, second.id, third.id]);
 
-        // The accepted result leaves; a higher-priority, older result arrives
-        // from the next page, but must not jump in front of the second card.
+        // The accepted result leaves; the older result's priority does not move it up.
         s.tickets[1].status = TicketState::Accepted;
-        s.tickets.insert(0, third.clone());
         assert_eq!(order(&s), [second.id, third.id]);
     }
 
     #[test]
-    fn overview_acceptance_count_falls_even_when_the_page_refills() {
+    fn overview_opens_only_the_selected_lane_stack_without_page_navigation() {
         crate::i18n::set_language(crate::i18n::Language::German);
-        use factory_protocol::desktop_reads::{OverviewCounts, PageCursor, ViewQuery, PAGE_SIZE};
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
-        let query = ViewQuery { view: "overview".into(), project: app.settings.project,
-            navigation_project: app.settings.project, overview_project: app.settings.project, ..Default::default() };
-        app.backend.set_desktop_scope(query.clone());
+        app.factory_flow.motion = false;
+        let project = app.settings.project.unwrap();
         let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
-        snapshot.projects.iter_mut().find(|p| Some(p.id) == query.project).unwrap().max_sessions = 8;
-        let publish = |app: &mut App, high, acceptance| {
-            let mut page = crate::scroll_window::tests::page(&snapshot, high);
-            page.overview_counts = Some(OverviewCounts { acceptance, implementer: 3, ..Default::default() });
-            for row in &mut page.rows {
-                row.status = TicketState::WaitingAcceptance;
-                row.project_id = query.project.unwrap();
-            }
-            page.snapshot.tickets = page.rows.iter().map(|row| row.list_ticket()).collect();
-            app.backend.emit_for_test(crate::backend::Event::DesktopView(query.clone(), page, vec![]));
-            app.receive();
-        };
-        let size = egui::vec2(1680.0, 1700.0);
-        for (high, acceptance) in [(100, 54), (99, 53)] {
-            publish(&mut app, high, acceptance);
-            assert_eq!(app.snapshot.as_ref().unwrap().tickets.len(), PAGE_SIZE);
-            let output = frame(&mut app, size, vec![]);
-            for expected in [format!("Warten auf Abnahme ({acceptance})"), "Implementer (3/8)".into(),
-                format!("{} weitere Intents insgesamt", acceptance - design::FLOW_VISIBLE_CARDS)] {
-                assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
-                    egui::Shape::Text(t) if t.galley.job.text == expected)), "missing {expected}");
-            }
-        }
-        let next: PageCursor = app.desktop_window.as_ref().unwrap().1.clone().unwrap();
-        let output = frame(&mut app, size, vec![]);
-        let button = output.shapes.iter().find_map(|entry| match &entry.shape {
-            egui::Shape::Text(t) if t.galley.job.text == "Nächste Seite" => Some(t.visual_bounding_rect()),
+        snapshot.projects.iter_mut().find(|p| p.id == project).unwrap().max_sessions = 8;
+        let template = snapshot.tickets[0].clone();
+        snapshot.tickets = (0..5).map(|i| Ticket {
+            id: TicketId::new(), project_id: project, status: TicketState::WaitingAcceptance,
+            created_unix_ms: i, ..template.clone()
+        }).collect();
+        let oldest = snapshot.tickets[0].id;
+        snapshot.tickets.push(Ticket {
+            id: TicketId::new(), project_id: project, status: TicketState::InProgress, ..template
+        });
+        app.snapshot = Some(snapshot.into());
+        let size = egui::vec2(1680.0, 1200.0);
+        let text_rect = |output: &egui::FullOutput, text: &str| output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.job.text == text => Some(t.visual_bounding_rect()),
             _ => None,
-        }).unwrap();
-        click(&mut app, size, button);
-        assert!(app.backend.desktop_query_is_current(&ViewQuery {
-            before_key:Some(next.sort_key),before_id:Some(next.id),..query
-        }));
+        });
+        let rendered = |app: &App| app.backend.context().data(|d|
+            d.get_temp::<Rect>(egui::Id::new(("test-flow-task", oldest))).is_some());
+        let output = frame(&mut app, size, vec![]);
+        assert!(text_rect(&output, "Warten auf Abnahme (5)").is_some());
+        assert!(text_rect(&output, "Implementer (1/8)").is_some());
+        assert!(text_rect(&output, "Nächste Seite").is_none());
+        assert!(text_rect(&output, "Erste Seite").is_none());
+        assert!(!rendered(&app));
+        click(&mut app, size, text_rect(&output, "2 weitere Intents").unwrap());
+        let expanded = frame(&mut app, size, vec![]);
+        assert!(rendered(&app));
+        assert!(text_rect(&expanded, "Weniger anzeigen").is_some());
+        assert!(text_rect(&expanded, "Implementer (1/8)").is_some());
     }
 
     #[test]

@@ -20,6 +20,43 @@ fn attach_project_details(projects: &mut [Project], details: &std::collections::
     }
 }
 
+async fn read_desktop_view<F>(
+    query: &desktop_reads::ViewQuery,
+    mut read: impl FnMut(desktop_reads::ViewQuery) -> F,
+) -> Result<(desktop_reads::ViewResponse, Option<std::net::IpAddr>), ClientError>
+where
+    F: std::future::Future<Output = Result<(desktop_reads::ViewResponse, Option<std::net::IpAddr>), ClientError>>,
+{
+    let (mut head, peer) = read(query.clone()).await?;
+    if query.view != "overview" {
+        return Ok((head, peer));
+    }
+
+    // Keep the wire requests bounded, but publish only a complete board.
+    // Starting at the head on every refresh also drops accepted or moved intents.
+    let mut pages = Vec::new();
+    let mut next = head.next.take();
+    let mut request = query.clone();
+    while let Some(cursor) = next {
+        request.before_key = Some(cursor.sort_key);
+        request.before_id = Some(cursor.id.clone());
+        let (mut page, _) = read(request.clone()).await?;
+        if page.snapshot.boot_id != head.snapshot.boot_id
+            || page.next.as_ref().is_some_and(|next| {
+                (next.sort_key, &next.id) >= (cursor.sort_key, &cursor.id)
+            })
+        {
+            return Err(ClientError::InvalidResponse);
+        }
+        next = page.next.take();
+        pages.push(page);
+    }
+    crate::scroll_window::merge_metadata(&mut head, pages.iter());
+    head.snapshot.commands.sort_by_key(|c| (c.created_unix_ms, c.id));
+    head.previous = None;
+    Ok((head, peer))
+}
+
 pub enum Event {
     SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>,String>),
     NotificationRead(u64, Box<Event>),
@@ -343,7 +380,10 @@ impl Backend {
                     }
                 }
                 let result=tokio::select! {
-                    result=client.desktop_view(&query)=>result,
+                    result=read_desktop_view(&query, |request| {
+                        let client = &client;
+                        async move { client.desktop_view(&request).await }
+                    })=>result,
                     changed=scope.changed()=>{
                         if changed.is_err() {break;}
                         first=true;
@@ -1237,6 +1277,31 @@ impl Backend {
 mod indexed_reads_tests {
     use super::*;
     use factory_protocol::desktop_reads::{PageCursor,ViewQuery};
+
+    #[tokio::test]
+    async fn overview_collects_every_transport_page_from_the_head() {
+        let snapshot = crate::scroll_window::tests::snapshot();
+        let query = ViewQuery { view: "overview".into(), project: Some(ProjectId::new()), ..Default::default() };
+        let older = CommandId::new();
+        let mut requests = Vec::new();
+        let mut pages = [100, 76, 52, 28, 25].map(|high| crate::scroll_window::tests::page(&snapshot, high));
+        pages[4].rows.retain(|row| row.created_unix_ms <= 4);
+        let oldest = pages[4].rows.last().unwrap().id;
+        pages[4].snapshot.intent_routing_commands.insert(oldest, older);
+        pages[4].next = None;
+        let mut pages = pages.into_iter();
+        let (board, _) = read_desktop_view(&query, |request| {
+            requests.push(request);
+            std::future::ready(Ok((pages.next().unwrap(), None)))
+        }).await.unwrap();
+        assert_eq!(board.rows.len(), 100, "overlapping rows must not be duplicated");
+        assert!(board.rows.iter().any(|row| row.id == oldest));
+        assert_eq!(board.snapshot.intent_routing_commands[&oldest], older);
+        assert!(board.next.is_none() && board.previous.is_none());
+        assert_eq!(requests[0], query);
+        assert_eq!(requests[1..].iter().map(|q| q.before_key.unwrap()).collect::<Vec<_>>(), [76, 52, 28, 4]);
+        assert!(requests.into_iter().all(|q| crate::scroll_window::scope(q) == query));
+    }
 
     #[test]
     fn overview_keeps_selected_project_details_without_a_content_project_filter() {

@@ -1,5 +1,5 @@
 //! A bounded window, not a growing history of rows or page cursors.
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use factory_protocol::desktop_reads::{ViewQuery, ViewResponse};
 
 pub(crate) const MAX_PAGES: usize = 3;
@@ -44,7 +44,8 @@ impl Window {
     }
 
     pub fn receive(&mut self, query: &ViewQuery, response: ViewResponse) -> ViewResponse {
-        // Overview displays one explicit page, not a merged scroll window.
+        // The backend already collects the full Overview. Do not retain it in
+        // the bounded, navigable list window.
         if query.view == "overview" {
             self.pages.clear();
             return response;
@@ -70,44 +71,7 @@ impl Window {
         }
         // Freshly fetched values win over cached duplicates. Only metadata from
         // these three pages is retained; no hidden detail or unbounded bookmarks.
-        for (_,page) in &self.pages {
-            macro_rules! rows {
-                ($target:expr,$source:expr,$key:ident) => {
-                    for row in $source {
-                        if !$target.iter().any(|known|known.$key==row.$key) {
-                            $target.push(row.clone());
-                        }
-                    }
-                };
-            }
-            rows!(merged.rows,&page.rows,id);
-            let (dst,src)=(&mut merged.snapshot,&page.snapshot);
-            rows!(dst.commands,&src.commands,id);
-            rows!(dst.streams,&src.streams,id);
-            rows!(dst.questions,&src.questions,id);
-            rows!(dst.intent_problems,&src.intent_problems,ticket_id);
-            rows!(dst.directs,&src.directs,id);
-            rows!(dst.controls,&src.controls,stream_id);
-            rows!(dst.session_closures,&src.session_closures,root_command_id);
-            rows!(dst.compactions,&src.compactions,command_id);
-            rows!(dst.runtime_terminations,&src.runtime_terminations,command_id);
-            for id in &src.manual_sessions {
-                if !dst.manual_sessions.contains(id) {dst.manual_sessions.push(*id);}
-            }
-            macro_rules! map {
-                ($target:expr,$source:expr) => {
-                    for (id,value) in $source {$target.entry(id.clone()).or_insert_with(||value.clone());}
-                };
-            }
-            map!(dst.token_totals.by_execution,&src.token_totals.by_execution);
-            map!(dst.token_totals.by_session,&src.token_totals.by_session);
-            map!(dst.session_titles,&src.session_titles);
-            map!(dst.session_activity_unix_ms,&src.session_activity_unix_ms);
-            map!(dst.command_failed_unix_ms,&src.command_failed_unix_ms);
-            map!(dst.intent_routing_commands,&src.intent_routing_commands);
-            map!(dst.intent_session_activity,&src.intent_session_activity);
-            map!(dst.editable_tasks,&src.editable_tasks);
-        }
+        merge_metadata(&mut merged, self.pages.iter().map(|(_, page)| page));
         merged.rows.sort_by_key(|row|std::cmp::Reverse((row.created_unix_ms,row.id)));
         merged.snapshot.commands.sort_by_key(|c|(c.created_unix_ms,c.id));
         if let Some((_,first))=self.pages.front() {merged.previous=first.previous.clone();}
@@ -116,6 +80,55 @@ impl Window {
             merged.next_sequence=last.next_sequence;
         }
         merged
+    }
+}
+
+/// Keep the first occurrence of metadata shared by multiple responses.
+pub(crate) fn merge_metadata<'a>(
+    merged: &mut ViewResponse,
+    pages: impl Iterator<Item = &'a ViewResponse> + Clone,
+) {
+    macro_rules! rows {
+        ($target:expr, $source:expr, $key:ident) => {
+            let mut seen: HashSet<_> = $target.iter().map(|row| row.$key).collect();
+            for row in pages.clone().flat_map($source) {
+                if seen.insert(row.$key) {
+                    $target.push(row.clone());
+                }
+            }
+        };
+    }
+    rows!(merged.rows, |page| &page.rows, id);
+    let dst = &mut merged.snapshot;
+    rows!(dst.commands, |page| &page.snapshot.commands, id);
+    rows!(dst.streams, |page| &page.snapshot.streams, id);
+    rows!(dst.questions, |page| &page.snapshot.questions, id);
+    rows!(dst.intent_problems, |page| &page.snapshot.intent_problems, ticket_id);
+    rows!(dst.directs, |page| &page.snapshot.directs, id);
+    rows!(dst.controls, |page| &page.snapshot.controls, stream_id);
+    rows!(dst.session_closures, |page| &page.snapshot.session_closures, root_command_id);
+    rows!(dst.compactions, |page| &page.snapshot.compactions, command_id);
+    rows!(dst.runtime_terminations, |page| &page.snapshot.runtime_terminations, command_id);
+    let mut seen: HashSet<_> = dst.manual_sessions.iter().copied().collect();
+    dst.manual_sessions.extend(pages.clone().flat_map(|page| &page.snapshot.manual_sessions)
+        .copied().filter(|id| seen.insert(*id)));
+    macro_rules! map {
+        ($target:expr, $source:expr) => {
+            for (id, value) in $source {
+                $target.entry(id.clone()).or_insert_with(|| value.clone());
+            }
+        };
+    }
+    for page in pages {
+        let src = &page.snapshot;
+        map!(dst.token_totals.by_execution,&src.token_totals.by_execution);
+        map!(dst.token_totals.by_session,&src.token_totals.by_session);
+        map!(dst.session_titles,&src.session_titles);
+        map!(dst.session_activity_unix_ms,&src.session_activity_unix_ms);
+        map!(dst.command_failed_unix_ms,&src.command_failed_unix_ms);
+        map!(dst.intent_routing_commands,&src.intent_routing_commands);
+        map!(dst.intent_session_activity,&src.intent_session_activity);
+        map!(dst.editable_tasks,&src.editable_tasks);
     }
 }
 
@@ -149,7 +162,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn snapshot() -> factory_protocol::Snapshot {
+    pub(crate) fn snapshot() -> factory_protocol::Snapshot {
         serde_json::from_value(serde_json::json!({
             "protocol_version":1,"server_version":"test","boot_id":BootId::new(),"revision":1,"runners":[]
         })).unwrap()
