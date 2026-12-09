@@ -97,10 +97,12 @@ pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
     }
 }
 
-fn intent_list_metadata(ui: &mut egui::Ui, attachments: usize, created_unix_ms: u64) {
+fn intent_list_metadata(ui: &mut egui::Ui, attachments: usize, created_unix_ms: u64,
+    milestones: design::IntentMilestones, animate: bool,
+) {
     let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
     let text = format!("{attachments} {unit} · {}", timestamp(created_unix_ms));
-    design::intent_list_metadata(ui, text);
+    design::intent_list_footer(ui, text, milestones, animate);
 }
 
 fn session_menu_item(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> egui::Response {
@@ -1296,7 +1298,8 @@ impl App {
                             }
                             let attachments = self.desktop_attachments.get(&t.id).copied()
                                 .unwrap_or(t.images.len() + t.files.len());
-                            intent_list_metadata(ui, attachments, t.created_unix_ms);
+                            intent_list_metadata(ui, attachments, t.created_unix_ms,
+                                crate::overview::intent_milestones(&s, t), self.online && self.factory_flow.motion);
                         });
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-card", t.id)), card.rect));
@@ -1470,8 +1473,11 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| tokens.show(ui));
                 }
             });
-             let _ = design::intent_list_preview(ui, &row.preview, 1);
-             intent_list_metadata(ui, row.attachment_count, row.created_unix_ms);
+            let _ = design::intent_list_preview(ui, &row.preview, 1);
+            let footer_gap = ui.min_rect().bottom() - ui.next_widget_position().y - design::intent_footer_height(ui);
+            if footer_gap > 0.0 { ui.add_space(footer_gap); }
+            intent_list_metadata(ui, row.attachment_count, row.created_unix_ms,
+                design::IntentMilestones::new(row.status, false), false);
         });
         if clickable && card.clicked() {
             if snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {

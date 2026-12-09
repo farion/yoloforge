@@ -6421,6 +6421,9 @@ fn check_task_list_layout(size: egui::Vec2) {
     assert!((preview.pos.x + preview.galley.job.wrap.max_width - pills.right()).abs() < 1.0);
     assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
     let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
+    let milestone = painted_text(egui_phosphor::regular::PLUGS_CONNECTED).visual_bounding_rect();
+    assert!(metadata.right() < milestone.left());
+    assert!(card.contains_rect(milestone) && card.bottom() - milestone.bottom() < 20.0);
     let (_, border, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
         if r.rect == card && r.fill == crate::design::FLOW_TASK_FILL.gamma_multiply(0.8))),

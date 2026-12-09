@@ -10,6 +10,26 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void intentMilestonesFollowCurrentWorkAndStopWhileWaiting() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject("""
+            {"commands":[{"id":"git","state":"accepted","agent_spec":{"role":"merger"}}]}
+            """));
+        JSONObject ticket=new JSONObject();
+        IntentState[] states={IntentState.Draft,IntentState.Backlog,IntentState.InProgress,
+            IntentState.ValidationQueued,IntentState.Validating,IntentState.ReworkQueued,
+            IntentState.IntegrationQueued,IntentState.TargetMainPending,IntentState.WaitingAcceptance,
+            IntentState.TargetMainConfirmed,IntentState.Accepted};
+        int[] completed={0,1,1,2,2,1,3,3,4,4,5};
+        boolean[] working={false,false,true,false,true,false,false,true,false,false,false};
+        for(int i=0;i<states.length;i++){
+            ticket.put("status",states[i].code);
+            assertEquals(states[i].code,completed[i],states[i].completedMilestones);
+            assertEquals(states[i].code,working[i],flow.milestoneWorking(ticket));
+        }
+        ticket.put("status",IntentState.IntegrationQueued.code).put("execution_command","git");
+        assertTrue(flow.milestoneWorking(ticket));
+    }
+
     @Test public void factoryAgentsAreReadOnlyButImplementerAndEngineerAreNot(){
         assertEquals("Integrator",IntentFlow.factoryAgentName("merger"));
         assertEquals("Orchestrator",IntentFlow.factoryAgentName("orchestrator-question"));

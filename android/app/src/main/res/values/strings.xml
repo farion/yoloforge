@@ -1,4 +1,14 @@
 <resources>
+    <string name="milestone_queued">Eingereiht</string>
+    <string name="milestone_implemented">Implementiert</string>
+    <string name="milestone_reviewed">Gereviewed</string>
+    <string name="milestone_integrated">Integriert</string>
+    <string name="milestone_accepted">Abgenommen</string>
+    <string name="milestone_complete">Erfüllt</string>
+    <string name="milestone_not_needed">Nicht nötig</string>
+    <string name="milestone_working">In Bearbeitung</string>
+    <string name="milestone_open">Offen</string>
+    <string name="milestone_summary">%1$s: %2$s</string>
     <string name="page_title">YoloForge · %1$s</string>
     <string name="attached_images">%1$d Bilder angehaengt</string>
     <string name="open_code_thinking">Überlege …</string>
