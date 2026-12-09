@@ -1797,7 +1797,7 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
                     && rect.rect.expand(1.0).contains_rect(submit))));
             let phase = ctx.data(|d| d.get_temp::<egui::Rect>(
                 egui::Id::new(("test-session-role", "Discussion")))).unwrap();
-            assert!((transcript.top() - phase.bottom() - 4.0).abs() <= 1.0,
+            assert!((transcript.top() - phase.bottom()).abs() <= 1.0,
                 "No extra strip between phase tabs and transcript: {transcript:?} vs {phase:?}");
             assert!(completed_turn.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK
