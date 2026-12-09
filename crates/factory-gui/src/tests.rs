@@ -2918,6 +2918,22 @@ fn factory_and_read_only_sessions_do_not_offer_a_prompt_target() {
 }
 
 #[test]
+fn runner_start_failure_shows_concrete_cause_without_a_custom_message() {
+    let mut app = fixture();
+    let diagnostic = "Factory-OpenCode kann 127.0.0.1:44405 nicht öffnen: Address already in use (os error 98)";
+    app.backend.emit_for_test(crate::backend::Event::LocalRunners(crate::local_runners::Report {
+        runners: None,
+        outcome: crate::local_runners::Outcome::Failed {
+            diagnostic: diagnostic.into(), message: None,
+        },
+    }));
+    app.receive();
+    assert_eq!(app.notices.last().unwrap().0, diagnostic);
+    assert_eq!(app.notices.last().unwrap().2, crate::app::ToastKind::Error);
+    assert_eq!(app.action_errors.last().unwrap().1, diagnostic);
+}
+
+#[test]
 fn runner_failures_remain_in_diagnostics_after_successful_factory_polls() {
     let mut app = fixture();
     let snapshot = app.snapshot.as_ref().unwrap().as_ref().clone();
