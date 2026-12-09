@@ -367,6 +367,8 @@ pub struct NavigationCounts {
     pub working_sessions: usize,
     pub activity_working: usize,
     pub activity_open: usize,
+    #[serde(default)]
+    pub working_agents: Option<usize>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -518,6 +520,7 @@ mod tests {
                 overview_waiting_acceptance: false,
                 project_id:ProjectId::new(),intents:1_000_000,drafts:100_000,
                 working_sessions:10_000,activity_working:10_000,activity_open:10_000,
+                working_agents:Some(10_000),
                 sync_attention:true,
             }),
             previous: None,

@@ -445,7 +445,7 @@ impl App {
                                      let queue = self.settings.offline_tasks.iter().filter(|t|
                                          t.draft.server == self.server && Some(t.draft.project) == self.settings.project).count();
                                       (vec![(queue, BLUE)], crate::tr!("{queue} lokal vorbereitet", queue = queue))
-                                  } else if page == Page::Sessions && !self.online {
+                                   } else if matches!(page, Page::Sessions | Page::ProjectActivity) && !self.online {
                                       (Vec::new(), String::new())
                                   } else {
                                      snapshot.as_deref().zip(self.settings.project).map_or_else(
@@ -3997,7 +3997,7 @@ fn indexed_navigation_badges(n: &factory_protocol::desktop_reads::NavigationCoun
     let rows=match page {
         Page::Tasks=>vec![(n.intents,BLUE,TaskBucket::Current.title()),(n.drafts,MUTED,TaskBucket::Draft.title())],
         Page::Sessions=>vec![(n.working_sessions,BLUE,crate::tr!("Arbeitende Sessions"))],
-        Page::ProjectActivity=>vec![(n.activity_working,BLUE,"Working"),(n.activity_open,crate::app::PURPLE,crate::tr!("Wartet auf Technik"))],
+        Page::ProjectActivity=>vec![(n.working_agents.unwrap_or(n.activity_working),BLUE,crate::tr!("Arbeitende Agenten"))],
         _=>vec![],
     };
     let hint=rows.iter().filter(|(count,_,_)|*count>0)
@@ -4008,6 +4008,16 @@ fn indexed_navigation_badges(n: &factory_protocol::desktop_reads::NavigationCoun
         else { badges.push((count,color)); }
     }
     (badges,hint)
+}
+
+#[test]
+fn agents_navigation_hides_zero_even_with_waiting_activity() {
+    let mut counts = factory_protocol::desktop_reads::NavigationCounts {
+        working_agents: Some(0), activity_working: 2, activity_open: 3, ..Default::default()
+    };
+    assert_eq!(indexed_navigation_badges(&counts, Page::ProjectActivity), (vec![], String::new()));
+    counts.working_agents = None; // Older servers only report the previous activity scope.
+    assert_eq!(indexed_navigation_badges(&counts, Page::ProjectActivity).0, vec![(2, BLUE)]);
 }
 
 fn project_navigation_badges_with_archive(
@@ -4049,10 +4059,11 @@ fn project_navigation_badges_with_archive(
                 count((crate::tr!("Arbeitende Sessions"), BLUE));
             }
         }
-        Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
+         Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
             sessions_for_page(s, project, page).iter()
                 .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived))
-                .map(|c| session_list_pill(s, page, c, None))
+                 .map(|c| session_list_pill(s, page, c, None))
+                 .filter(|(_, color)| page != Page::ProjectActivity || *color == BLUE)
                 .for_each(&mut count);
         }
         _ => {}

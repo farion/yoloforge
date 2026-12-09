@@ -35701,6 +35701,17 @@
           "activity_open": {
             "type": "integer",
             "minimum": 0
+          },
+          "working_agents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

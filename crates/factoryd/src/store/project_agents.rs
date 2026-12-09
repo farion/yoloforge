@@ -4,7 +4,7 @@ use factory_protocol::project_agents::{AgentSession, Assignment, CleanupStatus, 
 // Current assignments, not recent command history. A question keeps its
 // Implementer assigned; a queued Intent or one handed to Review does not.
 const ASSIGNMENTS: &str = "SELECT t.id,COALESCE(t.intent_title,t.title),t.key,a.role,
-        p.phase IS DISTINCT FROM 'waiting_input'
+        p.phase IS DISTINCT FROM 'waiting_input' AS working
     FROM tickets t
     JOIN commands c ON c.id=t.execution_command OR c.id=(SELECT v.reviewer_id FROM validations v
         WHERE v.ticket_id=t.id ORDER BY v.rowid DESC LIMIT 1)
@@ -15,8 +15,7 @@ const ASSIGNMENTS: &str = "SELECT t.id,COALESCE(t.intent_title,t.title),t.key,a.
       AND c.state='accepted' AND c.kind='run_agent'
       AND ((COALESCE(a.role,'')='' AND c.id=t.execution_command AND NOT COALESCE(a.discussion,false)
           AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued'))
-        OR (a.role='reviewer' AND factory_intent_lifecycle(t.status)='validating'))
-    ORDER BY t.rowid DESC";
+         OR (a.role='reviewer' AND factory_intent_lifecycle(t.status)='validating'))";
 
 const ROLE: &str = "CASE a.role
         WHEN 'orchestrator-question' THEN 'orchestrator'
@@ -33,9 +32,11 @@ const TURNS: &str = "SELECT {role} AS role,
         OR (a.role='merger' AND c.runner_id=$2 AND NOT a.direct_merge_prompt)
         OR (a.role='release-agent' AND EXISTS(SELECT 1 FROM release_agents ra JOIN directs d ON d.id=ra.direct_id WHERE d.stream_id=s.id)))";
 
-const SESSIONS: &str = "WITH turns AS ({turns}), roots AS (
+const SESSION_HEADS: &str = "SELECT * FROM ({turns}) turns
+    WHERE turn=1 AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions d WHERE d.root_id=turns.root)";
+const SESSIONS: &str = "WITH roots AS (
     SELECT *, ROW_NUMBER() OVER (PARTITION BY role ORDER BY (state IN ('accepted','pending')) DESC,rowid DESC) AS rank
-    FROM turns WHERE turn=1 AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions d WHERE d.root_id=turns.root)
+    FROM ({heads}) heads
 )
 SELECT role,root,id,CASE WHEN state='accepted' AND phase='waiting_input' THEN 'waiting_input'
     WHEN state='accepted' AND phase='finalizing' THEN 'finalizing'
@@ -75,13 +76,28 @@ pub(super) fn deleting(tx: &Connection, root: CommandId) -> Result<bool> {
         [root.to_string()], |row| row.get(0))?)
 }
 
+fn session_heads_sql() -> String {
+    SESSION_HEADS.replace("{turns}", &TURNS.replace("{role}", ROLE))
+}
+
+pub(super) fn working_count(db: &Connection, project: ProjectId) -> Result<usize> {
+    // Count the same live assignments and session heads as the Agents page,
+    // without loading its history or cleanup details into the navigation response.
+    let heads = session_heads_sql();
+    Ok(db.query_row(&format!("SELECT
+        (SELECT count(*) FROM (SELECT DISTINCT id,role FROM ({ASSIGNMENTS}) assignments
+            WHERE working) active_assignments) +
+        (SELECT count(*) FROM ({heads}) sessions WHERE state='accepted' AND phase IS DISTINCT FROM 'waiting_input')"),
+        params![project.to_string(), FACTORY_EXECUTOR_ID], |row| row.get(0))?)
+}
+
 impl Store {
     pub fn project_agents(&self, project: ProjectId) -> Result<ProjectAgents> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         super::relational::load_project(&tx, project)?;
         let mut result = ProjectAgents::default();
-        for row in tx.prepare(ASSIGNMENTS)?.query_map([project.to_string()], |row| {
+        for row in tx.prepare(&format!("{ASSIGNMENTS} ORDER BY t.rowid DESC"))?.query_map([project.to_string()], |row| {
             Ok((Assignment { id: row.get::<_, String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 title: row.get(1)?, key: row.get(2)?, working: row.get(4)? }, row.get::<_,Option<String>>(3)?))
         })? {
@@ -89,8 +105,7 @@ impl Store {
             let list = if role.as_deref()==Some("reviewer") {&mut result.reviewer} else {&mut result.implementer};
             if !list.iter().any(|a| a.id==assignment.id) { list.push(assignment); }
         }
-        let turns = TURNS.replace("{role}", ROLE);
-        result.sessions = tx.prepare(&SESSIONS.replace("{turns}", &turns))?.query_map(params![project.to_string(), FACTORY_EXECUTOR_ID], |row| {
+        result.sessions = tx.prepare(&SESSIONS.replace("{heads}", &session_heads_sql()))?.query_map(params![project.to_string(), FACTORY_EXECUTOR_ID], |row| {
             Ok(AgentSession {role: row.get(0)?,
                 root: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
                 latest: row.get::<_,String>(2)?.parse().map_err(|_|pg::Error::Conversion)?,

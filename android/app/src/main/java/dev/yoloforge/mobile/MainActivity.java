@@ -36,6 +36,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int eventWatch;
     private final Runnable eventRefresh=this::refreshFromEvents;
     private LinearLayout releasesMenuRow;
+    private TextView agentsMenuBadge;
     private boolean releaseMenuRunning;
     private SignInAttempt signInAttempt;
     private MergerTimeline mergerTimeline;
@@ -377,6 +378,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(online&&projectId!=null)try{data=releaseCache.get(api().base+releasesPath(projectId));}catch(Exception ignored){}
             renderReleaseMenu(data);
         }
+        if(!online&&agentsMenuBadge!=null)renderAgentsMenu(agentsMenuBadge,projectId,null);
         renderInfrastructure();
         if(logView!=null)logView.availability(componentLog,online,logLoading);
         if(flyout!=null){
@@ -562,7 +564,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
         quickDirect.setBackground(FactoryStyle.navigationActionBackground(this));
         actionAvailability(quickDirect,!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,"Neues Direct");
-        navigationRow(rows,R.drawable.ic_pulse,"Agenten",selectedSection==Section.ACTIVITY,0,this::projectAgents);
+        LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_pulse,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
+        if(project!=null){
+            agentsMenuBadge=pill(this,"",BLUE);
+            agentsMenuBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            agentsRow.addView(agentsMenuBadge);
+            renderAgentsMenu(agentsMenuBadge,projectId,snapshot.optJSONObject("_navigation"));
+            refreshAgentsMenu(agentsMenuBadge,projectId);
+        }
         if(flow.supports("project-releases-v1")){
             releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",selectedSection==Section.RELEASES,0,AMBER,this::releases);
             releaseMenuRunning=false;
@@ -589,6 +598,34 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         sectionLabel(rows,"APP");
         navigationRow(rows,R.drawable.ic_gear,"App-Einstellungen",false,0,this::appSettings);
         addConnectionMenuRow(rows);
+    }
+    private void renderAgentsMenu(TextView badge,String project,JSONObject navigation){
+        int count=online&&navigation!=null&&Objects.equals(project,navigation.optString("project_id"))
+            ?navigation.optInt("working_agents",navigation.optInt("activity_working")):0;
+        badge.setVisibility(count>0?View.VISIBLE:View.GONE);
+        if(count>0)badge.setText(Integer.toString(count));
+        if(android.os.Build.VERSION.SDK_INT>=30)
+            ((View)badge.getParent()).setStateDescription(count>0?count+" arbeitende Agenten":null);
+    }
+    private void refreshAgentsMenu(TextView badge,String project){
+        if(agentsMenuBadge!=badge||!Objects.equals(project,projectId)||isDestroyed())return;
+        if(!foreground||!online){
+            connectionHandler.postDelayed(()->refreshAgentsMenu(badge,project),5000);
+            return;
+        }
+        background(()->{
+            JSONObject navigation=null;
+            try{
+                JSONObject query=new JSONObject().put("view","metadata").put("navigation_project",project);
+                navigation=api().request("POST",Api.VIEW_PATH,query).optJSONObject("navigation");
+            }catch(Exception failure){android.util.Log.d("YoloForge","Agent count unavailable",failure);}
+            JSONObject result=navigation;
+            ui(()->{
+                if(agentsMenuBadge!=badge||!Objects.equals(project,projectId))return;
+                renderAgentsMenu(badge,project,result);
+                connectionHandler.postDelayed(()->refreshAgentsMenu(badge,project),5000);
+            });
+        });
     }
     private void renderSyncIndicator(){
         if(syncIndicator==null)return;
@@ -890,7 +927,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(flyout==null)return;
         flyout.animate().cancel();
         flyout.getChildAt(0).animate().cancel();
-        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;agentsMenuBadge=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     private void sectionLabel(LinearLayout rows,String title){
         TextView label=label(this,title,12,MUTED);label.setPaddingRelative(0,dp(9),0,dp(6));rows.addView(label);

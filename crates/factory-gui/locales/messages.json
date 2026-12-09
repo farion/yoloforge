@@ -514,6 +514,7 @@
   "Auftrag abgeschlossen": ["Auftrag abgeschlossen", "Command completed"],
   "Auftrag fehlgeschlagen": ["Auftrag fehlgeschlagen", "Command failed"],
   "Arbeitende Sessions": ["Arbeitende Sessions", "Working sessions"],
+  "Arbeitende Agenten": ["Arbeitende Agenten", "Working agents"],
   "Sidebar ausblenden": ["Sidebar ausblenden", "Hide sidebar"],
   "Sidebar einblenden": ["Sidebar einblenden", "Show sidebar"],
   "Senden ist erst nach dem Start der OpenCode-Session möglich.": ["Senden ist erst nach dem Start der OpenCode-Session möglich.", "You can send a message once the OpenCode session starts."],

@@ -529,6 +529,31 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void agentsMenuShowsBlueCountAndHidesItWhenWorkEnds() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject reply=new JSONObject().put("snapshot",new JSONObject(snapshot(false)));
+            JSONObject navigation=new JSONObject().put("project_id","demo").put("working_agents",4)
+                .put("activity_working",1).put("activity_open",2);
+            factory.reply(SNAPSHOT,200,reply.put("navigation",navigation).toString());
+            selectDemo();click("Navigation öffnen");
+            View row=waitLabel("Agenten");
+            TextView badge=(TextView)waitLabel("4");
+            instrument.runOnMainSync(()->{
+                assertSame(row,badge.getParent());
+                assertEquals(FactoryStyle.BLUE,badge.getCurrentTextColor());
+            });
+            factory.reply(SNAPSHOT,200,reply.put("navigation",navigation.put("working_agents",0)).toString());
+            long deadline=SystemClock.uptimeMillis()+12000;
+            boolean[] hidden={false};
+            do{
+                instrument.runOnMainSync(()->hidden[0]=row.isShown()&&!badge.isShown());
+                if(hidden[0])break;
+                Thread.sleep(50);
+            }while(SystemClock.uptimeMillis()<deadline);
+            assertTrue("The open menu still shows a count after all agents stopped working",hidden[0]);
+        });
+    }
+
     @Test public void intentCardsCombineReferenceAndStatusInOnePill() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));

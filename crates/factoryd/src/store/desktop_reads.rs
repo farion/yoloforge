@@ -608,6 +608,7 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
     result.working_sessions=working;
     result.activity_working=activity_working;
     result.activity_open=activity_open;
+    result.working_agents=Some(super::project_agents::working_count(db, project)?);
     let ranks=overview_pill_rank_sql();
     let rank: Option<i32> = db.query_row(
         &format!("SELECT max(CASE t.status {ranks} END)
@@ -1026,7 +1027,7 @@ mod tests {
                 requested_session:None,prompt:"Unsent draft".into(),images:vec![],
             },
         }).unwrap();
-        let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,
+        let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,working_agents:Some(0),
             overview_attention:Some(OverviewAttention::Waiting),..Default::default()};
         for (view,filter,search,bucket) in [
             ("overview",None,"",Bucket::Active),
