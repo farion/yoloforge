@@ -1112,6 +1112,12 @@ impl ExecutionOutcome {
     }
 }
 
+pub(crate) fn factory_error(ui: &mut egui::Ui, detail: &str) {
+    transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
+        ui.add(egui::Label::new(RichText::new(detail).monospace().color(RED)).wrap().selectable(true));
+    });
+}
+
 pub(crate) fn execution_outcome(
     command: &RunnerCommand,
     entries: &[std::sync::Arc<ArchivedMessage>],

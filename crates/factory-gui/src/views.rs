@@ -2320,6 +2320,10 @@ impl App {
             crate::project_agents::refresh_intent_log(self, ui, ticket, "integrator");
         }
         if let Some((id, snapshot)) = intent.zip(self.snapshot.clone()) {
+            if let Some(detail) = snapshot.tickets.iter().find(|ticket| ticket.id == id)
+                .and_then(|ticket| intent_blocker_detail(&snapshot, ticket)) {
+                conversation::factory_error(ui, detail);
+            }
             if let Some(ticket) = snapshot.tickets.iter().find(|ticket| ticket.id == id).filter(|_| show_details) {
                 for question in snapshot.questions.iter().filter(|q| intent_clarification(q, ticket)) {
                     ui.push_id(("intent-clarification", question.id), |ui| {
