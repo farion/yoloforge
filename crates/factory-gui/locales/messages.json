@@ -211,6 +211,7 @@
   "Ungelesen ({count})": ["Ungelesen ({count})", "Unread ({count})"],
   "Benachrichtigungen konnten nicht geladen werden.": ["Benachrichtigungen konnten nicht geladen werden.", "Could not load notifications."],
   "Modellanfrage fehlgeschlagen": ["Modellanfrage fehlgeschlagen", "Model request failed"],
+  "Modellantwort ohne Text · {}": ["Modellantwort ohne Text · {}", "Model response without text · {}"],
   "Modellanfrage: Wiederholung geplant (Versuch {})": ["Modellanfrage: Wiederholung geplant (Versuch {})", "Model request: retry scheduled (attempt {})"],
   "OpenCode-Details": ["OpenCode-Details", "OpenCode details"],
   "Fehlgeschlagener Versuch · Prompt prüfen und erneut senden.": ["Fehlgeschlagener Versuch · Prompt prüfen und erneut senden.", "Failed attempt · Check the prompt and send it again."],

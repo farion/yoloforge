@@ -201,6 +201,12 @@ final class OpenCodeTranscript {
             else user(body.toString(),instructions.toString(),prompt!=null&&prompt.factoryOrder());
             return;
         }
+        String emptyModel=emptyAssistantModel(message);
+        if(emptyModel!=null){
+            flushTools();
+            addLogBlock(mono(context.getString(R.string.open_code_empty_assistant,emptyModel),MUTED));
+            return;
+        }
         if(message.optBoolean("truncated")&&!text.endsWith("…"))text+="…";
         String finish=string(message,"finish");
         boolean orchestratorReply="assistant".equals(role)&&message.isNull("error")
@@ -210,8 +216,11 @@ final class OpenCodeTranscript {
         if(answered)replyText(text,orchestratorReply);
         String content=string(message,"content");
         if(!content.trim().isEmpty()&&!content.equals(text)){replyText(content,orchestratorReply);answered=true;}
+        boolean onlyEmptyText=true;
         if(parts!=null)for(int i=0;i<parts.length();i++){
             JSONObject part=parts.optJSONObject(i);
+            if(emptyTextPart(part))continue;
+            onlyEmptyText=false;
             if(part==null){flushTools();addLogBlock(mono(String.valueOf(parts.opt(i)),MUTED));continue;}
             switch(part.optString("type")){
                 case "tool","tool-call","tool_call","tool-result","tool_result" -> {
@@ -224,6 +233,7 @@ final class OpenCodeTranscript {
                 case "text" -> {
                     String body=string(part,"text");
                     if(!body.trim().isEmpty()&&!body.equals(text)){replyText(body,orchestratorReply);answered=true;}
+                    else if(body.isEmpty()){flushTools();addLogBlock(mono(part.toString(),MUTED));}
                 }
                 case "reasoning" -> {
                     if("".equals(part.opt("text"))&&!string(part.optJSONObject("native"),"reasoningEncryptedContent").isEmpty()){
@@ -236,7 +246,7 @@ final class OpenCodeTranscript {
                 default -> {flushTools();addLogBlock(mono(part.toString(),MUTED));}
             }
         }
-        boolean literalFallback=!answered&&(parts==null||parts.length()==0)&&message.isNull("error");
+        boolean literalFallback=!answered&&onlyEmptyText&&message.isNull("error");
         boolean retryShown="assistant".equals(role)&&showRetry(message);
         if(literalFallback&&!retryShown){
             flushTools();addLogBlock(mono(message.toString(),MUTED));
@@ -255,6 +265,37 @@ final class OpenCodeTranscript {
             TextView failure=line(rows,detail.isEmpty()?"OpenCode-Lauf fehlgeschlagen":detail,RED);
             insetLog(failure);failure.setTag(blockKey());
         }
+    }
+
+    private static boolean emptyTextPart(JSONObject part){
+        return part!=null&&part.length()==2&&"text".equals(part.opt("type"))&&"".equals(part.opt("text"));
+    }
+
+    private static boolean knownFields(JSONObject object,Class<?> valueType,String... keys){
+        if(object==null)return false;
+        var known=List.of(keys);
+        for(var it=object.keys();it.hasNext();){
+            String key=it.next();
+            if(!known.contains(key)||!valueType.isInstance(object.opt(key)))return false;
+        }
+        return true;
+    }
+
+    static String emptyAssistantModel(JSONObject message){
+        // Match only the native metadata-only shape, never an excerpt or a
+        // step with unknown fields, tool calls, errors, or actual output.
+        JSONObject model=message.optJSONObject("model"),time=message.optJSONObject("time");
+        JSONArray content=message.optJSONArray("content");
+        if(!"assistant".equals(message.opt("type"))
+            ||!knownFields(message,Object.class,"id","type","agent","model","content","time","snapshot")
+            ||!(message.opt("id") instanceof String)||!(message.opt("agent") instanceof String)
+            ||!knownFields(model,String.class,"id","providerID","variant")||!(model.opt("providerID") instanceof String)
+            ||!knownFields(time,Number.class,"created","firstToken","streamed","completed")||!(time.opt("created") instanceof Number)
+            ||message.has("snapshot")&&!knownFields(message.optJSONObject("snapshot"),String.class,"start","end")
+            ||content==null)return null;
+        for(int i=0;i<content.length();i++)if(!emptyTextPart(content.optJSONObject(i)))return null;
+        String id=string(model,"id");
+        return id.isEmpty()?null:id;
     }
 
     private boolean showRetry(JSONObject message){

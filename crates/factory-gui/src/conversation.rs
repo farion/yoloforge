@@ -1210,6 +1210,8 @@ pub fn parts(message: &Value) -> Vec<Part<'_>> {
                     if let Some(text) = part["text"].as_str() {
                         if !text.is_empty() && message["text"].as_str() != Some(text) {
                             out.push(Part::Text(text));
+                        } else if text.is_empty() && part.as_object().is_some_and(|object| object.len() > 2) {
+                            out.push(Part::Other(part));
                         }
                     } else {out.push(Part::Other(part));}
                 }
@@ -2168,7 +2170,13 @@ fn message_content(
                 && archive_inline_files(value).is_empty()
                 && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty);
             if literal_fallback && retry.is_none() {
-                log_line(ui, log_inset, |ui| json_read(ui, value));
+                log_line(ui, log_inset, |ui| {
+                    if let Some(model) = (!versions).then(|| native_blocks::empty_assistant_model(value)).flatten() {
+                        ui.colored_label(MUTED, crate::tr!("Modellantwort ohne Text · {}", model));
+                    } else {
+                        json_read(ui, value);
+                    }
+                });
             }
             let decision = review_reply.then(|| reviewer_decision(&content)).flatten();
             for index in range.unwrap_or(0..content.len()) {
@@ -3165,6 +3173,49 @@ mod tests {
         for sequence in 1..=3 {
             assert!(text.iter().any(|text|text.contains(&format!("data-{sequence}"))));
         }
+    }
+
+    #[test]
+    fn empty_native_assistant_uses_a_compact_line_but_preserves_raw_revisions_and_unknown_content() {
+        use super::*;
+        let mut app = crate::tests::fixture();
+        crate::i18n::set_language(crate::i18n::Language::German);
+        let ctx = app.backend.context().clone();
+        let command = CommandId::new();
+        let native = json!({"type":"assistant","id":"msg_empty","agent":"build",
+            "model":{"id":"gpt-6.2-sol","providerID":"factory-provider","variant":"default"},
+            "content":[{"type":"text","text":""}],"snapshot":{"start":"native-snapshot"},
+            "time":{"created":1796825075004_u64,"firstToken":1796825077531_u64}});
+        let mut render = |value, versions| {
+            let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+                sequence: 1, sample_revision: 1, captured_unix_ms: 1, message: value,
+            }))];
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for row in display_rows(&rows, versions) {
+                        show_display_row(ui, &mut app, &row, versions, false);
+                    }
+                });
+            });
+            let mut labels = Vec::new();
+            for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut labels); }
+            labels.join("\n")
+        };
+        let compact = render(native.clone(), false);
+        assert!(compact.contains("Modellantwort ohne Text · gpt-6.2-sol"), "{compact}");
+        assert!(!compact.contains("firstToken") && !compact.contains("native-snapshot"), "{compact}");
+        let revision = render(native.clone(), true);
+        assert!(revision.contains("firstToken") && revision.contains("native-snapshot"), "{revision}");
+        let mut unknown = native.clone();
+        unknown["content"][0]["extension"] = json!("future payload");
+        assert!(render(unknown, false).contains("future payload"));
+        let mut unknown = native.clone();
+        unknown["model"]["extension"] = json!("other data");
+        assert!(render(unknown, false).contains("other data"));
+        let mut reply = native;
+        reply["content"][0]["text"] = json!("Actual reply");
+        let reply = render(reply, false);
+        assert!(reply.contains("Actual reply") && !reply.contains("Modellantwort ohne Text"), "{reply}");
     }
 
     #[test]
