@@ -189,8 +189,15 @@ und mit demselben Benutzer starten, der in Claude Code angemeldet ist. Das
 Factory-eigene OpenCode verbindet Claude Agent dann selbst; die Factory speichert
 oder überträgt dabei kein Claude-Token. Ohne diese Option lässt sich Claude Agent nicht neu als
 Merger oder Standardmodell wählen; ein bereits gesetzter Merger meldet im
-Merger-Tab, dass die Option fehlt. Auf einem entfernten Server ist das nicht
-möglich. Gedacht ist das für eine lokale Factory eines einzelnen Benutzers:
+Merger-Tab, dass die Option fehlt. Ist der Benutzer des Factory-Servers noch
+nicht angemeldet, etwa auf einem entfernten Linux-Server, zeigt der Dialog
+**Claude Agent** nur mit dieser Option den Abschnitt **Factory-Login**: Er startet
+dort `claude auth login --claudeai` mit dem angegebenen Ordner als
+`CLAUDE_CONFIG_DIR`, zeigt die Anmeldeseite von claude.ai und nimmt den dort
+angezeigten Code entgegen. Die Factory reicht URL und Code nur an Claude Code
+weiter und speichert keins von beiden; die Anmeldung legt Claude Code selbst im
+Ordner ab. Nur Administratoren können den Login starten. Gedacht ist das für
+die Factory eines einzelnen Benutzers:
 Mit der Option kann jedes Projekt den Merger auf das Claude-Abo dieses
 Benutzers stellen, und das Factory-eigene OpenCode erhält dessen `PATH` und
 Zugriff auf den Login-Schlüsselbund. Ist eine Rolle auf Claude Agent festgelegt,

@@ -31,6 +31,7 @@ mod knowledge_routes;
 mod live;
 mod mcp_probe;
 mod mcp_routes;
+pub mod claude_login;
 pub mod model_gateway;
 mod model_routes;
 pub mod remote_mcp;
@@ -191,6 +192,11 @@ pub fn router_with_shutdown(
             "/v1/model-settings/claude-agent",
             get(model_gateway::claude_agent::runners).post(model_gateway::claude_agent::save),
         )
+        .route(
+            "/v1/model-settings/claude-agent/login",
+            get(model_gateway::claude_agent::login_status).post(model_gateway::claude_agent::login_start),
+        )
+        .route("/v1/model-settings/claude-agent/login/code", post(model_gateway::claude_agent::login_code))
         .route(
             "/v1/model-settings/accesses/{access}/{provider}/oauth",
             post(model_gateway::begin).get(model_gateway::active_attempt),

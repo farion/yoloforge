@@ -199,6 +199,10 @@ async fn main() -> Result<()> {
     let stopping_on_signal = stopping.clone();
     let router = factoryd::router_with_model_gateway(&token, store, stopping.clone(), Some(gateway))
         .layer(axum::Extension(mcp_gateway));
+    let router = match &args.claude_agent_config_dir {
+        Some(dir) => router.layer(axum::Extension(factoryd::claude_login::ClaudeLogin::new(dir.clone()))),
+        None => router,
+    };
     let router = match trusted_client_proxy {
         Some(proxy) => router.layer(axum::Extension(proxy)),
         None => router,

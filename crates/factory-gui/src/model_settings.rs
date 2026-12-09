@@ -428,6 +428,8 @@ struct FactoryPane {
     claude_options: Load<ClaudeRunnerOptions>,
     claude_refresh: Option<Instant>,
     claude_runner: Option<RunnerId>,
+    claude_login: Load<ClaudeFactoryLogin>,
+    claude_code: String,
     editing_claude: bool,
     key_request: Option<u64>,
     remove_access: Option<(String, String)>,
@@ -612,6 +614,44 @@ impl FactoryPane {
         }
     }
 
+    fn show_claude_factory_login(&mut self, ui: &mut egui::Ui, app: &mut App) {
+        const PATH: &str = "/v1/model-settings/claude-agent/login";
+        self.claude_login.load(app, PATH);
+        let Some(login) = self.claude_login.value.clone().filter(|l| l.available) else { return };
+        let busy = self.claude_login.request.is_some();
+        let blocked = design::offline(app.online).or(design::pending(busy));
+        design::settings_field(ui, crate::tr!("Factory-Login (Merger, Standardmodell)"), |ui| {
+            if login.logged_in {
+                ui.colored_label(MUTED, crate::tr!("Angemeldet als {}", login.account.as_deref().unwrap_or("?")));
+            } else {
+                ui.colored_label(MUTED, crate::tr!("Die Factory ist nicht bei Claude angemeldet."));
+            }
+            if design::button(ui, egui::Button::new(crate::tr!("Factory bei Claude anmelden")), blocked).clicked() {
+                self.claude_code.clear();
+                self.claude_login.request = Some(ephemeral(app, "POST", PATH.into(), Value::Null));
+                self.claude_login.error = None;
+            }
+            if let Some(url) = &login.url {
+                ui.hyperlink_to(crate::tr!("Anmeldeseite von Claude öffnen"), url);
+                ui.add(design::singleline(&mut self.claude_code).password(true)
+                    .hint_text(design::input_hint(crate::tr!("Code von claude.ai einfügen")))
+                    .desired_width(f32::INFINITY));
+                let code = self.claude_code.trim();
+                let code_blocked = blocked.or(code.is_empty().then_some(crate::tr!("Gib den Code ein.")));
+                if design::button(ui, egui::Button::new(crate::tr!("Code bestätigen")), code_blocked).clicked() {
+                    let body = json!({"code": code});
+                    self.claude_code.clear();
+                    self.claude_login.request = Some(ephemeral(app, "POST", format!("{PATH}/code"), body));
+                    self.claude_login.error = None;
+                }
+            }
+            if busy { ui.spinner(); }
+            if let Some(error) = self.claude_login.error.as_ref().or(login.message.as_ref()) {
+                ui.colored_label(RED, error);
+            }
+        });
+    }
+
     fn show_remove_dialog(&mut self, ctx: &egui::Context, app: &mut App) {
         let Some((id, name)) = self.remove_access.as_ref() else { return };
         let response = egui::Modal::new(egui::Id::new("remove-model-access"))
@@ -766,6 +806,7 @@ impl FactoryPane {
                                  if !runner.models.is_empty() { ui.label(runner.models.join(", ")); }
                              }
                          });
+                         self.show_claude_factory_login(ui, app);
                      } else {
                          ui.colored_label(MUTED, crate::tr!("Keine Anmeldung und kein API-Schlüssel nötig. Manche Modelle speichern Eingaben zur Modellverbesserung."));
                      }
