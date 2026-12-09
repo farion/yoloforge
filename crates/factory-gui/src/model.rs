@@ -296,7 +296,7 @@ pub(crate) fn visible_routing_note(t: &Ticket) -> Option<&str> {
 
 pub(crate) fn intent_has_blocker(t: &Ticket) -> bool {
     t.status.pill_status() == "error"
-        || matches!(t.status, TicketState::ValidationExhausted | TicketState::MergerExhausted)
+        || matches!(t.status, TicketState::RecoveryQueued | TicketState::ValidationExhausted | TicketState::MergerExhausted)
 }
 
 pub(crate) fn intent_blocker_detail<'a>(s: &'a Snapshot, t: &'a Ticket) -> Option<&'a str> {
