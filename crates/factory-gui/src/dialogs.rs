@@ -704,7 +704,7 @@ impl Dialog {
                 }
                 if let Self::RestartLocalRunner { id, name } = self {
                   let blocked = app.snapshot.as_ref().is_none_or(|s| crate::local_runners::restart_blocked(s, *id));
-                  let recovery_start = blocked && app.snapshot.as_ref()
+                  let recovery_start = app.snapshot.as_ref()
                       .is_some_and(|s| crate::local_runners::recovery_start_available(s, *id));
                   let admin = app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin);
                    let incompatible = app.snapshot.as_deref()
