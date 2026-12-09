@@ -29,7 +29,8 @@ When creating, changing or repairing either script, inspect BOTH paths, measure
 the integration gate's elapsed time and verify its timeout/failure handling.
 If it exceeds the budget, diagnose and reduce its work; do not increase the
 budget or fall back to the full suite. Report which checks run in each path.
-Apply this policy whenever the user asks you to change the scripts.
+Apply this policy whenever the user asks you to change the scripts, including
+continuation turns in this persistent conversation.
 
 You work in the existing runner-local target-branch checkout. Preserve unrelated
 staged, unstaged and untracked user changes. Commit only your intended changes;

@@ -1365,6 +1365,15 @@ fn factory_session_prompt_stays_visible_when_takeover_is_unavailable() {
                 }, |ctx| app.draw_shell(ctx))
             };
             for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+            if read_only {
+                // Factory agents use the informational footer, not a disabled
+                // implementer composer that suggests they can be steered.
+                assert!(!app.session_prompts.contains_key(&root));
+                assert!(ctx.data(|d| d.get_temp::<egui::Rect>(
+                    egui::Id::new(("test-session-prompt-submit", root)))).is_none());
+                assert!(app.settings.pending.is_empty());
+                continue;
+            }
             app.session_prompts.get_mut(&root).expect("A blocked session must retain its prompt editor")
                 .draft.prompt = "Mein Entwurf bleibt erreichbar.".into();
             let _ = draw(&mut app, vec![]);
@@ -2574,7 +2583,14 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     }
     let hint_center = output.shapes.iter().find_map(|shape| text_center(&shape.shape, hint)).unwrap();
     let viewport = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().1;
-    assert!(hint_center.distance(viewport.center()) <= 1.0, "{hint_center:?} vs {viewport:?}");
+    // The unconfigured Direct centers its hint together with the initial
+    // model/runner choices, rather than centering the hint on its own.
+    assert!((hint_center.x - viewport.center().x).abs() <= 1.0, "{hint_center:?} vs {viewport:?}");
+    let hint_font = egui::TextStyle::Body.resolve(&ctx.style());
+    let hint_height = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(
+        hint.into(), hint_font, crate::app::MUTED)).size().y;
+    let expected_y = viewport.center().y - 24.0 + hint_height / 2.0;
+    assert!((hint_center.y - expected_y).abs() <= 1.0, "{hint_center:?} vs {expected_y}");
 
     let prompt = "Erster Prompt im Direct";
     let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();

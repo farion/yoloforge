@@ -345,7 +345,7 @@ mod tests {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
             events,
             ..Default::default()
-        }, |ctx| app.draw_shell(ctx));
+        }, |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
         let rect = |name, id| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new((name, id))));
         assert!(rect("test-session-row-open", worker).is_none());
