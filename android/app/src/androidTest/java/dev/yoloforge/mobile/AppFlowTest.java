@@ -852,6 +852,7 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
             sample.getJSONArray("server_capabilities").put("intent-runner-selection-v1");
+            sample.getJSONArray("server_capabilities").put("intent-grill-me-v1");
             sample.put("runners",new org.json.JSONArray().put(new JSONObject().put("id","runner-choice").put("name","Test-Runner")));
             sample.getJSONArray("commands").getJSONObject(0).put("agent_spec",new JSONObject().put("role","implementer"));
             factory.reply(SNAPSHOT,200,sample.toString());
@@ -860,15 +861,21 @@ public final class AppFlowTest {
             View title=waitLabel("neuer Intent");
             Toolbar more=intentComposerToolbar(title);
             Button mode=intentModePicker(),send=(Button)windowControl("Senden",false);
+            View filter=windowControl("Erweiterte Optionen",false);
+            var grillMe=(android.widget.CheckBox)windowControl("Grill me",false);
             instrument.runOnMainSync(()->{
-                var row=(ViewGroup)mode.getParent();
+                var modeSlot=(ViewGroup)mode.getParent();
+                var row=(ViewGroup)send.getParent();
                 assertSame(title.getParent(),more.getParent());
                 assertTrue(title.getRight()<=more.getLeft());
                 assertNotNull(more.getOverflowIcon());
-                assertSame(row,send.getParent());
-                assertSame(mode,row.getChildAt(0));
+                assertSame(filter,row.getChildAt(0));
+                assertSame(grillMe,row.getChildAt(1));
+                assertSame(modeSlot,row.getChildAt(2));
                 assertSame(send,row.getChildAt(row.getChildCount()-1));
-                assertTrue(mode.getRight()<send.getLeft());
+                assertEquals(filter.getRight(),grillMe.getLeft());
+                assertTrue(modeSlot.getRight()<=send.getLeft());
+                assertFalse(grillMe.isChecked());
                 assertEquals(android.view.Gravity.TOP,first.getGravity()&android.view.Gravity.VERTICAL_GRAVITY_MASK);
                 assertEquals(first.getPaddingTop(),first.getTotalPaddingTop());
                 assertEquals(first.getPaddingTop(),first.getPaddingBottom());
@@ -882,12 +889,15 @@ public final class AppFlowTest {
             });
             tap(center(more));
             dialogNode("Anhang auswählen");
-            clickMenuItem("Erweitert");
+            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            click("Grill me");
+            click("Erweiterte Optionen");
             clickMenuItem("Runner: Auto Runner");
             clickMenuItem("Test-Runner");
             click("Zurück");click("Navigation öffnen");click("Neuer Intent");
-            tap(center(intentComposerToolbar(waitLabel("neuer Intent"))));
-            clickMenuItem("Erweitert");clickMenuItem("Runner: Test-Runner");
+            var reopenedGrillMe=(android.widget.CheckBox)windowControl("Grill me",false);
+            instrument.runOnMainSync(()->assertTrue(reopenedGrillMe.isChecked()));
+            click("Erweiterte Optionen");clickMenuItem("Runner: Test-Runner");
             clickMenuItem("Test-Runner");
 
             String route="POST /v1/tasks/submit";
@@ -908,8 +918,13 @@ public final class AppFlowTest {
                     assertEquals(choice.startsWith("Entwurf"),submitted.getBoolean("draft"));
                     assertFalse(submitted.has("next_intent"));
                     assertEquals(choice+" testen",submitted.getJSONObject("task").getString("prompt"));
-                     if(choice.equals("Entwurf & neu"))assertEquals("runner-choice",submitted.getJSONObject("runner_selection").getString("runner_id"));
-                     else assertFalse(submitted.has("runner_selection"));
+                    if(choice.equals("Entwurf & neu")){
+                        assertEquals("runner-choice",submitted.getJSONObject("runner_selection").getString("runner_id"));
+                        assertTrue(submitted.getBoolean("grill_me"));
+                    }else{
+                        assertFalse(submitted.has("runner_selection"));
+                        assertFalse(submitted.has("grill_me"));
+                    }
                     instrument.runOnMainSync(()->assertTrue(current.isAttachedToWindow()));
                 }
                 if(choice.endsWith("& neu")){
