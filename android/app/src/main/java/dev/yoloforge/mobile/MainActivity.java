@@ -4466,7 +4466,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 recovery=IntentRecovery.resolve(flow,ticket,online,flow::problemOpen);
                 if(IntentFlow.intentHasBlocker(ticket)&&(recovery==null||IntentFlow.field(recovery.problem(),"reason").isBlank())){
                     blockerDetail=flow.intentBlockerDetail(ticket);
-                    if(blockerDetail.isEmpty()&&flow.intentClarifications(ticket).isEmpty()&&!loadingIntentContext)
+                    if(blockerDetail.isEmpty()&&IntentFlow.state(ticket)!=IntentState.RecoveryQueued&&flow.intentClarifications(ticket).isEmpty()&&!loadingIntentContext)
                         blockerDetail=getString(R.string.intent_blocked_without_error_details);
                 }
             }
