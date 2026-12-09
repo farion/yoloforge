@@ -2320,24 +2320,12 @@ impl App {
             crate::project_agents::refresh_intent_log(self, ui, ticket, "integrator");
         }
         if let Some((id, snapshot)) = intent.zip(self.snapshot.clone()) {
-            let problems: Vec<_> = active_intent_problems(&snapshot, self.tabs[index].project)
-                .filter(|(_, ticket)| ticket.id == id).collect();
-            if let Some(ticket) = snapshot.tickets.iter().find(|ticket| ticket.id == id) {
-                let mut has_clarification = false;
+            if let Some(ticket) = snapshot.tickets.iter().find(|ticket| ticket.id == id).filter(|_| show_details) {
                 for question in snapshot.questions.iter().filter(|q| intent_clarification(q, ticket)) {
-                    has_clarification = true;
                     ui.push_id(("intent-clarification", question.id), |ui| {
                         if let Some(title) = question.external.payload["title"].as_str() { ui.strong(title); }
                         crate::dialogs::inline_question_answer(ui, self, question);
                     });
-                }
-                if intent_has_blocker(ticket) && !problems.iter().any(|(problem, _)| !problem.reason.trim().is_empty()) {
-                    let detail = intent_blocker_detail(&snapshot, ticket).or_else(||
-                        (!has_clarification && !self.intent_context_pending.contains(&id)).then_some(crate::tr!(
-                            "Die Factory meldet eine Blockade ohne Fehlerdetails. Prüfe den Verlauf der Factory-Phasen dieses Intents.")));
-                    if let Some(detail) = detail {
-                        ui.add(egui::Label::new(RichText::new(detail).color(RED)).wrap().selectable(true));
-                    }
                 }
             }
         }
