@@ -2382,6 +2382,9 @@ impl App {
                 self.backend.session_context(root,Some(before));
             }
         }
+        if let Some(ticket) = intent.filter(|_| self.tabs[index].showing_intent_integrator(self.snapshot.as_deref())) {
+            crate::project_agents::refresh_intent_log(self, ui, ticket, "integrator");
+        }
         if let Some((id, snapshot)) = intent.zip(self.snapshot.clone()) {
             if let Some(ticket) = snapshot.tickets.iter().find(|ticket| ticket.id == id) {
                 for question in snapshot.questions.iter().filter(|q| intent_clarification(q, ticket)) {
@@ -2528,9 +2531,10 @@ impl App {
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"] {
                 let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role
                     || role == "Integrator" && intent_run_stage(run) == "Git Merge").collect();
-                if role == "Orchestrator" || role == "Integrator" && group.is_empty() {
+                if matches!(role, "Orchestrator" | "Integrator") {
                     let key = if role == "Orchestrator" { "orchestrator" } else { "integrator" };
-                    let active = crate::project_agents::log_role(self, tab_index) == Some(key);
+                    let active = if role == "Integrator" { tab.showing_intent_integrator(Some(snapshot)) }
+                        else { crate::project_agents::log_role(self, tab_index) == Some(key) };
                     let status = group.last().map_or_else(|| if role == "Integrator" {
                         self.integration_tab_status(ticket.id).unwrap_or(design::RunTabStatus::Idle)
                     } else { design::RunTabStatus::Idle }, |run|
@@ -2539,15 +2543,17 @@ impl App {
                     let (button, _) = design::run_tab(ui, id, role, active, status, false, self.factory_flow.motion);
                     #[cfg(test)]
                     ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect));
-                    if button.clicked() { log = Some(key); }
+                    if button.clicked() && !active || role == "Integrator" && tab.phase_log == Some(key) && !group.is_empty() {
+                        if let Some(run) = group.last().filter(|_| role == "Integrator") { choice = Some(*run); }
+                        else { log = Some(key); }
+                    }
                     continue;
                 }
                 let Some(latest) = group.last() else { continue; };
-                let showing_log = role == "Integrator" && tab.phase_log == Some("integrator");
                 let active = tab.phase_log.is_none() && group.iter().any(|run| Some(run.id) == selected
                     || (selected.is_none() && run.session_root() == root));
                 let mut attempts: Vec<&RunnerCommand> = Vec::new();
-                let key = |run: &RunnerCommand| if role == "Integrator" { run.id } else { run.session_root() };
+                let key = RunnerCommand::session_root;
                 for run in group.iter().copied() {
                     if let Some(slot) = attempts.iter_mut().find(|prior| key(prior) == key(run)) {
                         *slot = run;
@@ -2555,17 +2561,14 @@ impl App {
                         attempts.push(run);
                     }
                 }
-                let selected_key = group.iter().rev().find(|run| !showing_log && (Some(run.id) == selected
-                    || (selected.is_none() && run.session_root() == root))).map(|run| key(run));
+                let selected_key = group.iter().rev().find(|run| Some(run.id) == selected
+                    || (selected.is_none() && run.session_root() == root)).map(|run| key(run));
                 let index = attempts.iter().position(|run| Some(key(run)) == selected_key)
                     .unwrap_or_else(|| attempts.iter().position(|run| key(run) == key(latest)).unwrap());
                 let label = |index: usize| match role {
                     "Discussion" => format!("{} · {}", crate::tr!("Diskussion"), timestamp(attempts[index].created_unix_ms)),
                     "Implementer" => crate::tr!("Implementierung").into(),
                     "Reviewer" => "Reviewer".into(),
-                    "Integrator" if intent_run_stage(attempts[index]) == "Git Merge" => crate::tr!("Git Merge").into(),
-                    "Integrator" => crate::tr!("Integrator Versuch {}", attempts[..=index].iter()
-                        .filter(|run| intent_run_stage(run) == "Integrator").count()),
                     _ => crate::tr!("Versuch {}", index + 1),
                 };
                 let run = attempts[index];
@@ -2574,10 +2577,10 @@ impl App {
                     "Implementer" => label(index),
                     _ => role.into(),
                 };
-                let status = self.run_tab_status(snapshot, ticket, if role == "Integrator" { latest } else { run }, &attempts);
+                let status = self.run_tab_status(snapshot, ticket, run, &attempts);
                 let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
-                let (tab, menu) = design::run_tab(ui, id, &title, active || showing_log, status,
-                    attempts.len() > 1 || role == "Integrator", self.factory_flow.motion);
+                let (tab, menu) = design::run_tab(ui, id, &title, active, status,
+                    attempts.len() > 1, self.factory_flow.motion);
                 #[cfg(test)]
                 ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), tab.rect));
                 if tab.clicked() && !active {
@@ -2586,7 +2589,7 @@ impl App {
                 if let Some(menu) = menu {
                     let popup = egui::Popup::menu(&menu).show(|ui| {
                             for (option_index, run) in attempts.iter().copied().enumerate() {
-                                let title = if matches!(role, "Implementer" | "Reviewer" | "Integrator") {
+                                let title = if matches!(role, "Implementer" | "Reviewer") {
                                     format!("{} · {}", label(option_index), timestamp(run.created_unix_ms))
                                 } else {
                                     label(option_index)
@@ -2599,16 +2602,6 @@ impl App {
                                     choice = Some(run);
                                     ui.close();
                                 }
-                            }
-                            if role == "Integrator" {
-                                let option = ui.selectable_label(showing_log, crate::tr!("Factory-Log"))
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                #[cfg(test)]
-                                ui.data_mut(|data| data.insert_temp(egui::Id::new("test-integrator-log-option"), option.rect));
-                                if option.clicked() {
-                                    log = Some("integrator");
-                                    ui.close();
-                            }
                             }
                         });
                     if let Some(popup) = popup.filter(|popup| menu.layer_id.order == popup.response.layer_id.order) {
@@ -3095,6 +3088,8 @@ impl App {
     }
 
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
+        let integrator = self.tabs[index].intent.filter(|_| self.tabs[index].showing_intent_integrator(self.snapshot.as_deref()));
+        let integration_without_run = integrator.is_some() && self.tabs[index].phase_log == Some("integrator");
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
         let direct_id = self.tabs[index].direct_id;
@@ -3114,8 +3109,8 @@ impl App {
         let prompt_blocked = !active_questions.is_empty() || self.snapshot.as_ref().is_some_and(|s|
             s.tickets.iter().find(|t| Some(t.id) == self.tabs[index].intent)
                 .is_some_and(|t| s.questions.iter().any(|q| intent_clarification(q, t))));
-        let awaiting_session = self.tabs[index].awaiting_session;
-        let implementation_wait=self.tabs[index].implementation_after.is_some();
+        let awaiting_session = self.tabs[index].awaiting_session && integrator.is_none();
+        let implementation_wait=self.tabs[index].implementation_after.is_some() && integrator.is_none();
         let waiting_intent = self.tabs[index].intent.filter(|_| awaiting_session||implementation_wait).and_then(|id| {
             let s = self.snapshot.as_deref()?;
             Some((s, self.ticket_for_view(s, id)?))
@@ -3169,6 +3164,7 @@ impl App {
             (execution, selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)))
         });
         let outcome = execution.and_then(|command| {
+            if integration_without_run { return None; }
             let delivery = self.snapshot.as_deref().and_then(|s| s.tickets.iter()
                 .filter_map(|t| t.execution_command)
                 .filter_map(|id| s.commands.iter().find(|c| c.id == id))
@@ -3187,13 +3183,13 @@ impl App {
                 .flat_map(|(_,entries)|entries).cloned().collect::<Vec<_>>();
             conversation::execution_outcome(shown, &archived, published)
         });
-        let integration_run = self.tabs[index].intent.and_then(|intent|
+        let integration_run = integrator.filter(|_| !integration_without_run).and_then(|intent|
             execution.or_else(||self.tabs[index].phase_commands.get(&selected.unwrap_or(root)))
                 .filter(|run| matches!(intent_run_stage(run),"Git Merge" | "Integrator"))
                 .map(|run|(intent,run.state,intent_run_stage(run)=="Git Merge")));
-        let intent_integration = integration_run.and_then(|(intent,_,_)|self.intent_integrations.get(&intent).cloned());
+        let intent_integration = integrator.and_then(|intent|self.intent_integrations.get(&intent).cloned());
         let mut footer = crate::dialogs::SessionPromptFooter::default();
-        let discussion_decision=self.discussion_ticket(root).filter(|id|
+        let discussion_decision=self.discussion_ticket(root).filter(|id| integrator.is_none() &&
             self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
                 t.id == *id && crate::model::discussion_turn_needs_decision(t)
                     && selected.is_none_or(|selected| t.execution_command == Some(selected)))));
@@ -3216,7 +3212,7 @@ impl App {
         let passive_frame = ui.input(|input| !input.pointer.any_down()
             && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
         let merger_tab=self.tabs[index].merger;
-        let factory_agent = if merger_tab { Some("Integrator") } else {
+        let factory_agent = if merger_tab || integrator.is_some() { Some("Integrator") } else {
             execution.or_else(|| self.tabs[index].phase_commands.get(&selected.unwrap_or(root)))
                 .and_then(|command| command.agent_spec.as_ref())
                 .and_then(|spec| factory_core::factory_agent_name(&spec.role))
@@ -3295,7 +3291,7 @@ impl App {
         if !tab.show_versions {
             conversation::fold_turn_outcomes(&mut entries);
             conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
-            if let Some(snapshot) = self.snapshot.as_deref() {
+            if let Some(snapshot) = self.snapshot.as_deref().filter(|_| integrator.is_none()) {
                 conversation::restore_manual_prompt_history(&mut entries, snapshot, root);
             }
         }
@@ -3304,7 +3300,7 @@ impl App {
             let ticket = s.tickets.iter().find(|t| t.execution_command == Some(command.id)
                 || tab.intent == Some(t.id))?;
             Some((command, ticket))
-        }).filter(|(c, _)| c.state == CommandState::Failed
+        }).filter(|(c, _)| integrator.is_none() && c.state == CommandState::Failed
             && c.agent_spec.as_ref().is_none_or(|spec| spec.continuation.is_none())) {
             let id = agent_message_id(command.id);
             if !entries.iter().any(|(cmd, entry)| *cmd == command.id
@@ -3323,12 +3319,14 @@ impl App {
         let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
         let older_blocked = design::offline(self.online);
         let engineer_tab=direct.as_ref().is_some_and(|d|d.release_agent);
-        if merger_tab || engineer_tab {
+        if merger_tab || engineer_tab || integrator.is_some() {
             entries.sort_by_key(|(_, entry)|conversation::automation_message_time(entry));
         }
         let native_scripts=if (merger_tab || engineer_tab) && !show_versions {conversation::project_script_steps(&entries)} else {Vec::new()};
-        let mut rows = conversation::transcript_rows_with_history(entries, self.snapshot.as_deref(), root, None,
-            &tab.question_details);
+        let sources = integrator.map(|_| tab.intent_integrator_runs(self.snapshot.as_deref()).iter()
+            .map(|run| run.id).collect());
+        let mut rows = conversation::transcript_rows_for_sources(entries, self.snapshot.as_deref(), root, None,
+            &tab.question_details, sources.as_ref());
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
         if merger_tab {
             let mut steps=crate::project_merger_view::timeline_steps(tab);
@@ -3340,23 +3338,42 @@ impl App {
             steps.extend(native_scripts);
             rows=conversation::interleave_factory_steps(rows,steps);
         }
-        let mut submitted = self.submitted_session_prompts(index);
+        let mut log_older = None;
+        let mut log_pending = false;
+        let mut log_error = None;
+        if let Some(ticket) = integrator {
+            let mut steps = Vec::new();
+            if let Some(integration) = &intent_integration {
+                steps.extend(crate::project_merger_view::intent_steps(integration));
+            }
+            if let Some(log) = crate::project_agents::integrator_log(self, ticket) {
+                log_pending = log.pending.is_some();
+                log_error = log.error.clone();
+                if let Some(page) = &log.page {
+                    log_older = page.next_before;
+                    steps.extend(page.entries.iter().cloned().map(crate::project_merger_view::TimelineStep::IntentLog));
+                }
+            }
+            rows=conversation::interleave_factory_steps(rows,steps);
+        }
+        let mut submitted = if integrator.is_none() { self.submitted_session_prompts(index) } else { Default::default() };
         if self.tabs[index].merger {submitted.extend(crate::project_merger_view::pending_entries(self,index));}
-        let restored = if submitted.is_empty() {
+        let restored = if submitted.is_empty() && integrator.is_none() {
             self.queued_session_entries(index)
         } else {
             vec![]
         };
         let tab = &self.tabs[index];
-        for id in std::iter::once(tab.root).chain(tab.direct_id.filter(|id| *id != tab.root)) {
+        for id in std::iter::once(tab.root).chain(tab.direct_id.filter(|id| *id != tab.root)).filter(|_| integrator.is_none()) {
             for (&(_, request), prompt) in self.rejected_session_prompts.range((id, 0)..=(id, u64::MAX)) {
                 submitted.insert(request, (prompt.clone(), RED));
             }
         }
         let empty = !awaiting_session && self.online && !prompt_blocked && rows.is_empty() && !working
             && (direct_id.is_none() || direct.as_ref().is_some_and(|d| d.state == factory_protocol::directs::DirectState::Open))
-            && outcome.is_none() && submitted.is_empty() && restored.is_empty() && integration_run.is_none();
-        let list_key = format!("archive/{root}");
+            && outcome.is_none() && submitted.is_empty() && restored.is_empty() && intent_integration.is_none()
+            && (integration_run.is_none() || log_pending);
+        let list_key = integrator.map_or_else(|| format!("archive/{root}"), |ticket| format!("intent-integrator/{ticket}"));
         let mut list = self.take_list(
             &list_key,
             hash_of(
@@ -3378,7 +3395,7 @@ impl App {
         let mut selection = conversation::TranscriptSelection::load(ui, selection_id);
         let selecting = selection.is_some() && ui.input(|i| i.pointer.primary_down());
         let scroll = egui::ScrollArea::vertical()
-            .id_salt(("session-archive", root))
+            .id_salt(("session-archive", root, integrator))
             .scroll_source(egui::scroll_area::ScrollSource {
                 drag:false,mouse_wheel:!history_prepended,..Default::default()
             })
@@ -3404,8 +3421,12 @@ impl App {
             let (retained, delta) = conversation::TranscriptSelection::update(&mut selection, ui, visible, offset);
             selection_delta = delta;
             conversation::transcript_surface(ui, visible, retained, |ui| {
-            if loading_older || older.is_some() {
-                load_older = conversation::older_history_control(ui, loading_older, older_blocked);
+            if loading_older || older.is_some() || log_older.is_some() {
+                load_older = conversation::older_history_control(ui, loading_older,
+                    older_blocked.or_else(|| design::pending(log_older.is_some() && log_pending)));
+            }
+            if let Some(error) = &log_error {
+                conversation::transcript_text(ui, |ui| ui.colored_label(RED, error));
             }
             if merger_tab {
                 if self.snapshot.as_ref().is_some_and(|s| server_supports(s,factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY)
@@ -3447,7 +3468,7 @@ impl App {
                 outcome.show(ui, self);
             }
             if let Some(integration) = &intent_integration {
-                crate::project_merger_view::show_intent_integration(ui,integration);
+                crate::project_merger_view::show_intent_progress(ui,integration);
             } else if let Some((_,state,git)) = integration_run {
                 conversation::transcript_text(ui, |ui| {
                     ui.colored_label(MUTED,crate::project_merger_view::intent_step_command_label(state,git));
@@ -3503,7 +3524,7 @@ impl App {
         // loading indicator on and off on each automatic retry.
         let direct_loading = direct_id.is_some() && direct.is_none();
         if direct_loading || (empty && !archive_failed) {
-            if archive_loading || direct_loading {
+            if archive_loading || direct_loading || log_pending {
                 conversation::loading_spinner(ui, scroll.inner_rect);
             } else {
                 let mut status = ui.new_child(egui::UiBuilder::new()
@@ -3556,7 +3577,12 @@ impl App {
         ui.data_mut(|data| data.insert_temp(anchor_id, next_anchor));
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-row-positions"), row_positions));
-        if load_older { self.load_older_archive(index); }
+        if load_older {
+            self.load_older_archive(index);
+            if let Some((ticket, before)) = integrator.zip(log_older) {
+                crate::project_agents::request_log(self, ticket, "integrator", Some(before));
+            }
+        }
         conversation::show_tool_dialog(ui.ctx(), &rows, self.online);
     }
 

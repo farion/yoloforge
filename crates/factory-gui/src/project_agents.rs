@@ -35,12 +35,12 @@ pub(crate) fn set_test_data(app: &mut App, data: ProjectAgents) {
         refresh: Some(Instant::now() + Duration::from_secs(60)), ..Default::default() };
 }
 
-struct Log {
+pub(crate) struct Log {
     ticket: TicketId,
     role: &'static str,
-    page: Option<TaskHistoryPage>,
-    pending: Option<u64>,
-    error: Option<String>,
+    pub(crate) page: Option<TaskHistoryPage>,
+    pub(crate) pending: Option<u64>,
+    pub(crate) error: Option<String>,
     refresh: Instant,
 }
 
@@ -319,6 +319,16 @@ pub(crate) fn log_role(app: &App, index: usize) -> Option<&'static str> {
 
 pub(crate) fn intent_log(app: &mut App, ui: &mut egui::Ui, index: usize) -> bool {
     let Some((ticket, role)) = app.tabs[index].intent.zip(log_role(app, index)) else { return false; };
+    if role == "integrator" { return false; }
+    refresh_intent_log(app, ui, ticket, role);
+    let log = app.agents.log.as_ref().unwrap();
+    if let Some(before) = show_log(ui, log, app.online) {
+        request_log(app, ticket, role, Some(before));
+    }
+    true
+}
+
+pub(crate) fn refresh_intent_log(app: &mut App, ui: &egui::Ui, ticket: TicketId, role: &'static str) {
     if app.agents.log.as_ref().is_none_or(|log| log.ticket != ticket || log.role != role) {
         app.agents.log = Some(Log { ticket, role, page: None, pending: None, error: None, refresh: Instant::now() });
     }
@@ -327,23 +337,20 @@ pub(crate) fn intent_log(app: &mut App, ui: &mut egui::Ui, index: usize) -> bool
         && log.page.as_ref().is_none_or(|p| p.entries.len() <= 100) {
         request_log(app, ticket, role, None);
     }
-    let log = app.agents.log.as_ref().unwrap();
-    let integration = if role == "integrator" { app.intent_integrations.get(&ticket).map(AsRef::as_ref) } else { None };
-    if let Some(before) = show_log(ui, log, integration, app.online) {
-        request_log(app, ticket, role, Some(before));
-    }
     ui.ctx().request_repaint_after(Duration::from_secs(5));
-    true
 }
 
-fn request_log(app: &mut App, ticket: TicketId, role: &str, before: Option<u64>) {
+pub(crate) fn integrator_log(app: &App, ticket: TicketId) -> Option<&Log> {
+    app.agents.log.as_ref().filter(|log| log.ticket == ticket && log.role == "integrator")
+}
+
+pub(crate) fn request_log(app: &mut App, ticket: TicketId, role: &str, before: Option<u64>) {
     let query = before.map(|id| format!("?before={id}")).unwrap_or_default();
     let pending = read(app, format!("/v1/tasks/{ticket}/agent-log/{role}{query}"));
     app.agents.log.as_mut().unwrap().pending = Some(pending);
 }
 
-fn show_log(ui: &mut egui::Ui, log: &Log,
-    integration: Option<&factory_protocol::desktop_reads::IntentIntegration>, online: bool) -> Option<u64> {
+fn show_log(ui: &mut egui::Ui, log: &Log, online: bool) -> Option<u64> {
     let mut older = None;
     conversation::session_surface(ui, ui.available_height(), |ui| {
         if online && log.page.is_none() && log.error.is_none() && log.pending.is_some() {
@@ -359,9 +366,6 @@ fn show_log(ui: &mut egui::Ui, log: &Log,
                     if let Some(error) = &log.error {
                         conversation::transcript_text(ui, |ui| ui.colored_label(RED, error));
                     }
-                    if let Some(integration) = integration {
-                        crate::project_merger_view::show_intent_integration(ui, integration);
-                    }
                     if let Some(page) = &log.page {
                         if let Some(next) = page.next_before {
                             if conversation::transcript_text(ui, |ui| conversation::older_history_control(
@@ -369,7 +373,7 @@ fn show_log(ui: &mut egui::Ui, log: &Log,
                                 older = Some(next);
                             }
                         }
-                        if page.entries.is_empty() && integration.is_none() {
+                        if page.entries.is_empty() {
                             conversation::transcript_text(ui, |ui| ui.colored_label(MUTED, crate::tr!("Noch keine Einträge.")));
                         }
                         for entry in page.entries.iter().rev() {
@@ -393,7 +397,7 @@ fn show_log(ui: &mut egui::Ui, log: &Log,
 fn phase_logs_use_the_transcript_surface_and_center_only_initial_loading() {
     use factory_protocol::{TaskHistoryEntry, TaskHistoryLevel};
 
-    for (role, width) in [("orchestrator", 360.0), ("integrator", 840.0)] {
+    for (role, width) in [("orchestrator", 360.0), ("orchestrator", 840.0)] {
         let ctx = egui::Context::default();
         let spinner = egui::Id::new("test-transcript-spinner");
         let mut log = Log { ticket: TicketId::new(), role, page: None, pending: Some(1),
@@ -408,7 +412,7 @@ fn phase_logs_use_the_transcript_surface_and_center_only_initial_loading() {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.add_space(65.0); // header and phase tabs
                     bounds = ui.available_rect_before_wrap();
-                    show_log(ui, log, None, true);
+                    show_log(ui, log, true);
                 });
             });
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
