@@ -685,8 +685,8 @@ final class OpenCodeTranscript {
         return elapsed>0&&output>0?result+String.format(Locale.ROOT," · %.1f tok/s",output*1000/elapsed):result;
     }
 
-    private void insetLog(View view){
-        int inset=dp(LOG_INSET_DP);
+    static void insetLog(View view){
+        int inset=FactoryStyle.dp(view.getContext(),LOG_INSET_DP);
         view.setPaddingRelative(inset,view.getPaddingTop(),inset,view.getPaddingBottom());
     }
     private void addLogBlock(View view){insetLog(view);addBlock(view);}

@@ -4019,11 +4019,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             intentIntegration.setVisibility(selected?View.VISIBLE:View.GONE);
             if(!selected)return;
             if(data==null){
-                addControl(intentIntegration,label(MainActivity.this,ProjectAutomation.intentIntegrationCommand(
-                    IntentFlow.field(run,"state"),"Git Merge".equals(IntentFlow.runRole(run))),14,MUTED),true);
+                intentIntegrationLabel(ProjectAutomation.intentIntegrationCommand(
+                    IntentFlow.field(run,"state"),"Git Merge".equals(IntentFlow.runRole(run))),MUTED);
                 return;
             }
-            addControl(intentIntegration,label(MainActivity.this,"Integrationsverlauf",14,TEXT),true);
+            intentIntegrationLabel("Integrationsverlauf",TEXT);
             List<JSONObject> steps=IntentFlow.records(data.optJSONArray("steps"));
             for(int i=0;i<steps.size();i++){
                 JSONObject step=steps.get(i);
@@ -4033,7 +4033,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 else automationBlock(intentIntegration,"intent-integration/"+i+"/"+step.optLong("at_ms"),title,commit,PURPLE,expandedTranscriptBlocks);
             }
             String current=ProjectAutomation.intentIntegrationStatus(data);
-            if(!current.isEmpty())addControl(intentIntegration,label(MainActivity.this,current,14,MUTED),true);
+            if(!current.isEmpty())intentIntegrationLabel(current,MUTED);
+        }
+        private void intentIntegrationLabel(String text,int color){
+            TextView row=label(MainActivity.this,text,14,color);
+            OpenCodeTranscript.insetLog(row);
+            addControl(intentIntegration,row,true);
         }
         private void updatePhaseTabs(IntentFlow flow,JSONObject owner){
             List<IntentFlow.PhaseTab> phases=owner==null?List.of():flow.phaseTabs(owner);

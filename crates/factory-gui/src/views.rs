@@ -3402,7 +3402,9 @@ impl App {
             if let Some(integration) = &intent_integration {
                 crate::project_merger_view::show_intent_integration(ui,integration);
             } else if let Some((_,state,git)) = integration_run {
-                ui.colored_label(MUTED,crate::project_merger_view::intent_step_command_label(state,git));
+                conversation::transcript_text(ui, |ui| {
+                    ui.colored_label(MUTED,crate::project_merger_view::intent_step_command_label(state,git));
+                });
             }
             for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);

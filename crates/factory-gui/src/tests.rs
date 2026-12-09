@@ -6958,6 +6958,24 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
         let _ = draw(&mut app, click_events(git_attempt.center()));
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(git_id));
 
+        // A Runner receipt and the handoff status share the transcript text edge.
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let git = snapshot.commands.iter_mut().find(|c| c.id == git_id).unwrap();
+        git.state = CommandState::Succeeded;
+        git.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            session_id: git.session_id(), message_id: agent_message_id(git_id),
+            phase: AgentPhase::Succeeded, summary: INTEGRATION_WAITING_NOTE.into(),
+        }});
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let text_x = |output: &egui::FullOutput, label: &str| output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == label => Some(t.pos.x),
+            _ => None,
+        }).unwrap_or_else(|| panic!("Missing transcript line: {label}"));
+        let receipt_x = text_x(&output, INTEGRATION_WAITING_NOTE);
+        let status_x = text_x(&output, crate::tr!("Übergabe des geprüften Stands abgeschlossen"));
+        assert!((receipt_x - status_x).abs() <= 1.0, "{receipt_x} vs. {status_x}");
+
         let integration = serde_json::from_value(serde_json::json!({
             "progress":{"integration":1,"status":"integrated","target_confirmed":false,"working":false},
             "steps":[
@@ -6971,8 +6989,11 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
         })).unwrap();
         app.intent_integrations.insert(ticket,Arc::new(integration));
         let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let heading_x = text_x(&output, crate::tr!("Integrationsverlauf"));
+        assert!((receipt_x - heading_x).abs() <= 1.0, "{receipt_x} vs. {heading_x}");
         let mut text = Vec::new();
-        for shape in draw(&mut app, vec![]).shapes {shape_text(&shape.shape,&mut text);}
+        for shape in output.shapes {shape_text(&shape.shape,&mut text);}
         for label in ["merge-tree", "Git-Konflikt erkannt", "Integrator-Agent hat seinen Lauf abgeschlossen",
             "zur Validierung übergeben", "Integrationsvalidierung", "Im Factory-Stand übernommen"] {
             assert!(text.iter().any(|line|line.contains(label)),"{label}: {text:?}");

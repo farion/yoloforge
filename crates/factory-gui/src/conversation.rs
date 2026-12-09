@@ -28,6 +28,7 @@ pub const TEXT: Color32 = Color32::from_rgb(223, 225, 229);
 pub const EMPHASIS: Color32 = Color32::from_rgb(245, 173, 70);
 pub const CLI_FONT_SIZE: f32 = 14.0;
 pub(crate) const SURFACE_INSET: egui::Margin = egui::Margin::symmetric(10, 8);
+const TRANSCRIPT_TEXT_INSET: egui::Margin = egui::Margin::symmetric(22, 0);
 const TOOL_BACKGROUND: Color32 = Color32::from_rgb(33, 36, 42);
 const FACTORY_FAILURE_BACKGROUND: Color32 = Color32::from_rgb(29, 24, 29);
 const TOOL_CALL: Color32 = Color32::from_rgb(183, 188, 197);
@@ -35,6 +36,10 @@ const TOOL_OUTPUT: Color32 = Color32::from_rgb(145, 151, 161);
 const USER_BACKGROUND: Color32 = Color32::from_rgb(30, 35, 43);
 const USER_MARKER_WIDTH: f32 = 6.0;
 const FACTORY_BACKGROUND: Color32 = Color32::from_rgb(35, 25, 48);
+
+pub(crate) fn transcript_text<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    egui::Frame::new().inner_margin(TRANSCRIPT_TEXT_INSET).show(ui, content)
+}
 
 pub(crate) fn factory_order_block<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     let width = ui.available_width();
@@ -1055,7 +1060,7 @@ impl ExecutionOutcome {
             });
             return;
         }
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
+        transcript_text(ui, |ui| {
             if let Some(summary) = self.fallback {
                 markdown(ui, app, &summary);
                 let height = line_height(ui);

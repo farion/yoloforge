@@ -245,7 +245,9 @@ pub(crate) fn intent_step_command_label(state:factory_core::CommandState, submis
 
 pub(crate) fn show_intent_integration(ui:&mut egui::Ui, integration:&factory_protocol::desktop_reads::IntentIntegration) {
     use factory_protocol::desktop_reads::IntentIntegrationEvent::*;
-    ui.label(egui::RichText::new(crate::tr!("Integrationsverlauf")).strong());
+    crate::conversation::transcript_text(ui, |ui| {
+        ui.label(egui::RichText::new(crate::tr!("Integrationsverlauf")).strong());
+    });
     for (index,step) in integration.steps.iter().enumerate() {
         let (label,details)=match &step.event {
             Git {operation,exit_code,spawn_failed}=>{
@@ -282,7 +284,7 @@ pub(crate) fn show_intent_integration(ui:&mut egui::Ui, integration:&factory_pro
             (true,false)=>crate::tr!("Wartet auf den Integrator"),
             _=>progress_status(progress),
         });
-        ui.colored_label(crate::app::MUTED,status);
+        crate::conversation::transcript_text(ui, |ui| ui.colored_label(crate::app::MUTED,status));
     }
 }
 
