@@ -231,7 +231,9 @@ impl Store {
             FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
             LEFT JOIN archive_status a ON a.command_id=c.id
             JOIN active_projects p ON p.id=e.project_id
-            WHERE c.runner_id=$4 AND c.state IN ('pending','accepted')
+            WHERE c.runner_id=$4 AND (c.state IN ('pending','accepted')
+                OR (c.kind='run_agent' AND c.state IN ('succeeded','failed') AND e.prompt_admitted
+                    AND NOT COALESCE(a.final_scan_complete,false)))
               AND (c.state='accepted' OR NOT p.paused)
               AND e.retry_after_ms<=$1 AND (c.rowid,c.id)>($2,$3)
             ORDER BY c.rowid,c.id LIMIT 4")?

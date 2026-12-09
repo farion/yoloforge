@@ -20,6 +20,29 @@ fn turn_ended(prompt: Option<f64>, idle: Option<f64>) -> bool {
     prompt.zip(idle).is_some_and(|(prompt,idle)|idle>=prompt)
 }
 
+fn observation_phase(finished: bool, stalled: bool, waiting: bool, active: bool) -> Option<AgentPhase> {
+    if finished {None}
+    else {Some(if stalled {AgentPhase::Unknown} else if waiting {AgentPhase::WaitingInput}
+        else if active {AgentPhase::Running} else {AgentPhase::Starting})}
+}
+
+async fn archive_execution(store: &Store, client: &OpenCodeClient, execution: &Execution,
+    complete: bool, blocker: Option<&str>) -> Result<()> {
+    if execution.archive_complete {return Ok(());}
+    let command=&execution.command;
+    let session=command.session_id();
+    let (messages,next)=client.archive_page(&session,execution.archive_cursor.as_deref()).await?;
+    store.report_archive(command.runner_id,command.id,ReportArchive {
+        ownership_epoch:command.ownership_epoch,
+        batch:ArchiveBatch {session_id:session,revision:execution.archive_revision+1,
+            captured_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
+            messages,final_scan_complete:complete && next.is_none()},
+    }).map_err(store_error)?;
+    store.factory_merger_receipt(command.id,true,
+        next.as_deref().or(execution.archive_cursor.as_deref()),blocker).map_err(store_error)?;
+    Ok(())
+}
+
 /// Final native reconciliation immediately before retrying a durable message
 /// ID. Reads must all succeed; absence or activity is never inferred from an
 /// HTTP failure. OpenCode also deduplicates admission by this same ID.
@@ -125,6 +148,11 @@ fn configure(execution: &Execution, api: &str) -> Result<()> {
 
 async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str) -> Result<()> {
     let command=&execution.command;
+    // Historical pages are recovered durably after publication as well. Never
+    // deliver a prompt, execute Git or change a terminal result during backfill.
+    if matches!(command.state,CommandState::Succeeded|CommandState::Failed) {
+        return archive_execution(store,client,execution,true,None).await;
+    }
     let spec=command.workspace_spec.as_ref().context("Merger workspace missing")?;
     let project=spec.project_id;
     let path=execution.directory.to_str().context("Workspace path encoding")?;
@@ -231,24 +259,11 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             .map_or(0.0,|duration|duration.as_millis() as f64);
         now-time>30_000.0
     });
-    let final_page=if execution.archive_complete {true} else {
-        let (messages,next)=client.archive_page(&session,execution.archive_cursor.as_deref()).await?;
-        let final_page=finished && next.is_none();
-        let revision=execution.archive_revision+1;
-        store.report_archive(command.runner_id,command.id,ReportArchive {
-            ownership_epoch:command.ownership_epoch,
-            batch:ArchiveBatch {session_id:session.clone(),revision,
-                captured_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
-                messages,final_scan_complete:final_page},
-        }).map_err(store_error)?;
-        store.factory_merger_receipt(command.id,true,
-            next.as_deref().or(execution.archive_cursor.as_deref()),
-            stalled.then_some("execution_idle")).map_err(store_error)?;
-        final_page
-    };
-    if !final_page {
-        store.factory_merger_progress(command.id,if stalled {AgentPhase::Unknown} else if waiting {AgentPhase::WaitingInput}
-            else if active {AgentPhase::Running} else {AgentPhase::Starting},
+    // A native completed turn and the exact Git ancestry/cleanliness checks
+    // authorize publication. Copying old session pages is not a Git gate.
+    if let Some(phase)=observation_phase(finished,stalled,waiting,active) {
+        archive_execution(store,client,execution,false,stalled.then_some("execution_idle")).await?;
+        store.factory_merger_progress(command.id,phase,
             if stalled {"OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis."}
             else if active {"Integrator führt den Auftrag aus."} else if waiting {"Integrator wartet auf eine Antwort."}
             else {"Integrator archiviert den Verlauf."}).map_err(store_error)?;
@@ -323,6 +338,11 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
             if stopping.load(Ordering::Relaxed) {break;}
             if let Err(error)=run_command(&store,&client,&execution,&api).await {
                 eprintln!("Factory Merger {}: {error:#}",execution.command.id);
+                if matches!(execution.command.state,CommandState::Succeeded|CommandState::Failed) {
+                    // Retry archival without relabeling or reopening a completed
+                    // integration and without exposing an execution blocker.
+                    continue;
+                }
                 let blocker=if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
                 let _=store.factory_merger_receipt(execution.command.id,execution.prompt_admitted,
                     execution.archive_cursor.as_deref(),Some(blocker));
@@ -336,6 +356,21 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_completed_merger_publishes_without_waiting_for_archive_pages() {
+        for stalled in [false,true] {
+            for waiting in [false,true] {
+                for active in [false,true] {
+                    assert_eq!(observation_phase(true,stalled,waiting,active),None);
+                }
+            }
+        }
+        assert_eq!(observation_phase(false,false,false,true),Some(AgentPhase::Running));
+        assert_eq!(observation_phase(false,false,true,false),Some(AgentPhase::WaitingInput));
+        assert_eq!(observation_phase(false,true,false,false),Some(AgentPhase::Unknown));
+        assert_eq!(observation_phase(false,false,false,false),Some(AgentPhase::Starting));
+    }
 
     #[tokio::test]
     async fn native_delivery_recovers_lost_receipts_without_duplicate_turns_or_failed_read_replays() {
