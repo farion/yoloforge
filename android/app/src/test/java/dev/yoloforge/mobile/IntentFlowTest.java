@@ -224,7 +224,7 @@ public final class IntentFlowTest {
     }
 
     @Test public void removedStateAliasesAreRejected() {
-        for(String removed:new String[]{"target_main_blocked","discussion_uncertain","implementation_uncertain"}){
+        for(String removed:new String[]{"blocked","target_main_blocked","discussion_uncertain","implementation_uncertain"}){
             assertThrows(IllegalArgumentException.class,()->IntentState.parse(removed));
         }
     }
@@ -273,7 +273,7 @@ public final class IntentFlowTest {
     }
 
     @Test public void recoveryUsesOnlyTheSelectedIntentsCurrentProblem() throws Exception {
-        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"project_id\":\"p\",\"status\":\"blocked\",\"execution_command\":\"current\",\"revision\":7}");
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"project_id\":\"p\",\"status\":\"handoff_blocked\",\"execution_command\":\"current\",\"revision\":7}");
         JSONObject current=new JSONObject("{\"ticket_id\":\"intent\",\"command_id\":\"current\",\"solution\":\"retry_workspace\"}");
         JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket))
             .put("projects",new JSONArray().put(new JSONObject().put("id","p")))
@@ -290,7 +290,7 @@ public final class IntentFlowTest {
         assertNull(IntentRecovery.resolve(flow,ticket,true,flow::problemOpen));
     }
     @Test public void blockedIntentUsesCurrentFailedCommandAndThenFactoryNote() throws Exception {
-        JSONObject ticket=new JSONObject().put("status","blocked").put("execution_command","current")
+        JSONObject ticket=new JSONObject().put("status","handoff_blocked").put("execution_command","current")
             .put("routing_note","Factory: Runner-Zuordnung prüfen.");
         JSONObject command=new JSONObject().put("id","current").put("state","failed").put("result",
             new JSONObject().put("agent",new JSONObject().put("summary","OpenCode: model provider returned HTTP 503")));
@@ -399,7 +399,7 @@ public final class IntentFlowTest {
     }
 
     @Test public void ordinaryActionSafeguardsRetainQueuePauseAndWorkSnapshotFences() throws Exception {
-        JSONObject ticket=new JSONObject().put("id","intent").put("project_id","p").put("status","blocked");
+        JSONObject ticket=new JSONObject().put("id","intent").put("project_id","p").put("status","handoff_blocked");
         JSONObject project=new JSONObject().put("id","p").put("paused",false);
         JSONObject snapshot=new JSONObject().put("server_capabilities",new JSONArray().put(IntentState.CAPABILITY))
             .put("projects",new JSONArray().put(project));
@@ -415,7 +415,7 @@ public final class IntentFlowTest {
         assertNotNull(flow.actionBlocker(ticket,IntentAction.Validate));
         JSONObject run=new JSONObject().put("id","run").put("stream_id","stream").put("kind","run_agent").put("state","accepted");
         snapshot.put("commands",new JSONArray().put(run));
-        ticket.put("status","blocked").put("execution_command","run");
+        ticket.put("status","handoff_blocked").put("execution_command","run");
         flow=new IntentFlow(snapshot);
         assertNotNull(flow.actionBlocker(ticket,IntentAction.Requeue));
         run.put("state","failed");
@@ -461,7 +461,7 @@ public final class IntentFlowTest {
                 assertEquals(state.code,relevant,flow.problemOpen(problem));
                 assertEquals(state.code,state.requiresAttention(),flow.attention(ticket)<2);
             }
-            String[] statuses={"target_main_pending","integration_queued","snapshot_retry","in_progress","blocked"};
+            String[] statuses={"target_main_pending","integration_queued","snapshot_retry","in_progress","handoff_blocked"};
             boolean[] expected={false,false,false,false,true};
             for(int i=0;i<statuses.length;i++){
                 ticket.put("status",statuses[i]);
@@ -533,7 +533,7 @@ public final class IntentFlowTest {
     @Test public void overviewWorkTakesPriorityOverAcceptanceButNotQuestions() throws Exception {
         JSONObject ticket=new JSONObject().put("status","waiting_runner").put("project_id","demo");
         JSONObject other=new JSONObject().put("status","waiting_runner").put("project_id","demo");
-        JSONObject blockedElsewhere=new JSONObject().put("status","blocked").put("project_id","elsewhere");
+        JSONObject blockedElsewhere=new JSONObject().put("status","handoff_blocked").put("project_id","elsewhere");
         JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket).put(other).put(blockedElsewhere));
         IntentFlow flow=new IntentFlow(snapshot);
         assertNull(flow.overviewAttention(null));
@@ -547,7 +547,7 @@ public final class IntentFlowTest {
         ticket.put("status","waiting_acceptance");
         other.put("status","implementation_needs_reply");
         assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
-        ticket.put("status","blocked");
+        ticket.put("status","handoff_blocked");
         assertEquals(R.drawable.ic_warning_circle,flow.overviewAttention("demo").icon());
 
         JSONObject navigation=new JSONObject().put("project_id","demo")
