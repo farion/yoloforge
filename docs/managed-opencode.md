@@ -157,6 +157,13 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    muss dasselbe sein wie bei `claude auth login` (ggf. `CLAUDE_CONFIG_DIR` setzen).
    Der Runner startet mit `--location local`; der verwaltete OpenCode-Dienst
    übernimmt keine persönlichen OpenCode-Logins.
+   Unter macOS liegt die Claude-Anmeldung im Anmelde-Schlüsselbund. Solange
+   Claude Agent aktiv ist, verlinkt der Runner deshalb `~/Library/Keychains` in
+   das isolierte `HOME` des verwalteten OpenCode und reicht `USER` durch. Damit
+   ist der Anmelde-Schlüsselbund für alle Prozesse dieses OpenCode der
+   Standard-Schlüsselbund, auch für Agenten-Shells (z. B. Git mit
+   `credential.helper=osxkeychain`). Ein Runner ohne angemeldete
+   GUI-Sitzung (launchd, SSH) kann einen gesperrten Schlüsselbund nicht nutzen.
 2. Mit **genau der Loopback-Instanz des Runners** verbinden: URL und Passwort
    stehen in ihrer privaten `registration.json`. Für die CLI `OPENCODE_PASSWORD`
    nur im lokalen Prozess setzen und `opencode --server <url>` öffnen. Dort in

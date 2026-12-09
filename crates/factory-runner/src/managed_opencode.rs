@@ -210,6 +210,10 @@ pub(crate) async fn start(
     let binary = distribution::binary(&root, settings.binary.as_deref().or(override_path.as_deref())).await?;
     prepare_loopback_port(port, &root, &binary).await?;
     write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local).await?;
+    #[cfg(target_os = "macos")]
+    link_login_keychain(&home, settings.claude_agent_config_dir.is_some(),
+        std::env::var_os("HOME").map(PathBuf::from).as_deref())?;
+    let claude_agent = settings.claude_agent_config_dir.is_some();
     let password = format!("{}{}", RequestId::new(), RequestId::new());
     let url = format!("http://127.0.0.1:{port}");
     let command = || {
@@ -218,6 +222,8 @@ pub(crate) async fn start(
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", &home)
+            // Claude Code names its macOS keychain entry after the user.
+            .envs(claude_agent.then(|| std::env::var_os("USER")).flatten().map(|user| ("USER", user)))
             .env("XDG_CONFIG_HOME", &config_dir)
             .env("XDG_DATA_HOME", &data)
             .env("XDG_STATE_HOME", &state)
@@ -296,6 +302,46 @@ pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &
         write_config(&settings, &config, factory_url, local).await?;
     }
     Ok(())
+}
+
+/// Claude Code keeps its macOS login in the login keychain below `$HOME/Library/Keychains`.
+/// With the isolated home it cannot find it, so only that directory is linked while Claude Agent is enabled.
+#[cfg(target_os = "macos")]
+fn link_login_keychain(home: &Path, enabled: bool, user_home: Option<&Path>) -> Result<()> {
+    let link = home.join("Library").join("Keychains");
+    if fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) {
+        fs::remove_file(&link)?;
+    }
+    let Some(user_home) = user_home.filter(|_| enabled) else { return Ok(()) };
+    // Tools inside the agent workspace may already have created Library with their own umask.
+    let library = home.join("Library");
+    match fs::create_dir(&library) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error.into()),
+        _ => ensure!(fs::symlink_metadata(&library)?.is_dir(), "{} must be a directory", library.display()),
+    }
+    std::os::unix::fs::symlink(user_home.join("Library").join("Keychains"), &link)
+        .with_context(|| format!("Claude Agent cannot link the login keychain at {}", link.display()))
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn claude_agent_links_only_the_login_keychain_into_the_isolated_home() {
+    let (home, user) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let link = home.path().join("Library/Keychains");
+    link_login_keychain(home.path(), true, Some(user.path())).unwrap();
+    link_login_keychain(home.path(), true, Some(user.path())).unwrap();
+    assert_eq!(fs::read_link(&link).unwrap(), user.path().join("Library/Keychains"));
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1);
+    link_login_keychain(home.path(), false, Some(user.path())).unwrap();
+    assert!(fs::symlink_metadata(&link).is_err());
+    link_login_keychain(home.path(), true, None).unwrap();
+    assert!(fs::symlink_metadata(&link).is_err());
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(home.path().join("Library"), fs::Permissions::from_mode(0o755)).unwrap();
+    link_login_keychain(home.path(), true, Some(user.path())).unwrap();
+    fs::remove_file(&link).unwrap();
+    fs::create_dir(&link).unwrap();
+    assert!(link_login_keychain(home.path(), true, Some(user.path())).is_err());
 }
 
 fn configure_claude_agent(config: &mut Value, directory: Option<&Path>, local: bool) -> Result<()> {
