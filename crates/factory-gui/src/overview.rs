@@ -577,9 +577,35 @@ fn lanes<'a>(s: &'a Snapshot, _state: &FlowState, project: Option<ProjectId>) ->
     result
 }
 
+pub(crate) fn show_loading(ui: &mut egui::Ui) {
+    let bounds = ui.available_rect_before_wrap();
+    ui.vertical_centered(|ui| {
+        let size = 32.0;
+        let height = size + ui.spacing().item_spacing.y + ui.text_style_height(&egui::TextStyle::Body);
+        ui.add_space(((bounds.height() - height) / 2.0).max(0.0));
+        ui.add(egui::Spinner::new().size(size));
+        ui.label(crate::tr!("Wird geladen …"));
+    });
+}
+
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let Some(project) = app.settings.project else { return };
+    let Some(s) = app.snapshot.clone() else {
+        show_loading(ui);
+        return;
+    };
+    let project = Some(project);
+    // A snapshot from metadata, another view, or another cursor is not an empty Overview.
+    let page = app.desktop_window.as_ref().filter(|(query, ..)|
+        query.view == "overview" && query.project == project && app.backend.desktop_query_is_current(query));
+    if page.is_none() && (app.desktop_window.is_some() || crate::model::server_supports(
+        &s, factory_protocol::desktop_reads::SCROLL_CAPABILITY)) {
+        app.factory_flow.reset_card_positions();
+        show_loading(ui);
+        return;
+    }
     let _right = ui.available_rect_before_wrap().right();
+    let via_internet = crate::connection_info::via_internet(app);
     let mut show_activity = !app.settings.hide_overview_session_activity;
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
@@ -603,7 +629,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     (activity.rect, _animation.rect, _right),
                 )
             });
-            if crate::connection_info::via_internet(app) {
+            if via_internet {
                 let label = crate::connection_info::internet_tooltip();
                 let response = ui.label(egui::RichText::new(crate::connection_info::INTERNET_ICON)
                     .size(20.0).color(BLUE)).on_hover_text(label);
@@ -612,14 +638,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             }
         },
     );
-    let Some(s) = app.snapshot.clone() else {
-        ui.add_space(32.0);
-        ui.label(crate::tr!("Noch kein Factory-Stand empfangen. Nach dem Verbinden erscheint hier der Aufgabenfluss."));
-        return;
-    };
-    let project = Some(project);
-    let page = app.desktop_window.as_ref().filter(|(query, _, _, _, _)|
-        query.view == "overview" && query.project == project);
     let counts = page.and(app.overview_counts);
     let paged = page.is_some_and(|(query, next, _, _, _)| query.before_id.is_some() || next.is_some());
     let page_anchor = page.and_then(|(query, _, _, _, _)| query.before_id.clone());
@@ -2588,6 +2606,59 @@ mod tests {
         s.tickets[1].status = TicketState::Accepted;
         s.tickets.insert(0, third.clone());
         assert_eq!(order(&s), [second.id, third.id]);
+    }
+
+    #[test]
+    fn overview_loads_until_the_requested_page_arrives_even_when_empty() {
+        use factory_protocol::desktop_reads::{PageCursor, ViewQuery, SCROLL_CAPABILITY};
+        let mut app = crate::tests::fixture();
+        let mut snapshot = app.snapshot.as_deref().unwrap().clone();
+        snapshot.server_capabilities.push(SCROLL_CAPABILITY.into());
+        app.snapshot = Some(Arc::new(snapshot.clone()));
+        let project = app.settings.project;
+        let query = ViewQuery { view: "overview".into(), project, navigation_project: project,
+            overview_project: project, ..Default::default() };
+        let size = egui::vec2(1680.0, 900.0);
+        let rendered = |app: &mut App, label: &str| {
+            let output = frame(app, size, vec![]);
+            let mut text = vec![];
+            for entry in &output.shapes { crate::tests::shape_text(&entry.shape, &mut text); }
+            text.iter().any(|text| text == label)
+        };
+        let loading = crate::tr!("Wird geladen …");
+        let title = crate::tr!("Warten auf Abnahme");
+        let empty_lane = format!("{title} (0)");
+
+        frame(&mut app, size, vec![]); // Request Intents for this same project.
+        let publish = |app: &mut App, query, empty| {
+            let mut page = crate::scroll_window::tests::page(&snapshot, 100);
+            if empty {
+                page.rows.clear();
+                page.next = None;
+            }
+            for row in &mut page.rows {
+                row.project_id = project.unwrap();
+                row.status = TicketState::WaitingAcceptance;
+            }
+            page.snapshot.tickets = page.rows.iter().map(|row| row.list_ticket()).collect();
+            app.backend.emit_for_test(crate::backend::Event::DesktopView(query, page, vec![]));
+            app.receive();
+        };
+        publish(&mut app, ViewQuery { view: "tasks".into(), ..query.clone() }, false);
+        app.set_page(Page::Overview);
+        assert!(rendered(&mut app, loading));
+        assert!(!rendered(&mut app, &empty_lane));
+
+        publish(&mut app, query.clone(), false);
+        assert!(!rendered(&mut app, loading));
+        assert!(rendered(&mut app, &format!("{title} (25)")));
+        let next: PageCursor = app.desktop_window.as_ref().unwrap().1.clone().unwrap();
+        app.backend.next_desktop_page(Some(next.clone()), None);
+        assert!(rendered(&mut app, loading));
+
+        publish(&mut app, ViewQuery { before_key: Some(next.sort_key), before_id: Some(next.id), ..query }, true);
+        assert!(!rendered(&mut app, loading));
+        assert!(rendered(&mut app, &empty_lane));
     }
 
     #[test]

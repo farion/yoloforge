@@ -1203,7 +1203,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(!key.equals(viewKey)){viewKey=key;viewQuery=wanted;}
             JSONObject loaded=snapshot==null?null:snapshot.optJSONObject("_query");
             if(loaded!=null&&loaded.toString().equals(viewQuery.toString())&&compatibleIntentSnapshot(true))return true;
-            screen("Laden");
+            boolean overview="overview".equals(view);
+            if(overview){
+                sectionScreen("Overview",false);
+                LinearLayout progress=new LinearLayout(this);
+                progress.setOrientation(LinearLayout.VERTICAL);progress.setGravity(Gravity.CENTER);
+                ProgressBar spinner=new ProgressBar(this);
+                progress.addView(spinner,new LinearLayout.LayoutParams(dp(40),dp(40)));
+                TextView caption=label(this,"Wird geladen …",15,MUTED);
+                caption.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                LinearLayout.LayoutParams captionParams=new LinearLayout.LayoutParams(-2,-2);
+                captionParams.topMargin=dp(8);progress.addView(caption,captionParams);
+                page.addView(progress,new LinearLayout.LayoutParams(-1,-1));
+            }else screen("Laden");
             int started=generation;
             JSONObject request=new JSONObject(viewQuery.toString());
             background(()->{
@@ -1211,8 +1223,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     JSONObject fresh=api().view(request);
                     ui(()->{if(generation!=started||!request.toString().equals(viewQuery.toString()))return;
                         intentStateIncompatible=false;JSONObject previous=snapshot;setSnapshot(fresh);updateSnapshotEvents(fresh,previous);render.run();});
-                }catch(Exception failure){ui(()->{if(generation!=started)return;loading(false);
-                    reportReadFailure(failure,"Ansicht konnte nicht geladen werden. Server und App müssen aktuell sein.");
+                }catch(Exception failure){ui(()->{if(generation!=started||!request.toString().equals(viewQuery.toString()))return;loading(false);
+                    String fallback="Ansicht konnte nicht geladen werden. Server und App müssen aktuell sein.";
+                    if(overview){
+                        page.removeAllViews();
+                        text(failure instanceof IntentFlow.IncompatibleServer?failure.getMessage():"Overview konnte nicht geladen werden.");
+                    }
+                    reportReadFailure(failure,overview?"":fallback);
                     button("Erneut versuchen",render);});}
             });
         }catch(Exception failure){toast("Ansicht konnte nicht geladen werden.");}

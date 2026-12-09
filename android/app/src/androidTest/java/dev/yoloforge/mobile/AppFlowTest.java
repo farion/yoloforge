@@ -1140,6 +1140,8 @@ public final class AppFlowTest {
             try(var switched=factory.hold(SNAPSHOT,200,sample.toString())){
                 selectProject("Testprojekt","Anderes Projekt");
                 switched.await();
+                waitLabel("Wird geladen …");
+                assertFalse(controlExists("Anderer Intent"));
                 JSONObject query=new JSONObject(switched.body);
                 assertEquals("overview",query.getString("view"));
                 assertEquals("other",query.getString("project"));

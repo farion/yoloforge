@@ -29,7 +29,6 @@ pub fn timestamp(ms: u64) -> String {
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 pub enum Page {
-    #[default]
     #[serde(alias = "Questions", alias = "Notifications")]
     Tasks,
     #[serde(alias = "Directs")]
@@ -47,6 +46,7 @@ pub enum Page {
     // Preserve the former saved Overview destination.
     #[serde(rename = "Overview", alias = "Infrastructure", alias = "Runners")]
     Infrastructure,
+    #[default]
     #[serde(rename = "FactoryOverview")]
     Overview,
 }

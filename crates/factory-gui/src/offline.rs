@@ -55,7 +55,8 @@ impl App {
     }
 
     pub(crate) fn enter_offline_mode(&mut self) {
-        if !self.page().available_offline() {
+        // Keep Overview as the destination when the connection comes back.
+        if self.settings.page != Page::Overview && !self.page().available_offline() {
             self.set_page(Page::Tasks);
         }
         self.active_tab = 0;

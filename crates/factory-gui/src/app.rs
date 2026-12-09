@@ -720,6 +720,8 @@ impl App {
             crate::persistence::load_settings()
         };
         let mut settings = loaded.as_ref().cloned().unwrap_or_default();
+        // Navigation is session-local; start in Overview even with older saved state.
+        settings.page = Page::default();
         let connection_load_failed = if cfg!(test) {
             false
         } else {
@@ -1081,7 +1083,11 @@ impl App {
             .find(|p| Some(p.id) == self.settings.project)
     }
     pub fn page(&self) -> Page {
-        self.settings.page
+        if self.settings.page == Page::Overview && !self.online && !self.connecting {
+            Page::Tasks
+        } else {
+            self.settings.page
+        }
     }
     pub fn navigate(&mut self, target: Target) {
         if !self.online && !matches!(target, Target::Diagnose(_)) {
