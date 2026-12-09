@@ -988,6 +988,7 @@ async fn heartbeat(
         resources.captured_unix_ms = entry.unix_ms;
         entry.resources = Some(resources);
     }
+    let workspace_ready = entry.resources.as_ref().is_none_or(|usage| usage.workspace_error.is_none());
     let input = entry.input.clone();
     registry.revision.0 += 1;
     // Presence must stay available while database/recovery work is queued.
@@ -1012,7 +1013,7 @@ async fn heartbeat(
                 .iter()
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(input.opencode, OpenCodeStatus::Ready { .. });
-        let ready = matches!(input.opencode, OpenCodeStatus::Ready { .. })
+        let ready = workspace_ready && matches!(input.opencode, OpenCodeStatus::Ready { .. })
             && input.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY);
         let local_source =
             local_project_source(&principal, id, input.location, local, addresses.peer);

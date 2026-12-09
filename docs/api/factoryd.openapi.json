@@ -31454,6 +31454,16 @@
       "core.resources.ResourceUsage": {
         "type": "object",
         "properties": {
+          "workspace_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "captured_unix_ms": {
             "type": "integer",
             "minimum": 0
