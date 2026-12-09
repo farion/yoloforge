@@ -5137,7 +5137,9 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
     app.set_page(Page::Infrastructure);
     let project = app.settings.project.unwrap();
-    let command = app.snapshot.as_ref().unwrap().commands[0].clone();
+    let snapshot = app.snapshot.as_ref().unwrap();
+    let command = snapshot.commands[0].clone();
+    let runner_id = snapshot.runners[0].id;
     let intent = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
     intent.title = format!("Titel\n{}", "Ein sehr langer Intent-Titel ".repeat(12));
     intent.key = "YOLO-123".into();
@@ -5153,8 +5155,11 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
         |ctx| app.draw_shell(ctx),
     );
     let rect = |name| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
-    let _ = draw(&mut app, vec![]);
-    let compact_header = rect("test-global-header");
+    let runner = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-header-runner", runner_id)))).unwrap();
+    let without_tabs = draw(&mut app, vec![]);
+    let header_without_tabs = rect("test-global-header");
+    let sidebar_without_tabs = rect("test-sidebar-panel");
+    let runner_without_tabs = runner();
     app.open_session(project, command.session_root());
     let first_with_tab = draw(&mut app, vec![]);
     let tab = |index| ctx.data_mut(|d| d.get_temp::<(egui::Rect, bool)>(
@@ -5170,11 +5175,15 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert!((session.0.left() - sidebar.right() - 10.0).abs() < 1.0);
     assert!((global_header.bottom() - sidebar.top()).abs() < 1.0);
     assert!((global_header.bottom() - header.top()).abs() < 1.0);
-    assert!((global_header.height() - compact_header.height() - crate::design::SECTION_TAB_HEIGHT).abs() < 1.0);
+    assert_eq!(global_header, header_without_tabs);
+    assert_eq!(sidebar, sidebar_without_tabs);
+    assert_eq!(runner(), runner_without_tabs);
+    let row_gap = session.0.top() - runner().bottom();
+    assert!((0.0..=3.0).contains(&row_gap), "The tab row must sit just below the Runner buttons: {row_gap} pt");
     assert!((header.left() - sidebar.right()).abs() < 1.0);
     assert!(header.contains_rect(back));
     let logo = ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-logo"))).unwrap();
-    assert!(logo.is_positive() && logo.bottom() < session.0.top());
+    assert!(global_header.contains_rect(logo) && logo.right() < sidebar.right());
     assert!((logo.height() - (56.0 * 4.0 / 3.0 - 20.0)).abs() < 1.0);
     assert_eq!(session.0.height(), crate::design::SECTION_TAB_HEIGHT);
     let navigation_rect = |group, page| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new((group, page)))).unwrap();
@@ -5191,6 +5200,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
                 && stroke.color == crate::design::SEPARATOR_COLOR
                 && (start.y + stroke.width / 2.0 - session.0.bottom()).abs() < 1.0
     );
+    assert!(without_tabs.shapes.iter().any(full_width_separator), "The separator must stay in the same position without tabs");
     assert!(first_with_tab.shapes.iter().any(full_width_separator), "The header separator must run below the tabs from the first frame");
     assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
         egui::Shape::LineSegment { points: [start, end], stroke }
@@ -5265,11 +5275,15 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert_eq!(app.active_tab, 1);
     let output = draw(&mut app, vec![]);
     assert!(!is_selected(&output, overview()), "The active session tab replaces the project menu selection");
-    let _ = draw(&mut app, click(egui::pos2(session.0.right()-18.0,session.0.center().y)));
+    let closing = draw(&mut app, click(egui::pos2(session.0.right()-18.0,session.0.center().y)));
     assert!(app.tabs.is_empty());
     assert_eq!(app.active_tab, 0);
+    assert_eq!(rect("test-global-header"), header_without_tabs);
+    assert!(closing.shapes.iter().any(full_width_separator));
     let output = draw(&mut app, vec![]);
-    assert_eq!(rect("test-global-header"), compact_header);
+    assert_eq!(rect("test-global-header"), header_without_tabs);
+    assert_eq!(rect("test-sidebar-panel"), sidebar_without_tabs);
+    assert!(output.shapes.iter().any(full_width_separator));
     assert!(is_selected(&output, overview()), "Closing the active tab restores the project menu selection");
     assert_eq!(app.snapshot.as_ref().unwrap().commands[0], command);
     assert!(app.settings.pending.is_empty(), "Closing a view must not issue a command");

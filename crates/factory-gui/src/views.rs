@@ -11,6 +11,9 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 const HEADER_PADDING: i8 = 10;
+const HEADER_ROW_GAP: f32 = 2.0;
+const HEADER_HEIGHT: f32 = HEADER_PADDING as f32 + design::ICON_BUTTON_SIZE
+    + HEADER_ROW_GAP + design::SECTION_TAB_HEIGHT;
 const SIDEBAR_WIDTH: f32 = 300.0;
 const PAGE_HEADER_PADDING: i8 = 12;
 const HEADER_LOGO_HEIGHT: f32 =
@@ -334,24 +337,20 @@ impl App {
             self.dialog = Some(Dialog::FactorySettings);
         }
         let snapshot = self.snapshot.clone();
-        let show_tabs = !self.tabs.is_empty();
-        // Reserve both rows before drawing so newly opened tabs are not clipped.
-        let header_height = HEADER_LOGO_HEIGHT.round_ui() + 2.0 * f32::from(HEADER_PADDING)
-            + if show_tabs { design::SECTION_TAB_HEIGHT } else { 0.0 };
         let _global_header = egui::TopBottomPanel::top("global-header")
-            .exact_height(header_height)
+            .exact_height(HEADER_HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(17, 20, 26))
                     .inner_margin(egui::Margin {
-                        bottom: if show_tabs { 0 } else { HEADER_PADDING },
+                        bottom: 0,
                         ..egui::Margin::same(HEADER_PADDING)
                     }),
             )
             .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = f32::from(HEADER_PADDING);
                 self.header_logo_and_status(ui);
-                if show_tabs {
+                if !self.tabs.is_empty() {
+                    ui.add_space(design::ICON_BUTTON_SIZE + HEADER_ROW_GAP);
                     ui.horizontal(|ui| {
                         ui.add_space(SIDEBAR_WIDTH);
                         self.header_tabs(ui);
@@ -836,27 +835,26 @@ impl App {
 
     fn header_logo_and_status(&mut self, ui: &mut egui::Ui) {
         let logo_size = egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT).round_ui();
-        ui.horizontal(|ui| {
-            self.header_actions(ui, ui.available_width() - logo_size.x.ceil() - 8.0);
-            let (logo_id, logo_rect) = ui.allocate_space(logo_size);
-            let logo = ui.interact(logo_rect, logo_id, egui::Sense::click());
-            // Keep the header height steady while the image loader decodes the PNG.
-            egui::Image::from_bytes(
-                "bytes://yoloforgelogo.png",
-                include_bytes!("../../../yoloforgelogo.png").as_slice(),
-            )
-            .paint_at(ui, logo_rect);
-            logo.widget_info(|| egui::WidgetInfo::labeled(
-                egui::WidgetType::Button, true, crate::tr!("Zurück zur Factory"),
-            ));
-            if logo.on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(crate::tr!("Zurück zur Factory")).clicked()
-            {
-                self.active_tab = 0;
-            }
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-header-logo"), logo_rect));
-        });
+        // The logo sits over the sidebar, so it can extend beside the tabs
+        // without making the action row taller than the buttons.
+        let logo_rect = egui::Rect::from_min_size(ui.available_rect_before_wrap().min, logo_size);
+        self.header_actions(ui, ui.available_width() - logo_size.x.ceil() - 8.0);
+        let logo = ui.interact(logo_rect, ui.make_persistent_id("header-logo"), egui::Sense::click());
+        egui::Image::from_bytes(
+            "bytes://yoloforgelogo.png",
+            include_bytes!("../../../yoloforgelogo.png").as_slice(),
+        )
+        .paint_at(ui, logo_rect);
+        logo.widget_info(|| egui::WidgetInfo::labeled(
+            egui::WidgetType::Button, true, crate::tr!("Zurück zur Factory"),
+        ));
+        if logo.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(crate::tr!("Zurück zur Factory")).clicked()
+        {
+            self.active_tab = 0;
+        }
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-header-logo"), logo_rect));
     }
 
     fn header_tabs(&mut self, ui: &mut egui::Ui) {
