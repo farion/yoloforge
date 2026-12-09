@@ -22,6 +22,7 @@
   "Dieser Direct ist nicht mehr verfügbar.": ["Dieser Direct ist nicht mehr verfügbar.", "This Direct is no longer available."],
   "Diesen Direct löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten.": ["Diesen Direct löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten.", "Delete this Direct? The OpenCode history and working files will be kept."],
   "Warte, bis der laufende OpenCode-Turn beendet ist.": ["Warte, bis der laufende OpenCode-Turn beendet ist.", "Wait until the current OpenCode turn has finished."],
+  "Modell": ["Modell", "Model"],
   "Modell ändern": ["Modell ändern", "Change model"],
   "MCPs ändern": ["MCPs ändern", "Change MCPs"],
   "Für diese Ansicht können keine Session-Einstellungen gespeichert werden.": ["Für diese Ansicht können keine Session-Einstellungen gespeichert werden.", "Session settings cannot be saved from this view."],

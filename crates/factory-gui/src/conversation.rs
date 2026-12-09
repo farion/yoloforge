@@ -749,7 +749,9 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
         if let Some(answer) = &question.answer {
             handoff_fields(&mut details, crate::tr!("Factory-Entscheidung"), answer, 0);
         }
-        let block = activity_block(ui, status, |ui| {
+        let active = matches!(question.state, QuestionState::Pending | QuestionState::AnswerQueued | QuestionState::Rejected)
+            && !question.answer.as_ref().is_some_and(|answer| answer["decision"] == "reject");
+        let block = activity_block(ui, status, active, |ui| {
             if !question.orchestration_note.is_empty() {
                 read_text(ui, &question.orchestration_note, true);
             }
