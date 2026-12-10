@@ -78,7 +78,7 @@ async fn claude_catalog_uses_the_registered_opencode_server() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
     let client = OpenCodeClient::from_credentials(url, "catalog-test".into()).unwrap();
-    let result = client.claude_agent_models().await;
+    let result = client.claude_agent_models(None).await;
     server.abort();
     assert_eq!(result.unwrap(), ["runner-model"]);
 }
@@ -194,9 +194,10 @@ impl OpenCodeClient {
         );
         Ok(value["data"].clone())
     }
-    pub async fn claude_agent_models(&self) -> Result<Vec<String>> {
+    pub async fn claude_agent_models(&self, directory: Option<&str>) -> Result<Vec<String>> {
         let response = self.client
             .get(format!("{}/api/model", self.registration.url.trim_end_matches('/')))
+            .query(&directory.map(|directory| [("location[directory]", directory)]))
             .basic_auth("opencode", Some(&self.registration.password))
             .timeout(std::time::Duration::from_secs(3))
             .send().await?.error_for_status()?;

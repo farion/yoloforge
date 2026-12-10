@@ -152,10 +152,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     configure(execution,api,claude)?;
     let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
     if agent.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS {
-        // Already connected locations can answer 404; the prompt reports a missing model itself.
-        if let Err(error)=client.connect_claude_agent(&execution.directory.to_string_lossy()).await {
-            eprintln!("Factory Merger {}: {error:#}",command.id);
-        }
+        connect_claude_agent(&client,&execution.directory.to_string_lossy(),&agent.profile.model_id,command.id).await;
     }
     let session=command.session_id();
     let message=agent_message_id(command.id);
@@ -354,6 +351,18 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
                 let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,
                     "Factory-Merger blockiert. Verbindung, Modellzugang und Merger-Arbeitsstand prüfen; automatischer Wiederholungsversuch folgt.");
             }
+        }
+    }
+}
+
+/// Every connect adds an OpenCode credential, so only connect while the model is missing.
+/// A fresh OpenCode answers 404 until the integration has loaded.
+async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,command:CommandId) {
+    for attempt in 1..=10 {
+        if client.claude_agent_models(Some(directory)).await.is_ok_and(|models|models.iter().any(|id|id==model)) { return; }
+        if let Err(error)=client.connect_claude_agent(directory).await {
+            if attempt==10 { eprintln!("Factory Merger {command}: {error:#}"); return; }
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
 }
