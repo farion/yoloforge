@@ -284,7 +284,12 @@ impl Store {
         db.execute("UPDATE factory_merger_executions SET prompt_admitted=prompt_admitted OR $1,
             archive_cursor=$2,blocker=$3,retry_after_ms=$4 WHERE command_id=$5",
             params![admitted,cursor,blocker,
-                if blocker.is_some() {crate::unix_ms().saturating_add(5_000)} else {0},id.to_string()])?;
+                match blocker {
+                    // Each attempt already waits up to 30 s for the model; avoid a tight retry loop.
+                    Some("claude_agent_unconfigured")=>crate::unix_ms().saturating_add(60_000),
+                    Some(_)=>crate::unix_ms().saturating_add(5_000),
+                    None=>0,
+                },id.to_string()])?;
         // Also repairs pre-update commands with an already-recorded blocker,
         // within the retry's write transaction, never in the UI read path.
         integration_observed(&db,&project,id)?;

@@ -384,12 +384,16 @@ async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,c
     for _ in 0..30 {
         if client.claude_agent_models(Some(directory)).await.is_ok_and(|models|models.iter().any(|id|id==model)) { return Ok(()); }
         if !connected {
-            connected=client.claude_agent_connected(directory).await.unwrap_or(false);
-        }
-        if !connected {
-            match client.connect_claude_agent(directory).await {
-                Ok(())=>connected=true,
-                Err(error)=>eprintln!("Factory Merger {command}: {error:#}"),
+            // An unreadable integration list must not add another credential.
+            let attempt=match client.claude_agent_connected(directory).await {
+                Ok(present)=>{connected=present; !present}
+                Err(error)=>{eprintln!("Factory Merger {command}: {error:#}"); false}
+            };
+            if attempt {
+                match client.connect_claude_agent(directory).await {
+                    Ok(())=>connected=true,
+                    Err(error)=>eprintln!("Factory Merger {command}: {error:#}"),
+                }
             }
         }
         tokio::time::sleep(Duration::from_secs(1)).await;

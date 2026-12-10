@@ -232,7 +232,7 @@ pub(super) fn validate_identity(command:&str,message_id:&str,value:&serde_json::
     Ok(())
 }
 
-/// Open native attributes (schema 109) must exist before any archive rewrite.
+/// Open native attributes (schema 117) must exist before any archive rewrite.
 pub(super) fn ensure_native_payload(tx:&Transaction<'_>)->Result<()> {
     let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM information_schema.columns
         WHERE table_schema=current_schema() AND table_name='archive_native'
