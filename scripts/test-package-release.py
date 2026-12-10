@@ -58,6 +58,9 @@ class Packages(unittest.TestCase):
                             if os == "macos" and kind == "gui":
                                 info = plistlib.loads(contents.extractfile(name + "/YoloForge.app/Contents/Info.plist").read())
                                 self.assertEqual(info["CFBundleExecutable"], "yoloforge-gui")
+                                self.assertEqual(info["CFBundleIconFile"], "YoloForge")
+                                icon = contents.extractfile(name + "/YoloForge.app/Contents/Resources/YoloForge.icns").read()
+                                self.assertEqual(icon[:4], b"icns")
                             binary_path = name + ("/YoloForge.app/Contents/MacOS/" if os == "macos" and kind == "gui" else "/")
                             filenames = {
                                 "gui": ("yoloforge-gui",),
