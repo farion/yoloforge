@@ -376,12 +376,16 @@ impl std::fmt::Display for ClaudeAgentUnavailable {
 }
 impl std::error::Error for ClaudeAgentUnavailable {}
 
-/// Every successful connect adds an OpenCode credential, so connect at most once and only
-/// while the model is missing. A fresh OpenCode answers 404 until the integration has loaded.
+/// Every successful connect adds a global OpenCode credential, so connect only while OpenCode
+/// holds none. A fresh OpenCode answers 404 until the integration has loaded, and a new
+/// directory lists the models several seconds after the credential exists.
 async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,command:CommandId) -> Result<()> {
     let mut connected=false;
-    for _ in 0..10 {
+    for _ in 0..30 {
         if client.claude_agent_models(Some(directory)).await.is_ok_and(|models|models.iter().any(|id|id==model)) { return Ok(()); }
+        if !connected {
+            connected=client.claude_agent_connected(directory).await.unwrap_or(false);
+        }
         if !connected {
             match client.connect_claude_agent(directory).await {
                 Ok(())=>connected=true,

@@ -51,6 +51,22 @@ fn claude_agent_model_ids(value: &serde_json::Value) -> Result<Vec<String>> {
     Ok(ids)
 }
 
+fn claude_agent_has_connection(value: &serde_json::Value) -> bool {
+    value["data"].as_array().is_some_and(|integrations| integrations.iter().any(|integration|
+        integration["id"] == "claude-agent"
+            && integration["connections"].as_array().is_some_and(|connections| !connections.is_empty())))
+}
+
+#[test]
+fn claude_agent_connection_is_detected_only_for_claude_agent() {
+    let connected = serde_json::json!({"data":[{"id":"openai","connections":[{"id":"a"}]},
+        {"id":"claude-agent","connections":[{"type":"credential","id":"cred_1","method":"external"}]}]});
+    assert!(claude_agent_has_connection(&connected));
+    assert!(!claude_agent_has_connection(&serde_json::json!({"data":[{"id":"claude-agent","connections":[]},
+        {"id":"openai","connections":[{"id":"a"}]}]})));
+    assert!(!claude_agent_has_connection(&serde_json::json!({"data":[]})));
+}
+
 #[test]
 fn claude_catalog_uses_enabled_native_ids_not_provider_ids_or_variants() {
     let catalog = serde_json::json!({"data":[
@@ -275,6 +291,17 @@ impl OpenCodeClient {
             .timeout(std::time::Duration::from_secs(3))
             .send().await?.error_for_status()?;
         claude_agent_model_ids(&response.json().await?)
+    }
+
+    /// Whether OpenCode already holds a Claude Agent credential; credentials are not per directory.
+    pub async fn claude_agent_connected(&self, directory: &str) -> Result<bool> {
+        let response = self.client
+            .get(format!("{}/api/integration", self.registration.url.trim_end_matches('/')))
+            .query(&[("location[directory]", directory)])
+            .basic_auth("opencode", Some(&self.registration.password))
+            .timeout(std::time::Duration::from_secs(3))
+            .send().await?.error_for_status()?;
+        Ok(claude_agent_has_connection(&response.json().await?))
     }
 
     /// Connects Claude Agent for this project directory to the Claude Code login on this machine.
