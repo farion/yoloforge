@@ -13,6 +13,7 @@ impl Store {
         let root = command.session_id();
         let key = id.to_string();
         if command.kind != CommandKind::RunAgent || command.state == CommandState::Pending || child.session_id == root
+            || super::project_agents::deleting(&tx, command.session_root())?
             || super::termination::load(&tx,id)?.is_some_and(|t|t.state==TerminationState::Stopped) {
             return Err(StoreError::WorkConflict);
         }
@@ -85,6 +86,7 @@ impl Store {
         let batch = body.batch;
         if command.kind != CommandKind::RunAgent
             || command.state == CommandState::Pending
+            || super::project_agents::deleting(&tx, command.session_root())?
             || batch.session_id != command.session_id()
         {
             return Err(StoreError::WorkConflict);

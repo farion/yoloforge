@@ -334,7 +334,7 @@ mod database_tests {
         store.enroll_runner(runner,"Target").unwrap();
         store.set_main_target(project.id,wire::SetMainTarget {request_id:RequestId::new(),expected_revision:0,
             runner,path:directory.path().join("checkout").to_str().unwrap().into()}).unwrap();
-        let mut ticket=store.submit_task(SubmitTask {runner_selection:None,include_project_knowledge:false,task:SaveTask {
+        let mut ticket=store.submit_task(SubmitTask {runner_selection:None,include_project_knowledge:false,grill_me:None,task:SaveTask {
             request_id:RequestId::new(),id:None,expected_revision:Revision(0),project_id:project.id,
             requested_session:None,prompt:"Implement this change".into(),images:vec![],
         },draft:false,edit_token:None,files:vec![]}).unwrap();

@@ -232,7 +232,9 @@ impl Store {
             FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
             LEFT JOIN archive_status a ON a.command_id=c.id
             JOIN active_projects p ON p.id=e.project_id
-            WHERE c.runner_id=$4 AND c.state IN ('pending','accepted')
+            WHERE c.runner_id=$4 AND (c.state IN ('pending','accepted')
+                OR (c.kind='run_agent' AND c.state IN ('succeeded','failed') AND e.prompt_admitted
+                    AND NOT COALESCE(a.final_scan_complete,false)))
               AND (c.state='accepted' OR NOT p.paused)
               AND e.retry_after_ms<=$1 AND (c.rowid,c.id)>($2,$3)
             ORDER BY c.rowid,c.id LIMIT 4")?
@@ -334,7 +336,15 @@ impl Store {
                     params![oid,project.to_string(),sequence,base,source,id.to_string()])?!=1 {
                     return Err(StoreError::WorkConflict);
                 }
+                if oid==source {
+                    // A tooling/cache repair may intentionally leave Git unchanged.
+                    // Run the exact candidate again rather than stranding the proposal.
+                    super::project_checks::retry_failed_candidate(&db,sequence,oid)?;
+                }
                 sequence
+            } else if project_merger_base(&command)==Some(oid) {
+                // A diagnosis without changes must not add a redundant integration.
+                0
             } else {
                 let source=format!("merger/{id}");
                 db.execute("INSERT INTO project_integrations(project_id,source,command_id,oid)
@@ -343,9 +353,11 @@ impl Store {
                 db.query_row("SELECT sequence FROM project_integrations WHERE command_id=$1",
                     [id.to_string()],|r|r.get(0))?
             };
-            super::git_journal::milestone(&db,project,sequence,
-                factory_protocol::project_sync::MergerIntegrationStep::Handoff,oid,None,None)?;
-            super::sync_targets::changed(&db,project)?;
+            if sequence!=0 {
+                super::git_journal::milestone(&db,project,sequence,
+                    factory_protocol::project_sync::MergerIntegrationStep::Handoff,oid,None,None)?;
+                super::sync_targets::changed(&db,project)?;
+            }
         }
         let succeeded=matches!(&output,CommandOutput::Workspace {..})
             || matches!(&output,CommandOutput::Agent {agent} if agent.phase==AgentPhase::Succeeded);

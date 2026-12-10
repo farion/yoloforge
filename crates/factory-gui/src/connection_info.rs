@@ -7,8 +7,8 @@ use crate::{
 };
 use egui::{Color32, FontId, Galley};
 use egui_phosphor::regular as icons;
-use factory_core::{CommandState, ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId, RunnerLocation};
-use factory_protocol::{project_sync, RunnerView};
+use factory_core::{ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId, RunnerLocation};
+use factory_protocol::{project_sync, RunnerActivity, RunnerView};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 pub(crate) use factory_protocol::network::public_peer;
@@ -32,6 +32,7 @@ pub(crate) fn connecting_label() -> &'static str {
 pub(crate) struct HeaderPresence {
     pub runners: Vec<RunnerView>,
     pub projects: Option<BTreeMap<ProjectId, project_sync::HeaderProject>>,
+    pub activity: Option<BTreeMap<RunnerId, RunnerActivity>>,
 }
 
 pub(crate) fn header_project(app: &App) -> Option<&Project> {
@@ -61,19 +62,24 @@ fn runner_project_sync(app: &App, runner: &RunnerView, project: ProjectId) -> Op
 }
 
 fn runners(app: &App, project: Option<ProjectId>) -> impl Iterator<Item = RunnerDetails<'_>> {
-    app.snapshot.iter().flat_map(move |snapshot| {
-        let observed = app.header_presence.as_ref();
-        let runners = observed.map_or(&snapshot.runners, |presence| &presence.runners);
-        runners.iter().filter(move |runner| !app.runner_removed(runner.id)).map(move |runner| {
-            RunnerDetails {
-                runner,
-                show_sync: project.is_some(),
-                sync: project.and_then(|id| runner_project_sync(app, runner, id)),
-                connection: if app.online { runner.connection } else { ConnectionState::Unreachable },
-                activity: Activity::from_commands(snapshot, snapshot.commands.iter().filter(|c|
-                    c.runner_id == runner.id && matches!(c.state, CommandState::Pending | CommandState::Accepted))),
-            }
-        })
+    let snapshot = app.snapshot.as_deref();
+    let observed = app.header_presence.as_ref();
+    let runners = observed.map(|p| p.runners.as_slice())
+        .or_else(|| snapshot.map(|s| s.runners.as_slice())).unwrap_or_default();
+    let activity = observed.and_then(|presence| presence.activity.as_ref());
+    runners.iter().filter(move |runner| !app.runner_removed(runner.id)).map(move |runner| RunnerDetails {
+        runner,
+        show_sync: project.is_some(),
+        sync: project.and_then(|id| runner_project_sync(app, runner, id)),
+        connection: if app.online { runner.connection } else { ConnectionState::Unreachable },
+        activity: if let Some(activity) = activity {
+            let RunnerActivity { running, waiting, queued } = activity.get(&runner.id).copied().unwrap_or_default();
+            Activity { running, waiting, queued }
+        } else {
+            // Legacy presence does not include global command counts.
+            snapshot.map(|s| Activity::from_commands(s, s.commands.iter().filter(|c| c.runner_id == runner.id)))
+                .unwrap_or_default()
+        },
     })
 }
 
@@ -175,7 +181,7 @@ impl RunnerDetails<'_> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SyncBar { Unknown, Current, Syncing, Technical, Failed, Action }
 
-fn pulse_color(ctx: &egui::Context, color: Color32) -> Color32 {
+pub(crate) fn pulse_color(ctx: &egui::Context, color: Color32) -> Color32 {
     if ctx.style().animation_time == 0.0 { return color; }
     ctx.request_repaint_after(std::time::Duration::from_millis(32));
     let wave = ctx.input(|i| (i.time * std::f64::consts::TAU / 1.4).cos()) as f32;
@@ -276,8 +282,40 @@ pub(crate) fn header_personal(ui: &egui::Ui, app: &App, project: &Project, width
 mod tests {
     use super::*;
     use crate::{backend::Event, persistence::LocalCopy};
-    use factory_core::AgentPhase;
+    use factory_core::{AgentPhase, CommandState};
     use factory_protocol::DesktopPresence;
+
+    #[test]
+    fn runner_header_work_survives_synchronization_without_using_scoped_commands() {
+        let mut app = crate::tests::fixture();
+        let mut overview = (**app.snapshot.as_ref().unwrap()).clone();
+        overview.questions.clear();
+        overview.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let mut sync = overview.clone();
+        sync.commands.clear();
+        sync.tickets.clear();
+        let runner = overview.runners[0].id;
+        let mut presence = DesktopPresence {
+            runners: overview.runners.clone(), server_resources: None, instances: vec![], clients: vec![],
+            project_sync: None, runner_activity: Some([(runner, RunnerActivity { running: 1, waiting: 0, queued: 0 })].into()),
+        };
+        app.backend.emit_for_test(Event::Presence(presence.clone()));
+        for (page, snapshot) in [(crate::model::Page::Overview, overview.clone()),
+            (crate::model::Page::Synchronization, sync), (crate::model::Page::Overview, overview)] {
+            app.set_page(page);
+            app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+            app.receive();
+            let details = runners(&app, app.settings.project).next().unwrap();
+            assert!(details.working());
+            assert_eq!(details.activity.running, 1);
+        }
+
+        // An authoritative empty map stops the pulse even if the Overview is still stale.
+        presence.runner_activity.as_mut().unwrap().clear();
+        app.backend.emit_for_test(Event::Presence(presence));
+        app.receive();
+        assert!(!runners(&app, app.settings.project).next().unwrap().working());
+    }
 
     #[test]
     fn runner_header_icon_pulses_only_during_online_work() {
@@ -331,7 +369,7 @@ mod tests {
         runners[0].release_running = true;
         runners[0].opencode = OpenCodeStatus::Unavailable;
         let release = DesktopPresence {
-            server_resources: None, instances: vec![], clients: vec![], runners, project_sync: None,
+            server_resources: None, instances: vec![], clients: vec![], runners, project_sync: None, runner_activity: None,
         };
         app.backend.emit_for_test(Event::Presence(release.clone()));
         app.receive();
@@ -384,7 +422,7 @@ mod tests {
         });
         runners[0].project_sync_status.insert(other, project_sync::ProjectStatus { syncing: true, ..Default::default() });
         let mut presence = DesktopPresence {
-            server_resources: None, instances: vec![], clients: vec![], runners,
+            server_resources: None, instances: vec![], clients: vec![], runners, runner_activity: None,
             project_sync: Some([
                 (project, project_sync::HeaderProject { head: Some(head.clone()), ..Default::default() }),
                 (other, project_sync::HeaderProject { head: Some(head.clone()), conflicted: true, ..Default::default() }),

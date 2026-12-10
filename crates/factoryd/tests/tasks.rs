@@ -357,6 +357,7 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
     let submit = |prompt: &str| SubmitTask {
         runner_selection: None,
         include_project_knowledge: false,
+        grill_me: None,
         task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
             project_id: project.id, requested_session: None, prompt: prompt.into(), images: vec![] },
         edit_token: None, draft: false, files: vec![],
@@ -512,6 +513,7 @@ async fn long_http_prompt_reaches_its_own_worker_without_truncation_or_routing()
         submission: SubmitTask {
             runner_selection: None,
             include_project_knowledge: false,
+            grill_me: None,
             task: SaveTask {
                 request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None, prompt: prompt.clone(), images: vec![],
@@ -632,7 +634,7 @@ fn queued_intents_get_a_title_on_the_first_tick_without_an_implementation_slot()
         let save = |prompt: &str, runner_id: Option<RunnerId>| store.submit_task(SubmitTask {
             task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None, prompt: prompt.into(), images: vec![] },
-            files: vec![], draft: false, edit_token: None, include_project_knowledge: false,
+            files: vec![], draft: false, edit_token: None, include_project_knowledge: false, grill_me: None,
             runner_selection: runner_id.map(|runner_id| IntentRunnerSelection { runner_id: Some(runner_id) }),
         }).unwrap();
         let first = save("Occupy one implementation slot", None);
@@ -682,7 +684,7 @@ fn draft_title_uses_first_saved_input_and_only_changes_on_changed_submission() {
                 expected_revision: previous.map_or(Revision(0),|t|t.revision), project_id: project.id,
                 requested_session: None, prompt: prompt.into(), images: vec![],
             },
-            files: vec![file], draft, edit_token: None, include_project_knowledge: false, runner_selection: None,
+            files: vec![file], draft, edit_token: None, include_project_knowledge: false, grill_me: None, runner_selection: None,
         }).unwrap();
         let first = save(None, "Fix the first issue", original_file.clone(), true);
         let edited = save(Some(&first), "This was edited without a Runner", original_file.clone(), true);
@@ -1574,7 +1576,7 @@ fn workspace_identity_failure_requeues_once_without_duplicating_the_intent() {
     store.scheduler_tick().unwrap();
     let blocked = store.snapshot().unwrap();
     assert_eq!(blocked.tickets.len(), 1);
-    assert_eq!(blocked.tickets[0].status, TicketState::Blocked);
+    assert_eq!(blocked.tickets[0].status, TicketState::RecoveryQueued);
     assert!(blocked.intent_problems.iter().any(|problem| problem.ticket_id == original.id
         && problem.reason.contains("Runner-Zuordnung")));
 }
@@ -1886,6 +1888,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
         assert_eq!(s.snapshot().unwrap().deferred_manual_turns[0].id, turn.id);
         assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(first.id));
+        assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::ImplementationStarting);
         assert!(s.set_session_manual(first.id, change_mode(false)).is_err());
         assert!(s.prompt_manual_session(first.id, prompt()).is_err());
         assert!(s.prompt_session(first.id, prompt()).is_err(), "Legacy clients cannot queue an Intent into a held session");
@@ -1898,6 +1901,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             progress: AgentProgress { session_id: first.session_id(), message_id: agent_message_id(first.id),
                 phase: AgentPhase::Running, summary: "OpenCode execution active".into() },
         }).unwrap();
+        assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
         assert!(matches!(s.queue_session_prompt(first.id, prompt(), &[runner]),
             Err(factoryd::store::StoreError::WorkConflict)), "Native queue must not overtake the deferred takeover prompt");
         if fail_initial {
@@ -1909,7 +1913,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             let snapshot = s.snapshot().unwrap();
             assert!(s.pending(runner).unwrap().is_empty());
             assert_eq!(snapshot.deferred_manual_turns[0].state, CommandState::Failed);
-            assert_eq!(snapshot.tickets[0].status, TicketState::Blocked);
+            assert_eq!(snapshot.tickets[0].status, TicketState::RecoveryQueued);
             assert!(snapshot.intent_problems.iter().any(|p| p.ticket_id == intent.id
                 && p.reason.contains("Jetzt implementieren")));
             assert_eq!(s.run_intent_action(intent.id, RunIntentAction {
@@ -1920,6 +1924,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         }
         agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\nOriginal work"));
         s.scheduler_tick().unwrap();
+        assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::ImplementationStarting);
         assert!(s.pending(runner).unwrap().is_empty(), "A result alone must not start the chat turn");
         assert!(s.run_intent_action(intent.id, RunIntentAction {
             request_id: RequestId::new(), expected_revision: s.task_payload(intent.id).unwrap().revision,
@@ -1935,6 +1940,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         s.scheduler_tick().unwrap();
         assert!(s.snapshot().unwrap().deferred_manual_turns.is_empty());
         assert_eq!(s.pending(runner).unwrap().iter().map(|c| c.id).collect::<Vec<_>>(), [turn.id]);
+        assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::ImplementationStarting);
         assert_eq!(turn.session_root(), first.id);
         assert_eq!(turn.stream_id, first.stream_id);
         let spec = turn.agent_spec.as_ref().unwrap();
@@ -1978,14 +1984,30 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             s.merger_tick().unwrap();
             assert!(s.pending(runner).unwrap().iter().all(|command|
                 command.agent_spec.as_ref().is_none_or(|spec| spec.role != MERGER_ROLE)));
+            let accepted = s.run_intent_action(intent.id, RunIntentAction {
+                request_id: RequestId::new(), expected_revision: s.task_payload(intent.id).unwrap().revision,
+                action: IntentAction::Accept,
+            }, None).unwrap();
+            assert_eq!(accepted.status, TicketState::Accepted);
             let file = PromptFile::from_bytes("format.txt".into(), b"Use TSV").unwrap();
             let followup = PromptSession { request_id: RequestId::new(), prompt: "Implement TSV now".into(),
                 files: vec![file.clone()], images: vec![] };
+            let policy = s.scheduler_policy(project.id).unwrap().unwrap();
+            let disabled = s.set_scheduler(project.id, SetScheduler {
+                request_id: RequestId::new(), expected_revision: policy.revision,
+                enabled: false, runner_ids: policy.runner_ids.clone(), max_parallel: policy.max_parallel,
+            }).unwrap();
+            assert!(!disabled.enabled);
             let queued = s.restart_implementation_with_prompt(intent.id, followup.clone()).unwrap();
             assert_eq!(queued.status, TicketState::ImplementationQueued);
             assert_eq!(queued.id, intent.id);
             assert_eq!(queued.execution_command, None);
             assert_eq!(s.restart_implementation_with_prompt(intent.id, followup.clone()).unwrap().revision, queued.revision);
+            let active = s.scheduler_policy(project.id).unwrap().unwrap();
+            assert!(active.enabled);
+            assert_eq!(active.revision, Revision(disabled.revision.0 + 1));
+            assert_eq!(active.runner_ids, policy.runner_ids);
+            assert_eq!(active.max_parallel, policy.max_parallel);
             s.scheduler_tick().unwrap();
             let prepared = s.pending(runner).unwrap().into_iter().find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
             assert_ne!(prepared.stream_id, first.stream_id);
@@ -2469,7 +2491,7 @@ fn stopped_intent_continues_the_same_session_once_then_allows_manual_recovery() 
     let pending = s.pending(runner).unwrap();
     assert!(pending.iter().all(|command| command.stream_id != first.stream_id));
     assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(next.id));
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Blocked);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::RecoveryQueued);
 }
 
 #[test]
@@ -2555,7 +2577,7 @@ fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
 
     let s = Store::open_test(&path).unwrap();
     let current = || s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == ticket.id).unwrap();
-    assert_eq!(current().status, TicketState::Blocked);
+    assert_eq!(current().status, TicketState::RecoveryQueued);
     assert!(!s.claim_publication_recovery(runner, implementation.id, RequestId::new()).unwrap());
     s.scheduler_tick().unwrap();
     assert_eq!(current().status, TicketState::ValidationQueued);
@@ -2909,6 +2931,7 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_intents_not_assig
     store.submit_task(SubmitTask {
         runner_selection: None,
         include_project_knowledge: false,
+        grill_me: None,
         task: submission("Draft only"), draft: true, files: vec![], edit_token: None,
     }).unwrap();
     assert!(wakeup.notified().now_or_never().is_some(),

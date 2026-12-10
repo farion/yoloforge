@@ -25,7 +25,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 109;
+pub const SCHEMA_VERSION: u32 = 117;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -130,6 +130,10 @@ impl Store {
         }
         if (78..95).contains(&version) {
             tx.execute_batch(include_str!("../postgres/095_intent_runner_history.sql"))?;
+        }
+        if (78..111).contains(&version) {
+            // Legacy replay reads already use the current typed TaskEdit mapping.
+            tx.execute_batch(include_str!("../postgres/112_intent_grill_me_history.sql"))?;
         }
         if version<=85 {
             // Prepare inside the same atomic upgrade before legacy relational
@@ -401,10 +405,53 @@ impl Store {
             version=108;
         }
         if version == 108 {
-            structured_storage::ensure_native_payload(&tx)
-                .map_err(|error|anyhow::anyhow!("Native payload migration failed: {error:?}"))?;
+            tx.execute_batch(include_str!("../postgres/109_session_options.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=109")?;
             version=109;
+        }
+        if version == 109 {
+            tx.execute_batch(include_str!("../postgres/110_integrator_maintenance.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=110")?;
+            version=110;
+        }
+        if version == 110 {
+            tx.execute_batch(include_str!("../postgres/111_project_agent_cleanup.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=111")?;
+            version=111;
+        }
+        if version == 111 {
+            tx.execute_batch(include_str!("../postgres/112_intent_grill_me_history.sql"))?;
+            tx.execute_batch(include_str!("../postgres/112_intent_grill_me.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=112")?;
+            version=112;
+        }
+        if version == 112 {
+            manual_sessions::migrate_held_statuses(&tx)
+                .map_err(|error|anyhow::anyhow!("Manual session status migration failed: {error:?}"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=113")?;
+            version=113;
+        }
+        if version == 113 {
+            tx.execute_batch(include_str!("../postgres/114_open_directs.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=114")?;
+            version=114;
+        }
+        if version == 114 {
+            intent_state::install_contract(&tx)
+                .map_err(|error|anyhow::anyhow!("Intent recovery state migration failed: {error:?}"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=115")?;
+            version=115;
+        }
+        if version == 115 {
+            tx.execute_batch(&intent_state::lifecycle_sql())?;
+            tx.execute_batch("UPDATE factory_schema SET version=116")?;
+            version=116;
+        }
+        if version == 116 {
+            structured_storage::ensure_native_payload(&tx)
+                .map_err(|error|anyhow::anyhow!("Native payload migration failed: {error:?}"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=117")?;
+            version=117;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
@@ -1098,6 +1145,7 @@ mod project_sync_storage;
 mod validation;
 mod sessions;
 mod directs;
+mod session_options;
 mod manual_sessions;
 mod agent_handoff;
 mod session_prompt_queue;
@@ -1187,3 +1235,4 @@ fn ticket_fields(title: &str, description: &str, criteria: &str, priority: u8) -
     }
     Ok(())
 }
+mod project_agents;

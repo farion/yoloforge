@@ -186,7 +186,7 @@ pub(crate) fn git_blob(repository: &Path, object: &str) -> Result<String> {
     // `cat-file blob` preserves the committed bytes including final newlines.
     git(repository, &["cat-file", "blob", object])
 }
-fn git_with_timeout(
+pub(crate) fn git_with_timeout(
     repository: &Path,
     args: &[&str],
     env: &[(&str, &str)],
@@ -485,10 +485,7 @@ pub fn prepare(
         Ok(workspace) => CommandOutput::Workspace { workspace },
         // Errors here are ours, never Git stderr (which could contain credentials).
         Err(error) => {
-            #[cfg(test)]
             let message = format!("{error:#}");
-            #[cfg(not(test))]
-            let message = error.to_string();
             CommandOutput::WorkspaceError {
                 workspace_error: message.chars().take(240).collect(),
             }

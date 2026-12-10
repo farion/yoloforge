@@ -31,10 +31,26 @@ import android.widget.TextView;
 final class FactoryStyle {
     static final int PANEL=0xff16191f, SHELL=0xff13161c, INPUT=0xff12151b, CELL=0xff1b1f27;
     static final int CONTROL=0xff2a303b, SELECTED=0xff1e3045, HOVER=0xff364151, LINE=0xff2c323e;
+    static final int IDLE_AGENT_BORDER=0xff8490a5;
     private static final int NESTED_ACTION_HOVER=0xff465161;
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54, PURPLE=0xffb48feb;
+    static final int FACTORY_BACKGROUND=0xff231930;
+
+    static void markFactoryOrder(View view){
+        int width=dp(view.getContext(),6);
+        view.setBackground(new android.graphics.drawable.ColorDrawable(FACTORY_BACKGROUND){
+            private final android.graphics.Paint marker=new android.graphics.Paint();
+            @Override public void draw(android.graphics.Canvas canvas){
+                super.draw(canvas);
+                var bounds=getBounds();
+                marker.setColor(PURPLE);
+                canvas.drawRect(bounds.left,bounds.top,Math.min(bounds.right,bounds.left+width),bounds.bottom,marker);
+            }
+        });
+    }
     static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
+    static final int FLOW_ACTION_TEXT=0xffadd8ff;
     static final int FLOW_TITLE_SIZE=14, FLOW_META_SIZE=12;
     static final int LIST_CARD_TITLE_SIZE=16, LIST_CARD_DETAIL_SIZE=14;
 
@@ -205,6 +221,39 @@ final class FactoryStyle {
         return tab;
     }
 
+    static Button sessionTab(Context context,String title,boolean active){
+        Button tab=button(context,title,false);
+        tab.setSingleLine(true);
+        tab.setPaddingRelative(dp(context,10),0,dp(context,10),0);
+        selectFilterTab(tab,active);
+        return tab;
+    }
+
+    static Button phaseTab(Context context,String title,boolean active,IntentFlow.PhaseStatus status){
+        Button tab=sessionTab(context,title,active);
+        String description=title+" — "+context.getString(status.label);
+        tab.setTooltipText(description);
+        tab.setContentDescription(description);
+        if(status.icon==0)return tab;
+        Drawable glyph=context.getDrawable(status.icon).mutate();
+        glyph.setTint(status.color);
+        if(status==IntentFlow.PhaseStatus.WORKING){
+            var rotation=new android.graphics.drawable.RotateDrawable();
+            rotation.setDrawable(glyph);
+            var spin=spin(rotation);
+            glyph=rotation;
+            tab.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+                @Override public void onViewAttachedToWindow(View view){spin.start();}
+                @Override public void onViewDetachedFromWindow(View view){spin.cancel();}
+            });
+        }
+        int size=dp(context,16);
+        glyph.setBounds(0,0,size,size);
+        tab.setCompoundDrawablesRelative(glyph,null,null,null);
+        tab.setCompoundDrawablePadding(dp(context,6));
+        return tab;
+    }
+
     static void selectFilterTab(Button tab,boolean active) {
         Context context=tab.getContext();
         tab.setSelected(active);
@@ -289,6 +338,15 @@ final class FactoryStyle {
             color==MUTED?0:labeledStatusIcon(status,color));
     }
 
+    static void pulseWorkIcon(ImageView icon){
+        if(!android.animation.ValueAnimator.areAnimatorsEnabled())return;
+        var pulse=new android.view.animation.AlphaAnimation(1f,.44f);
+        pulse.setDuration(700);
+        pulse.setRepeatMode(android.view.animation.Animation.REVERSE);
+        pulse.setRepeatCount(android.view.animation.Animation.INFINITE);
+        icon.startAnimation(pulse);
+    }
+
     private static TextView statusPill(Context context,String text,int color,int icon) {
         TextView view=new StatusPill(context);
         view.setTextSize(12);
@@ -303,6 +361,10 @@ final class FactoryStyle {
 
     static void updateStatusPill(TextView view,String text,int color) {
         updateStatusPill(view,text,color,labeledStatusIcon(text,color));
+    }
+
+    static void updatePhasePill(TextView view,String text,IntentFlow.PhaseStatus status) {
+        updateStatusPill(view,text,status.color,status.icon);
     }
 
     private static void updateStatusPill(TextView view,String text,int color,int icon) {
@@ -320,18 +382,24 @@ final class FactoryStyle {
         glyph.setTint(color);
         if(color==BLUE&&view instanceof StatusPill pill) {
             var rotation=new android.graphics.drawable.RotateDrawable();
-            rotation.setDrawable(glyph);rotation.setFromDegrees(0);rotation.setToDegrees(360);
+            rotation.setDrawable(glyph);
             glyph=rotation;
-            pill.spin=android.animation.ObjectAnimator.ofInt(rotation,"level",0,10000);
-            pill.spin.setDuration(2400);
-            pill.spin.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-            pill.spin.setInterpolator(new android.view.animation.LinearInterpolator());
+            pill.spin=spin(rotation);
         }
         int size=dp(view.getContext(),12);
         glyph.setBounds(0,0,size,size);
         view.setCompoundDrawablesRelative(glyph,null,null,null);
         view.setCompoundDrawablePadding(dp(view.getContext(),4));
         if(view instanceof StatusPill pill)pill.updateAnimation();
+    }
+
+    private static android.animation.ObjectAnimator spin(android.graphics.drawable.RotateDrawable rotation){
+        rotation.setFromDegrees(0);rotation.setToDegrees(360);
+        var spin=android.animation.ObjectAnimator.ofInt(rotation,"level",0,10000);
+        spin.setDuration(2400);
+        spin.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        spin.setInterpolator(new android.view.animation.LinearInterpolator());
+        return spin;
     }
 
     private static final class StatusPill extends TextView {

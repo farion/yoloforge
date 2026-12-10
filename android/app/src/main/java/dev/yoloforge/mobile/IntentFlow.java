@@ -33,6 +33,14 @@ final class IntentFlow {
         catch(IllegalArgumentException unknown){throw new IncompatibleServer();}
     }
     static boolean permits(JSONObject ticket,String action){return ticket!=null&&state(ticket).permits(action);}
+    boolean milestoneWorking(JSONObject ticket){
+        IntentState status=state(ticket);
+        if(status!=IntentState.IntegrationQueued)return status.milestoneWorking;
+        JSONObject assigned=find("commands",field(ticket,"execution_command"));
+        String role=role(assigned);
+        return "accepted".equals(field(assigned,"state"))
+            &&("merger".equals(role)||"approved-publication".equals(role));
+    }
     static boolean discussionIntent(JSONObject ticket){return ticket!=null&&state(ticket).code.startsWith("discussion_")&&state(ticket)!=IntentState.DiscussionClosed;}
     static String lifecycle(JSONObject ticket){return state(ticket).lifecycle;}
     static String listPreview(String prompt){
@@ -72,9 +80,44 @@ final class IntentFlow {
         String note=field(ticket,"routing_note");
         return DISCUSSION_OPEN_NOTE.equals(note)||"Entwurf — noch nicht freigegeben".equals(note)?"":note;
     }
+    static boolean intentHasBlocker(JSONObject ticket){
+        if(ticket==null)return false;
+        IntentState status=state(ticket);
+        return "error".equals(status.pillStatus())||status==IntentState.RecoveryQueued||status==IntentState.ValidationExhausted||status==IntentState.MergerExhausted;
+    }
+    String intentBlockerDetail(JSONObject ticket){
+        if(!intentHasBlocker(ticket))return "";
+        // Do not attribute a previous failure in a reused session to this Intent.
+        JSONObject command=find("commands",field(ticket,"execution_command"));
+        if("failed".equals(field(command,"state"))){
+            JSONObject output=child(command,"result");
+            String summary=field(result(command),"summary");
+            if(!summary.isBlank())return summary;
+            for(String key:List.of("workspace_error","checkpoint_error","review_error")){
+                String error=field(output,key);
+                if(!error.isBlank())return error;
+            }
+            if(output!=null&&Boolean.FALSE.equals(output.opt("git_succeeded"))){
+                String error=field(output,"git_summary");
+                if(!error.isBlank())return error;
+            }
+        }
+        String note=visibleRoutingNote(ticket);
+        return note.isBlank()?"":note;
+    }
     static JSONObject child(JSONObject object,String key){return object==null?null:object.optJSONObject(key);}
     static JSONObject spec(JSONObject command){return child(command,"agent_spec");}
     static String role(JSONObject command){return field(spec(command),"role");}
+    static String factoryAgentName(String role){
+        return switch(role){
+            case "merger","approved-publication" -> "Integrator";
+            case "orchestrator","orchestrator-question","orchestrator-memory" -> "Orchestrator";
+            case "memorizer" -> "Memorizer";
+            case "supervisor" -> "Supervisor";
+            case "reviewer" -> "Reviewer";
+            default -> "";
+        };
+    }
     static boolean orchestratorRole(String role){
         return switch(role){case "orchestrator","orchestrator-question","orchestrator-memory" -> true;default -> false;};
     }
@@ -86,7 +129,7 @@ final class IntentFlow {
         return switch(role(command)){
             case "orchestrator","orchestrator-question" -> "Orchestrator";
             case "reviewer" -> "Reviewer";
-            case "merger" -> field(spec(command),"prompt").startsWith("factory_direct_merge=")?"Git Merge":"Merger";
+            case "merger" -> field(spec(command),"prompt").startsWith("factory_direct_merge=")?"Git Merge":"Integrator";
             case "approved-publication" -> "Git Merge";
             case "supervisor" -> "Supervisor";
             case "memorizer","orchestrator-memory" -> "Memorizer";
@@ -241,7 +284,7 @@ final class IntentFlow {
                 ||source.startsWith("\\\\")||source.matches("^[A-Za-z]:[/\\\\].*")));
     }
     static boolean blocksImplementationPrompt(JSONObject ticket){
-        return ticket!=null&&"Validation".equals(state(ticket).column)&&!"blocked".equals(state(ticket).lifecycle);
+        return ticket!=null&&"Validation".equals(state(ticket).column)&&!"recovery_queued".equals(state(ticket).lifecycle);
     }
     static boolean canRestartImplementation(JSONObject ticket,JSONObject run){
         return permits(ticket,"implementation_prompt")&&agent(run)&&spec(run)!=null&&List.of("","implementer").contains(role(run))
@@ -274,11 +317,15 @@ final class IntentFlow {
     }
     List<JSONObject> runs(JSONObject ticket){
         JSONObject routing=routing(ticket);
+        JSONObject context=snapshot.optJSONObject("_intent_context");
+        Set<String> owned=new HashSet<>();
+        if(context!=null&&field(ticket,"id").equals(field(child(context,"intent"),"id")))
+            for(JSONObject run:records(context.optJSONArray("commands")))owned.add(field(run,"id"));
         List<JSONObject> runs=new ArrayList<>();
-        for(JSONObject run:list("commands"))if(agent(run)&&(run==routing
+        for(JSONObject run:list("commands"))if(agent(run)&&(run==routing||owned.contains(field(run,"id"))
             || field(run,"id").equals(field(ticket,"execution_command"))
             || field(ticket,"id").equals(field(spec(run),"review_of"))
-            || Arrays.asList("Implementer","Merger","Git Merge").contains(runRole(run))&&sameStream(run,ticket)))runs.add(run);
+            || Arrays.asList("Implementer","Integrator","Git Merge").contains(runRole(run))&&sameStream(run,ticket)))runs.add(run);
         runs.sort(Comparator.comparingLong((JSONObject run)->run.optLong("created_unix_ms")).thenComparing(run->field(run,"id")));
         return runs;
     }
@@ -288,12 +335,12 @@ final class IntentFlow {
     }
     private static boolean sessionStage(JSONObject run){return discussion(run)||"Implementer".equals(runRole(run));}
     private static boolean reviewerStage(JSONObject run){return "Reviewer".equals(runRole(run));}
-    private static boolean mergerStage(JSONObject run){return "Merger".equals(runRole(run));}
+    private static boolean mergerStage(JSONObject run){return "Integrator".equals(runRole(run));}
     record RunChoice(JSONObject run,String label){
         boolean matches(JSONObject selected){
             return sessionStage(run)&&sessionStage(selected)
                 ? discussion(run)==discussion(selected)&&root(run).equals(root(selected))
-                : (reviewerStage(run)&&reviewerStage(selected)||mergerStage(run)&&mergerStage(selected))?root(run).equals(root(selected))
+                : reviewerStage(run)&&reviewerStage(selected)?root(run).equals(root(selected))
                 : field(run,"id").equals(field(selected,"id"));
         }
         String selectedLabel(){return sessionStage(run)||mergerStage(run)?label:runRole(run);}
@@ -303,8 +350,7 @@ final class IntentFlow {
         for(JSONObject run:runs(ticket)){
             String key=discussion(run)?"discussion:"+root(run)
                 : sessionStage(run)?"implementation:"+root(run)
-                : reviewerStage(run)?"reviewer:"+root(run)
-                : mergerStage(run)?"merger:"+root(run):field(run,"id");
+                : reviewerStage(run)?"reviewer:"+root(run):field(run,"id");
             // Keep the first chronological slot, but open its latest conversation turn.
             sessions.put(key,run);
         }
@@ -314,11 +360,127 @@ final class IntentFlow {
             String stage=runRole(run);
             String label=discussion(run)?"Diskussion":sessionStage(run)?"Implementierung":
                 reviewerStage(run)||"Git Merge".equals(stage)?stage:
-                (mergerStage(run)?"Merger Versuch ":stage+" · Versuch ")
+                (mergerStage(run)?"Integrator Versuch ":stage+" · Versuch ")
                     +attempts.merge(stage,1,Integer::sum);
             choices.add(new RunChoice(run,label));
         }
         return choices;
+    }
+    enum RunPhase {
+        ORCHESTRATOR("Orchestrator"), IMPLEMENTER("Implementer"), REVIEW("Review"), MERGER("Integrator");
+        final String label;
+        RunPhase(String label){this.label=label;}
+        static RunPhase of(JSONObject run){
+            if(orchestratorRole(role(run)))return ORCHESTRATOR;
+            return switch(runRole(run)){
+                case "Reviewer","Supervisor" -> REVIEW;
+                case "Git Merge","Integrator" -> MERGER;
+                default -> IMPLEMENTER;
+            };
+        }
+        boolean primary(JSONObject run){
+            return switch(this){
+                case ORCHESTRATOR -> "Orchestrator".equals(runRole(run));
+                case IMPLEMENTER -> "Implementer".equals(runRole(run))&&!discussion(run);
+                case REVIEW -> reviewerStage(run);
+                case MERGER -> false; // Open the latest integration run, regardless of how it was executed.
+            };
+        }
+    }
+    record PhaseTab(RunPhase phase,List<RunChoice> attempts){
+        RunChoice shown(JSONObject current){
+            for(RunChoice attempt:attempts)if(attempt.matches(current))return attempt;
+            for(int i=attempts.size()-1;i>=0;i--)if(phase.primary(attempts.get(i).run()))return attempts.get(i);
+            return attempts.get(attempts.size()-1);
+        }
+    }
+    enum PhaseStatus {
+        WORKING(R.drawable.ic_gear_six,BLUE,R.string.phase_working),
+        FINISHED(R.drawable.ic_check_circle,GREEN,R.string.phase_finished),
+        APPROVED(R.drawable.ic_check_circle,GREEN,R.string.phase_approved),
+        NOT_APPROVED(R.drawable.ic_x,RED,R.string.phase_not_approved),
+        FAILED(R.drawable.ic_x,RED,R.string.phase_failed),
+        QUESTION(R.drawable.ic_question,AMBER,R.string.phase_question),
+        PAUSED(R.drawable.ic_pause,PURPLE,R.string.phase_paused),
+        QUEUED(R.string.phase_queued),
+        WAITING_RUNNER(R.string.phase_waiting_runner),
+        WAITING_REVIEW(R.string.phase_waiting_review),
+        WAITING_INTEGRATION(R.string.phase_waiting_integration),
+        BLOCKED(R.drawable.ic_warning_circle,RED,R.string.phase_blocked),
+        IDLE(0,MUTED,R.string.phase_idle);
+        final int icon,color,label;
+        PhaseStatus(int waitingLabel){this(R.drawable.ic_clock,PURPLE,waitingLabel);}
+        PhaseStatus(int icon,int color,int label){this.icon=icon;this.color=color;this.label=label;}
+    }
+    PhaseStatus headerActivity(JSONObject ticket,boolean online,java.util.function.Predicate<JSONObject> turnEnded){
+        JSONObject run=currentRun(ticket);
+        if(run==null||!online)return PhaseStatus.IDLE;
+        // A finished routing run is not the current agent once execution is assigned.
+        if(orchestratorRole(role(run))&&!live(run)){
+            JSONObject assigned=find("commands",field(ticket,"execution_command"));
+            if(agent(assigned))run=assigned;
+        }
+        RunPhase phase=RunPhase.of(run);
+        JSONObject current=run;
+        return phaseTabs(ticket).stream().filter(tab->tab.phase()==phase).findFirst()
+            .map(tab->phaseStatus(ticket,tab,tab.shown(current).run(),online,turnEnded))
+            .orElse(PhaseStatus.IDLE);
+    }
+    PhaseStatus phaseStatus(JSONObject ticket,PhaseTab tab,JSONObject shown,boolean online,java.util.function.Predicate<JSONObject> turnEnded){
+        String state=field(shown,"state"),status=sessionStatus(shown);
+        boolean implementer=tab.phase()==RunPhase.IMPLEMENTER;
+        if(implementer&&("Braucht Antwort".equals(status)||"accepted".equals(state)
+            &&"waiting_input".equals(phase(shown))&&questions(shown).isEmpty()
+            &&"Wird fortgesetzt".equals(status)))return PhaseStatus.QUESTION;
+        JSONObject context=child(snapshot,"_intent_context");
+        if(!field(ticket,"id").equals(field(child(context,"intent"),"id")))context=null;
+        if(tab.phase()==RunPhase.MERGER){
+            JSONObject progress=child(child(context,"integration"),"progress");
+            if(progress!=null){
+                if("integrated".equals(field(progress,"status")))return PhaseStatus.FINISHED;
+                if(online&&progress.optBoolean("working"))return PhaseStatus.WORKING;
+                if(!field(progress,"blocker").isEmpty())return PhaseStatus.BLOCKED;
+                return PhaseStatus.WAITING_INTEGRATION;
+            }
+        }
+        if(online&&tab.attempts().stream().map(RunChoice::run).anyMatch(c->working(c)
+            &&("finalizing".equals(phase(c))||!turnEnded.test(c))))return PhaseStatus.WORKING;
+        if(tab.phase()==RunPhase.REVIEW){
+            JSONObject outcomes=child(context,"review_outcomes");
+            return switch(field(outcomes,field(shown,"id"))){
+                case "approved" -> PhaseStatus.APPROVED;
+                case "not_approved" -> PhaseStatus.NOT_APPROVED;
+                default -> "failed".equals(state)?PhaseStatus.FAILED:
+                    "succeeded".equals(state)&&reviewerStage(shown)?PhaseStatus.WAITING_REVIEW:PhaseStatus.IDLE;
+            };
+        }
+        if(publicationBlocked(shown))return PhaseStatus.BLOCKED;
+        if("succeeded".equals(state))return PhaseStatus.FINISHED;
+        if("failed".equals(state))return PhaseStatus.FAILED;
+        if(implementer){
+            if(List.of("Pausiert","OpenCode-Turn pausiert").contains(status)||"interrupted".equals(phase(shown)))return PhaseStatus.PAUSED;
+            if(runnerOffline(shown))return PhaseStatus.WAITING_RUNNER;
+            if("pending".equals(state))return PhaseStatus.QUEUED;
+        }
+        return PhaseStatus.IDLE;
+    }
+    List<PhaseTab> phaseTabs(JSONObject ticket){
+        List<RunChoice> choices=runChoices(ticket);
+        List<PhaseTab> tabs=new ArrayList<>();
+        for(RunPhase phase:RunPhase.values()){
+            List<RunChoice> attempts=choices.stream().filter(choice->RunPhase.of(choice.run())==phase)
+                .collect(java.util.stream.Collectors.toList());
+            if(!attempts.isEmpty())tabs.add(new PhaseTab(phase,attempts));
+        }
+        return tabs;
+    }
+    PhaseTab integrationTab(JSONObject ticket){
+        return phaseTabs(ticket).stream().filter(tab->tab.phase()==RunPhase.MERGER).findFirst().orElse(null);
+    }
+    boolean hasIntegration(JSONObject ticket){
+        JSONObject context=child(snapshot,"_intent_context");
+        return ticket!=null&&(integrationTab(ticket)!=null||field(ticket,"id").equals(field(child(context,"intent"),"id"))
+            &&child(context,"integration")!=null);
     }
     private JSONObject publicationSource(JSONObject command){
         String stream=field(command,"stream_id");
@@ -353,19 +515,23 @@ final class IntentFlow {
             &&!field(spec(command),"prompt").startsWith("factory_direct_merge="))return command;
         JSONObject source=publicationSource(command);
         if(source!=null)return source;
-        return agent(command)?command:agent(route)?route:null;
+        if(agent(command))return command;
+        if(agent(route))return route;
+        List<JSONObject> related=runs(ticket);
+        return related.isEmpty()?null:related.get(related.size()-1);
     }
 
     JSONObject runner(JSONObject command){return find("runners",field(command,"runner_id"));}
     boolean problemOpen(JSONObject problem){
         if(problem==null)return false;
         JSONObject ticket=find("tickets",field(problem,"ticket_id"));
-        if(ticket==null||!state(ticket).requiresAttention()||state(ticket)==IntentState.Draft
-            ||find("projects",field(ticket,"project_id"))==null)return false;
-        String status=lifecycle(ticket),command=field(problem,"command_id");
+        if(ticket==null||find("projects",field(ticket,"project_id"))==null)return false;
+        IntentState intent=state(ticket);
+        if(intent==IntentState.Draft||!intent.requiresAttention()&&intent!=IntentState.RecoveryQueued)return false;
+        String status=intent.lifecycle,command=field(problem,"command_id");
         for(JSONObject reset:list("draft_resets"))
             if(field(problem,"ticket_id").equals(field(reset,"ticket_id"))&&command.equals(field(reset,"command_id")))return false;
-        return command.equals(field(ticket,"execution_command"))&&("blocked".equals(status)||"in_progress".equals(status))
+        return command.equals(field(ticket,"execution_command"))&&("recovery_queued".equals(status)||"in_progress".equals(status))
             ||"reassign_session".equals(field(problem,"solution"))&&("backlog".equals(status)||"ready".equals(status))
                 &&ticket.isNull("execution_command")&&command.equals(field(ticket,"requested_session"));
     }
@@ -447,29 +613,46 @@ final class IntentFlow {
             &&!root(run).equals(root(command(ticket))))return null;
         return ticket;
     }
-    record DirectActivity(String label,boolean working) {}
+    record DirectActivity(String label,boolean working) {
+        int color(){return working?BLUE:switch(label){
+            case "Eingabe nötig" -> AMBER;
+            case "Keine Verbindung zur Factory." -> MUTED;
+            default -> pillColor(label);
+        };}
+    }
+
+    static boolean directOpen(JSONObject direct){return direct!=null&&!"archived".equals(field(direct,"state"));}
 
     DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){
         if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);
-        if(sending)return new DirectActivity("Wird gesendet …",false);
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
+        if(sending)return new DirectActivity("Wird gesendet …",true);
         if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
-        if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Bereit für Prompt",false);
+        if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Eingabe nötig",false);
         String state=field(run,"state");
-        if(field(direct,"root_command_id").isEmpty())return new DirectActivity(switch(state){
-            case "failed" -> "Fehlgeschlagen";
-            case "pending" -> "Eingereiht";
-            default -> "Wird vorbereitet";
-        },false);
-        if(run==null)return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
-        if(runnerOffline(run)&&"accepted".equals(state))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
-        if("accepted".equals(state)&&"waiting_input".equals(phase(run))&&questions(run).isEmpty())
-            return new DirectActivity("Braucht Antwort",false);
+        JSONObject project=find("projects",field(direct,"project_id"));
+        if("pending".equals(state)&&project!=null&&project.optBoolean("paused"))return new DirectActivity("Projekt pausiert",false);
+        if(run==null){
+            JSONObject runner=find("runners",field(child(direct,"selection"),"runner_id"));
+            if("unreachable".equals(field(runner,"connection")))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
+            return new DirectActivity(field(direct,"root_command_id").isEmpty()?"Wird vorbereitet":"Session wird geladen …",true);
+        }
+        if(runnerOffline(run))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
         String status=sessionStatus(run);
-        if("Wartet auf Start".equals(status))status="Eingereiht";
-        if("Fertig".equals(status))status="Abgeschlossen";
-        boolean working="accepted".equals(state)&&List.of("Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen").contains(status);
-        return working&&ended?new DirectActivity("OpenCode-Turn beendet",false):new DirectActivity(status,working);
+        if("Braucht Antwort".equals(status))return new DirectActivity("Eingabe nötig",false);
+        if("Fehlgeschlagen".equals(status))return new DirectActivity(status,false);
+        if(!List.of("Wartet auf Start","Fertig","Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen").contains(status))
+            return new DirectActivity(status,false);
+        if(field(direct,"root_command_id").isEmpty())return new DirectActivity("Wird vorbereitet",true);
+        if("pending".equals(state))return new DirectActivity("Wird gestartet",true);
+        if("succeeded".equals(state)||ended||"waiting_input".equals(phase(run))&&questions(run).isEmpty())
+            return new DirectActivity("Eingabe nötig",false);
+        return new DirectActivity(directPromptReceived(run)?"Überlege …":"Wird gestartet",true);
+    }
+
+    static boolean directPromptReceived(JSONObject command){
+        return "succeeded".equals(field(command,"state"))||"accepted".equals(field(command,"state"))
+            &&List.of("running","waiting_input","finalizing","succeeded").contains(phase(command));
     }
 
     private String sessionStatus(JSONObject c,boolean discussion){
@@ -520,6 +703,12 @@ final class IntentFlow {
         JSONObject run=find("commands",field(ticket,"execution_command"));
         return agent(run)&&!discussion(run)&&!"pending".equals(field(run,"state"))&&"Implementer".equals(runRole(run))?run:null;
     }
+    static String implementationFollowupStatus(JSONObject ticket,long revision){
+        if(ticket==null||ticket.optLong("revision",-1)<revision||state(ticket)==IntentState.ImplementationQueued)
+            return "Folgeprompt eingereiht. Warte auf die Implementer-Session …";
+        String note=visibleRoutingNote(ticket);
+        return state(ticket).label(true)+(note.isEmpty()||"Folgeprompt zur Umsetzung eingereiht.".equals(note)?"":"\n"+note);
+    }
     static boolean analyzing(JSONObject ticket){
         if(ticket==null||ticket.isNull("prompt")||!field(ticket,"intent_title").isEmpty())return false;
         return switch(state(ticket)){
@@ -567,8 +756,9 @@ final class IntentFlow {
         };
     }
     enum OverviewAttention {
-        COMPLETED(GREEN,"Bereit"), WAITING(PURPLE,"Intents warten auf Technik"), WORKING(BLUE,"Factory arbeitet"),
-        WAITING_ACCEPTANCE(AMBER,IntentState.WaitingAcceptance.de), QUESTIONS(AMBER,"Antwort oder Entscheidung erforderlich"),
+        COMPLETED(GREEN,"Bereit"), WAITING(PURPLE,"Intents warten auf Technik"),
+        WAITING_ACCEPTANCE(AMBER,IntentState.WaitingAcceptance.de), WORKING(BLUE,"Factory arbeitet"),
+        QUESTIONS(AMBER,"Antwort oder Entscheidung erforderlich"),
         BLOCKED(RED,"Fehler beheben");
 
         final int color;
@@ -577,21 +767,16 @@ final class IntentFlow {
         int icon(){return this==WAITING_ACCEPTANCE?R.drawable.ic_check_circle:statusIcon(color);}
     }
     OverviewAttention overviewAttention(String project){
+        if(project==null)return null;
+        JSONObject entry=child(child(snapshot,"_project_picker"),project);
+        if(entry!=null)return indexedOverviewAttention(entry);
         JSONObject navigation=child(snapshot,"_navigation");
-        if(navigation!=null&&navigation.has("overview_waiting_acceptance")){
-            return switch(field(navigation,"overview_attention")){
-                case "completed" -> OverviewAttention.COMPLETED;
-                case "waiting" -> OverviewAttention.WAITING;
-                case "working" -> OverviewAttention.WORKING;
-                case "questions" -> navigation.optBoolean("overview_waiting_acceptance")?
-                    OverviewAttention.WAITING_ACCEPTANCE:OverviewAttention.QUESTIONS;
-                case "blocked" -> OverviewAttention.BLOCKED;
-                default -> null;
-            };
+        if(project.equals(field(navigation,"project_id"))&&navigation.has("overview_waiting_acceptance")){
+            return indexedOverviewAttention(navigation);
         }
         OverviewAttention attention=null;
         for(JSONObject ticket:list("tickets")){
-            if((project!=null&&!project.equals(field(ticket,"project_id")))||stage(ticket)<0)continue;
+            if(!project.equals(field(ticket,"project_id"))||stage(ticket)<0)continue;
             OverviewAttention candidate=switch(state(ticket).pillStatus()){
                 case "error" -> OverviewAttention.BLOCKED;
                 case "user" -> permits(ticket,"accept")?OverviewAttention.WAITING_ACCEPTANCE:OverviewAttention.QUESTIONS;
@@ -602,6 +787,17 @@ final class IntentFlow {
             if(attention==null||candidate.compareTo(attention)>0)attention=candidate;
         }
         return attention;
+    }
+    private static OverviewAttention indexedOverviewAttention(JSONObject entry){
+        return switch(field(entry,"overview_attention")){
+            case "completed" -> OverviewAttention.COMPLETED;
+            case "waiting" -> OverviewAttention.WAITING;
+            case "working" -> OverviewAttention.WORKING;
+            case "questions" -> entry.optBoolean("overview_waiting_acceptance")?
+                OverviewAttention.WAITING_ACCEPTANCE:OverviewAttention.QUESTIONS;
+            case "blocked" -> OverviewAttention.BLOCKED;
+            default -> null;
+        };
     }
     // Technical execution/history/question labels are not canonical Intent state labels.
     static int color(String status){

@@ -11,10 +11,10 @@ Die Projektauswahl nutzt das native Android-Dropdown. Es öffnet sich über der
 Navigation, ohne sie zu verschieben.
 Neben der Projektauswahl lässt sich das ausgewählte Projekt direkt pausieren
 oder fortsetzen. Projekte lassen sich auch in Android anlegen, bearbeiten und löschen.
-Unter der Auswahl stehen Projektlogo und **+ Intent**, gefolgt von Intents, Directs,
-Projektaktivität und (bei unterstütztem Server) Releases. Projekt-Merger,
+Unter der Auswahl stehen Projektlogo und **+ Intent**, gefolgt von Overview, Intents, Directs,
+Agenten und (bei unterstütztem Server) Releases. Die Agenten-Kacheln zeigen aktive Intent-Zuweisungen und führen bei projektweiten Rollen zur aktuellen oder letzten OpenCode-Session. Ältere Sessions lassen sich dort auswählen oder nach Bestätigung dauerhaft löschen. Die neueste Session bleibt erhalten. In einem Intent zeigen Orchestrator und Integrator den fachlichen Verlauf dieses Intents statt des geteilten Chats. Dieser Verlauf bleibt bei einer Session-Löschung erhalten. Projekt-Merger,
 Projekt-Engineer und Synchronisierung sind ebenfalls im Projektmenü. Der Factory-Block enthält
-Overview, Infrastructure und Log. Die
+Infrastructure und Log. Die
 Factory-Settings bleiben dem Desktop vorbehalten.
 
 Im App-Block stehen die App-Einstellungen mit den Einstellungen für den Agentenstatus und optionales ntfy. Der letzte Menüpunkt zeigt **Verbunden**, **Verbinde...** oder
@@ -31,7 +31,7 @@ sein Kürzel. Dialoge und Detailansichten haben links einen Zurück-Pfeil statt
 des Hauptmenüs. Pfeil und Android-Zurück führen zur vorherigen Ansicht;
 lokale Intent- und Antwortentwürfe bleiben erhalten.
 
-- **Overview:** Orchestrator, Implementer, Validierung und Warten auf Abnahme zeigen
+- **Overview:** Zeigt ausschließlich das ausgewählte Projekt. Orchestrator, Implementer, Validierung und Warten auf Abnahme zeigen
   Status, Ticketnummer und auf Wunsch bis zu drei Zeilen aus OpenCode.
   Technisch abgeschlossene Intents bleiben bis zur Abnahme sichtbar. Die Abnahme
   ist per Häkchen auf der Kachel und in der Liste oder über das Detailmenü möglich.

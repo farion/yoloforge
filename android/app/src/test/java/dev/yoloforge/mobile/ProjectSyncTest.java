@@ -25,7 +25,7 @@ public class ProjectSyncTest {
         assertFalse(sync.validationDetail().contains("Exit"));
         assertEquals(FactoryStyle.BLUE,sync.validationColor());
         state.getJSONObject("integration").remove("check");
-        assertEquals("Projekt-Merger synchronisiert.",ProjectSync.fromStatus(response,"p",true).validationDetail());
+        assertEquals("Integrator synchronisiert.",ProjectSync.fromStatus(response,"p",true).validationDetail());
     }
 
     @Test public void showsDistanceOnlyForTheMatchingFactoryHeadAndCopy() throws Exception {

@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 
-const toolName = "factory_propose_direct_completion"
+const toolName = "factory_propose_follow_up_intent"
 const approval = "factory_direct_propose_finish"
 
 export default Plugin.define({
@@ -43,16 +43,15 @@ export default Plugin.define({
       })
       editor.add({
         name: toolName,
-        description: "Propose how to finish this Direct. The turn ends normally; only the user's later GUI confirmation can act on its final Git snapshot.",
+        description: "Prepare a follow-up Intent proposal for the user to review and submit independently of this Direct.",
         options: { codemode: false },
         input: {
           type: "object",
           properties: {
             title: { type: "string", minLength: 1, maxLength: 80 },
             prompt: { type: "string", minLength: 1, maxLength: 12000, description: FACTORY_INTENT_BRIEF_DESCRIPTION },
-            action: { type: "string", enum: ["intent_with_changes", "intent_without_changes", "adopt", "discard"] },
           },
-          required: ["title", "prompt", "action"],
+          required: ["title", "prompt"],
           additionalProperties: false,
         },
         execute: async (input, context) => {
@@ -67,11 +66,11 @@ export default Plugin.define({
             agent: context.agent,
             source: { type: "tool", messageID: context.messageID, id: context.id },
             action: approval,
-            resources: [input.action],
+            resources: ["intent_without_changes"],
             save: [],
             metadata: { direct_intent: { title, prompt, enqueue: false } },
           })
-          return { content: "The proposal was recorded. No changes were adopted or discarded and no Intent was created. Finish the current turn; the user must make the final decision in the GUI." }
+          return { content: "The proposal was recorded. No Intent has been created yet. The user can open ‘Folge-Intent erstellen …’ (Create follow-up Intent…) in the session menu to review and submit it. The Direct stays open and can receive more prompts." }
         },
       })
     })

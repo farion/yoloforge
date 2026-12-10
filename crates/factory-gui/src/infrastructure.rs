@@ -154,7 +154,7 @@ impl Activity {
         });
         current_intent
             || snapshot.directs.iter().any(|direct|
-                direct.state == factory_protocol::directs::DirectState::Open
+                 direct.state != factory_protocol::directs::DirectState::Archived
                     && direct.current_command_id == Some(command.id))
             || snapshot.manual_sessions.contains(&command.session_root())
     }
@@ -404,9 +404,12 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         }
         let age = now.saturating_sub(r.last_seen_unix_ms);
         let healthy = app.online && runner_is_online(r, now);
+        let workspace_error = r.resources.as_ref().and_then(|usage| usage.workspace_error.as_deref());
         let a = Activity::from_commands(s, commands.iter().copied());
         let (status, color) = if !app.online {
             (crate::tr!("Stand veraltet"), MUTED)
+        } else if healthy && workspace_error.is_some() {
+            (crate::tr!("Arbeitsbereich nicht verfügbar"), RED)
         } else if healthy {
             ("Online", GREEN)
         } else if r.connection == ConnectionState::Unreachable || age >= 60_000 {
@@ -416,7 +419,8 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         };
         let count = instances.iter().filter(|i| i.runner_id == r.id && healthy && now.saturating_sub(i.observed_unix_ms) < 30_000)
             .map(|i| &i.id).collect::<std::collections::BTreeSet<_>>().len();
-        let service = if !healthy { crate::tr!("OpenCode: Stand veraltet").into() }
+        let service = if healthy && workspace_error.is_some() { workspace_error.unwrap().to_owned() }
+            else if !healthy { crate::tr!("OpenCode: Stand veraltet").into() }
             else if count > 1 { crate::tr!("OpenCode: {count} Server bestätigt", count = count) }
             else if count == 1 || matches!(r.opencode, OpenCodeStatus::Ready { .. }) { crate::tr!("OpenCode: bereit").into() }
             else {
@@ -1018,6 +1022,7 @@ mod tests {
 
     fn resource_sample() -> factory_core::resources::ResourceUsage {
         factory_core::resources::ResourceUsage {
+            workspace_error: None,
             captured_unix_ms: now_ms(), host_cpu_percent: Some(79.0),
             host_memory_used_bytes: 6 * 1024 * 1024 * 1024,
             host_memory_total_bytes: 16 * 1024 * 1024 * 1024,
@@ -1097,6 +1102,23 @@ mod tests {
             observed_unix_ms: now,
         }];
         app
+    }
+
+    #[test]
+    fn runner_storage_failure_is_red_and_preserves_the_concrete_error() {
+        let mut app = live_fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let id = snapshot.runners[0].id;
+        let project = app.settings.project;
+        let mut usage = resource_sample();
+        usage.workspace_error = Some("Workspace storage full: No space left on device".into());
+        snapshot.runners[0].resources = Some(usage);
+        let graph = workers(&app, project, false, now_ms());
+        let node = graph.columns.iter().flat_map(|(_, nodes)| nodes)
+            .find(|node| node.id == runner_key(id)).unwrap();
+        assert_eq!(node.color, RED);
+        assert_eq!(node.status, crate::tr!("Arbeitsbereich nicht verfügbar"));
+        assert!(node.service.as_ref().unwrap().contains("No space left on device"));
     }
 
     #[test]
@@ -1969,8 +1991,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             let factory = text.iter().position(|t| *t == "FACTORY").unwrap();
-            assert_eq!(text[factory + 1], crate::model::Page::Overview.icon());
-            assert_eq!(text[factory + 2], "Overview");
+            assert_eq!(text[factory + 1], crate::model::Page::Infrastructure.icon());
+            assert_eq!(text[factory + 2], "Infrastructure");
             assert!(!text.contains(&"Nach Projekt gruppieren"));
             assert!(!text.iter().any(|t| t.contains("Clients → Server")));
             let action = ctx

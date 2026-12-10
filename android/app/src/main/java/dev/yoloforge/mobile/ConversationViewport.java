@@ -5,6 +5,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -13,15 +15,26 @@ final class ConversationViewport extends FrameLayout {
     final TranscriptScroll scroll;
     private final Button latest;
     private final TextView promptHint;
+    private final ProgressBar loading;
+    final LinearLayout startPanel;
 
     ConversationViewport(Context context){
         super(context);
         scroll=new TranscriptScroll(context);
         addView(scroll,new LayoutParams(-1,-1));
+        loading=new ProgressBar(context);
+        loading.setContentDescription("Wird geladen");
+        loading.setVisibility(View.GONE);
+        int size=FactoryStyle.dp(context,32);
+        addView(loading,new LayoutParams(size,size,Gravity.CENTER));
         promptHint=FactoryStyle.label(context,"Starte mit prompten ...",14,FactoryStyle.MUTED);
         promptHint.setGravity(Gravity.CENTER);
-        promptHint.setVisibility(View.GONE);
-        addView(promptHint,new LayoutParams(-1,-2,Gravity.CENTER));
+        startPanel=new LinearLayout(context);
+        startPanel.setOrientation(LinearLayout.VERTICAL);
+        startPanel.setGravity(Gravity.CENTER_HORIZONTAL);
+        startPanel.setVisibility(View.GONE);
+        startPanel.addView(promptHint,new LinearLayout.LayoutParams(-1,-2));
+        addView(startPanel,new LayoutParams(-1,-2,Gravity.CENTER));
         latest=FactoryStyle.button(context,"Zum aktuellsten Eintrag",false);
         latest.setVisibility(View.INVISIBLE);
         latest.setElevation(FactoryStyle.dp(context,4));
@@ -31,7 +44,9 @@ final class ConversationViewport extends FrameLayout {
         latest.setOnClickListener(v->scroll.smoothScrollTo(0,scroll.endOffset()));
     }
 
-    void showPromptHint(boolean show){promptHint.setVisibility(show?View.VISIBLE:View.GONE);}
+    void showPromptHint(boolean show){startPanel.setVisibility(show?View.VISIBLE:View.GONE);}
+
+    void showLoading(boolean show){loading.setVisibility(show?View.VISIBLE:View.GONE);}
 
     final class TranscriptScroll extends ScrollView {
         private boolean following=true,layingOut;

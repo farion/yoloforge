@@ -17,6 +17,13 @@ JAVA = ROOT / "android/app/src/main/java/dev/yoloforge/mobile/IntentState.java"
 DOC = ROOT / "docs/intent-states.md"
 
 
+def progress(row, settings):
+    matches = [count for count in (0, 2, 3, 4, 5)
+               if row[1] in settings[f"progress_{count}"].split(",")]
+    assert len(matches) <= 1, row[0]
+    return (matches[0] if matches else 1, row[1] in settings["progress_active"].split(","))
+
+
 def outputs():
     text = CONTRACT.read_text(encoding="utf-8")
     settings = dict(line[2:].split("=", 1) for line in text.splitlines()
@@ -26,6 +33,9 @@ def outputs():
     assert all(len(row) == 7 for row in rows)
     assert len({row[0] for row in rows}) == len(rows)
     assert len({row[1] for row in rows}) == len(rows)
+    for key, value in settings.items():
+        if key.startswith("progress_"):
+            assert set(value.split(",")) <= {row[1] for row in rows}, key
     allowed = {"edit", "cancel", "prompt", "retry", "validate", "reopen", "enqueue",
                "answer", "implement", "close", "reconcile", "handoff", "approve", "accept", "manual", "implementation_prompt"}
     for row in rows:
@@ -54,20 +64,24 @@ def outputs():
             "package dev.yoloforge.mobile;", "", "enum IntentState {"]
     for row in rows:
         code, variant, parent, column, de, en, actions = row
+        completed, working = progress(row, settings)
         java.append("    " + variant + "(" + ",".join(map(quote,
             [code, by_variant[parent], column, de, en, actions])) + ","
-            + str(attention(row)).lower() + "," + quote(tone(row)) + "," + quote(pill_status(row)) + "),")
+            + str(attention(row)).lower() + "," + quote(tone(row)) + "," + quote(pill_status(row))
+            + f",{completed},{str(working).lower()}),")
     java[-1] = java[-1][:-1] + ";"
     java += [
         "    static final String CAPABILITY=" + quote(settings["capability"]) + ";",
         "    final String code,lifecycle,column,de,en,actions,tone,pillStatus;",
-        "    final boolean attention;",
-        "    IntentState(String code,String lifecycle,String column,String de,String en,String actions,boolean attention,String tone,String pillStatus) {",
+        "    final boolean attention,milestoneWorking;",
+        "    final int completedMilestones;",
+        "    IntentState(String code,String lifecycle,String column,String de,String en,String actions,boolean attention,String tone,String pillStatus,int completedMilestones,boolean milestoneWorking) {",
         "        this.code=code;this.lifecycle=lifecycle;this.column=column;",
         "        this.de=de;this.en=en;this.actions=actions;",
         "        this.attention=attention;",
         "        this.tone=tone;",
         "        this.pillStatus=pillStatus;",
+        "        this.completedMilestones=completedMilestones;this.milestoneWorking=milestoneWorking;",
         "    }",
         "    String label(boolean german) {return german?de:en;}",
         "    boolean requiresAttention() {return attention;}",
@@ -113,7 +127,10 @@ def outputs():
            "abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.", "",
             "Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = blau,",
             "technical = lila, user = gelb, error = rot, inactive = grau.",
-            "UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.", "",
+             "UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.", "",
+             "Die Intent-Kachel zeigt fünf Meilensteine: Eingereiht, Implementiert, Gereviewed,",
+             "Integriert und Abgenommen. Ist nach dem Review keine Git-Übernahme nötig, gilt",
+             "die Integrationsstufe als erledigt. Warten auf Abnahme animiert das Icon nicht.", "",
             "| Kennung | Deutsch | English | Overview | Pill-Status |",
             "| --- | --- | --- | --- | --- |"]
     for code, variant, parent, column, de, en, actions in rows:
@@ -136,9 +153,10 @@ final class CheckIntentStates {
         for(IntentState state:IntentState.values()) {
             if(IntentState.parse(state.code)!=state) throw new AssertionError();
             output.println(String.join("\\t",state.code,state.name(),state.lifecycle,
-                state.column,state.de,state.en,state.actions,Boolean.toString(state.requiresAttention()),state.tone(),state.pillStatus()));
+                state.column,state.de,state.en,state.actions,Boolean.toString(state.requiresAttention()),state.tone(),state.pillStatus(),
+                Integer.toString(state.completedMilestones),Boolean.toString(state.milestoneWorking)));
         }
-        for(String removed:new String[]{"target_main_blocked","discussion_uncertain","implementation_uncertain"}) {
+        for(String removed:new String[]{"blocked","target_main_blocked","discussion_uncertain","implementation_uncertain"}) {
             try {IntentState.parse(removed);throw new AssertionError("Removed state accepted: "+removed);}
             catch(IllegalArgumentException expected) {}
         }
@@ -176,7 +194,8 @@ final class CheckIntentStates {
         expected = "\n".join("\t".join([*row[:2], codes[row[2]], *row[3:],
                              str(attention(row)).lower(), tone(row),
                              next(value for value in ("ready", "working", "technical", "user", "error", "inactive")
-                                  if row[1] in settings["pill_" + value].split(","))])
+                                   if row[1] in settings["pill_" + value].split(",")),
+                              str(progress(row, settings)[0]), str(progress(row, settings)[1]).lower()])
                              for row in rows) + "\n"
         if actual != expected:
             raise SystemExit("Compiled Android state vocabulary differs from shared contract")

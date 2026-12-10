@@ -201,6 +201,10 @@ pub struct IntentPage {
 /// Execution metadata is paged separately from native messages and binaries.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntentContext {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub review_outcomes: std::collections::BTreeMap<factory_core::CommandId, ReviewOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration: Option<IntentIntegration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<super::IntentProblem>,
     #[serde(default)]
@@ -210,6 +214,39 @@ pub struct IntentContext {
     pub commands: Vec<factory_core::RunnerCommand>,
     pub questions: Vec<factory_core::Question>,
     pub next_before: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewOutcome {
+    Approved,
+    NotApproved,
+}
+
+/// A bounded summary of the integration belonging to the selected Intent.
+/// Full operational logs stay in the project Integrator.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IntentIntegration {
+    pub progress: super::project_sync::MergerIntegrationProgress,
+    pub steps: Vec<IntentIntegrationStep>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IntentIntegrationStep {
+    pub at_ms: u64,
+    #[serde(flatten)]
+    pub event: IntentIntegrationEvent,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IntentIntegrationEvent {
+    Git { operation: String, exit_code: Option<i32>, spawn_failed: bool },
+    Conflict,
+    Agent { state: factory_core::CommandState },
+    Candidate { commit: String },
+    Validation { state: String, commit: String },
+    Integrated { commit: String },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -288,8 +325,15 @@ pub struct ViewResponse {
     /// independent of the selected bucket, cursor and page size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity_counts: Option<ActivityCounts>,
+    /// Both Directs buckets for the selected project and search, independent
+    /// of the selected bucket, cursor and page size. Excludes release agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_counts: Option<ActivityCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navigation: Option<NavigationCounts>,
+    /// Picker metadata for every project in the compact snapshot, regardless of selection.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub project_picker: std::collections::BTreeMap<ProjectId, ProjectPickerEntry>,
     #[serde(default)]
     pub previous: Option<PageCursor>,
     pub snapshot: super::Snapshot,
@@ -305,6 +349,7 @@ pub struct OverviewCounts {
     pub validation: usize,
     pub acceptance: usize,
 }
+/// Full counts for the two buckets of a scoped session list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivityCounts {
     pub active: usize,
@@ -325,10 +370,18 @@ pub struct NavigationCounts {
     pub working_sessions: usize,
     pub activity_working: usize,
     pub activity_open: usize,
+    #[serde(default)]
+    pub working_agents: Option<usize>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OverviewAttention { Completed, Waiting, Working, Questions, Blocked }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectPickerEntry {
+    pub has_logo: bool,
+    pub overview_attention: Option<OverviewAttention>,
+    pub overview_waiting_acceptance: bool,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionCounts {
     pub total: usize,
@@ -375,6 +428,8 @@ mod tests {
         }))
         .unwrap();
         let context = IntentContext {
+            review_outcomes: Default::default(),
+            integration: None,
             intent: IntentRow::from_ticket(&ticket),
             streams: vec![],
             commands: vec![],
@@ -468,13 +523,16 @@ mod tests {
             runner_offline: false,
             overview_counts: Some(OverviewCounts { acceptance: 1_000_000, ..Default::default() }),
             activity_counts: Some(ActivityCounts { active: 0, archive: 1_000_000 }),
+            direct_counts: Some(ActivityCounts { active: 32, archive: 67 }),
             navigation: Some(NavigationCounts {
                 overview_attention: Some(OverviewAttention::Blocked),
                 overview_waiting_acceptance: false,
                 project_id:ProjectId::new(),intents:1_000_000,drafts:100_000,
                 working_sessions:10_000,activity_working:10_000,activity_open:10_000,
+                working_agents:Some(10_000),
                 sync_attention:true,
             }),
+            project_picker: Default::default(),
             previous: None,
             snapshot,
             rows: vec![],
@@ -483,6 +541,20 @@ mod tests {
             counts: vec![],
         };
         assert!(encode_view_response(&response).unwrap().len() < 2000);
+        let mut wire = serde_json::to_value(&response).unwrap();
+        assert!(wire.get("project_picker").is_none());
+        assert_eq!(wire["direct_counts"], serde_json::json!({"active": 32, "archive": 67}));
+        wire.as_object_mut().unwrap().remove("direct_counts");
+        let legacy = serde_json::from_value::<ViewResponse>(wire).unwrap();
+        assert!(legacy.direct_counts.is_none());
+        assert!(legacy.project_picker.is_empty());
+        let active = response.navigation.as_ref().unwrap().project_id;
+        let other = ProjectId::new();
+        response.project_picker.insert(active, ProjectPickerEntry { overview_attention: Some(OverviewAttention::Blocked), ..Default::default() });
+        response.project_picker.insert(other, ProjectPickerEntry { has_logo: true, overview_attention: Some(OverviewAttention::Questions), overview_waiting_acceptance: true });
+        let encoded = encode_view_response(&response).unwrap();
+        assert!(encoded.len() < 2000);
+        assert_eq!(serde_json::from_slice::<ViewResponse>(&encoded).unwrap().project_picker, response.project_picker);
         response.snapshot.commands.push(serde_json::from_value(serde_json::json!({
             "id":factory_core::CommandId::new(),"stream_id":factory_core::StreamId::new(),
             "runner_id":factory_core::RunnerId::new(),"ownership_epoch":1,

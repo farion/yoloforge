@@ -1,7 +1,17 @@
 use super::*;
 use factory_protocol::models::ModelSelection;
 
-const HELD_NOTE: &str = "OpenCode-Session wird manuell geführt";
+pub(super) fn migrate_held_statuses(tx: &Transaction<'_>) -> Result<()> {
+    let mut tickets = super::relational::select_tickets(tx,
+        "SELECT t.id FROM tickets t WHERE t.status='manual_held'", [])?;
+    for ticket in &mut tickets {
+        if ticket.routing_note == "OpenCode-Session wird manuell geführt" {
+            ticket.routing_note.clear();
+        }
+        super::scheduler::save_ticket(tx, ticket)?;
+    }
+    Ok(())
+}
 
 fn discussion_spec(command: &mut RunnerCommand) -> Result<()> {
     let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
@@ -168,7 +178,7 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<
             super::scheduler::save_ticket(tx,&mut ticket)?;
             event(tx,"session.manual",root.to_string(),&false)?;
         } else {
-            ticket.status=TicketState::Blocked;
+            ticket.status=TicketState::RecoveryQueued;
             ticket.routing_note="Automatische Fortsetzung beendet, aber kein erfolgreicher Review-Snapshot vorhanden. Fehler im Session-Verlauf prüfen und die Session fortsetzen oder „Jetzt implementieren“ wählen.".into();
             super::scheduler::save_ticket(tx,&mut ticket)?;
             super::desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;
@@ -198,7 +208,7 @@ pub(super) fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Wo
         super::questions::close(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
     }
     ticket.status = TicketState::ManualHeld;
-    ticket.routing_note = HELD_NOTE.into();
+    ticket.routing_note.clear();
     // Admission below consults this same canonical row (including Review
     // fences), so the explicit takeover must be visible inside this transaction.
     super::scheduler::save_ticket(tx,ticket)?;
@@ -262,7 +272,7 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
         if !super::work::can_continue_after(&previous, false) {
             command.state = CommandState::Failed;
             super::workflow_storage::save_deferred_turn(tx, root, &command)?;
-            ticket.status = TicketState::Blocked;
+            ticket.status = TicketState::RecoveryQueued;
             ticket.routing_note = "Der Chat-Prompt wurde nicht gesendet: Die bisherige Session kann nicht fortgesetzt werden. Kopiere den Prompt aus dem Verlauf und starte den Intent in der Desktop-App über „Jetzt implementieren“ neu.".into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;
@@ -477,17 +487,15 @@ impl Store {
             take_over(tx, &previous, &owner, &mut ticket)?;
         }
         let spec = previous.agent_spec.as_ref().ok_or(StoreError::Internal)?;
-        let model = ModelSelection {
+        let model = super::session_options::model(tx, root)?.unwrap_or_else(|| ModelSelection {
             access_id: spec.profile.provider_id.clone(),
             model_id: spec.profile.model_id.clone(),
-        };
+        });
         let skills = super::skills::selected(tx, owner.project_id)?
             .for_session_prompt(spec)
             .ok_or(StoreError::Invalid("Previous session skills are no longer available"))?;
-        let mcps = McpProfile {
-            local: spec.local_mcps.clone(),
-            remote: spec.remote_mcps.clone(),
-        };
+        let mcps = super::session_options::mcps(tx, root, owner.project_id)?
+            .unwrap_or_else(|| McpProfile::from_agent(spec));
         let mut command = Store::enqueue_manual_turn(
             tx,
             owner.id,
@@ -518,7 +526,7 @@ impl Store {
         if discussion {
             discussion_spec(&mut command)?;
         } else {
-            ticket.routing_note = HELD_NOTE.into();
+            ticket.routing_note.clear();
         }
         if deferred {
             super::workflow_storage::save_deferred_turn(tx, root, &command)?;

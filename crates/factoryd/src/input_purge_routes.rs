@@ -1,6 +1,26 @@
 use super::*;
 use factory_protocol::input_purges::*;
 
+pub(super) async fn agent_sessions(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap) -> Response {
+    let _guard = match work_routes::runner_access(&app, runner, &headers).await {
+        Ok(guard) => guard, Err(error) => return *error,
+    };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || store.next_project_agent_session_deletion(runner)).await
+}
+
+pub(super) async fn agent_session_report(
+    State(app): State<App>, Path((runner, root)): Path<(RunnerId, CommandId)>, headers: HeaderMap,
+    body: Result<Json<factory_protocol::project_agents::DeletionReport>, JsonRejection>,
+) -> Response {
+    let _guard = match work_routes::runner_access(&app, runner, &headers).await {
+        Ok(guard) => guard, Err(error) => return *error,
+    };
+    let Ok(Json(body)) = body else { return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid agent-session deletion report"); };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || store.report_project_agent_session_deletion(runner, root, body)).await
+}
+
 pub(super) async fn status(State(app): State<App>, Path(ticket): Path<TicketId>) -> Response {
     db_call(RequestId::new(), move || app.store.input_purge_status(ticket)).await
 }

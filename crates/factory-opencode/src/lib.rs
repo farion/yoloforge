@@ -83,6 +83,79 @@ async fn claude_catalog_uses_the_registered_opencode_server() {
     assert_eq!(result.unwrap(), ["runner-model"]);
 }
 
+#[tokio::test]
+async fn live_archive_shows_new_prompt_without_traversing_older_pages() {
+    use axum::{extract::Query, routing::get, Json, Router};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    let server = Router::new().route("/api/session/ses_test/message", get(
+        |Query(query): Query<BTreeMap<String, String>>| async move {
+            assert_eq!(query.get("limit").map(String::as_str), Some("16"));
+            Json(match (query.get("order").map(String::as_str), query.get("cursor").map(String::as_str)) {
+                (Some("desc"), None) => json!({"data":[{"id":"reply"},{"id":"current-prompt"}],"cursor":{"next":"older"}}),
+                (Some("asc"), None) => json!({"data":[{"id":"old-prompt"}],"cursor":{"next":"newer"}}),
+                (None, Some("newer")) => json!({"data":[{"id":"current-prompt"},{"id":"reply"}],"cursor":{"next":null}}),
+                _ => panic!("unexpected archive request: {query:?}"),
+            })
+        },
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let client = OpenCodeClient::from_credentials(url, "test".into()).unwrap();
+    let live = client.live_archive_page("ses_test").await.unwrap();
+    assert_eq!(live, vec![json!({"id":"current-prompt"}), json!({"id":"reply"})]);
+    let (old, next) = client.archive_page("ses_test", None).await.unwrap();
+    assert_eq!(old, vec![json!({"id":"old-prompt"})]);
+    assert_eq!(client.archive_page("ses_test", next.as_deref()).await.unwrap(), (live, None));
+    server.abort();
+}
+
+#[tokio::test]
+async fn archive_and_excerpt_timeouts_are_retryable_observations_not_runner_failures() {
+    use axum::{routing::get, Router};
+    let app = Router::new().route("/api/session/ses_test/message", get(|| async {
+        std::future::pending::<()>().await;
+        StatusCode::OK
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut client = OpenCodeClient::from_credentials(url, "test".into()).unwrap();
+    client.client = Client::builder().timeout(Duration::from_millis(50)).build().unwrap();
+    let errors = [
+        client.archive_page("ses_test", Some("next-page")).await.err().unwrap(),
+        client.excerpt("ses_test", "msg_test").await.err().unwrap(),
+    ];
+    server.abort();
+    for error in errors {
+        assert!(error.downcast_ref::<ObservationReadFailed>().is_some(), "{error:#}");
+    }
+}
+
+#[tokio::test]
+async fn switches_model_and_checks_the_native_session_receipt() {
+    use axum::{http::StatusCode, routing::get, Json, Router};
+    use std::sync::{Arc, Mutex};
+    let active = Arc::new(Mutex::new(serde_json::json!({"providerID":"old","id":"old"})));
+    let read = Arc::clone(&active);
+    let server = Router::new().route("/api/session/ses_test/model", axum::routing::post(
+        move |Json(body): Json<serde_json::Value>| async move {
+            if body["model"]["id"] != "ignored" { *active.lock().unwrap() = body["model"].clone(); }
+            StatusCode::NO_CONTENT
+        },
+    )).route("/api/session/ses_test",get(move || async move {
+        Json(serde_json::json!({"data":{"id":"ses_test","model":*read.lock().unwrap()}}))
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let client = OpenCodeClient::from_credentials(url,"test".into()).unwrap();
+    client.set_session_model("ses_test","provider","selected").await.unwrap();
+    assert!(client.set_session_model("ses_test","provider","ignored").await.is_err());
+    server.abort();
+}
+
 impl OpenCodeClient {
     /// A local, user-facing entry into OpenCode's provider and MCP sign-in UI.
     pub async fn project_terminal_command(
@@ -326,6 +399,22 @@ impl OpenCodeClient {
         session: &str,
         cursor: Option<&str>,
     ) -> Result<(Vec<serde_json::Value>, Option<String>)> {
+        self.archive_page_in_order(session, cursor, "asc").await
+    }
+
+    /// Sample the live end of a shared session in chronological order.
+    pub async fn live_archive_page(&self, session: &str) -> Result<Vec<serde_json::Value>> {
+        let (mut messages, _) = self.archive_page_in_order(session, None, "desc").await?;
+        messages.reverse();
+        Ok(messages)
+    }
+
+    async fn archive_page_in_order(
+        &self,
+        session: &str,
+        cursor: Option<&str>,
+        order: &str,
+    ) -> Result<(Vec<serde_json::Value>, Option<String>)> {
         safe_id(session)?;
         let mut request = self
             .client
@@ -338,12 +427,16 @@ impl OpenCodeClient {
         request = if let Some(cursor) = cursor {
             request.query(&[("cursor", cursor)])
         } else {
-            request.query(&[("order", "asc")])
+            request.query(&[("order", order)])
         };
-        let mut response = request.send().await?;
-        ensure!(response.status().is_success(), "Archive page unavailable");
+        let mut response = request.send().await
+            .context(ObservationReadFailed("OpenCode archive transport unavailable".into()))?;
+        if !response.status().is_success() {
+            return Err(ObservationReadFailed(format!("OpenCode archive HTTP {}", response.status().as_u16())).into());
+        }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
+        while let Some(chunk) = response.chunk().await
+            .context(ObservationReadFailed("OpenCode archive response interrupted".into()))? {
             ensure!(
                 bytes.len() + chunk.len() <= 8 * 1024 * 1024 - 4096,
                 "Archive page exceeds 8 MiB; no truncation applied"
@@ -385,13 +478,13 @@ impl OpenCodeClient {
             ))
             .basic_auth("opencode", Some(&self.registration.password))
             .send()
-            .await?;
-        ensure!(
-            response.status().is_success(),
-            "Session excerpt unavailable"
-        );
+            .await.context(ObservationReadFailed("OpenCode excerpt transport unavailable".into()))?;
+        if !response.status().is_success() {
+            return Err(ObservationReadFailed(format!("OpenCode excerpt HTTP {}", response.status().as_u16())).into());
+        }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
+        while let Some(chunk) = response.chunk().await
+            .context(ObservationReadFailed("OpenCode excerpt response interrupted".into()))? {
             ensure!(
                 bytes.len() + chunk.len() <= 8 * 1024 * 1024,
                 "Session excerpt response too large"
@@ -541,6 +634,22 @@ impl OpenCodeClient {
         ensure!(self.session(id).await?.is_none(), "OpenCode session removal not confirmed");
         Ok(())
     }
+
+    /// Delete only an idle Factory-owned session at the expected location.
+    /// Missing sessions make a lost delete receipt safe to retry.
+    pub async fn delete_idle_factory_session(&self, id: &str, owner: &str,
+        matches_location: impl FnOnce(&serde_json::Value) -> bool) -> Result<()> {
+        let Some(session) = self.session(id).await? else { return Ok(()); };
+        ensure!(matches_factory_session(&session, id, owner) && matches_location(&session),
+            "OpenCode-Session entspricht nicht der registrierten Ausführung");
+        ensure!(!self.active(id).await?, "OpenCode-Session ist noch aktiv");
+        for kind in ["inbox", "form", "permission"] {
+            ensure!(self.session_items(id, kind).await?.as_array().is_some_and(|items| items.is_empty()),
+                "OpenCode-Session hat noch offene Eingaben");
+        }
+        self.ensure_no_session_children(id).await?;
+        self.delete_session(id).await
+    }
     /// Session deletion cascades to children. Refuse rather than erase an unscoped fork.
     pub async fn ensure_no_session_children(&self, id: &str) -> Result<()> {
         safe_id(id)?;
@@ -656,6 +765,17 @@ impl OpenCodeClient {
         ensure!(updated.as_ref().is_some_and(|session|
             session["id"] == id && session.get("permissions") == Some(permissions)),
             "OpenCode did not confirm the session permissions");
+        Ok(())
+    }
+
+    pub async fn set_session_model(&self, id: &str, provider: &str, model: &str) -> Result<()> {
+        safe_id(id)?;
+        self.request(Method::POST, &format!("/api/session/{id}/model"),
+            Some(serde_json::json!({"model":{"providerID":provider,"id":model}}))).await?
+            .context("OpenCode session missing while updating model")?;
+        let updated = self.session(id).await?;
+        ensure!(updated.is_some_and(|session| session["id"] == id && session["model"]["providerID"] == provider
+            && session["model"]["id"] == model), "OpenCode did not confirm the session model");
         Ok(())
     }
 
@@ -1013,3 +1133,35 @@ impl std::fmt::Display for ObservationReadFailed {
     }
 }
 impl std::error::Error for ObservationReadFailed {}
+fn matches_factory_session(session: &serde_json::Value, id: &str, owner: &str) -> bool {
+    session["id"] == id && session["metadata"]["factory_command"] == owner
+}
+
+#[cfg(test)]
+#[test]
+fn cleanup_rejects_an_unowned_or_mismatched_session() {
+    let session = serde_json::json!({"id":"ses_owner","metadata":{"factory_command":"owner"}});
+    assert!(matches_factory_session(&session, "ses_owner", "owner"));
+    assert!(!matches_factory_session(&session, "ses_other", "owner"));
+    assert!(!matches_factory_session(&session, "ses_owner", "other"));
+    assert!(!matches_factory_session(&serde_json::json!({"id":"ses_owner"}), "ses_owner", "owner"));
+}
+
+#[tokio::test]
+async fn cleanup_does_not_send_delete_for_an_active_session() {
+    use axum::{routing::get, Json, Router};
+    use serde_json::json;
+    let server = Router::new()
+        .route("/api/session/ses_owner", get(|| async { Json(json!({"data": {
+            "id":"ses_owner", "metadata":{"factory_command":"owner"}, "location":{"directory":"/owned"}
+        }})) }))
+        .route("/api/session/active", get(|| async { Json(json!({"data":{"ses_owner":{}}})) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let client = OpenCodeClient::from_credentials(url, "cleanup-test".into()).unwrap();
+    let error = client.delete_idle_factory_session("ses_owner", "owner", |session|
+        session["location"]["directory"] == "/owned").await.unwrap_err();
+    server.abort();
+    assert_eq!(error.to_string(), "OpenCode-Session ist noch aktiv");
+}

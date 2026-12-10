@@ -255,7 +255,7 @@ def native_payload_upgrade(ddl,sqlite=False):
     return "\n".join(out)+"\n"
 outputs[ROOT/"crates/factoryd/postgres/105_archive_tool_payload.sql"]=tool_payload_upgrade("\n".join(sql))
 outputs[ROOT/"crates/factory-runner/src/journal/archive_tool_payload.sql"]=tool_payload_upgrade(runner_ddl(),sqlite=True)
-outputs[ROOT/"crates/factoryd/postgres/109_archive_native_payload.sql"]=native_payload_upgrade("\n".join(sql))
+outputs[ROOT/"crates/factoryd/postgres/117_archive_native_payload.sql"]=native_payload_upgrade("\n".join(sql))
 outputs[ROOT/"crates/factory-runner/src/journal/archive_native_payload.sql"]=native_payload_upgrade(runner_ddl(),sqlite=True)
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check",action="store_true",help="Read-only: fail if any shared Rust/Factory SQL/Runner SQL output is stale")

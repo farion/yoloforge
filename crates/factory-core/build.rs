@@ -1,6 +1,7 @@
 use std::{collections::BTreeSet, env, fs, path::PathBuf};
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=YOLOFORGE_BUILD_SOURCE");
     println!("cargo:rerun-if-changed=build.rs");
     let path=PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
         .join("../../shared/intent-states.tsv");
@@ -68,7 +69,19 @@ fn main() {
         assert_eq!(statuses.len(),1,"Every Intent needs exactly one pill status: {}",row[0]);
         code.push_str(&format!("Self::{}=>{:?},",row[1],statuses[0]));
     }
-    code.push_str("}}\npub fn parse(raw:&str)->Option<Self> {match raw {");
+    code.push_str("}}\n/// Number of fulfilled Intent milestones, including skipped integration when no Git changes are needed.\n\
+        pub const fn completed_milestones(self)->usize {match self {");
+    for row in &rows {
+        let progress=[0,2,3,4,5].into_iter().filter(|count|
+            setting(&format!("progress_{count}")).split(',').any(|v|v==row[1])).collect::<Vec<_>>();
+        assert!(progress.len()<=1,"Conflicting Intent milestones for {}",row[0]);
+        code.push_str(&format!("Self::{}=>{},",row[1],progress.first().copied().unwrap_or(1)));
+    }
+    code.push_str("}}\npub const fn milestone_working(self)->bool {matches!(self,");
+    let active=setting("progress_active").split(',').map(|variant|format!("Self::{variant}"))
+        .collect::<Vec<_>>().join("|");
+    code.push_str(&active);
+    code.push_str(")}\npub fn parse(raw:&str)->Option<Self> {match raw {");
     for row in &rows {code.push_str(&format!("{:?}=>Some(Self::{}),",row[0],row[1]));}
     code.push_str("_=>None}}\n}\n");
     code.push_str(&format!("pub const INTENT_STATE_CAPABILITY:&str={:?};\n",

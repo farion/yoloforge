@@ -239,7 +239,8 @@ impl Store {
         }) {
             return Err(StoreError::Invalid("Invalid session activity"));
         }
-        if command.kind != CommandKind::RunAgent || command.state == CommandState::Pending {
+        if command.kind != CommandKind::RunAgent || command.state == CommandState::Pending
+            || super::project_agents::deleting(&tx, command.session_root())? {
             return Err(StoreError::WorkConflict);
         }
         if value.session_id != command.session_id()

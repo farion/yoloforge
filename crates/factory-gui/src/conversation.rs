@@ -1,7 +1,7 @@
 //! A native CLI-style transcript, not an archive-card inspector or terminal emulator.
 mod native_blocks;
 use crate::{
-    app::{App, AMBER, BLUE, GREEN, MUTED, RED},
+    app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED},
     design,
     model::timestamp,
     patch_view,
@@ -10,7 +10,7 @@ use crate::{
 use egui::{self, Color32, FontFamily, FontId, RichText};
 use factory_core::*;
 use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
+use std::{borrow::Cow, collections::{BTreeMap, BTreeSet}, sync::Arc};
 use std::ops::Range;
 
 // A transcript has one scrollable document. Dialog text sections must not
@@ -28,12 +28,50 @@ pub const TEXT: Color32 = Color32::from_rgb(223, 225, 229);
 pub const EMPHASIS: Color32 = Color32::from_rgb(245, 173, 70);
 pub const CLI_FONT_SIZE: f32 = 14.0;
 pub(crate) const SURFACE_INSET: egui::Margin = egui::Margin::symmetric(10, 8);
+const TRANSCRIPT_TEXT_INSET: egui::Margin = egui::Margin::symmetric(22, 0);
 const TOOL_BACKGROUND: Color32 = Color32::from_rgb(33, 36, 42);
 const FACTORY_FAILURE_BACKGROUND: Color32 = Color32::from_rgb(29, 24, 29);
 const TOOL_CALL: Color32 = Color32::from_rgb(183, 188, 197);
 const TOOL_OUTPUT: Color32 = Color32::from_rgb(145, 151, 161);
 const USER_BACKGROUND: Color32 = Color32::from_rgb(30, 35, 43);
 const USER_MARKER_WIDTH: f32 = 6.0;
+const FACTORY_BACKGROUND: Color32 = Color32::from_rgb(35, 25, 48);
+
+pub(crate) fn transcript_text<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    egui::Frame::new().inner_margin(TRANSCRIPT_TEXT_INSET).show(ui, content)
+}
+
+pub(crate) fn session_surface(ui: &mut egui::Ui, height: f32, contents: impl FnOnce(&mut egui::Ui)) {
+    let (_, bounds) = ui.allocate_space(egui::vec2(ui.available_width(), height.max(0.0)));
+    let mut session = ui.new_child(egui::UiBuilder::new().id_salt("session-body").max_rect(bounds));
+    session.shrink_clip_rect(bounds);
+    session.painter().rect_filled(bounds, 0, Color32::BLACK);
+    contents(&mut session);
+}
+
+pub(crate) fn loading_spinner(ui: &egui::Ui, viewport: egui::Rect) {
+    let visible = viewport.intersect(ui.clip_rect());
+    if !visible.is_positive() || !visible.is_finite() { return; }
+    let size = 32.0_f32.min(visible.width()).min(visible.height());
+    if size <= 4.0 { return; }
+    let rect = egui::Rect::from_center_size(visible.center(), egui::Vec2::splat(size));
+    ui.interact(rect, ui.id().with("transcript-loading"), egui::Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, ui.is_enabled(), crate::tr!("Wird geladen …")));
+    egui::Spinner::new().color(BLUE).paint_at(ui, rect);
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-transcript-spinner"), (visible, rect)));
+}
+
+pub(crate) fn factory_order_block<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    let width = ui.available_width();
+    let background = ui.painter().add(egui::epaint::Shape::Noop);
+    let block = egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
+        ui.set_min_width((width - 24.0).max(1.0));
+        content(ui)
+    });
+    paint_marked_background(ui, background, block.response.rect, FACTORY_BACKGROUND, PURPLE, USER_MARKER_WIDTH);
+    block
+}
 pub(crate) const PENDING_PROMPT_MARKER: Color32 = Color32::from_gray(128);
 const QUESTION_BACKGROUND: Color32 = Color32::from_rgb(17, 20, 25);
 const QUESTION_MARKER: Color32 = Color32::from_gray(47);
@@ -86,7 +124,7 @@ impl SubmittedPrompt {
             ui.add_space(height);
             if !self.text.is_empty() { read_text(ui, &self.text, true); }
             if marker == RED {
-                ui.label(RichText::new(crate::tr!("Fehlgeschlagener Versuch · Prompt prüfen und erneut senden.")).monospace().color(MUTED));
+                ui.label(RichText::new(crate::tr!("Nicht gesendet · Entwurf bleibt erhalten.")).monospace().color(MUTED));
             }
             for name in &self.attachments {
                 ui.colored_label(MUTED, crate::tr!("Anhang: {}", name));
@@ -124,7 +162,6 @@ pub(crate) enum DisplayRow<'a> {
     Original(&'a TranscriptRow),
     MessageSlice(CommandId, &'a ArchivedMessage, Range<usize>, bool),
     Activity(Vec<Activity<'a>>),
-    Thinking(&'a ArchivedMessage),
 }
 
 fn message_identity(entry: &ArchivedMessage) -> (Option<&str>,u64) {
@@ -140,7 +177,6 @@ impl DisplayRow<'_> {
             Self::Original(TranscriptRow::Question(q)) => egui::Id::new(("question", q.id)),
             Self::Original(TranscriptRow::Factory(step)) => egui::Id::new(("factory", step.key())),
             Self::MessageSlice(_, entry, range, _) => egui::Id::new(("slice", message_identity(entry), range.start)),
-            Self::Thinking(entry) => egui::Id::new(("thinking", message_identity(entry))),
             Self::Activity(items) => {
                 // Prepending can extend a group at its beginning, not its end.
                 let last = items.last().unwrap();
@@ -156,6 +192,13 @@ pub struct Activity<'a> {
     part: Option<usize>,
     value: &'a Value,
     kind: ActivityKind,
+}
+
+impl Activity<'_> {
+    fn running(&self) -> bool {
+        (self.part.is_some() || self.value["type"].as_str().or(self.value["role"].as_str()) == Some("shell"))
+            && tool_running(self.value)
+    }
 }
 
 /// Use the latest revision of each message, in conversation rather than update order.
@@ -276,13 +319,13 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
             display.push(DisplayRow::Activity(std::mem::take(pending)));
         }
     }
-    for (row_index, row) in rows.iter().enumerate() {
+    for row in rows {
         if let TranscriptRow::Message(command, entry) = row {
+            let message = &entry.message;
             if !versions {
                 if pending.last().is_some_and(|activity| activity.command != *command) {
                     flush(&mut display, &mut pending);
                 }
-                let message = &entry.message;
                 let kind = match message["type"].as_str().or(message["role"].as_str()) {
                     Some("system" | "skill") => Some(ActivityKind::Instruction),
                     Some("synthetic") if background_shell_result(message).is_some() => {
@@ -305,17 +348,18 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                     pending.push(Activity { command: *command, entry, part: None, value: message, kind });
                     continue;
                 }
+            }
+            if versions {
                 if message["type"].as_str().or(message["role"].as_str()) == Some("assistant") {
                     let parts = parts(message);
-                    let has_tail = response_footer(message, &parts).is_some()
-                        || !message["error"].is_null() || !message["retry"].is_null()
-                        || !message["_factory_turn_marker"]["error"].is_null()
-                        || message[ARCHIVE_FILES_KEY].as_array().is_some_and(|files| !files.is_empty())
-                        || !archive_inline_files(message).is_empty();
-                    // Ciphertext-only parts are transient status, not activity boundaries.
-                    let thinking = row_index + 1 == rows.len() && !has_tail
-                        && message["finish"].is_null() && message["time"]["completed"].is_null()
-                        && matches!(parts.last(), Some(Part::EncryptedReasoning));
+                    if encrypted_reasoning_only(&parts) && !has_response_tail(message, &parts) {
+                        continue;
+                    }
+                }
+            } else {
+                if message["type"].as_str().or(message["role"].as_str()) == Some("assistant") {
+                    let parts = parts(message);
+                    let has_tail = has_response_tail(message, &parts);
                     if parts.iter().any(|part| matches!(part, Part::Tool(_))) {
                         let mut start = None;
                         for (index, part) in parts.iter().enumerate() {
@@ -345,13 +389,9 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                             flush(&mut display, &mut pending);
                             display.push(DisplayRow::MessageSlice(*command, entry, start.unwrap_or(parts.len())..parts.len(), true));
                         }
-                    } else if has_tail || parts.is_empty() || parts.iter().any(|part| !matches!(part, Part::EncryptedReasoning)) {
+                    } else if has_tail || !encrypted_reasoning_only(&parts) {
                         flush(&mut display, &mut pending);
                         display.push(DisplayRow::Original(row));
-                    }
-                    if thinking {
-                        flush(&mut display, &mut pending);
-                        display.push(DisplayRow::Thinking(entry));
                     }
                     continue;
                 }
@@ -362,6 +402,18 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
     }
     flush(&mut display, &mut pending);
     display
+}
+
+fn encrypted_reasoning_only(parts: &[Part<'_>]) -> bool {
+    !parts.is_empty() && parts.iter().all(|part| matches!(part, Part::EncryptedReasoning))
+}
+
+fn has_response_tail(message: &Value, parts: &[Part<'_>]) -> bool {
+    response_footer(message, parts).is_some()
+        || !message["error"].is_null() || !message["retry"].is_null()
+        || !message["_factory_turn_marker"]["error"].is_null()
+        || message[ARCHIVE_FILES_KEY].as_array().is_some_and(|files| !files.is_empty())
+        || !archive_inline_files(message).is_empty()
 }
 
 fn activity_summary(items: &[Activity<'_>]) -> String {
@@ -390,11 +442,15 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
     };
     let width = ui.available_width();
     let inset = f32::from(LOG_INSET);
+    let active = items.iter().any(Activity::running);
+    let font = FontId::monospace(CLI_FONT_SIZE);
+    let glyph_width = activity_glyph_width(ui, &font);
+    let prefix = if active { 2.0 * glyph_width } else { 0.0 };
     let galley = ui.painter().layout(
         format!("{marker} {summary}"),
-        FontId::monospace(CLI_FONT_SIZE),
+        font,
         Color32::PLACEHOLDER,
-        (width - 2.0 * inset).max(1.0),
+        (width - 2.0 * inset - prefix).max(1.0),
     );
     let height = line_height(ui).max(galley.size().y) + 8.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
@@ -406,8 +462,13 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
         )
     });
     let color = if response.hovered() || response.has_focus() { Color32::WHITE } else { MUTED };
+    let start = rect.left_top() + egui::vec2(inset, (height - galley.size().y) / 2.0);
+    if active {
+        let line = line_height(ui);
+        paint_activity_spinner(ui, ui.painter(), start, glyph_width, line);
+    }
     ui.painter().galley(
-        rect.left_top() + egui::vec2(inset, (height - galley.size().y) / 2.0),
+        start + egui::vec2(prefix, 0.0),
         galley,
         color,
     );
@@ -425,9 +486,11 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
                 ui.add_space(height);
                 ui.push_id((item.entry.message["id"].as_str(), item.part, index), |ui| {
                     if item.part.is_some() {
-                        tool_row(ui, item.value);
+                        archived_tool_row(ui, item.value, item.command, item.entry, item.part, false);
                     } else {
-                        native_activity(ui, item.value);
+                        let source = (!matches!(item.kind, ActivityKind::Instruction))
+                            .then(|| ToolSelection::new(item.command, item.entry, None, item.value, false));
+                        native_activity(ui, item.value, source, TOOL_BACKGROUND);
                     }
                 });
             }
@@ -521,6 +584,14 @@ pub(crate) fn transcript_rows_with_history(
     selected: Option<CommandId>,
     history: &BTreeMap<QuestionId,Question>,
 ) -> Vec<TranscriptRow> {
+    transcript_rows_for_sources(entries, snapshot, root, selected, history, None)
+}
+
+pub(crate) fn transcript_rows_for_sources(
+    entries: Vec<(CommandId, Arc<ArchivedMessage>)>, snapshot: Option<&factory_protocol::Snapshot>,
+    root: CommandId, selected: Option<CommandId>, history: &BTreeMap<QuestionId, Question>,
+    sources: Option<&std::collections::BTreeSet<CommandId>>,
+) -> Vec<TranscriptRow> {
     // A compact live snapshot intentionally omits answered questions. It is not
     // a replacement for the selected session's already loaded history.
     let mut retained=history.clone();
@@ -534,11 +605,12 @@ pub(crate) fn transcript_rows_with_history(
             retained.insert(question.id,question);
         }
     }
-    let mut questions = snapshot.map(|s| retained.values().filter(|q|
+    let mut questions = snapshot.map(|s| retained.values().filter(|q| {
+        if let Some(sources) = sources { return sources.contains(&q.command_id); }
         q.session_id == agent_session_id(root)
             && selected.is_none_or(|id| q.command_id == id)
             && s.commands.iter().any(|c| c.id == q.command_id && c.session_root() == root)
-    ).cloned().collect::<Vec<_>>()).unwrap_or_default();
+    }).cloned().collect::<Vec<_>>()).unwrap_or_default();
     questions.sort_by_key(|q| q.observed_unix_ms.unwrap_or(u64::MAX));
     let last_entries: std::collections::BTreeMap<_, _> = entries.iter().enumerate()
         .filter(|(_, (_, entry))| entry.message["type"] != PUBLICATION_ARCHIVE_TYPE)
@@ -733,7 +805,9 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
         if let Some(answer) = &question.answer {
             handoff_fields(&mut details, crate::tr!("Factory-Entscheidung"), answer, 0);
         }
-        let block = activity_block(ui, status, |ui| {
+        let active = matches!(question.state, QuestionState::Pending | QuestionState::AnswerQueued | QuestionState::Rejected)
+            && !question.answer.as_ref().is_some_and(|answer| answer["decision"] == "reject");
+        let block = activity_block(ui, status, active, TOOL_BACKGROUND, |ui| {
             if !question.orchestration_note.is_empty() {
                 read_text(ui, &question.orchestration_note, true);
             }
@@ -870,6 +944,52 @@ pub fn line_height(ui: &mut egui::Ui) -> f32 {
     ui.fonts_mut(|fonts| fonts.row_height(&FontId::monospace(CLI_FONT_SIZE)))
 }
 
+const ACTIVITY_RING: [(f32, f32); 6] = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0), (0.0, 1.0)];
+const ACTIVITY_TICK_MS: u64 = 100;
+
+pub(crate) fn activity_glyph_width(ui: &egui::Ui, font: &FontId) -> f32 {
+    ui.fonts_mut(|fonts| fonts.glyph_width(font, ' '))
+}
+
+fn activity_trail_age(head: usize, index: usize) -> usize {
+    (head + ACTIVITY_RING.len() - index) % ACTIVITY_RING.len()
+}
+
+pub(crate) fn paint_activity_spinner(ui: &egui::Ui, painter: &egui::Painter, top: egui::Pos2, width: f32, height: f32) {
+    let cell = egui::Rect::from_min_size(top, egui::vec2(width, height));
+    if !ui.is_rect_visible(cell) { return; }
+    // The Overview projects logical text lines offscreen and animates them only when painted.
+    if ui.data_mut(|data| {
+        let Some(mut rows) = data.get_temp::<Vec<f32>>(preview_activity_id()) else { return false; };
+        rows.push(top.y);
+        data.insert_temp(preview_activity_id(), rows);
+        true
+    }) { return; }
+    let tick = ACTIVITY_TICK_MS as f64 / 1000.0;
+    let frame = ui.input(|input| input.time) / tick;
+    let head = frame.floor() as usize % ACTIVITY_RING.len();
+    let step = (width / 2.0).min(height / 3.0);
+    for (index, (x, y)) in ACTIVITY_RING.into_iter().enumerate() {
+        let center = cell.center() + egui::vec2((x - 0.5) * step, (y - 1.0) * step);
+        painter.rect_filled(egui::Rect::from_center_size(center, egui::Vec2::splat(step * 0.72)), 0,
+            design::WORK_INDICATOR_COLORS[activity_trail_age(head, index)]);
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((1.0 - frame.fract()) * tick));
+}
+
+pub(crate) fn activity_prefix<T>(ui: &mut egui::Ui, active: bool, content: impl FnOnce(&mut egui::Ui) -> T) -> T {
+    if !active { return content(ui); }
+    ui.horizontal_top(|ui| {
+        let width = activity_glyph_width(ui, &FontId::monospace(CLI_FONT_SIZE));
+        let height = line_height(ui);
+        ui.spacing_mut().item_spacing.x = width;
+        let (cell, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, crate::tr!("OpenCode arbeitet")));
+        paint_activity_spinner(ui, ui.painter(), cell.min, width, height);
+        content(ui)
+    }).inner
+}
+
 pub(crate) struct WorkingIndicator(egui::Painter, egui::Response);
 
 impl WorkingIndicator {
@@ -979,7 +1099,7 @@ impl ExecutionOutcome {
             });
             return;
         }
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
+        transcript_text(ui, |ui| {
             if let Some(summary) = self.fallback {
                 markdown(ui, app, &summary);
                 let height = line_height(ui);
@@ -990,6 +1110,12 @@ impl ExecutionOutcome {
             }
         });
     }
+}
+
+pub(crate) fn factory_error(ui: &mut egui::Ui, detail: &str) {
+    transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
+        ui.add(egui::Label::new(RichText::new(detail).monospace().color(RED)).wrap().selectable(true));
+    });
 }
 
 pub(crate) fn execution_outcome(
@@ -1055,9 +1181,8 @@ pub(crate) fn execution_outcome(
             WORKSPACE_IDENTITY_FAILURE => crate::tr!(
                 "Der Runner konnte den Worktree dieser Session nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet."
             ).into(),
-            _ if summary.starts_with(SESSION_STOPPED_PREFIX) => crate::tr!(
-                "Die OpenCode-Session wurde unterbrochen. Der Worktree ist erhalten. Zum manuellen Fortsetzen unten „continue“ senden."
-            ).into(),
+            _ if summary.starts_with(SESSION_STOPPED_PREFIX) =>
+                summary.lines().skip(1).collect::<Vec<_>>().join("\n"),
             _ => summary.into_owned(),
         });
     // The assistant footer already reports whether the worktree was integrated.
@@ -1120,15 +1245,17 @@ pub fn parts(message: &Value) -> Vec<Part<'_>> {
                     if let Some(text) = part["text"].as_str() {
                         if !text.is_empty() && message["text"].as_str() != Some(text) {
                             out.push(Part::Text(text));
+                        } else if text.is_empty() && part.as_object().is_some_and(|object| object.len() > 2) {
+                            out.push(Part::Other(part));
                         }
                     } else {out.push(Part::Other(part));}
                 }
                 Some("reasoning") => {
                     match part["text"].as_str() {
-                        Some("") if part["native"]["reasoningEncryptedContent"].as_str()
+                        Some("") | None if part["native"]["reasoningEncryptedContent"].as_str()
                             .is_some_and(|encrypted| !encrypted.is_empty()) =>
                         {
-                            // This V2 part is not empty even when it has no readable text.
+                            // Keep the index for slicing and avoid the raw-message fallback.
                             out.push(Part::EncryptedReasoning);
                         }
                         Some("") => {}
@@ -1158,25 +1285,28 @@ pub fn tool_status(part: &Value) -> &str {
         .or(part["status"].as_str())
         .unwrap_or("unknown")
 }
+pub(crate) fn tool_running(part: &Value) -> bool {
+    matches!(tool_status(part), "running" | "streaming")
+}
 pub fn tool_input(part: &Value) -> &Value {
     part.get("state")
         .and_then(|s| s.get("input"))
         .or_else(|| part.get("input"))
         .unwrap_or(&Value::Null)
 }
-pub fn tool_output(part: &Value) -> String {
+pub fn tool_output(part: &Value) -> Cow<'_, str> {
     let content = part["state"].get("content").or_else(|| part["state"].get("output"))
         .or_else(|| part.get("output"));
     match content {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Array(values)) => values
+        Some(Value::String(text)) => Cow::Borrowed(text),
+        Some(Value::Array(values)) => Cow::Owned(values
             .iter()
             .map(|v| v["text"].as_str().map(str::to_owned)
                 .unwrap_or_else(||serde_json::to_string_pretty(v).unwrap_or_default()))
             .collect::<Vec<_>>()
-            .join("\n"),
-        Some(value) => serde_json::to_string_pretty(value).unwrap_or_default(),
-        None => String::new(),
+            .join("\n")),
+        Some(value) => Cow::Owned(serde_json::to_string_pretty(value).unwrap_or_default()),
+        None => Cow::Borrowed(""),
     }
 }
 
@@ -1290,6 +1420,37 @@ pub(crate) fn transcript_surface(ui: &mut egui::Ui, viewport: egui::Rect, retain
         transcript_style(ui);
         selection_scope(ui, retained, contents);
     });
+}
+
+pub(crate) fn settle_transcript_end(
+    ctx: &egui::Context,
+    scroll: &egui::scroll_area::ScrollAreaOutput<f32>,
+    following: bool,
+    passive: bool,
+) {
+    let id = scroll.id.with("transcript-end-correction");
+    let offset = scroll.state.offset.y;
+    if !following || (offset - scroll.inner).abs() <= 0.5 {
+        ctx.data_mut(|d| d.remove::<bool>(id));
+        return;
+    }
+    let end = (scroll.content_size.y - scroll.inner_rect.height()).max(0.0);
+    if !passive || ctx.current_pass_index() != 0 || (offset - end).abs() > 0.5 {
+        return;
+    }
+    // egui updates the sticky offset after layout. Try one corrective pass so
+    // a growing transcript doesn't briefly clip its tail (e.g. an open question).
+    // Virtual rows can change the measured extent at the new offset. Do not retry
+    // until the rendered and stored offsets agree, even across subsequent frames.
+    let already_attempted = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(id), true));
+    if already_attempted {
+        return;
+    }
+    if ctx.options(|o| o.max_passes.get() > 1) {
+        ctx.request_discard("keep the OpenCode transcript pinned to the end");
+    } else {
+        ctx.request_repaint();
+    }
 }
 
 /// Keep both selection endpoints laid out for egui's multi-label selection,
@@ -1816,17 +1977,25 @@ pub fn show_display_row(
             });
         }
         DisplayRow::Activity(items) => return activity_group(ui, items).clicked(),
-        DisplayRow::Thinking(_) => log_line(ui, LOG_INSET, |ui| {
-            let label = RichText::new(crate::tr!("Überlege …")).monospace().color(MUTED);
-            ui.add(egui::Label::new(label).selectable(false));
-        }),
     }
     false
 }
 
 /// Project painted transcript text instead of maintaining a second set of
 /// Markdown, tool, and message formatting rules for the Overview.
-pub fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId, Arc<ArchivedMessage>)>, count: usize) -> Vec<egui::text::LayoutJob> {
+#[derive(Debug)]
+pub(crate) struct PreviewLine {
+    pub job: egui::text::LayoutJob,
+    pub active: bool,
+}
+
+impl From<egui::text::LayoutJob> for PreviewLine {
+    fn from(job: egui::text::LayoutJob) -> Self { Self { job, active: false } }
+}
+
+fn preview_activity_id() -> egui::Id { egui::Id::new("preview-activity-rows") }
+
+pub(crate) fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId, Arc<ArchivedMessage>)>, count: usize) -> Vec<PreviewLine> {
     fold_turn_outcomes(&mut entries);
     fold_publication_into_footer(&mut entries, app.snapshot.as_deref());
     let mut rows = transcript_rows(entries, app.snapshot.as_deref(), root, None);
@@ -1842,12 +2011,14 @@ pub fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(160_000.0, 80_000.0))),
             ..Default::default()
         }, |ctx| {
+            ctx.data_mut(|data| data.insert_temp(preview_activity_id(), Vec::<f32>::new()));
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.disable();
                 transcript_style(ui);
                 show_display_row(ui, app, row, false, true);
             });
         });
+        let active_rows = ctx.data(|data| data.get_temp::<Vec<f32>>(preview_activity_id())).unwrap_or_default();
         let mut fragments = Vec::new();
         for shape in output.shapes {
             if let egui::Shape::Text(text) = shape.shape {
@@ -1886,6 +2057,7 @@ pub fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId
             }
         }
         lines.extend(rendered.into_iter().rev().take(count - lines.len()).map(|mut parts| {
+            let active = active_rows.iter().any(|top| (parts[0].0.top() - top).abs() <= 4.0);
             parts.sort_by(|(a, _), (b, _)| a.left().total_cmp(&b.left()));
             let mut line = egui::text::LayoutJob::default();
             let mut right = f32::INFINITY;
@@ -1898,7 +2070,7 @@ pub fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId
                 }
                 right = rect.right();
             }
-            line
+            PreviewLine { job: line, active }
         }));
         if lines.len() == count { break; }
     }
@@ -2002,6 +2174,19 @@ fn message_content(
     });
     let agent_spec=owner.or_else(||snapshot.as_ref().and_then(|s|s.commands.iter().find(|c|c.id==command)))
         .and_then(|c|c.agent_spec.as_ref());
+    let factory_prompt = user && owner.is_some_and(|c| c.agent_spec.as_ref().is_some_and(|spec| {
+        let user_input = if !spec.files.is_empty() || !spec.images.is_empty() {
+            Some(true)
+        } else {
+            // Compact Merger entries omit nonempty user text; only a full
+            // execution can treat an absent original as no user input.
+            spec.user_prompt.as_ref().map(|text| !text.is_empty()).or_else(|| {
+                (spec.role == MERGER_ROLE && app.tabs.iter().any(|tab| tab.execution_details.contains_key(&c.id)))
+                    .then_some(false)
+            })
+        };
+        is_factory_generated_prompt(&spec.role, spec.manual_turn, user_input)
+    }));
     let review_reply = can_show_decision && agent_spec.is_some_and(|spec| spec.role == "reviewer");
     let orchestrator_reply = can_show_decision && agent_spec.is_some_and(|spec|
         !spec.manual_turn && matches!(spec.role.as_str(), "orchestrator" | "orchestrator-question" | "orchestrator-memory"));
@@ -2036,6 +2221,9 @@ fn message_content(
                 let height = line_height(ui);
                 ui.add_space(height);
             }
+            if factory_prompt {
+                ui.label(RichText::new(crate::tr!("Factory-Auftrag · Prompt")).monospace().color(PURPLE));
+            }
             if user {
                 if let Some(text) = value["text"].as_str() {
                     native_blocks::prompt(ui,text,agent_spec,owner.is_some());
@@ -2048,7 +2236,13 @@ fn message_content(
                 && archive_inline_files(value).is_empty()
                 && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty);
             if literal_fallback && retry.is_none() {
-                log_line(ui, log_inset, |ui| json_read(ui, value));
+                log_line(ui, log_inset, |ui| {
+                    if let Some(model) = (!versions).then(|| native_blocks::empty_assistant_model(value)).flatten() {
+                        ui.colored_label(MUTED, crate::tr!("Modellantwort ohne Text · {}", model));
+                    } else {
+                        json_read(ui, value);
+                    }
+                });
             }
             let decision = review_reply.then(|| reviewer_decision(&content)).flatten();
             for index in range.unwrap_or(0..content.len()) {
@@ -2077,7 +2271,7 @@ fn message_content(
                             .show(ui, |ui| markdown(ui, app, text));
                     }),
                     Part::EncryptedReasoning => {}
-                    Part::Tool(tool) => tool_row(ui, tool),
+                    Part::Tool(tool) => archived_tool_row(ui, tool, command, entry, Some(index), versions),
                     Part::Other(other) => log_line(ui, log_inset, |ui| {
                         if other["type"] == "file" {
                             ui.colored_label(
@@ -2137,7 +2331,8 @@ fn message_content(
         })
         .response;
     if let Some(background) = background {
-        paint_marked_background(ui, background, response.rect, USER_BACKGROUND, BLUE, USER_MARKER_WIDTH);
+        let (fill, marker) = if factory_prompt { (FACTORY_BACKGROUND, PURPLE) } else { (USER_BACKGROUND, BLUE) };
+        paint_marked_background(ui, background, response.rect, fill, marker, USER_MARKER_WIDTH);
         if let Some(text) = value["text"].as_str().filter(|text| !text.is_empty()) {
             copy_block(ui, &response, || text.to_owned());
         }
@@ -2297,7 +2492,7 @@ fn background_shell_result(value: &Value) -> Option<(&str, &str)> {
     }
 }
 
-fn native_activity(ui: &mut egui::Ui, value: &Value) {
+fn native_activity(ui: &mut egui::Ui, value: &Value, source: Option<ToolSelection>, fill: Color32) {
     let role = value["type"].as_str().or(value["role"].as_str());
     let result = (role == Some("synthetic")).then(|| background_shell_result(value)).flatten();
     let (title, output) = if let Some((command, output)) = result {
@@ -2310,11 +2505,13 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
             .unwrap_or(crate::tr!("Anweisung"));
         (title.to_owned(), value["text"].as_str())
     };
-    let block = activity_block(ui, &title, |ui| {
+    let mut budget = ToolPreview::new(source.is_some());
+    let visible_title = budget.take(&title).unwrap_or("");
+    let block = activity_block(ui, visible_title, role == Some("shell") && tool_running(value), fill, |ui| {
         if value["output"]["truncated"] == true {
             ui.colored_label(AMBER, crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
         }
-        if let Some(output) = output.filter(|text| !text.is_empty()) {
+        if let Some(output) = output.and_then(|text| budget.take(text)) {
             let height = line_height(ui);
             ui.add_space(height);
             if !native_blocks::source(ui,output,None) {
@@ -2322,6 +2519,7 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
             }
         }
     });
+    tool_details_link(ui, budget.cut, source);
     copy_block(ui, &block, || match output.filter(|text| !text.is_empty()) {
         Some(output) => format!("{title}\n\n{output}"),
         None => title,
@@ -2333,10 +2531,7 @@ pub(crate) fn factory_step(ui: &mut egui::Ui, key: impl std::hash::Hash, title: 
 }
 
 pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str, expanded:bool, focus:bool) -> bool {
-    let width=ui.available_width();
-    let block=egui::Frame::new().fill(Color32::from_rgb(35,25,48))
-        .inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {
-            ui.set_min_width((width-24.0).max(1.0));
+    let block=factory_order_block(ui,|ui| {
             egui::CollapsingHeader::new(RichText::new(title).monospace().color(Color32::from_rgb(218,190,250)))
                 .id_salt(("factory-step",&key)).default_open(expanded).open(focus.then_some(true)).show(ui,|ui| {
                     // A growing script log must not turn a single virtual
@@ -2354,10 +2549,10 @@ pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash
     focus || block.inner.header_response.clicked()
 }
 
-fn activity_block(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
-    transcript_block(ui, TOOL_BACKGROUND, |ui| {
+fn activity_block(ui: &mut egui::Ui, title: &str, active: bool, fill: Color32, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+    transcript_block(ui, fill, |ui| {
         ui.visuals_mut().override_text_color = Some(TOOL_OUTPUT);
-        ui.add(egui::Label::new(RichText::new(title).monospace().color(TOOL_CALL)).wrap());
+        activity_prefix(ui, active, |ui| ui.add(egui::Label::new(RichText::new(title).monospace().color(TOOL_CALL)).wrap()));
         contents(ui);
     })
 }
@@ -2378,13 +2573,25 @@ fn transcript_block(ui: &mut egui::Ui, fill: Color32, contents: impl FnOnce(&mut
 }
 
 pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
+    render_tool_row(ui, part, None, TOOL_BACKGROUND);
+}
+
+fn archived_tool_row(ui: &mut egui::Ui, part: &Value, command: CommandId, entry: &ArchivedMessage, index: Option<usize>, revision: bool) {
+    render_tool_row(ui, part, Some(ToolSelection::new(command, entry, index, part, revision)), TOOL_BACKGROUND);
+}
+
+fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection>, fill: Color32) {
     if native_blocks::question(ui,part) {return;}
     let status = tool_status(part);
-    let state = match status {
-        "completed" | "success" => "",
-        "error" | "failed" => crate::tr!(" · Fehler"),
-        "running" | "streaming" | "pending" => crate::tr!(" · läuft"),
-        _ => crate::tr!(" · Status unbekannt"),
+    let state = if status == "pending" {
+        format!(" · {}", crate::tr!("Noch nicht gestartet"))
+    } else {
+        match status {
+            "completed" | "success" => "",
+            "error" | "failed" => crate::tr!(" · Fehler"),
+            "running" | "streaming" => crate::tr!(" · läuft"),
+            _ => crate::tr!(" · Status unbekannt"),
+        }.into()
     };
     let input = tool_input(part);
     let patches = patch_view::patches(part);
@@ -2401,7 +2608,6 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
     .or(input.as_str())
     .or_else(|| patches.first().map(|patch| patch.path))
     .unwrap_or("");
-    let short = crate::design::elide_first_line(summary, 100);
     let name = tool_name(part);
     let prefix = if matches!(name, "shell" | "bash") {
         ""
@@ -2414,7 +2620,7 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
         format!("$ {prefix} {summary}{state}")
     };
     let fields = || input.as_object().into_iter().flatten().filter_map(|(key, value)| {
-        if !patches.is_empty() || value.as_str() == Some(summary) { return None; }
+        if (!patches.is_empty() && key == "patchText") || value.as_str() == Some(summary) { return None; }
         let text = value.as_str().map(str::to_string).unwrap_or_else(|| {
             serde_json::to_string_pretty(value).unwrap_or_default()
         });
@@ -2424,48 +2630,63 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
     let error = part["state"].get("error").or_else(|| part.get("error")).filter(|value|!value.is_null());
     let truncated = (part["state"]["metadata"]["truncated"] == true)
         .then(|| crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
-    let block = activity_block(ui, &title(&short), |ui| {
+    let mut budget = ToolPreview::new(source.is_some());
+    let heading = title(summary);
+    let block = activity_block(ui, budget.take(&heading).unwrap_or(""), tool_running(part), fill, |ui| {
         if input.is_null() && output.is_empty() && error.is_none() {
-            json_read(ui,part);
+            budget.text(ui, &pretty_tool_value(part));
         }
         if !input.is_object() && !input.is_string() && !input.is_null() {
-            json_read(ui,input);
-        }
-        if short != summary {
-            read_text(ui, summary, true);
+            budget.text(ui, &pretty_tool_value(input));
         }
         for field in fields() {
-            read_text(ui, &field, true);
+            budget.text(ui, &field);
+            if budget.cut { break; }
         }
         for (index, patch) in patches.iter().enumerate() {
-            ui.push_id(("patch", index, patch.path), |ui| patch_view::show(ui, patch, patches.len() > 1));
+            let path = if patches.len() > 1 { budget.take(patch.path).unwrap_or("") } else { patch.path };
+            if let Some(text) = budget.take(patch.text) {
+                let patch = patch_view::Patch { path, text };
+                ui.push_id(("patch", index), |ui| patch_view::show(ui, &patch, patches.len() > 1));
+            } else {
+                if patches.len() > 1 && !path.is_empty() { read_text(ui, path, true); }
+                if budget.cut { break; }
+            }
         }
         if let Some(warning) = truncated {
             ui.colored_label(AMBER, warning);
         }
-        if !output.is_empty() {
+        if let Some(visible) = budget.take(&output) {
             let height = line_height(ui);
             ui.add_space(height);
             let source=matches!(name,"read"|"read_file").then(||input["filePath"].as_str()
                 .or(input["path"].as_str()).or(input["file_path"].as_str())).flatten();
             let show_output = |ui: &mut egui::Ui| {
-                if !native_blocks::source(ui, &output, source) {
-                    read_activity_output(ui, &output, matches!(name, "shell" | "bash"));
+                if visible.len() != output.len() || !native_blocks::source(ui, visible, source) {
+                    read_activity_output(ui, visible, matches!(name, "shell" | "bash"));
                 }
             };
-            if patches.is_empty() && native_blocks::file_read(name, &output) {
+            if patches.is_empty() && native_blocks::file_read(name, visible) {
                 native_blocks::file_read_block(ui, show_output);
             } else {
                 show_output(ui);
             }
         }
         if let Some(error) = error {
-            ui.colored_label(RED, crate::tr!("Toolfehler"));
-            json_read(ui, error);
+            if let Some(label) = budget.take(crate::tr!("Toolfehler")) { ui.colored_label(RED, label); }
+            budget.text(ui, &pretty_tool_value(error));
         }
     });
+    tool_details_link(ui, budget.cut, source);
     copy_block(ui, &block, || {
         let mut text = title(summary);
+        if input.is_null() && output.is_empty() && error.is_none() {
+            text.push('\n');
+            text.push_str(&pretty_tool_value(part));
+        } else if !input.is_object() && !input.is_string() && !input.is_null() {
+            text.push('\n');
+            text.push_str(&pretty_tool_value(input));
+        }
         for field in fields() {
             text.push('\n');
             text.push_str(&field);
@@ -2494,6 +2715,142 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
         }
         text
     });
+}
+
+fn pretty_tool_value(value: &Value) -> String {
+    value.as_str().map(str::to_owned).unwrap_or_else(|| serde_json::to_string_pretty(value).unwrap_or_default())
+}
+
+struct ToolPreview {
+    remaining: Option<(usize, usize)>,
+    cut: bool,
+}
+
+impl ToolPreview {
+    fn new(limited: bool) -> Self {
+        // Also bound layout work for minified data with very few newlines.
+        Self { remaining: limited.then_some((20, 4096)), cut: false }
+    }
+
+    fn take<'a>(&mut self, text: &'a str) -> Option<&'a str> {
+        if text.is_empty() || self.cut { return None; }
+        let Some((lines, bytes)) = &mut self.remaining else { return Some(text); };
+        let max = text.floor_char_boundary(text.len().min(*bytes));
+        let mut end = 0;
+        for line in text[..max].split_inclusive('\n').take(*lines) {
+            end += line.len();
+            *lines -= 1;
+        }
+        *bytes -= end;
+        self.cut = end < text.len();
+        (end > 0).then(|| if self.cut || *lines == 0 {
+            text[..end].strip_suffix("\r\n").or_else(|| text[..end].strip_suffix('\n')).unwrap_or(&text[..end])
+        } else { text })
+    }
+
+    fn text(&mut self, ui: &mut egui::Ui, text: &str) {
+        if let Some(text) = self.take(text) { read_text(ui, text, true); }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ToolSelection {
+    command: CommandId,
+    message: Option<String>,
+    sequence: Option<u64>,
+    index: Option<usize>,
+    call_id: Option<String>,
+}
+
+fn tool_call_id(part: &Value) -> Option<&str> {
+    ["callId", "callID", "id"].into_iter().find_map(|key| part[key].as_str().filter(|id| !id.is_empty()))
+}
+
+impl ToolSelection {
+    fn new(command: CommandId, entry: &ArchivedMessage, index: Option<usize>, tool: &Value, revision: bool) -> Self {
+        let message = message_identity(entry).0.map(str::to_owned);
+        Self {
+            command, sequence: (revision || message.is_none()).then_some(entry.sequence), message, index,
+            call_id: index.and_then(|_| tool_call_id(tool)).map(str::to_owned),
+        }
+    }
+
+    fn resolve<'a>(&self, rows: &'a [TranscriptRow]) -> Option<&'a Value> {
+        let entry = rows.iter().filter_map(|row| match row {
+            TranscriptRow::Message(command, entry) if *command == self.command &&
+                self.sequence.map_or_else(|| message_identity(entry).0 == self.message.as_deref(), |seq| seq == entry.sequence) => Some(entry),
+            _ => None,
+        }).max_by_key(|entry| entry.sequence)?;
+        match (self.index, self.call_id.as_deref()) {
+            (None, _) => Some(&entry.message),
+            (Some(index), Some(id)) => archived_tool(entry, index).filter(|tool| tool_call_id(tool) == Some(id))
+                .or_else(|| parts(&entry.message).into_iter().find_map(|part| match part {
+                    Part::Tool(tool) if tool_call_id(tool) == Some(id) => Some(tool),
+                    _ => None,
+                })),
+            (Some(index), None) => archived_tool(entry, index),
+        }
+    }
+}
+
+fn tool_dialog_id() -> egui::Id { egui::Id::new("opencode-tool-dialog") }
+
+fn tool_details_link(ui: &mut egui::Ui, cut: bool, source: Option<ToolSelection>) {
+    if let Some(source) = source.filter(|_| cut) {
+        log_line(ui, LOG_INSET, |ui| {
+            let link = ui.link(crate::tr!("… Vollständigen Toolcall anzeigen"));
+            if link.clicked() { ui.data_mut(|data| data.insert_temp(tool_dialog_id(), source)); }
+        });
+    }
+}
+
+pub(crate) fn show_tool_dialog(ctx: &egui::Context, rows: &[TranscriptRow], online: bool) {
+    let id = tool_dialog_id();
+    let Some(selection) = ctx.data(|data| data.get_temp::<ToolSelection>(id)) else { return; };
+    let Some(tool) = selection.resolve(rows) else {
+        ctx.data_mut(|data| data.remove::<ToolSelection>(id));
+        return;
+    };
+    let size = design::wide_dialog_content_size(ctx.content_rect().size());
+    let modal = egui::Modal::new(id)
+        .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
+        .show(ctx, |ui| {
+            ui.set_width(size.x);
+            ui.set_max_height(size.y);
+            let close = design::dialog_header(ui, crate::tr!("Toolcall")).clicked();
+            if !online { ui.label(crate::tr!("Keine Verbindung zur Factory.")); }
+            ui.separator();
+            let scroll_id = ui.make_persistent_id("tool-content");
+            let scroll = egui::ScrollArea::vertical().id_salt("tool-content")
+                .max_height(ui.available_height()).auto_shrink([false, false])
+                .stick_to_bottom(true);
+            // Start at the call's input; stick to the bottom only once the reader gets there.
+            let first = ui.data_mut(|data| {
+                let first = !data.get_temp::<bool>(scroll_id).unwrap_or_default();
+                data.insert_temp(scroll_id, true);
+                first
+            });
+            let scroll = if first { scroll.vertical_scroll_offset(0.0).stick_to_bottom(false) } else { scroll };
+            let scroll = egui::Frame::new().fill(Color32::BLACK).show(ui, |ui| {
+                scroll.show_viewport(ui, |ui, viewport| {
+                    transcript_style(ui);
+                    if selection.index.is_some() {
+                        render_tool_row(ui, tool, None, Color32::TRANSPARENT);
+                    } else {
+                        native_activity(ui, tool, None, Color32::TRANSPARENT);
+                    }
+                    viewport.top()
+                })
+            }).inner;
+            if (scroll.state.offset.y - scroll.inner).abs() > 0.5 { ctx.request_repaint(); }
+            (close, scroll_id)
+        });
+    if modal.inner.0 || modal.should_close() {
+        ctx.data_mut(|data| {
+            data.remove::<ToolSelection>(id);
+            data.remove::<bool>(modal.inner.1);
+        });
+    }
 }
 
 fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &ArchivedMessage, preview: bool, inset: i8) {
@@ -2544,6 +2901,137 @@ fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc
 #[cfg(test)]
 mod tests {
     #[test]
+    fn tool_preview_shares_twenty_lines_across_input_and_output_without_splitting_utf8() {
+        use super::*;
+        let output = (1..=20).map(|n| format!("output {n}")).collect::<Vec<_>>().join("\n");
+        let mut budget = ToolPreview::new(true);
+        assert_eq!(budget.take("$ tool\nargument"), Some("$ tool\nargument"));
+        let shown = budget.take(&output).unwrap();
+        assert_eq!(shown.lines().count(), 18);
+        assert!(shown.ends_with("output 18"));
+        assert!(budget.cut);
+        assert_eq!(budget.take("error"), None);
+
+        let mut exact = ToolPreview::new(true);
+        assert_eq!(exact.take(&output), Some(output.as_str()));
+        assert!(!exact.cut);
+        let mut unicode = ToolPreview::new(true);
+        let long = format!("{}é", "x".repeat(4095));
+        assert_eq!(unicode.take(&long).unwrap().len(), 4095);
+        assert!(unicode.cut);
+    }
+
+    #[test]
+    fn tool_dialog_tracks_the_selected_call_across_live_revisions_and_reordering() {
+        use super::*;
+        let command = crate::tests::fixture().snapshot.as_ref().unwrap().commands[0].id;
+        let entry = |sequence, parts| Arc::new(ArchivedMessage { sequence, sample_revision: sequence,
+            captured_unix_ms: sequence, message: serde_json::json!({"id":"m", "type":"assistant", "content":parts}) });
+        let original = entry(1, serde_json::json!([
+            {"type":"tool","callId":"selected","name":"shell","state":{"status":"running","output":"start"}},
+            {"type":"tool","callId":"neighbor","name":"shell","state":{"status":"running","output":"other"}}
+        ]));
+        let latest = entry(2, serde_json::json!([
+            {"type":"tool","callId":"neighbor","name":"shell","state":{"status":"running","output":"other"}},
+            {"type":"tool","callId":"selected","name":"shell","state":{"status":"completed","output":"final live output"}}
+        ]));
+        let tool = archived_tool(&original,0).unwrap();
+        let live = ToolSelection::new(command, &original, Some(0), tool, false);
+        let archived = ToolSelection::new(command, &original, Some(0), tool, true);
+        let rows = [TranscriptRow::Message(command, original), TranscriptRow::Message(command, latest)];
+        assert_eq!(tool_output(live.resolve(&rows).unwrap()), "final live output");
+        assert_eq!(tool_status(live.resolve(&rows).unwrap()), "completed");
+        assert_eq!(tool_output(archived.resolve(&rows).unwrap()), "start");
+    }
+
+    #[test]
+    fn tool_dialog_fills_the_available_space_with_a_black_output_viewport() {
+        use super::*;
+        for size in [egui::vec2(520.0, 360.0), egui::vec2(1440.0, 1000.0)] {
+            let ctx = egui::Context::default();
+            ctx.style_mut(|style| style.animation_time = 0.0);
+            let command = CommandId::new();
+            let entry = Arc::new(ArchivedMessage {
+                sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                message: json!({"id":"m","type":"assistant","content":[{
+                    "type":"tool","callId":"call","name":"example",
+                    "state":{"status":"completed","output":"short output"}
+                }]}),
+            });
+            let selection = ToolSelection::new(command, &entry, Some(0), archived_tool(&entry, 0).unwrap(), false);
+            let rows = [TranscriptRow::Message(command, entry)];
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            ctx.data_mut(|data| data.insert_temp(tool_dialog_id(), selection));
+
+            let viewport = (0..4).find_map(|_| {
+                let output = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() },
+                    |ctx| show_tool_dialog(ctx, &rows, true));
+                output.shapes.into_iter().find_map(|shape| match shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == Color32::BLACK => Some(rect.rect),
+                    _ => None,
+                })
+            }).expect("visible black output viewport");
+            let dialog = ctx.memory(|memory| memory.area_rect(tool_dialog_id())).expect("dialog bounds");
+            let edge_gap = design::DIALOG_OUTER_GAP;
+            assert!(screen.shrink(edge_gap - 2.0).contains_rect(dialog), "{screen:?}: {dialog:?}");
+            assert!((dialog.size() - (size - egui::Vec2::splat(2.0 * edge_gap))).abs().max_elem() <= 2.0,
+                "{screen:?}: {dialog:?}");
+            assert!(dialog.contains_rect(viewport), "{dialog:?}: {viewport:?}");
+            assert!(viewport.height() > design::wide_dialog_content_size(size).y - 60.0,
+                "{screen:?}: {viewport:?}");
+        }
+    }
+
+    #[test]
+    fn long_tool_renders_a_bounded_preview_and_opens_live_output_in_the_tool_dialog() {
+        let ctx = egui::Context::default();
+        let command = CommandId::new();
+        let row = |sequence, status, tail| TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+            sequence, sample_revision: sequence, captured_unix_ms: sequence,
+            message: json!({"id":"m","type":"assistant","content":[{"type":"tool","callId":"call","name":"example",
+                "state":{"status":status,"input":{"path":"file","flag":true},
+                    "output":format!("{}\n{tail}",(1..=25).map(|i|format!("line {i}")).collect::<Vec<_>>().join("\n"))}}]}),
+        }));
+        let draw = |row: &TranscriptRow, events, show_preview| ctx.run(egui::RawInput {
+            events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0,720.0))), ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if show_preview {
+                    let TranscriptRow::Message(_, entry) = row else { unreachable!() };
+                    transcript_style(ui);
+                    archived_tool_row(ui, archived_tool(entry,0).unwrap(), command, entry, Some(0), false);
+                }
+            });
+            show_tool_dialog(ctx, std::slice::from_ref(row), true);
+        });
+        let painted = |output: &egui::FullOutput| {
+            let mut text = Vec::new();
+            for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            text.join("\n")
+        };
+        let initial = row(1, "running", "old tail");
+        let frame = draw(&initial, vec![], true);
+        assert!(painted(&frame).contains("line 18"));
+        assert!(!painted(&frame).contains("line 19"));
+        assert!(!painted(&frame).contains("old tail"));
+        let link = frame.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == crate::tr!("… Vollständigen Toolcall anzeigen") =>
+                Some(t.pos + t.galley.size() * 0.5),
+            _ => None,
+        }).expect("link below the tool preview");
+        let click = |pressed| egui::Event::PointerButton {
+            pos: link, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+        };
+        draw(&initial, vec![egui::Event::PointerMoved(link), click(true)], true);
+        draw(&initial, vec![click(false)], true);
+        assert!(painted(&draw(&initial, vec![], false)).contains("old tail"));
+        let updated = row(2, "completed", "final tail");
+        let text = painted(&draw(&updated, vec![], false));
+        assert!(text.contains("final tail"));
+        assert!(!text.contains("old tail"));
+    }
+
+    #[test]
     fn mixed_native_shapes_keep_legacy_parts_and_malformed_known_parts() {
         use super::*;
         let value=json!({"type":"assistant","content":[
@@ -2560,7 +3048,7 @@ mod tests {
     }
 
     #[test]
-    fn encrypted_reasoning_is_a_static_label_not_a_disclosure() {
+    fn encrypted_reasoning_stays_out_of_transcript_without_mutating_native_message() {
         use super::*;
         let native = json!({
             "id":"reasoning-only-message", "type":"assistant", "agent":"build",
@@ -2590,6 +3078,7 @@ mod tests {
             let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
                 message: native.clone() });
             let rows = [TranscriptRow::Message(command, entry.clone())];
+            assert!(display_rows(&rows, false).is_empty());
             let ctx = app.backend.context().clone();
             ctx.style_mut(|style| style.animation_time = 0.0);
             let mut render = |events| {
@@ -2613,15 +3102,9 @@ mod tests {
                 text.join("\n")
             };
             let initial = render(vec![]);
-            let label = crate::tr!("Überlege …");
-            let line = initial.shapes.iter().find(|shape| {
-                let mut text = Vec::new();
-                crate::tests::shape_text(&shape.shape, &mut text);
-                text.iter().any(|text| text == label)
-            }).unwrap();
-            let clicked = render(crate::tests::click_events(line.shape.visual_bounding_rect().center()));
+            let clicked = render(crate::tests::click_events(size.to_pos2() * 0.5));
             for output in [initial, clicked, render(vec![])] {
-                assert_eq!(painted(&output), label);
+                assert!(painted(&output).is_empty());
             }
             assert_eq!(entry.message, native);
         }
@@ -2642,7 +3125,7 @@ mod tests {
             row(3, json!({"type":"assistant", "content":[reasoning,{"type":"tool", "name":"grep"},reasoning,reasoning]})),
         ];
         assert!(matches!(display_rows(&rows, false).as_slice(),
-            [DisplayRow::Activity(items), DisplayRow::Thinking(_)] if items.len() == 2));
+            [DisplayRow::Activity(items)] if items.len() == 2));
         let mut completed = rows.clone();
         let TranscriptRow::Message(_, last) = &mut completed[2] else { unreachable!() };
         Arc::make_mut(last).message["finish"] = json!("stop");
@@ -2796,6 +3279,49 @@ mod tests {
         for sequence in 1..=3 {
             assert!(text.iter().any(|text|text.contains(&format!("data-{sequence}"))));
         }
+    }
+
+    #[test]
+    fn empty_native_assistant_uses_a_compact_line_but_preserves_raw_revisions_and_unknown_content() {
+        use super::*;
+        let mut app = crate::tests::fixture();
+        crate::i18n::set_language(crate::i18n::Language::German);
+        let ctx = app.backend.context().clone();
+        let command = CommandId::new();
+        let native = json!({"type":"assistant","id":"msg_empty","agent":"build",
+            "model":{"id":"gpt-6.2-sol","providerID":"factory-provider","variant":"default"},
+            "content":[{"type":"text","text":""}],"snapshot":{"start":"native-snapshot"},
+            "time":{"created":1796825075004_u64,"firstToken":1796825077531_u64}});
+        let mut render = |value, versions| {
+            let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+                sequence: 1, sample_revision: 1, captured_unix_ms: 1, message: value,
+            }))];
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for row in display_rows(&rows, versions) {
+                        show_display_row(ui, &mut app, &row, versions, false);
+                    }
+                });
+            });
+            let mut labels = Vec::new();
+            for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut labels); }
+            labels.join("\n")
+        };
+        let compact = render(native.clone(), false);
+        assert!(compact.contains("Modellantwort ohne Text · gpt-6.2-sol"), "{compact}");
+        assert!(!compact.contains("firstToken") && !compact.contains("native-snapshot"), "{compact}");
+        let revision = render(native.clone(), true);
+        assert!(revision.contains("firstToken") && revision.contains("native-snapshot"), "{revision}");
+        let mut unknown = native.clone();
+        unknown["content"][0]["extension"] = json!("future payload");
+        assert!(render(unknown, false).contains("future payload"));
+        let mut unknown = native.clone();
+        unknown["model"]["extension"] = json!("other data");
+        assert!(render(unknown, false).contains("other data"));
+        let mut reply = native;
+        reply["content"][0]["text"] = json!("Actual reply");
+        let reply = render(reply, false);
+        assert!(reply.contains("Actual reply") && !reply.contains("Modellantwort ohne Text"), "{reply}");
     }
 
     #[test]
@@ -3135,6 +3661,75 @@ mod tests {
         );
     }
     #[test]
+    fn factory_prompt_and_deterministic_order_have_a_purple_bar() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let command = {
+            let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+            let spec = command.agent_spec.as_mut().unwrap();
+            spec.role = "reviewer".into();
+            spec.manual_turn = false;
+            command.id
+        };
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                message(ui, &mut app, command, &ArchivedMessage {
+                    sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                    message: json!({"id":agent_message_id(command),"type":"user","text":"Review this"}),
+                }, false);
+                factory_step(ui, "git", "Factory · Git Merge", "git merge-tree");
+            });
+        });
+        fn bars(shape: &egui::epaint::Shape) -> usize {
+            match shape {
+                egui::epaint::Shape::Vec(children) => children.iter().map(bars).sum(),
+                egui::epaint::Shape::Rect(rect) if rect.fill == PURPLE && rect.rect.width() == 6.0 => 1,
+                _ => 0,
+            }
+        }
+        assert_eq!(output.shapes.iter().map(|shape| bars(&shape.shape)).sum::<usize>(), 2);
+    }
+
+    #[test]
+    fn transcript_bars_follow_prompt_origin_not_factory_instructions() {
+        for (role, original, manual, own_message, expected) in [
+            ("", Some("Mein Intent"), false, true, BLUE),
+            ("implementer", None, false, true, BLUE),
+            ("implementer", Some(""), false, true, PURPLE),
+            ("implementer", Some(""), true, true, BLUE),
+            ("merger", Some("Mein Intent"), false, true, BLUE),
+            ("merger", Some(""), false, true, PURPLE),
+            ("reviewer", None, false, false, BLUE),
+        ] {
+            let mut app = crate::tests::fixture();
+            let ctx = app.backend.context().clone();
+            let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+            let spec = command.agent_spec.as_mut().unwrap();
+            spec.role = role.into();
+            spec.manual_turn = manual;
+            spec.user_prompt = original.map(str::to_owned);
+            let command = command.id;
+            let id = if own_message { agent_message_id(command) } else { "native-user-message".into() };
+            let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                message: json!({"id":id,"type":"user","text":"Mein Intent\nFactory workflow handoff:"}) };
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { message(ui, &mut app, command, &entry, false); });
+            });
+            fn markers(shape: &egui::epaint::Shape, colors: &mut Vec<Color32>) {
+                match shape {
+                    egui::epaint::Shape::Vec(children) => children.iter().for_each(|shape| markers(shape, colors)),
+                    egui::epaint::Shape::Rect(rect) if rect.rect.width() == USER_MARKER_WIDTH
+                        && (rect.fill == BLUE || rect.fill == PURPLE) => colors.push(rect.fill),
+                    _ => (),
+                }
+            }
+            let mut colors = Vec::new();
+            output.shapes.iter().for_each(|shape| markers(&shape.shape, &mut colors));
+            assert_eq!(colors, [expected], "{role:?} {original:?} manual={manual} own_message={own_message}");
+        }
+    }
+
+    #[test]
     fn input_background_and_six_point_marker_share_the_exact_line_grid() {
         let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
@@ -3330,8 +3925,8 @@ mod tests {
                         transcript_style(ui);
                         match index {
                             0 => tool_row(ui, &tool),
-                            1 => native_activity(ui, &native),
-                            _ => native_activity(ui, &background),
+                            1 => native_activity(ui, &native, None, TOOL_BACKGROUND),
+                            _ => native_activity(ui, &background, None, TOOL_BACKGROUND),
                         }
                     });
                 });
@@ -3859,6 +4454,48 @@ mod tests {
         assert!(texts.iter().any(|text| text == "+ 3 Befehle, 1 Anweisung"));
         assert!(!texts.iter().any(|text| text.contains("Repository rules")));
         assert_eq!(blocks, 0);
+    }
+
+    #[test]
+    fn activity_spinner_rotates_six_squares_and_stops_when_the_tool_finishes() {
+        use serde_json::json;
+        let ctx = egui::Context::default();
+        let command = CommandId::new();
+        let render = |status, time| {
+            let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+                sequence: 1, sample_revision: 1, captured_unix_ms: 0,
+                message: json!({"id":"tools","type":"assistant","content":[
+                    {"type":"tool","name":"bash","state":{"status":status,"input":{"command":"test"}}}
+                ]}),
+            }))];
+            let display = display_rows(&rows, false);
+            let DisplayRow::Activity(items) = &display[0] else { panic!("expected a collapsed activity group"); };
+            let output = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { activity_group(ui, items); });
+            });
+            output.shapes.into_iter().filter_map(|shape| match shape.shape {
+                egui::Shape::Rect(rect) if design::WORK_INDICATOR_COLORS.contains(&rect.fill) => Some(rect),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        let start = render("running", 0.01);
+        let next = render("streaming", 0.11);
+        assert_eq!(start.len(), 6);
+        assert_eq!(next.len(), 6);
+        for (index, rect) in start.iter().enumerate() {
+            assert!((rect.rect.width() - rect.rect.height()).abs() < 0.001);
+            assert_eq!(rect.fill, design::WORK_INDICATOR_COLORS[activity_trail_age(0, index)]);
+            assert_eq!(next[index].rect, rect.rect);
+            assert_eq!(next[index].fill, design::WORK_INDICATOR_COLORS[activity_trail_age(1, index)]);
+        }
+        assert!(start[1].rect.center().x > start[0].rect.center().x);
+        assert!(start[2].rect.center().y > start[1].rect.center().y);
+        assert!(start[3].rect.center().y > start[2].rect.center().y);
+        assert!(start[4].rect.center().x < start[3].rect.center().x);
+        assert_eq!(render("running", 0.61)[0].fill, start[0].fill);
+        for (i, status) in ["pending", "completed", "error"].into_iter().enumerate() {
+            assert!(render(status, 1.0 + i as f64).is_empty());
+        }
     }
 
     #[test]

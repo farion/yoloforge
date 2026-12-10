@@ -466,6 +466,28 @@ pub fn session_stopped_without_result(result: &Option<CommandOutput>) -> bool {
         if agent.phase == AgentPhase::Failed && agent.summary.starts_with(SESSION_STOPPED_PREFIX))
 }
 pub const MERGER_ROLE: &str = "merger";
+/// A Factory-owned role is not a user prompt target. Wire role names are stable.
+pub fn factory_agent_name(role: &str) -> Option<&'static str> {
+    match role {
+        MERGER_ROLE | "approved-publication" => Some("Integrator"),
+        "orchestrator" | "orchestrator-question" | "orchestrator-memory" => Some("Orchestrator"),
+        "memorizer" => Some("Memorizer"),
+        "supervisor" => Some("Supervisor"),
+        "reviewer" => Some("Reviewer"),
+        _ => None,
+    }
+}
+
+#[test]
+fn factory_roles_are_not_user_prompt_targets() {
+    for role in [MERGER_ROLE, "approved-publication", "orchestrator", "orchestrator-question",
+        "orchestrator-memory", "memorizer", "supervisor", "reviewer"] {
+        assert!(factory_agent_name(role).is_some(), "{role}");
+    }
+    for role in ["", "implementer", "direct", "release-agent"] {
+        assert_eq!(factory_agent_name(role), None, "{role}");
+    }
+}
 pub const MERGER_CAPABILITY: &str = "merger-v1";
 pub const MERGE_PARENT_PREFIX: &str = "factory_merge_parent=";
 pub const MERGER_RECOVERY_CAPABILITY: &str = "merger-recovery-v1";
@@ -803,6 +825,22 @@ pub struct AgentSpec {
     pub continuation: Option<SessionContinuation>,
     pub prompt: String,
     pub profile: ExecutionProfile,
+}
+
+/// Classify the origin of a prompt, not the role of the agent executing it.
+/// `None` means no explicit origin was stored. For an Implementer that's
+/// also the legacy shape of an unmodified user prompt, so only an explicit
+/// absence of user input (`Some(false)`) identifies a Factory prompt.
+pub fn is_factory_generated_prompt(role: &str, manual_turn: bool, user_input: Option<bool>) -> bool {
+    if manual_turn || user_input == Some(true) {
+        return false;
+    }
+    match role {
+        "" | "implementer" | MERGER_ROLE => user_input == Some(false),
+        "orchestrator" | "orchestrator-question" | "orchestrator-memory"
+        | "reviewer" | "supervisor" | "memorizer" => true,
+        _ => false,
+    }
 }
 
 pub const FACTORY_HANDOFF_ACTION: &str = "factory_handoff";
@@ -1290,7 +1328,8 @@ pub enum StreamState {
 }
 
 mod intent_state;
-pub use intent_state::{TicketState,IntentOverviewColumn,INTENT_STATE_CAPABILITY};
+pub use intent_state::{TicketState,IntentOverviewColumn,INTENT_STATE_CAPABILITY,
+    PREVIOUS_INTENT_STATE_CAPABILITY,supports_intent_state_capability};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]

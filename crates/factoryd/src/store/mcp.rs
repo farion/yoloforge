@@ -419,6 +419,7 @@ mod tests {
                 submission: SubmitTask {
                     runner_selection: None,
                     include_project_knowledge: false,
+                    grill_me: None,
                     edit_token: token,
                     draft,
                     files: vec![],

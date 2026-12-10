@@ -48,8 +48,11 @@ the same commit without deleting the failed attempt.
 
 Merger timelines show validation as purple deterministic blocks: command, exact
 commit, Runner, elapsed time, exit code, output and the next automatic action.
-The Project Engineer conversation is linked from the run. Purple identifies
-execution type, not success; result text identifies success, failure and waiting.
+The Project Engineer conversation is linked from the run. The same purple bar
+marks Factory handoffs and automated prompts in the timeline, and dispatches
+in the Intent history. It identifies a Factory order, not success; the status
+text still identifies success, failure and waiting. Direct user prompts keep
+their blue marker.
 
 The `release-agent` role, `release_agent` wire flag and legacy HTTP route remain
 compatibility identifiers for the same retained session, not a second agent.

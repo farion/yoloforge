@@ -5,6 +5,30 @@ fn known_fields(value: &Value,fields: &[&str]) -> bool {
     value.as_object().is_some_and(|object|object.keys().all(|key|fields.contains(&key.as_str())))
 }
 
+pub(super) fn empty_assistant_model(value: &Value) -> Option<&str> {
+    // Recognize a native step containing only empty text. Do not lose future
+    // fields, tool calls, errors, or other payload by treating them as metadata.
+    if value["type"] != "assistant"
+        || !known_fields(value, &["id", "type", "agent", "model", "content", "time", "snapshot"])
+        || !value["id"].is_string() || !value["agent"].is_string()
+        || !known_fields(&value["model"], &["id", "providerID", "variant"])
+        || !value["model"]["providerID"].is_string()
+        || !value["model"].as_object()?.values().all(Value::is_string)
+        || !known_fields(&value["time"], &["created", "firstToken", "streamed", "completed"])
+        || !value["time"]["created"].is_number()
+        || !value["time"].as_object()?.values().all(Value::is_number)
+        || value.get("snapshot").is_some_and(|snapshot| {
+            !known_fields(snapshot, &["start", "end"])
+                || !snapshot.as_object().is_some_and(|s| s.values().all(Value::is_string))
+        })
+        || !value["content"].as_array()?.iter().all(|part|
+            known_fields(part, &["type", "text"]) && part["type"] == "text" && part["text"] == "")
+    {
+        return None;
+    }
+    value["model"]["id"].as_str().filter(|id| !id.is_empty())
+}
+
 pub(super) fn prompt(ui: &mut egui::Ui,text: &str,spec: Option<&AgentSpec>,native: bool) {
     let Some(spec)=spec.filter(|_|native) else {read_text(ui,text,true);return;};
     let mut before="";
@@ -159,8 +183,13 @@ pub(super) fn question(ui: &mut egui::Ui,part: &Value) -> bool {
         ui.visuals_mut().override_text_color=Some(MUTED);
         for (index,question) in questions.iter().enumerate() {
             if index>0 {let line=line_height(ui);ui.add_space(line);}
-            if let Some(header)=question["header"].as_str() {read_text(ui,header,true);}
-            read_text(ui,question["question"].as_str().unwrap(),true);
+            let active=index==0 && super::tool_running(part);
+            if let Some(header)=question["header"].as_str() {
+                super::activity_prefix(ui,active,|ui|read_text(ui,header,true));
+                read_text(ui,question["question"].as_str().unwrap(),true);
+            } else {
+                super::activity_prefix(ui,active,|ui|read_text(ui,question["question"].as_str().unwrap(),true));
+            }
             for option in question["options"].as_array().unwrap() {
                 read_text(ui,option["label"].as_str().unwrap(),true);
                 if let Some(description)=option["description"].as_str() {read_text(ui,description,true);}
@@ -177,7 +206,7 @@ pub(super) fn question(ui: &mut egui::Ui,part: &Value) -> bool {
                 });
             }
         }
-        if !output.is_empty() && expected.as_deref()!=Some(output.as_str()) {
+        if !output.is_empty() && expected.as_deref()!=Some(output.as_ref()) {
             ui.scope(|ui| {
                 ui.visuals_mut().override_text_color=Some(Color32::WHITE);
                 read_text(ui,&output,true);

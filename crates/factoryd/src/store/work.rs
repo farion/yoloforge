@@ -1,5 +1,46 @@
 use super::*;
 
+const INDEPENDENT_SESSION_ROLES: [&str; 3] = [MERGER_ROLE, factory_protocol::directs::ROLE,
+    factory_protocol::releases::AGENT_ROLE];
+
+const ACCEPTED_SESSION_COUNT_SQL: &str =
+    "SELECT COUNT(DISTINCT c.stream_id) FROM commands c JOIN streams s ON s.id=c.stream_id
+     LEFT JOIN command_agents a ON a.command_id=c.id
+     WHERE s.project_id=$1 AND c.state='accepted' AND c.kind='run_agent'
+         AND NOT COALESCE(a.read_only,false) AND NOT (COALESCE(a.role,'')=ANY($2::text[]))
+         AND (NOT EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id)
+              OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id
+                  AND NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)))";
+
+#[test]
+fn stateless_deleted_intents_do_not_consume_start_admission_slots() {
+    assert!(ACCEPTED_SESSION_COUNT_SQL.contains("COUNT(DISTINCT c.stream_id)"));
+    assert!(ACCEPTED_SESSION_COUNT_SQL.contains("c.state='accepted'"));
+    assert!(ACCEPTED_SESSION_COUNT_SQL.contains(
+        "NOT EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id)"));
+    assert!(ACCEPTED_SESSION_COUNT_SQL.contains(
+        "OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id"));
+    assert!(ACCEPTED_SESSION_COUNT_SQL.contains(
+        "NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)"));
+}
+
+fn uses_factory_session_slot(kind: CommandKind, agent: Option<(&str, bool)>) -> bool {
+    kind == CommandKind::RunAgent && agent.is_some_and(|(role, read_only)|
+        !read_only && !INDEPENDENT_SESSION_ROLES.contains(&role))
+}
+
+#[test]
+fn stateless_directs_do_not_need_a_factory_session_slot() {
+    for role in [factory_protocol::directs::ROLE, factory_protocol::releases::AGENT_ROLE, MERGER_ROLE] {
+        assert!(!uses_factory_session_slot(CommandKind::RunAgent, Some((role, false))));
+    }
+    assert!(!uses_factory_session_slot(CommandKind::PrepareWorkspace, None));
+    assert!(!uses_factory_session_slot(CommandKind::RunAgent, Some(("reviewer", true))));
+    for role in ["", "implementer"] {
+        assert!(uses_factory_session_slot(CommandKind::RunAgent, Some((role, false))));
+    }
+}
+
 /// Only an unstarted, fresh workspace/implementation can follow a newer sync
 /// head by starting over. Continuations and delivery jobs own an existing
 /// worktree (and possibly a reviewed snapshot), not the latest project checkout.
@@ -336,6 +377,10 @@ impl Store {
             &format!("stream.continue/{id}"),
             &body,
             |tx| {
+                let previous=super::command_storage::load(tx,body.previous_command_id)?;
+                if previous.agent_spec.as_ref().is_some_and(|s|factory_agent_name(&s.role).is_some()) {
+                    return Err(StoreError::Invalid("Factory agents do not accept direct prompts"));
+                }
                 Self::enqueue_in(
                     tx,
                     id,
@@ -375,6 +420,24 @@ impl Store {
         Self::enqueue_with_result_origin(tx, owner.id, &EnqueueCommand { request_id,
             expected_revision: owner.revision, kind: CommandKind::PrepareWorkspace, prompt: None },
             None, "", None, None, None, None, false, false, false, Some(&workspace), false, None)
+    }
+
+    pub(super) fn enqueue_workspace_retry(tx: &Transaction<'_>, owner: &Workstream,
+        source: &RunnerCommand, request_id: RequestId) -> Result<RunnerCommand> {
+        let workspace = source.workspace_spec.as_ref().ok_or(StoreError::WorkConflict)?;
+        if source.kind != CommandKind::PrepareWorkspace || source.state != CommandState::Failed
+            || source.stream_id != owner.id || source.runner_id != owner.runner_id
+            || source.ownership_epoch != owner.ownership_epoch
+            || workspace.project_id != owner.project_id || workspace.branch != owner.branch {
+            return Err(StoreError::WorkConflict);
+        }
+        // The journal pins this preparation already. A newer shared main must
+        // not replace its plan or require a new project-sync receipt to resume it.
+        Self::enqueue_with_result_origin(tx, owner.id, &EnqueueCommand {
+            request_id, expected_revision: owner.revision,
+            kind: CommandKind::PrepareWorkspace, prompt: None,
+        }, None, "", None, None, None, None, false, false, false, Some(workspace), false,
+            source.intent_key.as_deref())
     }
     pub(super) fn enqueue_role(
         tx: &Transaction<'_>,
@@ -443,7 +506,15 @@ impl Store {
         let mut previous=super::command_storage::select(tx,"SELECT c.id FROM project_mergers m JOIN commands c ON c.id=m.command_id
             JOIN archive_status a ON a.command_id=c.id AND a.final_scan_complete
             WHERE m.stream_id=$1 AND c.state IN ('succeeded','failed')",
-            [owner.id.to_string()])?.pop().filter(|c|c.agent_spec.as_ref().is_some_and(|s|s.profile==profile));
+            [owner.id.to_string()])?.pop();
+        if let Some(command) = &previous {
+            let selected = super::session_options::model(tx,command.session_root())?;
+            if !command.agent_spec.as_ref().is_some_and(|spec| {
+                let mut prior = spec.profile.clone();
+                if let Some(model) = &selected {super::models::apply(&mut prior,model);}
+                prior == profile
+            }) {previous=None;}
+        }
         if let Some(command)=&previous {
             if super::sessions::closed(tx,command.session_root())? {previous=None;}
         }
@@ -799,6 +870,9 @@ impl Store {
                 if super::termination::load(tx, parent.id)?.is_some() {
                     return Err(StoreError::WorkConflict);
                 }
+                let settings_root = (direct || manual_turn || project_merger).then(|| parent.session_root());
+                let model_override = settings_root.map(|root|super::session_options::model(tx,root)).transpose()?.flatten();
+                let mcp_override = settings_root.map(|root|super::session_options::mcps(tx,root,owner.project_id)).transpose()?.flatten();
                 if !(can_continue_after(&parent, direct || intent_recovery || project_merger)
                         || deferred && matches!(parent.state, CommandState::Pending | CommandState::Accepted))
                     || parent.runner_id != owner.runner_id
@@ -806,7 +880,14 @@ impl Store {
                     || parent
                         .agent_spec
                         .as_ref()
-                        .is_none_or(|s| s.profile != project.profile || !repo_skills.can_continue(s) || !local_mcps.matches(s))
+                        .is_none_or(|s| {
+                            // Only the explicit session settings path may change
+                            // a continuation's model or MCP profile.
+                            let mut prior = s.profile.clone();
+                            if let Some(model) = &model_override {super::models::apply(&mut prior, model);}
+                            prior != project.profile || !repo_skills.can_continue(s)
+                                || (!local_mcps.matches(s) && mcp_override.as_ref() != Some(&local_mcps))
+                        })
                 {
                     return Err(StoreError::WorkConflict);
                 }
@@ -839,10 +920,18 @@ impl Store {
                 } else {
                     embedded_prompt!("implementer/worktree-tag-policy.md")
                 };
-                embedded_prompt!("implementer/worktree.md",
+                let mut prompt = embedded_prompt!("implementer/worktree.md",
                     prompt = prompt, toolchain = project.profile.toolchain,
                     start_command = project.profile.start_command, test_command = project.profile.test_command,
-                    knowledge = knowledge, git = git)
+                    knowledge = knowledge, git = git);
+                if role.is_empty() && previous.is_none() {
+                    if let [ticket] = owner.ticket_ids.as_slice() {
+                        if super::tasks::interview_enabled(tx, *ticket)? {
+                            prompt.push_str(embedded_prompt!("implementer/grill-me.md"));
+                        }
+                    }
+                }
+                prompt
             };
             let mut prompt = if let Some(import) = owner.checkpoint.as_ref().filter(|_| !verbatim && role != "reviewer") {
                 let saved = super::checkpoints::load(tx, import.command_id)?
@@ -951,8 +1040,9 @@ impl Store {
                      JOIN claude_runner_models m ON m.runner_id=k.runner_id
                      WHERE f.id=1 AND l.runner_id=c.runner_id AND l.server_runner=0 AND l.seen_ms >= $4
                          AND k.verified_ms >= $4 AND m.model_id=a.model_id)))
-             ORDER BY CASE WHEN c.state='accepted' THEN 0 WHEN EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id)
-                 THEN 1 ELSE 2 END NULLS FIRST,c.rowid NULLS FIRST,c.id LIMIT 16",
+             ORDER BY CASE WHEN EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
+                 THEN 0 WHEN c.state='accepted' THEN 1 WHEN EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id)
+                 THEN 2 ELSE 3 END NULLS FIRST,c.rowid NULLS FIRST,c.id LIMIT 16",
              params![runner.to_string(), directs, factory_protocol::models::CLAUDE_AGENT_ACCESS, super::models::fresh_after()])
     }
 
@@ -1017,10 +1107,9 @@ impl Store {
                             .map_err(|e| match e { StoreError::Invalid(_) => StoreError::WorkConflict, other => other })?;
                     }
                     let paused:bool=tx.query_row("SELECT p.paused FROM active_projects p JOIN streams s ON s.project_id=p.id WHERE s.id=$1",[value.stream_id.to_string()],|r|r.get(0))?;if paused{return Err(StoreError::WorkConflict);}
-                    // Merger jobs already have their own serialized publication queue.
-                    if value.kind == CommandKind::RunAgent
-                        && value.agent_spec.as_ref().is_some_and(|a| !a.read_only && a.role != MERGER_ROLE)
-                    {
+                    // Directs and the Project Engineer are started by the user, not
+                    // by the Factory scheduler. They neither need nor take its slots.
+                    if uses_factory_session_slot(value.kind, value.agent_spec.as_ref().map(|a| (a.role.as_str(), a.read_only))) {
                         let owner=stream(tx,value.stream_id)?;
                         let limit = tx.query_row(
                             "SELECT max_sessions FROM active_projects WHERE id=$1",
@@ -1028,11 +1117,8 @@ impl Store {
                             |r| r.get::<_, Option<u8>>(0),
                         )?.unwrap_or_else(default_session_limit);
                         let active: u64 = tx.query_row(
-                             "SELECT COUNT(DISTINCT c.stream_id) FROM commands c JOIN streams s ON s.id=c.stream_id
-                              LEFT JOIN command_agents a ON a.command_id=c.id
-                              WHERE s.project_id=$1 AND c.state='accepted' AND c.kind='run_agent'
-                                AND NOT COALESCE(a.read_only,false) AND COALESCE(a.role,'')<>$2",
-                            params![owner.project_id.to_string(), MERGER_ROLE], |r| r.get(0),
+                             ACCEPTED_SESSION_COUNT_SQL,
+                            params![owner.project_id.to_string(), INDEPENDENT_SESSION_ROLES.map(str::to_owned).to_vec()], |r| r.get(0),
                         )?;
                         if active>=u64::from(limit) {return Err(StoreError::WorkConflict);}
                     }
@@ -1230,7 +1316,7 @@ impl Store {
                         if approved_publication || reviewed_merge {
                             (TicketState::IntegrationRetry, INTEGRATION_RETRY_NOTE)
                         } else {
-                            (TicketState::Blocked, "Übernahme nicht abgeschlossen; der geprüfte Stand bleibt erhalten.")
+                            (TicketState::RecoveryQueued, "Übernahme nicht abgeschlossen; der geprüfte Stand bleibt erhalten.")
                         }
                     } else {
                         (TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")
@@ -1242,7 +1328,7 @@ impl Store {
                         snapshot_retry,
                     )?;
                 } else if !manually_held && session_stopped_without_result(&value.result) {
-                    super::tasks::set_publication_state(tx, &owner, value.id, TicketState::Blocked,
+                    super::tasks::set_publication_state(tx, &owner, value.id, TicketState::RecoveryQueued,
                         "OpenCode-Session ohne Ergebnis gestoppt; Arbeitsstand bleibt erhalten.")?;
                 }
                  if publication_blocked && !manually_held && !(snapshot_retry || approved_publication || reviewed_merge) {

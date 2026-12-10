@@ -20,6 +20,43 @@ fn attach_project_details(projects: &mut [Project], details: &std::collections::
     }
 }
 
+async fn read_desktop_view<F>(
+    query: &desktop_reads::ViewQuery,
+    mut read: impl FnMut(desktop_reads::ViewQuery) -> F,
+) -> Result<(desktop_reads::ViewResponse, Option<std::net::IpAddr>), ClientError>
+where
+    F: std::future::Future<Output = Result<(desktop_reads::ViewResponse, Option<std::net::IpAddr>), ClientError>>,
+{
+    let (mut head, peer) = read(query.clone()).await?;
+    if query.view != "overview" {
+        return Ok((head, peer));
+    }
+
+    // Keep the wire requests bounded, but publish only a complete board.
+    // Starting at the head on every refresh also drops accepted or moved intents.
+    let mut pages = Vec::new();
+    let mut next = head.next.take();
+    let mut request = query.clone();
+    while let Some(cursor) = next {
+        request.before_key = Some(cursor.sort_key);
+        request.before_id = Some(cursor.id.clone());
+        let (mut page, _) = read(request.clone()).await?;
+        if page.snapshot.boot_id != head.snapshot.boot_id
+            || page.next.as_ref().is_some_and(|next| {
+                (next.sort_key, &next.id) >= (cursor.sort_key, &cursor.id)
+            })
+        {
+            return Err(ClientError::InvalidResponse);
+        }
+        next = page.next.take();
+        pages.push(page);
+    }
+    crate::scroll_window::merge_metadata(&mut head, pages.iter());
+    head.snapshot.commands.sort_by_key(|c| (c.created_unix_ms, c.id));
+    head.previous = None;
+    Ok((head, peer))
+}
+
 pub enum Event {
     SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>,String>),
     NotificationRead(u64, Box<Event>),
@@ -54,6 +91,7 @@ pub enum Event {
     IntentArchivePage(u64, Result<IntentArchivePage, String>),
     DesktopView(factory_protocol::desktop_reads::ViewQuery, factory_protocol::desktop_reads::ViewResponse, Vec<crate::scroll_window::PageView>),
     IntentContext(TicketId, Result<factory_protocol::desktop_reads::IntentContext,String>),
+    IntentPhaseRefresh(TicketId, Result<Box<factory_protocol::desktop_reads::IntentContext>,String>),
     SessionContext(CommandId, Option<u64>, Result<factory_protocol::desktop_reads::SessionContext,String>),
     OpenArchivedIntent(u64, Result<Ticket, String>),
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
@@ -342,7 +380,10 @@ impl Backend {
                     }
                 }
                 let result=tokio::select! {
-                    result=client.desktop_view(&query)=>result,
+                    result=read_desktop_view(&query, |request| {
+                        let client = &client;
+                        async move { client.desktop_view(&request).await }
+                    })=>result,
                     changed=scope.changed()=>{
                         if changed.is_err() {break;}
                         first=true;
@@ -371,30 +412,33 @@ impl Backend {
                         }
                         unsupported_scroll_reported=false;
                         if *scope.borrow()!=query { first=true; continue; }
-                        // Cache only list responses, not the full project settings
-                        // that the selected-project cache attaches below.
-                        let mut view=window.receive(&query,view);
-                        if let Some(id)=selected_project_for_view(&query,&view.snapshot.projects) {
-                            if let Some(metadata)=view.snapshot.projects.iter_mut().find(|p|p.id==id) {
-                                if project_details.get(&id).is_none_or(|p|p.revision!=metadata.revision) {
-                                    let result=tokio::select! {
-                                        result=client.desktop_project_detail(id)=>result,
-                                        _=scope.changed()=>{first=true;continue;}
-                                    };
-                                    if let Ok(project)=result {
-                                        if project_details.len()>=8 { project_details.clear(); }
-                                        project_details.insert(id,project);
-                                    }
-                                }
-                                if let Some(project)=project_details.get(&id).filter(|p|p.revision==metadata.revision) {
-                                    *metadata=project.clone();
-                                }
-                            }
-                        }
-                        // List metadata intentionally omits logos/settings. Reuse
-                        // matching cached details without treating omission as
-                        // deletion, including on an unfiltered Overview.
-                        attach_project_details(&mut view.snapshot.projects,&project_details);
+                         // Keep artwork out of the byte-bounded list response. Fetch
+                         // details only for the selected project and artwork cache misses.
+                         let mut view=window.receive(&query,view);
+                         project_details.retain(|id, detail| view.snapshot.projects.iter()
+                             .any(|p| p.id == *id && p.revision == detail.revision));
+                         let selected = selected_project_for_view(&query, &view.snapshot.projects);
+                         let missing = view.snapshot.projects.iter().filter(|p| {
+                             (selected == Some(p.id) || view.project_picker.get(&p.id).is_some_and(|entry| entry.has_logo))
+                                 && !project_details.contains_key(&p.id)
+                         }).map(|p| p.id).collect::<Vec<_>>();
+                         let fetch = async {
+                             for batch in missing.chunks(6) {
+                                 let mut requests = tokio::task::JoinSet::new();
+                                 for &id in batch {
+                                     let client = client.clone();
+                                     requests.spawn(async move { client.desktop_project_detail(id).await });
+                                 }
+                                 while let Some(result) = requests.join_next().await {
+                                     if let Ok(Ok(project)) = result { project_details.insert(project.id, project); }
+                                 }
+                             }
+                         };
+                         tokio::select! {
+                             _ = fetch => {},
+                             _ = scope.changed() => { first = true; continue; }
+                         }
+                         attach_project_details(&mut view.snapshot.projects,&project_details);
                         if *scope.borrow()!=query { first=true; continue; }
                          let snapshot = &mut view.snapshot;
                          snapshot.tickets=view.rows.iter().map(factory_protocol::desktop_reads::IntentRow::list_ticket).collect();
@@ -413,8 +457,11 @@ impl Backend {
                                             Ok(state) => {
                                                 let sync = state.runners.iter().any(|runner| runner.connection == ConnectionState::Online
                                                     && runner.project_sync.is_some_and(|sync| sync.projects > 0));
+                                                let working = state.runner_activity.as_ref().is_some_and(|activity|
+                                                    state.runners.iter().any(|runner| runner.connection == ConnectionState::Online
+                                                        && activity.get(&runner.id).is_some_and(|counts| counts.running > 0)));
                                                 sender.send(Event::Presence(state));
-                                                if sync { 2 } else { 10 }
+                                                if sync || working { 2 } else { 10 }
                                             }
                                             // Recheck the full connection through the existing
                                             // error/reconnect path, without discarding cached data.
@@ -536,6 +583,14 @@ impl Backend {
         let sender=self.sender();
         self.runtime.spawn(async move {
             sender.send(Event::IntentContext(id,client.intent_context(id,before).await.map_err(|e|e.to_string())));
+        });
+    }
+    pub fn refresh_intent_phases(&self,id: TicketId) {
+        let Some(client)=self.client.clone() else { return; };
+        let sender=self.sender();
+        self.runtime.spawn(async move {
+            sender.send(Event::IntentPhaseRefresh(id,client.intent_context(id,None).await
+                .map(Box::new).map_err(|e|e.to_string())));
         });
     }
     pub fn session_context(&self,root: CommandId,before: Option<u64>) {
@@ -1228,6 +1283,31 @@ impl Backend {
 mod indexed_reads_tests {
     use super::*;
     use factory_protocol::desktop_reads::{PageCursor,ViewQuery};
+
+    #[tokio::test]
+    async fn overview_collects_every_transport_page_from_the_head() {
+        let snapshot = crate::scroll_window::tests::snapshot();
+        let query = ViewQuery { view: "overview".into(), project: Some(ProjectId::new()), ..Default::default() };
+        let older = CommandId::new();
+        let mut requests = Vec::new();
+        let mut pages = [100, 76, 52, 28, 25].map(|high| crate::scroll_window::tests::page(&snapshot, high));
+        pages[4].rows.retain(|row| row.created_unix_ms <= 4);
+        let oldest = pages[4].rows.last().unwrap().id;
+        pages[4].snapshot.intent_routing_commands.insert(oldest, older);
+        pages[4].next = None;
+        let mut pages = pages.into_iter();
+        let (board, _) = read_desktop_view(&query, |request| {
+            requests.push(request);
+            std::future::ready(Ok((pages.next().unwrap(), None)))
+        }).await.unwrap();
+        assert_eq!(board.rows.len(), 100, "overlapping rows must not be duplicated");
+        assert!(board.rows.iter().any(|row| row.id == oldest));
+        assert_eq!(board.snapshot.intent_routing_commands[&oldest], older);
+        assert!(board.next.is_none() && board.previous.is_none());
+        assert_eq!(requests[0], query);
+        assert_eq!(requests[1..].iter().map(|q| q.before_key.unwrap()).collect::<Vec<_>>(), [76, 52, 28, 4]);
+        assert!(requests.into_iter().all(|q| crate::scroll_window::scope(q) == query));
+    }
 
     #[test]
     fn overview_keeps_selected_project_details_without_a_content_project_filter() {
@@ -2016,6 +2096,29 @@ fn decode_integration<T: serde::de::DeserializeOwned>(value: Value) -> Result<T,
     serde_json::from_value(value).map_err(|error| Failure { message: error.to_string(), uncertain: true })
 }
 
+fn missing_intent_settings_route(method: &str, path: &str, failure: &factory_protocol::client::RequestFailure) -> bool {
+    method == "GET"
+        && path.strip_prefix("/v1/tasks/").and_then(|path| path.strip_suffix("/settings"))
+            .is_some_and(|id| id.parse::<TicketId>().is_ok())
+        && matches!(&failure.error, ClientError::Http { status, code: Some(ErrorCode::NotFound), .. } if status.as_u16() == 404)
+        && failure.message.as_deref() == Some("Route not found")
+}
+
+#[test]
+fn missing_settings_route_is_distinct_from_a_missing_intent() {
+    let path = format!("/v1/tasks/{}/settings", TicketId::new());
+    let failure = |status: u16, message: &str| factory_protocol::client::RequestFailure {
+        error: ClientError::Http { status: status.try_into().unwrap(), code: Some(ErrorCode::NotFound), current_revision: None },
+        message: Some(message.into()),
+    };
+    let missing_route = failure(404, "Route not found");
+    assert!(missing_intent_settings_route("GET", &path, &missing_route));
+    assert!(!missing_intent_settings_route("GET", &path, &failure(404, "Requested aggregate not found")));
+    assert!(!missing_intent_settings_route("GET", &path, &failure(503, "Route not found")));
+    assert!(!missing_intent_settings_route("GET", "/v1/model-settings", &missing_route));
+    assert!(!missing_intent_settings_route("POST", &path, &missing_route));
+}
+
 async fn perform_request(
     client: &FactoryClient,
     method: &str,
@@ -2030,7 +2133,12 @@ async fn perform_request(
     } else {
         let result = client
             .management_request_detailed(method, path, body)
-            .await
+            .await;
+        if result.as_ref().is_err_and(|error| missing_intent_settings_route(method, path, error)) {
+            // Older factories can still serve the prompt and runner assignment.
+            return Ok(Value::Null);
+        }
+        let result = result
             .map_err(|error| {
                 if path.starts_with("/v1/model-settings/accesses/") && path.contains("/oauth") {
                     let message = error.message.unwrap_or_else(|| crate::tr!("Die Anfrage zur ChatGPT-Anmeldung konnte nicht abgeschlossen werden.").into());

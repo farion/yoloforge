@@ -55,14 +55,37 @@ fn reason(text: &str) -> bool {
     !text.trim().is_empty() && text.len() <= 1024 && !text.chars().any(char::is_control)
 }
 
+/// Preparation is journalled and idempotent on the owning runner. Never create
+/// another intent (and therefore another worktree) to repair this prerequisite.
+fn workspace_retry_note(failed: &RunnerCommand) -> String {
+    let cause = match &failed.result {
+        Some(CommandOutput::WorkspaceError { workspace_error }) => workspace_error.as_str(),
+        _ => "Workspace preparation failed",
+    };
+    format!("Arbeitsbereich auf Runner {} nicht verfügbar: {cause}. Automatische Wiederholung im selben Intent nach Runner-Freigabe.", failed.runner_id)
+}
+
+fn workspace_retry_due(now: u64, updated: u64, ready: bool) -> bool {
+    ready && now.saturating_sub(updated) >= 60_000
+}
+
+fn reevaluate_recovery(state: TicketState, outcome: &str, now: u64, updated: u64) -> bool {
+    state == TicketState::RecoveryQueued
+        && !matches!(outcome, "pending" | "repair" | "awaiting clarification")
+        && now.saturating_sub(updated) >= 60_000
+}
+
 fn escalate_agent(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str) -> Result<()> {
     report_blocker(tx, ticket, why, None)
 }
 
 fn report_blocker(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str, solution: Option<IntentSolution>) -> Result<()> {
-    ticket.status = TicketState::Blocked;
-    super::routing::note(tx, ticket, &format!("Orchestrator: Eingriff erforderlich. {why}"))?;
-    super::desktop::report_intent_problem(tx, ticket, why, solution)
+    ticket.status = TicketState::RecoveryQueued;
+    super::routing::note(tx, ticket,
+        &format!("Orchestrator prüft die Wiederaufnahme erneut: {why}"))?;
+    // Keep the concrete cause in diagnostics, not as a manual retry demand.
+    let _ = solution;
+    Ok(())
 }
 
 impl Store {
@@ -102,7 +125,7 @@ impl Store {
                 event(tx, "intent.solution_accepted", id.to_string(), &problem)?;
                 return Ok(ticket);
             }
-            if !matches!(ticket.status.lifecycle(), TicketState::Blocked | TicketState::InProgress)
+            if !matches!(ticket.status.lifecycle(), TicketState::RecoveryQueued | TicketState::InProgress)
                 || ticket.execution_command != Some(body.previous_command) {
                 return Err(StoreError::WorkConflict);
             }
@@ -163,18 +186,7 @@ fn retry(tx: &Transaction<'_>, t: &mut Ticket, failed: &RunnerCommand) -> Result
     }
     let owner = super::work::stream(tx, failed.stream_id)?;
     tx.execute_batch("SAVEPOINT recovery_retry")?;
-    let next = Store::enqueue_in(
-        tx,
-        owner.id,
-        &EnqueueCommand {
-            request_id: RequestId::new(),
-            expected_revision: owner.revision,
-            kind: CommandKind::PrepareWorkspace,
-            prompt: None,
-        },
-        None,
-        false,
-    )?;
+    let next = Store::enqueue_workspace_retry(tx, &owner, failed, RequestId::new())?;
     // Project edits must not silently change the scope of recovery.
     if next.workspace_spec != failed.workspace_spec {
         tx.execute_batch("ROLLBACK TO recovery_retry; RELEASE recovery_retry")?;
@@ -245,9 +257,14 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     let commands=super::command_storage::for_ids(tx,&cmd_ids)?;
     for (((_,_,previous),failed),mut t) in rows.into_iter().zip(commands).zip(super::relational::tickets_for_ids(tx,&ids)?) {
         let agent = failed.kind == CommandKind::RunAgent;
+        // Stopped/unsent turns have one automatic recovery owner. Evaluating
+        // them here as well alternated failure and reply states every tick.
+        if agent && session_stopped_without_result(&failed.result) {
+            continue;
+        }
         if t.draft || t.status==TicketState::StateUnresolved
             || !(t.status==TicketState::RecoveryQueued
-                || matches!(t.status.lifecycle(),TicketState::InProgress | TicketState::Blocked))
+                || matches!(t.status.lifecycle(),TicketState::InProgress | TicketState::RecoveryQueued))
             || t.execution_command != Some(failed.id)
             || (agent && (failed.requires_target_git() || failed.agent_spec.as_ref().is_none_or(|s| s.read_only)
                 || super::question_orchestrator::requests_interview(t.prompt.as_deref().unwrap_or(&t.description))))
@@ -279,9 +296,28 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         if latest != failed.id.to_string() {
             continue;
         }
+        if failed.kind == CommandKind::PrepareWorkspace {
+            let note = workspace_retry_note(&failed);
+            if t.status != TicketState::RecoveryQueued || t.routing_note != note {
+                t.status = TicketState::RecoveryQueued;
+                super::routing::note(tx, &mut t, &note)?;
+                continue;
+            }
+            let ready: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms >= $2)",
+                params![owner.runner_id.to_string(), super::super::unix_ms().saturating_sub(30_000)],
+                |row| row.get(0),
+            )?;
+            if workspace_retry_due(super::super::unix_ms(), t.updated_unix_ms, ready) {
+                retry(tx, &mut t, &failed)?;
+            }
+            continue;
+        }
         let clarified = previous.as_ref().is_some_and(|e| e.outcome == "clarified" && e.revision == t.revision);
+        let reevaluate = previous.as_ref().is_some_and(|e|
+            reevaluate_recovery(t.status, &e.outcome, super::super::unix_ms(), t.updated_unix_ms));
         let clarification = super::questions::clarification_answer(tx, &t, "Recovery")?;
-        if let Some(mut e) = previous.filter(|_| !clarified) {
+        if let Some(mut e) = previous.filter(|_| !clarified && !reevaluate) {
             if e.outcome != "pending" && e.outcome != "repair" {
                 continue;
             }
@@ -383,51 +419,12 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                         reason: why,
                         prompt,
                     }) if clarification.is_none() && !agent && reason(&why) && !prompt.trim().is_empty() && prompt.len() <= 12000 => {
-                        let mut repair = t.clone();
-                        repair.id = TicketId::new();
-                        repair.key = super::numbering::next_reference(tx, t.project_id)?;
-                        repair.revision = Revision(1);
-                        repair.status = TicketState::Backlog;
-                        repair.execution_command = None;
-                        repair.requested_session = None;
-                        repair.routing_note = String::new();
-                        repair.depends_on.clear();
-                        repair.images.clear();
-                        repair.files.clear();
-                        repair.title = format!("Recovery für {}", t.key);
-                        // This internal intent already has a deterministic title.
-                        // Do not block the repair on a separate model naming turn.
-                        repair.intent_title = Some(repair.title.clone());
-                        repair.intent_title_requested_unix_ms = None;
-                        repair.description = format!("Orchestrator: {why}");
-                        repair.acceptance_criteria = "Diagnose und nicht-destruktive Lösung mit überprüfbaren Ergebnissen. Keine fremden Änderungen verwerfen.".into();
-                        repair.prompt = Some(embedded_prompt!("implementer/repair-workspace.md",
-                            kind = failed.kind, intent = t.key, command = failed.id, stream = owner.id,
-                            runner = owner.runner_id, evidence = serde_json::to_string(&failed.result)?, plan = prompt));
-                        repair.created_unix_ms = super::super::unix_ms();
-                        repair.updated_unix_ms = repair.created_unix_ms;
-                        super::relational::save_ticket(tx,&mut repair)?;
-                        // Preserve the original explicit model/skill/MCP scope.
-                        if let Some(models) = super::catalog_storage::load_task_models(tx,t.id)? {
-                            super::catalog_storage::save_task_models(tx,repair.id,&models)?;
-                        }
-                        if let Some(skills) = super::catalog_storage::load_task_skills(tx,t.id)? {
-                            super::catalog_storage::save_task_skills(tx,repair.id,&skills)?;
-                        }
-                        if let Some((mcps,optional)) = super::catalog_storage::load_task_mcps(tx,t.id)? {
-                            super::catalog_storage::save_task_mcps(tx,repair.id,&mcps,&optional)?;
-                        }
-                        event(tx, "ticket.created", repair.id.to_string(), &repair)?;
-                        e.repair = Some(repair.id);
-                        e.outcome = "repair".into();
-                        super::routing::note(
-                            tx,
-                            &mut t,
-                            &format!(
-                                "Orchestrator: Diagnose-/Reparaturauftrag {} beauftragt",
-                                repair.key
-                            ),
-                        )?;
+                        // Target-Git retries retain the original commit/tag and
+                        // journal. The runner owns reconciliation, not a second intent.
+                        super::routing::note(tx, &mut t,
+                            &format!("Orchestrator: Reparatur im selben Intent: {why}. Diagnoseplan: {prompt}"))?;
+                        e.outcome = if retry(tx, &mut t, &failed)? { "retry in original intent" }
+                            else { "waiting for original Git prerequisites" }.into();
                         e.revision = t.revision;
                     }
                     Some(Decision::Escalate { reason: why }) if reason(&why) => {
@@ -455,29 +452,6 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                 }
             }
             save(tx, failed.id, t.id, &e)?;
-            continue;
-        }
-        if agent && tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.session_recovered')",
-            [t.id.to_string()], |r| r.get::<_, bool>(0))?
-        {
-            escalate_agent(tx, &mut t, "Die automatische Fortsetzung ist fehlgeschlagen. Es wird kein weiterer Versuch gestartet.")?;
-            continue;
-        }
-        // No recursive repair storms, and at most three evaluated failures per intent.
-        let blocked: bool = tx.query_row(
-            "SELECT
-            (SELECT COUNT(*) FROM workspace_recoveries WHERE ticket_id=$1)>=3 OR
-            EXISTS(SELECT 1 FROM workspace_recoveries WHERE repair_ticket_id=$1)",
-            [t.id.to_string()],
-            |r| r.get(0),
-        )?;
-        if blocked && !clarified {
-            super::routing::note(
-                tx,
-                &mut t,
-                "Orchestrator: Recovery-Grenze erreicht; manuellen Eingriff prüfen",
-            )?;
-            super::desktop::require_intent_attention(tx, &t, "Die Grenze für automatische Reparaturversuche ist erreicht.")?;
             continue;
         }
         let Some(controller) = super::question_orchestrator::controller(tx, p)? else {
@@ -552,4 +526,29 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         return Ok(());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stateless_failed_recovery_is_reevaluated_without_a_terminal_intent_state() {
+        assert!(!reevaluate_recovery(TicketState::RecoveryQueued, "escalated: connection refused", 59_999, 0));
+        assert!(reevaluate_recovery(TicketState::RecoveryQueued, "escalated: connection refused", 60_000, 0));
+        assert!(reevaluate_recovery(TicketState::RecoveryQueued, "discarded: intent changed", 60_000, 0));
+        for outcome in ["pending", "repair", "awaiting clarification"] {
+            assert!(!reevaluate_recovery(TicketState::RecoveryQueued, outcome, 120_000, 0));
+        }
+        assert!(!reevaluate_recovery(TicketState::Cancelled, "escalated: connection refused", 120_000, 0));
+        assert!(!reevaluate_recovery(TicketState::RecoveryNeedsReply, "awaiting clarification", 120_000, 0));
+    }
+
+    #[test]
+    fn stateless_workspace_retry_waits_for_runner_health_and_backoff() {
+        assert!(!workspace_retry_due(60_001, 1, false));
+        assert!(!workspace_retry_due(60_000, 1, true));
+        assert!(workspace_retry_due(60_001, 1, true));
+        assert!(!workspace_retry_due(1, 60_001, true));
+    }
 }

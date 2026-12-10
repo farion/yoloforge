@@ -6,6 +6,16 @@ const LIVE_AGENT_SQL: &str = "c.kind='run_agent' AND c.state='accepted'
     AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected'))
     AND NOT EXISTS(SELECT 1 FROM runtime_terminations t WHERE t.command_id=c.id)";
 
+fn count_runner_command(activity: &mut factory_protocol::RunnerActivity, state: &str, phase: Option<&str>, question: bool) {
+    match (state, phase) {
+        ("pending", _) => activity.queued += 1,
+        ("accepted", Some("waiting_input")) => activity.waiting += 1,
+        ("accepted", phase) if question && phase != Some("finalizing") => activity.waiting += 1,
+        ("accepted", None | Some("starting" | "running" | "finalizing")) => activity.running += 1,
+        _ => {}
+    }
+}
+
 const EVENT_HISTORY_SQL: &str = "SELECT sequence,kind,aggregate_id,created_unix_ms,
     entity_state,command_kind,agent_phase,runner_id FROM events WHERE sequence<$1
     ORDER BY sequence DESC NULLS LAST LIMIT 101";
@@ -46,7 +56,8 @@ pub(super) fn require_intent_attention(tx: &Transaction<'_>, ticket: &Ticket, re
 pub(super) fn report_intent_problem(
     tx: &Transaction<'_>, ticket: &Ticket, reason: &str, solution: Option<IntentSolution>,
 ) -> Result<()> {
-    if !ticket.status.requires_attention() {return Ok(());}
+    // Queued recovery alone needs no attention, but an explicitly reported fault can.
+    if !ticket.status.requires_attention() && ticket.status != TicketState::RecoveryQueued {return Ok(());}
     let Some(command_id) = ticket.execution_command.or_else(||
         (solution == Some(IntentSolution::ReassignSession)).then_some(ticket.requested_session).flatten())
     else { return Ok(()); };
@@ -74,7 +85,7 @@ pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, faile
         let id=ticket.id;
         let optional = super::tasks::can_skip_mcp(tx, &ticket, failed, mcp_id)?;
         let reason = format!("MCP „{name}“ kann nicht starten: {details} Der Prompt wurde nicht gesendet.");
-        ticket.status = TicketState::Blocked;
+        ticket.status = TicketState::RecoveryQueued;
         super::routing::note(tx, &mut ticket, &reason)?;
         let problem = IntentProblem { ticket_id: id, command_id: failed.id, reason, solution: None,
             mcp: Some(McpBlocker { id: mcp_id.into(), optional }) };
@@ -85,7 +96,7 @@ pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, faile
 
 pub(super) fn require_execution_attention(tx: &Transaction<'_>, owner: &Workstream, command: CommandId, reason: &str) -> Result<()> {
     for ticket in super::relational::related_tickets(tx,&owner.ticket_ids,
-        "t.execution_command=$1 AND factory_intent_lifecycle(t.status)='blocked'
+        "t.execution_command=$1 AND factory_intent_lifecycle(t.status)='recovery_queued'
             AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
         params![command.to_string()])? {
         require_intent_attention(tx,&ticket,reason)?;
@@ -105,7 +116,7 @@ pub(super) fn intent_problems_for(tx: &Transaction<'_>, ticket: Option<TicketId>
          FROM events e JOIN tickets t ON t.id=e.aggregate_id
          JOIN active_projects p ON p.id=t.project_id
          WHERE e.kind=$1 AND e.command_id IS NOT NULL AND ($2::text IS NULL OR t.id=$2)
-           AND NOT t.draft AND factory_intent_needs_attention(t.status)
+           AND NOT t.draft AND (factory_intent_needs_attention(t.status) OR t.status='recovery_queued')
            AND (t.execution_command=e.command_id OR (e.solution='reassign_session'
                 AND t.status='waiting_session' AND t.requested_session=e.command_id
                 AND t.execution_command IS NULL))
@@ -575,6 +586,43 @@ impl Store {
         } else {None};
         Ok(ResourceListPage {entries,next})
     }
+    pub(crate) fn runner_activity(&self, runner_ids: Vec<String>) -> Result<std::collections::BTreeMap<RunnerId, factory_protocol::RunnerActivity>> {
+        if runner_ids.is_empty() { return Ok(Default::default()); }
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        // Read only active commands and the relations that identify their current work.
+        // Never load the commands or history of a particular desktop view for presence.
+        let mut stmt = db.prepare("SELECT c.runner_id,c.state,progress.phase,
+            EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
+                AND NOT (q.state='pending' AND q.orchestration_note IS NOT DISTINCT FROM $1)
+                AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
+                    AND n.permission_action=convert_to($2,'UTF8'))) AS question
+            FROM commands c JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
+            LEFT JOIN command_agents a ON a.command_id=c.id
+            LEFT JOIN command_progress progress ON progress.command_id=c.id
+            WHERE c.runner_id=ANY($3::text[]) AND c.state IN ('pending','accepted') AND c.kind<>'check_open_code'
+                AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
+                AND NOT EXISTS(SELECT 1 FROM runtime_terminations rt WHERE rt.command_id=c.id)
+                AND (EXISTS(SELECT 1 FROM tickets t WHERE NOT t.draft
+                        AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')
+                        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+                        AND (t.execution_command=c.id OR (t.id=a.review_of AND t.execution_command=a.review_source)))
+                    OR EXISTS(SELECT 1 FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
+                        WHERE r.command_id=c.id AND NOT r.resolved AND r.input NOT LIKE 'title-only:%'
+                        AND t.status IN ('backlog','ready') AND t.execution_command IS NULL AND NOT t.draft
+                        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
+                    OR EXISTS(SELECT 1 FROM directs d WHERE d.current_command_id=c.id AND NOT d.deleted AND d.state<>'archived')
+                    OR EXISTS(SELECT 1 FROM manual_sessions m WHERE m.root_id=COALESCE(a.continuation_root,c.id) AND m.held=1))")?;
+        let mut activity = std::collections::BTreeMap::new();
+        for row in stmt.query_map(params![QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION, runner_ids], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, bool>(3)?))
+        })? {
+            let (runner, state, phase, question) = row?;
+            let counts = activity.entry(runner.parse().map_err(|_| StoreError::Internal)?).or_default();
+            count_runner_command(counts, &state, phase.as_deref(), question);
+        }
+        Ok(activity)
+    }
+
     pub(crate) fn tab_activity(&self, roots: &[CommandId], online: &[String]) -> Result<std::collections::BTreeMap<CommandId, bool>> {
         if roots.len() > factory_protocol::desktop_reads::PAGE_SIZE {
             return Err(StoreError::Invalid("Too many tab activity roots"));
@@ -614,15 +662,15 @@ impl Store {
         // Resolve the explicit Intent even before a RunAgent command has been assigned to it.
         let mut stmt = db.prepare(&format!("SELECT intent.status,intent.awaiting_title,
             CASE
+                WHEN d.state='archived' THEN 'closed'
                 WHEN closed.root_command_id IS NOT NULL THEN 'closed'
-                WHEN turn.status IS NOT NULL THEN turn.status
                 WHEN d.preparation_failed THEN 'failed'
-                WHEN d.root_command_id IS NULL AND d.current_command_id IS NOT NULL THEN 'working'
+                WHEN turn.status IS NOT NULL THEN turn.status
                 ELSE 'idle'
             END
             FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS tab(project,root,intent,position)
             LEFT JOIN directs d ON d.id=tab.root AND d.project_id=tab.project
-            LEFT JOIN commands root ON root.id=COALESCE(d.root_command_id,tab.root)
+            LEFT JOIN commands root ON root.id=COALESCE(d.root_command_id,d.current_command_id,tab.root)
             LEFT JOIN streams stream ON stream.id=root.stream_id AND stream.project_id=tab.project
             LEFT JOIN command_agents agent ON agent.command_id=root.id
             LEFT JOIN session_closures closed ON closed.root_command_id=root.id AND stream.id IS NOT NULL
@@ -631,10 +679,13 @@ impl Store {
                     WHEN termination.state='stopped' THEN 'stopped'
                     WHEN termination.state IS NOT NULL THEN 'stopping'
                     WHEN control.state<>'released' THEN 'paused'
+                    WHEN d.id IS NOT NULL AND c.state IN ('pending','accepted')
+                        AND NOT (c.runner_id=ANY($4::text[])) THEN 'waiting_runner'
                     WHEN c.state='pending' THEN 'queued'
                     WHEN c.state='failed' OR progress.phase IN ('failed','interrupted') THEN 'failed'
                     WHEN c.state='succeeded' OR progress.phase='succeeded' THEN 'done'
                     WHEN c.runner_id<>$5 AND NOT (c.runner_id=ANY($4::text[])) THEN 'waiting_runner'
+                    WHEN c.kind='prepare_workspace' THEN 'queued'
                     WHEN (c.runner_id=$5 OR c.runner_id=ANY($4::text[])) AND {LIVE_AGENT_SQL} THEN 'working'
                     WHEN EXISTS (SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
                         AND NOT (q.state='pending' AND q.orchestration_note=$6)
@@ -655,7 +706,8 @@ impl Store {
                 LEFT JOIN controls control ON control.stream_id=c.stream_id
                 LEFT JOIN runtime_terminations termination ON termination.command_id=c.id
                 LEFT JOIN command_progress progress ON progress.command_id=c.id
-                WHERE stream.id IS NOT NULL AND c.kind='run_agent'
+                WHERE stream.id IS NOT NULL AND (CASE WHEN d.id IS NOT NULL THEN d.current_command_id=c.id
+                    ELSE c.kind='run_agent' END)
                 ORDER BY c.rowid DESC NULLS LAST LIMIT 1
             ) turn ON true
             LEFT JOIN LATERAL (
@@ -906,6 +958,24 @@ impl Store {
 #[cfg(test)]
 mod event_history_tests {
     use super::*;
+
+    #[test]
+    fn stateless_runner_activity_distinguishes_work_waiting_and_queue() {
+        use factory_protocol::RunnerActivity;
+        for (state, phase, question, expected) in [
+            ("pending", None, false, RunnerActivity { queued: 1, ..Default::default() }),
+            ("accepted", None, false, RunnerActivity { running: 1, ..Default::default() }),
+            ("accepted", Some("running"), true, RunnerActivity { waiting: 1, ..Default::default() }),
+            ("accepted", Some("waiting_input"), false, RunnerActivity { waiting: 1, ..Default::default() }),
+            ("accepted", Some("finalizing"), true, RunnerActivity { running: 1, ..Default::default() }),
+            ("accepted", Some("succeeded"), false, RunnerActivity::default()),
+            ("succeeded", Some("running"), false, RunnerActivity::default()),
+        ] {
+            let mut actual = RunnerActivity::default();
+            count_runner_command(&mut actual, state, phase, question);
+            assert_eq!(actual, expected, "{state}, {phase:?}, question={question}");
+        }
+    }
 
 
     fn summary(sequence: u64) -> FactoryEvent {

@@ -255,10 +255,12 @@ pub(super) async fn clients(State(app): State<App>) -> Response {
 }
 
 pub(super) async fn presence(State(app): State<App>) -> Response {
+    let runner_ids = app.registry.read().await.entries.keys().map(ToString::to_string).collect::<Vec<_>>();
     let store = app.store.clone();
-    let (overview, releasing) = tokio::task::spawn_blocking(move || (
+    let (overview, releasing, runner_activity) = tokio::task::spawn_blocking(move || (
         store.project_sync_overview().ok(),
         store.active_release_runners().unwrap_or_default(),
+        store.runner_activity(runner_ids).ok(),
     )).await.unwrap_or_default();
     let registry = app.registry.read().await;
     let now = unix_ms();
@@ -269,6 +271,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
             runner.release_running = releasing.contains(&(*id, entry.registration));
             runner
         }).collect(),
+        runner_activity,
         instances: registry.instances.values().flatten().filter(|instance|
             now.saturating_sub(instance.observed_unix_ms) < 30_000
                 && registry.entries.get(&instance.runner_id)
@@ -401,6 +404,10 @@ pub(super) async fn event_payload(State(app): State<App>, Path(id): Path<u64>) -
 pub(super) async fn task_payload(State(app): State<App>, Path(id): Path<TicketId>) -> Response {
     db_call(RequestId::new(), move || app.store.task_payload(id)).await
 }
+
+pub(super) async fn intent_settings(State(app): State<App>, Path(id): Path<TicketId>) -> Response {
+    db_call(RequestId::new(), move || app.store.intent_settings(id)).await
+}
 pub(super) async fn intent_archive(
     State(app): State<App>, Path(id): Path<ProjectId>, Query(query): Query<IntentArchiveQuery>,
 ) -> Response {
@@ -410,6 +417,21 @@ pub(super) async fn task_history(
     State(app): State<App>, Path(id): Path<TicketId>, Query(query): Query<NotificationQuery>,
 ) -> Response {
     db_call(RequestId::new(), move || app.store.task_history(id, query.before)).await
+}
+pub(super) async fn intent_agent_log(
+    State(app): State<App>, Path((id, role)): Path<(TicketId, String)>, Query(query): Query<NotificationQuery>,
+) -> Response {
+    db_call(RequestId::new(), move || app.store.intent_agent_log(id, &role, query.before)).await
+}
+pub(super) async fn project_agents(State(app): State<App>, Path(id): Path<ProjectId>) -> Response {
+    db_call(RequestId::new(), move || app.store.project_agents(id)).await
+}
+pub(super) async fn delete_project_agent_sessions(
+    State(app): State<App>, Path((id, role)): Path<(ProjectId, String)>,
+    body: Result<Json<factory_protocol::project_agents::DeleteSessions>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else { return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid agent cleanup request"); };
+    db_call(body.request_id, move || app.store.delete_project_agent_sessions(id, &role, body)).await
 }
 pub(super) async fn begin_task_edit(
     State(app): State<App>,

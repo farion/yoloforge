@@ -34,12 +34,15 @@ Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = b
 technical = lila, user = gelb, error = rot, inactive = grau.
 UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 
+Die Intent-Kachel zeigt fünf Meilensteine: Eingereiht, Implementiert, Gereviewed,
+Integriert und Abgenommen. Ist nach dem Review keine Git-Übernahme nötig, gilt
+die Integrationsstufe als erledigt. Warten auf Abnahme animiert das Icon nicht.
+
 | Kennung | Deutsch | English | Overview | Pill-Status |
 | --- | --- | --- | --- | --- |
 | `backlog` | Eingereiht | Queued | Orchestrator | technical |
 | `ready` | Bereit | Ready | Orchestrator | ready |
 | `in_progress` | Implementieren | Implementing | Implementer | working |
-| `blocked` | Blockiert | Blocked | Implementer | error |
 | `review` | Wartet auf Review | Waiting for review | Validierung | technical |
 | `validating` | In Validierung | In validation | Validierung | working |
 | `validation_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung | technical |
@@ -47,7 +50,7 @@ UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 | `validation_recovering` | Reviewer wird wiederhergestellt | Recovering Reviewer | Validierung | working |
 | `validation_needs_reply` | Reviewer benötigt Antwort | Reviewer needs a reply | Validierung | user |
 | `validation_finalizing` | Review wird gespeichert | Saving review | Validierung | working |
-| `rework_queued` | Nacharbeit hat Vorrang | Rework takes priority | Implementer | technical |
+| `rework_queued` | Nacharbeit eingereiht | Rework queued | Orchestrator | technical |
 | `done` | Abgeschlossen | Completed | Nicht im Overview | ready |
 | `cancelled` | Abgebrochen | Cancelled | Nicht im Overview | inactive |
 | `draft` | Entwurf | Draft | Nicht im Overview | inactive |
@@ -81,23 +84,23 @@ UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 | `execution_waiting_session` | OpenCode-Session fehlt | OpenCode session missing | Implementer | error |
 | `execution_waiting_prompt_receipt` | Wartet auf Prompt-Annahme durch OpenCode | Waiting for OpenCode prompt admission | Implementer | technical |
 | `execution_waiting_runtime` | Wartet auf OpenCode-Laufzeitumgebung | Waiting for OpenCode runtime | Implementer | technical |
-| `manual_held` | Session wird manuell geführt | Session under manual control | Implementer | user |
+| `manual_held` | Wartet auf Prompt oder Übergabe | Waiting for prompt or handoff | Implementer | user |
 | `handoff_pending` | Übergabe an Factory läuft | Handing over to Factory | Implementer | working |
-| `handoff_blocked` | Übergabe blockiert | Handoff blocked | Implementer | error |
+| `handoff_blocked` | Fehler bei der Übergabe | Handoff error | Orchestrator | error |
 | `snapshot_retry` | Review-Snapshot wird erneut gesichert | Retrying review snapshot | Validierung | working |
 | `validation_manual_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung | technical |
 | `validation_blocked` | Validierung blockiert | Validation blocked | Validierung | error |
 | `validation_exhausted` | Nacharbeit benötigt Entscheidung | Rework needs a decision | Validierung | user |
 | `integration_queued` | Reintegrieren | Reintegrating | Validierung | technical |
 | `integration_retry` | Integration wird erneut versucht | Retrying integration | Validierung | working |
-| `integration_checkout_blocked` | Merger wird fortgesetzt | Resuming Merger | Validierung | working |
+| `integration_checkout_blocked` | Integrator wird fortgesetzt | Resuming Integrator | Validierung | working |
 | `integration_checkout_resume` | Git-Übernahme wird fortgesetzt | Resuming Git delivery | Validierung | working |
 | `target_main_pending` | Factory-Integration läuft | Factory integration in progress | Validierung | working |
 | `target_main_confirmed` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
 | `waiting_acceptance` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
 | `accepted` | Abgeschlossen | Completed | Nicht im Overview | ready |
 | `legacy_factory_confirmed` | Factory-Stand wird geprüft | Checking Factory state | Validierung | user |
-| `merger_exhausted` | Merger benötigt Entscheidung | Merger needs a decision | Validierung | user |
+| `merger_exhausted` | Integrator benötigt Entscheidung | Integrator needs a decision | Validierung | user |
 | `recovery_queued` | Recovery eingereiht | Recovery queued | Orchestrator | technical |
 | `recovery_needs_reply` | Recovery: Antwort benötigt | Recovery: reply needed | Orchestrator | user |
 | `state_unresolved` | Altabschluss prüfen | Check legacy completion | Orchestrator | user |

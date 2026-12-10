@@ -483,7 +483,7 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
         "project.token_budget" => &["TokenBudget"],
         "device.created"|"device.revoked"|"device.enrolled" => &["Device"],
         "orchestrator.workspace_recovery" => &["WorkspaceRecoveryEvidence"],
-        "direct.created"|"direct.state"|"direct.prompted" => &["Direct"],
+        "direct.created"|"direct.state"|"direct.prompted"|"direct.deleted" => &["Direct"],
         "release.started"|"release.finished" => &["Release"],
         // All three events use the same normalized session follow-up storage.
         "discussion.restart"|"discussion.implement"|"implementation.restart" => &["DiscussionEvidence"],
@@ -701,7 +701,7 @@ fn identity_field(kind: &str) -> Option<&'static str> {
         "task.deleted"|"task.edit_started"|"task.saved"|"task.routing"|"intent.returned_to_draft"|
         "command.created"|"command.updated"|"stream.created"|"stream.updated"|"scheduler.runner_failover"|
         "question.created"|"question.updated"|"knowledge.created"|"knowledge.superseded"|"knowledge.retired"|
-        "device.created"|"device.revoked"|"device.enrolled"|"direct.created"|"direct.state"|"direct.prompted"|
+        "device.created"|"device.revoked"|"device.enrolled"|"direct.created"|"direct.state"|"direct.prompted"|"direct.deleted"|
         "release.started"|"release.finished"|"mcp.remote"|"mcp.remote.removed" => "id",
         "runtime.bound"|"runtime.termination"|"session.compaction"|"checkpoint.requested" => "command_id",
         "supervisor.policy"|"scheduler.policy"|"project.token_budget" => "project_id",
@@ -951,6 +951,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/078_event_replay.sql"))?;
     tx.execute_batch(include_str!("../../postgres/095_intent_runner_history.sql"))?;
     tx.execute_batch(include_str!("../../postgres/086_intent_state_time.sql"))?;
+    tx.execute_batch(include_str!("../../postgres/112_intent_grill_me_history.sql"))?;
     let negative:Option<String>=tx.query_row("SELECT sequence::text FROM events WHERE sequence<0 ORDER BY sequence LIMIT 1",
         [],|r|r.get(0)).optional()?;
     anyhow::ensure!(negative.is_none(),

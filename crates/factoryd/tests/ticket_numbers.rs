@@ -28,7 +28,7 @@ fn numbers_are_project_scoped_stable_for_edits_drafts_and_request_replays() {
     let store=Store::open_test(&path).unwrap();
     let p=project(&store,Some("woai"));
     assert_eq!(p.key,"WOAI");
-    let submission=SubmitTask {runner_selection:None,include_project_knowledge:false,task:task(p.id),draft:true,files:vec![],edit_token:None};
+    let submission=SubmitTask {runner_selection:None,include_project_knowledge:false,grill_me:None,task:task(p.id),draft:true,files:vec![],edit_token:None};
     let first=store.submit_task(submission.clone()).unwrap();
     assert_eq!(first.key,"WOAI-1");
     assert_eq!(first.prompt.as_deref(),Some("Unveränderter Auftragstext"));

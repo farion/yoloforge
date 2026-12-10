@@ -103,6 +103,7 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Zeile. Kein Einfügen-Icon; Strg+V bleibt verfügbar.
   Ein kleiner Phosphor-Reglerbutton links in der Aktionszeile blendet beide
   Optionszeilen einschließlich der Trennlinie vor der Aktionszeile ein und aus.
+  Direkt rechts daneben bleibt die Checkbox „Grill me“ sichtbar.
   Gespeicherte Intent-Entwürfe haben kein Drei-Punkt-Menü auf der Kachel.
   Ein Papierkorb links in der Aktionszeile des Entwurfs öffnet die Löschbestätigung.
   Die Aktionszeile enthält rechtsbündig genau einen Aktionsbutton, direkt
@@ -135,8 +136,12 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
 - **Icons:** Phosphor über `egui-phosphor` verwenden. Keine Emoji oder zufälligen
   Unicode-Zeichen als Icon-Ersatz. Icon-Aktionen erhalten lokalisierte Tooltips und
   zugängliche Namen. Icons nur einsetzen, wenn sie eine Funktion unterstützen.
+  Die Statusuhr für Wartezustände ist im oberen Intent-Tab und in allen
+  Phasen-Tabs lila, unabhängig davon, welcher Tab ausgewählt ist.
 - **Handlungsbedarf:** Wiederherstellungsaktionen und Factory-Rückfragen am
   betroffenen Intent anzeigen. Native OpenCode-Fragen bleiben in der Session.
+  Fehlerdetails und Wiederherstellungsaktionen gehören in den scrollbaren
+  Intent-Tab, nicht als zusätzlicher Block über einem Phasenverlauf.
 - Gemeinsame Abstände und Komponenten zentral ändern und mit Geometrie- und
   Interaktionstests absichern, statt einzelne Ansichten unterschiedlich zu stylen.
 - Toasts nutzen die Statusfarben der Pills: Erfolg grün, Fragen und Hinweise
@@ -159,6 +164,7 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
    verfügbare Breite mit 14 pt Schrift für Text, Toolausgaben und Patch-Code;
    gemeinsam über `CLI_FONT_SIZE` steuern, ohne die übrige GUI zu verkleinern.
    Sessions öffnen immer direkt im Tab; ein vorhandener Tab wird wiederverwendet.
+   Session-Auswahl und Löschen alter Agenten-Sessions stehen oben rechts im Inhaltskopf.
    Phasen-Tabs stehen direkt unter dem Inhaltskopf, nicht im Kopfmenü.
    Die letzte Tab-Zeile schließt bündig mit der Unterkante der Kopffläche ab.
   Markdown und Code rendern, Nutzernachrichten mit linker
@@ -184,8 +190,10 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Lesefluss. Unter abgeschlossenen Antworten dezent Modell, Dauer und tok/s
   anzeigen, soweit die Nachricht die Daten enthält.
   Eingaben erhalten oben und unten jeweils eine hinterlegte Leerzeile in echter
-  Monospace-Zeilenhöhe. Der blaue Marker ist 6 pt breit und hat exakt dieselbe
-  obere und untere Kante wie der Hintergrund. Auch Eingaben haben kein Menü.
+  Monospace-Zeilenhöhe. Der Marker ist 6 pt breit und hat exakt dieselbe
+  obere und untere Kante wie der Hintergrund. Nutzereingaben bleiben auch mit
+  ergänzten Factory-Anweisungen blau; nur Factory-Aufträge erhalten lila Marker.
+  Auch Eingaben haben kein Menü.
    In der OpenCode-Ansicht kein „Ansicht und Archiv“-Button; Archivexport und
    technische Details gehören in die Verwaltungsmenüs.
   Toolblöcke dezent grau hinterlegen, Aufruf und Ausgabe in Grautönen. Keine

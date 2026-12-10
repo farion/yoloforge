@@ -40,7 +40,7 @@ pub(super) fn write_closure(
 }
 
 pub(super) fn closed(tx: &Transaction<'_>, root: CommandId) -> Result<bool> {
-    Ok(super::input_purges::requested(tx, root)? || tx.query_row(
+    Ok(super::project_agents::deleting(tx, root)? || super::input_purges::requested(tx, root)? || tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM session_closures WHERE root_command_id=$1)",
         [root.to_string()],
         |r| r.get(0),
@@ -50,7 +50,7 @@ pub(super) fn closed(tx: &Transaction<'_>, root: CommandId) -> Result<bool> {
 /// Called only inside the successful prompt admission transaction. Invalid
 /// prompts and replayed requests therefore never reopen a session.
     pub(super) fn reopen_for_prompt(tx: &Transaction<'_>, root: CommandId, ticket: TicketId) -> Result<()> {
-    if super::input_purges::requested(tx, root)? { return Err(StoreError::WorkConflict); }
+    if super::project_agents::deleting(tx, root)? || super::input_purges::requested(tx, root)? { return Err(StoreError::WorkConflict); }
     if tx.execute("DELETE FROM session_closures WHERE root_command_id=$1", [root.to_string()])? == 0 {
         return Ok(());
     }

@@ -30,7 +30,8 @@ pub(crate) const NESTED_ACTION_HOVER_FILL: Color32 = Color32::from_rgb(70, 81, 9
 pub const SELECTED_FILL: Color32 = Color32::from_rgb(30, 48, 69);
 /// Twice the main panel's RGB values: lighter, with the same blue-black hue.
 pub const SEPARATOR_COLOR: Color32 = Color32::from_rgb(44, 50, 62);
-pub const SESSION_HEADER_FILL: Color32 = Color32::from_rgb(34, 40, 50);
+pub(crate) const IDLE_AGENT_BORDER: Color32 = Color32::from_rgb(132, 144, 165);
+pub const PAGE_TITLE_FONT_SIZE: f32 = 20.0;
 pub const SESSION_INTENT_SIDEBAR_INSET: f32 = 12.0;
 pub const FLOW_CARD_SIZE: egui::Vec2 = egui::vec2(244.0, 106.0);
 pub const FLOW_MIN_CARD_WIDTH: f32 = 204.0;
@@ -119,6 +120,7 @@ pub const FLOW_CARD_TITLE_SIZE: f32 = 12.0;
 pub const FLOW_CARD_META_SIZE: f32 = 10.5;
 pub(crate) const LIST_CARD_TITLE_SIZE: f32 = 14.0;
 pub(crate) const LIST_CARD_DETAIL_SIZE: f32 = 13.0;
+pub(crate) const SYNC_ITEM_GAP: f32 = 8.0;
 pub const FLOW_CARD_INSET: i8 = 12;
 pub(crate) const FLOW_PILL_HEIGHT: f32 = 18.0;
 pub(crate) const FLOW_PILL_RADIUS: u8 = 6;
@@ -219,6 +221,91 @@ pub(crate) fn intent_list_preview(ui: &mut egui::Ui, prompt: &str, rows: usize) 
 pub(crate) fn intent_list_metadata(ui: &mut egui::Ui, text: String) -> egui::Response {
     ui.add(egui::Label::new(RichText::new(text).size(FLOW_CARD_META_SIZE).color(crate::app::MUTED))
         .truncate().selectable(false))
+}
+
+pub(crate) struct IntentMilestones {
+    completed: usize,
+    working: bool,
+    integration_skipped: bool,
+}
+
+impl IntentMilestones {
+    const SIZE: f32 = 14.0;
+    const STEP: f32 = 18.0;
+    pub(crate) const WIDTH: f32 = 4.0 * Self::STEP + Self::SIZE;
+
+    pub(crate) fn new(status: factory_core::TicketState, merging: bool) -> Self {
+        Self {
+            completed: status.completed_milestones(),
+            working: status.milestone_working()
+                || (status == factory_core::TicketState::IntegrationQueued && merging),
+            integration_skipped: status == factory_core::TicketState::WaitingAcceptance,
+        }
+    }
+
+    fn stages() -> [(&'static str, &'static str); 5] {
+        use egui_phosphor::regular as icons;
+        [
+            (icons::CLOCK, crate::tr!("Eingereiht")),
+            (icons::GEAR_SIX, crate::tr!("Implementiert")),
+            (icons::SHIELD_CHECK, crate::tr!("Gereviewed")),
+            (icons::PLUGS_CONNECTED, crate::tr!("Integriert")),
+            (icons::CHECK_CIRCLE, crate::tr!("Abgenommen")),
+        ]
+    }
+
+    pub(crate) fn summary(&self) -> String {
+        Self::stages().into_iter().enumerate().map(|(index, (_, label))| {
+            let state = if index == 3 && self.integration_skipped { crate::tr!("Nicht nötig") }
+                else if index < self.completed { crate::tr!("Erfüllt") }
+                else if self.working && index == self.completed { crate::tr!("In Bearbeitung") }
+                else { crate::tr!("Offen") };
+            format!("{label}: {state}")
+        }).collect::<Vec<_>>().join(" · ")
+    }
+
+    pub(crate) fn rect(right: f32, center_y: f32) -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(right - Self::WIDTH, center_y - Self::SIZE / 2.0),
+            egui::vec2(Self::WIDTH, Self::SIZE))
+    }
+
+    fn color(&self, index: usize, pulse: f32) -> Color32 {
+        if index < self.completed { crate::app::GREEN }
+        else if index == self.completed && self.working { crate::app::MUTED.gamma_multiply(pulse) }
+        else { Color32::from_gray(128) }
+    }
+
+    pub(crate) fn paint(&self, ui: &egui::Ui, rect: egui::Rect, animate: bool) {
+        if !ui.is_rect_visible(rect) { return; }
+        let pulse = if animate && self.working {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            let time = ui.input(|input| input.time);
+            (0.675 + 0.325 * (time * std::f64::consts::TAU / 1.6).cos()) as f32
+        } else { 1.0 };
+        for (index, (icon, _)) in Self::stages().into_iter().enumerate() {
+            ui.painter().text(rect.left_center() + egui::vec2(Self::SIZE / 2.0 + index as f32 * Self::STEP, 0.0),
+                egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(Self::SIZE), self.color(index, pulse));
+        }
+    }
+}
+
+pub(crate) fn intent_footer_height(ui: &egui::Ui) -> f32 {
+    ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(FLOW_CARD_META_SIZE)))
+        .max(IntentMilestones::SIZE)
+}
+
+pub(crate) fn intent_list_footer(ui: &mut egui::Ui, text: String, milestones: IntentMilestones, animate: bool) {
+    let height = intent_footer_height(ui);
+    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let rect = IntentMilestones::rect(row.right(), row.center().y);
+    let text = ui.painter().layout_job(elided_text_job(text, egui::FontId::proportional(FLOW_CARD_META_SIZE),
+        crate::app::MUTED, (rect.left() - row.left() - 8.0).max(0.0), 1));
+    ui.painter().galley(row.left_center() - egui::vec2(0.0, text.size().y / 2.0), text, crate::app::MUTED);
+    milestones.paint(ui, rect, animate);
+    let summary = milestones.summary();
+    ui.interact(rect, ui.id().with("intent-milestones"), egui::Sense::hover())
+        .on_hover_text(&summary)
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &summary));
 }
 
 pub(crate) fn flow_status_text(status: &str) -> &str {
@@ -453,7 +540,6 @@ pub fn ticket_pill(ui: &mut egui::Ui, key: &str) -> egui::Response {
 pub enum ListEntryKind {
     Intent,
     Question,
-    Problem,
     Session,
     Memorizer,
     Supervisor,
@@ -461,11 +547,10 @@ pub enum ListEntryKind {
 
 impl ListEntryKind {
     fn show(self, ui: &mut egui::Ui) {
-        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW, WARNING};
+        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW};
         let (icon, label) = match self {
             Self::Intent => (TARGET, crate::tr!("Intent")),
             Self::Question => (QUESTION, crate::tr!("Frage")),
-            Self::Problem => (WARNING, crate::tr!("Problem")),
             Self::Session => (TERMINAL_WINDOW, "Session"),
             Self::Memorizer => (BRAIN, "Memorizer"),
             Self::Supervisor => (EYE, "Supervisor"),
@@ -758,9 +843,9 @@ pub struct SessionTabStatus {
 }
 
 pub fn session_tab(ui: &mut egui::Ui, status: SessionTabStatus, text: &str,
-    selected: bool, width: f32, blocked: Option<&str>,
+    selected: bool, width: f32, blocked: Option<&str>, animate: bool,
 ) -> (egui::Response, bool) {
-    let (tab, close) = tab_control(ui, Some(TabIcon::Session(status)),
+    let (tab, close) = tab_control(ui, Some(TabIcon::Session(status, animate)),
         text, selected, width, Some(TabAction::Close), None, blocked);
     (tab, close.is_some_and(|close| close.clicked()))
 }
@@ -768,14 +853,21 @@ pub fn session_tab(ui: &mut egui::Ui, status: SessionTabStatus, text: &str,
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunTabStatus {
     Working(Color32),
+    Glyph(&'static str, Color32, &'static str),
     Promptable,
     Idle,
 }
 
 impl RunTabStatus {
-    fn label(self) -> &'static str {
+    pub(crate) fn waiting(label: &'static str) -> Self {
+        let color = crate::app::PURPLE;
+        Self::Glyph(status_icon(color), color, label)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Working(_) => crate::tr!("Ausführung läuft"),
+            Self::Glyph(_, _, label) => label,
             Self::Promptable => crate::tr!("OpenCode: Prompt möglich"),
             Self::Idle => crate::tr!("Inaktiv · kein Prompt möglich"),
         }
@@ -795,7 +887,7 @@ pub fn run_tab(
 #[derive(Clone, Copy)]
 enum TabIcon<'a> {
     Glyph(&'a str),
-    Session(SessionTabStatus),
+    Session(SessionTabStatus, bool),
     Status(RunTabStatus, bool),
 }
 
@@ -835,7 +927,7 @@ fn tab_control(
     let hovered = ui.is_enabled() && ui.rect_contains_pointer(rect);
     let label = match icon {
         Some(TabIcon::Status(status, _)) => std::borrow::Cow::Owned(format!("{text} — {}", status.label())),
-        Some(TabIcon::Session(SessionTabStatus { label: Some(status), .. })) =>
+        Some(TabIcon::Session(SessionTabStatus { label: Some(status), .. }, _)) =>
             std::borrow::Cow::Owned(format!("{text} — {status}")),
         _ => std::borrow::Cow::Borrowed(text),
     };
@@ -873,7 +965,7 @@ fn tab_control(
     } else {
         crate::app::MUTED
     };
-    let compact_session = matches!(icon, Some(TabIcon::Session(_)));
+    let compact_session = matches!(icon, Some(TabIcon::Session(..)));
     let icon_space = if compact_session { 24.0 } else if icon.is_some() { TAB_ICON_SPACE } else { 0.0 };
     let close_space = if action.is_some() { 32.0 } else { 0.0 };
     let session_title = matches!(action, Some(TabAction::Close));
@@ -899,10 +991,10 @@ fn tab_control(
         (text_rect.left(),text_rect.right(),rect)));
     ui.painter().galley(position, galley, color);
     match icon {
-        Some(TabIcon::Session(status)) => {
+        Some(TabIcon::Session(status, animate)) => {
             let center = egui::pos2(rect.left() + TAB_PADDING_X + 9.0, rect.center().y);
             if status.working {
-                paint_gear(ui, center, 18.0, status.color, gear_angle(ui, ui.is_enabled() && ui.is_rect_visible(rect)));
+                paint_gear(ui, center, 18.0, status.color, gear_angle(ui, animate && ui.is_enabled() && ui.is_rect_visible(rect)));
             } else {
                 ui.painter().text(center, egui::Align2::CENTER_CENTER, status.glyph,
                     egui::FontId::proportional(18.0), status.color);
@@ -917,8 +1009,14 @@ fn tab_control(
             match status {
                 RunTabStatus::Working(color) => paint_gear(ui, center, 18.0, color, gear_angle(ui, animate)),
                 RunTabStatus::Promptable => paint_opencode_mark(ui, center),
-                RunTabStatus::Idle => { ui.painter().text(center, egui::Align2::CENTER_CENTER,
-                    egui_phosphor::regular::MOON_STARS, egui::FontId::proportional(18.0), crate::app::MUTED); }
+                status => {
+                    let (glyph, color) = match status {
+                        RunTabStatus::Glyph(glyph, color, _) => (glyph, color),
+                        _ => (egui_phosphor::regular::MOON_STARS, crate::app::MUTED),
+                    };
+                    ui.painter().text(center, egui::Align2::CENTER_CENTER, glyph,
+                        egui::FontId::proportional(18.0), color);
+                }
             }
         }
         None => {}
@@ -1507,6 +1605,24 @@ pub fn picker_row(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Respo
         .on_hover_text(title)
 }
 
+pub(crate) enum RowIndicator {
+    Activity(Color32, &'static str),
+    Status(&'static str, Color32, &'static str),
+}
+
+pub(crate) fn picker_row_with_logo(
+    ui: &mut egui::Ui, title: &str, selected: bool, logo: Option<&factory_core::ProjectLogo>,
+    indicator: Option<RowIndicator>, motion: bool,
+) -> egui::Response {
+    let (activity, status, hint) = match indicator {
+        Some(RowIndicator::Activity(color, hint)) => (Some((gear_angle(ui, motion), color, hint)), None, Some(hint)),
+        Some(RowIndicator::Status(icon, color, hint)) => (None, Some((icon, color, hint)), Some(hint)),
+        None => (None, None, None),
+    };
+    navigation_row_content(ui, Some(RowIcon::Logo(logo)), title, selected, &[], activity, status, PICKER_ROW_HEIGHT)
+        .on_hover_text(hint.map_or_else(|| title.to_owned(), |hint| format!("{title} · {hint}")))
+}
+
 pub fn navigation_row_with_icon(
     ui: &mut egui::Ui,
     icon: Option<&str>,
@@ -1520,14 +1636,14 @@ pub fn navigation_row_with_icon(
 pub fn navigation_row_with_badges(
     ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool, counts: &[(usize, Color32)],
 ) -> egui::Response {
-    navigation_row_content(ui, icon, title, selected, counts, None, None, LIST_ROW_HEIGHT)
+    navigation_row_content(ui, icon.map(RowIcon::Glyph), title, selected, counts, None, None, LIST_ROW_HEIGHT)
 }
 
 pub fn navigation_row_with_activity(
     ui: &mut egui::Ui, icon: &str, title: &str, selected: bool, animate: bool, color: Color32, activity_label: &str,
 ) -> egui::Response {
     let angle = gear_angle(ui, animate);
-    navigation_row_content(ui, Some(icon), title, selected, &[], Some((angle, color, activity_label)), None, LIST_ROW_HEIGHT)
+    navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, &[], Some((angle, color, activity_label)), None, LIST_ROW_HEIGHT)
         .on_hover_text(activity_label)
 }
 
@@ -1551,7 +1667,7 @@ pub fn navigation_row_with_status_icon(
 ) -> egui::Response {
     navigation_row_content(
         ui,
-        Some(icon),
+        Some(RowIcon::Glyph(icon)),
         title,
         selected,
         &[],
@@ -1562,8 +1678,13 @@ pub fn navigation_row_with_status_icon(
     .on_hover_text(status_label)
 }
 
+enum RowIcon<'a> {
+    Glyph(&'a str),
+    Logo(Option<&'a factory_core::ProjectLogo>),
+}
+
 fn navigation_row_content(
-    ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
+    ui: &mut egui::Ui, icon: Option<RowIcon<'_>>, title: &str, selected: bool,
     counts: &[(usize, Color32)], activity: Option<(f32, Color32, &str)>,
     status_icon: Option<(&str, Color32, &str)>,
     height: f32,
@@ -1613,13 +1734,26 @@ fn navigation_row_content(
     }).collect();
     let badge_width = badges.iter().map(|(_, size, _)| size.x + 6.0).sum::<f32>()
         + if activity.is_some() || status_icon.is_some() { BADGE_MIN_WIDTH + 6.0 } else { 0.0 };
-    let icon_width = if icon.is_some() { 28.0 } else { 0.0 };
-    if let Some(icon) = icon {
-        ui.painter().text(
-            egui::pos2(rect.left() + 23.0, rect.center().y),
-            egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(20.0), color,
-        );
-    }
+    let icon_width = match icon {
+        Some(RowIcon::Glyph(icon)) => {
+            ui.painter().text(
+                egui::pos2(rect.left() + 23.0, rect.center().y),
+                egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(20.0), color,
+            );
+            28.0
+        }
+        Some(RowIcon::Logo(logo)) => {
+            const SIDE: f32 = 24.0;
+            if let Some(image) = logo.filter(|_| ui.is_rect_visible(rect))
+                .and_then(|logo| crate::project_logo::image_widget(ui.ctx(), logo, SIDE))
+            {
+                let center = egui::pos2(rect.left() + 14.0 + SIDE / 2.0, rect.center().y);
+                image.paint_at(ui, egui::Rect::from_center_size(center, egui::Vec2::splat(SIDE)));
+            }
+            SIDE + 8.0
+        }
+        None => 0.0,
+    };
     let job = elided_text_job(
         title.to_owned(),
         egui::FontId::proportional(16.0),
@@ -1843,9 +1977,12 @@ fn paint_loading_overlay(
 }
 
 pub fn dialog_content_size(viewport: egui::Vec2) -> egui::Vec2 {
+    wide_dialog_content_size(viewport).min(egui::vec2(780.0, f32::INFINITY))
+}
+
+pub fn wide_dialog_content_size(viewport: egui::Vec2) -> egui::Vec2 {
     (viewport - egui::Vec2::splat(2.0 * (DIALOG_OUTER_GAP + DIALOG_PADDING as f32)))
         .max(egui::vec2(80.0, 80.0))
-        .min(egui::vec2(780.0, f32::INFINITY))
 }
 
 pub fn section_heading(ui: &mut egui::Ui, title: &str) -> egui::Response {
@@ -1925,8 +2062,15 @@ pub fn settings_save_button(ui: &mut egui::Ui, blocked: Option<&str>) -> egui::R
 }
 
 pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
-    content_header(ui, title, [], None, None, false, true).0.expect("dialog close button")
+    dialog_header_with_logo(ui, title, None)
 }
+
+pub fn dialog_header_with_logo(ui: &mut egui::Ui, title: &str, logo: Option<&factory_core::ProjectLogo>) -> egui::Response {
+    let logo = logo.and_then(|logo| crate::project_logo::image_widget(ui.ctx(), logo, HEADER_LOGO_SIZE));
+    content_header_impl(ui, title, [], None, None, false, true, logo).0.expect("dialog close button")
+}
+
+const HEADER_LOGO_SIZE: f32 = 28.0;
 
 // Let the available width, not a line break in an intent title, decide where to elide.
 pub(crate) fn single_line_title(title: &str) -> String {
@@ -1944,12 +2088,27 @@ pub fn content_header<const N: usize>(
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
     single_line: bool, with_close: bool,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
+    content_header_impl(ui, title, actions.map(|(glyph, label)| (glyph, label, true)), status, pill_action, single_line, with_close, None)
+}
+
+pub fn session_content_header<const N: usize>(
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str, bool); N], status: Option<(&str, Color32)>,
+) -> [egui::Response; N] {
+    content_header_impl(ui, title, actions, status, None, true, false, None).1
+}
+
+fn content_header_impl<const N: usize>(
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str, bool); N],
+    status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
+    single_line: bool, with_close: bool, logo: Option<egui::Image<'static>>,
+) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
     let width = ui.available_width();
+    let logo_width = logo.as_ref().map_or(0.0, |_| HEADER_LOGO_SIZE + 8.0);
     let control_step = ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
     let close_slot = usize::from(with_close);
     let controls_width = (N + close_slot) as f32 * control_step;
     let pill_action_width = pill_action.map_or(0.0, |_| FLOW_PILL_ACTION_SIZE.x + ui.spacing().item_spacing.x);
-    let available = (width - controls_width - pill_action_width).max(1.0);
+    let available = (width - logo_width - controls_width - pill_action_width).max(1.0);
     let status = status.map(|(text, color)| {
         (text, color, compact_status_galley(ui, text, color, available * 0.45))
     });
@@ -1958,7 +2117,7 @@ pub fn content_header<const N: usize>(
     });
     let title_width = (available - status_width).max(1.0);
     let galley = if single_line {
-        ui.painter().layout_job(elided_text_job(single_line_title(title), egui::FontId::monospace(SESSION_TITLE_FONT_SIZE),
+        ui.painter().layout_job(elided_text_job(single_line_title(title), egui::FontId::proportional(PAGE_TITLE_FONT_SIZE),
             ui.visuals().text_color(), title_width, 1))
     } else { egui::WidgetText::from(RichText::new(title).heading().strong()).into_galley(
         ui, Some(egui::TextWrapMode::Wrap), title_width, egui::TextStyle::Heading,
@@ -1992,7 +2151,16 @@ pub fn content_header<const N: usize>(
         icon_center,
         egui::Vec2::splat(ICON_BUTTON_SIZE),
     );
-    let title_pos = row.left_top() + egui::vec2(0.0, if with_close { title_y } else { (height - galley.size().y) / 2.0 });
+    let title_pos = row.left_top() + egui::vec2(logo_width, if with_close { title_y } else { (height - galley.size().y) / 2.0 });
+    if let Some(logo) = logo {
+        // Center the logo on the title's visual axis without reserving vertical
+        // space in the row; the top of the image can use the dialog padding.
+        let top = title_pos.y + line_center - HEADER_LOGO_SIZE / 2.0;
+        ui.new_child(egui::UiBuilder::new().id_salt("title-logo")
+            .layout(egui::Layout::top_down(egui::Align::LEFT))
+            .max_rect(egui::Rect::from_min_size(egui::pos2(row.left(), top), egui::Vec2::splat(HEADER_LOGO_SIZE))))
+            .add(logo);
+    }
     let title_rect = egui::Rect::from_min_size(title_pos, galley.size());
     ui.interact(title_rect, id.with("title"), egui::Sense::hover())
         .on_hover_text(title)
@@ -2032,21 +2200,30 @@ pub fn content_header<const N: usize>(
         action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
     });
     let extra = std::array::from_fn(|index| {
-        let (glyph, label) = actions[index];
+        let (glyph, label, enabled) = actions[index];
         let rect = if with_close {
             close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0))
         } else {
             let center = egui::pos2(row.right() - ICON_BUTTON_SIZE / 2.0 - index as f32 * control_step, row.center().y);
             egui::Rect::from_center_size(center, egui::Vec2::splat(ICON_BUTTON_SIZE))
         };
-        let response = ui.interact(rect, id.with(("header-action", index)), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+        let response = if enabled {
+            ui.interact(rect, id.with(("header-action", index)), egui::Sense::click())
+        } else {
+            let action_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).disabled());
+            action_ui.interact(rect, id.with(("header-action", index)), egui::Sense::click())
+        };
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
         if response.hovered() || response.has_focus() {
             ui.painter().rect_filled(rect, 4, HOVER_FILL);
         }
         let icon = ui.painter().layout_no_wrap(glyph.into(), egui::FontId::proportional(20.0), Color32::PLACEHOLDER);
         ui.painter().galley(rect.center() - icon.mesh_bounds.center().to_vec2(), icon, ui.style().interact(&response).text_color());
-        action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+        if enabled {
+            action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+        } else {
+            response.on_disabled_hover_text(label)
+        }
     });
     let pill_action = pill_action.map(|(glyph, label, blocked)| {
         let origin = egui::pos2(row.right() - controls_width - FLOW_PILL_ACTION_SIZE.x,
@@ -2166,12 +2343,11 @@ mod tests {
 
     #[test]
     fn list_entry_type_icon_precedes_the_reference_or_title() {
-        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW, WARNING};
+        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW};
         let ctx = egui::Context::default();
         for (kind, icon, reference) in [
             (super::ListEntryKind::Intent, TARGET, "YOLO-25"),
             (super::ListEntryKind::Question, QUESTION, "YOLO-25"),
-            (super::ListEntryKind::Problem, WARNING, "YOLO-25"),
             (super::ListEntryKind::Session, TERMINAL_WINDOW, ""),
             (super::ListEntryKind::Memorizer, BRAIN, ""),
             (super::ListEntryKind::Supervisor, EYE, ""),
@@ -2950,6 +3126,5 @@ pub(crate) fn sync_status_tile(ui: &mut egui::Ui, tile: SyncTile<'_>, body: impl
         data.insert_temp(egui::Id::new(("test-sync-tile",tile.title)),(response.rect,tile.color));
         data.insert_temp(egui::Id::new(("test-sync-tile-width",tile.title)),width);
     });
-    ui.add_space(12.0);
     response
 }

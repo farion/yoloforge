@@ -17,6 +17,8 @@ const DEPENDENCY_CHECK_SQL: &str = "WITH RECURSIVE reachable(id) AS (
 
 // Capacity is a property of the current assignment and outstanding commands,
 // not the amount of historical intent data. Count a stream at most once.
+// Deletion immediately releases logical capacity; native stop reconciliation
+// remains independent and must not reserve a deleted intent's scheduling slot.
 // Controller mappings only identify the current Orchestrator. Replaced
 // controllers may still have uncertain commands: their role must also fence
 // them out, without retiring, replaying or changing those executions.
@@ -26,6 +28,9 @@ const CAPACITY_SQL: &str = "WITH eligible AS (
         AND NOT EXISTS(SELECT 1 FROM orchestrators o WHERE o.stream_id=s.id)
         AND NOT EXISTS(SELECT 1 FROM supervisor_policies p WHERE p.stream_id=s.id)
         AND NOT EXISTS(SELECT 1 FROM validation_controllers v WHERE v.stream_id=s.id)
+        AND (NOT EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id)
+             OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id
+                 AND NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)))
     ), active AS (
     SELECT s.runner_id FROM eligible s WHERE
         EXISTS(SELECT 1 FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
@@ -123,6 +128,18 @@ mod relational_scheduler_query_tests {
         assert!(CAPACITY_SQL.contains("a.role IN ($2,'orchestrator')"));
     }
 
+    #[test]
+    fn stateless_deleted_intent_streams_are_excluded_before_counting_commands() {
+        let (eligible, active) = CAPACITY_SQL.split_once("), active AS (").unwrap();
+        assert!(eligible.contains("NOT EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id)"),
+            "Unassigned streams keep their existing capacity semantics");
+        assert!(eligible.contains("OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id"),
+            "A shared stream still counts when at least one linked intent remains");
+        assert!(eligible.contains("NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)"),
+            "A stream owned only by deleted intents cannot reserve capacity");
+        assert!(active.contains("FROM eligible s"), "Every active-state branch must use the filtered streams");
+    }
+
     // Database-backed regression: compile-checked, not run without permission
     // to start test databases. Fixtures are query-local, not persisted JSON.
     #[test]
@@ -150,6 +167,7 @@ mod relational_scheduler_query_tests {
                 ('current','orchestrator'),('foreign',''),('merger',$2::text)),
             tickets(id,project_id,status) AS (VALUES ('linked','p','discussion_running')),
             stream_tickets(stream_id,ticket_id) AS (VALUES ('old-b','linked'),('merging','linked')),
+            deleted_intents(ticket_id) AS (SELECT NULL::text WHERE false),
             scheduler_runs(stream_id,agent_id,prepare_id) AS
                 (SELECT NULL::text,NULL::text,NULL::text WHERE false), eligible AS (";
         let sql=CAPACITY_SQL.replacen("WITH eligible AS (",fixtures,1);
@@ -182,6 +200,7 @@ mod relational_scheduler_query_tests {
             validation_controllers AS (SELECT 's'||n AS stream_id FROM cases WHERE n&32<>0 AND n%3=2),
             tickets AS (SELECT 't'||n AS id,CASE WHEN n&128=0 THEN 'p' ELSE 'foreign' END AS project_id,
                 CASE WHEN n&16=0 THEN 'in_progress' WHEN n&256=0 THEN 'done' ELSE 'cancelled' END AS status FROM cases),
+            deleted_intents(ticket_id) AS (SELECT NULL::text WHERE false),
             stream_tickets AS (SELECT 's'||n AS stream_id,'t'||n AS ticket_id FROM cases WHERE n&8<>0
                 UNION ALL SELECT 's'||n,'t'||n FROM cases WHERE n&8<>0),
             commands AS (
@@ -539,7 +558,7 @@ fn export_portable_results(tx: &Transaction<'_>, project: ProjectId, since: u64)
         JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=r.agent_id
         JOIN command_workspaces w ON w.command_id=c.id
         WHERE t.project_id=$1 AND c.state='succeeded'
-          AND factory_intent_lifecycle(t.status) NOT IN ('validating','rework_queued','blocked','cancelled')
+          AND factory_intent_lifecycle(t.status) NOT IN ('validating','rework_queued','recovery_queued','cancelled')
           AND c.kind='run_agent'
           AND w.setup_source IN ($2,$3)
           AND c.rowid=(SELECT MAX(latest.rowid) FROM commands latest WHERE latest.stream_id=c.stream_id)
@@ -1171,7 +1190,7 @@ mod automatic_runner_tests {
         }
         let mut submit = SubmitTask {
             runner_selection: Some(IntentRunnerSelection { runner_id: Some(chosen) }),
-            include_project_knowledge: false, edit_token: None, draft: true, files: vec![],
+            include_project_knowledge: false, grill_me: None, edit_token: None, draft: true, files: vec![],
             task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None, prompt: "Pinned intent".into(), images: vec![] },
         };
@@ -1721,6 +1740,7 @@ impl Store {
                 let repo_skills = super::skills::for_ticket(&tx, tid, t.project_id)?;
                 let local_mcps = super::mcp::for_ticket(&tx, tid, t.project_id)?;
                 let followup = if discussion { None } else { super::intent_actions::implementation_followup(&tx, tid)? };
+                let has_followup = followup.is_some();
                 let prompt = if let Some(followup) = &followup {
                     format!("Continue this Intent from the current project state. The original request below is context; follow the latest user request where it differs.\n\nOriginal request:\n{prompt}\n\nLatest user request (including any attached files):\n{}", followup.prompt)
                 } else { prompt };
@@ -1756,7 +1776,6 @@ impl Store {
                              }
                              super::manual_sessions::start_discussion(&tx, &mut c, tid)?;
                          } else {
-                             let has_followup = followup.is_some();
                              if let Some(followup) = followup {
                                  spec.user_prompt = Some(followup.prompt);
                                  spec.images = followup.images;
@@ -1771,6 +1790,8 @@ impl Store {
                         if discussion {
                             ticket.status = TicketState::DiscussionPreparing;
                             ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
+                        } else if has_followup {
+                            ticket.routing_note.clear();
                         }
                         ticket.execution_command = Some(c.id);
                         save_ticket(&tx, &mut ticket)?;
@@ -1786,6 +1807,11 @@ impl Store {
                         tx.execute_batch("ROLLBACK TO scheduled_start")?;
                         let mut ticket = t.clone();
                         super::routing::note(&tx,&mut ticket,"Tokenbudget blockiert: Limit erreicht oder Verbrauch unvollstaendig. Projektverbrauch (u) und Tokenlimits (b) pruefen.")?;
+                    }
+                    Err(StoreError::Invalid(reason)) if has_followup => {
+                        tx.execute_batch("ROLLBACK TO scheduled_start")?;
+                        let mut ticket = t.clone();
+                        super::routing::note(&tx, &mut ticket, &format!("Implementer kann nicht starten: {reason}"))?;
                     }
                     Err(
                         StoreError::WorkConflict

@@ -92,7 +92,7 @@ fn answer_intent_clarification(tx: &Transaction<'_>, value: &mut Question, body:
          WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
         [payload["ticket_id"].as_str()])?.pop().ok_or(StoreError::WorkConflict)?;
     let source = ticket.execution_command.ok_or(StoreError::WorkConflict)?;
-    if value.state != QuestionState::Pending || ticket.draft || ticket.status.lifecycle() != TicketState::Blocked
+    if value.state != QuestionState::Pending || ticket.draft || ticket.status.lifecycle() != TicketState::RecoveryQueued
         || payload["source_command_id"] != source.to_string()
     {
         return Err(StoreError::WorkConflict);
@@ -220,7 +220,7 @@ impl Store {
                 let mut value = Question {
                     observed_unix_ms: None,
                     orchestration_note: if try_automatic && (external.kind == QuestionKind::Permission
-                        || super::question_orchestrator::can_check_form(&command, &external.payload)) {
+                        || super::question_orchestrator::can_check_form(&tx, &command, &external.payload)?) {
                         QUESTION_AUTOMATION_PENDING.into()
                     } else { String::new() },
                     id: QuestionId::new(),
@@ -253,7 +253,7 @@ impl Store {
                     continue;
                 }
                 if direct_proposal {
-                    let decision = match super::directs::stage_finish_proposal(&tx,&command,&value) {
+                    let decision = match super::directs::stage_follow_up_proposal(&tx,&command,&value) {
                         Ok(()) => "once",
                         Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::NotFound) => "reject",
                         Err(error) => return Err(error),
@@ -261,7 +261,8 @@ impl Store {
                     value.answer=Some(serde_json::json!({"decision":decision}));
                     value.answer_request=Some(RequestId::new());
                     value.state=QuestionState::AnswerQueued;
-                    value.orchestration_note="Direct-Abschlussvorschlag; keine Abschlussaktion ausgeführt.".into();
+                    value.orchestration_note=if decision=="once" {"Folge-Intent vorgeschlagen; noch nicht eingereiht."}
+                        else {"Folge-Intent-Vorschlag abgelehnt."}.into();
                     save(&tx,&mut value)?;
                     existing.push(value);
                     continue;
@@ -368,7 +369,7 @@ impl Store {
             if body.answer["decision"] == "once" {
                 let mut proposal=value.clone();
                 proposal.external.payload["resources"]=serde_json::json!(["intent_without_changes"]);
-                super::directs::stage_finish_proposal(tx,&command,&proposal)?;
+                super::directs::stage_follow_up_proposal(tx,&command,&proposal)?;
             }
         }
         value.answer = Some(body.answer.clone());

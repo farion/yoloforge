@@ -267,6 +267,15 @@ fn progress(
     }
 }
 
+fn validate_projected_prompt(message: &serde_json::Value, text: &str, spec: &AgentSpec) -> Result<()> {
+    ensure!(message["text"] == text && message["type"] == "user", "Projected prompt differs");
+    ensure!(spec.images.is_empty() || message["metadata"]["factory_images"] == image_digest(&spec.images),
+        "Projected image prompt differs");
+    ensure!(spec.files.is_empty() || message["metadata"]["factory_files"] == files_digest(&spec.files),
+        "Projected file prompt differs");
+    Ok(())
+}
+
 pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>) -> Result<AgentProgress> {
     ensure!(!record.inputs_purged, "Ein gelöschter Auftrag darf nicht erneut ausgeführt werden");
     // Keep the last confirmed question snapshot across polls and restarts.
@@ -441,7 +450,7 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
         {
             eprintln!("OpenCode continuation {} stopped before prompt submission: {error:#}", command.id);
             Ok(progress(&command, AgentPhase::Failed,
-                factory_protocol::releases::CONTINUATION_NOT_SENT))
+                format!("{}\nUrsache: {error:#}", factory_protocol::releases::CONTINUATION_NOT_SENT)))
         }
         Err(error) => {
             eprintln!("OpenCode reconciliation for {}: {error:#}", command.id);
@@ -452,6 +461,31 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             ))
         }
     }
+}
+
+async fn continuation_busy(client: &OpenCodeClient, command: &RunnerCommand) -> Result<Option<AgentProgress>> {
+    let session = command.session_id();
+    Ok(client.active(&session).await?.then(|| progress(command, AgentPhase::Starting,
+        format!("OpenCode bearbeitet den vorherigen Auftrag in {session}. Der Folgeprompt wurde noch nicht gesendet."))))
+}
+
+async fn refresh_session_questions(client: &OpenCodeClient, record: &mut Record) -> Result<usize> {
+    let session = record.command.session_id();
+    let mut questions = Vec::new();
+    for (kind, resource) in [(QuestionKind::Form, "form"), (QuestionKind::Permission, "permission")] {
+        let items = client.session_items(&session, resource).await?;
+        for payload in items.as_array().context("Invalid native question list")? {
+            questions.push(ExternalQuestion {
+                kind,
+                external_id: payload["id"].as_str().context("Question ID missing")?.into(),
+                payload: payload.clone(),
+            });
+        }
+    }
+    crate::questions::retain_waiting_questions(record, client, &mut questions).await?;
+    let waiting = questions.len();
+    record.question_snapshot = Some(questions);
+    Ok(waiting)
 }
 
 /// Read-only sampling. A failed read must leave the previous durable sample untouched.
@@ -610,6 +644,7 @@ async fn advance(
         .agent_spec
         .as_ref()
         .context("Agent specification missing")?;
+    let manual_session = factory_protocol::directs::is_manual_role(&spec.role);
     let mut mcp_names = spec.local_mcps.iter().map(crate::local_mcp::name).collect::<Result<Vec<_>>>()?;
     let remote_names = spec.remote_mcps.iter().map(crate::local_mcp::remote_name).collect::<Result<Vec<_>>>()?;
     mcp_names.extend(remote_names.iter().cloned());
@@ -731,11 +766,11 @@ async fn advance(
             "Session created; prompt not submitted yet",
         ));
     };
+    let model_matches = session["model"]["providerID"] == *provider && session["model"]["id"] == *model;
     ensure!(
         session["id"] == session_id
             && session["metadata"]["factory_command"] == command.session_root().to_string()
-            && session["model"]["providerID"] == *provider
-            && session["model"]["id"] == *model,
+            && (model_matches || spec.continuation.is_some() && !execution.prompt_attempted),
         "Session identity changed"
     );
     if !execution.matches_session_directory(&command, &session) {
@@ -751,14 +786,33 @@ async fn advance(
         }
         anyhow::bail!("OpenCode session directory no longer matches the pinned worktree");
     }
+    let mut scoped_mcp_update = false;
     if !execution.prompt_attempted {
         let observed = session.get("permissions").filter(|value| !value.is_null());
+        let scope = managed_mcp_denials();
+        let guarded = observed.and_then(|rules| rules.as_array()).is_some_and(|rules| rules.starts_with(&scope));
+        if guarded && args.managed_opencode.is_some() && !spec.read_only && !spec.discussion {
+            prepend_mcp_denials(&mut permissions, &scope);
+        }
         if !spec.discussion && (args.managed_opencode.is_some() || spec.repo_skills.is_some() || !skill_names.is_empty() || !mcp_names.is_empty())
             && permissions.as_ref() != observed
         {
-            if args.managed_opencode.is_some()
-                && continuation_permission_upgrade(spec, &skill_names, &mcp_names, observed)
-            {
+            let mcp_change = if let Some(continuation) = &spec.continuation {
+                let previous = journal.record(continuation.previous_command_id)?;
+                let prior = previous.as_ref().filter(|prior| prior.command.session_root() == command.session_root()
+                    && prior.command.stream_id == command.stream_id && prior.command.runner_id == command.runner_id
+                    && prior.command.ownership_epoch == command.ownership_epoch && prior.archive.finished)
+                    .and_then(|prior| prior.command.agent_spec.as_ref());
+                if let Some(prior) = prior.filter(|prior| !prior.read_only && !spec.read_only) {
+                    let mut old = prior.local_mcps.iter().map(crate::local_mcp::name).collect::<Result<Vec<_>>>()?;
+                    old.extend(prior.remote_mcps.iter().map(crate::local_mcp::remote_name).collect::<Result<Vec<_>>>()?);
+                    mcp_permission_change(&old, &mcp_names, observed, permissions.as_ref())
+                } else { false }
+            } else { false };
+            if args.managed_opencode.is_some() && mcp_change {
+                if !guarded { prepend_mcp_denials(&mut permissions, &scope); }
+                scoped_mcp_update = true;
+            } else if args.managed_opencode.is_some() && continuation_permission_upgrade(spec, &skill_names, &mcp_names, observed) {
                 client.set_session_permissions(&session_id, permissions.as_ref().context("Managed permissions missing")?).await?;
             } else {
                 return Ok(progress(&command, AgentPhase::Failed, "OpenCode meldet abweichende Integrationsfreigaben; kein Prompt gesendet"));
@@ -877,12 +931,21 @@ async fn advance(
             let unsent = !prior.prompt_attempted
                 && previous.command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
                 && matches!(&previous.result, Some(CommandOutput::Agent { agent })
-                    if agent.summary == factory_protocol::releases::CONTINUATION_NOT_SENT);
+                    if agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT));
             ensure!(previous.archive.finished || unsent, "Continuation predecessor archive is incomplete");
-            ensure!(
-                !client.active(&session_id).await?,
-                "Session already active before continuation"
-            );
+            let waiting = refresh_session_questions(client, record).await?;
+            tokio::task::block_in_place(|| journal.save(record))?;
+            if let Some(progress) = continuation_busy(client, &command).await? {
+                // The predecessor can be active precisely because a native
+                // factory_handoff permission is awaiting its automatic reply.
+                // Keep delivering questions while the next prompt is unsent;
+                // otherwise both sides wait forever.
+                return Ok(progress);
+            }
+            if waiting > 0 {
+                return Ok(progress(&command, AgentPhase::Starting,
+                    format!("OpenCode hat {waiting} offene Fragen oder Tool-Freigaben in {session_id}. Der Folgeprompt wurde noch nicht gesendet.")));
+            }
             for kind in ["inbox", "form", "permission"] {
                 ensure!(
                     client
@@ -911,6 +974,16 @@ async fn advance(
                 "Previous assistant missing"
             );
             record.agent.as_mut().unwrap().previous_assistant = previous_assistant;
+            if scoped_mcp_update {
+                client.set_session_permissions(&session_id, permissions.as_ref().context("Managed permissions missing")?).await?;
+            }
+            if !model_matches {
+                let prior_spec = previous.command.agent_spec.as_ref().context("Previous model missing")?;
+                ensure!(session["model"]["providerID"] == prior_spec.profile.provider_id
+                    && session["model"]["id"] == prior_spec.profile.model_id,
+                    "OpenCode model is neither the previous nor the selected model");
+                client.set_session_model(&session_id, provider, model).await?;
+            }
         }
         if spec.discussion && session.get("permissions") != permissions.as_ref() {
             ensure!(spec.continuation.is_some(), "OpenCode did not apply discussion permissions");
@@ -984,9 +1057,20 @@ async fn advance(
             )
             .await?;
         record.agent.as_mut().unwrap().recovery=None;
+        if manual_session {
+            // The POST receipt is for the inbox, not delivery. Check the exact
+            // message now, so a running turn needn't wait for another Runner poll.
+            if let Some(message) = client.message(&session_id, &message_id).await? {
+                validate_projected_prompt(&message, &prompt, spec)?;
+                return Ok(progress(&command, AgentPhase::Running, "OpenCode received the prompt"));
+            }
+            return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet auf Zustellung durch OpenCode"));
+        }
         return Ok(progress(
             &command,
-            if restartable_controller(spec) {AgentPhase::Starting} else {AgentPhase::Running},
+            if restartable_controller(spec) {
+                AgentPhase::Starting
+            } else { AgentPhase::Running },
             "Prompt durably admitted",
         ));
     }
@@ -997,20 +1081,7 @@ async fn advance(
         .and_then(|v| v.as_f64());
     let mut prompt_queued = false;
     let admitted = if let Some(message) = &message {
-        ensure!(
-            message["text"] == execution.input_prompt.as_deref().unwrap_or(&spec.prompt) && message["type"] == "user",
-            "Projected prompt differs"
-        );
-        ensure!(
-            spec.images.is_empty()
-                || message["metadata"]["factory_images"] == image_digest(&spec.images),
-            "Projected image prompt differs"
-        );
-        ensure!(
-            spec.files.is_empty()
-                || message["metadata"]["factory_files"] == files_digest(&spec.files),
-            "Projected file prompt differs"
-        );
+        validate_projected_prompt(message, execution.input_prompt.as_deref().unwrap_or(&spec.prompt), spec)?;
         true
     } else {
         let inbox = client.session_items(&session_id, "inbox").await?;
@@ -1039,27 +1110,7 @@ async fn advance(
         }
         false
     };
-    let forms = client.session_items(&session_id, "form").await?;
-    let permissions = client.session_items(&session_id, "permission").await?;
-    let mut questions = Vec::new();
-    for (kind, items) in [
-        (QuestionKind::Form, &forms),
-        (QuestionKind::Permission, &permissions),
-    ] {
-        for payload in items.as_array().unwrap() {
-            questions.push(ExternalQuestion {
-                kind,
-                external_id: payload["id"]
-                    .as_str()
-                    .context("Question ID missing")?
-                    .into(),
-                payload: payload.clone(),
-            });
-        }
-    }
-    crate::questions::retain_waiting_questions(record, client, &mut questions).await?;
-    let waiting = questions.len();
-    record.question_snapshot = Some(questions);
+    let waiting = refresh_session_questions(client, record).await?;
     if admitted {
         if let Some((factory, registration)) = factory {
             if let Some(next) = poll_followup(factory, registration, record, false).await? {
@@ -1099,8 +1150,15 @@ async fn advance(
             process_steering(factory, registration, record, client, &session_id).await;
         }
     }
+    if manual_session && prompt_queued {
+        record_idle_observation(journal, record, false)?;
+        return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet in der OpenCode-Warteschlange"));
+    }
     if waiting > 0 {
         record_idle_observation(journal, record, false)?;
+        if manual_session && !admitted {
+            return Ok(progress(&command, AgentPhase::Starting, "Wartet auf den Prompt im OpenCode-Verlauf"));
+        }
         return Ok(progress(
             &command,
             AgentPhase::WaitingInput,
@@ -1109,6 +1167,9 @@ async fn advance(
     }
     if client.active(&session_id).await? {
         record_idle_observation(journal, record, false)?;
+        if manual_session && !admitted {
+            return Ok(progress(&command, AgentPhase::Starting, "Wartet auf den Prompt im OpenCode-Verlauf"));
+        }
         return Ok(progress(
             &command,
             AgentPhase::Running,
@@ -1202,6 +1263,9 @@ async fn advance(
                         .is_some_and(|(reply, prompt)| reply >= prompt)
             );
     if current_reply && session["outcome"] == "failed" {
+        if client.active(&session_id).await? {
+            return Ok(progress(&command, AgentPhase::Running, "OpenCode execution active"));
+        }
         if last.is_some_and(transient_provider_failure) {
             return Ok(progress(&command, AgentPhase::Failed,
                 PROVIDER_INTERRUPTED_SUMMARY));
@@ -1229,6 +1293,11 @@ async fn advance(
                 .join("\n");
             if !final_response_follows_form(last, &summary, crate::questions::last_form_reply_boundary(record)) {
                 return settle_inactive(journal, record, client, &command).await;
+            }
+            // Session and message reads are not atomic. A turn can resume
+            // between the first active read and this terminal response.
+            if client.active(&session_id).await? {
+                return Ok(progress(&command, AgentPhase::Running, "OpenCode execution active"));
             }
             // Byte-bound the wire result without splitting UTF-8 characters.
             let mut end = summary.len().min(24000);
@@ -1385,6 +1454,37 @@ fn final_response_follows_form(message: &serde_json::Value, summary: &str, bound
     })
 }
 
+fn managed_mcp_denials() -> Vec<serde_json::Value> {
+    ["yf-", "yfr-"].into_iter().flat_map(|prefix| [
+        serde_json::json!({"action":format!("{prefix}*_*"),"resource":"*","effect":"deny"}),
+        serde_json::json!({"action":"opencode_list_mcp_resources","resource":format!("{prefix}*"),"effect":"deny"}),
+        serde_json::json!({"action":"opencode_read_mcp_resource","resource":format!("{prefix}*"),"effect":"deny"}),
+    ]).collect()
+}
+
+fn prepend_mcp_denials(permissions: &mut Option<serde_json::Value>, scope: &[serde_json::Value]) {
+    let mut rules = scope.to_vec();
+    if let Some(serde_json::Value::Array(existing)) = permissions.take() { rules.extend(existing); }
+    *permissions = Some(serde_json::Value::Array(rules));
+}
+
+fn mcp_permission_change(old: &[String], new: &[String], observed: Option<&serde_json::Value>, desired: Option<&serde_json::Value>) -> bool {
+    fn split(names: &[String], rules: Option<&serde_json::Value>) -> Option<Vec<serde_json::Value>> {
+        let scope = factory_opencode::session_permissions(false, None, &[], names, false);
+        let rules = match rules { Some(rules) => rules.as_array()?.as_slice(), None => &[] };
+        let denials = managed_mcp_denials();
+        let mut rules = rules.strip_prefix(denials.as_slice()).unwrap_or(rules).to_vec();
+        if let Some(scope) = scope.as_ref().and_then(|rules| rules.as_array()) {
+            for rule in scope {
+                let position = rules.iter().position(|candidate| candidate == rule)?;
+                rules.remove(position);
+            }
+        }
+        Some(rules)
+    }
+    old != new && split(old,observed).zip(split(new,desired)).is_some_and(|(old,new)| old == new)
+}
+
 fn continuation_permission_upgrade(
     spec: &AgentSpec,
     skills: &[String],
@@ -1422,6 +1522,79 @@ fn continuation_permission_upgrade(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn active_predecessor_is_not_failed_interrupted_or_given_another_prompt() {
+        use axum::{routing::get, Json, Router};
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let command: RunnerCommand = serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(), "stream_id":StreamId::new(), "runner_id":RunnerId::new(),
+            "ownership_epoch":1, "kind":"run_agent", "state":"accepted", "created_unix_ms":1,
+            "agent_spec":{"prompt":"Continue existing work", "profile":ExecutionProfile::default()}
+        })).unwrap();
+        let session = command.session_id();
+        let active = Arc::new(AtomicBool::new(true));
+        let observed = active.clone();
+        let permission = serde_json::json!({"id":"per_handoff","action":FACTORY_HANDOFF_ACTION,
+            "source":{"type":"tool","messageID":"msg_previous","id":"call_handoff"},
+            "resources":["call_handoff"],"metadata":{"factory_handoff":{}}});
+        let endpoint = format!("/api/session/{session}");
+        let app = Router::new().route(&format!("{endpoint}/form"),
+            get(|| async { Json(serde_json::json!({"data":[]})) }))
+        .route(&format!("{endpoint}/permission"),
+            get(move || { let permission = permission.clone();
+                async move { Json(serde_json::json!({"data":[permission]})) } }))
+        .route("/api/session/active", get(move || {
+            let data = if observed.load(Ordering::SeqCst) {
+                serde_json::json!({session.clone(): {}})
+            } else { serde_json::json!({}) };
+            async move { Json(serde_json::json!({"data":data})) }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = OpenCodeClient::from_credentials(
+            format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(&dir.path().join("journal.db"), "http://localhost:7432", command.runner_id).unwrap();
+        let mut record = journal.receive(command.clone()).unwrap();
+        for _ in 0..3 {
+            let result = continuation_busy(&client, &command).await.unwrap().unwrap();
+            assert_eq!(result.phase, AgentPhase::Starting);
+            assert!(result.summary.contains(&command.session_id()));
+            assert_eq!(refresh_session_questions(&client, &mut record).await.unwrap(), 1);
+            let question = &record.question_snapshot.as_ref().unwrap()[0];
+            assert_eq!(question.payload["action"], FACTORY_HANDOFF_ACTION);
+            assert_eq!(question.payload["source"]["messageID"], "msg_previous");
+            assert!(record.agent.is_none(), "No prompt/session admission may be fabricated");
+        }
+        active.store(false, Ordering::SeqCst);
+        assert!(continuation_busy(&client, &command).await.unwrap().is_none());
+        assert_eq!(refresh_session_questions(&client, &mut record).await.unwrap(), 1,
+            "A native restart must not hide the permission that still needs its automatic reply");
+        server.abort();
+    }
+
+    #[test]
+    fn mcp_change_requires_known_prior_scope_and_preserves_other_rules() {
+        let names = |name: &str| vec![name.to_owned()];
+        let old = names("old");
+        let new = names("new");
+        let extra = serde_json::json!({"action":"shell","resource":"*","effect":"ask"});
+        let permissions = |names: &[String]| {
+            let mut rules = factory_opencode::session_permissions(false,None,&[],names,true).unwrap();
+            rules.as_array_mut().unwrap().push(extra.clone());
+            rules
+        };
+        assert!(mcp_permission_change(&old,&new,Some(&permissions(&old)),Some(&permissions(&new))));
+        assert!(mcp_permission_change(&old,&[],Some(&permissions(&old)),Some(&permissions(&[]))));
+        let mut guarded = Some(permissions(&old));
+        prepend_mcp_denials(&mut guarded, &managed_mcp_denials());
+        assert!(mcp_permission_change(&old,&[],guarded.as_ref(),Some(&permissions(&[]))));
+        assert!(!mcp_permission_change(&old,&new,Some(&permissions(&new)),Some(&permissions(&new))));
+        let mut unrelated = permissions(&old);
+        unrelated.as_array_mut().unwrap().pop();
+        assert!(!mcp_permission_change(&old,&new,Some(&unrelated),Some(&permissions(&new))));
+    }
     use axum::{
         extract::{Request, State},
         response::IntoResponse,
@@ -1586,7 +1759,7 @@ mod tests {
         } else if path == "/api/model/default" {
             json!({"location":{"directory":"/prepared"},"data":{"providerID":"openai","id":if mode==0 {"test"}else{"changed-default"}}})
         } else if path == "/api/session/active" {
-            if matches!(mode, 6 | 15 | 17) {
+            if matches!(mode, 6 | 15 | 17 | 24) {
                 json!({"data":{id.clone():{}}})
             } else {
                 json!({"data":{}})
@@ -1609,10 +1782,10 @@ mod tests {
             return axum::http::StatusCode::NOT_FOUND.into_response();
         } else if path.ends_with("/inbox") && mode == 7 {
             json!({"data":[{"id":"msg_pending"}]})
-        } else if path.ends_with("/inbox") && mode == 16 {
+        } else if path.ends_with("/inbox") && matches!(mode, 16 | 24) {
             json!({"data":[{"id":agent_message_id(fake.command.id),"payload":{"text":spec.prompt}}]})
         } else if path.ends_with(&format!("/message/{}", agent_message_id(fake.command.id))) {
-            if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21 | 22) {
+            if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 24) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
             json!({"data":{"type":"user","text":if mode==3 {"different"} else {&spec.prompt}}})
@@ -1662,12 +1835,20 @@ mod tests {
         reconcile_case(false, None, true).await;
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn manual_prompt_stays_starting_until_its_own_message_is_delivered() {
+        for role in [factory_protocol::directs::ROLE, factory_protocol::releases::AGENT_ROLE] {
+            reconcile_case(false, Some(role), false).await;
+        }
+    }
+
     async fn reconcile(automatic_model: bool, controller_role: Option<&str>) {
         reconcile_case(automatic_model, controller_role, false).await;
     }
 
-    async fn reconcile_case(automatic_model: bool, controller_role: Option<&str>, initial_worker: bool) {
-        let reviewer=controller_role.is_some();
+    async fn reconcile_case(automatic_model: bool, role: Option<&str>, initial_worker: bool) {
+        let manual = role.is_some_and(factory_protocol::directs::is_manual_role);
+        let reviewer = role.is_some() && !manual;
         let dir = tempfile::tempdir().unwrap();
         let runner = RunnerId::new();
         let stream = StreamId::new();
@@ -1716,10 +1897,10 @@ mod tests {
             created_unix_ms: 1,
         };
         let mode = Arc::new(AtomicUsize::new(0));
-        if reviewer {
+        if let Some(role) = role {
             let spec=command.agent_spec.as_mut().unwrap();
-            spec.role=controller_role.unwrap().into();
-            spec.read_only=true;
+            spec.role=role.into();
+            spec.read_only=reviewer;
         }
         let posts = Arc::new(AtomicUsize::new(0));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1802,6 +1983,15 @@ mod tests {
         };
         record.command.agent_progress=Some(progress(&record.command,AgentPhase::Running,"Native execution confirmed"));
         journal.save(&record).unwrap();
+        if manual {
+            for (native_mode, phase) in [(24, AgentPhase::Starting), (17, AgentPhase::Starting), (15, AgentPhase::Running)] {
+                mode.store(native_mode, Ordering::SeqCst);
+                assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, phase);
+            }
+            assert_eq!(posts.load(Ordering::SeqCst), 0);
+            server.abort();
+            return;
+        }
         if initial_worker {
             mode.store(18, Ordering::SeqCst);
             assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, AgentPhase::Starting);

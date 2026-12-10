@@ -836,6 +836,18 @@ impl FactoryClient {
             .header(RUNNER_HEADER, registration.to_string()).send().await).await
     }
 
+    pub async fn agent_session_deletion(&self, runner: RunnerId, registration: RegistrationId)
+        -> Result<Option<project_agents::SessionDeletion>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/agent-session-deletions", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+    }
+
+    pub async fn report_agent_session_deletion(&self, runner: RunnerId, registration: RegistrationId,
+        root: CommandId, report: &project_agents::DeletionReport) -> Result<(), ClientError> {
+        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/agent-session-deletions/{root}", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(report).send().await).await
+    }
+
     pub async fn input_purge_status(
         &self, ticket: TicketId,
     ) -> Result<input_purges::InputPurgeStatus, ClientError> {

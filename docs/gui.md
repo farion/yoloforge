@@ -198,9 +198,8 @@ Die Breadcrumb bleibt als Seitenüberschrift erhalten. Die Inhaltsbereiche
 wiederholen den Seitentitel nicht; fachliche Unterüberschriften und Dialogtitel
 bleiben bestehen.
 
-Im ersten Tab liegt die Verwaltung. Die Sidebar enthält Projektwahl,
-**+ Aufgabe**, Aufgaben, Fragen, Sessions, Orchestrator und Supervisor. Overview,
-Benachrichtigungen, Infrastructure, Runner und Diagnose bilden darunter den globalen Factory-Bereich.
+Im ersten Tab liegt die Verwaltung. Im Projektmenü steht **Overview** direkt
+über **Intents**. **Infrastructure** und **Log** bleiben im globalen Factory-Bereich.
 Das Hauptmenü ist 300 pt breit, seine gleich breiten Zeilen haben passende
 Phosphor-Icons und kompakte 4-pt-Abstände. Die Tabs im Gesamtheader zeigen ein
 Fabrik-Icon für die Factory und das OpenCode-Terminal-Icon für Sessions.
@@ -211,7 +210,8 @@ werden keine ganzen Tabs seitenweise ausgetauscht.
 Bei zugeordneten OpenCode-Sessions beginnt der Tabtitel mit der Intent-Nummer
 und dem Intent-Titel (`YOLO-123: …`). Ist die Session aktiv, steht derselbe
 Titel auch im Fenstertitel.
-Das Zahnrad rechts im Footer öffnet **Factory-Einstellungen** als Dialog mit
+Links unten im Factory-Menü öffnet **Factory-Settings** direkt unter
+**Infrastructure** den Einstellungsdialog mit
 derselben Kopfzeilenstruktur, Schließen-X und Bereichsnavigation wie die
 Projekteinstellungen:
 links **Modell-Anbieter**, **Default-Modelle**, **Skills**, **MCPs** sowie
@@ -292,25 +292,25 @@ Beschreibung aus der `SKILL.md`. Eine neue Version überschreibt die
 alte nicht. In den **Erweiterten Projekteinstellungen → Skills**
 wählt man pro Factory-Skill genau eine Version für den Implementer.
 
-Im Footer öffnet links das Connect-Icon die **Verbindungsübersicht** mit einer
+Im globalen Header öffnet die Factory-Anzeige die **Verbindungsübersicht** mit einer
 Statusgrafik für Desktop und Factory sowie den direkten Aktionen
 **Trennen** bzw. **Verbinden…** und **Lokale Factory**.
-Die Desktop-Version steht neben dem Zahnrad unten rechts.
+Runner-Symbole pulsieren bei laufender Arbeit oder einem aktiven Release,
+solange der Runner online ist. Die Aktivität kommt aus dem globalen Presence-Abruf
+und bleibt beim Wechsel zwischen Overview, Synchronisierung und anderen Ansichten sichtbar.
+Ein Klick auf die GUI-Version links unten öffnet den **About**-Dialog.
 
-### Factory Overview
+### Projekt-Overview
 
-**Benachrichtigungen** steht direkt unter **Overview** im Factory-Menü.
-Der Zähler zeigt ungelesene Meldungen; der bisherige Meldungsbutton im Kopfbereich entfällt.
-
-**Overview** ist der erste Eintrag unter FACTORY und zeigt den lebenden Aufgabenfluss:
+**Overview** zeigt den Aufgabenfluss des ausgewählten Projekts:
 Orchestrator, Implementer, Validierung und Warten auf Abnahme. Beim Orchestrator zeigt
 der Kartenstatus, ob ein Intent eingereiht ist, vorbereitet wird oder auf eine
 Session wartet. Unter Validierung unterscheidet der Status zwischen Prüfung und
 Übernahme, ohne Reviewer und Merger im Ablauf zusammenzulegen.
-Standardmäßig werden alle Projekte
-angezeigt; ein Filter beschränkt die Ansicht auf das aktuell ausgewählte Projekt.
-Rechts im Menüeintrag zeigt ein Ladeindikator aktive Arbeit in der gesamten Factory,
-auch wenn eine andere Seite oder ein anderes Projekt ausgewählt ist. Bloßes Warten
+Ein Projektwechsel aktualisiert die Karten, Spaltenzähler und das Statussymbol
+im Menü. Das blaue Zahnrad für aktive Arbeit hat Vorrang vor dem Abnahmehäkchen,
+auch wenn eine andere Seite geöffnet ist. Rückfragen und Fehler haben weiterhin
+Vorrang vor dem Zahnrad. Bloßes Warten
 in der Queue oder auf eine Rückfrage sowie der Offline-Modus lösen ihn nicht aus.
 Aufgabenkarten heben sich mit blauer Fläche und einem blauen Seitenakzent von
 den neutralen Stationsköpfen ab. Sie tragen Phosphor-Icon, blaue Ticket-ID-Pill,
@@ -318,12 +318,11 @@ Titel und farbig gefüllte Status-Pill. Das Projekt ergibt sich aus der Ticket-I
 sein vollständiger Name bleibt im Tooltip verfügbar. Die ID-Farbe kennzeichnet die
 Aufgabe, nicht ihren Status: Entwürfe sind violett markiert, eingereihte/aktive
 Aufgaben blau, Rückfragen und Wartezustände gelb, Fehler rot und Erfolge grün.
-Der Spaltenkopf zählt alle Intents dieser Station im gewählten Projektfilter,
-unabhängig von der gerade geladenen Seite. Auf dem Desktop sind pro Station
-zunächst bis zu fünf Karten sichtbar; der Stapel klappt die restlichen Karten
-der aktuellen Seite auf. „Nächste Seite“ lädt ältere Intents, „Erste Seite“
-kehrt zu den neuesten zurück. Rückfragen, Fehler und aktive Intents stehen
-auf der Seite vor gewöhnlichen Warteschlangeneinträgen.
+Der Spaltenkopf zählt alle Intents dieser Station im ausgewählten Projekt.
+Auf dem Desktop sind pro Station zunächst bis zu drei Karten sichtbar; der
+Stapel klappt alle übrigen Karten der Station auf. Auf Android lässt sich jede
+Station vertikal scrollen. Die Overview hat keine Seitenschalter. Rückfragen,
+Fehler und aktive Intents stehen vor gewöhnlichen Warteschlangeneinträgen.
 
 Rückfragen bleiben an ihrer Ausführungsstation mit gelbem Rückfrage-Icon und
 pulsierendem Rand; Fehler bleiben sichtbar. Technisch abgeschlossene Intents
@@ -419,14 +418,17 @@ Projektzuordnung und eine aktualisierte, verwaltete OpenCode-Installation.
 
 Ein Direct benutzt einen eigenen Arbeitsbereich und erzeugt für seine Prompts
 keine Intents. Berechtigungen werden direkt im Tab entschieden. Das Tool
-`factory_save_intent` kann einen Entwurf anlegen oder einen formatierten
-Intent zur Bestätigung vorlegen: Erst **Intent einreihen** gibt den Auftrag an
-die Factory weiter. Orchestrator und Supervisor werten das Direct selbst nicht aus.
+`factory_propose_follow_up_intent` kann einen Folge-Intent vorschlagen. Über
+**Folge-Intent erstellen …** im Session-Menü lässt er sich bearbeiten, als
+Entwurf speichern oder einreihen. Das Direct und sein Arbeitsstand bleiben
+dabei erhalten. Orchestrator und Supervisor werten das Direct selbst nicht aus.
+Directs und der Projekt-Engineer belegen keine Factory-Scheduler-Slots. Sobald
+OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns
+steht **Überlege …** mit laufender Animation, danach **Eingabe nötig** in Gelb.
 
-Das Tab-X schließt nur die Ansicht. **Direct archivieren** lässt einen bereits
-angenommenen Prompt fertiglaufen, einschließlich ausstehender Freigaben.
-Im Archiv lässt sich das Direct mit demselben Verlauf, Runner, Modell und
-denselben MCPs wieder reaktivieren.
+Das Tab-X schließt nur die Ansicht. Das Direct bleibt für weitere Prompts
+verfügbar, bis du es ausdrücklich löschst. Bereits archivierte Directs aus
+älteren Versionen bleiben als Verlauf lesbar.
 
 ### Projekte
 

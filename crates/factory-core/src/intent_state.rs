@@ -6,6 +6,14 @@ pub enum IntentOverviewColumn { Orchestrator, Implementer, Validation, Completed
 
 include!(concat!(env!("OUT_DIR"),"/intent_states.rs"));
 
+// V3 only removes a state. Every state emitted by this server is readable by
+// V2 clients; accepting their capability does not admit removed state values.
+pub const PREVIOUS_INTENT_STATE_CAPABILITY: &str = "typed-intent-state-v2";
+
+pub fn supports_intent_state_capability(capability: &str) -> bool {
+    capability == INTENT_STATE_CAPABILITY || capability == PREVIOUS_INTENT_STATE_CAPABILITY
+}
+
 impl TicketState {
     pub fn permits(self,action:&str)->bool {self.actions().split(',').any(|allowed|allowed==action)}
     pub fn visible_overview_column(self) -> Option<IntentOverviewColumn> {
@@ -27,13 +35,21 @@ impl TicketState {
     pub const fn completed(self)->bool {matches!(self.lifecycle(),Self::Done)}
     pub const fn blocks_implementation_prompt(self) -> bool {
         matches!(self.overview(), IntentOverviewColumn::Validation)
-            && !matches!(self.lifecycle(), Self::Blocked)
+            && !matches!(self.lifecycle(), Self::RecoveryQueued)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn removing_a_state_does_not_lock_existing_clients_out_of_updates() {
+        assert!(supports_intent_state_capability(INTENT_STATE_CAPABILITY));
+        assert!(supports_intent_state_capability(PREVIOUS_INTENT_STATE_CAPABILITY));
+        assert!(!supports_intent_state_capability("typed-intent-state-v1"));
+        assert!(!supports_intent_state_capability(""));
+        assert_eq!(TicketState::parse("blocked"), None);
+    }
     #[test]
     fn every_state_has_one_column_and_round_trips_without_text_notes() {
         assert!(TicketState::ALL.len()>9);
@@ -60,13 +76,28 @@ mod tests {
 
     #[test]
     fn removed_state_aliases_are_rejected_by_both_parsers() {
-        for removed in ["target_main_blocked", "discussion_uncertain", "implementation_uncertain"] {
+        for removed in ["blocked", "target_main_blocked", "discussion_uncertain", "implementation_uncertain"] {
             assert_eq!(TicketState::parse(removed), None);
             assert!(serde_json::from_value::<TicketState>(serde_json::json!(removed)).is_err());
             assert!(!TicketState::ALL.iter().any(|state| state.code() == removed));
         }
         assert_eq!(TicketState::parse("target_main_pending"), Some(TicketState::TargetMainPending));
         assert!(!TicketState::TargetMainPending.requires_attention());
+    }
+
+    #[test]
+    fn queued_recovery_is_automatic_and_keeps_manual_recovery_actions() {
+        let state = TicketState::RecoveryQueued;
+        assert_eq!(state.lifecycle(), state);
+        assert_eq!(state.overview(), IntentOverviewColumn::Orchestrator);
+        assert_eq!(state.pill_status(), "technical");
+        assert!(!state.requires_attention());
+        for action in ["retry", "prompt", "manual", "cancel"] {
+            assert!(state.permits(action), "{action}");
+        }
+        assert!(!state.permits("answer"));
+        assert!(!TicketState::ValidationBlocked.blocks_implementation_prompt());
+        assert!(TicketState::Validating.blocks_implementation_prompt());
     }
 
     #[test]

@@ -29,7 +29,6 @@ pub fn timestamp(ms: u64) -> String {
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 pub enum Page {
-    #[default]
     #[serde(alias = "Questions", alias = "Notifications")]
     Tasks,
     #[serde(alias = "Directs")]
@@ -47,6 +46,7 @@ pub enum Page {
     // Preserve the former saved Overview destination.
     #[serde(rename = "Overview", alias = "Infrastructure", alias = "Runners")]
     Infrastructure,
+    #[default]
     #[serde(rename = "FactoryOverview")]
     Overview,
 }
@@ -79,15 +79,15 @@ impl Page {
             Self::Tasks => crate::tr!("Intents"),
             Self::Sessions => "Directs",
             Self::Releases => crate::tr!("Releases"),
-            Self::ProjectActivity => crate::tr!("Projektaktivität"),
+            Self::ProjectActivity => crate::tr!("Agenten"),
             Self::Synchronization => crate::tr!("Synchronisierung"),
             Self::Reviewer => "Reviewer",
             Self::Orchestrator => "Orchestrator",
             Self::Supervisor => "Supervisor",
             Self::Memorizer => "Memorizer",
-            Self::Merger => "Merger",
+            Self::Merger => "Integrator",
             Self::Diagnostics => "Log",
-            Self::Settings => crate::tr!("Einstellungen"),
+            Self::Settings => crate::tr!("Factory-Einstellungen"),
             Self::Overview => "Overview",
             Self::Infrastructure => "Infrastructure",
         }
@@ -95,8 +95,7 @@ impl Page {
     pub fn global(self) -> bool {
         matches!(
             self,
-            Self::Overview
-                | Self::Infrastructure
+            Self::Infrastructure
                 | Self::Diagnostics
                 | Self::Settings
         )
@@ -193,7 +192,7 @@ pub(crate) fn intent_runs<'a>(s: &'a Snapshot, t: &Ticket) -> Vec<&'a RunnerComm
     let mut runs: Vec<_> = s.commands.iter().filter(|c| c.kind == CommandKind::RunAgent
         && (Some(c.id) == routing || Some(c.id) == t.execution_command
             || c.agent_spec.as_ref().is_some_and(|a| a.review_of == Some(t.id))
-            || (matches!(intent_run_role(c), "Implementer" | "Merger" | "Git Merge") && s.streams.iter()
+            || (matches!(intent_run_role(c), "Implementer" | "Integrator" | "Git Merge") && s.streams.iter()
                 .any(|stream| stream.id == c.stream_id && stream.ticket_ids.contains(&t.id)))))
         .collect();
     runs.sort_by_key(|c| (c.created_unix_ms, c.id));
@@ -293,6 +292,30 @@ pub(crate) fn visible_routing_note(t: &Ticket) -> Option<&str> {
     // this text nor its visibility can affect the canonical state or actions.
     (!t.routing_note.is_empty() && t.routing_note != factory_protocol::DISCUSSION_OPEN_NOTE)
         .then_some(t.routing_note.as_str())
+}
+
+pub(crate) fn intent_has_blocker(t: &Ticket) -> bool {
+    t.status.pill_status() == "error"
+        || matches!(t.status, TicketState::RecoveryQueued | TicketState::ValidationExhausted | TicketState::MergerExhausted)
+}
+
+pub(crate) fn intent_blocker_detail<'a>(s: &'a Snapshot, t: &'a Ticket) -> Option<&'a str> {
+    if !intent_has_blocker(t) { return None; }
+    // A previous failure in a reused session is not the reason for this Intent.
+    let failed = s.commands.iter().find(|c|
+        Some(c.id) == t.execution_command && c.state == CommandState::Failed);
+    failed.and_then(|c| match c.result.as_ref()? {
+        CommandOutput::Agent { agent } => Some(agent.summary.as_str()),
+        CommandOutput::WorkspaceError { workspace_error } => Some(workspace_error.as_str()),
+        CommandOutput::CheckpointError { checkpoint_error } => Some(checkpoint_error.as_str()),
+        CommandOutput::ReviewError { review_error } => Some(review_error.as_str()),
+        CommandOutput::TargetGit { git_summary, git_succeeded: false } => Some(git_summary.as_str()),
+        _ => None,
+    }).filter(|detail| !detail.trim().is_empty())
+        .or_else(|| s.intent_problems.iter().find(|problem| problem.ticket_id == t.id
+            && Some(problem.command_id) == t.execution_command && !problem.reason.trim().is_empty())
+            .map(|problem| problem.reason.as_str()))
+        .or_else(|| visible_routing_note(t).filter(|note| !note.trim().is_empty()))
 }
 
 pub fn task_status(_s: &Snapshot, t: &Ticket) -> &'static str {
@@ -465,9 +488,9 @@ pub fn active_intent_problems(s: &Snapshot, project: ProjectId) -> impl Iterator
 pub fn intent_problems_for_status(s: &Snapshot, project: ProjectId, archived: bool) -> impl Iterator<Item = (&IntentProblem, &Ticket)> {
     s.intent_problems.iter().filter_map(move |problem| {
         let ticket = s.tickets.iter().find(|t| t.id == problem.ticket_id && t.project_id == project)?;
-        let active = ticket.status.requires_attention()
+        let active = (ticket.status.requires_attention() || ticket.status == TicketState::RecoveryQueued)
             && !s.draft_resets.iter().any(|r| r.ticket_id == ticket.id && r.command_id == problem.command_id)
-            && (matches!(ticket.status.lifecycle(), TicketState::Blocked | TicketState::InProgress)
+            && (matches!(ticket.status.lifecycle(), TicketState::RecoveryQueued | TicketState::InProgress)
                 && ticket.execution_command == Some(problem.command_id)
                 || problem.solution == Some(IntentSolution::ReassignSession)
                     && matches!(ticket.status.lifecycle(), TicketState::Backlog | TicketState::Ready)
@@ -745,7 +768,7 @@ pub(crate) fn intent_run_role(c: &RunnerCommand) -> &'static str {
         Some("orchestrator" | "orchestrator-question") => "Orchestrator",
         Some("reviewer") => "Reviewer",
         Some(MERGER_ROLE) if direct_merge_source(c).is_some() => "Git Merge",
-        Some(MERGER_ROLE) => "Merger",
+        Some(MERGER_ROLE) => "Integrator",
         Some(APPROVED_PUBLICATION_ROLE) => "Git Merge",
         Some("supervisor") => "Supervisor",
         Some("memorizer" | "orchestrator-memory") => "Memorizer",
@@ -769,9 +792,10 @@ pub(crate) fn intent_stage_attempt(s: &Snapshot, t: &Ticket, run: &RunnerCommand
         return None;
     }
     let mut seen = std::collections::HashSet::new();
+    let key = |command: &RunnerCommand| if stage == "Integrator" { command.id } else { command.session_root() };
     intent_runs(s, t).into_iter().filter(|c| intent_run_stage(c) == stage)
-        .map(RunnerCommand::session_root).filter(|root| seen.insert(*root))
-        .position(|root| root == run.session_root()).map(|index| index + 1)
+        .map(key).filter(|root| seen.insert(*root))
+        .position(|root| root == key(run)).map(|index| index + 1)
 }
 
 pub(crate) fn intent_run_summary(
@@ -820,7 +844,7 @@ pub(crate) fn intent_run_summary(
         };
     }
     if let Some(result) = result {
-        if matches!(role, "Merger" | "Git Merge") && publication_was_confirmed(result) {
+        if matches!(role, "Integrator" | "Git Merge") && publication_was_confirmed(result) {
             return (crate::tr!("Merge erfolgreich durchgeführt.").into(), Some(Success));
         }
         if role == "Implementer" {

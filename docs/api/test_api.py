@@ -104,6 +104,14 @@ class ApiTests(unittest.TestCase):
         self.assertIn("application/octet-stream", bundle["put"]["requestBody"]["content"])
         self.assertIn("application/octet-stream", bundle["get"]["responses"]["200"]["content"])
 
+    def test_intent_interview_is_backward_compatible(self):
+        schemas = self.docs["factoryd"]["components"]["schemas"]
+        submit, edit = (schemas[f"protocol.{name}"] for name in ("SubmitTask", "TaskEdit"))
+        self.assertNotIn("grill_me", submit.get("required", []))
+        self.assertNotIn("grill_me", edit.get("required", []))
+        self.assertIn({"type": "boolean"}, submit["properties"]["grill_me"]["anyOf"])
+        self.assertEqual(edit["properties"]["grill_me"], {"type": "boolean"})
+
     def test_project_engineer_protocol_and_local_wire_aliases(self):
         source=gen.ROOT / "crates/factoryd/src/store/project_checks.rs"
         self.assertEqual(gen.resolve("wire::Run",source),"protocol.project_checks.Run")

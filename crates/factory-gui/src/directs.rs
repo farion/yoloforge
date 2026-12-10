@@ -1,4 +1,4 @@
-use crate::{app::{App, AMBER, MUTED, RED}, design, dialogs::{Dialog,TaskDialog}, model::*};
+use crate::{app::{App, AMBER, BLUE, MUTED, PURPLE, RED}, design, dialogs::{Dialog,TaskDialog}, model::*};
 use factory_core::*;
 use factory_protocol::{directs::*, models::ModelSelection, AnswerQuestion, Snapshot};
 use serde_json::json;
@@ -6,8 +6,8 @@ use serde_json::json;
 #[derive(Default)]
 pub(crate) struct Options {
     runner: Option<RunnerId>,
-    model: Option<ModelSelection>,
-    mcps: Option<Vec<String>>,
+    pub(crate) model: Option<ModelSelection>,
+    pub(crate) mcps: Option<Vec<String>>,
 }
 
 fn pending(app: &App, path: &str) -> bool {
@@ -40,59 +40,116 @@ pub(crate) fn card_title<'a>(s: &'a Snapshot, direct: &Direct) -> &'a str {
     }).unwrap_or(crate::tr!("Manuelle Session"))
 }
 
-pub(crate) fn status(s: &Snapshot, direct: &Direct) -> (&'static str, egui::Color32) {
-    match direct.state {
-        DirectState::Archived => (crate::tr!("Archiviert"), MUTED),
-        DirectState::Archiving => (crate::tr!("Abschluss offen"), crate::app::PURPLE),
-        DirectState::Open if direct.preparation_failed => (crate::tr!("Fehlgeschlagen"), RED),
-        DirectState::Open => {
-            if let Some(c) = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id)) {
-                if c.state == CommandState::Failed {
-                    return (crate::tr!("Fehlgeschlagen"), RED);
-                }
-                if matches!(c.state, CommandState::Pending | CommandState::Accepted) {
-                    let status = session_status(s, c);
-                    let color = crate::views::pill_status_color(status);
-                    return (status, color);
-                }
-            }
-            (crate::tr!("Offen"), AMBER)
-        }
+pub(crate) fn activity(label: &'static str, color: egui::Color32, working: bool) -> design::SessionTabStatus {
+    design::SessionTabStatus { label: Some(label), glyph: design::labeled_status_icon(label, color), color, working }
+}
+
+pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Succeeded || command.state == CommandState::Accepted
+        && command.agent_progress.as_ref().is_some_and(|p|
+            matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput | AgentPhase::Finalizing | AgentPhase::Succeeded))
+}
+
+pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, ended: bool) -> design::SessionTabStatus {
+    let active = |label| activity(label, BLUE, true);
+    let input = || activity(crate::tr!("Eingabe nötig"), AMBER, false);
+    let failed = || activity(crate::tr!("Fehlgeschlagen"), RED, false);
+    let wait = || activity(crate::tr!("Wartet auf Runner-Rückmeldung"), PURPLE, false);
+    if !online { return activity(crate::tr!("Keine Verbindung zur Factory."), MUTED, false); }
+    if direct.state == DirectState::Archived { return activity(crate::tr!("Archiviert"), MUTED, false); }
+    if sending { return active(crate::tr!("Wird gesendet …")); }
+    if direct.preparation_failed { return failed(); }
+    let Some(id) = direct.current_command_id else { return input(); };
+    let Some(command) = s.commands.iter().find(|c| c.id == id) else {
+        // The prompt receipt can arrive before the first scoped command read.
+        if direct.selection.as_ref().is_some_and(|selection| s.runners.iter().any(|runner|
+            runner.id == selection.runner_id && runner.connection == ConnectionState::Unreachable)) { return wait(); }
+        return active(if direct.root_command_id.is_none() { crate::tr!("Wird vorbereitet") }
+            else { crate::tr!("Session wird geladen …") });
+    };
+    if command.state == CommandState::Pending && s.projects.iter().any(|p| p.id == direct.project_id && p.paused) {
+        return activity(crate::tr!("Projekt pausiert"), MUTED, false);
+    }
+    let label = session_status(s, command);
+    if label != command_status(command) && !crate::overview::agent_running(s, command) {
+        if label == crate::tr!("Braucht Antwort") { return input(); }
+        let color = crate::views::pill_status_color(label);
+        return activity(label, if color == BLUE { MUTED } else { color }, false);
+    }
+    if runner_offline_for_command(s, command) { return wait(); }
+    if command.state == CommandState::Failed { return failed(); }
+    if direct.root_command_id.is_none() { return active(crate::tr!("Wird vorbereitet")); }
+    match (command.state, command.agent_progress.as_ref().map(|p| p.phase)) {
+        (CommandState::Succeeded, _) => input(),
+        (CommandState::Pending, _) => active(crate::tr!("Wird gestartet")),
+        (CommandState::Accepted, Some(AgentPhase::Failed | AgentPhase::Interrupted)) => failed(),
+        (CommandState::Accepted, Some(AgentPhase::Unknown)) => wait(),
+        (CommandState::Accepted, _) if ended => input(),
+        (CommandState::Accepted, Some(AgentPhase::Succeeded)) => input(),
+        (CommandState::Accepted, _) if label == crate::tr!("Braucht Antwort") => input(),
+        (CommandState::Accepted, _) if !prompt_received(command) => active(crate::tr!("Wird gestartet")),
+        (CommandState::Accepted, _) => active(crate::tr!("Überlege …")),
+        (CommandState::Failed, _) => failed(),
     }
 }
 
-pub(crate) fn finish_menu(ui: &mut egui::Ui, app: &mut App, direct: &Direct) {
+pub(crate) fn follow_up_menu(ui: &mut egui::Ui, app: &mut App, direct: &Direct) {
     if direct.release_agent || direct.state == DirectState::Archived { return; }
     let path = format!("/v1/directs/{}",direct.id);
-    let archive_path = format!("{path}/archive");
+    let supported = app.snapshot.as_ref().is_some_and(|s|server_supports(s,FOLLOW_UP_CAPABILITY));
     let blocked = design::offline(app.online)
-        .or(design::incompatible(!app.snapshot.as_ref().is_some_and(|s|server_supports(s,COMPLETION_CAPABILITY))))
-        .or(design::pending(pending(app,&archive_path) || pending(app,&format!("{path}/finish"))));
-    let label = crate::tr!("Direct abschließen …");
+        .or(design::incompatible(!supported));
+    let label = crate::tr!("Folge-Intent erstellen …");
     if design::button(ui,egui::Button::new(label),blocked).clicked() {
-        if direct.state == DirectState::Open {
-            app.dialog = Some(Dialog::form(label,
-                crate::tr!("Der laufende Turn endet regulär. Weitere Prompts sind bis zur Entscheidung gesperrt. Es wird noch nichts übernommen oder verworfen."),
-                "POST", archive_path, json!(SetDirectArchived {request_id:RequestId::new(),archived:true})));
-        } else { app.read(label,format!("{path}/finish")); }
+        app.read(label,format!("{path}/finish"));
         ui.close();
     }
 }
 
-pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct, prompt_blocked: bool,
-    footer: &mut crate::dialogs::SessionPromptFooter) -> Option<u64> {
-    let s = app.snapshot.clone()?;
-    let current = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id));
-    let busy = direct.current_command_id.is_some()
-        && current.is_none_or(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted));
-    if direct.state == DirectState::Archiving { ui.colored_label(MUTED,crate::tr!("Abschluss offen")); }
-    if prompt_blocked || direct.state != DirectState::Open {
-        return None;
-    }
-    let prompt_pending = pending(app, &format!("/v1/directs/{}/prompt", direct.id));
-    let archive_pending = pending(app, &format!("/v1/directs/{}/archive", direct.id));
-    let mut selection = None;
-    if direct.selection.is_none() {
+pub(crate) fn show_initial_choices(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct) {
+    const GAP: f32 = 8.0;
+    let viewport = ui.max_rect();
+    let width = viewport.width().min(420.0);
+    let padding = ui.spacing().button_padding;
+    let mcp_width = ui.painter().layout_no_wrap("MCPs".into(),
+        egui::TextStyle::Button.resolve(ui.style()), MUTED).size().x + 2.0 * padding.x;
+    let control_height = ui.text_style_height(&egui::TextStyle::Button).max(ui.spacing().icon_width)
+        + 2.0 * padding.y;
+    // Both dropdowns keep room for their value and caret. Stack the controls
+    // when the transcript is too narrow for the full row.
+    let stacked = width < 2.0 * 132.0 + mcp_width + 2.0 * GAP;
+    let height = control_height.max(ui.spacing().interact_size.y);
+    let hint_height = ui.text_style_height(&egui::TextStyle::Body);
+    let controls_height = if stacked { 3.0 * height + 2.0 * GAP } else { height };
+    let top = (viewport.center().y - (hint_height + GAP + controls_height) / 2.0).max(viewport.top());
+    let rect = |x, y, w, h| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+    let left = viewport.center().x - width / 2.0;
+    let mut hint = ui.new_child(egui::UiBuilder::new().id_salt("direct-start-hint")
+        .max_rect(rect(left, top, width, hint_height))
+        .layout(egui::Layout::top_down(egui::Align::Center)));
+    hint.add(egui::Label::new(egui::RichText::new(crate::tr!("Starte mit prompten ...")).color(MUTED)).truncate());
+
+    let row_top = top + hint_height + GAP;
+    let dropdown_width = if stacked { width.min(220.0) } else { (width - mcp_width - 2.0 * GAP) / 2.0 };
+    let slots = if stacked {
+        [dropdown_width, dropdown_width, mcp_width.min(width)].map(|w| (viewport.center().x - w / 2.0, w))
+    } else {
+        [(left, dropdown_width), (left + dropdown_width + GAP, dropdown_width), (left + width - mcp_width, mcp_width)]
+    };
+    let controls = std::array::from_fn(|i| {
+        let (x, w) = slots[i];
+        let y = row_top + if stacked { i as f32 * (height + GAP) } else { 0.0 };
+        let mut cell = ui.new_child(egui::UiBuilder::new().id_salt(("direct-start-control", i))
+            .max_rect(rect(x, y, w, height)).layout(egui::Layout::top_down(egui::Align::Min)));
+        cell.spacing_mut().interact_size.y = height;
+        cell
+    });
+    initial_choices(Some(controls), app, index, direct);
+}
+
+fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize, direct: &Direct) -> Option<DirectSelection> {
+        if direct.selection.is_some() || direct.state == DirectState::Archived { return None; }
+        let s = app.snapshot.clone()?;
         let project = s.projects.iter().find(|p| p.id == direct.project_id)?;
         let runners = s.runners.iter().filter(|r| project.runner_bindings.contains_key(&r.id)
             && r.connection == ConnectionState::Online && matches!(r.opencode, OpenCodeStatus::Ready { .. })
@@ -103,31 +160,178 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
             .or_else(|| runners.first().map(|r| r.id));
         let mut options = std::mem::take(&mut app.tabs[index].direct_options);
         let selected = options.runner.or(default);
-        ui.add_enabled_ui(!prompt_pending, |ui| ui.horizontal_wrapped(|ui| {
-            let runner = egui::ComboBox::from_id_salt(("direct-runner", direct.id))
-                .selected_text(runners.iter().find(|r| Some(r.id) == selected).map_or(crate::tr!("Kein verfügbarer Runner"), |r| r.name.as_str()))
-                .show_ui(ui, |ui| {
-                    for runner in &runners {
-                        if design::navigation_row(ui, &runner.name, selected == Some(runner.id), None).clicked() {
-                            options.runner = Some(runner.id);
-                            ui.close();
+        if let Some([mut runner_ui, mut model_ui, mut mcps_ui]) = controls {
+            let blocked = design::offline(app.online).or(design::pending(pending(app, &format!("/v1/directs/{}/prompt", direct.id))));
+            let runner_name = runners.iter().find(|r| Some(r.id) == selected)
+                .map_or(crate::tr!("Kein verfügbarer Runner"), |r| r.name.as_str());
+            let runner_width = runner_ui.available_width();
+            runner_ui.add_enabled_ui(blocked.is_none(), |ui| {
+                let runner = egui::ComboBox::from_id_salt(("direct-runner", direct.id))
+                    .selected_text(runner_name)
+                    .width(runner_width)
+                    .wrap_mode(egui::TextWrapMode::Truncate)
+                    .show_ui(ui, |ui| {
+                        for runner in &runners {
+                            if design::navigation_row(ui, &runner.name, selected == Some(runner.id), None)
+                                .on_hover_text(&runner.name).clicked() {
+                                options.runner = Some(runner.id);
+                                ui.close();
+                            }
                         }
-                    }
-                }).response.on_hover_text("Runner").on_hover_cursor(egui::CursorIcon::PointingHand);
-            crate::model_settings::choice(ui, ("direct-model", direct.id), &app.models.ready_catalog(), &mut options.model, "Default", design::pending(prompt_pending));
-            design::disabled_tooltip(runner, design::pending(prompt_pending));
-            let mcps = egui::containers::menu::MenuButton::new("MCPs")
-                .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
-                .ui(ui, |ui| {
-                    crate::mcp_settings::task_choices(ui, app, direct.project_id, &mut options.mcps);
-                }).0.on_hover_cursor(egui::CursorIcon::PointingHand);
-            design::disabled_tooltip(mcps, design::pending(prompt_pending));
-        }));
-        selection = options.runner.or(default).filter(|id| runners.iter().any(|r| r.id == *id))
+                    }).response.on_hover_text(runner_name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                design::disabled_tooltip(runner, blocked);
+            });
+            let model_width = model_ui.available_width();
+            crate::model_settings::choice_with_width(&mut model_ui, ("direct-model", direct.id),
+                &app.models.ready_catalog(), &mut options.model, "Default", blocked, model_width);
+            let mcps_size = mcps_ui.available_size();
+            mcps_ui.add_enabled_ui(blocked.is_none(), |ui| {
+                let mcps = egui::containers::menu::MenuButton::from_button(egui::Button::new("MCPs").min_size(mcps_size).truncate())
+                    .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+                    .ui(ui, |ui| {
+                        crate::mcp_settings::task_choices(ui, app, direct.project_id, &mut options.mcps);
+                    }).0.on_hover_cursor(egui::CursorIcon::PointingHand);
+                design::disabled_tooltip(mcps, blocked);
+            });
+        }
+        let selection = options.runner.or(default).filter(|id| runners.iter().any(|r| r.id == *id))
             .map(|runner_id| DirectSelection { runner_id, model: options.model.clone(), optional_mcps: options.mcps.clone() });
         app.tabs[index].direct_options = options;
+        selection
+}
+
+pub(crate) fn busy(s: &Snapshot, direct: &Direct) -> bool {
+    direct.current_command_id.is_some_and(|id| s.commands.iter().find(|c| c.id == id)
+        .is_none_or(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted)))
+}
+
+pub(crate) fn delete_blocker(app: &App, s: &Snapshot, direct: &Direct) -> Option<&'static str> {
+    let path = format!("/v1/directs/{}",direct.id);
+    design::offline(app.online).or(design::incompatible(!server_supports(s,DELETE_CAPABILITY)))
+        .or(design::pending(pending(app,&path) || pending(app,&format!("{path}/prompt"))))
+        .or(busy(s,direct).then_some(crate::tr!("Warte, bis der laufende OpenCode-Turn beendet ist.")))
+}
+
+pub(crate) fn confirm_delete(app: &mut App, direct: &Direct) {
+    app.dialog = Some(Dialog::form(crate::tr!("Direct löschen"),
+        crate::tr!("Diesen Direct löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten."),
+        "DELETE",format!("/v1/directs/{}",direct.id),json!(DeleteDirect {request_id:RequestId::new()})));
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum OptionKind { Model, Mcps }
+
+impl OptionKind {
+    pub(crate) fn title(self) -> &'static str { match self {
+        Self::Model => crate::tr!("Modell ändern"), Self::Mcps => crate::tr!("MCPs ändern"),
+    } }
+}
+
+pub(crate) struct OptionsDialog {
+    pub(crate) kind: OptionKind,
+    project: ProjectId,
+    initial: Option<CommandId>,
+    root: CommandId,
+    read: Option<u64>,
+    write: Option<u64>,
+    loaded: bool,
+    mcp_editable: bool,
+    model: Option<ModelSelection>,
+    mcps: Option<Vec<String>>,
+    error: Option<String>,
+}
+
+impl OptionsDialog {
+    pub(crate) fn open(app: &mut App, index: usize, initial: Option<&Direct>, kind: OptionKind) -> Self {
+        let tab = &app.tabs[index];
+        let mut dialog = Self { kind, project:tab.project, initial:initial.map(|d|d.id),
+            root:initial.map_or(tab.root,|d|d.root_command_id.unwrap_or(tab.root)), read:None, write:None,
+            loaded:initial.is_some(),mcp_editable:true,model:tab.direct_options.model.clone(),mcps:tab.direct_options.mcps.clone(),error:None };
+        if initial.is_none() {
+            if let Some(root) = tab.direct_id.and_then(|id|app.snapshot.as_ref()?.directs.iter().find(|d|d.id==id)?.root_command_id) {
+                dialog.root = root;
+            }
+            app.read(kind.title(),dialog.path());
+            if let Some(Dialog::Read {request,..})=app.dialog.take() { dialog.read = Some(request); }
+        }
+        dialog
     }
-    let blocked = design::pending(archive_pending || prompt_pending)
+
+    fn path(&self) -> String { format!("/v1/commands/{}/session-options",self.root) }
+
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
+        if let Some(result) = self.read.and_then(|id|app.responses.get(&id)) {
+            self.read = None;
+            match result.as_ref().ok().and_then(|value|serde_json::from_value::<SessionOptions>(value.clone()).ok()) {
+                Some(options) => {
+                    self.loaded = true;
+                    self.mcp_editable = options.mcp_editable;
+                    self.model = Some(options.model);
+                    self.mcps = Some(options.optional_mcps);
+                }
+                None => self.error = Some(result.as_ref().err().map(|error| error.message.clone())
+                    .unwrap_or_else(|| crate::tr!("Diese Session kann keine neuen Einstellungen annehmen.").into())),
+            }
+        }
+        if let Some(result) = self.write.and_then(|id|app.responses.get(&id)) {
+            if result.is_ok() { return true; }
+            self.error = result.as_ref().err().map(|error| error.message.clone());
+            self.write = None;
+        }
+        let blocked = design::offline(app.online).or(design::pending(self.write.is_some() || pending(app,&self.path())));
+        egui::ScrollArea::vertical().max_height((height-66.0).max(0.0)).show(ui, |ui| {
+            if self.read.is_some() {ui.spinner();}
+            if let Some(error) = &self.error {ui.colored_label(RED,error);}
+            if !self.loaded { return; }
+            if self.initial.is_none() {ui.label(crate::tr!("Gilt ab dem nächsten OpenCode-Turn."));}
+            match self.kind {
+                OptionKind::Model => design::settings_field(ui,crate::tr!("Modell"),|ui| {
+                    if self.initial.is_some() {
+                        crate::model_settings::choice(ui,"session-model",&app.models.ready_catalog(),&mut self.model,"Default",blocked);
+                    } else if let Some(current) = self.model.clone() {
+                        let catalog = app.models.ready_catalog();
+                        let label = crate::model_settings::label(&catalog,&current);
+                        crate::model_settings::choice(ui,"session-model",&catalog,&mut self.model,&label,blocked);
+                        if self.model.is_none() { self.model = Some(current); }
+                    }
+                }),
+                OptionKind::Mcps if self.mcp_editable => {
+                    ui.add_enabled_ui(blocked.is_none(), |ui|crate::mcp_settings::task_choices(ui,app,self.project,&mut self.mcps));
+                }
+                OptionKind::Mcps => {ui.label(crate::tr!("Diese Session erlaubt keine MCP-Tools."));}
+            }
+        });
+        if !self.loaded || matches!(self.kind, OptionKind::Mcps) && !self.mcp_editable {return false;}
+        let bottom = ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT;
+        if !design::settings_footer(ui,bottom,|ui| design::button(ui,egui::Button::new(crate::tr!("Speichern")),blocked).clicked()) {return false;}
+        if let Some(id) = self.initial {
+            if let Some(tab) = app.tabs.iter_mut().find(|t|t.direct_id == Some(id)) {
+                match self.kind {
+                    OptionKind::Model => tab.direct_options.model = self.model.clone(),
+                    OptionKind::Mcps => tab.direct_options.mcps = self.mcps.clone(),
+                }
+            }
+            return true;
+        }
+        let change = match self.kind {
+            OptionKind::Model => self.model.clone().map(SessionOptionChange::Model),
+            OptionKind::Mcps => self.mcps.clone().map(SessionOptionChange::OptionalMcps),
+        };
+        if let Some(change) = change {
+            self.write = Some(app.write(self.kind.title(),"PUT",self.path(),json!(SetSessionOptions {request_id:RequestId::new(),change})));
+        }
+        false
+    }
+}
+
+pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct, prompt_blocked: bool,
+    footer: &mut crate::dialogs::SessionPromptFooter) -> Option<u64> {
+    let s = app.snapshot.clone()?;
+    if prompt_blocked || direct.state == DirectState::Archived { return None; }
+    let path = format!("/v1/directs/{}",direct.id);
+    let busy = busy(&s,direct);
+    let selection = initial_choices(None, app, index, direct);
+    let blocked = design::pending(pending(app, &path) || pending(app, &format!("{path}/prompt")))
         .or((busy && !direct.root_command_id.is_some_and(|root| app.native_prompt_queue(root)))
             .then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
         .or((direct.selection.is_none() && selection.is_none()).then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")));
@@ -217,7 +421,7 @@ mod tests {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
             events,
             ..Default::default()
-        }, |ctx| app.draw_shell(ctx));
+        }, |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
         let rect = |name, id| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new((name, id))));
         assert!(rect("test-session-row-open", worker).is_none());
@@ -235,7 +439,22 @@ mod tests {
         app.backend.emit_for_test(crate::backend::Event::Request(request_id, Ok(json!(created))));
         app.receive();
         assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(created.id));
-        app.active_tab = 0;
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(DELETE_CAPABILITY.into());
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let trash = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-direct-trash"))).unwrap();
+        let _ = draw(&mut app, crate::tests::click_events(trash.center()));
+        assert!(matches!(app.dialog,Some(Dialog::Form(ref form)) if form.method == "DELETE"));
+        assert!(!app.settings.pending.iter().any(|r| r.method == "DELETE"));
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let confirm = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-direct-delete-confirm"))).unwrap();
+        let _ = draw(&mut app, crate::tests::click_events(confirm.center()));
+        let deletion = app.settings.pending.iter().find(|r| r.method == "DELETE").unwrap();
+        assert_eq!(deletion.path, format!("/v1/directs/{}", created.id));
+        let deletion = deletion.id;
+        app.backend.emit_for_test(crate::backend::Event::Request(deletion, Ok(json!(created))));
+        app.receive();
+        assert!(app.tabs.iter().all(|tab| tab.direct_id != Some(created.id)));
+        assert!(app.snapshot.as_ref().unwrap().directs.iter().all(|direct| direct.id != created.id));
         app.sessions_closed = true;
         let _ = draw(&mut app, vec![]);
         assert!(rect("test-manual-session-card", archived.id).is_some());

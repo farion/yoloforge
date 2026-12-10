@@ -7,4 +7,21 @@ command -v python3 >/dev/null || {
     printf '%s\n' 'python3 is required for integration verification.' >&2
     exit 2
 }
-exec python3 scripts/preflight.py --integration
+if command -v gtimeout >/dev/null; then
+    watchdog=gtimeout
+elif command -v timeout >/dev/null; then
+    watchdog=timeout
+else
+    printf '%s\n' 'GNU timeout is required for integration verification.' >&2
+    exit 2
+fi
+
+# Cover Python startup as well as all checks; reserve a second for forced stop.
+export PYTHONDONTWRITEBYTECODE=1
+status=0
+"$watchdog" --kill-after=1s 28s python3 scripts/preflight.py --integration || status=$?
+case "$status" in
+    124|137) printf '%s\n' 'INTEGRATION VERIFY FAILED: total time budget exceeded.' >&2; exit 124 ;;
+    125|126|127) printf '%s\n' 'INTEGRATION VERIFY ERROR: could not start the watchdog or Python.' >&2; exit 2 ;;
+    *) exit "$status" ;;
+esac

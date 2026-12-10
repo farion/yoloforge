@@ -1,5 +1,5 @@
 use factory_core::*;
-use factory_protocol::{directs::*, *};
+use factory_protocol::{directs::*, models::SubmitTaskWithModel, *};
 use factoryd::store::Store;
 
 #[test]
@@ -11,13 +11,14 @@ fn postgres_prompt_schema_survives_restart() {
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     let version: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0)).unwrap();
     assert_eq!(version, factoryd::store::SCHEMA_VERSION);
-    for table in ["deferred_manual_turns", "session_prompt_queue", "session_prompt_queue_seals"] {
+    for table in ["deferred_manual_turns", "session_prompt_queue", "session_prompt_queue_seals",
+        "session_model_overrides", "session_mcp_overrides", "session_optional_mcps"] {
         db.prepare(&format!("SELECT * FROM {table}")).unwrap();
     }
 }
 
 #[test]
-fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
+fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let store = Store::open_test(&path).unwrap();
@@ -43,6 +44,7 @@ fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
         images: vec![], files: vec![],
     };
     let prepare = store.prompt_direct(direct.id, first.clone()).unwrap().current_command_id.unwrap();
+    assert!(store.delete_direct(direct.id, DeleteDirect {request_id:RequestId::new()}).is_err());
     assert_eq!(store.prompt_direct(direct.id, first.clone()).unwrap().current_command_id, Some(prepare));
     assert!(store.prompt_direct(direct.id, PromptDirect { request_id: RequestId::new(), ..first }).is_err());
     let archive = |archived| SetDirectArchived { request_id: RequestId::new(), archived };
@@ -66,8 +68,13 @@ fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
     let state = store.list_directs(project.id).unwrap().pop().unwrap();
     assert_eq!(state.root_command_id, Some(agent.id));
     assert_eq!(state.state, DirectState::Open);
+    let options = store.session_options(agent.id).unwrap();
+    assert_eq!(options.model.model_id, "model");
+    assert!(options.optional_mcps.is_empty());
+    assert!(store.set_session_options(agent.id, SetSessionOptions {request_id:RequestId::new(),
+        change:SessionOptionChange::OptionalMcps(vec![])}, &[runner]).is_err());
     assert!(store.snapshot().unwrap().tickets.is_empty());
-    assert!(store.set_direct_archived(direct.id, archive(false)).is_err());
+    assert_eq!(store.set_direct_archived(direct.id, archive(false)).unwrap().state, DirectState::Open);
     store.acknowledge(runner, agent.id, ack()).unwrap();
     let running = AgentProgress { session_id: agent.session_id(), message_id: agent_message_id(agent.id),
         phase: AgentPhase::Running, summary: "OpenCode execution active".into() };
@@ -118,7 +125,6 @@ fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
     assert!(store.steer_session_prompt(agent.id, SteerSessionPrompt {
         request_id: RequestId::new(), prompt_request_id: third.request_id, ..steer
     }, &[runner]).is_err());
-    assert_eq!(store.set_direct_archived(direct.id, archive(true)).unwrap().state, DirectState::Archiving);
     let proposal = |id: &str| ExternalQuestion {
         kind: QuestionKind::Permission,
         external_id: id.into(),
@@ -135,7 +141,9 @@ fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
     let proposed = observe();
     assert_eq!(proposed[0].state, QuestionState::AnswerQueued);
     observe();
+    assert_eq!(store.list_directs(project.id).unwrap()[0].state, DirectState::Open);
     assert!(store.snapshot().unwrap().tickets.is_empty());
+    assert!(store.set_direct_archived(direct.id, archive(true)).is_err());
     let finish = FinishDirect {request_id:RequestId::new(),action:DirectFinishAction::Discard,source:Some(agent.id)};
     assert!(!store.direct_finish_preview(direct.id).unwrap().ready);
     assert!(store.finish_direct(direct.id,finish.clone()).is_err());
@@ -177,31 +185,33 @@ fn direct_turn_is_durable_and_proposal_requires_final_confirmation() {
         },
     }).unwrap();
     store.complete(runner, agent.id, complete()).unwrap();
-    assert_eq!(store.list_directs(project.id).unwrap()[0].state, DirectState::Archiving);
+    assert_eq!(store.list_directs(project.id).unwrap()[0].state, DirectState::Open);
     let preview=store.direct_finish_preview(direct.id).unwrap();
     assert!(preview.ready && !preview.can_adopt);
     assert_eq!(preview.proposal.unwrap().title,"Implement feature");
-    assert!(store.finish_direct(direct.id,FinishDirect {source:Some(CommandId::new()),..finish.clone()}).is_err());
-    store.finish_direct(direct.id,finish.clone()).unwrap();
-    store.finish_direct(direct.id,finish.clone()).unwrap();
-    assert!(store.pending_direct_discard(RunnerId::new()).unwrap().is_none());
-    let cleanup=store.pending_direct_discard(runner).unwrap().unwrap();
-    assert_eq!((cleanup.request_id,cleanup.direct_id,cleanup.prepare_id,cleanup.last_command_id,cleanup.remove_worktree),
-        (finish.request_id,direct.id,prepare,agent.id,true));
-    assert!(store.report_direct_discard(RunnerId::new(),cleanup.request_id,true).is_err());
-    assert!(store.report_direct_discard(runner,cleanup.request_id,true).unwrap());
+    assert!(store.finish_direct(direct.id,finish).is_err());
+    for prompt in ["Implement feature", "Document feature"] {
+        let body = SubmitTaskWithModel { implementer: None, local_mcps: None, submission: SubmitTask {
+            task: SaveTask {request_id:RequestId::new(), id:None, expected_revision:Revision(0),
+                project_id:project.id, requested_session:None, prompt:prompt.into(), images:vec![]},
+            draft:true, files:vec![], runner_selection:None, include_project_knowledge:false, grill_me:None, edit_token:None,
+        }};
+        let ticket = store.submit_direct_conversion(direct.id, Some(agent.id), false, body.clone()).unwrap();
+        assert_eq!(store.submit_direct_conversion(direct.id, Some(agent.id), false, body).unwrap().id, ticket.id);
+    }
+    assert_eq!(store.snapshot().unwrap().tickets.len(), 2);
     assert!(store.pending_direct_discard(runner).unwrap().is_none());
-    assert_eq!(store.list_directs(project.id).unwrap()[0].state, DirectState::Archived);
-    assert!(store.set_direct_archived(direct.id, archive(false)).is_err());
+    assert_eq!(store.list_directs(project.id).unwrap()[0].state, DirectState::Open);
     let next = store.prompt_direct(direct.id, PromptDirect {
         request_id: RequestId::new(), prompt: "And now?".into(),
         selection: None, images: vec![], files: vec![],
-    });
-    assert!(next.is_err());
+    }).unwrap();
+    assert_eq!(next.root_command_id, Some(agent.id));
+    assert_ne!(next.current_command_id, Some(agent.id));
 }
 
 #[test]
-fn empty_direct_requires_confirmation_without_commands() {
+fn empty_direct_stays_open_until_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_test(&dir.path().join("db")).unwrap();
     let project = store.create_project(CreateProject {
@@ -209,11 +219,18 @@ fn empty_direct_requires_confirmation_without_commands() {
         repository: "/tmp/direct-project".into(), base_branch: "main".into(), runner_mapping: None,
     }).unwrap();
     let direct = store.create_direct(CreateDirect { request_id: RequestId::new(), project_id: project.id }).unwrap();
-    assert_eq!(store.set_direct_archived(direct.id, SetDirectArchived {request_id: RequestId::new(), archived:true}).unwrap().state,
-        DirectState::Archiving);
-    let receipt=store.finish_direct(direct.id,FinishDirect {request_id:RequestId::new(),action:DirectFinishAction::Discard,source:None}).unwrap();
-    assert_eq!(receipt.state,DirectState::Archived);
+    assert!(store.set_direct_archived(direct.id, SetDirectArchived {request_id: RequestId::new(), archived:true}).is_err());
+    assert!(store.finish_direct(direct.id,FinishDirect {request_id:RequestId::new(),action:DirectFinishAction::Discard,source:None}).is_err());
     let snapshot = store.snapshot().unwrap();
     assert!(snapshot.commands.is_empty() && snapshot.tickets.is_empty());
     assert_eq!(snapshot.directs[0].id, direct.id);
+    assert_eq!(snapshot.directs[0].state, DirectState::Open);
+    let delete = DeleteDirect { request_id: RequestId::new() };
+    assert_eq!(store.delete_direct(direct.id, delete.clone()).unwrap().id, direct.id);
+    assert_eq!(store.delete_direct(direct.id, delete).unwrap().id, direct.id);
+    assert!(store.snapshot().unwrap().directs.is_empty());
+    assert!(store.list_directs(project.id).unwrap().is_empty());
+    assert!(matches!(store.set_direct_archived(direct.id, SetDirectArchived {
+        request_id: RequestId::new(), archived: false,
+    }), Err(factoryd::store::StoreError::NotFound)));
 }

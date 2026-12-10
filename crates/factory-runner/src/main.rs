@@ -10,6 +10,7 @@ use std::{path::PathBuf, time::Duration};
 mod agent;
 mod input_files;
 mod input_purges;
+mod agent_session_cleanup;
 mod archive;
 mod draft_reset;
 mod direct_cleanup;
@@ -309,6 +310,9 @@ async fn commands(
     if let Err(error) = input_purges::step(client, journal, args, registration).await {
         eprintln!("Original input purge deferred: {error:#}");
     }
+    if let Err(error) = agent_session_cleanup::step(client, journal, args, registration).await {
+        eprintln!("Agent session deletion deferred: {error:#}");
+    }
     let outbox = tokio::task::block_in_place(|| journal.unreported())?;
     for id in outbox {
         if let Some(record)=tokio::task::block_in_place(||journal.record(id))? {
@@ -500,6 +504,18 @@ async fn commands(
             {
                 return Ok(true);
             }
+            // Show delivery of a manual turn before compaction, questions,
+            // transcript sampling or archive transfers can delay the update.
+            let reported_running = progress.phase == AgentPhase::Running
+                && record.command.agent_spec.as_ref().is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
+                && !record.command.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Running);
+            if reported_running {
+                client.observe_agent_report(args.id, registration, record.command.id, &ObserveAgentReport {
+                    ownership_epoch: record.command.ownership_epoch,
+                    recovery: record.agent.as_ref().and_then(|a| a.recovery),
+                    progress: progress.clone(),
+                }).await?;
+            }
             if matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed)
                 && !agent::seal_followups(client, registration, &record).await?
             {
@@ -689,20 +705,21 @@ async fn commands(
                 tokio::task::block_in_place(|| journal.save(&record))?;
                 report(client, journal, registration, record, args).await?;
             } else {
-                client
-                    .observe_agent_report(
-                        args.id,
-                        registration,
-                        record.command.id,
-                        &ObserveAgentReport {
-                            ownership_epoch: record.command.ownership_epoch,
-                            recovery:record.agent.as_ref().and_then(|a|a.recovery)
-                                .or_else(||(record.agent.is_none() && progress.phase==AgentPhase::Unknown)
-                                    .then_some(AgentRecoveryAction::WaitForRuntime)),
-                            progress,
-                        },
-                    )
-                    .await?;
+                if !reported_running {
+                    client.observe_agent_report(
+                            args.id,
+                            registration,
+                            record.command.id,
+                            &ObserveAgentReport {
+                                ownership_epoch: record.command.ownership_epoch,
+                                recovery:record.agent.as_ref().and_then(|a|a.recovery)
+                                    .or_else(||(record.agent.is_none() && progress.phase==AgentPhase::Unknown)
+                                        .then_some(AgentRecoveryAction::WaitForRuntime)),
+                                progress,
+                            },
+                        )
+                        .await?;
+                }
                 sync_excerpt(client, registration, &record).await?;
                 archive::step(client, journal, &mut record, args, registration).await?;
             }
@@ -805,6 +822,7 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
         factory_protocol::project_sync::REPAIR_CAPABILITY,
         factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY,
         INTENT_STATE_CAPABILITY,
+        factory_protocol::WORKSPACE_HEALTH_CAPABILITY,
     ]
     .into_iter()
     .chain(managed.then_some([
@@ -828,12 +846,17 @@ fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
             && capability != factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY
             && capability != factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY
             && capability != INTENT_STATE_CAPABILITY
+            && capability != factory_protocol::WORKSPACE_HEALTH_CAPABILITY
     });
 }
 
 fn fit_registration_to_v018(capabilities: &mut Vec<String>) -> bool {
     if capabilities.len() <= 18 {
         return false;
+    }
+    if let Some(index)=capabilities.iter().position(|capability|capability==factory_protocol::WORKSPACE_HEALTH_CAPABILITY) {
+        capabilities.remove(index);
+        if capabilities.len()<=18 {return true;}
     }
     if let Some(index)=capabilities.iter().position(|capability|capability==INTENT_STATE_CAPABILITY) {
         capabilities.remove(index);
@@ -952,7 +975,9 @@ async fn run(mut args: Args) -> Result<()> {
     let root = args.workspace_root.as_deref().expect("workspace root was resolved");
     std::fs::create_dir_all(root).context("Cannot create runner worktree root")?;
     let root = root.canonicalize().context("Cannot resolve runner worktree root")?;
-    tempfile::NamedTempFile::new_in(&root).context("Runner worktree root is not writable")?.as_file().sync_all()?;
+    // Keep heartbeats alive on storage failure so the Factory can fence this
+    // runner and show the actual error, rather than advertising a healthy service.
+    factory_platform::resources::set_workspace_root(root.clone());
     eprintln!("Runner {} worktree root ({:?} runner filesystem): {}", args.id, args.location, root.display());
     args.workspace_root = Some(root);
     if let Some(id) = args.publish_result {
@@ -1067,6 +1092,7 @@ async fn run(mut args: Args) -> Result<()> {
             input.capabilities.push(INTENT_RECOVERY_CAPABILITY.into());
             input.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
             input.capabilities.push(factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY.into());
+            input.capabilities.push(factory_protocol::directs::SESSION_OPTIONS_CAPABILITY.into());
             input.capabilities.push(factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY.into());
             if args.containment.is_none() {
                 input.capabilities.push(factory_protocol::releases::CAPABILITY.into());

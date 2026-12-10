@@ -281,9 +281,16 @@ pub async fn step(
             && execution.matches_session_directory(&record.command, &session),
         "Archive session identity changed"
     );
-    let (mut messages, next) = client
-        .archive_page(&session_id, record.archive.next.as_deref())
-        .await?;
+    let (mut messages, next) = if !record.archive.final_scan && record.command.agent_spec.as_ref()
+        .is_some_and(|spec| spec.role == factory_protocol::releases::AGENT_ROLE && spec.continuation.is_some())
+    {
+        // The Project Engineer reuses one long-lived session. Don't make its
+        // current prompt and live reply wait for a replay of every older turn.
+        // The final scan still walks all pages from the beginning.
+        (client.live_archive_page(&session_id).await?, None)
+    } else {
+        client.archive_page(&session_id, record.archive.next.as_deref()).await?
+    };
     // This archive type is reserved for facts reported by the runner, not text
     // or metadata supplied by a model, tool, or native Session client.
     messages.retain(|message| message["type"] != PUBLICATION_ARCHIVE_TYPE);

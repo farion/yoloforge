@@ -223,6 +223,7 @@ pub enum Dialog {
         enqueue: bool,
     },
     Form(FormDialog),
+    SessionOptions(crate::directs::OptionsDialog),
     ProjectSettings(Box<crate::project_settings::ProjectSettings>),
     LocalCopy { project: ProjectId, confirm_remove: bool },
     FactorySettings,
@@ -375,6 +376,7 @@ impl Dialog {
                 requested_session: ticket.and_then(|t| t.requested_session),
                 requested_runner: ticket.and_then(|t| t.requested_runner),
                 include_project_knowledge: false,
+                grill_me: None,
                 local_mcps: None,
                 implementer: None,
                 model_loaded: false,
@@ -492,6 +494,7 @@ impl Dialog {
                 content_size.x = content_size.x.min(if form.method == "DELETE" || form.path.ends_with("/action") { 440.0 } else { 520.0 });
             }
         }
+        if matches!(self, Self::SessionOptions(_)) { content_size.x = content_size.x.min(440.0); }
         if matches!(self, Self::Read { path, .. } if is_project_usage(path)) {
             content_size.x = content_size.x.min(460.0);
         }
@@ -533,6 +536,7 @@ impl Dialog {
             Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!("Task admission uses a window overlay"),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
+            Self::SessionOptions(options) => options.kind.title().into(),
              Self::ProjectSettings(settings) => settings.title(app),
              Self::LocalCopy { confirm_remove: true, .. } => crate::tr!("Zuordnung entfernen").into(),
              Self::LocalCopy { .. } => crate::tr!("Lokale Kopie").into(),
@@ -583,10 +587,20 @@ impl Dialog {
                 // Give the auto-sized Area the full available limit, not a fixed
                 // height or its previous small content height.
                  ui.set_max_height(content_size.y);
-                let header_top = ui.cursor().top();
-                  header_close = design::dialog_header(ui, &title).clicked();
+                 let header_top = ui.cursor().top();
+                   let logo = match self {
+                       Self::Task(task) if !task.read_only && task.draft.ticket.is_none() => app.available_projects()
+                           .iter().find(|project| project.id == task.draft.project)
+                           .and_then(|project| project.logo.as_ref()),
+                       _ => None,
+                   };
+                   header_close = design::dialog_header_with_logo(ui, &title, logo).clicked();
                   ui.separator();
                   let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
+                  if let Self::SessionOptions(options) = self {
+                      close = options.show(ui, app, body_height);
+                      return;
+                  }
                   if let Self::IntentHistory { task, .. } = self {
                       close = egui::ScrollArea::vertical().max_height(body_height).show(ui, |ui| {
                           task.show_history_body(ui, app, true)
@@ -690,7 +704,7 @@ impl Dialog {
                 }
                 if let Self::RestartLocalRunner { id, name } = self {
                   let blocked = app.snapshot.as_ref().is_none_or(|s| crate::local_runners::restart_blocked(s, *id));
-                  let recovery_start = blocked && app.snapshot.as_ref()
+                  let recovery_start = app.snapshot.as_ref()
                       .is_some_and(|s| crate::local_runners::recovery_start_available(s, *id));
                   let admin = app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin);
                    let incompatible = app.snapshot.as_deref()
@@ -853,8 +867,9 @@ impl Dialog {
                  Self::ModelDefaultsConfigured { .. }=>{},
                   Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!(),
                 Self::Form(form) => close = form.show(ui, app, if form.is_project_editor() { body_height } else { height }),
+                Self::SessionOptions(_) => unreachable!("Session settings use a fixed footer"),
                 Self::Read { request, path, .. } if path.starts_with("/v1/directs/") && path.ends_with("/finish") => {
-                    use factory_protocol::directs::{DirectFinishAction,DirectFinishPreview,FinishDirect};
+                    use factory_protocol::directs::DirectFinishPreview;
                     match app.responses.get(request).map(|result|result.as_ref().ok()
                         .and_then(|v|serde_json::from_value::<DirectFinishPreview>(v.clone()).ok())) {
                         None => { ui.spinner(); }
@@ -868,23 +883,9 @@ impl Dialog {
                                 else if preview.changes.as_deref() == Some(NO_GIT_CHANGES_MARKER) { crate::tr!("Keine Git-Änderungen.") }
                                 else { preview.changes.as_deref().unwrap_or(crate::tr!("Keine gesicherte Änderungsvorschau verfügbar.")) };
                             egui::ScrollArea::vertical().max_height((body_height - 90.0).max(0.0)).show(ui, |ui| { ui.monospace(text); });
-                            let blocked = design::offline(app.online).or((!preview.ready || preview.changes.is_none())
-                                .then_some(crate::tr!("Keine gesicherte Änderungsvorschau verfügbar.")));
+                            let blocked = design::offline(app.online);
                             ui.horizontal_wrapped(|ui| {
-                                if ui.button(crate::tr!("Aktualisieren")).clicked() { app.read(crate::tr!("Direct abschließen …"),path.clone()); close=true; }
-                                for (action,label) in [(DirectFinishAction::Adopt,crate::tr!("Durch Merger übernehmen")),
-                                    (DirectFinishAction::Discard,crate::tr!("Änderungen verwerfen"))] {
-                                    let blocked = blocked.or((action==DirectFinishAction::Adopt && !preview.can_adopt).then_some(crate::tr!("Keine Git-Änderungen.")));
-                                    if design::button(ui,egui::Button::new(label),blocked).clicked() {
-                                        let confirmation=if action==DirectFinishAction::Discard {
-                                            format!("{}\n\n{text}",crate::tr!("Der lokale Direct-Arbeitsstand wird entfernt. Der archivierte Verlauf bleibt erhalten."))
-                                        } else { text.to_owned() };
-                                        app.dialog=Some(Dialog::form(label,&confirmation,"POST",path.clone(),json!(FinishDirect {
-                                            request_id: RequestId::new(), action, source:preview.source,
-                                        })));
-                                        close=true;
-                                    }
-                                }
+                                if ui.button(crate::tr!("Aktualisieren")).clicked() { app.read(crate::tr!("Folge-Intent erstellen …"),path.clone()); close=true; }
                                 for (with_changes,label) in [(true,crate::tr!("Intent mit Änderungen erstellen")),
                                     (false,crate::tr!("Intent ohne Änderungen erstellen"))] {
                                 let conversion_blocked=blocked.or((with_changes && !preview.can_convert_with_changes)
@@ -1465,6 +1466,23 @@ impl TaskDialog {
         }
         for entry in entries {
             let open = ui.push_id(entry.sequence, |ui| {
+                if let Some(order) = entry.factory_order {
+                    return crate::conversation::factory_order_block(ui, |ui| {
+                        use factory_protocol::FactoryOrderKind::*;
+                        ui.colored_label(crate::app::PURPLE, match order {
+                            Prompt => crate::tr!("Factory-Auftrag · Prompt"),
+                            Deterministic => crate::tr!("Factory-Auftrag · deterministisch"),
+                        });
+                        history_line(ui, entry.created_unix_ms, crate::i18n::label(&entry.message), ui.visuals().text_color());
+                        if let Some(c) = entry.command_id.filter(|id| self.read_only && linked.insert(*id))
+                            .and_then(|id| snapshot.as_ref()?.commands.iter().find(|c| c.id == id))
+                            .filter(|c| c.kind == CommandKind::RunAgent)
+                        {
+                            return self.show_intent_run(ui, app, c, Some(entry), standalone);
+                        }
+                        false
+                    }).inner;
+                }
                 if self.read_only {
                     if let Some(c) = entry.command_id.filter(|id| linked.insert(*id))
                         .and_then(|id| snapshot.as_ref()?.commands.iter().find(|c| c.id == id))
@@ -1522,7 +1540,7 @@ impl TaskDialog {
                     "Discussion" => crate::tr!("Diskussion").into(),
                     "Git Merge" => crate::tr!("Git Merge").into(),
                     "Implementer" => crate::tr!("Implementierung").into(),
-                    "Merger" => attempt().map_or_else(|| stage.into(), |n| crate::tr!("Merger Versuch {}", n)),
+                    "Integrator" => attempt().map_or_else(|| stage.into(), |n| crate::tr!("Integrator Versuch {}", n)),
                     _ => intent_run_role(c).into(),
                 };
                 ui.strong(title);
@@ -1994,6 +2012,11 @@ impl TaskDialog {
             return;
         }
         let supports_runner = app.snapshot.as_deref().is_some_and(|s| server_supports(s, INTENT_RUNNER_CAPABILITY));
+        let supports_interview = app.snapshot.as_deref().is_some_and(|s| server_supports(s, INTENT_GRILL_ME_CAPABILITY));
+        if !supports_interview && self.draft.grill_me == Some(true) {
+            self.error = Some(crate::tr!("Diese Factory unterstützt Grill me nicht. Factory aktualisieren oder Grill me deaktivieren.").into());
+            return;
+        }
         if !supports_runner && self.draft.requested_runner.is_some() {
             self.error = Some(crate::tr!("Diese Factory unterstützt keine Runner-Auswahl für Intents. Factory aktualisieren oder Auto Runner wählen.").into());
             return;
@@ -2026,6 +2049,7 @@ impl TaskDialog {
             runner_selection: (supports_runner && (self.draft.ticket.is_some() || self.draft.requested_runner.is_some()))
                 .then_some(IntentRunnerSelection { runner_id: self.draft.requested_runner }),
             include_project_knowledge: self.draft.include_project_knowledge,
+            grill_me: self.draft.grill_me.filter(|_| supports_interview),
             edit_token: self.draft.edit_token,
             task: SaveTask {
                 requested_session: None,
@@ -2250,6 +2274,15 @@ impl TaskDialog {
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-advanced", self.id)), advanced.rect));
             if advanced.clicked() { self.advanced = !self.advanced; }
+            let mut enabled = self.draft.grill_me.unwrap_or_default();
+            let grill_me = design::action_widget(ui, egui::Checkbox::new(&mut enabled, crate::tr!("Grill me")),
+                design::pending(self.request.is_some()));
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-grill-me", self.id)), grill_me.rect));
+            if grill_me.changed() {
+                self.draft.grill_me = Some(enabled);
+                self.dirty = true;
+            }
             if let Some((ticket, deletion)) = app.snapshot.as_deref().and_then(|s| {
                 let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket && t.status == TicketState::Draft)?;
                 Some((ticket, crate::views::intent_deletion(s, ticket)?))
@@ -2450,7 +2483,7 @@ impl QuestionAnswer {
 #[derive(Default)]
 pub(crate) struct SessionPromptFooter {
     pub(crate) details: String,
-    pub(crate) status: Option<&'static str>,
+    pub(crate) status: Option<(&'static str, egui::Color32)>,
     pub(crate) discussion: Option<(CommandId, Option<&'static str>)>,
     pub(crate) discussion_action: Option<DiscussionAction>,
     indicator: Option<crate::conversation::WorkingIndicator>,
@@ -2480,11 +2513,18 @@ impl SessionPromptFooter {
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui));
-                let details = self.status.into_iter().chain((!self.details.is_empty()).then_some(self.details.as_str()))
-                    .collect::<Vec<_>>().join(" · ");
-                if !details.is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(&details).monospace().color(MUTED)).truncate())
-                        .on_hover_text(&details);
+                if let Some((label, color)) = self.status {
+                    let mut details = egui::text::LayoutJob::default();
+                    let font_id = egui::TextStyle::Monospace.resolve(ui.style());
+                    details.append(label, 0., egui::TextFormat { font_id: font_id.clone(), color, ..Default::default() });
+                    if !self.details.is_empty() {
+                        details.append(&format!(" · {}", self.details), 0., egui::TextFormat { font_id, color: MUTED, ..Default::default() });
+                    }
+                    let tooltip = details.text.clone();
+                    ui.add(egui::Label::new(details).truncate()).on_hover_text(tooltip);
+                } else if !self.details.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(&self.details).monospace().color(MUTED)).truncate())
+                        .on_hover_text(&self.details);
                 }
             });
             response
@@ -3269,6 +3309,9 @@ impl FormDialog {
     }
 
     fn intent_confirmation(&self) -> Option<(&'static str, egui::Color32, &'static str)> {
+        if self.method == "DELETE" && self.path.starts_with("/v1/directs/") {
+            return Some((crate::tr!("Löschen"),RED,"test-direct-delete-confirm"));
+        }
         if self.method == "PATCH" && self.path.starts_with("/v1/tickets/") {
             if self.body["status"] == "cancelled" {
                 return Some((crate::tr!("Intent abbrechen"), RED, "test-intent-cancel-confirm"));
@@ -3329,7 +3372,7 @@ impl FormDialog {
         } else if self.path.starts_with("/v1/projects/") && self.path.ends_with("/session-limit") {
             let mut limit = self.body["max_sessions"].as_u64()
                 .unwrap_or_else(|| u64::from(default_session_limit()));
-            design::settings_field(ui, crate::tr!("Gleichzeitig arbeitende Sessions"), |ui| {
+            design::settings_field(ui, crate::tr!("Gleichzeitig arbeitende Factory-Sessions"), |ui| {
                 let viewport = ui.ctx().content_rect();
                 let anchor = ui.cursor().top();
                 let room = (anchor - viewport.top())
@@ -3594,10 +3637,12 @@ impl FormDialog {
 
     fn show_intent_confirmation(&mut self, ui: &mut egui::Ui, app: &mut App, action: &str, color: egui::Color32, _test_id: &str) -> bool {
         // Do not silently retarget the confirmation if the Intent changed.
+        let direct_delete = self.method == "DELETE" && self.path.starts_with("/v1/directs/");
         let rejected = self.request.is_some_and(|id| app.responses.get(&id)
             .is_some_and(|r| r.as_ref().is_err_and(|error| !error.uncertain)));
         let capability = if self.path.ends_with("/action") { Some(INTENT_ACTION_CAPABILITY) }
             else if self.method != "DELETE" { None }
+            else if direct_delete { Some(factory_protocol::directs::DELETE_CAPABILITY) }
             else if self.path.ends_with("/intent") { Some(DELETE_TASK_CAPABILITY) }
             else if self.path.ends_with("/inactive") { Some(DELETE_INACTIVE_TASK_CAPABILITY) }
             else { Some(DELETE_FAILED_TASK_CAPABILITY) };
@@ -3615,13 +3660,21 @@ impl FormDialog {
                 Some((snapshot, ticket, action)) => crate::views::intent_action_blocker(snapshot, ticket, action),
                 None => Some(crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")),
             }
-        }).flatten();
-         design::dialog_footer(ui, |ui| {
-             let draft_changed = self.draft_delete.is_some_and(|id| app.snapshot.as_deref().is_none_or(|s|
-                 !s.tickets.iter().any(|t| t.id == id && t.status == TicketState::Draft)));
-             let blocked = design::offline(app.online).or(design::incompatible(incompatible))
-                 .or(design::pending(self.request.is_some())).or(state_blocked).or(draft_changed.then(||
-                     crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")));
+        }).flatten().or_else(|| {
+            if !direct_delete { return None; }
+            let snapshot = app.snapshot.as_deref()?;
+            let id: CommandId = self.path.strip_prefix("/v1/directs/")?.parse().ok()?;
+            match snapshot.directs.iter().find(|direct| direct.id == id) {
+                Some(direct) => crate::directs::delete_blocker(app, snapshot, direct),
+                None => Some(crate::tr!("Dieser Direct ist nicht mehr verfügbar.")),
+            }
+        });
+        design::dialog_footer(ui, |ui| {
+            let draft_changed = self.draft_delete.is_some_and(|id| app.snapshot.as_deref().is_none_or(|s|
+                !s.tickets.iter().any(|t| t.id == id && t.status == TicketState::Draft)));
+            let blocked = design::offline(app.online).or(design::incompatible(incompatible))
+                .or(design::pending(self.request.is_some())).or(state_blocked).or(draft_changed.then(||
+                    crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")));
             let confirm = design::accent_button(ui, egui::Button::new(action), blocked, color.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(_test_id), confirm.rect));
@@ -4271,7 +4324,7 @@ fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str, app: &App,
                     ("backlog", "Backlog"),
                     ("ready", crate::tr!("Bereit")),
                     ("in_progress", crate::tr!("In Bearbeitung")),
-                    ("blocked", crate::tr!("Blockiert")),
+                    ("recovery_queued", crate::model::intent_status_label(TicketState::RecoveryQueued)),
                     ("review", "Review"),
                     ("done", crate::tr!("Abgeschlossen")),
                     ("cancelled", crate::tr!("Abgebrochen")),
@@ -4538,7 +4591,7 @@ fn field_label(key: &str) -> &str {
         "runner_ids" => "Runner-IDs",
         "runner_id" => "Runner-ID",
         "max_parallel" => crate::tr!("Maximal parallele Aufträge"),
-        "max_sessions" => crate::tr!("Maximal arbeitende Sessions"),
+        "max_sessions" => crate::tr!("Maximal arbeitende Factory-Sessions"),
         "evaluation_budget" => crate::tr!("Auswertungsbudget"),
         "interval_seconds" => crate::tr!("Intervall in Sekunden"),
         "stream_id" => crate::tr!("Arbeitsbereich-ID"),

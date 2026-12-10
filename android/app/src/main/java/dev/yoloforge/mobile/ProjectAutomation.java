@@ -3,6 +3,7 @@ package dev.yoloforge.mobile;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 
@@ -14,19 +15,20 @@ final class ProjectAutomation {
     static String blocker(String code){
         return switch(code){
             case "" -> "";
-            case "server_upgrade" -> "Factory und App für den Projekt-Merger gemeinsam aktualisieren.";
-            case "workspace_failed" -> "Der Merger-Arbeitsbereich konnte nicht vorbereitet werden.";
+            case "server_upgrade" -> "Factory und App für den Integrator gemeinsam aktualisieren.";
+            case "workspace_failed" -> "Der Integrator-Arbeitsbereich konnte nicht vorbereitet werden.";
             case "prompt_unconfirmed" -> "Der Prompt ist bisher weder im OpenCode-Verlauf noch in der Inbox sichtbar.";
-            case "legacy_takeover_required", "worker_missing" -> "Der bestehende Merger muss vor der Factory-Übernahme geprüft werden. Arbeitsstand und Verlauf bleiben erhalten.";
-            case "model_missing" -> "Merger-Modell oder Zugang nicht bereit. Prüfe Default-Modelle und Provider in den Desktop-Settings.";
+            case "legacy_takeover_required", "worker_missing" -> "Die Factory wartet auf die Übernahme des bestehenden Integrators. Arbeitsstand und Verlauf bleiben erhalten.";
+            case "model_missing" -> "Integrator-Modell oder Zugang nicht bereit. Prüfe Default-Modelle und Provider in den Desktop-Settings.";
             case "factory_state" -> "Prüfe zuerst den Factory-Stand unter Synchronisierung.";
             case "paused" -> "Projekt pausiert. Setze die Verarbeitung im Projektmenü fort.";
-            case "busy" -> "Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot.";
-            case "agent_failed", "execution_idle" -> "Setze den Projekt-Merger mit einem Prompt fort. Der Arbeitsstand bleibt erhalten.";
+            case "busy" -> "Der Integrator wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot.";
+            case "agent_failed" -> "Der Integrator-Auftrag ist fehlgeschlagen. Arbeitsstand und Verlauf bleiben erhalten.";
+            case "execution_idle" -> "OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis.";
             case "opencode_unavailable" -> "Die Factory erreicht OpenCode nicht. Ein automatischer Wiederholungsversuch folgt.";
-            case "archive_failed" -> "Der Merger-Verlauf konnte nicht gespeichert werden. Prüfe Factory-Speicher und Log.";
+            case "archive_failed" -> "Der Integrator-Verlauf konnte nicht gespeichert werden. Prüfe Factory-Speicher und Log.";
             case "git_failed" -> "Git-Integration fehlgeschlagen. Prüfe Factory-Log und Git-Speicher. Ein automatischer Wiederholungsversuch folgt.";
-            default -> "Projekt-Merger meldet: "+code;
+            default -> "Integrator meldet: "+code;
         };
     }
     static final class TimelineEntry {
@@ -61,11 +63,25 @@ final class ProjectAutomation {
         sort(entries);
         return entries;
     }
+    static List<TimelineEntry> intentTimeline(JSONObject integration,Collection<JSONObject> log){
+        List<TimelineEntry> entries=new ArrayList<>();
+        if(integration!=null){
+            List<JSONObject> steps=IntentFlow.records(integration.optJSONArray("steps"));
+            for(int i=0;i<steps.size();i++){
+                JSONObject step=steps.get(i);
+                entries.add(new TimelineEntry("intent_step",step,step.optLong("at_ms"),
+                    IntentFlow.field(IntentFlow.child(integration,"progress"),"integration")+"/"+i+"/"+step.optLong("at_ms")));
+            }
+        }
+        for(JSONObject entry:log)entries.add(new TimelineEntry("intent_log",entry,entry.optLong("created_unix_ms")));
+        sort(entries);
+        return entries;
+    }
     private static void sort(List<TimelineEntry> entries){
         entries.sort(Comparator.comparingLong((TimelineEntry entry)->entry.time)
-            .thenComparingInt(entry->switch(entry.kind){case "handoffs" -> 1;case "validation_handoff" -> 3;default -> 2;})
+            .thenComparingInt(entry->switch(entry.kind){case "handoffs","intent_log" -> 1;case "validation_handoff" -> 3;default -> 2;})
             .thenComparingLong(entry->switch(entry.kind){
-                case "git_operations","integration_events","handoffs" -> entry.value.optLong("sequence");
+                case "git_operations","integration_events","handoffs","intent_log" -> entry.value.optLong("sequence");
                 case "validations","validation_handoff" -> entry.value.optLong("integration");
                 default -> 0;
             })
@@ -96,7 +112,7 @@ final class ProjectAutomation {
         if(tool==null||!List.of("tool","tool-call","tool_call","tool-result","tool_result").contains(tool.optString("type"))
             ||!List.of("bash","shell").contains(tool.optString("tool",tool.optString("name"))))return "";
         JSONObject state=tool.optJSONObject("state");
-        String status=state==null?tool.optString("status"):state.optString("status",tool.optString("status"));
+        String status=toolStatus(tool);
         if("pending".equals(status)&&timestamp(state,"start",-1)<0)return "";
         Object input=state==null?null:state.opt("input");
         if(input==null||input==JSONObject.NULL)input=tool.opt("input");
@@ -113,9 +129,17 @@ final class ProjectAutomation {
         return "";
     }
     private static String unquote(String word){return word.replaceAll("^[\"']+|[\"']+$","");}
-    static String nativeScriptStatus(JSONObject tool){
+    private static String toolStatus(JSONObject tool){
         JSONObject details=tool.optJSONObject("state");
-        String state=details==null?tool.optString("status"):details.optString("status",tool.optString("status"));
+        String status=IntentFlow.field(details,"status");
+        return status.isEmpty()?IntentFlow.field(tool,"status"):status;
+    }
+    static boolean toolRunning(JSONObject tool){
+        String status=toolStatus(tool);
+        return "running".equals(status)||"streaming".equals(status);
+    }
+    static String nativeScriptStatus(JSONObject tool){
+        String state=toolStatus(tool);
         return switch(state){
             case "running","streaming" -> status("running");
             case "pending" -> "Noch nicht gestartet";
@@ -145,13 +169,13 @@ final class ProjectAutomation {
     }
     static String handoff(String reason){
         return switch(reason){
-            case "release_failed" -> "Factory → Projekt-Engineer: Fehlgeschlagenes Release untersuchen.";
+            case "release_failed" -> "Factory → Integrator: Fehlgeschlagenes Release untersuchen.";
             case "engineer_release" -> "Projekt-Engineer → Factory: Release-Skript ausführen.";
             case "script_changes" -> "Projekt-Engineer → Factory: Skriptänderungen integrieren und validieren.";
-            case "script_conflict" -> "Projekt-Engineer → Projekt-Merger: Konflikt beim Integrieren der Skriptänderungen auflösen.";
+            case "script_conflict" -> "Project Engineer → Integrator: Konflikt beim Integrieren der Skriptänderungen auflösen.";
             case "validation_retry" -> "Projekt-Engineer → Factory: Validierung nach der Diagnose erneut ausführen.";
-            case "product_repair" -> "Projekt-Engineer → Projekt-Merger: Fehlgeschlagenen Integrationskandidaten reparieren.";
-            case "validation_failed" -> "Factory → Projekt-Engineer: Validierung fehlgeschlagen; Skript und Fehlerursache prüfen.";
+            case "product_repair" -> "Factory → Integrator: Fehlgeschlagene Validierung reparieren.";
+            case "validation_failed" -> "Factory → Integrator: Fehlgeschlagene Validierung reparieren.";
             default -> reason;
         };
     }
@@ -171,11 +195,11 @@ final class ProjectAutomation {
             case "running" -> "Validierung läuft";
             case "validated" -> "Validierung erfolgreich";
             case "rechecked" -> "Durch neueren Validierungslauf ersetzt";
-            case "repair_product" -> "Merger repariert den Produktfehler";
-            case "repair_integration" -> "Merger integriert die Skriptreparatur";
-            case "repair_scripts" -> "Projekt-Engineer prüft und repariert das Validierungsskript";
+            case "repair_product" -> "Integrator repariert die fehlgeschlagene Validierung";
+            case "repair_integration" -> "Integrator integriert die Skriptreparatur";
+            case "repair_scripts" -> "Integrator repariert die fehlgeschlagene Validierung";
             case "runner_reconnect" -> "Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt";
-            case "diagnosing" -> "Projekt-Engineer untersucht den Ausführungsfehler";
+            case "diagnosing" -> "Wartet auf den Integrator";
             default -> action;
         };
     }
@@ -247,6 +271,60 @@ final class ProjectAutomation {
             case "conflict" -> progress.optBoolean("working")?"Factory arbeitet am Git-Konflikt":"Wartet auf Bearbeitung des Git-Konflikts";
             default -> progress.optString("status");
         };
+    }
+    static String intentIntegrationCommand(String state,boolean submission){
+        return submission?switch(state){
+            case "pending" -> "Übergabe des geprüften Stands eingereiht";
+            case "accepted" -> "Geprüfter Stand wird an die Factory übergeben";
+            case "succeeded" -> "Übergabe des geprüften Stands abgeschlossen";
+            case "failed" -> "Übergabe des geprüften Stands fehlgeschlagen";
+            default -> state;
+        }:switch(state){
+            case "pending" -> "Integrator-Agent eingereiht";
+            case "accepted" -> "Integrator-Agent läuft";
+            case "succeeded" -> "Integrator-Agent hat seinen Lauf abgeschlossen";
+            case "failed" -> "Integrator-Agent fehlgeschlagen";
+            default -> state;
+        };
+    }
+    static String intentIntegrationStep(JSONObject step){
+        String state=step.optString("state");
+        return switch(step.optString("kind")){
+            case "git" -> "Git "+step.optString("operation")+" · "+(step.optBoolean("spawn_failed")
+                ?"Git konnte nicht gestartet werden.":step.isNull("exit_code")?"Durch Signal beendet":
+                    step.optInt("exit_code")==0?"Erfolgreich":"Fehlgeschlagen (Exit "+step.optInt("exit_code")+")");
+            case "conflict" -> "Git-Konflikt erkannt";
+            case "agent" -> intentIntegrationCommand(state,false);
+            case "candidate" -> "Integrator hat die Reparatur zur Validierung übergeben";
+            case "validation" -> "Integrationsvalidierung · "+switch(state){
+                case "queued" -> "Wartet auf Runner";
+                case "running" -> "In Ausführung";
+                case "succeeded" -> "Erfolgreich";
+                case "interrupted" -> "Wird erneut ausgeführt";
+                case "failed","script_error" -> "Fehlgeschlagen";
+                default -> state;
+            };
+            case "integrated" -> "Im Factory-Stand übernommen";
+            default -> step.toString();
+        };
+    }
+    static String intentIntegrationStatus(JSONObject integration){
+        JSONObject progress=integration.optJSONObject("progress");
+        if(progress==null)return "";
+        List<JSONObject> steps=IntentFlow.records(integration.optJSONArray("steps"));
+        if("integrated".equals(progress.optString("status"))&&steps
+            .stream().anyMatch(step->"integrated".equals(step.optString("kind"))))return "";
+        String blocked=IntentFlow.field(progress,"blocker");
+        if(!blocked.isEmpty())return blocker(blocked);
+        if("conflict".equals(progress.optString("status")))for(int i=steps.size()-1;i>=0;i--){
+            JSONObject step=steps.get(i);
+            if(!"validation".equals(step.optString("kind")))continue;
+            if(List.of("failed","script_error").contains(step.optString("state"))
+                &&IntentFlow.field(step,"commit").equals(IntentFlow.field(progress,"commit")))
+                return progress.optBoolean("working")?"Integrator repariert die fehlgeschlagene Validierung":"Wartet auf den Integrator";
+            break;
+        }
+        return integrationStatus(progress);
     }
     static List<JSONObject> orderedValidations(JSONArray values) {
         List<JSONObject> rows=new ArrayList<>();

@@ -1,7 +1,7 @@
 //! Status for open tabs, independent of the currently displayed transcript.
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
-use factory_core::BootId;
+use factory_core::{BootId, CommandId, CommandKind, CommandState, RunnerCommand, Ticket};
 use factory_protocol::desktop_reads::{TabSessionStatus, TabStatus, TabStatusTarget, TAB_STATUS_CAPABILITY};
 
 use crate::{app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED}, design::SessionTabStatus, model::server_supports};
@@ -21,13 +21,47 @@ fn server(app: &App) -> Option<(u64, BootId)> {
     server_supports(snapshot, TAB_STATUS_CAPABILITY).then_some((app.backend.generation, snapshot.boot_id))
 }
 
-fn target(tab: &crate::app::SessionTab) -> TabStatusTarget {
-    TabStatusTarget { project: tab.project, root: tab.root, intent: tab.intent }
+pub(crate) fn current_run<'a>(snapshot: &'a factory_protocol::Snapshot, ticket: &Ticket) -> Option<&'a RunnerCommand> {
+    let assigned = ticket.execution_command.or_else(|| snapshot.intent_routing_commands.get(&ticket.id).copied());
+    if assigned.is_some_and(|id| !snapshot.commands.iter().any(|command| command.id == id)) {
+        return None;
+    }
+    let mut run = crate::model::current_intent_run(snapshot, ticket)?;
+    // A completed Orchestrator is history once an execution has been assigned.
+    if Some(&run.id) == snapshot.intent_routing_commands.get(&ticket.id)
+        && crate::model::intent_run_role(run) == "Orchestrator"
+        && !matches!(run.state, CommandState::Pending | CommandState::Accepted) {
+        if let Some(execution) = snapshot.commands.iter().find(|c|
+            Some(c.id) == ticket.execution_command && c.kind == CommandKind::RunAgent) {
+            run = execution;
+        }
+    }
+    snapshot.commands.iter().filter(|c| c.kind == run.kind && c.session_root() == run.session_root())
+        .max_by_key(|c| (c.created_unix_ms, c.id))
+}
+
+fn target(app: &App, tab: &crate::app::SessionTab, server: Option<(u64, BootId)>) -> TabStatusTarget {
+    // The top tab represents the Intent; its phase tabs only select a transcript.
+    // An indexed snapshot can omit the current run while viewing another phase.
+    let root = tab.direct_id.unwrap_or_else(|| match tab.intent {
+        None => tab.root,
+        Some(intent) => app.snapshot.as_deref().and_then(|snapshot| {
+            let ticket = tab.title_intent(snapshot)?;
+            // Do not mistake a historical command in the same stream for the
+            // assigned execution when the latter is outside the current view.
+            Some(current_run(snapshot, ticket)?.session_root())
+        }).or_else(|| {
+            if app.tab_activity.server != server { return None; }
+            app.tab_activity.tabs.iter().find(|target| target.project == tab.project && target.intent == Some(intent))
+                .map(|target| target.root)
+        }).unwrap_or(CommandId(intent.0)),
+    });
+    TabStatusTarget { project: tab.project, root, intent: tab.intent }
 }
 
 pub(crate) fn poll(app: &mut App, ctx: &egui::Context) {
     let server = server(app);
-    let mut tabs = app.tabs.iter().map(target).collect::<Vec<_>>();
+    let mut tabs = app.tabs.iter().map(|tab| target(app, tab, server)).collect::<Vec<_>>();
     tabs.sort_unstable();
     tabs.dedup();
     let read = &mut app.tab_activity;
@@ -60,29 +94,40 @@ pub(crate) fn receive(app: &mut App, request: u64, statuses: Vec<(TabStatusTarge
     read.statuses.extend(statuses.into_iter().filter(|(tab, _)| read.tabs.binary_search(tab).is_ok()));
 }
 
-/// None means this server predates the status contract, not that a read is pending.
+pub(crate) fn session(app: &App, index: usize) -> Option<TabSessionStatus> {
+    let server = server(app)?;
+    let read = &app.tab_activity;
+    read.statuses.get(&target(app, &app.tabs[index], Some(server)))
+        .filter(|_| read.server == Some(server)).map(|summary| summary.session)
+}
+
 pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
     use TabSessionStatus::*;
 
     let server = server(app)?;
     let read = &app.tab_activity;
-    let summary = read.statuses.get(&target(&app.tabs[index])).filter(|_| read.server == Some(server));
+    let target = target(app, &app.tabs[index], Some(server));
+    let summary = read.statuses.get(&target).filter(|_| read.server == Some(server));
     let session = summary.map_or(Idle, |summary| summary.session);
-    let pending = app.online && app.tab_prompt_pending(index);
+    let pending = app.online && app.tab_prompt_pending_for(index, target.root);
     if let Some(intent) = summary.and_then(|summary| summary.intent_status) {
         let color = crate::views::intent_pill_color(intent);
         let label = if summary.is_some_and(|summary| summary.awaiting_title)
             && crate::model::intent_analyzing_state(intent) && intent.pill_status() == "working" {
             crate::tr!("Analysiere Intent")
         } else { crate::model::intent_status_label(intent) };
-        return Some(SessionTabStatus { label: Some(label), glyph: crate::design::labeled_status_icon(label, color), color,
-            working: app.online && intent.pill_status() == "working" && (session == Working || pending) });
+        if intent.pill_status() == "working" {
+            let mut activity = session_status(if pending { Working } else { session }, app.online);
+            if activity.working { activity.label = Some(label); }
+            return Some(activity);
+        }
+        return Some(SessionTabStatus { label: Some(label), glyph: crate::design::labeled_status_icon(label, color), color, working: false });
     }
     if pending {
         return Some(SessionTabStatus { label: Some(crate::tr!("In Bearbeitung")),
             glyph: egui_phosphor::regular::TERMINAL_WINDOW, color: BLUE, working: true });
     }
-    Some(session_status(session, app.online))
+    summary.map(|_| session_status(session, app.online))
 }
 
 pub(crate) fn session_status(session: TabSessionStatus, online: bool) -> SessionTabStatus {
@@ -91,7 +136,8 @@ pub(crate) fn session_status(session: TabSessionStatus, online: bool) -> Session
     let (label, glyph, color) = match session {
         Idle => (None, TERMINAL_WINDOW, MUTED),
         Queued => (Some(crate::tr!("Eingereiht")), CLOCK, PURPLE),
-        Working => (Some(crate::tr!("In Bearbeitung")), crate::design::status_icon(BLUE), BLUE),
+        Working if online => (Some(crate::tr!("In Bearbeitung")), crate::design::status_icon(BLUE), BLUE),
+        Working => (Some(crate::tr!("Keine Verbindung zur Factory.")), TERMINAL_WINDOW, MUTED),
         NeedsAnswer => (Some(crate::tr!("Braucht Antwort")), QUESTION, AMBER),
         Paused => (Some(crate::tr!("Pausiert")), WARNING, PURPLE),
         Closed => (Some(crate::tr!("Session geschlossen")), TERMINAL_WINDOW, MUTED),
@@ -129,10 +175,16 @@ mod tests {
         let first = app.snapshot.as_ref().unwrap().commands[0].id;
         app.open_session(project, first);
         app.push_session_tab(project, CommandId::new(), "Queued".into(), None);
-        app.tabs[1].intent = Some(app.snapshot.as_ref().unwrap().tickets[0].id);
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let mut queued_ticket = snapshot.tickets[0].clone();
+        queued_ticket.id = factory_core::TicketId::new();
+        queued_ticket.status = TicketState::Backlog;
+        queued_ticket.execution_command = None;
+        app.tabs[1].intent = Some(queued_ticket.id);
+        snapshot.tickets.push(queued_ticket);
         let request = ready_read(&mut app);
-        let active = target(&app.tabs[0]);
-        let queued = target(&app.tabs[1]);
+        let active = target(&app, &app.tabs[0], server(&app));
+        let queued = target(&app, &app.tabs[1], server(&app));
         let running = TabStatus { intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
         let waiting = TabStatus { intent_status: Some(TicketState::Backlog), awaiting_title: true, session: TabSessionStatus::Idle };
         receive(&mut app, request, vec![(active, running), (queued, waiting)]);
@@ -161,14 +213,67 @@ mod tests {
     }
 
     #[test]
+    fn switching_intent_phases_keeps_the_top_tab_status_and_poll_target() {
+        use factory_core::{AgentPhase, CommandState, TicketState};
+        use std::sync::Arc;
+
+        let mut app = crate::tests::fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let implementation = snapshot.commands[0].clone();
+        let mut discussion = implementation.clone();
+        discussion.id = CommandId::new();
+        discussion.state = CommandState::Succeeded;
+        discussion.agent_spec.as_mut().unwrap().discussion = true;
+        snapshot.commands.push(discussion.clone());
+        let intent = snapshot.tickets[0].id;
+        app.view_intent(intent);
+        let legacy = icon(&app, 0);
+        assert!(legacy.2);
+        let snapshot = app.snapshot.clone().unwrap();
+        app.switch_intent_run(0, &snapshot, intent, &discussion);
+        assert_eq!(icon(&app, 0), legacy);
+
+        let request = ready_read(&mut app);
+        let status_target = app.tab_activity.tabs[0];
+        assert_eq!(status_target.root, implementation.id);
+        let running = TabStatus { intent_status: Some(TicketState::InProgress), awaiting_title: false, session: TabSessionStatus::Working };
+        receive(&mut app, request, vec![(status_target, running)]);
+        let before = icon(&app, 0);
+        assert!(before.2);
+
+        let ctx = app.backend.context().clone();
+        for run in [&implementation, &discussion, &implementation] {
+            app.switch_intent_run(0, &snapshot, intent, run);
+            assert_eq!(app.tabs[0].root, run.id);
+            poll(&mut app, &ctx);
+            assert_eq!(app.tab_activity.request, request);
+            assert_eq!(icon(&app, 0), before);
+        }
+
+        // A scoped snapshot can temporarily contain only the viewed transcript.
+        app.switch_intent_run(0, &snapshot, intent, &discussion);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.retain(|c| c.id == discussion.id);
+        poll(&mut app, &ctx);
+        assert_eq!(app.tab_activity.tabs, vec![status_target]);
+        assert_eq!(icon(&app, 0), before);
+
+        let done = TabStatus { intent_status: Some(TicketState::Done), session: TabSessionStatus::Done, ..running };
+        receive(&mut app, request, vec![(status_target, done)]);
+        assert_eq!(icon(&app, 0).0, crate::design::status_icon(GREEN));
+        assert!(!icon(&app, 0).2);
+    }
+
+    #[test]
     fn a_replaced_tab_does_not_inherit_stale_status() {
         let mut app = crate::tests::fixture();
         let project = app.settings.project.unwrap();
         app.push_session_tab(project, CommandId::new(), "Session".into(), None);
         let old_request = ready_read(&mut app);
-        let old = target(&app.tabs[0]);
+        let old = target(&app, &app.tabs[0], server(&app));
         app.tabs[0].root = CommandId::new();
-        let current = target(&app.tabs[0]);
+        let current = target(&app, &app.tabs[0], server(&app));
         let ctx = app.backend.context().clone();
         poll(&mut app, &ctx);
         let request = app.tab_activity.request;
@@ -180,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn engineer_tab_and_composer_follow_the_same_current_turn() {
+    fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
         use factory_core::{AgentPhase, CommandState};
         use factory_protocol::directs::{Direct, DirectState};
         use serde_json::json;
@@ -196,11 +301,11 @@ mod tests {
         let direct = Direct { id: CommandId::new(), project_id: s.projects[0].id,
             state: DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
             root_command_id: Some(root), current_command_id: Some(root), reference: None,
-            selection: None, preparation_failed: false, release_agent: true };
+            selection: None, preparation_failed: false, release_agent: false };
         s.directs.push(direct.clone());
         app.open_direct(&direct);
         let request = ready_read(&mut app);
-        let key = target(&app.tabs[0]);
+        let key = target(&app, &app.tabs[0], server(&app));
         receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
             awaiting_title: false, session: TabSessionStatus::Working })]);
 
@@ -217,20 +322,41 @@ mod tests {
             assert_eq!(dots.1, working);
             assert_eq!(icon(app, 0).2, working);
             assert_eq!(icon(app, 0).3, Some(label));
-            assert_eq!(icon(app, 0).1 == BLUE, working);
+            assert_eq!(icon(app, 0).1, if working { BLUE } else { AMBER });
         };
-        check(&mut app, crate::tr!("In Bearbeitung"), true);
+        app.queued_session_prompts.insert((direct.id, 1), (None, Some(root),
+            crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Pending;
+        let sending = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, true, false);
+        assert_eq!((sending.label, sending.color, sending.working), (Some(crate::tr!("Wird gesendet …")), BLUE, true));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].root_command_id = None;
+        check(&mut app, crate::tr!("Wird vorbereitet"), true);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].root_command_id = Some(root);
+        check(&mut app, crate::tr!("Wird gestartet"), true);
+        assert_eq!(app.submitted_session_prompts(0)[&1].1, crate::conversation::PENDING_PROMPT_MARKER);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Accepted;
+        check(&mut app, crate::tr!("Überlege …"), true);
+        assert_eq!(app.submitted_session_prompts(0)[&1].1, BLUE);
+        let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
+        assert_eq!((list.label, list.color, list.working), (Some(crate::tr!("Überlege …")), BLUE, true));
         let message = |sequence, message| Arc::new(factory_core::ArchivedMessage {
             sequence, message, captured_unix_ms: sequence, sample_revision: 1,
         });
         app.tabs[0].archives.insert(root, vec![message(1, json!({"type":"idle","outcome":"succeeded"}))]);
         // The archive can reach the foreground before the next indexed status poll.
-        check(&mut app, crate::tr!("OpenCode-Turn beendet"), false);
-        app.tabs[0].archives.get_mut(&root).unwrap().push(message(2, json!({"type":"user","text":"Nächster Prompt"})));
-        check(&mut app, crate::tr!("In Bearbeitung"), true);
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Pending;
-        check(&mut app, crate::tr!("Eingereiht"), false);
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
-        check(&mut app, crate::tr!("Abgeschlossen"), false);
+        check(&mut app, crate::tr!("Eingabe nötig"), false);
+        app.tabs[0].archives.get_mut(&root).unwrap().push(message(2, json!({"type":"user","id":factory_core::agent_message_id(root),"text":"Nächster Prompt"})));
+        check(&mut app, crate::tr!("Überlege …"), true);
+        assert!(app.submitted_session_prompts(0).is_empty());
+        app.tabs[0].archives.clear();
+        let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+        command.state = CommandState::Succeeded;
+        command.agent_spec.as_mut().unwrap().manual_turn = true;
+        app.queued_session_prompts.insert((direct.id, 2), (None, Some(root),
+            crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));
+        assert_eq!(app.submitted_session_prompts(0)[&2].1, BLUE);
+        check(&mut app, crate::tr!("Eingabe nötig"), false);
+        let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
+        assert_eq!((list.label, list.color, list.working), (Some(crate::tr!("Eingabe nötig")), AMBER, false));
     }
 }

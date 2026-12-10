@@ -4,7 +4,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
     Json, Router,
 };
 use factory_core::*;
@@ -163,9 +163,13 @@ pub fn router_with_shutdown(
         .route("/v1/desktop/events/stream", get(live::desktop_event_stream))
         .route("/v1/events/{id}", get(desktop::event_payload))
         .route("/v1/tasks/{id}", get(desktop::task_payload).delete(desktop::delete_failed_task))
+        .route("/v1/tasks/{id}/settings", get(desktop::intent_settings))
         .route("/v1/tasks/{id}/inactive", axum::routing::delete(desktop::delete_inactive_task))
         .route("/v1/tasks/{id}/intent", axum::routing::delete(desktop::delete_task))
         .route("/v1/tasks/{id}/history", get(desktop::task_history))
+        .route("/v1/tasks/{id}/agent-log/{role}", get(desktop::intent_agent_log))
+        .route("/v1/projects/{id}/agents", get(desktop::project_agents))
+        .route("/v1/projects/{id}/agents/{role}/cleanup", post(desktop::delete_project_agent_sessions))
         .route("/v1/tasks/{id}/models", get(model_routes::task))
         .route(
             "/v1/model-settings",
@@ -370,6 +374,8 @@ pub fn router_with_shutdown(
         .route("/v1/commands/{id}/manual-prompt", post(review_routes::manual_prompt)
             .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/directs/{id}/archive", post(direct_routes::archive))
+        .route("/v1/directs/{id}", delete(direct_routes::delete))
+        .route("/v1/commands/{id}/session-options", get(direct_routes::session_options).put(direct_routes::set_session_options))
         .route("/v1/directs/{id}/finish", get(direct_routes::preview).post(direct_routes::finish))
         .route("/v1/directs/{id}/finish/intent/{source}/{mode}", post(direct_routes::convert).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)))
         .route("/v1/directs/{id}/result-intent", get(direct_routes::result_intent))
@@ -515,6 +521,8 @@ pub fn router_with_shutdown(
         .route("/v1/tasks/{id}/input-purge", get(input_purge_routes::status))
         .route("/v1/tasks/{id}/input-purge/scope", axum::routing::put(input_purge_routes::scope))
         .route("/v1/runners/{runner}/input-purges", get(input_purge_routes::pending))
+        .route("/v1/runners/{runner}/agent-session-deletions", get(input_purge_routes::agent_sessions))
+        .route("/v1/runners/{runner}/agent-session-deletions/{root}", axum::routing::put(input_purge_routes::agent_session_report))
         .route("/v1/runners/{runner}/input-purges/{request}", axum::routing::put(input_purge_routes::report))
         .route("/v1/runners/{runner}/direct-discard", get(direct_routes::pending_discard))
         .route("/v1/runners/{runner}/direct-discard/{request}", post(direct_routes::confirm_discard))
@@ -892,7 +900,8 @@ async fn register(
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(body.opencode, OpenCodeStatus::Ready { .. });
         let ready = matches!(body.opencode, OpenCodeStatus::Ready { .. })
-            && body.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY);
+            && !body.capabilities.iter().any(|c|c==WORKSPACE_HEALTH_CAPABILITY)
+            && body.capabilities.iter().any(|c|factory_core::supports_intent_state_capability(c));
         let local_source =
             local_project_source(&principal, runner, body.location, local, addresses.peer);
         let checkpoint = body.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
@@ -987,6 +996,9 @@ async fn heartbeat(
         resources.captured_unix_ms = entry.unix_ms;
         entry.resources = Some(resources);
     }
+    let workspace_ready = entry.resources.as_ref().map_or_else(
+        || !entry.input.capabilities.iter().any(|c|c==WORKSPACE_HEALTH_CAPABILITY),
+        |usage| usage.workspace_error.is_none() && unix_ms().saturating_sub(usage.captured_unix_ms) < 30_000);
     let input = entry.input.clone();
     registry.revision.0 += 1;
     // Presence must stay available while database/recovery work is queued.
@@ -1011,8 +1023,8 @@ async fn heartbeat(
                 .iter()
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(input.opencode, OpenCodeStatus::Ready { .. });
-        let ready = matches!(input.opencode, OpenCodeStatus::Ready { .. })
-            && input.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY);
+        let ready = workspace_ready && matches!(input.opencode, OpenCodeStatus::Ready { .. })
+            && input.capabilities.iter().any(|c|factory_core::supports_intent_state_capability(c));
         let local_source =
             local_project_source(&principal, id, input.location, local, addresses.peer);
         let checkpoint = input.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
@@ -1103,7 +1115,7 @@ async fn scoped_command_execution_context(State(app): State<App>, Path(id): Path
     if principal.role==DeviceRole::Runner {
         let registry=app.registry.read().await;
         let compatible=principal.runner_id.and_then(|runner|registry.entries.get(&runner))
-            .is_some_and(|entry|entry.input.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY));
+            .is_some_and(|entry|entry.input.capabilities.iter().any(|c|factory_core::supports_intent_state_capability(c)));
         if !compatible {
             return error(StatusCode::CONFLICT,ErrorCode::WorkConflict,
                 "Runner aktualisieren: Der Ausführungskontext benötigt typisierte Intent-Zustände mit Abnahme; kein Auftrag wurde erneut gestartet.");
@@ -1194,8 +1206,8 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         snapshot.server_capabilities.push(factory_protocol::project_sync::INTEGRATION_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::STATUS_CAPABILITY.into());
-        let response = factory_protocol::desktop_reads::ViewResponse { overview_counts:read.overview_counts,activity_counts:read.activity_counts,navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
-            previous:read.previous,next_sequence:read.next_sequence,counts:read.counts,runner_offline:read.runner_offline };
+        let response = factory_protocol::desktop_reads::ViewResponse { overview_counts:read.overview_counts,activity_counts:read.activity_counts,direct_counts:read.direct_counts,navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
+            previous:read.previous,next_sequence:read.next_sequence,counts:read.counts,runner_offline:read.runner_offline,project_picker:read.project_picker };
         match factory_protocol::desktop_reads::encode_view_response(&response) {
             Ok(body) =>
                 return ([(axum::http::header::CONTENT_TYPE,"application/json")],body).into_response(),
@@ -1272,9 +1284,13 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::project_sync::MERGER_TIMELINE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_core::INTENT_STATE_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_core::PREVIOUS_INTENT_STATE_CAPABILITY.into());
     snapshot.server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());
+    snapshot.server_capabilities.push(INTENT_GRILL_ME_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
-    snapshot.server_capabilities.push(factory_protocol::directs::COMPLETION_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::directs::FOLLOW_UP_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::directs::DELETE_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::directs::SESSION_OPTIONS_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::desktop_reads::TAB_STATUS_CAPABILITY.into());
     snapshot
 }

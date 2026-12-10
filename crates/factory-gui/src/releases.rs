@@ -538,7 +538,9 @@ fn show_output(ctx: &egui::Context, app: &mut App, project: ProjectId, id: Reque
                             return;
                         };
                         let run = &detail.release;
-                        ui.label(crate::tr!("Script-Version: {}", run.script));
+                         crate::conversation::activity_prefix(ui, run.status == Status::Running, |ui| {
+                             ui.label(crate::tr!("Script-Version: {}", run.script));
+                         });
                         if let Some(commit) = &run.checkout_commit {
                             ui.label(crate::tr!("Checkout beim Start: {}", commit));
                             if run.checkout_dirty == Some(true) {
@@ -935,6 +937,43 @@ mod tests {
                 assert_eq!(app.tabs.len(),1,"existing Engineer tab must be reused");
             }
         }
+    }
+
+    #[test]
+    fn engineer_animates_while_starting_and_marks_the_prompt_on_receipt() {
+        use factory_core::{agent_message_id, AgentPhase, AgentProgress, CommandKind, CommandState};
+        use factory_protocol::directs::{Direct, DirectState};
+        let mut app = crate::tests::fixture();
+        app.online = true;
+        let project = app.settings.project.unwrap();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        let command = &mut snapshot.commands[0];
+        command.kind = CommandKind::RunAgent;
+        command.state = CommandState::Accepted;
+        let id = command.id;
+        command.agent_progress = Some(AgentProgress {
+            session_id: command.session_id(), message_id: agent_message_id(id),
+            phase: AgentPhase::Starting, summary: String::new(),
+        });
+        let direct = Direct { id: factory_core::CommandId::new(), project_id: project,
+            release_agent: true, reference: None, state: DirectState::Open, created_unix_ms: 1,
+            stream_id: Some(command.stream_id), selection: None, root_command_id: Some(id),
+            current_command_id: Some(id), preparation_failed: false };
+        snapshot.directs.push(direct.clone());
+        app.open_direct(&direct);
+        let index = app.active_tab - 1;
+        app.queued_session_prompts.insert((direct.id, 1), (None, Some(id),
+            crate::conversation::SubmittedPrompt::new("Test", std::iter::empty())));
+        assert_eq!(app.top_tab_status(index).label, Some(crate::tr!("Wird gestartet")));
+        assert!(app.top_tab_status(index).working);
+        assert_eq!(app.submitted_session_prompts(index)[&1].1, crate::conversation::PENDING_PROMPT_MARKER);
+
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0]
+            .agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        assert_eq!(app.top_tab_status(index).label, Some(crate::tr!("Überlege …")));
+        assert!(app.top_tab_status(index).working);
+        assert_eq!(app.submitted_session_prompts(index)[&1].1, crate::app::BLUE);
     }
 
     #[test]

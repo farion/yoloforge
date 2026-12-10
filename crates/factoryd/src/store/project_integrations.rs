@@ -51,12 +51,18 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
 
 pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>)
     -> Result<Option<wire::MergerIntegrationProgress>> {
+    integration_progress(db,project,paused,blocker,None)
+}
+
+pub(super) fn integration_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>, sequence: Option<u64>)
+    -> Result<Option<wire::MergerIntegrationProgress>> {
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
     // Prefer actual work over queued entries. If nothing runs, show the head
     // of the queue, not the newest submission behind it.
     let item=db.query_row(&format!("WITH candidates AS (
-        SELECT * FROM project_integrations WHERE project_id=$1 AND status<>'integrated'
-        UNION ALL (SELECT * FROM project_integrations WHERE project_id=$1 AND status='integrated'
+         SELECT * FROM project_integrations WHERE project_id=$1 AND ($3::bigint IS NULL OR sequence=$3) AND status<>'integrated'
+         UNION ALL (SELECT * FROM project_integrations WHERE project_id=$1 AND status='integrated'
+             AND ($3::bigint IS NULL OR sequence=$3)
             ORDER BY sequence DESC LIMIT 1))
         SELECT {fields},activity.working,i.processing_failed,
         EXISTS(SELECT 1 FROM project_sync s WHERE s.project_id=i.project_id AND s.head IS NOT NULL)
@@ -77,7 +83,7 @@ pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool,
                 OR (mp.state='accepted' AND pe.command_id IS NOT NULL AND pe.blocker IS NULL)
             ELSE false END,false) AS working) activity
         ORDER BY activity.working DESC, (i.status='integrated'), i.sequence ASC LIMIT 1"),
-        params![project.to_string(),crate::unix_ms()], |row| {
+         params![project.to_string(),crate::unix_ms(),sequence], |row| {
             let item=decode(row)?;
             let working:bool=row.get(8)?;
             let failed:bool=row.get(9)?;
@@ -139,6 +145,20 @@ fn validate_resolution(repo: &Path, base: &str, source: &str, resolution: &str) 
         return Err(StoreError::Invalid("Die Konfliktlösung muss sowohl die gepinnte Factory-Basis als auch den eingereichten Commit enthalten"));
     }
     Ok(())
+}
+
+// Keep the clean queue prefix when a later submission conflicts. Only the
+// final candidate is validated; intermediate merge trees never become main.
+fn merge_queue(
+    base: &str, tips: impl IntoIterator<Item=String>,
+    mut merge: impl FnMut(&str, &str) -> Result<Option<String>>,
+) -> Result<Option<String>> {
+    let mut candidate=None;
+    for tip in tips {
+        let Some(next)=merge(candidate.as_deref().unwrap_or(base),&tip)? else {break;};
+        candidate=Some(next);
+    }
+    Ok(candidate)
 }
 
 impl Store {
@@ -317,7 +337,7 @@ impl Store {
     /// lock, then compare the exact target and queue row before changing either.
     fn process_integration(&self, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
         let token=RequestId::new().to_string();
-        let (row,head)={
+        let (row,head,tips)={
             let mut conn=self.0.get().map_err(|_|StoreError::Internal)?;
             let db=conn.transaction()?;
             let row=entry(&db,project,sequence)?;
@@ -330,16 +350,27 @@ impl Store {
                 params![project.to_string(),now,MERGER_ROLE],|r|r.get(0))?;
             if row.status!=Status::Queued || busy {return Ok(row);}
             let head=base(&db,project)?;
+            // Snapshot a bounded, contiguous queue prefix. Later arrivals join
+            // the next batch; a conflict/proposal is never overtaken.
+            let tips=db.prepare("SELECT oid FROM project_integrations i
+                WHERE project_id=$1 AND sequence>=$2 AND status='queued'
+                AND NOT EXISTS(SELECT 1 FROM project_integrations stop
+                    WHERE stop.project_id=i.project_id AND stop.sequence>=$2
+                    AND stop.sequence<i.sequence AND stop.status NOT IN ('queued','integrated'))
+                ORDER BY sequence LIMIT 64")?
+                .query_map(params![project.to_string(),sequence],|r|r.get::<_,String>(0))?
+                .collect::<pg::Result<Vec<_>>>()?;
             db.execute("UPDATE project_integrations SET processing_token=$1,processing_until_ms=$2,processing_failed=false
                 WHERE sequence=$3",params![token,now.saturating_add(600_000),sequence])?;
             super::sync_targets::changed(&db,project)?;
             db.commit()?;
-            (row,head)
+            (row,head,tips)
         };
         let capture=super::git_journal::Capture::start();
         let candidate=(|| {
             let repo = self.sync_repo(project, &head)?;
-            let merged = git::merge_tips(&repo, &head, std::slice::from_ref(&row.oid))?;
+            let merged = merge_queue(&head,tips,|base,tip|
+                git::merge_tips(&repo,base,&[tip.to_owned()]))?;
             if let Some(commit) = &merged { git::keep(&repo, commit)?; }
             Ok::<_,StoreError>(merged)
         })();
@@ -413,7 +444,7 @@ impl Store {
                 db.commit()?;
             }
         }
-        self.project_merger_prompts_tick()?;
+        self.integrator_maintenance_tick()?;
         self.personal_merger_tick()?;
         Ok(())
     }
@@ -439,6 +470,41 @@ impl Store {
     }
 
     pub(crate) fn approve_resolution(&self, project: ProjectId, sequence: u64, input: wire::ApproveResolution) -> Result<wire::Integration> {
+        // While validation runs, do not repeatedly walk the entire backlog's
+        // Git history on every scheduler tick. Recheck the gate below before
+        // advancing main, including when a result arrives concurrently.
+        {
+            let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+            let db=connection.transaction()?;
+            let row=entry(&db,project,sequence)?;
+            let paused:bool=db.query_row("SELECT paused FROM active_projects WHERE id=$1",
+                [project.to_string()],|r|r.get(0))?;
+            if !paused && row.status==Status::Proposed && row.base.as_deref()==Some(&input.base)
+                && row.resolution.as_deref()==Some(&input.resolution) && base(&db,project)?==input.base
+                && !super::project_checks::succeeded(&db,sequence,&input.resolution)? {
+                super::project_checks::queue(&db,sequence,&input.resolution)?;
+                db.commit()?;
+                return Ok(row);
+            }
+        }
+        // Git ancestry, not copied batch membership, determines which queued
+        // submissions the exact validated candidate contains. Do expensive Git
+        // reads outside the writer and recheck each row when applying results.
+        let queued={
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let rows=db.prepare("SELECT sequence,oid FROM project_integrations
+                WHERE project_id=$1 AND status='queued' ORDER BY sequence")?
+                .query_map([project.to_string()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
+                .collect::<pg::Result<Vec<_>>>()?;
+            rows
+        };
+        let mut covered=Vec::new();
+        if !queued.is_empty() {
+            let repo=self.sync_repo(project,&input.resolution)?;
+            for (id,oid) in queued {
+                if git::ancestor(&repo,&oid,&input.resolution)? {covered.push((id,oid));}
+            }
+        }
         // Script repair merges must retain both the original candidate and the
         // Engineer's commit. Run ancestry checks before acquiring a DB writer.
         let repair_commits=self.engineer_repair_commits(project,sequence)?;
@@ -468,6 +534,15 @@ impl Store {
             advance(&db, project, &input.base, &input.resolution)?;
             db.execute("UPDATE project_integrations SET status='integrated',result_oid=resolution_oid,resolution_oid=NULL WHERE sequence=$1", [sequence])?;
             super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::FactoryMerged,&input.resolution,None,None)?;
+            for (id,oid) in covered {
+                if db.execute("UPDATE project_integrations SET status='integrated',base_oid=$1,result_oid=$2,
+                    processing_token=NULL,processing_until_ms=0,processing_failed=false,retry_after_ms=0
+                    WHERE project_id=$3 AND sequence=$4 AND oid=$5 AND status='queued'",
+                    params![input.base,input.resolution,project.to_string(),id,oid])?>0 {
+                    super::git_journal::milestone(&db,project,id,MergerIntegrationStep::FactoryMerged,&input.resolution,None,None)?;
+                    super::intent_state::integration_transition(&db,project,id)?;
+                }
+            }
         } else {
             // The original candidate is still pinned. Do not silently use a
             // different tree than the one the operator has just approved.
@@ -497,9 +572,17 @@ impl Store {
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
         let now = super::super::unix_ms();
+        // Keep the failed candidate as the required source parent. A repair
+        // must pass the same deterministic gate before it can advance main.
+        db.execute("UPDATE project_integrations i SET status='conflict',oid=i.resolution_oid,
+            resolution_oid=NULL,merger_command=NULL,merger_prepare=NULL,retry_after_ms=0
+            FROM active_projects p WHERE p.id=i.project_id AND NOT p.paused AND i.status='proposed'
+            AND (SELECT v.state FROM project_validation_runs v WHERE v.integration=i.sequence
+                AND v.commit_oid=i.resolution_oid ORDER BY v.sequence DESC LIMIT 1) IN ('failed','script_error')",[])?;
         db.execute("UPDATE project_integrations i SET merger_command=NULL,merger_prepare=NULL,retry_after_ms=$1
             WHERE i.status='conflict' AND EXISTS(SELECT 1 FROM commands c WHERE c.id=i.merger_command AND c.state='failed')
-            AND EXISTS(SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.repair_command IS NOT NULL)",
+             AND EXISTS(SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.commit_oid=i.oid
+                 AND v.state IN ('failed','script_error'))",
             [now.saturating_add(10_000)])?;
         let rows = db.prepare("SELECT i.project_id,i.sequence,i.oid,i.base_oid
             FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
@@ -521,14 +604,13 @@ impl Store {
                 db.execute("UPDATE project_integrations SET status='queued',merger_prepare=NULL,retry_after_ms=0 WHERE sequence=$1", [sequence])?;
                 continue;
             }
-            let validation=db.query_row("SELECT log_utf8 FROM project_validation_runs WHERE integration=$1
-                AND repair_command IS NOT NULL AND state IN ('failed','script_error')
-                ORDER BY started_ms DESC LIMIT 1",[sequence],|r|r.get::<_,Vec<u8>>(0)).optional()?
-                .map(|bytes|format!("\n\nValidation failed for this integration candidate. \
-                    Fix diagnosed product defects, not merely Git conflicts; incorporate Engineer script repairs when supplied. Preserve the validation script and \
-                    test coverage; do not skip or weaken tests. Factory will execute validation on your resulting \
-                    candidate before it becomes the project base.\nValidation output:\n{}",
-                    String::from_utf8_lossy(&bytes))).unwrap_or_default();
+            let failed=db.query_row("SELECT id,log_utf8 FROM project_validation_runs WHERE integration=$1
+                AND commit_oid=$2 AND state IN ('failed','script_error') ORDER BY sequence DESC LIMIT 1",
+                params![sequence,oid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).optional()?;
+            let validation=failed.as_ref().map(|(_,bytes)|format!("\n\nValidation of exact candidate {oid} failed. \
+                Diagnose and repair script, tooling or product errors. Incorporate any existing script-repair commits. \
+                Factory validates the resulting candidate before advancing the base.\n{}\nValidation output:\n{}",
+                embedded_prompt!("merger/maintenance.md"),super::project_checks::excerpt(bytes))).unwrap_or_default();
             let repairs=db.prepare("SELECT DISTINCT p.commit_oid FROM project_validation_runs v
                 JOIN project_engineer_publications p ON p.command_id=v.engineer_command
                 WHERE v.integration=$1")?.query_map([sequence],|r|r.get::<_,String>(0))?
@@ -543,7 +625,11 @@ impl Store {
                 Ok(command)=>{
                     db.execute("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),
                         merger_command=$2 WHERE sequence=$3",
-                        params![project,command.map(|c|c.id.to_string()),sequence])?;
+                        params![project,command.as_ref().map(|c|c.id.to_string()),sequence])?;
+                    if let (Some((run,_)),Some(command))=(&failed,command) {
+                        db.execute("UPDATE project_validation_runs SET repair_command=$2 WHERE id=$1",
+                            params![run,command.id.to_string()])?;
+                    }
                 },
                 Err(StoreError::Invalid(_)|StoreError::WorkConflict|StoreError::RevisionConflict(_))=>{
                     db.execute_batch("ROLLBACK TO start_project_merger")?;
@@ -584,6 +670,57 @@ fn delivery_command(db: &Transaction<'_>, project: ProjectId, runner: RunnerId, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_queue_combines_real_git_branches_without_advancing_main() {
+        let directory=tempfile::tempdir().unwrap();
+        let repo=directory.path();
+        git::checked(repo,&["init","--bare","--object-format=sha1"]).unwrap();
+        let tree=git::checked(repo,&["mktree"]).unwrap();
+        let root=git::checked(repo,&["commit-tree",&tree,"-m","root"]).unwrap();
+        git::checked(repo,&["update-ref","refs/heads/main",&root]).unwrap();
+        let commit=|name:&str,parent:&str|
+            git::checked(repo,&["commit-tree",&tree,"-p",parent,"-m",name]).unwrap();
+        let first=commit("first",&root);
+        let second=commit("second",&first);
+        let independent=commit("independent",&root);
+        let tips=vec![first,second,independent];
+        let candidate=merge_queue(&root,tips.clone(),|base,tip|
+            git::merge_tips(repo,base,&[tip.to_owned()])).unwrap().unwrap();
+        for tip in &tips {assert!(git::ancestor(repo,tip,&candidate).unwrap());}
+        assert!(git::ancestor(repo,&root,&candidate).unwrap());
+        assert_eq!(git::checked(repo,&["rev-parse","refs/heads/main"]).unwrap(),root);
+        assert_eq!(merge_queue(&root,tips,|base,tip|
+            git::merge_tips(repo,base,&[tip.to_owned()])).unwrap().as_deref(),Some(candidate.as_str()));
+    }
+
+    #[test]
+    fn stateless_queue_validates_only_the_combined_candidate() {
+        let mut merges=Vec::new();
+        let result=merge_queue("main",["a","b","c"].map(str::to_owned),|base,tip| {
+            merges.push((base.to_owned(),tip.to_owned()));
+            Ok(Some(format!("{base}+{tip}")))
+        }).unwrap();
+        assert_eq!(result.as_deref(),Some("main+a+b+c"));
+        assert_eq!(merges,vec![("main".into(),"a".into()),
+            ("main+a".into(),"b".into()),("main+a+b".into(),"c".into())]);
+    }
+
+    #[test]
+    fn stateless_queue_preserves_clean_prefix_without_skipping_conflicts() {
+        for conflict in 0..3 {
+            let mut calls=0;
+            let result=merge_queue("main",["a","b","c"].map(str::to_owned),|_,tip| {
+                let fails=calls==conflict;
+                calls+=1;
+                Ok((!fails).then(||tip.to_owned()))
+            }).unwrap();
+            assert_eq!(calls,conflict+1);
+            assert_eq!(result.as_deref(),match conflict {0=>None,1=>Some("a"),_=>Some("b")});
+        }
+        assert!(merge_queue("main",["a".into()],|_,_|Err(StoreError::Internal)).is_err());
+        assert_eq!(merge_queue("main",[],|_,_|panic!("empty queue")).unwrap(),None);
+    }
 
     #[test]
     #[ignore = "Requires explicit permission to start a test database"]

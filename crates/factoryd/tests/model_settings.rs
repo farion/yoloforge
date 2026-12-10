@@ -136,6 +136,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
             submission: SubmitTask {
                 runner_selection: None,
                 include_project_knowledge: false,
+                grill_me: None,
                 task: submit(project.id, "Write tests"),
                 edit_token: None,
                 draft: false,
@@ -204,6 +205,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
         submission: SubmitTask {
             runner_selection: None,
             include_project_knowledge: false,
+            grill_me: None,
             task: fixed,
             edit_token: None,
             draft: true,

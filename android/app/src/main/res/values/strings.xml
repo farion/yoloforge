@@ -1,12 +1,30 @@
 <resources>
+    <string name="milestone_queued">Eingereiht</string>
+    <string name="milestone_implemented">Implementiert</string>
+    <string name="milestone_reviewed">Gereviewed</string>
+    <string name="milestone_integrated">Integriert</string>
+    <string name="milestone_accepted">Abgenommen</string>
+    <string name="milestone_complete">Erfüllt</string>
+    <string name="milestone_not_needed">Nicht nötig</string>
+    <string name="milestone_working">In Bearbeitung</string>
+    <string name="milestone_open">Offen</string>
+    <string name="milestone_summary">%1$s: %2$s</string>
     <string name="page_title">YoloForge · %1$s</string>
     <string name="attached_images">%1$d Bilder angehaengt</string>
     <string name="open_code_thinking">Überlege …</string>
     <string name="open_code_retry_scheduled">Modellanfrage: Wiederholung geplant (Versuch %1$d)</string>
     <string name="open_code_details">OpenCode-Details</string>
+    <string name="open_code_empty_assistant">Modellantwort ohne Text · %1$s</string>
+    <string name="open_code_full_tool">… Vollständigen Toolcall anzeigen</string>
+    <string name="open_code_tool_title">Toolcall</string>
+    <string name="open_code_close_tool">Toolcall schließen</string>
+    <string name="open_code_tool_truncated">Die erfasste Toolausgabe ist gekürzt.</string>
+    <string name="factory_order_prompt">Factory-Auftrag · Prompt</string>
+    <string name="factory_order_deterministic">Factory-Auftrag · deterministisch</string>
     <string name="open_code_compacting">Kontext wird komprimiert …</string>
     <string name="open_code_compacted">Kontext komprimiert</string>
     <string name="open_code_handoff_requested">Übergabe an Factory angefordert</string>
+    <string name="intent_settings_update_factory">Diese Factory stellt die übrigen Intent-Settings noch nicht bereit. Aktualisiere die Factory und lade die Settings erneut.</string>
     <string name="open_code_handoff_confirming">Factory bestätigt die Übergabe an OpenCode</string>
     <string name="open_code_handoff_retrying">Factory-Übergabe wird erneut zugestellt</string>
     <string name="open_code_handoff_processing">Factory-Übergabe wird verarbeitet</string>
@@ -18,4 +36,18 @@
     <string name="open_code_compaction_auto">automatisch</string>
     <string name="open_code_compaction_manual">manuell</string>
     <string name="component_log_line" translatable="false">"%1$s  [%2$s]  %3$s"</string>
+    <string name="phase_working">Ausführung läuft</string>
+    <string name="phase_finished">Abgeschlossen</string>
+    <string name="phase_approved">Freigegeben</string>
+    <string name="phase_not_approved">Nicht freigegeben</string>
+    <string name="phase_failed">Fehlgeschlagen</string>
+    <string name="phase_question">Braucht Antwort</string>
+    <string name="phase_paused">Pausiert</string>
+    <string name="phase_queued">Eingereiht</string>
+    <string name="phase_waiting_runner">Wartet auf Runner-Rückmeldung</string>
+    <string name="phase_waiting_review">Wartet auf Review-Entscheidung</string>
+    <string name="phase_waiting_integration">Wartet auf Übernahme</string>
+    <string name="phase_blocked">Übernahme blockiert</string>
+    <string name="phase_idle">Inaktiv</string>
+    <string name="intent_blocked_without_error_details">Die Factory meldet eine Blockade ohne Fehlerdetails. Prüfe den Verlauf der Factory-Phasen dieses Intents.</string>
 </resources>

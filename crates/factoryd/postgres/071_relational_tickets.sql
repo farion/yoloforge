@@ -6,7 +6,7 @@ ALTER TABLE tickets
     ADD COLUMN key text COLLATE "C",
     ADD COLUMN draft boolean,
     ADD COLUMN status text CHECK(status IN
-        ('backlog','ready','in_progress','review','blocked','validating','rework_queued','done','cancelled')),
+        ('backlog','ready','in_progress','review','blocked','recovery_queued','validating','rework_queued','done','cancelled')),
     ADD COLUMN title text,
     ADD COLUMN intent_title text,
     ADD COLUMN intent_title_requested_ms bigint CHECK(intent_title_requested_ms>=0),

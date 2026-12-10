@@ -32,7 +32,7 @@ Desktop noch Android aus einem Textpräfix oder einem Fragezeichen einen
 fachlichen Zustand rekonstruieren.
 
 Die Umstellung erfordert Server, Runner, Desktop-GUI und Android mit
-`typed-intent-state-v2`. Alte und neue Zustandsermittlung dürfen nicht
+`typed-intent-state-v3`. Alte und neue Zustandsermittlung dürfen nicht
 unbemerkt gemischt werden; fehlende Unterstützung erfordert ein explizites
 Update. Unbekannte Zustandskennungen werden nicht als „Eingereiht“ oder
 als anderer Ersatzstatus interpretiert. Ein Statuswechsel erlaubt weiterhin
@@ -132,17 +132,27 @@ alte Spiegelzuordnungen bleiben erhalten. Die GUI übernimmt nur Zuordnungen
 ihres bekannten lokalen Runners, niemals Pfade entfernter Runner.
 
 Unter **Releases → Neues Release** einen Linux-Runner mit lokalem, sauberem
-`main` auswählen. Das Skript erhöht die Patch-Version, committet `Cargo.toml`
-und `Cargo.lock` und legt einen annotierten lokalen Tag an. Anschließend führt
-es `cargo build --locked --workspace` aus und baut über `scripts/android-release.py`
-das signierte Android App Bundle (`dist/yoloforge-android-vVERSION.aab`, zusätzlich
-APK und Prüfsummen). Es baut Server und Runner aus dem Tag, lädt die geprüften
-Pakete nach `rs9tm`. Als letzten externen Schritt plant es dort über einen
-systemd-Timer `ansible-playbook -i inventory.ini playbook.yml -t yoloforge`
-in `/opt/install/ansible` ein. Es gibt keinen Git-Push und keinen Upload zu Google Play.
+`main` und mindestens ein Ziel auswählen. Alle drei Ziele sind standardmäßig
+ausgeschaltet und frei kombinierbar. Der Versionscommit und die vollständige
+Release-Prüfung erfolgen vor dem Tag; Workspace-Build und signierte Android-APK
+und -AAB bleiben für alle Ziele Pflicht. Der Runner braucht Cargo, Python ≥ 3.11
+sowie das [Android-SDK, JDK und den Release-Schlüssel](android.md#stabile-release-signierung).
 
-Der Runner braucht Cargo, Python ≥ 3.11, Docker, SSH mit den unten beschriebenen
-Staging-Rechten sowie das [Android-SDK, JDK und den Release-Schlüssel](android.md#stabile-release-signierung).
+- **Push to GitHub** pusht `main` und genau den Release-Tag atomar und ohne
+  Force-Push nach `origin` (`farion/yoloforge`). Der Runner braucht GitHub-Schreibrechte.
+  Der Tag stößt den separaten GitHub-Release-Workflow an; das Skript wartet nicht darauf.
+- **Deploy to Google Play Internal Testing** lädt nur das signierte AAB aus
+  `dist/` für `com.trigonmedia.yoloforge` in den Track `internal`. Der Runner
+  braucht Fastlane und eine Service-Account-JSON mit Zugriff auf diese App und
+  den Test-Track. Die private Datei liegt standardmäßig unter
+  `${XDG_DATA_HOME:-$HOME/.local/share}/yoloforge/signing/android/play-service-account.json`.
+  Alternativ `YOLOFORGE_PLAY_SERVICE_ACCOUNT_JSON` im Runner auf den Dateipfad
+  setzen. Zugangsdaten nicht einchecken oder als Release-Eingabe hinterlegen.
+- **Deploy to rs9tm** baut und überträgt die geprüften Server- und Runner-Pakete
+  und plant `ansible-playbook -i inventory.ini playbook.yml -t yoloforge` als
+  letzten externen Schritt in `/opt/install/ansible` ein. Dafür braucht der
+  Runner Docker und SSH mit den unten beschriebenen Staging-Rechten.
+
 Auf `rs9tm` muss der SSH-Benutzer den Timer mit `sudo -n systemd-run` einplanen
 können. Ansible läuft mit der UID und GID des SSH-Benutzers. Sobald systemd
 die Übergabe bestätigt, endet das Skript erfolgreich. Ansible startet nach
@@ -158,6 +168,8 @@ auf `HEAD` von `main` zeigen. Falls ein Android-Artefakt aus dem vorigen Versuch
 abweicht, die Artefakte samt Prüfsummen separat sichern und erneut bauen lassen.
 Nach einer unterbrochenen Übergabe oder einem Ansible-Fehler zuerst Timer und
 Journal auf `rs9tm` prüfen, bevor derselbe Tag erneut eingeplant wird.
+Bei einem Teilfehler nur die noch offenen Ziele auswählen und vor einem Retry
+bei Google Play prüfen, ob der interne Track den VersionCode bereits enthält.
 
 ## Lokaler Rollout durch den Betreiber
 

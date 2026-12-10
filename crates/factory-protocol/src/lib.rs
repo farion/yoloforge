@@ -182,6 +182,7 @@ pub struct RegisterRunner {
 }
 pub const SESSION_LIFECYCLE_CAPABILITY: &str = "session-lifecycle-v1";
 pub const RUNNER_MANAGEMENT_CAPABILITY: &str = "runner-management-v1";
+pub const WORKSPACE_HEALTH_CAPABILITY: &str = "workspace-health-v1";
 pub const RUNNER_WORKSPACE_HEADER: &str = "x-factory-runner-workspace";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -269,12 +270,23 @@ pub struct RunnerView {
 
 pub const DESKTOP_PRESENCE_CAPABILITY: &str = "desktop-presence-v1";
 
-/// Transient infrastructure state, without loading the durable task snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunnerActivity {
+    pub running: usize,
+    pub waiting: usize,
+    pub queued: usize,
+}
+
+/// Infrastructure state, without loading the durable task snapshot.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DesktopPresence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_resources: Option<factory_core::resources::ResourceUsage>,
     pub runners: Vec<RunnerView>,
+    /// Global command counts. An empty map means all runners are idle; omission
+    /// means the counts are unavailable (for example on older servers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner_activity: Option<std::collections::BTreeMap<RunnerId, RunnerActivity>>,
     pub instances: Vec<OpenCodeInstance>,
     pub clients: Vec<ClientPresence>,
     /// Global sync metadata for the header, independent of the selected view.
@@ -304,6 +316,7 @@ mod resource_compatibility_tests {
         })).unwrap();
         assert!(presence.server_resources.is_none());
         assert!(presence.project_sync.is_none());
+        assert!(presence.runner_activity.is_none());
     }
 
     #[test]
@@ -311,15 +324,21 @@ mod resource_compatibility_tests {
         let project = ProjectId::new();
         let mut presence = DesktopPresence {
             server_resources: None, runners: vec![], instances: vec![], clients: vec![],
+            runner_activity: Some(Default::default()),
             project_sync: Some(Default::default()),
         };
         assert_eq!(serde_json::to_value(&presence).unwrap()["project_sync"], serde_json::json!({}));
+        assert_eq!(serde_json::to_value(&presence).unwrap()["runner_activity"], serde_json::json!({}));
+        presence.runner_activity.as_mut().unwrap().insert(RunnerId::new(), RunnerActivity {
+            running: 2, waiting: 1, queued: 0,
+        });
         presence.project_sync.as_mut().unwrap().insert(project, project_sync::HeaderProject {
             head: Some("a".repeat(40)), conflicted: false,
             integration: project_sync::IntegrationActivity { waiting: 1, working: true, blocked: false, ..Default::default() },
         });
         let decoded: DesktopPresence = serde_json::from_value(serde_json::to_value(&presence).unwrap()).unwrap();
         assert_eq!(decoded.project_sync, presence.project_sync);
+        assert_eq!(decoded.runner_activity, presence.runner_activity);
     }
 }
 
@@ -1032,6 +1051,9 @@ pub struct SubmitTask {
     pub runner_selection: Option<IntentRunnerSelection>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_project_knowledge: bool,
+    /// Omit to keep the current interview preference (off for new Intents).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grill_me: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_token: Option<RequestId>,
     pub task: SaveTask,
@@ -1041,6 +1063,7 @@ pub struct SubmitTask {
 }
 
 pub const INTENT_RUNNER_CAPABILITY: &str = "intent-runner-selection-v1";
+pub const INTENT_GRILL_ME_CAPABILITY: &str = "intent-grill-me-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentRunnerSelection {
@@ -1064,9 +1087,20 @@ pub struct TaskEdit {
     pub ticket: Ticket,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_project_knowledge: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grill_me: bool,
     pub edit_token: RequestId,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_mcps: Vec<String>,
+}
+/// Saved Intent options, read without entering edit mode or taking an edit lock.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IntentSettings {
+    pub revision: Revision,
+    pub include_project_knowledge: bool,
+    pub grill_me: bool,
+    pub local_mcps: Vec<String>,
+    pub models: Option<models::TaskModels>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1166,3 +1200,4 @@ pub mod project_sync;
 #[cfg(test)]
 mod intent_state_contract_tests;
 pub mod project_checks;
+pub mod project_agents;

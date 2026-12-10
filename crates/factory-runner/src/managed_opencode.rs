@@ -32,15 +32,78 @@ fn check_loopback_port(port: u16) -> Result<()> {
 }
 
 pub(crate) struct ManagedChild {
-    child: tokio::process::Child,
+    child: Option<tokio::process::Child>,
+    #[cfg(target_os = "linux")]
+    adopted: Option<(PathBuf, String)>,
     #[cfg(windows)]
     _job: factory_platform::child_job::ChildJob,
 }
 
 impl ManagedChild {
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        self.child.try_wait()
+        if let Some(child) = &mut self.child {
+            return child.try_wait();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some((path, identity)) = &self.adopted {
+            if fs::read_to_string(path).ok().as_deref()
+                .and_then(process_start_identity) == Some(identity.as_str()) {
+                return Ok(None);
+            }
+        }
+        Err(std::io::Error::other("Wiederangebundener Factory-OpenCode-Prozess wurde beendet"))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn process_start_identity(stat: &str) -> Option<&str> {
+    // comm can contain spaces and parentheses. Field 22 is the start time.
+    stat.rsplit_once(") ")?.1.split_whitespace().nth(19)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn adopted_process_identity_uses_start_time_not_pid_or_name() {
+    let tail = (5..=21).map(|i| i.to_string()).collect::<Vec<_>>().join(" ");
+    let stat = format!("123 (opencode (worker)) S 1 {tail} 987654 0");
+    assert_eq!(process_start_identity(&stat), Some("987654"));
+    assert_eq!(process_start_identity("invalid"), None);
+    assert_eq!(process_start_identity("123 (opencode) S 1"), None);
+}
+
+#[cfg(target_os = "linux")]
+async fn adopt_running(registration: &Path, binary: &Path, port: u16) -> Result<Option<ManagedChild>> {
+    if check_loopback_port(port).is_ok() || !registration.is_file() {
+        return Ok(None);
+    }
+    factory_platform::ensure_private(registration)?;
+    let descriptor: Value = serde_json::from_slice(&fs::read(registration)?)?;
+    ensure!(descriptor["url"] == format!("http://127.0.0.1:{port}"),
+        "Gespeicherter OpenCode-Endpunkt passt nicht zum Runner-Port");
+    let expected = binary.canonicalize()?;
+    let port = port.to_string();
+    for entry in fs::read_dir("/proc")?.flatten() {
+        if entry.file_name().to_string_lossy().parse::<u32>().is_err() { continue; }
+        let process = entry.path();
+        if fs::read_link(process.join("exe")).ok().as_ref() != Some(&expected) { continue; }
+        let Ok(cmdline) = fs::read(process.join("cmdline")) else { continue; };
+        let args = cmdline.split(|b| *b == 0).filter(|a| !a.is_empty()).collect::<Vec<_>>();
+        let expected_args: [&[u8]; 5] = [b"serve", b"--hostname", b"127.0.0.1", b"--port", port.as_bytes()];
+        if args.get(1..) != Some(expected_args.as_slice()) { continue; }
+        let stat_path = process.join("stat");
+        let stat = fs::read_to_string(&stat_path)?;
+        // Only recover orphaned instances; never share another runner's child.
+        if stat.rsplit_once(") ").and_then(|(_, s)| s.split_whitespace().nth(1)) != Some("1") {
+            continue;
+        }
+        let identity = process_start_identity(&stat).context("OpenCode-Prozessidentität fehlt")?.to_owned();
+        let client = factory_opencode::OpenCodeClient::from_registration(registration)?;
+        ensure!(matches!(client.status().await, OpenCodeStatus::Ready { version } if version == VERSION),
+            "Zurückgebliebenes Factory-OpenCode antwortet nicht mit der erwarteten Version");
+        eprintln!("Laufendes Factory-OpenCode auf Port {port} wieder angebunden; Sessions bleiben aktiv.");
+        return Ok(Some(ManagedChild { child: None, adopted: Some((stat_path, identity)) }));
+    }
+    Ok(None)
 }
 
 async fn prepare_loopback_port(port: u16, root: &Path, binary: &Path) -> Result<()> {
@@ -208,6 +271,10 @@ pub(crate) async fn start(
     no_ambient_config(&root)?;
     let override_path = std::env::var_os("FACTORY_OPENCODE_BIN").map(PathBuf::from);
     let binary = distribution::binary(&root, settings.binary.as_deref().or(override_path.as_deref())).await?;
+    #[cfg(target_os = "linux")]
+    if let Some(child) = adopt_running(registration, &binary, port).await? {
+        return Ok(child);
+    }
     prepare_loopback_port(port, &root, &binary).await?;
     write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local).await?;
     #[cfg(target_os = "macos")]
@@ -287,7 +354,7 @@ pub(crate) async fn start(
         if let OpenCodeStatus::Ready { version } = client.status().await {
             ensure!(version == VERSION, "Unerwartete Factory-OpenCode-Version");
             replace_private(registration, &descriptor)?;
-            return Ok(ManagedChild { child, #[cfg(windows)] _job: job });
+            return Ok(ManagedChild { child: Some(child), #[cfg(target_os = "linux")] adopted: None, #[cfg(windows)] _job: job });
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -1082,7 +1149,7 @@ mod tests {
             assert_eq!(observed["permissions"], expected);
         }
         native.delete_session(session).await.unwrap();
-        child.child.kill().await.unwrap();
+        child.child.as_mut().unwrap().kill().await.unwrap();
         mock.abort();
     }
 }

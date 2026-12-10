@@ -8,7 +8,10 @@ final class ConversationHistory {
     record Message(String source, JSONObject value, long sequence, long position,long capturedMs) {
         Message(String source,JSONObject value,long sequence,long position){this(source,value,sequence,position,0);}
     }
-    record Page(List<Message> messages, boolean hasOlder, boolean confirmedEmpty) {}
+    record Page(List<Message> messages, boolean hasOlder, boolean confirmedEmpty,
+                Map<String,TranscriptPrompt.Metadata> prompts) {
+        Page(List<Message> messages,boolean hasOlder,boolean confirmedEmpty){this(messages,hasOlder,confirmedEmpty,Map.of());}
+    }
     private record Window(long sequence, long before, boolean complete, List<Message> messages) {}
     private record Older(String id, long before) {}
 
@@ -28,17 +31,35 @@ final class ConversationHistory {
     }
 
     static List<String> sources(IntentFlow flow, JSONObject run) {
+        return sources(flow,run,null);
+    }
+
+    static List<String> sources(IntentFlow flow,JSONObject run,JSONObject ticket) {
+        return sources(flow,run,ticket,ticket!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.MERGER);
+    }
+
+    static List<String> sources(IntentFlow flow,JSONObject run,JSONObject ticket,boolean integrator) {
+        // A project Integrator can reuse an OpenCode session across Intents.
+        if(integrator)return ticket==null?List.of():flow.runs(ticket).stream()
+            .filter(c->IntentFlow.RunPhase.of(c)==IntentFlow.RunPhase.MERGER)
+            .map(c->c.optString("id")).collect(java.util.stream.Collectors.toList());
         if(!IntentFlow.agent(run))return List.of();
         String selected=run.optString("id");
+        Set<String> owned=ticket!=null&&IntentFlow.RunPhase.of(run)==IntentFlow.RunPhase.ORCHESTRATOR
+            ?new HashSet<>(flow.runs(ticket).stream().map(command->command.optString("id"))
+                .collect(java.util.stream.Collectors.toList())):null;
         List<String> ids=new ArrayList<>();
         for(JSONObject command:flow.sessionRuns(IntentFlow.root(run))){
-            String id=command.optString("id");ids.add(id);
+            String id=command.optString("id");
+            if(owned==null||owned.contains(id)||selected.equals(id))ids.add(id);
             if(selected.equals(id))return ids;
         }
         return List.of(selected);
     }
 
     static final class Reader {
+        private final boolean readPrompts;
+        private final Map<String,TranscriptPrompt.Metadata> promptCache=new HashMap<>();
         private final Map<String,Window> cache=new HashMap<>();
         // Excerpts have no archive cursor. Keep them out of archive delta merges.
         private final Map<String,List<Message>> emptyWindowExcerpts=new HashMap<>();
@@ -46,22 +67,30 @@ final class ConversationHistory {
         private String liveSource="";
         private List<Message> liveTail=List.of();
 
+        Reader(){this(false);}
+        Reader(boolean readPrompts){this.readPrompts=readPrompts;}
+
         boolean finalScanComplete(String source){
             Window window=cache.get(source);
             return window!=null&&window.complete();
         }
 
         Page read(Api client,List<String> sources,boolean force,String active)throws Exception{
+            return read(client,sources,force,active,false);
+        }
+
+        Page read(Api client,List<String> sources,boolean force,String active,boolean multiRun)throws Exception{
             this.sources=sources;
             if(!liveSource.equals(active)&&!sources.contains(liveSource))liveTail=List.of();
             Exception failure=null;
             boolean needRecent=true;
+            int additionalRuns=4;
             for(int i=sources.size()-1;i>=0;i--){
                 checkCancelled();
                 String id=sources.get(i);Window previous=cache.get(id);
                 try{
                     if(previous==null){
-                        if(needRecent)remember(client,id,latest(client,id));
+                        if(needRecent||multiRun&&additionalRuns-->0)remember(client,id,latest(client,id));
                     }else if(force||!previous.complete()){
                         remember(client,id,force&&emptyArchive(previous)?latest(client,id):
                             previous.sequence()<0?excerpt(client,id):delta(client,id,previous));
@@ -93,7 +122,7 @@ final class ConversationHistory {
             Window sampled=cache.get(liveSource);
             if(sampled!=null&&(sampled.complete()||emptyArchive(sampled)))liveTail=List.of();
             if(failure!=null&&cache.isEmpty()&&liveTail.isEmpty())throw failure;
-            return page(failure==null);
+            return page(client,failure==null);
         }
 
         private void remember(Api client,String id,Window window)throws Exception{
@@ -121,7 +150,7 @@ final class ConversationHistory {
 
         Page older(Api client)throws Exception{
             Older target=older();
-            if(target==null)return page(false);
+            if(target==null)return page(client,false);
             checkCancelled();
             String id=target.id();long before=target.before();
             if(before==0)remember(client,id,latest(client,id));
@@ -133,7 +162,7 @@ final class ConversationHistory {
                 cache.put(id,new Window(previous.sequence(),next,previous.complete(),
                     orderedWindow(List.of(messages(id,reply),previous.messages()))));
             }
-            return page(false);
+            return page(client,false);
         }
 
         private Older older(){
@@ -145,7 +174,7 @@ final class ConversationHistory {
             return null;
         }
 
-        private Page page(boolean readSucceeded){
+        private Page page(Api client,boolean readSucceeded)throws InterruptedException{
             List<List<Message>> batches=new ArrayList<>();
             for(String id:sources){Window window=cache.get(id);if(window!=null)batches.add(visibleMessages(id,window));}
             List<Message> rows=ordered(batches);
@@ -164,7 +193,35 @@ final class ConversationHistory {
                 rows.addAll(liveTail.subList(start,liveTail.size()));
             }
             boolean hasOlder=older()!=null;
-            return new Page(rows,hasOlder,readSucceeded&&!sources.isEmpty()&&!hasOlder&&rows.isEmpty());
+            return new Page(rows,hasOlder,readSucceeded&&!sources.isEmpty()&&!hasOlder&&rows.isEmpty(),
+                readPrompts?promptDetails(client,rows):Map.of());
+        }
+
+        private Map<String,TranscriptPrompt.Metadata> promptDetails(Api client,List<Message> rows)throws InterruptedException{
+            Map<String,String> owners=new HashMap<>();
+            for(String source:sources)owners.put(TranscriptPrompt.messageId(source),source);
+            Map<String,TranscriptPrompt.Metadata> visible=new HashMap<>();
+            for(Message row:rows){
+                JSONObject message=row.value();
+                if(!"user".equals(message.optString("type",message.optString("role",message.optString("kind")))))continue;
+                String id=message.optString("id"),owner=owners.get(id);
+                if(owner==null)continue; // Native user messages need no Factory metadata.
+                checkCancelled();
+                if(!promptCache.containsKey(owner))try{
+                    JSONObject context=client.optionalObject(path(owner)+"/execution-context");
+                    JSONObject command=context==null?null:context.optJSONObject("command");
+                    if(owner.equals(IntentFlow.field(command,"id")))
+                        promptCache.put(owner,TranscriptPrompt.Metadata.from(IntentFlow.spec(command)));
+                    else if(context==null)promptCache.put(owner,null);
+                }catch(Exception failure){
+                    checkCancelled();
+                    if(failure instanceof Api.HttpFailure http&&http.status==404)promptCache.put(owner,null);
+                    else android.util.Log.w("YoloForge","OpenCode prompt metadata read failed",failure);
+                }
+                TranscriptPrompt.Metadata prompt=promptCache.get(owner);
+                if(prompt!=null)visible.put(id,prompt);
+            }
+            return Map.copyOf(visible);
         }
     }
 

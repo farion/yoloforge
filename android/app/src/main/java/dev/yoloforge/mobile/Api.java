@@ -1,12 +1,17 @@
 package dev.yoloforge.mobile;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Set;
 import org.json.JSONObject;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONTokener;
 
 final class Api {
@@ -17,6 +22,8 @@ final class Api {
     private final String token;
     private volatile long pingMillis = -1;
     private final java.util.function.Consumer<String> diagnostic;
+    private record ProjectArtwork(long revision,JSONObject logo) {}
+    private final java.util.Map<String,ProjectArtwork> projectArtwork=new java.util.concurrent.ConcurrentHashMap<>();
     Api(String base, String token) throws Exception { this(base,token,null); }
     Api(String base,String token,java.util.function.Consumer<String> diagnostic) throws Exception {
         this.base=normalize(base);this.token=token;this.diagnostic=diagnostic;
@@ -49,7 +56,7 @@ final class Api {
         return (JSONObject) requestJson(method,path,body);
     }
     JSONObject view(JSONObject query) throws Exception {
-        JSONObject response=request("POST",VIEW_PATH,query);
+        JSONObject response=readView(query,page->request("POST",VIEW_PATH,page));
         JSONObject snapshot=response.getJSONObject("snapshot");
         JSONArray projects=snapshot.optJSONArray("projects");
         if(projects!=null)for(int i=0;i<projects.length();i++)projects.getJSONObject(i).put("_metadata",true);
@@ -68,15 +75,122 @@ final class Api {
         snapshot.put("_page",response.opt("next"));
         snapshot.put("_sequence",response.opt("next_sequence"));
         snapshot.put("_counts",response.opt("counts"));
-        snapshot.put("_overview_counts",response.opt("overview_counts"));
         snapshot.put("_activity_counts",response.opt("activity_counts"));
+        snapshot.put("_direct_counts",response.opt("direct_counts"));
         snapshot.put("_navigation",response.opt("navigation"));
+        JSONObject picker=response.optJSONObject("project_picker");
+        snapshot.put("_project_picker",picker);
+        if(projects!=null&&picker!=null)attachPickerArtwork(projects,picker,
+            id->request("GET","/v1/desktop/projects/"+id+"/detail",null));
         snapshot.put("_runner_offline",response.optBoolean("runner_offline"));
         snapshot.put("_query",new JSONObject(query.toString()));
         JSONArray questions=snapshot.optJSONArray("questions");
         if(questions!=null)for(int i=0;i<questions.length();i++)questions.getJSONObject(i).put("_metadata",true);
         IntentFlow.validate(snapshot);
         return snapshot;
+    }
+
+    interface ProjectReader { JSONObject read(String id) throws Exception; }
+    void attachPickerArtwork(JSONArray projects,JSONObject picker,ProjectReader reader) throws Exception {
+        projectArtwork.keySet().removeIf(id->!picker.has(id));
+        for(int i=0;i<projects.length();i++){
+            JSONObject project=projects.getJSONObject(i);
+            String id=project.getString("id");
+            JSONObject entry=picker.optJSONObject(id);
+            if(entry==null||!entry.optBoolean("has_logo")){
+                projectArtwork.remove(id);
+                continue;
+            }
+            if(project.optJSONObject("logo")!=null)continue;
+            long revision=project.getLong("revision");
+            ProjectArtwork artwork=projectArtwork.get(id);
+            if(artwork==null||artwork.revision()!=revision){
+                if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+                try{
+                    JSONObject detail=reader.read(id);
+                    JSONObject logo=detail.optJSONObject("logo");
+                    if(!id.equals(detail.optString("id"))||detail.optLong("revision",-1)!=revision||logo==null)continue;
+                    artwork=new ProjectArtwork(revision,logo);
+                    projectArtwork.put(id,artwork);
+                }catch(InterruptedException cancelled){throw cancelled;}
+                catch(Exception failure){continue;} // Retry with the next view without dropping the list.
+            }
+            project.put("logo",artwork.logo());
+        }
+    }
+
+    interface ViewReader { JSONObject read(JSONObject query) throws Exception; }
+
+    // Transport pages are bounded; the Overview itself is published as one board.
+    static JSONObject readView(JSONObject query,ViewReader reader) throws Exception {
+        JSONObject head=reader.read(query);
+        if(!"overview".equals(query.optString("view"))||head.isNull("next"))return head;
+        JSONObject snapshot=head.getJSONObject("snapshot");
+        String boot=snapshot.getString("boot_id");
+        PageRows rows=new PageRows(head,"rows","id");
+        PageRows[] context={new PageRows(snapshot,"commands","id"),new PageRows(snapshot,"streams","id"),
+            new PageRows(snapshot,"questions","id"),new PageRows(snapshot,"controls","stream_id"),
+            new PageRows(snapshot,"session_closures","root_command_id"),new PageRows(snapshot,"compactions","command_id"),
+            new PageRows(snapshot,"runtime_terminations","command_id"),new PageRows(snapshot,"manual_sessions",null)};
+        JSONObject request=new JSONObject(query.toString());
+        JSONObject next=head.getJSONObject("next");
+        while(next!=null){
+            if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+            long key=next.getLong("sort_key");
+            String id=next.getString("id");
+            JSONObject page=reader.read(request.put("before_key",key).put("before_id",id));
+            JSONObject source=page.getJSONObject("snapshot");
+            if(!boot.equals(source.getString("boot_id")))throw new IOException("Factory restarted while loading Overview");
+            next=page.isNull("next")?null:page.getJSONObject("next");
+            if(next!=null){
+                long following=next.getLong("sort_key");
+                if(following>key||(following==key&&next.getString("id").compareTo(id)>=0))
+                    throw new IOException("Overview cursor did not advance");
+            }
+            rows.append(page);
+            for(PageRows entries:context)entries.append(source);
+            for(String field:new String[]{"intent_routing_commands","intent_session_activity","command_failed_unix_ms"})
+                mergeViewMap(snapshot,source,field);
+            JSONObject totals=source.optJSONObject("token_totals");
+            if(totals!=null){
+                if(snapshot.isNull("token_totals"))snapshot.put("token_totals",new JSONObject());
+                JSONObject target=snapshot.getJSONObject("token_totals");
+                mergeViewMap(target,totals,"by_execution");
+                mergeViewMap(target,totals,"by_session");
+            }
+        }
+        head.put("next",JSONObject.NULL).put("previous",JSONObject.NULL);
+        return head;
+    }
+
+    private static void mergeViewMap(JSONObject target,JSONObject source,String field) throws JSONException {
+        JSONObject from=source.optJSONObject(field);
+        if(from==null)return;
+        if(target.isNull(field))target.put(field,new JSONObject());
+        JSONObject entries=target.getJSONObject(field);
+        for(Iterator<String> keys=from.keys();keys.hasNext();){
+            String key=keys.next();
+            if(!entries.has(key))entries.put(key,from.get(key));
+        }
+    }
+
+    private static final class PageRows {
+        final String field,key;
+        final JSONArray rows=new JSONArray();
+        final Set<String> seen=new HashSet<>();
+        PageRows(JSONObject target,String field,String key) throws JSONException {
+            this.field=field;this.key=key;
+            append(target);
+            target.put(field,rows);
+        }
+        void append(JSONObject source) throws JSONException {
+            JSONArray entries=source.optJSONArray(field);
+            if(entries==null)return;
+            for(int i=0;i<entries.length();i++){
+                String id=key==null?entries.getString(i):entries.getJSONObject(i).getString(key);
+                if(seen.add(id))rows.put(entries.get(i));
+            }
+        }
     }
     JSONObject optionalObject(String path) throws Exception {
         Object result=requestJson("GET",path,null);
@@ -155,10 +269,25 @@ final class Api {
                 try (var stream = connection.getOutputStream()) { stream.write(bytes); }
             }
             int status = connection.getResponseCode();
-            if (status < 200 || status >= 300) throw new HttpFailure(status);
+            if (status < 200 || status >= 300) {
+                if(status==404&&"GET".equals(method)&&path.matches("/v1/tasks/[^/?]+/settings")){
+                    // This optional read must distinguish an old Factory from a deleted Intent.
+                    try(InputStream error=connection.getErrorStream()){
+                        if(error!=null&&missingIntentSettingsRoute(new String(read(error,4096),StandardCharsets.UTF_8)))
+                            return JSONObject.NULL;
+                    }catch(Exception ignored){/* Keep the original HTTP failure. */}
+                }
+                throw new HttpFailure(status);
+            }
             int limit=path.equals(VIEW_PATH)?200_000:16 * 1024 * 1024;
             try (InputStream in = connection.getInputStream()) { return new JSONTokener(new String(read(in,limit), StandardCharsets.UTF_8)).nextValue(); }
         } finally { connection.disconnect(); }
+    }
+    static boolean missingIntentSettingsRoute(String body){
+        try{
+            JSONObject error=new JSONObject(body);
+            return "not_found".equals(error.optString("code"))&&"Route not found".equals(error.optString("message"));
+        }catch(org.json.JSONException malformed){return false;}
     }
     static byte[] read(InputStream input, int maximum) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream(); byte[] buffer = new byte[8192]; int count;

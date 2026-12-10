@@ -10,28 +10,242 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void intentMilestonesFollowCurrentWorkAndStopWhileWaiting() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject("""
+            {"commands":[{"id":"git","state":"accepted","agent_spec":{"role":"merger"}}]}
+            """));
+        JSONObject ticket=new JSONObject();
+        IntentState[] states={IntentState.Draft,IntentState.Backlog,IntentState.InProgress,
+            IntentState.ValidationQueued,IntentState.Validating,IntentState.ReworkQueued,
+            IntentState.IntegrationQueued,IntentState.TargetMainPending,IntentState.WaitingAcceptance,
+            IntentState.TargetMainConfirmed,IntentState.Accepted};
+        int[] completed={0,1,1,2,2,1,3,3,4,4,5};
+        boolean[] working={false,false,true,false,true,false,false,true,false,false,false};
+        for(int i=0;i<states.length;i++){
+            ticket.put("status",states[i].code);
+            assertEquals(states[i].code,completed[i],states[i].completedMilestones);
+            assertEquals(states[i].code,working[i],flow.milestoneWorking(ticket));
+        }
+        ticket.put("status",IntentState.IntegrationQueued.code).put("execution_command","git");
+        assertTrue(flow.milestoneWorking(ticket));
+    }
+
+    @Test public void factoryAgentsAreReadOnlyButImplementerAndEngineerAreNot(){
+        assertEquals("Integrator",IntentFlow.factoryAgentName("merger"));
+        assertEquals("Orchestrator",IntentFlow.factoryAgentName("orchestrator-question"));
+        assertEquals("Memorizer",IntentFlow.factoryAgentName("memorizer"));
+        assertEquals("Supervisor",IntentFlow.factoryAgentName("supervisor"));
+        assertEquals("Reviewer",IntentFlow.factoryAgentName("reviewer"));
+        assertEquals("",IntentFlow.factoryAgentName("implementer"));
+        assertEquals("",IntentFlow.factoryAgentName("release-agent"));
+    }
+    @Test public void intentContextPreservesQuestionDetailsUnlessSnapshotIsNewer() throws Exception {
+        JSONObject context=new JSONObject("""
+            {"questions":[{"id":"answer","revision":4,"state":"answered",
+                "external":{"kind":"form","payload":{"fields":[]}}}]}
+            """);
+        JSONObject snapshot=new JSONObject("""
+            {"questions":[{"id":"answer","revision":4,"state":"answered",
+                "external":{"kind":"form","payload":{"questions":[]}}}]}
+            """);
+        JSONObject header=snapshot.getJSONArray("questions").getJSONObject(0);
+        IntentSessionContext.apply(snapshot,context,true);
+        assertFalse(ConversationQuestions.metadata(new IntentFlow(snapshot).find("questions","answer")));
+        snapshot.put("questions",new JSONArray().put(header.put("revision",5)));
+        IntentSessionContext.apply(snapshot,context,true);
+        JSONObject selected=new IntentFlow(snapshot).find("questions","answer");
+        assertEquals(5,selected.getLong("revision"));
+        assertTrue(ConversationQuestions.metadata(selected));
+    }
+
+    @Test public void intentPhaseTabsRestoreArchivedRolesWithoutBorrowingOtherIntents() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"done\",\"execution_command\":\"work\"}");
+        JSONObject context=new JSONObject("""
+            {"intent":{"id":"intent"},"commands":[
+              {"id":"route","kind":"run_agent","created_unix_ms":1,"agent_spec":{"role":"orchestrator-question"}},
+              {"id":"discussion","kind":"run_agent","created_unix_ms":2,"agent_spec":{"discussion":true}},
+              {"id":"work","kind":"run_agent","created_unix_ms":3,"state":"accepted"},
+              {"id":"review","kind":"run_agent","created_unix_ms":4,"agent_spec":{"role":"reviewer","review_of":"intent"}},
+              {"id":"git","kind":"run_agent","created_unix_ms":5,"agent_spec":{"role":"approved-publication"}},
+              {"id":"merge","kind":"run_agent","created_unix_ms":6,"agent_spec":{"role":"merger","continuation":{"root_command_id":"other-merge"}}},
+              {"id":"supervise","kind":"run_agent","created_unix_ms":7,"agent_spec":{"role":"supervisor"}}
+            ],"questions":[{"id":"open","state":"pending"},{"id":"answered","state":"answered"}]}
+            """);
+        JSONObject snapshot=new JSONObject("""
+            {"commands":[
+              {"id":"work","kind":"run_agent","created_unix_ms":3,"state":"succeeded"},
+              {"id":"other-route","kind":"run_agent","created_unix_ms":0,"agent_spec":{"role":"orchestrator","continuation":{"root_command_id":"route"}}},
+              {"id":"other-review","kind":"run_agent","created_unix_ms":8,"agent_spec":{"role":"reviewer","review_of":"other"}},
+              {"id":"other-merge","kind":"run_agent","created_unix_ms":0,"agent_spec":{"role":"merger"}}
+            ]}
+            """);
+        IntentSessionContext.apply(snapshot,context,true);
+        IntentFlow flow=new IntentFlow(snapshot);
+        var tabs=flow.phaseTabs(ticket);
+        assertEquals(List.of("Orchestrator","Implementer","Review","Integrator"),tabs.stream().map(tab->tab.phase().label).toList());
+        assertEquals(List.of("route","work","review","merge"),tabs.stream().map(tab->tab.shown(null).run().optString("id")).toList());
+        assertEquals("discussion",tabs.get(1).shown(flow.find("commands","discussion")).run().optString("id"));
+        assertEquals("supervise",tabs.get(2).shown(flow.find("commands","supervise")).run().optString("id"));
+        assertEquals(List.of("Git Merge","Integrator Versuch 1"),tabs.get(3).attempts().stream().map(IntentFlow.RunChoice::label).toList());
+        assertEquals("git",flow.integrationTab(ticket).shown(flow.find("commands","git")).run().optString("id"));
+        assertEquals("succeeded",flow.currentRun(ticket).getString("state"));
+        assertEquals(List.of("route"),ConversationHistory.sources(flow,flow.find("commands","route"),ticket));
+        assertEquals(List.of("git","merge"),ConversationHistory.sources(flow,flow.find("commands","merge"),ticket));
+        assertEquals(List.of("git","merge"),ConversationHistory.sources(flow,null,ticket,true));
+        assertNull(flow.find("questions","open"));
+        assertNotNull(flow.find("questions","answered"));
+    }
+
+    @Test public void integrationTabRequiresActivityForTheSelectedIntent() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"waiting_source\"}");
+        JSONObject snapshot=new JSONObject("""
+            {"commands":[{"id":"other-run","kind":"run_agent","agent_spec":{"role":"merger"}}],
+             "_intent_context":{"intent":{"id":"other"},"integration":{"progress":{"integration":1}}}}
+            """);
+        assertFalse(new IntentFlow(snapshot).hasIntegration(ticket));
+        snapshot.getJSONObject("_intent_context").getJSONObject("intent").put("id","intent");
+        assertTrue(new IntentFlow(snapshot).hasIntegration(ticket));
+    }
+
+    @Test public void intentTimelineMergesFactoryLogWithIntegrationStepsByTime() throws Exception {
+        JSONObject integration=new JSONObject("""
+            {"progress":{"integration":1},"steps":[
+                {"at_ms":30,"kind":"integrated"},{"at_ms":10,"kind":"git"},{"at_ms":20,"kind":"conflict"}
+            ]}
+            """);
+        var log=List.of(new JSONObject("{\"created_unix_ms\":20,\"sequence\":2}"),
+            new JSONObject("{\"created_unix_ms\":5,\"sequence\":1}"));
+        var timeline=ProjectAutomation.intentTimeline(integration,log);
+        assertEquals(List.of(5L,10L,20L,20L,30L),timeline.stream().map(entry->entry.time).toList());
+        assertEquals(List.of("intent_log","intent_step","intent_log","intent_step","intent_step"),
+            timeline.stream().map(entry->entry.kind).toList());
+    }
+
+    @Test public void integratorShowsGitFailureRepairValidationAndIntegration() throws Exception {
+        JSONObject integration=new JSONObject("""
+            {"progress":{"status":"integrated"},"steps":[
+                {"kind":"git","operation":"merge-tree","exit_code":1,"spawn_failed":false},
+                {"kind":"conflict"},
+                {"kind":"agent","state":"accepted"},
+                {"kind":"candidate","commit":"candidate"},
+                {"kind":"validation","state":"succeeded","commit":"candidate"},
+                {"kind":"integrated","commit":"candidate"}
+            ]}
+            """);
+        assertEquals(List.of("Git merge-tree · Fehlgeschlagen (Exit 1)","Git-Konflikt erkannt",
+            "Integrator-Agent läuft","Integrator hat die Reparatur zur Validierung übergeben",
+            "Integrationsvalidierung · Erfolgreich","Im Factory-Stand übernommen"),
+            IntentFlow.records(integration.getJSONArray("steps")).stream().map(ProjectAutomation::intentIntegrationStep).toList());
+        assertEquals("",ProjectAutomation.intentIntegrationStatus(integration));
+        integration.getJSONObject("progress").put("status","queued").put("working",true);
+        assertEquals("Factory führt den Git Merge aus",ProjectAutomation.intentIntegrationStatus(integration));
+    }
+
+    @Test public void waitingPhaseIconsUseTheSamePurpleClock() {
+        for(var status:List.of(IntentFlow.PhaseStatus.QUEUED,IntentFlow.PhaseStatus.WAITING_RUNNER,
+            IntentFlow.PhaseStatus.WAITING_REVIEW,IntentFlow.PhaseStatus.WAITING_INTEGRATION)){
+            assertEquals(R.drawable.ic_clock,status.icon);
+            assertEquals(FactoryStyle.PURPLE,status.color);
+        }
+    }
+
+    @Test public void phaseIconsTrackActivityQuestionsAndFactoryOutcomes() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"in_progress\",\"execution_command\":\"work\"}");
+        JSONObject context=new JSONObject("""
+            {"intent":{"id":"intent"},"review_outcomes":{},"commands":[
+              {"id":"route","kind":"run_agent","state":"succeeded","agent_spec":{"role":"orchestrator"}},
+              {"id":"work","kind":"run_agent","state":"accepted","runner_id":"runner","agent_progress":{"phase":"running"}},
+              {"id":"review","kind":"run_agent","state":"succeeded","agent_spec":{"role":"reviewer","review_of":"intent"}},
+              {"id":"git","kind":"run_agent","state":"succeeded","agent_spec":{"role":"approved-publication"}}
+            ],"integration":{"progress":{"status":"proposed","working":true}}}
+            """);
+        JSONObject snapshot=new JSONObject("{\"runners\":[{\"id\":\"runner\",\"connection\":\"online\"}]}");
+        IntentSessionContext.apply(snapshot,context,false);
+        IntentFlow flow=new IntentFlow(snapshot);
+        var tabs=flow.phaseTabs(ticket);
+        var work=tabs.get(1).shown(null).run();
+        var review=tabs.get(2).shown(null).run();
+        var progress=context.getJSONObject("integration").getJSONObject("progress");
+        java.util.function.Function<Integer,IntentFlow.PhaseStatus> status=i->
+            flow.phaseStatus(ticket,tabs.get(i),tabs.get(i).shown(null).run(),true,c->false);
+        assertEquals(IntentFlow.PhaseStatus.FINISHED,status.apply(0));
+        assertEquals(IntentFlow.PhaseStatus.WORKING,status.apply(1));
+        assertEquals(status.apply(1),flow.headerActivity(ticket,true,c->false));
+        snapshot.getJSONArray("runners").getJSONObject(0).put("connection","unreachable");
+        assertEquals(IntentFlow.PhaseStatus.WAITING_RUNNER,status.apply(1));
+        assertEquals(status.apply(1),flow.headerActivity(ticket,true,c->false));
+        snapshot.getJSONArray("runners").getJSONObject(0).put("connection","online");
+        assertEquals(IntentFlow.PhaseStatus.WAITING_REVIEW,status.apply(2));
+        assertEquals(IntentFlow.PhaseStatus.WORKING,status.apply(3));
+
+        work.getJSONObject("agent_progress").put("phase","waiting_input");
+        assertEquals(IntentFlow.PhaseStatus.QUESTION,status.apply(1));
+        assertEquals(status.apply(1),flow.headerActivity(ticket,true,c->false));
+        context.getJSONObject("review_outcomes").put(review.getString("id"),"not_approved");
+        assertEquals(IntentFlow.PhaseStatus.NOT_APPROVED,status.apply(2));
+        progress.put("working",false);
+        assertEquals(IntentFlow.PhaseStatus.WAITING_INTEGRATION,status.apply(3));
+
+        work.put("state","succeeded");
+        context.getJSONObject("review_outcomes").put(review.getString("id"),"approved");
+        progress.put("status","integrated");
+        assertEquals(IntentFlow.PhaseStatus.FINISHED,status.apply(1));
+        assertEquals(IntentFlow.PhaseStatus.APPROVED,status.apply(2));
+        assertEquals(IntentFlow.PhaseStatus.FINISHED,status.apply(3));
+        assertEquals(IntentFlow.PhaseStatus.APPROVED,flow.phaseStatus(ticket,tabs.get(2),review,false,c->false));
+        assertEquals(IntentFlow.PhaseStatus.WAITING_REVIEW,
+            flow.phaseStatus(new JSONObject("{\"id\":\"other\"}"),tabs.get(2),review,true,c->false));
+    }
+
     @Test public void directActivityDistinguishesDeliveryWorkAndNativeCompletion() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject("{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");
         JSONObject run=new JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"pending\"}");
-        assertEquals(new IntentFlow.DirectActivity("Wird gesendet …",false),flow.directActivity(direct,run,true,true,false));
-        assertEquals(new IntentFlow.DirectActivity("Eingereiht",false),flow.directActivity(direct,run,true,false,false));
+        assertEquals(new IntentFlow.DirectActivity("Wird gesendet …",true),flow.directActivity(direct,run,true,true,false));
+        direct.remove("root_command_id");
+        assertEquals(new IntentFlow.DirectActivity("Wird vorbereitet",true),flow.directActivity(direct,run,true,false,false));
+        direct.put("root_command_id","run");
+        assertEquals(new IntentFlow.DirectActivity("Wird gestartet",true),flow.directActivity(direct,run,true,false,false));
+        assertFalse(IntentFlow.directPromptReceived(run));
         run.put("state","accepted").put("agent_progress",new JSONObject().put("phase","running"));
         var idle=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"idle\",\"outcome\":\"succeeded\"}"),1,1);
         var prompt=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"user\"}"),2,2);
         assertFalse(ConversationHistory.currentTurnEnded(List.of(idle),"other"));
         assertFalse(ConversationHistory.currentTurnEnded(List.of(prompt,idle),"run"));
-        assertEquals(new IntentFlow.DirectActivity("In Bearbeitung",true),flow.directActivity(direct,run,true,false,false));
-        assertEquals(new IntentFlow.DirectActivity("OpenCode-Turn beendet",false),
-            flow.directActivity(direct,run,true,false,ConversationHistory.currentTurnEnded(List.of(idle),"run")));
+        var active=flow.directActivity(direct,run,true,false,false);
+        assertEquals(new IntentFlow.DirectActivity("Überlege …",true),active);
+        assertEquals(FactoryStyle.BLUE,active.color());
+        assertTrue(IntentFlow.directPromptReceived(run));
+        var input=flow.directActivity(direct,run,true,false,ConversationHistory.currentTurnEnded(List.of(idle),"run"));
+        assertEquals(new IntentFlow.DirectActivity("Eingabe nötig",false),input);
+        assertEquals(FactoryStyle.AMBER,input.color());
+        direct.put("release_agent",true);
+        run.getJSONObject("agent_progress").put("phase","starting");
+        assertTrue(flow.directActivity(direct,run,true,false,false).working());
+        assertFalse(IntentFlow.directPromptReceived(run));
         run.getJSONObject("agent_progress").put("phase","waiting_input");
-        assertEquals(new IntentFlow.DirectActivity("Braucht Antwort",false),flow.directActivity(direct,run,true,false,false));
+        assertEquals(input,flow.directActivity(direct,run,true,false,false));
+        run.put("state","succeeded");
+        assertEquals(input,flow.directActivity(direct,run,true,false,false));
+        run.put("state","failed");
+        assertEquals(FactoryStyle.RED,flow.directActivity(direct,run,true,false,false).color());
     }
 
     @Test public void removedStateAliasesAreRejected() {
-        for(String removed:new String[]{"target_main_blocked","discussion_uncertain","implementation_uncertain"}){
+        for(String removed:new String[]{"blocked","target_main_blocked","discussion_uncertain","implementation_uncertain"}){
             assertThrows(IllegalArgumentException.class,()->IntentState.parse(removed));
         }
+    }
+
+    @Test public void legacyDirectClosePreparationDoesNotOverrideSessionStatus() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject());
+        JSONObject direct=new JSONObject("{\"state\":\"archiving\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");
+        JSONObject run=new JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}");
+        assertTrue(IntentFlow.directOpen(direct));
+        assertEquals(new IntentFlow.DirectActivity("Eingabe nötig",false),flow.directActivity(direct,run,true,false,false));
+        direct.put("state","archived");
+        assertFalse(IntentFlow.directOpen(direct));
+        assertEquals(new IntentFlow.DirectActivity("Archiviert",false),flow.directActivity(direct,run,true,false,false));
     }
 
     @Test public void overviewAcceptanceKeepsOrderWhenTheServerPageRefills() throws Exception {
@@ -67,7 +281,7 @@ public final class IntentFlowTest {
     }
 
     @Test public void recoveryUsesOnlyTheSelectedIntentsCurrentProblem() throws Exception {
-        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"project_id\":\"p\",\"status\":\"blocked\",\"execution_command\":\"current\",\"revision\":7}");
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"project_id\":\"p\",\"status\":\"recovery_queued\",\"execution_command\":\"current\",\"revision\":7}");
         JSONObject current=new JSONObject("{\"ticket_id\":\"intent\",\"command_id\":\"current\",\"solution\":\"retry_workspace\"}");
         JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket))
             .put("projects",new JSONArray().put(new JSONObject().put("id","p")))
@@ -83,6 +297,34 @@ public final class IntentFlowTest {
         ticket.put("execution_command","replacement");
         assertNull(IntentRecovery.resolve(flow,ticket,true,flow::problemOpen));
     }
+    @Test public void blockedIntentUsesCurrentFailedCommandAndThenFactoryNote() throws Exception {
+        JSONObject ticket=new JSONObject().put("routing_note","Factory: Runner-Zuordnung prüfen.");
+        JSONObject command=new JSONObject().put("id","current").put("state","failed").put("result",
+            new JSONObject().put("agent",new JSONObject().put("summary","OpenCode: model provider returned HTTP 503")));
+        IntentFlow flow=new IntentFlow(new JSONObject().put("commands",new JSONArray().put(command)));
+        for(String status:new String[]{"recovery_queued","handoff_blocked"}){
+            ticket.put("status",status).put("execution_command","current");
+            assertEquals("OpenCode: model provider returned HTTP 503",flow.intentBlockerDetail(ticket));
+            ticket.put("execution_command","replacement");
+            assertEquals("Factory: Runner-Zuordnung prüfen.",flow.intentBlockerDetail(ticket));
+        }
+        ticket.put("status","in_progress");
+        assertEquals("",flow.intentBlockerDetail(ticket));
+        ticket.put("status","dispatch_blocked").put("routing_note"," ");
+        assertTrue(IntentFlow.intentHasBlocker(ticket));
+        assertEquals("",flow.intentBlockerDetail(ticket));
+    }
+
+    @Test public void implementationFollowupShowsTheNewQueueNotTheOldCompletion() throws Exception {
+        JSONObject ticket=new JSONObject().put("status","waiting_acceptance").put("revision",12);
+        assertEquals("Folgeprompt eingereiht. Warte auf die Implementer-Session …",IntentFlow.implementationFollowupStatus(ticket,13));
+        ticket.put("status","waiting_runner").put("revision",14).put("routing_note","Der gewählte Runner ist offline.");
+        assertEquals("Wartet auf Runner\nDer gewählte Runner ist offline.",IntentFlow.implementationFollowupStatus(ticket,13));
+        ticket.put("status","implementation_preparing").put("revision",15)
+            .put("routing_note","Implementer kann nicht starten: Modellzugang fehlt.");
+        assertEquals("Wird vorbereitet\nImplementer kann nicht starten: Modellzugang fehlt.",IntentFlow.implementationFollowupStatus(ticket,13));
+    }
+
     @Test public void everyCanonicalStateControlsLabelsActionsBucketsAndOverview() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         for(IntentState state:IntentState.values()){
@@ -167,7 +409,7 @@ public final class IntentFlowTest {
     }
 
     @Test public void ordinaryActionSafeguardsRetainQueuePauseAndWorkSnapshotFences() throws Exception {
-        JSONObject ticket=new JSONObject().put("id","intent").put("project_id","p").put("status","blocked");
+        JSONObject ticket=new JSONObject().put("id","intent").put("project_id","p").put("status","recovery_queued");
         JSONObject project=new JSONObject().put("id","p").put("paused",false);
         JSONObject snapshot=new JSONObject().put("server_capabilities",new JSONArray().put(IntentState.CAPABILITY))
             .put("projects",new JSONArray().put(project));
@@ -183,7 +425,7 @@ public final class IntentFlowTest {
         assertNotNull(flow.actionBlocker(ticket,IntentAction.Validate));
         JSONObject run=new JSONObject().put("id","run").put("stream_id","stream").put("kind","run_agent").put("state","accepted");
         snapshot.put("commands",new JSONArray().put(run));
-        ticket.put("status","blocked").put("execution_command","run");
+        ticket.put("status","handoff_blocked").put("execution_command","run");
         flow=new IntentFlow(snapshot);
         assertNotNull(flow.actionBlocker(ticket,IntentAction.Requeue));
         run.put("state","failed");
@@ -225,12 +467,13 @@ public final class IntentFlowTest {
             ticket.put("routing_note",note);
             for(IntentState state:IntentState.values()){
                 ticket.put("status",state.code);
-                boolean relevant=state.requiresAttention()&&("in_progress".equals(state.lifecycle)||"blocked".equals(state.lifecycle));
+                boolean relevant=state==IntentState.RecoveryQueued||state.requiresAttention()
+                    &&("in_progress".equals(state.lifecycle)||"recovery_queued".equals(state.lifecycle));
                 assertEquals(state.code,relevant,flow.problemOpen(problem));
                 assertEquals(state.code,state.requiresAttention(),flow.attention(ticket)<2);
             }
-            String[] statuses={"target_main_pending","integration_queued","snapshot_retry","in_progress","blocked"};
-            boolean[] expected={false,false,false,false,true};
+            String[] statuses={"target_main_pending","integration_queued","snapshot_retry","in_progress","recovery_queued","handoff_blocked"};
+            boolean[] expected={false,false,false,false,true,true};
             for(int i=0;i<statuses.length;i++){
                 ticket.put("status",statuses[i]);
                 assertEquals(statuses[i],expected[i],flow.problemOpen(problem));
@@ -298,24 +541,44 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_question,labeledStatusIcon("Braucht Antwort",AMBER));
     }
 
-    @Test public void overviewQuestionsTakePriorityOverWaitingAcceptance() throws Exception {
-        JSONObject ticket=new JSONObject().put("status","waiting_runner");
-        JSONObject other=new JSONObject().put("status","waiting_runner");
-        JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket).put(other));
+    @Test public void overviewWorkTakesPriorityOverAcceptanceButNotQuestions() throws Exception {
+        JSONObject ticket=new JSONObject().put("status","waiting_runner").put("project_id","demo");
+        JSONObject other=new JSONObject().put("status","waiting_runner").put("project_id","demo");
+        JSONObject blockedElsewhere=new JSONObject().put("status","handoff_blocked").put("project_id","elsewhere");
+        JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket).put(other).put(blockedElsewhere));
         IntentFlow flow=new IntentFlow(snapshot);
-        assertEquals(R.drawable.ic_clock,flow.overviewAttention(null).icon());
+        assertNull(flow.overviewAttention(null));
+        assertEquals(R.drawable.ic_clock,flow.overviewAttention("demo").icon());
         ticket.put("status","waiting_acceptance");
-        assertEquals(R.drawable.ic_check_circle,flow.overviewAttention(null).icon());
+        assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("demo").icon());
+        other.put("status","in_progress");
+        assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+        ticket.put("status","implementation_needs_reply");
+        assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
+        ticket.put("status","waiting_acceptance");
         other.put("status","implementation_needs_reply");
-        assertEquals(R.drawable.ic_question,flow.overviewAttention(null).icon());
-        ticket.put("status","blocked");
-        assertEquals(R.drawable.ic_warning_circle,flow.overviewAttention(null).icon());
+        assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
+        ticket.put("status","handoff_blocked");
+        assertEquals(R.drawable.ic_warning_circle,flow.overviewAttention("demo").icon());
 
-        JSONObject navigation=new JSONObject().put("overview_attention","questions").put("overview_waiting_acceptance",true);
+        JSONObject navigation=new JSONObject().put("project_id","demo")
+            .put("overview_attention","questions").put("overview_waiting_acceptance",true);
         snapshot.put("_navigation",navigation);
-        assertEquals(R.drawable.ic_check_circle,flow.overviewAttention(null).icon());
+        assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("demo").icon());
+        assertEquals(R.drawable.ic_warning_circle,flow.overviewAttention("elsewhere").icon());
         navigation.put("overview_waiting_acceptance",false);
-        assertEquals(R.drawable.ic_question,flow.overviewAttention(null).icon());
+        assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
+        navigation.put("overview_attention","working");
+        assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+
+        snapshot.put("tickets",new JSONArray());
+        snapshot.put("_project_picker",new JSONObject()
+            .put("demo",new JSONObject().put("overview_attention","blocked"))
+            .put("elsewhere",new JSONObject().put("overview_attention","questions").put("overview_waiting_acceptance",true))
+            .put("empty",new JSONObject().put("overview_attention",JSONObject.NULL)));
+        assertEquals(R.drawable.ic_warning_circle,flow.overviewAttention("demo").icon());
+        assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("elsewhere").icon());
+        assertNull(flow.overviewAttention("empty"));
     }
 
     @Test public void automaticActivityHasNoOpenUserTaskAndTerminalRunsAreHistory() throws Exception {

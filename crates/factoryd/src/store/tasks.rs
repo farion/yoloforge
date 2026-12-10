@@ -5,7 +5,7 @@ pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream,
     for id in &owner.ticket_ids {
         let raw: Option<(String, String)> = tx.query_row("SELECT t.id,r.prompt FROM tickets t JOIN scheduler_runs r ON r.ticket_id=t.id
             WHERE t.id=$1 AND r.agent_id=$2 AND t.execution_command=$2
-            AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked')",
+            AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued')",
             params![id.to_string(), command.id.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
         let Some((raw, prompt)) = raw else { continue; };
         let mut ticket=super::relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
@@ -14,7 +14,7 @@ pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream,
         if !retried && ticket.requested_session.is_none() && ticket.session_prompt_request.is_none() {
             queue_fresh_worktree(tx, &mut ticket, command.id, &prompt)?;
         } else {
-            ticket.status = TicketState::Blocked;
+            ticket.status = TicketState::RecoveryQueued;
             ticket.routing_note = format!("{REASON} Prüfe die Runner-Zuordnung und das Projekt-Repository, bevor du erneut startest.");
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::desktop::report_intent_problem(tx, &ticket, &ticket.routing_note, Some(IntentSolution::RetryWorkspace))?;
@@ -117,7 +117,7 @@ pub(super) fn block_unpublished_intents(
     } else {
         "Automatische Übernahme blockiert; Änderungen liegen im Arbeitsbereich."
     };
-    set_publication_state(tx, owner, command, if review_snapshot { TicketState::SnapshotRetry } else { TicketState::Blocked }, note)
+    set_publication_state(tx, owner, command, if review_snapshot { TicketState::SnapshotRetry } else { TicketState::RecoveryQueued }, note)
 }
 
 pub(super) fn set_publication_state(
@@ -173,7 +173,7 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
                  AND a.final_scan_complete)
          AND EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
                 WHERE st.stream_id=c.stream_id AND t.execution_command=c.id
-                  AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND t.status<>$5
+                  AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued') AND t.status<>$5
                   AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
             AND NOT EXISTS(SELECT 1 FROM commands n JOIN streams w ON w.id=n.stream_id
                  WHERE n.state IN ('pending','accepted')
@@ -209,7 +209,7 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
     }
     if review_snapshot && !tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
-         WHERE r.agent_id=$1 AND t.execution_command=$1 AND factory_intent_lifecycle(t.status) IN ('blocked','in_progress')
+         WHERE r.agent_id=$1 AND t.execution_command=$1 AND factory_intent_lifecycle(t.status) IN ('recovery_queued','in_progress')
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
          AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=$1 AND v.retired=0))",
         [id.to_string()], |row| row.get::<_, bool>(0),
@@ -293,7 +293,7 @@ impl Store {
                 "SELECT c.id FROM tickets t
                  JOIN commands c ON c.id=t.execution_command
                  WHERE c.runner_id=$1 AND c.state='succeeded'
-                   AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND NOT t.draft
+                   AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued') AND NOT t.draft
                    AND ($2=0 OR EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=t.id AND r.agent_id=c.id))
                  GROUP BY c.id ORDER BY MIN(c.rowid) NULLS FIRST",
             )?;
@@ -512,7 +512,7 @@ impl Store {
             if ticket.revision != body.expected_revision {
                 return Err(StoreError::RevisionConflict(ticket.revision));
             }
-            if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+            if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::RecoveryQueued)
                 || ticket.execution_command != Some(body.failed_command)
             {
                 return Err(StoreError::WorkConflict);
@@ -579,7 +579,7 @@ impl Store {
             let mut ticket=super::relational::load_ticket(tx,id)?;
             if ticket.revision != body.expected_revision { return Err(StoreError::RevisionConflict(ticket.revision)); }
             let failed=super::command_storage::load(tx,body.previous_command)?;
-            if ticket.status.lifecycle() != TicketState::Blocked || !can_skip_mcp(tx, &ticket, &failed, &body.mcp_id)? {
+            if ticket.status.lifecycle() != TicketState::RecoveryQueued || !can_skip_mcp(tx, &ticket, &failed, &body.mcp_id)? {
                 return Err(StoreError::Invalid("MCP ist erforderlich oder dieser Start kann nicht mehr geändert werden"));
             }
             let mut selected = super::mcp::task_optional(tx, id)?;
@@ -595,6 +595,21 @@ impl Store {
         if result.is_ok() { self.wake_scheduler(); }
         result
     }
+    pub fn intent_settings(&self, id: TicketId) -> Result<IntentSettings> {
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let revision = tx.query_row("SELECT revision FROM tickets t WHERE id=$1
+            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+            [id.to_string()], |row| row.get::<_, u64>(0)).optional()?.ok_or(StoreError::NotFound)?;
+        Ok(IntentSettings {
+            revision: Revision(revision),
+            include_project_knowledge: super::intent_knowledge::enabled(&tx, id)?,
+            grill_me: interview_enabled(&tx, id)?,
+            local_mcps: super::mcp::task_optional(&tx, id)?,
+            models: super::catalog_storage::load_task_models(&tx, id)?,
+        })
+    }
+
     pub fn begin_task_edit(&self, id: TicketId, body: BeginTaskEdit) -> Result<TaskEdit> {
         self.mutate(body.request_id,&format!("task.edit/{id}"),&body,|tx| {
             let mut ticket=super::relational::load_ticket(tx,id)?;
@@ -603,7 +618,8 @@ impl Store {
             if body.keep_queued {
                 let local_mcps = super::mcp::task_optional(tx, ticket.id)?;
                 let include_project_knowledge = super::intent_knowledge::enabled(tx, ticket.id)?;
-                return Ok(TaskEdit { ticket, edit_token: body.request_id, local_mcps, include_project_knowledge });
+                let grill_me = interview_enabled(tx, ticket.id)?;
+                return Ok(TaskEdit { ticket, edit_token: body.request_id, local_mcps, include_project_knowledge, grill_me });
             }
             let now = super::super::unix_ms();
             tx.execute("DELETE FROM task_edits WHERE ticket_id=$1 AND expires_ms<=$2", params![id.to_string(), now])?;
@@ -625,7 +641,8 @@ impl Store {
             };
             let local_mcps = super::mcp::task_optional(tx, ticket.id)?;
             let include_project_knowledge = super::intent_knowledge::enabled(tx, ticket.id)?;
-            Ok(TaskEdit {ticket,edit_token:token, local_mcps, include_project_knowledge})
+            let grill_me = interview_enabled(tx, ticket.id)?;
+            Ok(TaskEdit {ticket,edit_token:token, local_mcps, include_project_knowledge, grill_me})
         })
     }
     pub fn delete_project(&self, id: ProjectId, body: DeleteProject) -> Result<Project> {
@@ -692,6 +709,7 @@ impl Store {
             SubmitTask {
                 runner_selection: None,
                 include_project_knowledge: false,
+                grill_me: None,
                 edit_token: None,
                 task: b,
                 draft: false,
@@ -736,6 +754,7 @@ impl Store {
         Ok(SubmitTask {
             runner_selection: None,
             include_project_knowledge: false,
+            grill_me: None,
             task: SaveTask {
                 request_id: body.request_id, id: None, expected_revision: Revision(0),
                 project_id: project, requested_session: Some(root), prompt: body.prompt.clone(), images: body.images.clone(),
@@ -832,7 +851,12 @@ impl Store {
                     None => super::mcp::task_optional(tx, t.id)?,
                };
                 let local_mcps = super::mcp::resolve(tx, t.project_id, &optional_mcps)?;
-              super::relational::save_ticket(tx,&mut t)?;
+               super::relational::save_ticket(tx,&mut t)?;
+               match submission.grill_me {
+                   Some(true) => { tx.execute("INSERT INTO intent_interviews(ticket_id) VALUES($1) ON CONFLICT DO NOTHING", [t.id.to_string()])?; }
+                   Some(false) => { tx.execute("DELETE FROM intent_interviews WHERE ticket_id=$1", [t.id.to_string()])?; }
+                   None => {}
+               }
               if !legacy {
                   super::intent_knowledge::configure(tx, t.id, submission.include_project_knowledge)?;
               }
@@ -850,7 +874,7 @@ impl Store {
                  tx.execute("UPDATE tickets SET title_input_event=$2 WHERE id=$1",
                      params![t.id.to_string(), saved_event])?;
              }
-            if let Some((id,source,with_changes)) = direct { super::directs::converted(tx,id,&t,source.filter(|_|with_changes),b.request_id)?; }
+             if let Some((id,source,with_changes)) = direct { super::directs::link_intent(tx,id,&t,source.filter(|_|with_changes))?; }
             Ok(t)
         });
         if result.is_ok() {
@@ -858,6 +882,11 @@ impl Store {
         }
         result
     }
+}
+
+pub(super) fn interview_enabled(db: &Connection, ticket: TicketId) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM intent_interviews WHERE ticket_id=$1)",
+        [ticket.to_string()], |row| row.get(0))?)
 }
 
 type TitleInput<'a> = (Option<&'a str>, &'a [PromptImage], &'a [PromptFile]);
@@ -882,7 +911,6 @@ mod title_input_tests {
     }
 }
 
-const RECOVERY_BLOCKED_NOTE: &str = "Automatisches Fortsetzen fehlgeschlagen. Prüfe die Provider-Verbindung und sende anschließend einen Prompt in der bestehenden OpenCode-Session, um manuell fortzusetzen.";
 const LEGACY_EXECUTION_FAILED: &str = "OpenCode execution failed; inspect session history";
 const ROLLOUT_GATEWAY_ERROR: &str = "Provider request failed with HTTP 404: 404 page not found";
 
@@ -903,7 +931,7 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
              LEFT JOIN command_agents ca ON ca.command_id=c.id
              JOIN command_results cr ON cr.command_id=c.id
              LEFT JOIN archive_status a ON a.command_id=c.id
-              WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked')
+              WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued')
                AND t.status<>'state_unresolved'
                AND c.state='failed' AND c.kind='run_agent'
                 AND (cr.session_stopped OR (
@@ -913,7 +941,7 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
                          JOIN archive_native n USING(sequence)
                          WHERE m.command_id=c.id AND m.child_session_id IS NULL ORDER BY m.sequence DESC LIMIT 1) last
                         WHERE last.error_message_utf8=convert_to($4,'UTF8'))))
-                AND t.status IS DISTINCT FROM $2
+                    AND (t.status IS DISTINCT FROM $2 OR cr.unsent_continuation)
                AND (COALESCE(a.final_scan_complete,false)
                     OR (ca.continuation_root IS NOT NULL AND cr.unsent_continuation))
                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
@@ -923,16 +951,21 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
     };
     for ticket in candidates {
         let Some(previous) = ticket.execution_command else { continue; };
+        let failed = super::command_storage::load(tx, previous)?;
+        if super::super::unix_ms().saturating_sub(failed.created_unix_ms) < 60_000 {
+            continue;
+        }
         tx.execute_batch("SAVEPOINT resume_stopped_intent")?;
         match retry_failed_inner(tx, ticket.id, &RetryTask {
             request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: previous,
         }, true) {
             Ok(_) => {}
-            Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::RevisionConflict(_)) => {
+            Err(error @ (StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::RevisionConflict(_))) => {
                 tx.execute_batch("ROLLBACK TO resume_stopped_intent")?;
                 let mut blocked = super::relational::load_ticket(tx, ticket.id)?;
-                blocked.status = TicketState::RecoveryNeedsReply;
-                super::routing::note(tx, &mut blocked, RECOVERY_BLOCKED_NOTE)?;
+                blocked.status = TicketState::RecoveryQueued;
+                super::routing::note(tx, &mut blocked,
+                    &format!("Factory konnte den Folgeauftrag noch nicht einreihen: {error:?}. Der bestehende Intent wird automatisch erneut versucht."))?;
             }
             Err(error) => return Err(error),
         }
@@ -1007,7 +1040,7 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
         params![next.id.to_string(), ticket.id.to_string(), failed.id.to_string()])?;
     ticket.execution_command = Some(next.id);
-    ticket.status = TicketState::ImplementationStarting;
+    ticket.status = TicketState::ImplementationQueued;
     super::routing::note(tx, ticket, INTENT_CONTINUED_AFTER_FAILURE_NOTE)?;
     event(tx, "task.session_recovered", ticket.id.to_string(), &serde_json::json!({
         "ticket":ticket,"previous_command":failed.id,"command":next.id
@@ -1023,7 +1056,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     if ticket.revision != body.expected_revision {
         return Err(StoreError::RevisionConflict(ticket.revision));
     }
-    if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
+    if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::RecoveryQueued)
         || ticket.execution_command != Some(body.previous_command) {
         return Err(StoreError::Invalid("Intent hat keinen erneut einreihbaren fehlgeschlagenen Auftrag"));
     }
@@ -1098,15 +1131,12 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         return Err(StoreError::WorkConflict);
     }
     if automatic && continue_session {
-        if is_intent_recovery(&failed) {
-            ticket.status = TicketState::RecoveryNeedsReply;
-            super::routing::note(tx, &mut ticket, RECOVERY_BLOCKED_NOTE)?;
-            return Ok(ticket);
-        }
+        let unsent = matches!(&failed.result, Some(CommandOutput::Agent { agent })
+            if agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT));
         if super::manual_sessions::held(tx, owner.id)? {
             // Only a positively identified provider outage resumes a manually
             // controlled session automatically, never an explicit user stop.
-            if !matches!(&failed.result, Some(CommandOutput::Agent { agent })
+            if !unsent && !matches!(&failed.result, Some(CommandOutput::Agent { agent })
                 if agent.summary == PROVIDER_INTERRUPTED_SUMMARY) && !legacy_outage {
                 return Err(StoreError::WorkConflict);
             }
@@ -1120,7 +1150,9 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         return Ok(ticket);
     }
     if let Some(plan) = &mut git { plan.resume = true; }
-    let mut next = Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
+    let mut next = if failed.kind == CommandKind::PrepareWorkspace {
+        Store::enqueue_workspace_retry(tx, &owner, &failed, body.request_id)?
+    } else { Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
         request_id: body.request_id, expected_revision: owner.revision, kind: failed.kind,
         prompt: (failed.kind == CommandKind::RunAgent).then(|| {
             if automatic {
@@ -1136,7 +1168,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
             }
         }),
     }, (continue_session && !automatic).then_some(failed.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), git, false,
-        (failed.kind != CommandKind::PrepareWorkspace).then_some(failed.intent_key.as_deref().unwrap_or(&ticket.key)))?;
+        (failed.kind != CommandKind::PrepareWorkspace).then_some(failed.intent_key.as_deref().unwrap_or(&ticket.key)))? };
     let normalized = |spec: &Option<WorkspaceSpec>| {
         let mut spec = spec.clone();
         if let Some(plan) = spec.as_mut().and_then(|s| s.target_git.as_mut()) { plan.resume = false; }

@@ -9,6 +9,14 @@ mod outputs;
 mod workspaces;
 mod list;
 
+// Origin metadata only: do not read user prompt bodies into lists or histories.
+// Merger runs without an original user prompt were dispatched by the Factory.
+pub(super) const AGENT_WITHOUT_USER_INPUT: &str = "CASE
+    WHEN user_prompt_utf8 IS NULL AND role<>'merger' THEN NULL
+    WHEN octet_length(user_prompt_utf8)>0 THEN false
+    ELSE NOT EXISTS(SELECT 1 FROM command_attachments a WHERE a.command_id=command_agents.command_id)
+    END";
+
 pub(super) fn save_termination_result(tx: &Transaction<'_>,id: CommandId,result: Option<&CommandOutput>) -> Result<()> {
     outputs::write_termination(tx,id,result)
 }
@@ -31,7 +39,7 @@ pub(super) fn list_select(db: &Connection,sql: &str,values: impl pg::Params) -> 
 const HEADER: &str = "id,stream_id,runner_id,ownership_epoch::text AS ownership_epoch,
     kind,state,intent_key,created_ms::text AS created_ms";
 
-fn integer(row: &pg::Row,column: &str) -> pg::Result<u64> {
+pub(super) fn integer(row: &pg::Row,column: &str) -> pg::Result<u64> {
     row.get::<_,String>(column)?.parse().map_err(|_|pg::Error::Conversion)
 }
 

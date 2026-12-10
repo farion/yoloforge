@@ -111,7 +111,9 @@ pub struct DesktopRead {
     pub runner_offline: bool,
     pub overview_counts: Option<OverviewCounts>,
     pub activity_counts: Option<ActivityCounts>,
+    pub direct_counts: Option<ActivityCounts>,
     pub navigation: Option<NavigationCounts>,
+    pub project_picker: std::collections::BTreeMap<ProjectId, ProjectPickerEntry>,
     pub previous: Option<PageCursor>,
     pub snapshot: DurableSnapshot,
     pub rows: Vec<IntentRow>,
@@ -142,31 +144,44 @@ impl Store {
         let mut runner_offline = false;
         let mut overview_counts = (query.view == "overview").then(OverviewCounts::default);
         let mut activity_counts = None;
+        let mut direct_counts = None;
         let mut snapshot = DurableSnapshot::default();
         let navigation;
+        let mut project_picker = std::collections::BTreeMap::new();
         {
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
             timing.acquired();
             snapshot.cursor = db.query_row("SELECT COALESCE(MAX(sequence),0) FROM events",[],|row| row.get(0))?;
             // Project selection metadata. Original project settings are fetched
             // only for the selected project, not for every project in the list.
-            let mut statement=db.prepare("SELECT id,revision,name,key,created_ms,paused,max_sessions
-                FROM projects WHERE NOT deleted AND (id=$1 OR id=$2 OR id IN
+            let ranks = overview_pill_rank_sql();
+            let mut statement=db.prepare(&format!("SELECT id,revision,name,key,created_ms,paused,max_sessions,
+                logo_digest IS NOT NULL, (SELECT max(CASE t.status {ranks} END)
+                    FROM tickets t WHERE t.project_id=p.id
+                    AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
+                FROM projects p WHERE NOT deleted AND (id=$1 OR id=$2 OR id IN
                     (SELECT id FROM projects WHERE NOT deleted ORDER BY rowid,id LIMIT 49))
-                ORDER BY rowid,id")?;
+                ORDER BY rowid,id"))?;
             snapshot.projects=statement.query_map([
                 query.navigation_project.or(query.project).map(|id|id.to_string()),
                 query.direct.and(query.project).map(|id|id.to_string()),
-            ],|r|Ok(Project {
+            ],|r|Ok((Project {
                 id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 revision:Revision(r.get(1)?),name:r.get(2)?,key:r.get(3)?,
                 created_unix_ms:r.get(4)?,paused:r.get(5)?,max_sessions:r.get(6)?,
                 repository:String::new(),base_branch:String::new(),profile:Default::default(),
                 deleted:false,logo:None,runner_mapping:None,setup:None,
                 runner_bindings:Default::default(),mirrors:Default::default(),
-             }))?.collect::<pg::Result<Vec<_>>>()?;
+             }, r.get::<_, bool>(7)?, r.get::<_, Option<i32>>(8)?)))?
+                .map(|row| {
+                    let (project, has_logo, rank) = row?;
+                    let (overview_attention, overview_waiting_acceptance) = overview_attention_from_rank(rank);
+                    project_picker.insert(project.id, ProjectPickerEntry { has_logo, overview_attention, overview_waiting_acceptance });
+                    Ok(project)
+                }).collect::<pg::Result<Vec<_>>>()?;
             navigation=query.navigation_project.or(query.project)
-                .map(|project| navigation_counts(&db,project,query.overview_project)).transpose()?;
+                .map(|project| navigation_counts(&db,project,query.overview_project,
+                    query.overview_project.and_then(|id| project_picker.get(&id)))).transpose()?;
         }
         let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"infrastructure"))
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
@@ -207,7 +222,7 @@ impl Store {
             snapshot.token_totals.by_execution=usage::execution_totals(&db,
                 &list_rows.iter().filter_map(|row|row.execution_command).collect::<Vec<_>>())?;
             snapshot.tickets.clear();
-            return Ok(DesktopRead {overview_counts,activity_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
+            return Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
         }
         {
             let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -220,7 +235,11 @@ impl Store {
                 snapshot.directs=page.directs;
                 next=page.next;
                 previous=page.previous;
-                activity_counts=page.activity_counts;
+                if query.role == "directs" {
+                    direct_counts = page.counts;
+                } else {
+                    activity_counts = page.counts;
+                }
             } else if query.view=="infrastructure" {
                 let mut sql = String::from("SELECT c.rowid,c.id FROM commands c
                     WHERE c.kind='run_agent' AND c.state IN ('pending','accepted')");
@@ -381,7 +400,7 @@ impl Store {
             if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
         }
         snapshot.tickets.clear();
-        Ok(DesktopRead {overview_counts,activity_counts,navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})
+        Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})
     }
 
     pub fn desktop_project_detail(&self,id: ProjectId) -> Result<Project> {
@@ -453,6 +472,25 @@ impl Store {
             }
         }
         commands.sort_by_key(|c| (c.created_unix_ms,c.id));
+        // A successful OpenCode turn can still request rework. Read the actual
+        // scheduler decision, not the (possibly truncated) Reviewer response.
+        let reviewers = commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer"))
+            .map(|c| c.id.to_string()).collect::<Vec<_>>();
+        let review_outcomes = if reviewers.is_empty() { Default::default() } else {
+            let mut statement = tx.prepare("SELECT DISTINCT ON (command_id) command_id,kind FROM events
+                WHERE aggregate_id=$1 AND command_id=ANY($2::text[])
+                  AND kind IN ('validation.approved','validation.rework_queued','validation.rework_exhausted',
+                               'validation.retry_queued','validation.failed','validation.uncertain','validation.limit')
+                ORDER BY command_id,sequence DESC")?;
+            let rows = statement.query_map(params![ticket.id.to_string(),reviewers], |row| {
+                let id = row.get::<_,String>(0)?.parse().map_err(|_| pg::Error::Conversion)?;
+                let outcome = if row.get::<_,String>(1)? == "validation.approved" {
+                    ReviewOutcome::Approved
+                } else { ReviewOutcome::NotApproved };
+                Ok((id,outcome))
+            })?.collect::<pg::Result<_>>()?;
+            rows
+        };
         let ids = commands.iter().map(|c| c.id.to_string()).collect::<Vec<_>>();
         let streams=super::relational::streams_for_ids(&tx,
             &commands.iter().map(|c|c.stream_id).collect::<Vec<_>>())?;
@@ -469,8 +507,9 @@ impl Store {
         super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
         let problem = super::desktop::intent_problems_for(&tx,Some(ticket.id))?.into_iter().next();
         let runner_offline = super::scheduler::offline_restart_available(&tx,&ticket)?;
+        let integration = if before.is_none() { intent_integration(&tx, &ticket)? } else { None };
         tx.commit()?;
-        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline })
+        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration,review_outcomes })
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {
@@ -552,7 +591,8 @@ impl Store {
     }
 }
 
-fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Option<ProjectId>) -> Result<NavigationCounts> {
+fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Option<ProjectId>,
+    picker_entry: Option<&ProjectPickerEntry>) -> Result<NavigationCounts> {
     let (intents,drafts)=db.query_row(&format!(
         "SELECT count(*) FILTER(WHERE bucket='active'),count(*) FILTER(WHERE bucket='draft')
          FROM (SELECT {BUCKET_SQL} AS bucket FROM tickets t
@@ -574,7 +614,7 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
             LEFT JOIN command_progress progress ON progress.command_id=c.id
             WHERE s.project_id=$1 AND c.kind='run_agent' AND c.state IN ('pending','accepted')
                 AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
-                AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id AND (d.release_agent OR d.state='archived'))
+                AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id AND (d.deleted OR d.release_agent OR d.state='archived'))
         ) SELECT count(DISTINCT root) FILTER(WHERE working),
             count(DISTINCT root) FILTER(WHERE activity AND working),
             count(DISTINCT root) FILTER(WHERE activity AND NOT working) FROM live",
@@ -582,6 +622,12 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
     result.working_sessions=working;
     result.activity_working=activity_working;
     result.activity_open=activity_open;
+    result.working_agents=Some(super::project_agents::working_count(db, project)?);
+    if let Some(entry) = picker_entry {
+        result.overview_attention = entry.overview_attention;
+        result.overview_waiting_acceptance = entry.overview_waiting_acceptance;
+        return Ok(result);
+    }
     let ranks=overview_pill_rank_sql();
     let rank: Option<i32> = db.query_row(
         &format!("SELECT max(CASE t.status {ranks} END)
@@ -589,21 +635,30 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
           WHERE ($1::text IS NULL OR t.project_id=$1)
              AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)"),
         [overview_project.map(|id| id.to_string())], |r| r.get(0))?;
-    result.overview_attention = rank.map(|rank| match rank {
-        6 => OverviewAttention::Blocked, 4 | 5 => OverviewAttention::Questions,
-        3 => OverviewAttention::Working, 2 => OverviewAttention::Waiting,
+    (result.overview_attention, result.overview_waiting_acceptance) = overview_attention_from_rank(rank);
+    Ok(result)
+}
+
+const OVERVIEW_ACCEPTANCE_RANK: i32 = 3;
+const OVERVIEW_WORKING_RANK: i32 = 4;
+
+fn overview_attention_from_rank(rank: Option<i32>) -> (Option<OverviewAttention>, bool) {
+    let attention = rank.map(|rank| match rank {
+        6 => OverviewAttention::Blocked,
+        5 | OVERVIEW_ACCEPTANCE_RANK => OverviewAttention::Questions,
+        OVERVIEW_WORKING_RANK => OverviewAttention::Working,
+        2 => OverviewAttention::Waiting,
         _ => OverviewAttention::Completed,
     });
-    result.overview_waiting_acceptance = rank == Some(4);
-    Ok(result)
+    (attention, rank == Some(OVERVIEW_ACCEPTANCE_RANK))
 }
 
 fn overview_pill_rank_sql() -> String {
     TicketState::ALL.iter().filter(|state|state.visible_overview_column().is_some())
         .map(|state| {
             let rank=match state.pill_status() {
-                "error"=>6,"user" if state.permits("accept")=>4,"user"=>5,
-                "working"=>3,"technical"=>2,"ready"=>1,
+                "error"=>6,"user" if state.permits("accept")=>OVERVIEW_ACCEPTANCE_RANK,"user"=>5,
+                "working"=>OVERVIEW_WORKING_RANK,"technical"=>2,"ready"=>1,
                 status=>unreachable!("Hidden overview pill status: {status}"),
             };
             format!("WHEN '{}' THEN {rank}",state.code())
@@ -633,7 +688,7 @@ struct SessionPage {
     directs: Vec<factory_protocol::directs::Direct>,
     next: Option<PageCursor>,
     previous: Option<PageCursor>,
-    activity_counts: Option<ActivityCounts>,
+    counts: Option<ActivityCounts>,
 }
 
 fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>) -> Result<SessionPage> {
@@ -646,7 +701,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
                 AND c.state IN ('succeeded','failed'))) AS archived
         FROM commands c JOIN streams s ON s.id=c.stream_id
         LEFT JOIN command_agents a ON a.command_id=c.id WHERE s.project_id=$1
-        AND c.kind='run_agent'
+        AND c.kind='run_agent' AND $2<>'directs'
         AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
         AND ($2='all'
             OR ($2='activity' AND a.role IN ('supervisor','memorizer','orchestrator-memory','orchestrator','orchestrator-question'))
@@ -658,7 +713,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
             AND newer.rowid>c.rowid)
         UNION ALL
         SELECT 'direct',d.id,d.created_ms,d.state='archived'
-        FROM directs d WHERE d.project_id=$1 AND $2 IN ('all','directs')
+        FROM directs d WHERE NOT d.deleted AND d.project_id=$1 AND $2 IN ('all','directs')
             AND NOT d.release_agent
         ) page WHERE true");
     let mut values=params![project.map(|id|id.to_string()),query.role];
@@ -676,7 +731,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
     }
     // Both tabs use the same project/role/search predicate as the rows, before
     // adding the selected bucket and cursor. The transaction shares one snapshot.
-    let activity_counts=if matches!(query.role.as_str(),"activity"|"supervisor"|"memorizer"|"orchestrator") {
+    let counts=if matches!(query.role.as_str(),"directs"|"activity"|"supervisor"|"memorizer"|"orchestrator") {
         Some(tx.query_row(&format!("SELECT count(*) FILTER (WHERE NOT archived),
             count(*) FILTER (WHERE archived) {scope}"),values.clone(),|row|Ok(ActivityCounts {
                 active:row.get(0)?,archive:row.get(1)?,
@@ -710,22 +765,88 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
         .chain(directs.iter().filter_map(|d|d.current_command_id).map(|id|id.to_string())).collect::<Vec<_>>();
     let commands=super::command_storage::list_select(tx,"SELECT c.id FROM commands c
         WHERE c.id=ANY($1::text[]) ORDER BY c.rowid",[ids])?;
-    Ok(SessionPage {commands,directs,next,previous,activity_counts})
+    Ok(SessionPage {commands,directs,next,previous,counts})
+}
+
+fn intent_integration(db: &Connection, ticket: &IntentRow) -> Result<Option<IntentIntegration>> {
+    let Some(execution) = ticket.execution_command else { return Ok(None); };
+    // Same reviewed-source relation used by integration_transition. Never
+    // select the head of the project's queue for an individual Intent.
+    let selected = db.query_row("SELECT i.sequence,p.paused
+        FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
+        LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
+        JOIN project_integrations i ON i.command_id=COALESCE(a.merge_source,parent.merge_source,a.approved_publication_source,c.id)
+        JOIN active_projects p ON p.id=i.project_id WHERE c.id=$1 AND i.project_id=$2",
+        params![execution.to_string(),ticket.project_id.to_string()],
+        |r| Ok((r.get::<_,u64>(0)?,r.get::<_,bool>(1)?))).optional()?;
+    let Some((sequence,paused)) = selected else { return Ok(None); };
+    let progress = super::project_integrations::integration_progress(db,ticket.project_id,paused,None,Some(sequence))?
+        .ok_or(StoreError::Internal)?;
+    // Keep logical merge steps, not repository setup or ancestry probes that
+    // returned false. A successful ancestry check also covers fast-forwards.
+    // commands.created_ms is NUMERIC(20,0), so UNION promotes every timestamp
+    // to NUMERIC. Sort numerically but read the full unsigned value as text.
+    let prefix = format!("{PERSONAL_MERGER_PREFIX}{sequence} ").into_bytes();
+    let mut steps = db.prepare("WITH timeline AS (
+        SELECT g.finished_ms AS at_ms, 0 AS rank, g.sequence AS serial, 'git' AS kind,
+            arg.value AS detail, g.exit_code, g.spawn_failed
+        FROM project_merger_git_operations g JOIN project_merger_git_arguments arg
+          ON arg.operation_sequence=g.sequence AND arg.position=6
+        WHERE g.project_id=$2 AND g.integration_sequence=$1 AND (arg.value IN ('merge-tree','commit-tree')
+            OR (arg.value='merge-base' AND g.exit_code=0) OR g.spawn_failed)
+        UNION ALL
+        SELECT g.started_ms, CASE g.integration_step WHEN 'conflict' THEN 1 WHEN 'handoff' THEN 3 ELSE 5 END,
+            g.sequence,g.integration_step,g.commit_oid,NULL,false
+        FROM project_merger_git_operations g WHERE g.project_id=$2 AND g.integration_sequence=$1
+            AND g.integration_step IN ('conflict','handoff','factory_merged')
+        UNION ALL
+        SELECT c.created_ms,2,c.rowid,'agent',
+            CASE WHEN c.state='accepted' AND NOT e.prompt_admitted THEN 'pending' ELSE c.state END,NULL,false
+        FROM factory_merger_executions e JOIN command_agents a ON a.command_id=e.command_id
+            JOIN commands c ON c.id=e.command_id
+        WHERE e.project_id=$2 AND a.role='merger'
+            AND substring(a.prompt_utf8 from 1 for octet_length($3::bytea))=$3
+        UNION ALL
+        SELECT COALESCE(v.finished_ms,GREATEST(v.queued_ms,v.started_ms)),4,v.sequence,v.state,v.commit_oid,NULL,false
+        FROM project_validation_runs v WHERE v.integration=$1
+    ) SELECT at_ms::text AS at_ms_text,kind,detail,exit_code,spawn_failed FROM timeline
+        ORDER BY at_ms DESC,rank DESC,serial DESC LIMIT 64")?
+        .query_map(params![sequence,ticket.project_id.to_string(),prefix], |r| {
+            use IntentIntegrationEvent::*;
+            let kind:String = r.get(1)?;
+            let detail:String = r.get(2)?;
+            let event = match kind.as_str() {
+                "git" => Git {operation:detail,exit_code:r.get(3)?,spawn_failed:r.get(4)?},
+                "conflict" => Conflict,
+                "agent" => Agent {state:super::command_storage::read_state(&detail)?},
+                "handoff" => Candidate {commit:detail},
+                "factory_merged" => Integrated {commit:detail},
+                state => Validation {state:state.into(),commit:detail},
+            };
+            let at_ms = r.get::<_,String>(0)?.parse().map_err(|_| pg::Error::Conversion)?;
+            Ok(IntentIntegrationStep {at_ms,event})
+        })?.collect::<pg::Result<Vec<_>>>()?;
+    steps.reverse();
+    Ok(Some(IntentIntegration {progress,steps}))
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn stateless_overview_pill_ranks_put_questions_before_acceptance() {
+    fn stateless_overview_pill_ranks_put_work_before_acceptance_but_after_questions() {
         let sql=super::overview_pill_rank_sql();
         for &state in factory_core::TicketState::ALL {
             let prefix=format!("WHEN '{}' THEN ",state.code());
             assert_eq!(sql.contains(&prefix),state.visible_overview_column().is_some(),"{}",state.code());
         }
-        for (code,rank) in [("ready",1),("waiting_runner",2),("in_progress",3),
-            ("waiting_acceptance",4),("target_main_confirmed",4),("merger_exhausted",5),("blocked",6)] {
+        for (code,rank) in [("ready",1),("waiting_runner",2),("in_progress",4),
+            ("waiting_acceptance",3),("target_main_confirmed",3),("merger_exhausted",5),
+            ("recovery_queued",2),("handoff_blocked",6)] {
             assert!(sql.contains(&format!("WHEN '{code}' THEN {rank}")));
         }
+        assert_eq!(overview_attention_from_rank(Some(3)), (Some(OverviewAttention::Questions), true));
+        assert_eq!(overview_attention_from_rank(Some(4)), (Some(OverviewAttention::Working), false));
+        assert_eq!(overview_attention_from_rank(Some(5)), (Some(OverviewAttention::Questions), false));
     }
 
     use super::*;
@@ -791,6 +912,49 @@ mod tests {
         let empty=store.desktop_view(&ViewQuery {q:"no match".into(),..query}).unwrap();
         assert!(empty.snapshot.commands.is_empty());
         assert_eq!(empty.activity_counts,Some(ActivityCounts::default()));
+    }
+
+    #[test]
+    #[ignore = "Requires explicit permission to start a test database"]
+    fn direct_totals_cover_both_buckets_before_pagination() {
+        let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
+        let project=|name: &str|store.create_project(CreateProject {request_id:RequestId::new(),
+            name:name.into(),key:None,logo:None,repository:"factory:managed".into(),
+            base_branch:"main".into(),runner_mapping:None}).unwrap().id;
+        let selected=project("Selected Directs");
+        let other=project("Other Directs");
+        {
+            let db=store.0.get().unwrap();
+            for (project,state,time,release,deleted,reference) in [
+                (selected,"open",1,false,false,"DEMO-D1"),
+                (selected,"archiving",2,false,false,"DEMO-D2"),
+                (selected,"archived",3,false,false,"DEMO-D3"),
+                (selected,"archived",4,true,false,"DEMO-D4"),
+                (selected,"open",5,false,true,"DEMO-D5"),
+                (other,"archived",6,false,false,"OTHER-D1"),
+            ] {
+                db.execute("INSERT INTO directs(id,project_id,state,created_ms,release_agent,deleted,reference,preparation_failed)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,false)",
+                    params![CommandId::new().to_string(),project.to_string(),state,time,release,deleted,reference]).unwrap();
+            }
+        }
+        let query=ViewQuery {view:"sessions".into(),project:Some(selected),role:"directs".into(),
+            page_size:Some(1),..Default::default()};
+        let first=store.desktop_view(&query).unwrap();
+        assert_eq!(first.direct_counts,Some(ActivityCounts {active:2,archive:1}));
+        assert!(first.activity_counts.is_none());
+        assert_eq!(first.snapshot.directs[0].reference.as_deref(),Some("DEMO-D2"));
+        let cursor=first.next.unwrap();
+        let older=store.desktop_view(&ViewQuery {before_key:Some(cursor.sort_key),before_id:Some(cursor.id),
+            ..query.clone()}).unwrap();
+        assert_eq!(older.direct_counts,first.direct_counts);
+        assert_eq!(older.snapshot.directs[0].reference.as_deref(),Some("DEMO-D1"));
+        let archive=store.desktop_view(&ViewQuery {closed:true,..query.clone()}).unwrap();
+        assert_eq!(archive.direct_counts,first.direct_counts);
+        assert_eq!(archive.snapshot.directs[0].reference.as_deref(),Some("DEMO-D3"));
+        let filtered=store.desktop_view(&ViewQuery {q:"demo-d3".into(),..query}).unwrap();
+        assert!(filtered.snapshot.directs.is_empty());
+        assert_eq!(filtered.direct_counts,Some(ActivityCounts {active:0,archive:1}));
     }
 
     #[test]
@@ -876,12 +1040,13 @@ mod tests {
         store.submit_task(SubmitTask {
             runner_selection: None,
             include_project_knowledge: false,
+            grill_me: None,
             edit_token:None,draft:true,files:vec![],task:SaveTask {
                 request_id:RequestId::new(),id:None,expected_revision:Revision(0),project_id:selected.id,
                 requested_session:None,prompt:"Unsent draft".into(),images:vec![],
             },
         }).unwrap();
-        let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,
+        let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,working_agents:Some(0),
             overview_attention:Some(OverviewAttention::Waiting),..Default::default()};
         for (view,filter,search,bucket) in [
             ("overview",None,"",Bucket::Active),

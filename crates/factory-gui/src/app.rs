@@ -83,6 +83,8 @@ mod indexed_context_tests {
         app.snapshot=Some(std::sync::Arc::new(list));
         app.view_intent(id);
         app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+            review_outcomes: Default::default(),
+            integration:None,
             intent:desktop_reads::IntentRow::from_ticket(&context.tickets[0]),commands:context.commands,
             streams:context.streams,questions:vec![],next_before:None, problem:None, runner_offline:false,
         })));
@@ -141,9 +143,11 @@ mod indexed_context_tests {
         app.tabs.clear();app.active_tab=0;
         app.snapshot=Some(std::sync::Arc::new(list.clone()));
         app.view_intent(id);
-        assert_eq!(app.opening_indexed_intent,Some((id,None)));
+        assert_eq!(app.opening_indexed_intent,Some((id,None,false)));
         assert!(app.tabs.is_empty(),"A list row must not be mistaken for loaded details");
         app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+            review_outcomes: Default::default(),
+            integration:None,
             intent:desktop_reads::IntentRow::from_ticket(&original.tickets[0]),commands:original.commands,
             streams:original.streams,questions:original.questions,next_before:Some(100), problem:None, runner_offline:false,
         })));
@@ -161,6 +165,59 @@ mod indexed_context_tests {
     }
 
     #[test]
+    fn acceptance_intent_opens_from_overview_when_phase_context_fails() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        app.factory_flow.motion = false;
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        snapshot.payloads_deferred = true;
+        snapshot.tickets[0].status = TicketState::WaitingAcceptance;
+        snapshot.commands[0].state = CommandState::Succeeded;
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        snapshot.questions.clear();
+        let id = snapshot.tickets[0].id;
+        let root = snapshot.commands[0].session_root();
+
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1340.0, 900.0))),
+            events,
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        for _ in 0..3 { draw(&mut app, vec![]); }
+        let card = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-flow-task", id)))).unwrap();
+        draw(&mut app, crate::tests::click_events(card.center()));
+        assert_eq!(app.opening_indexed_intent, Some((id, None, false)));
+        app.backend.emit_for_test(Event::IntentContext(id, Err("Request timed out".into())));
+        app.receive();
+
+        assert_eq!(app.active_tab, 1);
+        assert_eq!(app.tabs[0].intent, Some(id));
+        assert_eq!(app.tabs[0].root, root);
+        assert!(!app.tabs[0].awaiting_session);
+        assert!(app.opening_indexed_intent.is_none());
+        assert!(!app.indexed_contexts.contains(&id), "A partial view must not prevent a retry");
+        app.poll_tabs();
+        assert_eq!(app.tabs[0].loading[&root].1, ArchiveRead::Latest);
+    }
+
+    #[test]
+    fn failed_intent_context_does_not_open_a_different_explicit_execution() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        let id = snapshot.tickets[0].id;
+
+        app.view_intent_run(id, Some(CommandId::new()));
+        app.backend.emit_for_test(Event::IntentContext(id, Err("Request timed out".into())));
+        app.receive();
+
+        assert!(app.tabs.is_empty());
+        assert!(app.opening_indexed_intent.is_none());
+    }
+
+    #[test]
     fn completed_reviewer_from_compact_poll_remains_selectable_in_opencode() {
         let mut app = crate::tests::fixture();
         let original = app.snapshot.as_deref().unwrap().clone();
@@ -172,6 +229,8 @@ mod indexed_context_tests {
         app.snapshot = Some(std::sync::Arc::new(compact.clone()));
         app.view_intent_run(intent.id, Some(implementation.id));
         app.backend.emit_for_test(Event::IntentContext(intent.id, Ok(desktop_reads::IntentContext {
+            review_outcomes: Default::default(),
+            integration:None,
             intent: desktop_reads::IntentRow::from_ticket(intent), commands: compact.commands.clone(),
             streams: compact.streams.clone(), questions: vec![], next_before: None, problem:None, runner_offline:false,
         })));
@@ -253,9 +312,9 @@ fn completed_prompt_target(request: &PendingWrite) -> Option<(TicketId, bool)> {
     Some((id.parse().ok()?, implementation))
 }
 
-fn prompt_targets_tab(request: &PendingWrite, tab: &SessionTab) -> bool {
+fn prompt_targets_root(request: &PendingWrite, tab: &SessionTab, root: CommandId) -> bool {
     session_prompt_target(request).is_some_and(|(target, direct)| {
-        if direct { tab.direct_id == Some(target) } else { tab.root == target }
+        if direct { tab.direct_id == Some(target) } else { root == target }
     }) || completed_prompt_target(request).is_some_and(|(id, _)| tab.intent == Some(id))
 }
 pub const AMBER: Color32 = Color32::from_rgb(244, 190, 84);
@@ -301,6 +360,9 @@ pub struct SessionTab {
     pub(crate) merger_git_before: Option<u64>,
     pub(crate) merger_git_next: Option<u64>,
     pub intent: Option<TicketId>,
+    pub(crate) phase_log: Option<&'static str>,
+    // A settled None inside the load means this Factory lacks the Settings route.
+    pub(crate) intent_settings: crate::model_settings::Load<Option<factory_protocol::IntentSettings>>,
     pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
     pub(crate) implementation_after: Option<Revision>,
@@ -350,7 +412,31 @@ impl SessionTab {
         }
     }
 
+    pub(crate) fn showing_intent_integrator(&self, snapshot: Option<&Snapshot>) -> bool {
+        if self.intent.is_none() { return false; }
+        if let Some(role) = self.phase_log { return role == "integrator"; }
+        let id = self.selected_execution.unwrap_or(self.root);
+        self.phase_commands.get(&id).or_else(|| snapshot?.commands.iter().find(|c| c.id == id))
+            .is_some_and(|c| matches!(intent_run_stage(c), "Integrator" | "Git Merge"))
+    }
+
+    // The project Integrator can reuse a session across Intents. Ownership
+    // comes from the Intent's runs, not from a shared OpenCode session root.
+    pub(crate) fn intent_integrator_runs<'a>(&'a self, snapshot: Option<&'a Snapshot>) -> Vec<&'a RunnerCommand> {
+        let mut runs = self.intent.zip(snapshot).and_then(|(id, s)|
+            s.tickets.iter().find(|t| t.id == id).map(|t| intent_runs(s, t))).unwrap_or_default();
+        for command in self.phase_commands.values() {
+            if !runs.iter().any(|c| c.id == command.id) { runs.push(command); }
+        }
+        runs.retain(|c| matches!(intent_run_stage(c), "Integrator" | "Git Merge"));
+        runs.sort_by_key(|c| (c.created_unix_ms, c.id));
+        runs
+    }
+
     pub(crate) fn archive_in_phase(&self,snapshot: Option<&Snapshot>,id: CommandId) -> bool {
+        if self.showing_intent_integrator(snapshot) {
+            return self.intent_integrator_runs(snapshot).iter().any(|run| run.id == id);
+        }
         id==self.root || snapshot.into_iter().flat_map(|s|&s.commands).chain(self.phase_commands.values())
             .any(|command|command.id==id&&command.session_root()==self.root)
     }
@@ -403,6 +489,10 @@ impl SessionTab {
     }
 
     fn archive_sources(&self, snapshot: &Snapshot) -> Vec<CommandId> {
+        if self.showing_intent_integrator(Some(snapshot)) {
+            return self.intent_integrator_runs(Some(snapshot)).into_iter().rev()
+                .filter(|c| c.state != CommandState::Pending).map(|c| c.id).collect();
+        }
         let mut commands = snapshot.commands.iter().rev().filter(|c|
             c.kind == CommandKind::RunAgent && c.session_root() == self.root
                 && c.state != CommandState::Pending).collect::<Vec<_>>();
@@ -442,6 +532,9 @@ impl SessionTab {
     }
 
     pub(crate) fn has_question(&self, snapshot: &Snapshot, question: &Question) -> bool {
+        if self.showing_intent_integrator(Some(snapshot)) {
+            return self.archive_in_phase(Some(snapshot), question.command_id);
+        }
         snapshot.commands.iter().any(|c| c.id == question.command_id && c.session_root() == self.root)
             || self.direct_id.is_some_and(|id| snapshot.directs.iter().any(|direct|
                 direct.id == id && direct.current_command_id == Some(question.command_id)))
@@ -462,6 +555,7 @@ impl SessionTab {
 }
 
 pub struct App {
+    pub(crate) agents: crate::project_agents::View,
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
@@ -489,15 +583,19 @@ pub struct App {
         Option<u64>, Vec<factory_protocol::desktop_reads::IntentCounts>, Option<factory_protocol::desktop_reads::PageCursor>)>,
     pub(crate) desktop_attachments: BTreeMap<TicketId,usize>,
     pub(crate) navigation_counts: Option<desktop_reads::NavigationCounts>,
-    pub(crate) overview_counts: Option<desktop_reads::OverviewCounts>,
+    pub(crate) project_picker: std::collections::BTreeMap<ProjectId, desktop_reads::ProjectPickerEntry>,
     pub(crate) activity_counts: Option<desktop_reads::ActivityCounts>,
+    pub(crate) direct_counts: Option<desktop_reads::ActivityCounts>,
     pub(crate) desktop_cached_pages: usize,
     pub(crate) desktop_pages: Vec<crate::scroll_window::PageView>,
     indexed_contexts: BTreeSet<TicketId>,
     pub(crate) offline_restart_revisions: BTreeMap<TicketId, Revision>,
     pub(crate) intent_context_next: BTreeMap<TicketId,u64>,
     pub(crate) intent_context_pending: BTreeSet<TicketId>,
-    opening_indexed_intent: Option<(TicketId,Option<CommandId>)>,
+    pub(crate) intent_integrations: BTreeMap<TicketId, std::sync::Arc<desktop_reads::IntentIntegration>>,
+    pub(crate) intent_review_outcomes: BTreeMap<TicketId, BTreeMap<CommandId, desktop_reads::ReviewOutcome>>,
+    intent_phase_poll: Option<(TicketId,Revision,Instant)>,
+    opening_indexed_intent: Option<(TicketId, Option<CommandId>, bool)>,
     pub(crate) session_context_next: BTreeMap<CommandId,u64>,
     pub(crate) session_context_loading: BTreeSet<CommandId>,
     session_context_loaded: BTreeSet<CommandId>,
@@ -535,7 +633,7 @@ pub struct App {
     pub notification_before: Option<u64>,
     pub notifications_initialized: bool,
     pub latest_notification: u64,
-    pub events: Vec<FactoryEvent>,
+    pub events: crate::log_view::Events,
     pub event_cursor: u64,
     confirmed_intent_deletions: BTreeSet<TicketId>,
     pub events_loading: bool,
@@ -556,6 +654,7 @@ pub struct App {
     pub sessions_closed: bool,
     pub(crate) log_source: Option<crate::views::LogSource>,
     pub(crate) log_severity: crate::diagnostics::Severity,
+    pub(crate) log_view: crate::log_view::View,
     pub connection_log: VecDeque<(u64, crate::diagnostics::Severity, String)>,
     pub(crate) runner_log: VecDeque<(u64, RunnerId, crate::diagnostics::Severity, String)>,
     pub(crate) runner_process_logs: crate::runner_logs::Monitor,
@@ -623,6 +722,8 @@ impl App {
             crate::persistence::load_settings()
         };
         let mut settings = loaded.as_ref().cloned().unwrap_or_default();
+        // Navigation is session-local; start in Overview even with older saved state.
+        settings.page = Page::default();
         let connection_load_failed = if cfg!(test) {
             false
         } else {
@@ -666,16 +767,20 @@ impl App {
             intent_archive: Default::default(),
             intent_archive_refs: BTreeSet::new(),
             desktop_window: None,
-            overview_counts: None,
             activity_counts: None,
+            direct_counts: None,
             desktop_cached_pages: 0,
             desktop_pages: Vec::new(),
             desktop_attachments: BTreeMap::new(),
             navigation_counts: None,
+            project_picker: Default::default(),
             indexed_contexts: BTreeSet::new(),
             offline_restart_revisions: BTreeMap::new(),
             intent_context_next: BTreeMap::new(),
             intent_context_pending: BTreeSet::new(),
+            intent_integrations: BTreeMap::new(),
+            intent_review_outcomes: BTreeMap::new(),
+            intent_phase_poll: None,
             opening_indexed_intent: None,
             session_context_next: BTreeMap::new(),
             session_context_loading: BTreeSet::new(),
@@ -716,7 +821,7 @@ impl App {
             notification_before: None,
             notifications_initialized: false,
             latest_notification: 0,
-            events: vec![],
+            events: Default::default(),
             event_cursor: 0,
             confirmed_intent_deletions: BTreeSet::new(),
             events_loading: false,
@@ -734,6 +839,7 @@ impl App {
             sessions_closed: false,
             log_source: None,
             log_severity: crate::diagnostics::Severity::default(),
+            log_view: Default::default(),
             connection_log: VecDeque::new(),
             runner_log: VecDeque::new(),
             runner_process_logs: crate::runner_logs::Monitor::default(),
@@ -748,6 +854,7 @@ impl App {
             delivery_retry_after: BTreeMap::new(),
             notices: vec![],
             next_request,
+            agents: Default::default(),
             settings_dirty: false,
             language_save: None,
             next_save: Instant::now(),
@@ -854,16 +961,20 @@ impl App {
         self.intent_archive = Default::default();
         self.intent_archive_refs.clear();
         self.desktop_window=None;
-        self.overview_counts=None;
         self.activity_counts=None;
+        self.direct_counts=None;
         self.desktop_cached_pages=0;
         self.desktop_pages.clear();
         self.desktop_attachments.clear();
         self.navigation_counts=None;
+        self.project_picker.clear();
         self.indexed_contexts.clear();
         self.offline_restart_revisions.clear();
         self.intent_context_next.clear();
         self.intent_context_pending.clear();
+        self.intent_integrations.clear();
+        self.intent_review_outcomes.clear();
+        self.intent_phase_poll=None;
         self.opening_indexed_intent=None;
         self.session_context_next.clear();
         self.session_context_loading.clear();
@@ -881,6 +992,7 @@ impl App {
         self.notification_states_loading = false;
         self.notification_states_updated = None;
         self.events.clear();
+        self.log_view = Default::default();
         self.event_cursor = 0;
         self.event_before = None;
         self.events_loading = false;
@@ -975,7 +1087,11 @@ impl App {
             .find(|p| Some(p.id) == self.settings.project)
     }
     pub fn page(&self) -> Page {
-        self.settings.page
+        if self.settings.page == Page::Overview && !self.online && !self.connecting {
+            Page::Tasks
+        } else {
+            self.settings.page
+        }
     }
     pub fn navigate(&mut self, target: Target) {
         if !self.online && !matches!(target, Target::Diagnose(_)) {
@@ -995,7 +1111,7 @@ impl App {
                     self.notice(crate::tr!("Session ist im aktuellen Serverstand nicht verfügbar. Projekt und Verbindung prüfen."));
                 }
             }
-            Target::IntentProblem(project, ticket) => { self.set_project(Some(project)); self.view_intent(ticket); }
+            Target::IntentProblem(project, ticket) => { self.set_project(Some(project)); self.open_intent(ticket, None, true); }
             Target::Session(project, root) => self.open_session(project, root),
             Target::RunDetails(id) => self.read(crate::tr!("Laufdetails …"), format!("/v1/commands/{id}")),
             Target::Release(project, id) => crate::releases::open(self, project, id),
@@ -1026,7 +1142,7 @@ impl App {
         self.active_tab = 0;
         self.restore_view();
         self.settings_dirty = true;
-        if page == Page::Diagnostics && self.online && self.events.is_empty() && !self.events_loading {
+        if page == Page::Diagnostics && self.online && !self.events.initialized && !self.events_loading {
             self.events_loading = true;
             self.backend.history(None);
         }
@@ -1136,7 +1252,7 @@ impl App {
         let archived_messages: BTreeSet<_> = tab.archives.values().flatten()
             .filter_map(|entry| entry.message["id"].as_str()).collect();
 
-        for request in self.settings.pending.iter().filter(|r| r.server == self.server && prompt_targets_tab(r, tab)) {
+        for request in self.settings.pending.iter().filter(|r| r.server == self.server && prompt_targets_root(r, tab, tab.root)) {
             if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
                 if request.path.ends_with("/queued-prompt") {
                     prompt.native_message_id = serde_json::from_value(request.body["request_id"].clone())
@@ -1154,9 +1270,9 @@ impl App {
             tab.direct_id.filter(|id| *id != tab.root).into_iter().flat_map(queue)) {
             let ticket = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| Some(t.id) == *ticket_id));
             let preparing_direct = direct.filter(|d| key.0 == d.id && execution.is_none());
-            let command = ticket.and_then(|t| t.execution_command).or(*execution)
+            let command = execution.or_else(|| ticket.and_then(|t| t.execution_command))
                 .or_else(|| preparing_direct.and_then(|d| d.root_command_id));
-            let durable_history = prompt.native_message_id.is_none() && command.is_some_and(|id|
+            let durable_history = tab.direct_id.is_none() && prompt.native_message_id.is_none() && command.is_some_and(|id|
                 self.snapshot.as_ref().is_some_and(|snapshot| snapshot.commands.iter().any(|command|
                     command.id == id && matches!(command.state, CommandState::Succeeded | CommandState::Failed)
                         && command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn))));
@@ -1166,11 +1282,15 @@ impl App {
                 archived.push(key);
                 continue;
             }
+            let run = command.and_then(|id| self.snapshot.as_ref().and_then(|s|
+                s.commands.iter().chain(&s.deferred_manual_turns).find(|c| c.id == id)));
             let color = if ticket.is_some_and(|t| t.status == TicketState::Cancelled)
                 || preparing_direct.is_some_and(|d| d.preparation_failed)
-                || command.is_some_and(|id| self.snapshot.as_ref().is_some_and(|s|
-                s.commands.iter().chain(&s.deferred_manual_turns).any(|c| c.id == id && c.state == CommandState::Failed))) {
+                || run.is_some_and(|c| c.state == CommandState::Failed) {
                 RED
+            } else if direct.is_some() && prompt.native_message_id.is_none()
+                && run.is_some_and(crate::directs::prompt_received) {
+                BLUE
             } else {
                 crate::conversation::PENDING_PROMPT_MARKER
             };
@@ -1196,9 +1316,13 @@ impl App {
     }
 
     pub(crate) fn tab_prompt_pending(&self, index: usize) -> bool {
+        self.tab_prompt_pending_for(index, self.tabs[index].root)
+    }
+
+    pub(crate) fn tab_prompt_pending_for(&self, index: usize, root: CommandId) -> bool {
         let tab = &self.tabs[index];
         self.settings.pending.iter().any(|r|
-            r.server == self.server && prompt_targets_tab(r, tab))
+            r.server == self.server && prompt_targets_root(r, tab, root))
     }
 
     pub(crate) fn question_answer_pending(&self, question: &Question) -> bool {
@@ -1288,6 +1412,8 @@ impl App {
             execution_details_loading: BTreeSet::new(),
             intent_caption: None,
             intent: None,
+            phase_log: None,
+            intent_settings: Default::default(),
             sidebar_visible: false,
             awaiting_session: false,
             implementation_after: None,
@@ -1677,6 +1803,7 @@ impl App {
                             requested_session: submitted.task.requested_session,
                             requested_runner: submitted.runner_selection.and_then(|selection| selection.runner_id),
                             include_project_knowledge: submitted.include_project_knowledge,
+                            grill_me: submitted.grill_me,
                             implementer,
                             local_mcps,
                             model_loaded: true,
@@ -1759,31 +1886,69 @@ impl App {
     pub(crate) fn view_intent(&mut self, id: TicketId) {
         self.view_intent_run(id, None);
     }
+    fn poll_intent_phases(&mut self) {
+        let active = self.active_tab.checked_sub(1).and_then(|i| self.tabs.get(i));
+        let Some((id, revision, integration)) = active.and_then(|tab| {
+            let snapshot=self.snapshot.as_deref()?;
+            if !self.online || !server_supports(snapshot,desktop_reads::CAPABILITY) {return None;}
+            let id=tab.intent?;
+            let revision=snapshot.tickets.iter().find(|t|t.id==id)?.revision;
+            let run=viewed_execution(snapshot,tab.root,tab.selected_execution)
+                .or_else(||tab.phase_commands.get(&tab.selected_execution.unwrap_or(tab.root)));
+            let integration = tab.phase_log == Some("integrator")
+                || run.is_some_and(|run| matches!(intent_run_stage(run),"Git Merge" | "Integrator"))
+                || self.intent_integrations.get(&id).is_some_and(|data|data.progress.working);
+            Some((id,revision,integration))
+        }) else {self.intent_phase_poll=None;return;};
+        if self.intent_phase_poll.is_none_or(|(last,rev,at)| last!=id || rev!=revision
+            || integration && at.elapsed()>=Duration::from_secs(5)) {
+            self.intent_phase_poll=Some((id,revision,Instant::now()));
+            self.backend.refresh_intent_phases(id);
+        }
+        if integration { self.backend.context().request_repaint_after(Duration::from_secs(5)); }
+    }
     pub(crate) fn retain_indexed_contexts(&mut self) {
         self.indexed_contexts.retain(|id|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
-        self.offline_restart_revisions.retain(|id,_|self.indexed_contexts.contains(id));
+        self.offline_restart_revisions.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_context_next.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
+        self.intent_integrations.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
+        self.intent_review_outcomes.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.session_context_next.retain(|root,_|self.tabs.iter().any(|tab|tab.root==*root));
         self.session_context_loaded.retain(|root|self.tabs.iter().any(|tab|tab.root==*root));
     }
 
     pub(crate) fn view_intent_run(&mut self, id: TicketId, execution: Option<CommandId>) {
+        self.open_intent(id, execution, false);
+    }
+
+    fn open_intent(&mut self, id: TicketId, execution: Option<CommandId>, details: bool) {
         if self.snapshot.as_ref().is_some_and(|s| s.server_capabilities.iter()
             .any(|c| c==factory_protocol::desktop_reads::CAPABILITY)) && !self.indexed_contexts.contains(&id) {
             if self.opening_indexed_intent.is_none() {
-                self.opening_indexed_intent=Some((id,execution));
+                self.opening_indexed_intent=Some((id,execution,details));
                 self.intent_context_pending.insert(id);
                 self.backend.intent_context(id,None);
             }
             return;
         }
+        self.finish_open_intent(id, execution, details);
+    }
+
+    fn finish_open_intent(&mut self, id: TicketId, execution: Option<CommandId>, details: bool) -> bool {
         if self.select_intent_tab(id, execution) {
+            if details {
+                self.tabs[self.active_tab - 1].phase_log = Some("intent");
+            }
             self.dialog = None;
+            true
+        } else {
+            false
         }
     }
 
     pub(crate) fn switch_intent_run(&mut self, index: usize, snapshot: &Snapshot, intent: TicketId, run: &RunnerCommand) {
         let project = self.tabs[index].project;
+        self.tabs[index].phase_log = None;
         self.activate_intent_tab(project, intent, run.session_root(), session_title(snapshot, run),
             (intent_run_stage(run) != "Reviewer").then_some(run.id), false, Some(index));
     }
@@ -1801,18 +1966,14 @@ impl App {
     fn select_intent_tab(&mut self, id: TicketId, execution: Option<CommandId>) -> bool {
         let Some((project, title, session)) = self.snapshot.as_ref().and_then(|snapshot| {
             let ticket = self.ticket_for_view(snapshot, id)?;
-            let command = match execution {
-                Some(id) => snapshot.commands.iter().find(|command| command.id == id
-                    && command.kind == CommandKind::RunAgent
-                    && command_project(snapshot, command) == Some(ticket.project_id)),
-                None => current_intent_run(snapshot, ticket),
-            };
+            let command = Self::intent_tab_command(snapshot, ticket, execution);
             let session = command.map(|command| {
                 // The default view of a completed Intent is the whole session.
                 // A link from the history still points to a specific execution.
                 let selected = (execution.is_some() || !ticket.status.completed() && intent_run_stage(command) != "Reviewer")
                     .then_some(command.id);
-                (command.session_root(), selected, session_title(snapshot, command))
+                (command.session_root(), selected, session_title(snapshot, command),
+                    execution.is_none() && intent_run_stage(command) == "Orchestrator")
             });
             Some((ticket.project_id, task_intent_text(ticket), session))
         }) else {
@@ -1828,11 +1989,20 @@ impl App {
             }
         }
         match session {
-            Some((root, execution, title)) => self.activate_intent_tab(project, id, root, title, execution, false, None),
+            Some((root, execution, title, awaiting)) => self.activate_intent_tab(project, id, root, title, execution, awaiting, None),
             // An Intent without a session still needs a stable key for its prompt draft.
             None => self.activate_intent_tab(project, id, CommandId(id.0), title, None, true, None),
         };
         true
+    }
+
+    fn intent_tab_command<'a>(snapshot: &'a Snapshot, ticket: &Ticket, execution: Option<CommandId>) -> Option<&'a RunnerCommand> {
+        match execution {
+            Some(id) => snapshot.commands.iter().find(|command| command.id == id
+                && command.kind == CommandKind::RunAgent
+                && command_project(snapshot, command) == Some(ticket.project_id)),
+            None => current_intent_run(snapshot, ticket),
+        }
     }
 
     fn activate_intent_tab(&mut self, project: ProjectId, intent: TicketId, root: CommandId, title: String,
@@ -1844,7 +2014,10 @@ impl App {
             self.backend.session_context(root,None);
         }
         let by_intent = self.tabs.iter().position(|tab| tab.project == project && tab.intent == Some(intent));
-        let by_root = self.tabs.iter().position(|tab| tab.project == project && tab.root == root);
+        let shared_role = self.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c| c.id == execution.unwrap_or(root)))
+            .is_some_and(|c| matches!(intent_run_stage(c), "Orchestrator" | "Integrator"));
+        let by_root = self.tabs.iter().position(|tab| tab.project == project && tab.root == root
+            && (!shared_role || tab.intent == Some(intent)));
         let index = if let Some(existing) = by_root {
             if let Some(old) = by_intent.filter(|&old| old != existing) {
                 // Keep the destination session's archive and in-flight reads.
@@ -1873,6 +2046,8 @@ impl App {
             self.tabs.len() - 1
         };
         let tab = &mut self.tabs[index];
+        if tab.intent != Some(intent) { tab.intent_settings = Default::default(); }
+        tab.phase_log = None;
         tab.awaiting_session = awaiting_session;
         tab.title = title;
         tab.select_intent(intent, execution);
@@ -1897,9 +2072,17 @@ impl App {
         tab.implementation_after=Some(ticket.revision);
     }
 
+    pub(crate) fn waiting_for_implementation_followup(&self, index: usize) -> bool {
+        let tab = &self.tabs[index];
+        tab.implementation_after.is_some() && self.queued_session_prompts
+            .range((tab.root, 0)..=(tab.root, u64::MAX))
+            .any(|(_, (intent, _, _))| intent.is_some() && *intent == tab.intent)
+    }
+
     fn resolve_discussion_transition(&mut self, index: usize) -> usize {
         let tab = &self.tabs[index];
         let discussion = tab.discussion_after.is_some();
+        let followup = self.waiting_for_implementation_followup(index);
         let Some((revision, intent)) = tab.implementation_after.or(tab.discussion_after).zip(tab.intent) else { return index; };
         if self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
             t.id == intent && t.revision.0 >= revision.0 && t.status == TicketState::Cancelled))
@@ -1915,11 +2098,11 @@ impl App {
             let execution = ticket.execution_command?;
             let command = s.commands.iter().find(|c| c.id == execution && c.kind == CommandKind::RunAgent
                 && if discussion { c.agent_spec.as_ref().is_some_and(|spec| spec.discussion) }
-                    else { c.state != CommandState::Pending && intent_run_stage(c) == "Implementer" })?;
+                    else { (followup || c.state != CommandState::Pending) && intent_run_stage(c) == "Implementer" })?;
             Some((command.session_root(), execution, session_title(s, command),
                 !matches!(command.state,CommandState::Pending|CommandState::Accepted)))
         }) else { return index; };
-        if !discussion && root!=tab.root && !terminal
+        if !discussion && !followup && root!=tab.root && !terminal
             && tab.archives.get(&execution).is_none_or(Vec::is_empty) {
             // Acceptance is not native content. Read the new phase separately
             // while the completed discussion stays visible in the viewport.
@@ -1952,7 +2135,8 @@ impl App {
             let queued: Vec<_> = self.queued_session_prompts.range((placeholder, 0)..=(placeholder, u64::MAX))
                 .filter_map(|(&key, (ticket, _, _))| (*ticket == Some(intent)).then_some(key)).collect();
             for key in queued {
-                if let Some(prompt) = self.queued_session_prompts.remove(&key) {
+                if let Some(mut prompt) = self.queued_session_prompts.remove(&key) {
+                    prompt.1 = Some(execution);
                     self.queued_session_prompts.insert((root, key.1), prompt);
                 }
             }
@@ -1963,6 +2147,11 @@ impl App {
         tab.awaiting_session = false;
         tab.implementation_after = None;
         tab.discussion_after = None;
+        if followup {
+            tab.scroll_to_end = true;
+            tab.remember_phases(self.snapshot.iter().flat_map(|s| &s.commands)
+                .filter(|command| command.session_root() == placeholder || command.id == execution).cloned());
+        }
         tab.select_intent(intent, (!discussion).then_some(execution));
         tab.next_poll = Instant::now();
         index
@@ -2031,6 +2220,7 @@ impl App {
             task.draft.edit_token = (ticket.status == TicketState::Draft).then_some(edit.edit_token);
             task.draft.local_mcps = Some(edit.local_mcps.clone());
             task.draft.include_project_knowledge = edit.include_project_knowledge;
+            task.draft.grill_me = edit.grill_me.then_some(true);
             task.draft.base = Some(TaskDraftBase {
                 content: task.draft.content_digest(), model_known: false, implementer: None,
             });
@@ -2058,6 +2248,9 @@ impl App {
                         task.draft = draft.clone();
                         if task.draft.local_mcps.is_none() {
                             task.draft.local_mcps = Some(edit.local_mcps.clone());
+                        }
+                        if task.draft.grill_me.is_none() {
+                            task.draft.grill_me = edit.grill_me.then_some(true);
                         }
                     }
                 }
@@ -2210,7 +2403,7 @@ impl App {
             INTENT_ATTENTION_EVENT => n.ticket_id.is_some_and(|id|
                 self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == id))
                     .is_none_or(|t| t.status.requires_attention() && t.execution_command == n.command_id
-                        && matches!(t.status.lifecycle(), TicketState::Blocked | TicketState::InProgress)
+                        && matches!(t.status.lifecycle(), TicketState::RecoveryQueued | TicketState::InProgress)
                         || t.status.requires_attention() && t.execution_command.is_none() && t.requested_session == n.command_id
                             && matches!(t.status.lifecycle(), TicketState::Backlog | TicketState::Ready))),
             "scheduler.blocked" => true,
@@ -2313,8 +2506,9 @@ impl App {
                     self.desktop_window=Some((query,view.next,view.next_sequence,view.counts,view.previous));
                     self.desktop_attachments=view.rows.iter().map(|r|(r.id,r.attachment_count)).collect();
                     self.navigation_counts=view.navigation;
-                    self.overview_counts=view.overview_counts;
+                    self.project_picker=view.project_picker;
                     self.activity_counts=view.activity_counts;
+                    self.direct_counts=view.direct_counts;
                     Event::Snapshot(Ok(view.snapshot))
                 }
                 event=>event,
@@ -2440,8 +2634,8 @@ impl App {
                             };
                             let summary = progress.map_or("", |progress| progress.summary.as_str());
                             let message = match summary {
-                                factory_protocol::releases::CONTINUATION_NOT_SENT => crate::tr!(
-                                    "Session konnte nicht fortgesetzt werden. Der Prompt wurde nicht gesendet. Intent erneut einreihen; der Worktree bleibt erhalten."),
+                                _ if summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT) => crate::tr!(
+                                    "Der Folgeprompt wurde nicht gesendet."),
                                 WORKSPACE_IDENTITY_FAILURE => crate::tr!(
                                     "Worktree konnte nicht verifiziert werden. Der Prompt wurde nicht gesendet. Runner-Zuordnung und Worktree prüfen."),
                                 WORKSPACE_SCRATCH_WRITE_FAILURE => crate::tr!(
@@ -2465,6 +2659,7 @@ impl App {
                         self.opening_archived_intent = None;
                         self.task_payloads.clear();
                         self.events.clear();
+                        self.log_view = Default::default();
                         self.event_cursor = 0;
                         self.event_before = None;
                         self.events_loading = false;
@@ -2591,6 +2786,7 @@ impl App {
                     self.header_presence = Some(crate::connection_info::HeaderPresence {
                         runners: presence.runners,
                         projects: presence.project_sync,
+                        activity: presence.runner_activity,
                     });
                     self.instances = presence.instances;
                     self.clients = presence.clients;
@@ -2692,9 +2888,7 @@ impl App {
                         Ok(p) => {
                             self.event_cursor = p.next_cursor;
                             for event in p.events {
-                                if !self.events.iter().any(|v| v.sequence == event.sequence) {
-                                    self.events.push(event);
-                                }
+                                self.events.push(event);
                             }
                         }
                         Err(e) => self.notice_error(e),
@@ -2725,6 +2919,7 @@ impl App {
                     }
                 }
                 Event::Request(id, result) => {
+                    if crate::project_agents::response(self, id, &result) { continue; }
                     if crate::releases::response(self, id, &result) { continue; }
                     if result.is_ok() && self.settings.pending.iter().any(|r| r.id==id && r.server==self.server
                         && matches!(r.path.as_str(),"/v1/notifications/read"|"/v1/notifications/read-all")) {
@@ -3266,6 +3461,21 @@ impl App {
                         (r.path == "/v1/directs" || r.path.starts_with("/v1/directs/"))).cloned()
                     {
                         match &result {
+                            Ok(value) if request.method == "DELETE" => {
+                                if request.server == self.server {
+                                    if let Ok(direct) = serde_json::from_value::<CommandId>(value["id"].clone()) {
+                                        if let Some(s) = &mut self.snapshot {
+                                            std::sync::Arc::make_mut(s).directs.retain(|d| d.id != direct);
+                                        }
+                                        if let Some(index) = self.tabs.iter().position(|tab| tab.direct_id == Some(direct)) {
+                                            self.tabs.remove(index);
+                                            if self.active_tab == index + 1 { self.active_tab = 0; }
+                                            else if self.active_tab > index + 1 { self.active_tab -= 1; }
+                                        }
+                                        self.session_prompts.remove(&direct);
+                                    }
+                                }
+                            }
                             Ok(value) => {
                                 if let Ok(direct) = serde_json::from_value::<directs::Direct>(value.clone()) {
                                     if let Some(s) = &mut self.snapshot {
@@ -3348,9 +3558,9 @@ impl App {
                             if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
                                 self.project_notice(if error.uncertain { ToastKind::Warning } else { ToastKind::Error }, toast_project,
                                     if error.uncertain {
-                                        crate::tr!("Bestätigung fehlt. Die Anfrage wird erneut geprüft; bitte nicht nochmals absenden.")
+                                        crate::tr!("Bestätigung fehlt. Die Anfrage wird erneut geprüft; bitte nicht nochmals absenden.").to_owned()
                                     } else {
-                                        crate::tr!("Session-Prompt konnte nicht gesendet werden. Dein Entwurf bleibt erhalten. Details stehen im Log.")
+                                        crate::tr!("Session-Prompt nicht gesendet: {}", error.message)
                                     });
                             }
                         }
@@ -3720,13 +3930,7 @@ impl App {
                     crate::tab_activity::receive(self, request, statuses);
                 }
                 Event::IntegrationPage(project, revision, result) => {
-                    if self.sync_details.matches(project, revision) {
-                        self.sync_details.loading = false;
-                        match result {
-                            Ok(page) => self.sync_details.page = Some(page),
-                            Err(_) => self.notice_error(crate::tr!("Integrationsverlauf konnte nicht geladen werden. Erneut abrufen.")),
-                        }
-                    }
+                    crate::project_sync_view::receive_integrations(self, project, revision, result);
                 }
                 Event::LocalCopyFolder(project, path) => {
                     if self.local_copy_picker.as_ref().is_some_and(|(_, id)| *id == project) {
@@ -3743,17 +3947,8 @@ impl App {
                     }
                 }
                 Event::Merger(project,result)=>crate::project_merger_view::receive(self,project,result),
-                Event::LocalTargets(project,request,result)=>{
-                    if self.sync_details.matches(project,request) {
-                        match result {
-                            Ok(page)=>self.sync_details.targets=Some(page),
-                            Err(error)=>{
-                                self.action_errors.push((crate::overview::now_ms(),error.message));
-                                if self.action_errors.len()>50 {self.action_errors.remove(0);}
-                                self.notice_error(crate::tr!("Sync-Targets konnten nicht geladen werden. Erneut abrufen."));
-                            }
-                        }
-                    }
+                Event::LocalTargets(project, request, result) => {
+                    crate::project_sync_view::receive_targets(self, project, request, result);
                 }
                 Event::LocalTarget(project,report)=>{
                     let failed=report.phase==factory_protocol::project_sync::TargetPhase::Unavailable;
@@ -3821,6 +4016,10 @@ impl App {
                     self.intent_context_pending.remove(&id);
                     match result {
                         Ok(context) => {
+                            self.intent_review_outcomes.entry(id).or_default().extend(context.review_outcomes);
+                            if let Some(integration) = context.integration {
+                                self.intent_integrations.insert(id,std::sync::Arc::new(integration));
+                            }
                             self.offline_restart_revisions.remove(&id);
                             if context.runner_offline { self.offline_restart_revisions.insert(id, context.intent.revision); }
                             let phases=context.commands.clone();
@@ -3848,20 +4047,41 @@ impl App {
                                 }
                             }
                             self.indexed_contexts.insert(id);
-                            if let Some((_,execution))=self.opening_indexed_intent.filter(|(ticket,_)| *ticket==id) {
+                            if let Some((_,execution,details))=self.opening_indexed_intent.filter(|(ticket,_,_)| *ticket==id) {
                                 self.opening_indexed_intent=None;
-                                self.view_intent_run(id,execution);
+                                self.finish_open_intent(id,execution,details);
                             }
                             for tab in self.tabs.iter_mut().filter(|tab|tab.intent==Some(id)) {
                                 tab.remember_phases(phases.clone());
                             }
                         }
                         Err(error) => {
-                            if self.opening_indexed_intent.is_some_and(|(ticket,_)|ticket==id) {
+                            if let Some((_, execution, details)) = self.opening_indexed_intent.filter(|(ticket, _, _)| *ticket == id) {
                                 self.opening_indexed_intent=None;
+                                // The selected Intent can use the compact view and read its
+                                // transcript independently of the additional phase history.
+                                let can_open = !self.confirmed_intent_deletions.contains(&id) && self.snapshot.as_ref().is_some_and(|snapshot| {
+                                    self.ticket_for_view(snapshot, id).is_some_and(|ticket|
+                                        execution.is_none() || Self::intent_tab_command(snapshot, ticket, execution).is_some())
+                                });
+                                if !can_open || !self.finish_open_intent(id, execution, details) {
+                                    self.notice_error(crate::tr!("Intent-Daten konnten nicht geladen werden. Kachel erneut öffnen, um es noch einmal zu versuchen."));
+                                }
                             }
                             self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent context {id}: {error}"));
-                            self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
+                        }
+                    }
+                }
+                Event::IntentPhaseRefresh(id,result) => {
+                    if self.tabs.iter().any(|tab|tab.intent==Some(id)) {
+                        match result {
+                            Ok(context) => {
+                                self.intent_review_outcomes.entry(id).or_default().extend(context.review_outcomes);
+                                if let Some(integration) = context.integration {
+                                    self.intent_integrations.insert(id,std::sync::Arc::new(integration));
+                                } else {self.intent_integrations.remove(&id);}
+                            }
+                            Err(error) => self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent phases {id}: {error}")),
                         }
                     }
                 }
@@ -4006,13 +4226,12 @@ impl App {
                             }
                         }
                         Outcome::Failed { diagnostic, message } => {
+                            let message = message.unwrap_or_else(|| diagnostic.clone());
                             self.action_errors.push((crate::overview::now_ms(), diagnostic));
                             if self.action_errors.len() > 50 {
                                 self.action_errors.remove(0);
                             }
-                            self.notice_error(message.unwrap_or_else(|| crate::tr!(
-                                "Lokale Runner-Aktion fehlgeschlagen. Details stehen im Log."
-                            ).into()));
+                            self.notice_error(message);
                         }
                     }
                 },
@@ -4045,14 +4264,12 @@ impl App {
                     self.events_loading = false;
                     match result {
                         Ok(p) => {
+                            self.events.initialized = true;
                             self.event_before = p.next_before;
                             for event in p.events {
                                 self.event_cursor = self.event_cursor.max(event.sequence);
-                                if !self.events.iter().any(|v| v.sequence == event.sequence) {
-                                    self.events.push(event);
-                                }
+                                self.events.push(event);
                             }
-                            self.events.sort_by_key(|v| v.sequence);
                         }
                         Err(e) => self.notice_error(e),
                     }
@@ -4073,9 +4290,12 @@ impl App {
             .and_then(|tab| tab.intent)
             .filter(|id| self.snapshot.as_ref().is_some_and(|s| s.tickets.iter()
                 .find(|ticket| ticket.id == *id)
-                .is_some_and(|ticket| current_intent_run(s, ticket).is_some())));
+                .is_some_and(|ticket| current_intent_run(s, ticket)
+                    .is_some_and(|run| intent_run_stage(run) != "Orchestrator"))));
         if let Some(id) = assigned_intent {
+            let phase = self.tabs[self.active_tab - 1].phase_log;
             self.select_intent_tab(id, None);
+            self.tabs[self.active_tab - 1].phase_log = phase;
         }
         let index = self.active_tab.checked_sub(1).filter(|&index| index < self.tabs.len())
             .map(|index| self.resolve_discussion_transition(index));
@@ -4098,8 +4318,9 @@ impl App {
             }
             // Start with just the newest run. Older runs belong to backward
             // pagination; only follow live changes for runs we have opened.
+            let integration = tab.showing_intent_integrator(Some(snapshot));
             let mut commands = tab.archive_sources(snapshot).into_iter().enumerate().filter_map(|(i, id)|
-                ((i == 0 || tab.initialized.contains(&id)) && !tab.loading.contains_key(&id)
+                ((integration || i == 0 || tab.initialized.contains(&id)) && !tab.loading.contains_key(&id)
                     && !tab.statuses.get(&id).is_some_and(|s| s.final_scan_complete)).then_some(id)
             ).collect::<Vec<_>>();
             if !commands.is_empty() {
@@ -4213,6 +4434,7 @@ impl App {
         }
         self.receive();
         crate::project_merger_view::tick(self);
+        self.poll_intent_phases();
         if self.snapshot.as_ref().is_some_and(|s|crate::model::server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY)) {
             crate::project_sync_view::migrate_local_copy(self);
             self.backend.configure_local_copies(&self.server,&self.settings.local_copies);
@@ -4253,7 +4475,7 @@ impl App {
         {
             self.events_loading = true;
             self.next_events_poll = Instant::now() + Duration::from_secs(2);
-            if self.events.is_empty() {
+            if !self.events.initialized {
                 self.backend.history(None);
             } else {
                 self.backend.events(self.event_cursor);

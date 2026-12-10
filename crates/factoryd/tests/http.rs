@@ -12,6 +12,7 @@ async fn runner_resource_telemetry_is_live_optional_and_registration_fenced() {
     let registration = client.register(&runner).await.unwrap();
     assert!(registration.resource_telemetry);
     let usage = factory_core::resources::ResourceUsage {
+        workspace_error: None,
         captured_unix_ms: 0, host_cpu_percent: Some(79.0),
         host_memory_used_bytes: 100, host_memory_total_bytes: 200,
         process_cpu_percent: Some(125.0), process_memory_bytes: 42,
@@ -165,6 +166,7 @@ async fn task_edit_endpoint_reserves_full_payload_and_requires_owner_to_release(
     let mut submission = SubmitTask {
         runner_selection: None,
         include_project_knowledge: false,
+        grill_me: None,
         edit_token: None,
         task: SaveTask {
             request_id: RequestId::new(),
