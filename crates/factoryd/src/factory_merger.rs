@@ -152,7 +152,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     configure(execution,api,claude)?;
     let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
     if agent.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS {
-        connect_claude_agent(&client,&execution.directory.to_string_lossy(),&agent.profile.model_id,command.id).await;
+        connect_claude_agent(client,&execution.directory.to_string_lossy(),&agent.profile.model_id,command.id).await?;
     }
     let session=command.session_id();
     let message=agent_message_id(command.id);
@@ -342,7 +342,8 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
             if stopping.load(Ordering::Relaxed) {break;}
             if let Err(error)=run_command(&store,&client,&execution,&api,claude.as_deref()).await {
                 eprintln!("Factory Merger {}: {error:#}",execution.command.id);
-                let claude_unconfigured=claude.is_none() && execution.command.agent_spec.as_ref()
+                let claude_unconfigured=error.downcast_ref::<ClaudeAgentUnavailable>().is_some()
+                    || claude.is_none() && execution.command.agent_spec.as_ref()
                     .is_some_and(|spec|spec.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS);
                 let blocker=if claude_unconfigured {"claude_agent_unconfigured"}
                     else if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
@@ -355,16 +356,28 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
     }
 }
 
-/// Every connect adds an OpenCode credential, so only connect while the model is missing.
-/// A fresh OpenCode answers 404 until the integration has loaded.
-async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,command:CommandId) {
-    for attempt in 1..=10 {
-        if client.claude_agent_models(Some(directory)).await.is_ok_and(|models|models.iter().any(|id|id==model)) { return; }
-        if let Err(error)=client.connect_claude_agent(directory).await {
-            if attempt==10 { eprintln!("Factory Merger {command}: {error:#}"); return; }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+#[derive(Debug)]
+struct ClaudeAgentUnavailable;
+impl std::fmt::Display for ClaudeAgentUnavailable {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result { f.write_str("Claude Agent meldet das Merger-Modell nicht") }
+}
+impl std::error::Error for ClaudeAgentUnavailable {}
+
+/// Every successful connect adds an OpenCode credential, so connect at most once and only
+/// while the model is missing. A fresh OpenCode answers 404 until the integration has loaded.
+async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,command:CommandId) -> Result<()> {
+    let mut connected=false;
+    for _ in 0..10 {
+        if client.claude_agent_models(Some(directory)).await.is_ok_and(|models|models.iter().any(|id|id==model)) { return Ok(()); }
+        if !connected {
+            match client.connect_claude_agent(directory).await {
+                Ok(())=>connected=true,
+                Err(error)=>eprintln!("Factory Merger {command}: {error:#}"),
+            }
         }
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
+    Err(ClaudeAgentUnavailable.into())
 }
 
 #[cfg(test)]

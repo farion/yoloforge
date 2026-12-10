@@ -29,7 +29,7 @@ pub(super) fn blocker_reason(code: &str) -> &'static str {
         "workspace_failed" => "Der Merger-Arbeitsbereich konnte nicht vorbereitet werden. Die Vorbereitung wird automatisch erneut versucht; bei anhaltendem Fehler im Merger-Tab Pfad und Git-Basis prüfen.",
         "archive_failed" => "Der native Merger-Verlauf konnte nicht gelesen werden. Die Archivierung wird automatisch erneut versucht; bei anhaltendem Fehler die OpenCode-Verbindung prüfen.",
         "git_failed" => "Die Git-Prüfung des Merger-Arbeitsstands ist fehlgeschlagen. Im Merger-Tab den erhaltenen Arbeitsstand prüfen und den Git-Fehler beheben.",
-        "claude_agent_unconfigured" => "Der Merger ist auf Claude Agent eingestellt, aber factoryd läuft ohne --claude-agent-config-dir. Factory lokal mit dieser Option neu starten oder ein anderes Merger-Modell wählen.",
+        "claude_agent_unconfigured" => "Der Merger ist auf Claude Agent eingestellt, aber das Factory-OpenCode meldet das Modell nicht. Läuft factoryd ohne --claude-agent-config-dir, mit dieser Option neu starten; sonst unter Modell-Anbieter → Claude Agent den Factory-Login prüfen. Danach die Integration im Merger-Tab erneut anfordern oder ein anderes Merger-Modell wählen.",
         "agent_failed" => "Die Merger-Ausführung ist fehlgeschlagen. Im Merger-Tab den Fehler und den erhaltenen Arbeitsstand prüfen und die Integration erneut anfordern.",
         _ => "Der Merger meldet eine nicht unterstützte Blocker-Kennung. Factory aktualisieren und die Diagnose im Merger-Tab prüfen.",
     }

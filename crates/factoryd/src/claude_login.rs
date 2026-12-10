@@ -88,6 +88,11 @@ impl ClaudeLogin {
         ensure!(valid_code(code), "Ungültiger Code");
         let mut slot = self.attempt.lock().await;
         let attempt = slot.as_mut().context("Keine laufende Anmeldung; bitte neu starten.")?;
+        if attempt.child.try_wait()?.is_some() {
+            *slot = None;
+            drop(slot);
+            return Ok(self.account().await);
+        }
         let before = attempt.output.lock().expect("login output").len();
         attempt.stdin.write_all(format!("{code}\n").as_bytes()).await?;
         attempt.stdin.flush().await?;
@@ -132,7 +137,9 @@ fn collect(stream: Option<impl AsyncRead + Unpin + Send + 'static>, output: Arc<
 }
 
 fn sign_in_url(output: &str) -> Option<String> {
-    output.split_whitespace().find_map(|word| {
+    // Only words followed by whitespace are complete; the CLI may still be writing the URL.
+    let complete = &output[..output.rfind(char::is_whitespace)?];
+    complete.split_whitespace().find_map(|word| {
         let url = url::Url::parse(word).ok()?;
         (url.scheme() == "https" && matches!(url.host_str(), Some("claude.ai" | "claude.com" | "console.anthropic.com")))
             .then(|| url.to_string())
@@ -154,6 +161,7 @@ fn sign_in_output_yields_only_the_claude_url_and_valid_codes() {
     assert_eq!(sign_in_url(output).as_deref(), Some("https://claude.ai/oauth/authorize?code=true&state=x"));
     assert_eq!(sign_in_url("visit https://evil.example/claude.ai"), None);
     assert_eq!(sign_in_url("visit http://claude.ai/oauth"), None);
+    assert_eq!(sign_in_url("visit:\nhttps://claude.ai/oauth/authorize?code=tr"), None);
     assert!(valid_code("abc123#def"));
     assert!(!valid_code("abc\ndef") && !valid_code("") && !valid_code(&"a".repeat(513)));
     assert_eq!(last_line("x\nCouldn't log in: expired\n\n"), "Couldn't log in: expired");
