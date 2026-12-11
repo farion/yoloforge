@@ -101,8 +101,17 @@ fn prepare_with(spec: &WorkspaceSpec, repository: &Path, directory: &Path,
     Ok(Workspace {path:directory.to_str().context("Workspace path encoding")?.into(),branch,base_commit:base})
 }
 
-fn model_configuration(profile: &ExecutionProfile, api: &str) -> Result<serde_json::Value> {
+fn model_configuration(profile: &ExecutionProfile, api: &str, claude: Option<&Path>) -> Result<serde_json::Value> {
     let provider=&profile.provider_id;
+    if provider==factory_protocol::models::CLAUDE_AGENT_ACCESS {
+        let directory=claude.context("Claude Agent als Merger: factoryd mit --claude-agent-config-dir starten")?;
+        return Ok(serde_json::json!({"$schema":"https://opencode.ai/config.json","policies":[
+            {"action":"provider.use","resource":"*","effect":"deny"},
+            {"action":"provider.use","resource":provider,"effect":"allow"},
+            {"action":"integration.connect","resource":provider,"effect":"allow"},
+            {"action":"integration.use","resource":"claude-agent#*","effect":"allow"}
+        ],"providers":{provider:{"settings":{"configDir":directory}}}}));
+    }
     if provider==factory_protocol::models::OPENCODE_FREE_ACCESS {
         return Ok(serde_json::json!({"$schema":"https://opencode.ai/config.json","policies":[
             {"action":"provider.use","resource":"*","effect":"deny"},
@@ -129,9 +138,9 @@ fn model_configuration(profile: &ExecutionProfile, api: &str) -> Result<serde_js
     }))
 }
 
-fn configure(execution: &Execution, api: &str) -> Result<()> {
+fn configure(execution: &Execution, api: &str, claude: Option<&Path>) -> Result<()> {
     let spec=execution.command.agent_spec.as_ref().context("Merger agent missing")?;
-    let config=model_configuration(&spec.profile,api)?;
+    let config=model_configuration(&spec.profile,api,claude)?;
     let parent=execution.directory.parent().context("Merger config directory missing")?;
     factory_platform::private_dir(parent)?;
     let path=parent.join("opencode.json");
@@ -146,7 +155,7 @@ fn configure(execution: &Execution, api: &str) -> Result<()> {
     Ok(())
 }
 
-async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str) -> Result<()> {
+async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str, claude: Option<&Path>) -> Result<()> {
     let command=&execution.command;
     // Historical pages are recovered durably after publication as well. Never
     // deliver a prompt, execute Git or change a terminal result during backfill.
@@ -164,8 +173,11 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         store.factory_merger_finished(command.id,CommandOutput::Workspace {workspace},None).map_err(store_error)?;
         return Ok(());
     }
-    configure(execution,api)?;
+    configure(execution,api,claude)?;
     let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
+    if agent.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS {
+        connect_claude_agent(client,&execution.directory.to_string_lossy(),&agent.profile.model_id,command.id).await?;
+    }
     let session=command.session_id();
     let message=agent_message_id(command.id);
     let observed = client.session(&session).await?;
@@ -310,7 +322,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
 }
 
 
-pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>) {
+pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>, claude: Option<std::path::PathBuf>) {
     let mut interval=tokio::time::interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut after=None;
@@ -336,14 +348,18 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
         after=jobs.last().map(|e|(e.rowid,e.command.id.to_string()));
         for execution in jobs {
             if stopping.load(Ordering::Relaxed) {break;}
-            if let Err(error)=run_command(&store,&client,&execution,&api).await {
+            if let Err(error)=run_command(&store,&client,&execution,&api,claude.as_deref()).await {
                 eprintln!("Factory Merger {}: {error:#}",execution.command.id);
                 if matches!(execution.command.state,CommandState::Succeeded|CommandState::Failed) {
                     // Retry archival without relabeling or reopening a completed
                     // integration and without exposing an execution blocker.
                     continue;
                 }
-                let blocker=if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
+                let claude_unconfigured=error.downcast_ref::<ClaudeAgentUnavailable>().is_some()
+                    || claude.is_none() && execution.command.agent_spec.as_ref()
+                    .is_some_and(|spec|spec.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS);
+                let blocker=if claude_unconfigured {"claude_agent_unconfigured"}
+                    else if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
                 let _=store.factory_merger_receipt(execution.command.id,execution.prompt_admitted,
                     execution.archive_cursor.as_deref(),Some(blocker));
                 let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,
@@ -351,6 +367,38 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
             }
         }
     }
+}
+
+#[derive(Debug)]
+struct ClaudeAgentUnavailable;
+impl std::fmt::Display for ClaudeAgentUnavailable {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result { f.write_str("Claude Agent meldet das Merger-Modell nicht") }
+}
+impl std::error::Error for ClaudeAgentUnavailable {}
+
+/// Every successful connect adds a global OpenCode credential, so connect only while OpenCode
+/// holds none. A fresh OpenCode answers 404 until the integration has loaded, and a new
+/// directory lists the models several seconds after the credential exists.
+async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,command:CommandId) -> Result<()> {
+    let mut connected=false;
+    for _ in 0..30 {
+        if client.claude_agent_models(Some(directory)).await.is_ok_and(|models|models.iter().any(|id|id==model)) { return Ok(()); }
+        if !connected {
+            // An unreadable integration list must not add another credential.
+            let attempt=match client.claude_agent_connected(directory).await {
+                Ok(present)=>{connected=present; !present}
+                Err(error)=>{eprintln!("Factory Merger {command}: {error:#}"); false}
+            };
+            if attempt {
+                match client.connect_claude_agent(directory).await {
+                    Ok(())=>connected=true,
+                    Err(error)=>eprintln!("Factory Merger {command}: {error:#}"),
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    Err(ClaudeAgentUnavailable.into())
 }
 
 #[cfg(test)]
@@ -518,12 +566,17 @@ mod tests {
         let mut profile=ExecutionProfile {context_planning:None,toolchain:String::new(),
             start_command:String::new(),test_command:String::new(),
             provider_id:"factory-openai-example".into(),model_id:"model".into()};
-        let config=model_configuration(&profile,"http://127.0.0.1:7432").unwrap();
+        let config=model_configuration(&profile,"http://127.0.0.1:7432",None).unwrap();
         assert_eq!(config["providers"][&profile.provider_id]["settings"]["apiKey"],"{env:FACTORY_MODEL_KEY}");
         assert_eq!(config["providers"][&profile.provider_id]["settings"]["baseURL"],
             "http://127.0.0.1:7432/v1/model-gateway/factory-openai-example");
         profile.provider_id="opencode".into();
-        let free=model_configuration(&profile,"http://127.0.0.1:7432").unwrap();
+        let free=model_configuration(&profile,"http://127.0.0.1:7432",None).unwrap();
         assert!(free.get("providers").is_none(),"Signed-out free models must not acquire a proxy credential");
+        profile.provider_id=factory_protocol::models::CLAUDE_AGENT_ACCESS.into();
+        assert!(model_configuration(&profile,"http://127.0.0.1:7432",None).is_err());
+        let claude=model_configuration(&profile,"http://127.0.0.1:7432",Some(Path::new("/Users/me/.claude"))).unwrap();
+        assert_eq!(claude["providers"]["claude-agent"],serde_json::json!({"settings":{"configDir":"/Users/me/.claude"}}));
+        assert!(claude["providers"]["claude-agent"].get("settings").and_then(|s|s.get("apiKey")).is_none());
     }
 }

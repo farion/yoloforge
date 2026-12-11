@@ -300,3 +300,44 @@ mod tests {
         );
     }
 }
+
+/// Claude Code keeps its macOS login in the login keychain below `$HOME/Library/Keychains`.
+/// With the isolated home it cannot find it, so only that directory is linked while Claude Agent is enabled.
+#[cfg(target_os = "macos")]
+pub fn link_login_keychain(home: &Path, enabled: bool, user_home: Option<&Path>) -> Result<()> {
+    let link = home.join("Library").join("Keychains");
+    if fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) {
+        fs::remove_file(&link)?;
+    }
+    let Some(user_home) = user_home.filter(|_| enabled) else { return Ok(()) };
+    // Tools inside the agent workspace may already have created Library with their own umask.
+    let library = home.join("Library");
+    match fs::create_dir(&library) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error.into()),
+        _ => ensure!(fs::symlink_metadata(&library)?.is_dir(), "{} must be a directory", library.display()),
+    }
+    use anyhow::Context;
+    std::os::unix::fs::symlink(user_home.join("Library").join("Keychains"), &link)
+        .with_context(|| format!("Claude Agent cannot link the login keychain at {}", link.display()))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn claude_agent_links_only_the_login_keychain_into_the_isolated_home() {
+    let (home, user) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let link = home.path().join("Library/Keychains");
+    link_login_keychain(home.path(), true, Some(user.path())).unwrap();
+    link_login_keychain(home.path(), true, Some(user.path())).unwrap();
+    assert_eq!(fs::read_link(&link).unwrap(), user.path().join("Library/Keychains"));
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1);
+    link_login_keychain(home.path(), false, Some(user.path())).unwrap();
+    assert!(fs::symlink_metadata(&link).is_err());
+    link_login_keychain(home.path(), true, None).unwrap();
+    assert!(fs::symlink_metadata(&link).is_err());
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(home.path().join("Library"), fs::Permissions::from_mode(0o755)).unwrap();
+    link_login_keychain(home.path(), true, Some(user.path())).unwrap();
+    fs::remove_file(&link).unwrap();
+    fs::create_dir(&link).unwrap();
+    assert!(link_login_keychain(home.path(), true, Some(user.path())).is_err());
+}

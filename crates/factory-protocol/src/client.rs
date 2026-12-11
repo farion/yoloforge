@@ -8,6 +8,7 @@ pub use live::EventFeed;
 fn management_timeout(method:&str,path:&str)->Option<Duration> {
     let seconds=if method=="POST" && path.starts_with("/v1/model-settings/accesses/")
         && path.ends_with("/openai/oauth/complete") {310}
+    else if path.starts_with("/v1/model-settings/claude-agent/login") {90}
     else if method=="PUT" && path.starts_with("/v1/projects/") && path.ends_with("/mirror") {25}
     else if method=="POST" && path.starts_with("/v1/projects/") && path.ends_with("/merger/open") {30}
     else {return None;};
@@ -21,6 +22,7 @@ fn slow_merger_reads_do_not_change_runner_or_write_timeouts() {
     assert_eq!(management_timeout("POST","/v1/runners/r/heartbeat"),None);
     assert_eq!(management_timeout("PUT","/v1/projects/p/mirror"),Some(Duration::from_secs(25)));
     assert_eq!(management_timeout("POST","/v1/model-settings/accesses/a/openai/oauth/complete"),Some(Duration::from_secs(310)));
+    assert_eq!(management_timeout("POST","/v1/model-settings/claude-agent/login/code"),Some(Duration::from_secs(90)));
 }
 
 #[derive(Clone)]

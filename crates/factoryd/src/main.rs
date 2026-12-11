@@ -27,6 +27,9 @@ struct Args {
     /// Optional private ntfy configuration for durable background question notifications.
     #[arg(long)]
     push_config: Option<PathBuf>,
+    /// Local Factory only: lets the Merger use Claude Agent with the Claude Code login in this absolute directory.
+    #[arg(long)]
+    claude_agent_config_dir: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -115,8 +118,10 @@ async fn main() -> Result<()> {
         #[cfg(windows)]
         let _ = tokio::signal::ctrl_c().await;
     });
+    if args.claude_agent_config_dir.is_some() { factoryd::store::enable_factory_claude_agent(); }
     let (mut opencode, gateway) = tokio::select! {
-        result = managed_opencode::Runtime::start(&args.database, binary.as_deref()) => result?,
+        result = managed_opencode::Runtime::start(&args.database, binary.as_deref(),
+            args.claude_agent_config_dir.as_deref()) => result?,
         _ = &mut shutdown => return Ok(()),
         _ = &mut gui_shutdown => return Ok(()),
     };
@@ -130,7 +135,7 @@ async fn main() -> Result<()> {
     );
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut merger = tokio::spawn(factory_merger::run(store.clone(),opencode.execution_client()?,
-        format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone()));
+        format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone(),args.claude_agent_config_dir.clone()));
     let push = push_config
         .map(|config| tokio::spawn(factoryd::push::run(store.clone(), config, stopping.clone())));
     let supervisor_store = store.clone();
@@ -194,6 +199,10 @@ async fn main() -> Result<()> {
     let stopping_on_signal = stopping.clone();
     let router = factoryd::router_with_model_gateway(&token, store, stopping.clone(), Some(gateway))
         .layer(axum::Extension(mcp_gateway));
+    let router = match &args.claude_agent_config_dir {
+        Some(dir) => router.layer(axum::Extension(factoryd::claude_login::ClaudeLogin::new(dir.clone()))),
+        None => router,
+    };
     let router = match trusted_client_proxy {
         Some(proxy) => router.layer(axum::Extension(proxy)),
         None => router,

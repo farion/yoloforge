@@ -25,7 +25,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 116;
+pub const SCHEMA_VERSION: u32 = 117;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -446,6 +446,12 @@ impl Store {
             tx.execute_batch(&intent_state::lifecycle_sql())?;
             tx.execute_batch("UPDATE factory_schema SET version=116")?;
             version=116;
+        }
+        if version == 116 {
+            structured_storage::ensure_native_payload(&tx)
+                .map_err(|error|anyhow::anyhow!("Native payload migration failed: {error:?}"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=117")?;
+            version=117;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
@@ -1088,6 +1094,7 @@ impl Drop for DbTiming {
     }
 }
 mod models;
+pub use models::enable_factory_claude_agent;
 mod mcp;
 mod remote_mcp;
 mod skills;

@@ -29,6 +29,9 @@ file = dict(texts("type","uri","mime","name","data","description","url","filenam
 # reasoningEncryptedContent 11337; every observed value_kind was text.
 # No values (especially encrypted reasoning) are needed to define this adapter.
 native = texts("itemId","responseId","serviceTier","phase","reasoningEncryptedContent")
+# Any other native shape (e.g. Claude Agent rateLimit or messageID) is kept whole
+# in the open value rows below instead of a closed adapter per provider.
+payload = arr(dict(kind=T,parent=N,key=T,text=T,boolean=B,number=N))
 metadata = {"instruction":{"paths":arr(T)}, "factory_command":T,
             "factory_images":T,"factory_files":T,
             **texts("jobID","keepID","notice","shellID","signal","source","state"),
@@ -36,7 +39,7 @@ metadata = {"instruction":{"paths":arr(T)}, "factory_command":T,
 tool_header_fields=("type","id","name","tool","executed","native","time")
 part = dict(texts("type","id","name","text","tool","output","uri","mime","data","status","sha256"), executed=B,
             native=native,time=time,
-            tool_payload=arr(dict(kind=T,parent=N,key=T,text=T,boolean=B,number=N)))
+            tool_payload=payload)
 root = dict(texts("id","sessionID","type","role","agent","text","description","title","note",
     "projectID","subpath","finish","rawFinish","status","reason","summary","outcome",
     "shellID","command","skill","name","providerState"),
@@ -45,6 +48,7 @@ root = dict(texts("id","sessionID","type","role","agent","text","description","t
     skills=arr(dict(texts("id","name","text"),mention=mention)),
     snapshot=dict(texts("start","end"),files=arr(T)), native=native,
     cost="NumberText",tokens=object_number(dict(nums("input","output","reasoning"),cache=nums("read","write"))),
+    native_payload=payload,
     error=error,retry=dict(nums("attempt","at"),error=error),
     location=texts("directory"),
     previous=mixed(dict(model,location=texts("directory"),projectID=T,subpath=T)),
@@ -128,7 +132,7 @@ for i,(name,parent,path,positions,columns) in enumerate(tables):
             values=",".join(f"convert_to('{v}','UTF8')" for v in choices)
             ddl.append(f"CHECK({column}_state<>2 OR {column}_utf8 IN ({values}))")
     keys=["sequence"]+positions
-    if name.endswith("_tool_payload"):
+    if name.endswith("_payload"):
         kinds={kind:f"convert_to('{kind}','UTF8')" for kind in ("null","string","number","boolean","array","object")}
         ddl.append("CHECK(kind_state=2 AND kind_utf8 IN ("+",".join(kinds.values())+"))")
         ddl.append(f"CHECK(parent_state=0 OR (parent_state=2 AND parent_signed IS NOT NULL AND parent_signed>=0 AND parent_signed<{positions[-1]}))")
@@ -188,7 +192,7 @@ def runner_ddl():
                 u=quoted(c+"_unsigned")
                 checks.append(f"CHECK({u} IS NULL OR (length({u}) BETWEEN 1 AND 20 AND {u} NOT GLOB '*[^0-9]*' AND ({u}='0' OR substr({u},1,1)<>'0') AND (length({u})<20 OR {u}<='18446744073709551615')))")
         ddl.extend(checks)
-        if name.endswith("_tool_payload"):
+        if name.endswith("_payload"):
             kinds={kind:"X'"+kind.encode().hex()+"'" for kind in ("null","string","number","boolean","array","object")}
             ddl.append("CHECK(kind_state=2 AND kind_utf8 IN ("+",".join(kinds.values())+"))")
             ddl.append(f"CHECK(parent_state=0 OR (parent_state=2 AND parent_signed IS NOT NULL AND parent_signed>=0 AND parent_signed<{positions[-1]}))")
@@ -244,8 +248,15 @@ def tool_payload_upgrade(ddl,sqlite=False):
     for statement in re.findall(r"CREATE TABLE(?: IF NOT EXISTS)? archive_native_(?:content|parts)_tool_payload \(\n.*?\n\);",ddl,re.S):
         out.append(statement)
     return "\n".join(out)+"\n"
+def native_payload_upgrade(ddl,sqlite=False):
+    out=[add_columns_upgrade(ddl,sqlite=sqlite,prefixes=("native_payload",),
+        description="open native provider attributes")]
+    out.extend(re.findall(r"CREATE TABLE(?: IF NOT EXISTS)? archive_native_native_payload \(\n.*?\n\);",ddl,re.S))
+    return "\n".join(out)+"\n"
 outputs[ROOT/"crates/factoryd/postgres/105_archive_tool_payload.sql"]=tool_payload_upgrade("\n".join(sql))
 outputs[ROOT/"crates/factory-runner/src/journal/archive_tool_payload.sql"]=tool_payload_upgrade(runner_ddl(),sqlite=True)
+outputs[ROOT/"crates/factoryd/postgres/117_archive_native_payload.sql"]=native_payload_upgrade("\n".join(sql))
+outputs[ROOT/"crates/factory-runner/src/journal/archive_native_payload.sql"]=native_payload_upgrade(runner_ddl(),sqlite=True)
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check",action="store_true",help="Read-only: fail if any shared Rust/Factory SQL/Runner SQL output is stale")
 args=parser.parse_args()

@@ -64,6 +64,18 @@ pub struct ClaudeRunner {
     pub models: Vec<String>,
 }
 
+/// Claude Code login of the Factory's own OpenCode (Merger, default model).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaudeFactoryLogin {
+    /// False when factoryd runs without `--claude-agent-config-dir`.
+    pub available: bool,
+    pub logged_in: bool,
+    pub account: Option<String>,
+    /// Sign-in URL of a running login that waits for its code.
+    pub url: Option<String>,
+    pub message: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ClaudeRunnerOptions {
     pub selected: Option<factory_core::RunnerId>,
