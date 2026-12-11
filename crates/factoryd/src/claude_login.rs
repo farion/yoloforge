@@ -18,6 +18,13 @@ pub struct ClaudeLogin {
     attempt: Mutex<Option<Attempt>>,
 }
 
+// The Claude CLI on Windows locates its profile and runtime through these.
+#[cfg(windows)]
+const WINDOWS_ENV: [&str; 10] = ["USERPROFILE", "USERNAME", "APPDATA", "LOCALAPPDATA",
+    "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP"];
+#[cfg(not(windows))]
+const WINDOWS_ENV: [&str; 0] = [];
+
 impl ClaudeLogin {
     pub fn new(dir: PathBuf) -> Arc<Self> {
         Arc::new(Self { dir, attempt: Mutex::new(None) })
@@ -26,7 +33,7 @@ impl ClaudeLogin {
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new("claude");
         command.args(args).env_clear()
-            .envs(["PATH", "HOME", "USER", "LANG"].into_iter()
+            .envs(["PATH", "HOME", "USER", "LANG"].into_iter().chain(WINDOWS_ENV)
                 .filter_map(|key| std::env::var_os(key).map(|value| (key, value))))
             .env("CLAUDE_CONFIG_DIR", &self.dir)
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
