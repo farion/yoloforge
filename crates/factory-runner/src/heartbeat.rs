@@ -61,7 +61,7 @@ impl Lease {
                         if !local || !registration.claude_catalog { return None; }
                         let models = match opencode_path.as_ref().and_then(|path|
                             factory_opencode::OpenCodeClient::from_registration(path).ok()) {
-                            Some(client) => client.claude_agent_models().await.ok(),
+                            Some(client) => client.claude_agent_models(None).await.ok(),
                             None => None,
                         };
                         Some(match models {

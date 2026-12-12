@@ -1094,6 +1094,7 @@ impl Drop for DbTiming {
     }
 }
 mod models;
+pub use models::enable_factory_claude_agent;
 mod mcp;
 mod remote_mcp;
 mod skills;

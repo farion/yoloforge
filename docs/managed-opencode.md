@@ -157,6 +157,13 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    muss dasselbe sein wie bei `claude auth login` (ggf. `CLAUDE_CONFIG_DIR` setzen).
    Der Runner startet mit `--location local`; der verwaltete OpenCode-Dienst
    übernimmt keine persönlichen OpenCode-Logins.
+   Unter macOS liegt die Claude-Anmeldung im Anmelde-Schlüsselbund. Solange
+   Claude Agent aktiv ist, verlinkt der Runner deshalb `~/Library/Keychains` in
+   das isolierte `HOME` des verwalteten OpenCode und reicht `USER` durch. Damit
+   ist der Anmelde-Schlüsselbund für alle Prozesse dieses OpenCode der
+   Standard-Schlüsselbund, auch für Agenten-Shells (z. B. Git mit
+   `credential.helper=osxkeychain`). Ein Runner ohne angemeldete
+   GUI-Sitzung (launchd, SSH) kann einen gesperrten Schlüsselbund nicht nutzen.
 2. Mit **genau der Loopback-Instanz des Runners** verbinden: URL und Passwort
    stehen in ihrer privaten `registration.json`. Für die CLI `OPENCODE_PASSWORD`
    nur im lokalen Prozess setzen und `opencode --server <url>` öffnen. Dort in
@@ -175,8 +182,28 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    des Aufgabendialogs setzen; bei einem neuen Direct in dessen Modellauswahl
    den dem Zugang zugeordneten Runner wählen.
 
-Das Factory-Standardmodell und der zentral ausgeführte Merger verwenden
-weiterhin einen nicht lokalen Zugang. Ist eine Rolle auf Claude Agent festgelegt,
+Bei einer lokalen Factory können auch das Factory-Standardmodell und der zentral
+ausgeführte Merger Claude Agent verwenden. Dafür `factoryd` mit
+`--claude-agent-config-dir <absoluter Pfad, z. B. ~/.claude>` auf demselben Rechner
+und mit demselben Benutzer starten, der in Claude Code angemeldet ist. Der
+Merger verknüpft Claude Agent im Factory-eigenen OpenCode dann mit dieser
+bestehenden Anmeldung (`connect/external`, Methode „Claude Code login“); die
+Factory speichert oder überträgt dabei kein Claude-Token. Ohne diese Option lässt sich Claude Agent nicht neu als
+Merger oder Standardmodell wählen; ein bereits gesetzter Merger meldet im
+Merger-Tab, dass die Option fehlt. YoloForge bietet keine eigene Claude-Anmeldung
+an: Ist der Benutzer des Factory-Servers noch nicht angemeldet, etwa auf einem
+entfernten Linux-Server, meldet er sich dort selbst in Claude Code an, z. B. per
+SSH mit `CLAUDE_CONFIG_DIR=<Ordner> claude auth login`.
+
+> **Nur für eine Factory mit einem einzigen Benutzer.** Die Option darf nur
+> eine Factory verwenden, die ein einzelner Benutzer mit seinem eigenen
+> Claude-Abo betreibt. Eine Factory mit mehreren Benutzern darf sie nicht
+> setzen, weil dann Aufträge anderer über dieses Abo liefen; dort ist der
+> API-Key-Zugang „Anthropic (Claude)“ zu verwenden.
+
+Mit der Option kann jedes Projekt den Merger auf dieses Abo stellen, und das
+Factory-eigene OpenCode erhält dessen `PATH` und
+Zugriff auf den Login-Schlüsselbund. Ist eine Rolle auf Claude Agent festgelegt,
 wird der Intent ausschließlich auf dem zugeordneten Runner gestartet. Ist dieser
 offline, bleiben seine zuletzt erkannten Modelle sichtbar und der Intent wartet.
 Es gibt keinen automatischen Kontowechsel. Meldet OpenCode ein Modell nicht mehr,
