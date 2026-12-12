@@ -232,6 +232,15 @@ pub(super) fn validate_identity(command:&str,message_id:&str,value:&serde_json::
     Ok(())
 }
 
+/// Open native attributes (schema 117) must exist before any archive rewrite.
+pub(super) fn ensure_native_payload(tx:&Transaction<'_>)->Result<()> {
+    let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='archive_native'
+            AND column_name='native_payload_state')",[],|row|row.get(0))?;
+    if !present {tx.execute_batch(include_str!("../../postgres/117_archive_native_payload.sql"))?;}
+    Ok(())
+}
+
 /// Supply missing historical columns only inside the upgrade transaction.
 /// New databases and normal archive writes never use this layout.
 pub(super) fn ensure_legacy_columns(tx:&Transaction<'_>)->Result<bool> {
@@ -239,6 +248,7 @@ pub(super) fn ensure_legacy_columns(tx:&Transaction<'_>)->Result<bool> {
         WHERE table_schema=current_schema() AND table_name='archive_native_content'
             AND column_name='state_state')",[],|row|row.get(0))?;
     if !legacy {return Ok(false);}
+    ensure_native_payload(tx)?;
     tx.execute_batch(include_str!("../../postgres/archive_native_legacy.sql"))?;
     let known=tx.prepare("SELECT table_name,column_name FROM information_schema.columns
         WHERE table_schema=current_schema() AND table_name LIKE 'archive_native%'")?
@@ -309,6 +319,7 @@ pub(super) fn remove_legacy_tool_storage(tx:&Transaction<'_>)->Result<()> {
 
 pub(super) fn migrate(tx:&Transaction<'_>)->anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/077_native_archive.sql"))?;
+    ensure_native_payload(tx).map_err(|error|anyhow::anyhow!("Native payload preparation failed: {error:?}"))?;
     let legacy=ensure_legacy_columns(tx).map_err(|error|anyhow::anyhow!("Legacy archive preparation failed: {error:?}"))?;
     let mut after=0u64;
     loop {
