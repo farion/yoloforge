@@ -4904,6 +4904,7 @@
   "Ältere Einträge laden...": ["Ältere Einträge laden...", "Load older entries..."],
   "Weitere laden": ["Weitere laden", "Load more"],
   "Folge-Intent erstellen …": ["Folge-Intent erstellen …", "Create follow-up Intent …"],
+  "Release anlegen": ["Release anlegen", "Create release"],
   "Sende zuerst einen Prompt in dieser Session.": ["Sende zuerst einen Prompt in dieser Session.", "Send a prompt in this session first."],
   "Die Factory hat keinen Vorschlagslauf zurückgegeben.": ["Die Factory hat keinen Vorschlagslauf zurückgegeben.", "The Factory did not return a proposal run."],
   "Der Agent hat keinen Intent-Vorschlag geliefert. Du kannst es erneut versuchen.": ["Der Agent hat keinen Intent-Vorschlag geliefert. Du kannst es erneut versuchen.", "The agent did not produce an Intent proposal. You can try again."],

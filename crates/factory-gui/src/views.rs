@@ -3051,7 +3051,7 @@ impl App {
             }
         }
         if let Some(direct) = direct {
-            crate::directs::follow_up_menu(ui,self,&direct);
+            crate::directs::follow_up_menu(ui,self,index,&direct);
             if direct.state==factory_protocol::directs::DirectState::Archived {
                 if session_menu_item(ui,crate::tr!("Verknüpften Intent öffnen"),design::offline(self.online)).clicked() {
                     self.read(crate::tr!("Verknüpften Intent öffnen"),format!("/v1/directs/{}/result-intent",direct.id));

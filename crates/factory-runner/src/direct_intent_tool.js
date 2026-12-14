@@ -79,7 +79,10 @@ export default Plugin.define({
     await ctx.session.hook("context", async (event) => {
       if (!event.sessionID || !await canHandoff(event.sessionID)) delete event.tools[FACTORY_HANDOFF_ACTION]
       if (!event.sessionID || !await isDirect(event.sessionID)) delete event.tools[toolName]
-      else delete event.tools.question
+      else {
+        event.system.push({ type: "text", text: FACTORY_DIRECT_SYSTEM })
+        delete event.tools.question
+      }
     })
   },
 })

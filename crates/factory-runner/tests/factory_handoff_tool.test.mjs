@@ -5,6 +5,7 @@ import vm from "node:vm"
 
 const source = await readFile(new URL("../src/direct_intent_tool.js", import.meta.url), "utf8")
 const handoffDescription = await readFile(new URL("../../../prompts/shared/factory-handoff-tool.md", import.meta.url), "utf8")
+const directSystem = await readFile(new URL("../../../prompts/shared/direct-system.md", import.meta.url), "utf8")
 const root = "00000000-0000-4000-8000-000000000001"
 const sessionID = `ses_factory_${root.replaceAll("-", "")}`
 
@@ -18,6 +19,7 @@ async function fixture(session, permission = async () => {}, pluginSource = sour
     FACTORY_HANDOFF_DESCRIPTION: handoffDescription,
     FACTORY_HANDOFF_ACTION: "factory_handoff",
     registerProjectKnowledge: async () => {},
+    FACTORY_DIRECT_SYSTEM: directSystem,
     TextEncoder,
   }
   vm.runInNewContext(pluginSource.replace(/^import [^\r\n]*\r?\n/gmu, "")
@@ -56,7 +58,7 @@ test("handoff is visible only in an explicitly pinned top-level implementation",
     [{ ...implementation, permissions: [{ action: "factory_handoff", resource: "*", effect: "allow" }] }, false],
   ]) {
     const f = await fixture(session)
-    const event = { sessionID, tools: { factory_handoff: {}, factory_propose_follow_up_intent: {}, question: {} } }
+    const event = { sessionID, system: [], tools: { factory_handoff: {}, factory_propose_follow_up_intent: {}, question: {} } }
     await f.hook(event)
     assert.equal("factory_handoff" in event.tools, visible)
     if (!visible) await assert.rejects(f.call, /only available/u)
@@ -90,11 +92,12 @@ test("the Direct tool proposes an Intent without closing the session or submitti
   let request
   const f = await fixture({ metadata: { factory_direct: true } }, async input => { request = input })
   const name = "factory_propose_follow_up_intent"
-  const event = { sessionID: "ses_direct", tools: { factory_handoff: {}, [name]: {}, question: {} } }
+  const event = { sessionID: "ses_direct", system: [], tools: { factory_handoff: {}, [name]: {}, question: {} } }
   await f.hook(event)
   assert.equal("factory_handoff" in event.tools, false)
   assert.equal(name in event.tools, true)
   assert.equal("question" in event.tools, false)
+  assert.equal(event.system[0].text, directSystem)
   const tool = f.tools.get(name)
   assert.deepEqual(Object.keys(tool.input.properties), ["title", "prompt"])
   const result = await tool.execute({ title: "Follow up", prompt: " Write docs. " }, {
@@ -107,7 +110,8 @@ test("the Direct tool proposes an Intent without closing the session or submitti
   assert.match(result.content, /can receive more prompts/u)
 
   const other = await fixture(implementation)
-  const otherEvent = { sessionID, tools: { [name]: {} } }
+  const otherEvent = { sessionID, system: [], tools: { [name]: {} } }
   await other.hook(otherEvent)
   assert.equal(name in otherEvent.tools, false)
+  assert.equal(otherEvent.system.length, 0)
 })

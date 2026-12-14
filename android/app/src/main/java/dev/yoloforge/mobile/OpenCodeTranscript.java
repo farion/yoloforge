@@ -31,7 +31,7 @@ final class OpenCodeTranscript {
         "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|#[^\\n]*|\\b(?:and|as|assert|case|class|def|do|done|elif|else|except|export|fi|for|from|if|import|in|lambda|local|not|None|False|True|return|then|try|while|with|yield)\\b|\\b\\d+(?:\\.\\d+)?\\b");
     private static final Pattern JSON_TOKEN=Pattern.compile(
         "\"(?:\\\\.|[^\"\\\\])*\"|true|false|null|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?");
-    private static final Pattern FENCE=Pattern.compile("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)$");
+    private static final Pattern FENCE=DirectAction.FENCE;
     private static final Pattern HUNK=Pattern.compile("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@.*$");
     private static final Pattern FILE_READ=Pattern.compile("Read file .+, (?:0 lines|lines [0-9]+-[0-9]+)");
     private final LinearLayout rows;
@@ -135,7 +135,21 @@ final class OpenCodeTranscript {
     }
 
     void append(JSONObject message,String key,List<OpenCodeQuestion> forms,TranscriptPrompt.Metadata prompt){
-        appendMessage(message,key,forms,prompt);
+        append(message,key,forms,prompt,null,null);
+    }
+
+    void append(JSONObject message,String key,List<OpenCodeQuestion> forms,TranscriptPrompt.Metadata prompt,
+                DirectAction action,Runnable openAction){
+        appendMessage(message,key,forms,prompt,action);
+        if(action!=null){
+            flushTools();
+            String title=action.kind()==DirectAction.Kind.FOLLOW_UP?"Folge-Intent erstellen …":"Release anlegen";
+            TextView link=mono(context,title,BLUE);
+            link.setPaintFlags(link.getPaintFlags()|android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+            link.setFocusable(true);
+            link.setOnClickListener(v->openAction.run());
+            addLogBlock(link);
+        }
         if(preview==null)return;
         try{
             for(JSONObject file:ArchiveContent.files(message)){
@@ -150,7 +164,7 @@ final class OpenCodeTranscript {
         }
     }
 
-    private void appendMessage(JSONObject message,String key,List<OpenCodeQuestion> forms,TranscriptPrompt.Metadata prompt){
+    private void appendMessage(JSONObject message,String key,List<OpenCodeQuestion> forms,TranscriptPrompt.Metadata prompt,DirectAction action){
         thinking=false;
         messageKey=key;blockOrdinal=0;
         String role=message.optString("type",message.optString("role",message.optString("kind")));
@@ -217,9 +231,9 @@ final class OpenCodeTranscript {
         var review=decisionReply&&"reviewer".equals(string(spec,"role"))&&!message.optBoolean("truncated")
             ? reviewerDecision(text,content,parts) : null;
         boolean answered=!text.trim().isEmpty();
-        if(answered)renderReply(text,orchestratorReply,review,false);
+        if(answered)renderReply(DirectAction.visible(text,action),orchestratorReply,review,false);
         if(!content.trim().isEmpty()&&!content.equals(text)){
-            renderReply(content,orchestratorReply,review,answered);answered=true;
+            renderReply(DirectAction.visible(content,action),orchestratorReply,review,answered);answered=true;
         }
         boolean onlyEmptyText=true;
         if(parts!=null)for(int i=0;i<parts.length();i++){
@@ -238,7 +252,7 @@ final class OpenCodeTranscript {
                 case "text" -> {
                     String body=string(part,"text");
                     if(!body.trim().isEmpty()&&!body.equals(text)){
-                        renderReply(body,orchestratorReply,review,answered);answered=true;
+                        renderReply(DirectAction.visible(body,action),orchestratorReply,review,answered);answered=true;
                     }
                     else if(body.isEmpty()){flushTools();addLogBlock(mono(part.toString(),MUTED));}
                 }

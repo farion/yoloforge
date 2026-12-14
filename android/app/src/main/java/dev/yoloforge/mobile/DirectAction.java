@@ -1,0 +1,54 @@
+package dev.yoloforge.mobile;
+
+import java.util.regex.Pattern;
+import org.json.JSONObject;
+
+/** Terminal Markdown actions offered by the manual Direct system prompt. */
+record DirectAction(Kind kind, String source, String brief) {
+    enum Kind { FOLLOW_UP, RELEASE }
+
+    static final Pattern FENCE=Pattern.compile("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)$");
+
+    static DirectAction fromMessage(JSONObject message){
+        JSONObject time=message.optJSONObject("time");
+        if(!"assistant".equals(message.optString("type",message.optString("role")))||!message.isNull("error")
+            ||!("stop".equals(message.optString("finish"))||message.isNull("finish")&&time!=null&&time.opt("completed") instanceof Number))return null;
+        String last=IntentFlow.field(message,"text"),content=IntentFlow.field(message,"content");
+        if(message.opt("content") instanceof String&&!content.isBlank())last=content;
+        var parts=OpenCodeTranscript.nativeParts(message);
+        if(parts!=null)for(int i=0;i<parts.length();i++){
+            JSONObject part=parts.optJSONObject(i);
+            String text=IntentFlow.field(part,"text");
+            if("text".equals(IntentFlow.field(part,"type"))&&!text.isBlank()&&!text.equals(IntentFlow.field(message,"text")))last=text;
+        }
+        return parse(last);
+    }
+
+    static DirectAction parse(String source){
+        String text=source.stripTrailing();
+        int end=text.lastIndexOf('\n');
+        if(end<0)return null;
+        Kind kind=switch(text.substring(end+1)){
+            case "[Folge-Intent erstellen](yoloforge://direct/follow-up)" -> Kind.FOLLOW_UP;
+            case "[Release anlegen](yoloforge://direct/release)" -> Kind.RELEASE;
+            default -> null;
+        };
+        if(kind==null)return null;
+        int blank=text.lastIndexOf('\n',end-1);
+        if(blank<0||!text.substring(blank+1,end).isBlank())return null;
+        String brief=text.substring(0,blank).stripTrailing();
+        if(brief.isBlank())return null;
+        String fence=null;
+        for(String line:brief.split("\\r\\n|\\n|\\r")){
+            var match=FENCE.matcher(line);
+            if(!match.matches())continue;
+            if(fence==null)fence=match.group(1);
+            else if(match.group(1).startsWith(fence)&&match.group(2).isBlank())fence=null;
+        }
+        return fence==null?new DirectAction(kind,source,brief):null;
+    }
+
+    static String visible(String text,DirectAction action){
+        return action!=null&&action.source.equals(text)?action.brief:text;
+    }
+}
