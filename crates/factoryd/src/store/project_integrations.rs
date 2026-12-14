@@ -282,7 +282,7 @@ impl Store {
             let source = if let Some((_, _, source)) = personal_merger(&cmd) { source.to_owned() }
                 else {
                     let (_, source) = merger::reviewed_source(&db, &cmd)?.ok_or(StoreError::WorkConflict)?;
-                    intent_entry(&db, source.id)?.ok_or(StoreError::WorkConflict)?.oid
+                    repair_source(&intent_entry(&db, source.id)?.ok_or(StoreError::WorkConflict)?).to_owned()
                 };
             drop(db);
             drop(connection);
@@ -400,7 +400,7 @@ impl Store {
         // A merge candidate is not yet a new project base. Only the exact
         // candidate's successful Runner validation can authorize advance().
         if merged.is_none() {
-            super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::Conflict,&row.oid,None,None)?;
+            super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::Conflict,repair_source(&row),None,None)?;
         }
         let row = db.query_row(&format!("UPDATE project_integrations SET status=$1,base_oid=$2,result_oid=$3,
             resolution_oid=COALESCE($5,resolution_oid),

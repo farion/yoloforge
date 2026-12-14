@@ -173,21 +173,23 @@ async fn main() -> Result<()> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as u64;
-            if !matches!(
-                tokio::task::spawn_blocking(move || {
-                    store.expire_releases()?;
-                    store.integration_tick()?;
-                    store.main_delivery_tick()?;
-                    store.merger_tick()?;
-                    if periodic {
-                        store.supervisor_tick(now)?;
-                    }
-                    store.scheduler_tick()
+            let result = tokio::task::spawn_blocking(move || {
+                use factoryd::orchestration::{run, Stage};
+                run(|stage| match stage {
+                    Stage::Releases => store.expire_releases(),
+                    Stage::Integrations => store.integration_tick(),
+                    Stage::MainDelivery => store.main_delivery_tick(),
+                    Stage::Merger => store.merger_tick(),
+                    Stage::Supervisor if periodic => store.supervisor_tick(now),
+                    Stage::Supervisor => Ok(()),
+                    Stage::Scheduler => store.scheduler_tick(),
                 })
-                .await,
-                Ok(Ok(()))
-            ) {
-                eprintln!("Orchestration tick failed; durable state retained for retry");
+            }).await;
+            match result {
+                Ok(failures) => for failure in failures {
+                    eprintln!("Orchestration {failure}; durable state retained, other stages continue, automatic retry follows");
+                },
+                Err(error) => eprintln!("Orchestration worker failed: {error}; automatic retry follows"),
             }
         }
     });
