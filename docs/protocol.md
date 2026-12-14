@@ -204,6 +204,29 @@ kein Workspace-Lease und kein Ersatz für Ownership-Epochen. Zwei lebende Instan
 derselben ID erhalten einen Konflikt. Nach Server-Neustart registriert sich ein
 Runner erneut. Details: [Entwicklungsanleitung](development.md).
 
+### Runner-Betriebsfehler
+
+Die Registrierung kündigt mit `runner_health: true` die Unterstützung für
+`Heartbeat.issues` an. Nur dann sendet der Runner diese optionale Liste aus
+`operation` und `message`; ältere strikte Server erhalten das Feld nicht.
+Eine leere Liste meldet die Behebung, ein fehlendes Feld ändert die letzte
+Meldung nicht. Presence (`RunnerView.issues`) und Runner-Details geben dieselben
+aktiven Fehler weiter. Der Verbindungszustand bleibt davon getrennt: Ein
+erreichbarer Runner kann fehlerhaft sein.
+
+Fehler bei einer alten Ergebnisübermittlung beenden weder Heartbeat noch
+Auftragsabholung. Der Runner versucht pro Durchlauf eine alte Übermittlung
+im Round-robin und behält Ergebnis und Journal bis zur Serverquittung.
+Auch ein lokaler Command-/Adapterfehler wird mit Command-ID gemeldet und
+automatisch erneut versucht, ohne andere Sessions zu beenden oder einen
+bereits zugestellten Prompt erneut zu senden. Erfolgreiche fremde Commands
+löschen diesen Fehler nicht.
+
+Desktop und Android markieren solche Runner rot als **Fehlerhaft**. Die
+Detailansicht zeigt die Operation, die vollständige Ursache und den
+automatischen Wiederholungsversuch; nach erfolgreicher Wiederholung entfällt
+die Meldung. Die Anzeige benötigt aktualisierte Factory, Runner und Clients.
+
 ## Minimales Datenmodell
 
 Alle veränderlichen Aggregate erhalten ID, Revision und Zeitstempel.
