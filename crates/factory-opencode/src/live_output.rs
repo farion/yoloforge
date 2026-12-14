@@ -1,0 +1,407 @@
+use super::OpenCodeClient;
+use anyhow::{ensure, Context, Result};
+use serde_json::Value;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{sync::oneshot, task::JoinHandle};
+
+const MAX_BYTES: usize = 2 * 1024 * 1024;
+
+/// Ephemeral fragments from OpenCode's event feed. Tools, completed text, and
+/// message ordering come from the native message projection, not the feed.
+pub struct LiveOutput {
+    endpoint: String,
+    session: String,
+    state: Arc<Mutex<Fragments>>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for LiveOutput {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl OpenCodeClient {
+    pub async fn observe_live_output(&self, session: &str) -> LiveOutput {
+        let state = Arc::new(Mutex::new(Fragments::default()));
+        let (ready, wait) = oneshot::channel();
+        let task = tokio::spawn(observe(
+            self.endpoint().to_owned(),
+            self.registration.password.clone(),
+            session.to_owned(),
+            state.clone(),
+            ready,
+        ));
+        // Give the subscription a head start before submitting a prompt, but
+        // never make prompt delivery depend on the optional feed.
+        let _ = tokio::time::timeout(Duration::from_millis(500), wait).await;
+        LiveOutput {
+            endpoint: self.endpoint().to_owned(),
+            session: session.to_owned(),
+            state,
+            task,
+        }
+    }
+}
+
+impl LiveOutput {
+    pub async fn page(&self, client: &OpenCodeClient, session: &str) -> Result<Vec<Value>> {
+        let fragments = (self.endpoint == client.endpoint() && self.session == session)
+            .then(|| self.state.lock().unwrap().clone());
+        let mut messages = client.live_archive_page(session).await?;
+        if let Some(fragments) = fragments {
+            fragments.overlay(&mut messages);
+        }
+        Ok(messages)
+    }
+}
+
+async fn observe(
+    endpoint: String,
+    password: String,
+    session: String,
+    state: Arc<Mutex<Fragments>>,
+    ready: oneshot::Sender<()>,
+) {
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .read_timeout(Duration::from_secs(40))
+        .build()
+    else {
+        return;
+    };
+    let path = format!("{}/api/event", endpoint.trim_end_matches('/'));
+    let request = client
+        .get(path)
+        .basic_auth("opencode", Some(password))
+        .header("accept", "text/event-stream")
+        .query(
+            &[
+                "session.step.started",
+                "session.text.started",
+                "session.text.delta",
+                "session.text.ended",
+                "session.reasoning.started",
+                "session.reasoning.delta",
+                "session.reasoning.ended",
+            ]
+            .map(|kind| ("types", kind)),
+        );
+    let mut ready = Some(ready);
+    loop {
+        if let Some(request) = request.try_clone() {
+            let _ = read_feed(request, &session, &state, &mut ready).await;
+        }
+        // Deltas are not replayed after disconnect. Keep the visible prefix,
+        // but don't append again until a fresh start identifies a new block.
+        {
+            let mut state = state.lock().unwrap();
+            state.connected = false;
+            state.text.ordinal = None;
+            state.reasoning.ordinal = None;
+        }
+        drop(ready.take());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+async fn read_feed(
+    request: reqwest::RequestBuilder,
+    session: &str,
+    state: &Mutex<Fragments>,
+    ready: &mut Option<oneshot::Sender<()>>,
+) -> Result<()> {
+    let mut response = request.send().await?.error_for_status()?;
+    ensure!(
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.split(';').next() == Some("text/event-stream")),
+        "Expected OpenCode event feed"
+    );
+    let mut line = Vec::new();
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        // Work in bytes so a split UTF-8 character is decoded only once the
+        // complete SSE frame (possibly with several data lines) is available.
+        for bytes in chunk.split_inclusive(|&byte| byte == b'\n') {
+            ensure!(
+                line.len() + data.len() + bytes.len() <= MAX_BYTES,
+                "OpenCode event too large"
+            );
+            line.extend_from_slice(bytes);
+            if line.last() != Some(&b'\n') {
+                continue;
+            }
+            let content = &line[..line.len() - 1];
+            let content = content.strip_suffix(b"\r").unwrap_or(content);
+            if content.is_empty() && !data.is_empty() {
+                let event: Value =
+                    serde_json::from_slice(&data).context("Invalid OpenCode event")?;
+                if event["type"] == "server.connected" {
+                    if let Some(ready) = ready.take() {
+                        let _ = ready.send(());
+                    }
+                } else {
+                    state.lock().unwrap().apply(session, &event);
+                }
+                data.clear();
+            } else if let Some(value) = content.strip_prefix(b"data:") {
+                if !data.is_empty() {
+                    data.push(b'\n');
+                }
+                data.extend_from_slice(value.strip_prefix(b" ").unwrap_or(value));
+            }
+            line.clear();
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Default)]
+struct Fragments {
+    message: String,
+    connected: bool,
+    text: Part,
+    reasoning: Part,
+}
+
+#[derive(Clone, Default)]
+struct Part {
+    // Ordinals reset per step. Count starts across the message as well, so
+    // a delta cannot fill a different (later) projected block of the same kind.
+    count: usize,
+    ordinal: Option<u64>,
+    value: String,
+}
+
+impl Fragments {
+    fn apply(&mut self, session: &str, event: &Value) {
+        let data = &event["data"];
+        if data["sessionID"] != session {
+            return;
+        }
+        let Some(id) = data["assistantMessageID"].as_str() else {
+            return;
+        };
+        let Some(kind) = event["type"].as_str() else {
+            return;
+        };
+        if kind == "session.step.started" {
+            if self.message != id {
+                *self = Self {
+                    message: id.to_owned(),
+                    ..Self::default()
+                };
+            }
+            self.connected = true;
+            return;
+        }
+        if self.message != id {
+            return;
+        }
+        let (part, action) = if let Some(action) = kind.strip_prefix("session.text.") {
+            (&mut self.text, action)
+        } else if let Some(action) = kind.strip_prefix("session.reasoning.") {
+            (&mut self.reasoning, action)
+        } else {
+            return;
+        };
+        let Some(ordinal) = data["ordinal"].as_u64() else {
+            return;
+        };
+        match action {
+            "started" if self.connected => {
+                part.count += 1;
+                part.ordinal = Some(ordinal);
+                part.value.clear();
+            }
+            "delta" if self.connected && part.ordinal == Some(ordinal) => {
+                if let Some(delta) = data["delta"].as_str() {
+                    if part.value.len() + delta.len() <= MAX_BYTES / 4 {
+                        part.value.push_str(delta);
+                    } else {
+                        part.ordinal = None;
+                    }
+                }
+            }
+            // Hold the prefix until the projection contains the authoritative
+            // final text. No more deltas belong to this block after its end.
+            "ended" if part.ordinal == Some(ordinal) => part.ordinal = None,
+            _ => {}
+        }
+    }
+
+    fn overlay(self, messages: &mut [Value]) {
+        // Keep the entire batch within the existing archive transport limit.
+        // JSON can expand a single control byte to six bytes when escaped.
+        let bytes = self.text.value.len() + self.reasoning.value.len();
+        if bytes == 0
+            || serde_json::to_vec(&messages)
+                .map_or(true, |v| v.len() + 6 * bytes > 8 * 1024 * 1024 - 4096)
+        {
+            return;
+        }
+        let Some(message) = messages.iter_mut().find(|message| {
+            message["id"] == self.message
+                && message["type"] == "assistant"
+                && message.pointer("/time/completed").is_none()
+        }) else {
+            return;
+        };
+        let Some(content) = message["content"].as_array_mut() else {
+            return;
+        };
+        for (kind, part) in [("text", self.text), ("reasoning", self.reasoning)] {
+            if part.value.is_empty() {
+                continue;
+            }
+            let mut matching = content.iter_mut().filter(|item| item["type"] == kind);
+            if let Some(last) = matching.by_ref().nth(part.count - 1) {
+                if matching.next().is_none() && last["text"] == "" {
+                    last["text"] = Value::String(part.value);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::Body, response::Response, routing::get, Json, Router};
+    use serde_json::json;
+
+    fn event(kind: &str, session: &str, id: &str, ordinal: u64, delta: &str) -> Value {
+        json!({"type":kind,"data":{"sessionID":session,"assistantMessageID":id,"ordinal":ordinal,"delta":delta}})
+    }
+
+    #[test]
+    fn live_fragments_do_not_replace_later_parts_or_completed_messages() {
+        let mut state = Fragments::default();
+        for (kind, ordinal, delta) in [
+            ("step.started", 0, ""),
+            ("text.started", 0, ""),
+            ("text.delta", 0, "Erster"),
+        ] {
+            state.apply(
+                "ses_live",
+                &event(
+                    &format!("session.{kind}"),
+                    "ses_live",
+                    "msg_a",
+                    ordinal,
+                    delta,
+                ),
+            );
+        }
+        let projected =
+            json!({"id":"msg_a","type":"assistant","content":[{"type":"text","text":""}]});
+        let mut messages = vec![projected.clone()];
+        state.clone().overlay(&mut messages);
+        assert_eq!(messages[0]["content"][0]["text"], "Erster");
+
+        messages[0]["content"] =
+            json!([{"type":"text","text":"Erster Satz"},{"type":"text","text":""}]);
+        state.clone().overlay(&mut messages);
+        assert_eq!(messages[0]["content"][1]["text"], "");
+        state.apply(
+            "ses_live",
+            &event("session.text.started", "ses_live", "msg_a", 1, ""),
+        );
+        state.apply(
+            "ses_live",
+            &event("session.text.delta", "ses_other", "msg_a", 1, "fremd"),
+        );
+        state.apply(
+            "ses_live",
+            &event("session.text.delta", "ses_live", "msg_a", 0, "alter Block"),
+        );
+        state.apply(
+            "ses_live",
+            &event("session.text.delta", "ses_live", "msg_a", 1, "Zweiter"),
+        );
+        state.clone().overlay(&mut messages);
+        assert_eq!(messages[0]["content"][1]["text"], "Zweiter");
+
+        messages[0] = projected;
+        messages[0]["time"] = json!({"completed":12});
+        state.overlay(&mut messages);
+        assert_eq!(messages[0]["content"][0]["text"], "");
+    }
+
+    #[tokio::test]
+    async fn live_output_samples_partial_text_and_running_tools_before_final_scan() {
+        let frames = format!(
+            ": heartbeat\r\n\r\n{}",
+            [
+                json!({"type":"server.connected"}),
+                event("session.step.started", "ses_live", "msg_live", 0, ""),
+                event("session.text.started", "ses_live", "msg_live", 0, ""),
+                event("session.text.delta", "ses_live", "msg_live", 0, "Zwischen"),
+                event("session.text.delta", "ses_live", "msg_live", 0, "stand ✓"),
+            ]
+            .into_iter()
+            .map(|event| format!("data: {event}\r\n\r\n"))
+            .collect::<String>()
+        );
+        let native_message = json!({"id":"msg_live","type":"assistant","time":{"created":1},"content":[
+            {"type":"text","text":""},
+            {"type":"tool","id":"call_1","name":"read","time":{"created":1},"state":{"status":"running","input":{"path":"README.md"}}}
+        ]});
+        let mock = Router::new()
+            .route(
+                "/api/event",
+                get(move || {
+                    let frames = frames.clone();
+                    async move {
+                        Response::builder()
+                            .header("content-type", "text/event-stream; charset=utf-8")
+                            .body(Body::from(frames))
+                            .unwrap()
+                    }
+                }),
+            )
+            .route(
+                "/api/session/ses_live/message",
+                get(move || {
+                    let message = native_message.clone();
+                    async move { Json(json!({"data":[message],"cursor":{"next":null}})) }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let client =
+            OpenCodeClient::from_credentials(endpoint.clone(), "test-password".into()).unwrap();
+        let state = Arc::new(Mutex::new(Fragments::default()));
+        read_feed(
+            reqwest::Client::new().get(format!("{endpoint}/api/event")),
+            "ses_live",
+            &state,
+            &mut None,
+        )
+        .await
+        .unwrap();
+        let live = LiveOutput {
+            endpoint,
+            session: "ses_live".into(),
+            state,
+            task: tokio::spawn(async {}),
+        };
+        let sampled = live.page(&client, "ses_live").await.unwrap();
+        assert_eq!(sampled[0]["content"][0]["text"], "Zwischenstand ✓");
+        assert_eq!(sampled[0]["content"][1]["state"]["status"], "running");
+        assert!(factory_core::native_archive::NativeArchiveMessage::from_wire(&sampled[0]).is_ok());
+        let (native, _) = client.archive_page("ses_live", None).await.unwrap();
+        assert_eq!(native[0]["content"][0]["text"], "");
+        assert_eq!(native[0]["content"][1], sampled[0]["content"][1]);
+        server.abort();
+    }
+}

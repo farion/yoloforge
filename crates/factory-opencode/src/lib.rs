@@ -28,6 +28,8 @@ fn native_v2_versions_are_not_pinned_to_one_patch() {
 }
 mod excerpt;
 mod admission;
+mod live_output;
+pub use live_output::LiveOutput;
 
 #[derive(Deserialize)]
 struct ServiceRegistration {

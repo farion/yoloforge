@@ -160,6 +160,17 @@ pub async fn step(
     args: &Args,
     registration: RegistrationId,
 ) -> Result<bool> {
+    step_with_live_output(factory, journal, record, args, registration, None).await
+}
+
+pub(crate) async fn step_with_live_output(
+    factory: &FactoryClient,
+    journal: &Journal,
+    record: &mut Record,
+    args: &Args,
+    registration: RegistrationId,
+    live: Option<&factory_opencode::LiveOutput>,
+) -> Result<bool> {
     if record.inputs_purged { return Ok(true); }
     if record.command.kind != CommandKind::RunAgent || record.agent.is_none() {
         return Ok(true);
@@ -237,10 +248,12 @@ pub async fn step(
                 .iter()
                 .all(|b| b.offset == b.file.bytes));
     }
-    if !crate::archive_blobs::step(factory, journal, record, registration).await? {
+    let final_result = record.result.is_some();
+    let live_manual = !final_result && record.command.agent_spec.as_ref()
+        .is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role));
+    if !live_manual && !crate::archive_blobs::step(factory, journal, record, registration).await? {
         return Ok(false);
     }
-    let final_result = record.result.is_some();
     if final_result && !record.archive.final_scan {
         record.archive.final_scan = true;
         record.archive.next = None;
@@ -281,13 +294,13 @@ pub async fn step(
             && execution.matches_session_directory(&record.command, &session),
         "Archive session identity changed"
     );
-    let (mut messages, next) = if !record.archive.final_scan && record.command.agent_spec.as_ref()
-        .is_some_and(|spec| spec.role == factory_protocol::releases::AGENT_ROLE && spec.continuation.is_some())
-    {
-        // The Project Engineer reuses one long-lived session. Don't make its
-        // current prompt and live reply wait for a replay of every older turn.
-        // The final scan still walks all pages from the beginning.
-        (client.live_archive_page(&session_id).await?, None)
+    let (mut messages, next) = if live_manual {
+        // A Direct or Project Engineer reuses its native session. Sample the
+        // newest messages and tool states now; only the final scan walks from
+        // the beginning, without ephemeral event overlays.
+        let messages = if let Some(live) = live { live.page(&client, &session_id).await? }
+            else { client.live_archive_page(&session_id).await? };
+        (messages, None)
     } else {
         client.archive_page(&session_id, record.archive.next.as_deref()).await?
     };
@@ -305,9 +318,13 @@ pub async fn step(
     let captured_unix_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as u64;
-    tokio::task::block_in_place(|| {
-        crate::archive_blobs::capture(record, args, &messages, revision)
-    })?;
+    // Supplemental attachment transfers must not hold up text and tools.
+    // Every attachment is still captured by the full final scan.
+    if !live_manual {
+        tokio::task::block_in_place(|| {
+            crate::archive_blobs::capture(record, args, &messages, revision)
+        })?;
+    }
     let native_final_page = record.archive.final_scan && next.is_none();
     if native_final_page {
         archive_children(factory, &client, record, args, registration, false).await?;

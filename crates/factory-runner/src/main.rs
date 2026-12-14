@@ -298,6 +298,7 @@ async fn commands(
     next_cleanup: &mut usize,
     next_delivery: &mut usize,
     health: &health::Health,
+    live_output: &mut std::collections::HashMap<CommandId, factory_opencode::LiveOutput>,
 ) -> Result<bool> {
     let cleanups = client
         .terminal_cleanup_commands(args.id, registration)
@@ -332,6 +333,7 @@ async fn commands(
     health.deferred("Input file cleanup", input_files::collect(client, journal, args, registration).await)?;
     // Process one command per poll in round-robin order.
     let pending = client.pending_wait(args.id, registration, 10).await?;
+    live_output.retain(|id, _| pending.iter().any(|command| command.id == *id));
     let selected = if pending.is_empty() {
         None
     } else {
@@ -462,7 +464,8 @@ async fn commands(
                     tokio::task::block_in_place(|| journal.save(&record))?;
                 }
                 sync_excerpt(client, registration, &record).await?;
-                archive::step(client, journal, &mut record, args, registration).await?;
+                let live = live_output.get(&record.command.id);
+                archive::step_with_live_output(client, journal, &mut record, args, registration, live).await?;
                 client
                     .report_control(
                         args.id,
@@ -478,6 +481,15 @@ async fn commands(
                     )
                     .await?;
                 return Ok(true);
+            }
+            if record.command.agent_spec.as_ref().is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
+                && !live_output.contains_key(&record.command.id)
+            {
+                if let Some(native) = args.opencode_registration.as_ref()
+                    .and_then(|path| OpenCodeClient::from_registration(path).ok())
+                {
+                    live_output.insert(record.command.id, native.observe_live_output(&record.command.session_id()).await);
+                }
             }
             let mut progress = match agent::step(journal, &mut record, args, Some((client, registration))).await {
                 Ok(progress) => progress,
@@ -703,6 +715,7 @@ async fn commands(
                     }
                 }
                 record.result = Some(CommandOutput::Agent { agent: progress });
+                live_output.remove(&record.command.id);
                 tokio::task::block_in_place(|| journal.save(&record))?;
                 report(client, journal, registration, record, args).await?;
             } else {
@@ -722,7 +735,8 @@ async fn commands(
                         .await?;
                 }
                 sync_excerpt(client, registration, &record).await?;
-                archive::step(client, journal, &mut record, args, registration).await?;
+                let live = live_output.get(&record.command.id);
+                archive::step_with_live_output(client, journal, &mut record, args, registration, live).await?;
             }
             return Ok(true);
         }
@@ -1050,6 +1064,7 @@ async fn run(mut args: Args) -> Result<()> {
     let mut registration: Option<heartbeat::Lease> = None;
     let health = health::Health::default();
     let mut next_delivery = 0;
+    let mut live_output = std::collections::HashMap::new();
     let mut waiting_for_registration = false;
     let mut next_command = 0;
     let mut next_cleanup = 0;
@@ -1295,6 +1310,7 @@ async fn run(mut args: Args) -> Result<()> {
                     &mut next_cleanup,
                     &mut next_delivery,
                     &health,
+                    &mut live_output,
                 )
                 .await;
                 health.command("Command polling and maintenance", &command_result);

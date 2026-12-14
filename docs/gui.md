@@ -429,7 +429,9 @@ Entwurf speichern oder einreihen. Das Direct und sein Arbeitsstand bleiben
 dabei erhalten. Orchestrator und Supervisor werten das Direct selbst nicht aus.
 Directs und der Projekt-Engineer belegen keine Factory-Scheduler-Slots. Sobald
 OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns
-steht **Überlege …** mit laufender Animation, danach **Eingabe nötig** in Gelb.
+steht **Überlege …** mit laufender Animation. Antwortfragmente, Zwischentexte
+und Tool-Aufrufe erscheinen bereits während der Bearbeitung, auf Desktop und
+Android. Danach steht **Eingabe nötig** in Gelb.
 
 Das Tab-X schließt nur die Ansicht. Das Direct bleibt für weitere Prompts
 verfügbar, bis du es ausdrücklich löschst. Bereits archivierte Directs aus
