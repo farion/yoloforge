@@ -2530,20 +2530,22 @@ impl App {
                     ui.label(RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED));
                 }
                 if let Some((role, can_cleanup)) = agent_actions {
+                    let cleanup_label = crate::tr!("Alte Sessions löschen");
                     let [more, delete, choose] = design::session_content_header(ui, &title, [
-                        (more_action.0, more_action.1, true),
-                        (egui_phosphor::regular::TRASH, crate::tr!("Alte Sessions löschen"), can_cleanup),
-                        (egui_phosphor::regular::LIST_CHECKS, crate::tr!("Sessions auswählen"), true),
+                        (more_action.0, more_action.1, None),
+                        (egui_phosphor::regular::TRASH, cleanup_label, (!can_cleanup).then_some(cleanup_label)),
+                        (egui_phosphor::regular::LIST_CHECKS, crate::tr!("Sessions auswählen"), None),
                     ], status);
                     crate::project_agents::show_session_actions(self, ui, index, role, choose, delete);
                     Some((more, None, false))
                 } else if direct.is_some() {
-                    let (_, [trash, more], _) = design::content_header(ui, &title,
-                        [(egui_phosphor::regular::TRASH, crate::tr!("Direct löschen")), more_action], status, None, true, false);
+                    let [trash, more] = design::session_content_header(ui, &title, [
+                        (egui_phosphor::regular::TRASH, crate::tr!("Direct löschen"), delete_blocked),
+                        (more_action.0, more_action.1, None),
+                    ], status);
                     #[cfg(test)]
                     ui.data_mut(|d| d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect));
-                    let trash = trash.on_hover_text(delete_blocked.unwrap_or(crate::tr!("Direct löschen")));
-                    Some((more, None, trash.clicked() && delete_blocked.is_none()))
+                    Some((more, None, trash.clicked()))
                 } else {
                     let (_, [more], accept) = design::content_header(ui, &title, [more_action], status, accept, true, false);
                     Some((more, accept, false))

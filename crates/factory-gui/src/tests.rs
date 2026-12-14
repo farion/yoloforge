@@ -26,8 +26,17 @@ pub(crate) fn assert_hover_tooltip(
     ctx: &egui::Context,
     pos: egui::Pos2,
     reason: &str,
-    mut draw: impl FnMut(Vec<egui::Event>) -> egui::FullOutput,
+    draw: impl FnMut(Vec<egui::Event>) -> egui::FullOutput,
 ) {
+    let text = hover_frame_text(ctx, pos, draw);
+    assert!(text.iter().any(|line| line == reason), "Missing tooltip {reason:?}: {text:?}");
+}
+
+pub(crate) fn hover_frame_text(
+    ctx: &egui::Context,
+    pos: egui::Pos2,
+    mut draw: impl FnMut(Vec<egui::Event>) -> egui::FullOutput,
+) -> Vec<String> {
     ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
     // egui suppresses tooltip activation from pointer movement immediately after a click.
     for _ in 0..8 {
@@ -41,7 +50,7 @@ pub(crate) fn assert_hover_tooltip(
     for shape in output.shapes {
         shape_text(&shape.shape, &mut text);
     }
-    assert!(text.iter().any(|line| line == reason), "Missing tooltip {reason:?}: {text:?}");
+    text
 }
 
 fn enter_events(modifiers: egui::Modifiers) -> Vec<egui::Event> {

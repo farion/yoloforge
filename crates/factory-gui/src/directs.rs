@@ -439,10 +439,22 @@ mod tests {
         app.backend.emit_for_test(crate::backend::Event::Request(request_id, Ok(json!(created))));
         app.receive();
         assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(created.id));
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let trash_center = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-direct-trash"))).unwrap().center();
+        let label = crate::tr!("Direct löschen");
+        let reason = crate::tr!("Funktion deaktiviert: Serverversion inkompatibel");
+        let text = crate::tests::hover_frame_text(&ctx, trash_center(), |events| draw(&mut app, events));
+        assert_eq!(text.iter().filter(|line| line.as_str() == reason).count(), 1, "{text:?}");
+        assert!(!text.iter().any(|line| line == label), "{text:?}");
+        let _ = draw(&mut app, crate::tests::click_events(trash_center()));
+        assert!(app.dialog.is_none());
+
         std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(DELETE_CAPABILITY.into());
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
-        let trash = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-direct-trash"))).unwrap();
-        let _ = draw(&mut app, crate::tests::click_events(trash.center()));
+        let text = crate::tests::hover_frame_text(&ctx, trash_center(), |events| draw(&mut app, events));
+        assert_eq!(text.iter().filter(|line| line.as_str() == label).count(), 1, "{text:?}");
+        assert!(!text.iter().any(|line| line == reason), "{text:?}");
+        let _ = draw(&mut app, crate::tests::click_events(trash_center()));
         assert!(matches!(app.dialog,Some(Dialog::Form(ref form)) if form.method == "DELETE"));
         assert!(!app.settings.pending.iter().any(|r| r.method == "DELETE"));
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
