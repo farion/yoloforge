@@ -79,7 +79,7 @@ Es erfolgt kein Deployment auf Betreiber-Server.
 
 ## Lokale Checks
 
-Vor Push und Tagging läuft ein schneller Quellcheck mit insgesamt 9 Sekunden
+Vor dem Push läuft ein schneller Quellcheck mit insgesamt 9 Sekunden
 Zeitbudget (einschließlich Commit-Export):
 
 ```sh
@@ -135,12 +135,18 @@ Der Vorabcheck ist keine Freigabe der anderen Zielplattformen oder der
 Release-Pakete. Factory-Pushes mit `--no-verify` umgehen Git-Hooks;
 sie benötigen einen zusätzlichen festen Prüfschritt im Integrationsablauf.
 
-Die Factory-Integration nutzt `python3 scripts/preflight.py --integration`:
-OpenAPI-Generierung, API-Vertragstests und generierte Statusdateien werden
-ohne Rust- oder Android-Build geprüft. Das gemeinsame Zeitlimit für diese
-Prüfungen ist 9 Sekunden; ein Timeout lässt die Integration nicht passieren.
-Der lokale Release-Check `scripts/release-check.py` nutzt denselben schnellen
-Commit-Check vor dem Tagging. Optimierte Builds und Paketprüfungen laufen auf GitHub.
+Die Factory-Integration nutzt `bash .factory/validate.sh` für den isolierten
+Kandidaten. Parallel zu OpenAPI-Generierung, API-Vertragstests und generierten
+Statusdateien prüft Cargo mit `check --offline --locked -p factory-core
+--all-targets` Compilerfehler und behandelt Compilerwarnungen als Fehler.
+Die Rust-Abhängigkeiten müssen bereits im lokalen Cargo-Cache liegen; die
+Prüfung startet keine Downloads und benutzt ein frisches Build-Verzeichnis.
+Der Watchdog stoppt alle Prüfungen gemeinsam nach 9,5 Sekunden. Fehlende
+Werkzeuge/Abhängigkeiten beenden die Prüfung mit Status 2, ein Timeout mit 124.
+Die übrigen Rust-Pakete und Android sind nicht Teil dieses kurzen Compilerchecks.
+Der getrennte lokale Release-Check prüft vor dem Tagging den vollständigen
+Preflight und optimierte native Builds. Plattform-Builds und Release-Paketprüfungen
+laufen zusätzlich auf GitHub.
 
 ```sh
 cargo test --locked -p factory-platform -p factory-opencode -p factory-runner

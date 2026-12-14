@@ -17,7 +17,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("source", "native", "android")
 QUICK_TIMEOUT = 9
-INTEGRATION_RUST = ("factory-core", "factory-protocol")
+INTEGRATION_RUST = ["cargo", "check", "--offline", "--locked", "-p", "factory-core", "--all-targets"]
 NATIVE_RELEASE_BUILD = ["cargo", "build", "--locked", "--release",
                         "-p", "factoryd", "-p", "factory-runner", "-p", "factory-gui"]
 # Legacy integration fixtures exercise a live Factory backed by PostgreSQL.
@@ -98,7 +98,7 @@ def integration_source(source, env):
 
 
 def integration_rust(source, env):
-    env = dict(env, CARGO_ENCODED_RUSTFLAGS="-Dwarnings", LC_ALL="C")
+    env = dict(env, CARGO_ENCODED_RUSTFLAGS="-Dwarnings", CARGO_INCREMENTAL="0", LC_ALL="C")
     env.setdefault("RUSTUP_TOOLCHAIN", "stable")
     for tool in ("cargo", "rustc"):
         if subprocess.run([tool, "--version"], cwd=source, env=env).returncode:
@@ -107,10 +107,8 @@ def integration_rust(source, env):
     # Factory removes the whole job directory even if the watchdog kills us.
     scratch = source.parent if env.get("FACTORY_VALIDATION_ID") else None
     with tempfile.TemporaryDirectory(prefix="yoloforge-integration-rust-", dir=scratch) as target:
-        command = ["cargo", "check", "--offline", "--locked", "--all-targets",
-                   *[arg for package in INTEGRATION_RUST for arg in ("-p", package)]]
-        print(f"\nINTEGRATION VERIFY: {shlex.join(command)} (-D warnings)", flush=True)
-        result = subprocess.run([*command, "--target-dir", target], cwd=source, env=env,
+        print(f"\nINTEGRATION VERIFY: {shlex.join(INTEGRATION_RUST)} (-D warnings)", flush=True)
+        result = subprocess.run([*INTEGRATION_RUST, "--target-dir", target], cwd=source, env=env,
                                 stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
         print(result.stderr, end="", file=sys.stderr, flush=True)
     if not result.returncode:

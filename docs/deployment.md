@@ -175,9 +175,10 @@ bei Google Play prüfen, ob der interne Track den VersionCode bereits enthält.
 
 Vor jedem neuen Release-Tag muss `python3 scripts/release-check.py` für den
 exakten finalen Commit erfolgreich sein. Das Gate exportiert diesen Commit
-isoliert und prüft Syntax, generierte Dateien, API-Verträge und Cargo-Metadaten
-offline mit insgesamt 9 Sekunden Budget. Native Release-Builds und
-Android-Build/Unit-Tests/Lint laufen auf GitHub, nicht im lokalen Tagging-Gate.
+isoliert und führt die vollständigen Preflight-Gruppen `source`, `native` und
+`android` sowie die optimierten Builds für Server, Runner und Desktop aus.
+Das kurze Zeitlimit der Factory-Integration gilt hier nicht. GitHub prüft
+zusätzlich die plattformspezifischen Builds und Release-Pakete.
 Der Beleg ist an die Commit-ID gebunden; jede Änderung erfordert einen neuen
 Lauf. `deploy-local-main.sh` regeneriert nach dem Versionswechsel die
 API-Dokumentation, führt das Gate vor dem Tag aus und verlangt auch bei

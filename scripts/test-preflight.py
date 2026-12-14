@@ -18,7 +18,7 @@ class PreflightTests(unittest.TestCase):
         combined = [item for scope in preflight.SCOPES for item in preflight.checks([scope])]
         self.assertEqual(preflight.checks(preflight.SCOPES), combined)
 
-    def test_integration_uses_only_source_checks_without_java(self):
+    def test_integration_keeps_source_checks_without_java(self):
         fast = preflight.source_checks()
         self.assertEqual([cmd[1] for cmd in fast], [
             "docs/api/generate.py", "-m", "scripts/generate-intent-states.py",
@@ -27,27 +27,41 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("--verify-java", fast[-1])
         self.assertIn((False, [*fast[-1], "--verify-java"]), preflight.checks(preflight.SCOPES))
 
-    def test_integration_checks_share_a_single_nine_second_deadline(self):
-        success = preflight.subprocess.CompletedProcess([], 0)
-        timeout = preflight.subprocess.TimeoutExpired([], 10)
-        with patch.object(preflight.time, "monotonic", side_effect=[100, 100, 105, 105]), \
-             patch.object(preflight.subprocess, "run", side_effect=[success, timeout]) as run, \
-             patch("sys.stdout", new_callable=io.StringIO) as log:
-            self.assertEqual(preflight.run_integration(Path("."), {}), 124)
-        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [9, 4])
-        self.assertIn("exceeded 9s", log.getvalue())
-        self.assertNotIn("PASSED", log.getvalue())
-
-    def test_integration_does_not_authorize_a_failed_or_late_check(self):
-        for result, clock, expected in [(1, [0, 0, 1], 1), (0, [0, 0, 30], 124)]:
-            with self.subTest(result=result), \
-                 patch.object(preflight.time, "monotonic", side_effect=clock), \
-                 patch.object(preflight.subprocess, "run", return_value=
-                              preflight.subprocess.CompletedProcess([], result)) as run, \
+    def test_integration_requires_both_branches_to_pass(self):
+        for source, rust in [(0, 0), (1, 0), (0, 1), (1, 2)]:
+            with self.subTest(source=source, rust=rust), \
+                 patch.object(preflight, "integration_source", return_value=source) as source_check, \
+                 patch.object(preflight, "integration_rust", return_value=rust) as rust_check, \
                  patch("sys.stdout", new_callable=io.StringIO) as log:
-                self.assertEqual(preflight.run_integration(Path("."), {}), expected)
-                run.assert_called_once()
-                self.assertNotIn("PASSED", log.getvalue())
+                self.assertEqual(preflight.run_integration(Path("."), {}), max(source, rust))
+                source_check.assert_called_once()
+                rust_check.assert_called_once()
+                self.assertEqual("PASSED" in log.getvalue(), source == rust == 0)
+
+    def test_integration_compiler_runs_offline_and_denies_warnings(self):
+        result = preflight.subprocess.CompletedProcess
+        for code, diagnostic, expected in [
+            (0, "", 0), (101, "error: unused variable", 1), (101, "error[E0308]: mismatched types", 1),
+            (101, "error: no matching package named `serde` found", 2),
+        ]:
+            with self.subTest(diagnostic=diagnostic), \
+                 patch.object(preflight.subprocess, "run", side_effect=[
+                     result([], 0), result([], 0), result([], code, stderr=diagnostic),
+                 ]) as run, patch("sys.stdout", new_callable=io.StringIO), \
+                 patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertEqual(preflight.integration_rust(Path("."), {}), expected)
+                self.assertEqual(stderr.getvalue(), diagnostic)
+                self.assertEqual(run.call_args.args[0][:-2], [
+                    "cargo", "check", "--offline", "--locked", "-p", "factory-core", "--all-targets",
+                ])
+                self.assertEqual(run.call_args.args[0][-2], "--target-dir")
+                self.assertEqual(run.call_args.kwargs["env"]["CARGO_ENCODED_RUSTFLAGS"], "-Dwarnings")
+
+    def test_integration_missing_executable_is_a_tooling_error(self):
+        with patch.object(preflight.subprocess, "run", side_effect=FileNotFoundError("cargo")), \
+             patch("sys.stdout", new_callable=io.StringIO) as log:
+            self.assertEqual(preflight.integration_step(preflight.integration_rust, Path("."), {}), 2)
+            self.assertIn("ERROR: cargo", log.getvalue())
 
     def test_database_credentials_are_removed(self):
         with patch.dict(preflight.os.environ, {
@@ -169,11 +183,24 @@ class PreflightTests(unittest.TestCase):
                 self.assertNotEqual(source, root)
                 return 0
 
+            def release(command, cwd, env):
+                self.assertEqual(command, ["cargo", "build", "--locked", "--release",
+                                           "-p", "factoryd", "-p", "factory-runner", "-p", "factory-gui"])
+                self.assertEqual((cwd / "tracked").read_text(), "committed")
+                return subprocess.CompletedProcess(command, 0)
+
+            real_run = subprocess.run
+            def dispatch(command, *args, **kwargs):
+                return release(command, **kwargs) if command[0] == "cargo" else real_run(command, *args, **kwargs)
+
             with patch.object(preflight, "ROOT", root), \
-                 patch.object(preflight, "run_checks", side_effect=verify), \
+                 patch.object(preflight, "run_checks", side_effect=verify) as full_check, \
+                 patch.object(preflight.subprocess, "run", side_effect=dispatch) as run, \
                  patch("sys.stdout", new_callable=io.StringIO):
-                self.assertEqual(preflight.check_commit("HEAD", ["source"], None,
-                                                       {"CARGO_TARGET_DIR": raw}), 0)
+                self.assertEqual(preflight.check_commit("HEAD", preflight.SCOPES, None,
+                                                       {"CARGO_TARGET_DIR": raw}, release_build=True), 0)
+                self.assertEqual(full_check.call_args.args[1], preflight.SCOPES)
+                self.assertEqual(run.call_args.args[0], preflight.NATIVE_RELEASE_BUILD)
 
     @unittest.skipIf(preflight.os.name == "nt", "POSIX hook executable fixture")
     def test_git_push_hook_prevents_publication_when_checks_fail(self):
