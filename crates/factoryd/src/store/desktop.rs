@@ -8,6 +8,24 @@ const LIVE_AGENT_SQL: &str = "c.kind='run_agent' AND c.state='accepted'
     AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected'))
     AND NOT EXISTS(SELECT 1 FROM runtime_terminations t WHERE t.command_id=c.id)";
 
+// Used before pagination as well as for the global totals. A pending question
+// or accepted command can outlive the execution that originally owned it.
+pub(super) const CURRENT_RUNNER_WORK_SQL: &str = "c.state IN ('pending','accepted') AND c.kind<>'check_open_code'
+    AND c.runner_id=s.runner_id AND c.ownership_epoch=s.ownership_epoch
+    AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
+    AND NOT EXISTS(SELECT 1 FROM runtime_terminations rt WHERE rt.command_id=c.id)
+    AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id AND control.state<>'released')
+    AND (c.kind<>'run_agent' OR (
+        NOT EXISTS(SELECT 1 FROM command_agents later JOIN commands newer ON newer.id=later.command_id
+            WHERE later.continuation_root=COALESCE(a.continuation_root,c.id) AND newer.rowid>c.rowid)
+        AND ((NULLIF(c.intent_key,'') IS NULL AND a.review_of IS NULL) OR EXISTS(SELECT 1 FROM tickets t
+            WHERE t.project_id=s.project_id AND NOT t.draft
+              AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')
+              AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+              AND (t.execution_command=c.id OR (t.id=a.review_of AND EXISTS(SELECT 1 FROM validations v
+                  WHERE v.ticket_id=t.id AND v.source_id=t.execution_command AND v.reviewer_id=c.id
+                    AND v.retired=0 AND factory_intent_lifecycle(t.status)='validating')))))))";
+
 #[derive(Default)]
 pub(crate) struct RunnerObservation {
     pub counts: BTreeMap<RunnerId, RunnerActivity>,
@@ -25,8 +43,7 @@ impl RunnerObservation {
 fn count_runner_command(activity: &mut RunnerActivity, state: &str, phase: Option<&str>, question: bool) -> bool {
     match (state, phase) {
         ("pending", _) => activity.queued += 1,
-        ("accepted", Some("waiting_input")) => activity.waiting += 1,
-        ("accepted", phase) if question && phase != Some("finalizing") => activity.waiting += 1,
+        ("accepted", None | Some("starting" | "running" | "waiting_input")) if question => activity.waiting += 1,
         ("accepted", None | Some("starting" | "running" | "finalizing")) => {
             activity.running += 1;
             return true;
@@ -609,9 +626,7 @@ impl Store {
     pub(crate) fn runner_activity(&self, runner_ids: Vec<String>) -> Result<RunnerObservation> {
         if runner_ids.is_empty() { return Ok(Default::default()); }
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        // The command state determines runner activity. Intent and routing links
-        // only add context: checkpoints and project agents can run without either.
-        let mut stmt = db.prepare("SELECT c.runner_id,c.state,progress.phase,
+        let mut stmt = db.prepare(&format!("SELECT c.runner_id,c.state,progress.phase,
             EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
                 AND NOT (q.state='pending' AND q.orchestration_note IS NOT DISTINCT FROM $1)
                 AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
@@ -632,11 +647,8 @@ impl Store {
                     AND t.status IN ('backlog','ready') AND t.execution_command IS NULL AND NOT t.draft
                     AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                 ORDER BY t.id LIMIT 1) routing ON true
-            WHERE c.runner_id=ANY($3::text[]) AND c.state IN ('pending','accepted') AND c.kind<>'check_open_code'
-                AND c.runner_id=s.runner_id AND c.ownership_epoch=s.ownership_epoch
-                AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
-                AND NOT EXISTS(SELECT 1 FROM runtime_terminations rt WHERE rt.command_id=c.id)
-            ORDER BY c.rowid")?;
+            WHERE c.runner_id=ANY($3::text[]) AND {CURRENT_RUNNER_WORK_SQL}
+            ORDER BY c.rowid"))?;
         let mut activity = RunnerObservation::default();
         for row in stmt.query_map(params![QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION, runner_ids], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, bool>(3)?,
@@ -991,9 +1003,11 @@ mod event_history_tests {
             ("pending", None, false, RunnerActivity { queued: 1, ..Default::default() }),
             ("accepted", None, false, RunnerActivity { running: 1, ..Default::default() }),
             ("accepted", Some("running"), true, RunnerActivity { waiting: 1, ..Default::default() }),
-            ("accepted", Some("waiting_input"), false, RunnerActivity { waiting: 1, ..Default::default() }),
+            ("accepted", Some("waiting_input"), true, RunnerActivity { waiting: 1, ..Default::default() }),
+            ("accepted", Some("waiting_input"), false, RunnerActivity::default()),
             ("accepted", Some("finalizing"), true, RunnerActivity { running: 1, ..Default::default() }),
-            ("accepted", Some("succeeded"), false, RunnerActivity::default()),
+            ("accepted", Some("succeeded"), true, RunnerActivity::default()),
+            ("accepted", Some("unknown"), true, RunnerActivity::default()),
             ("succeeded", Some("running"), false, RunnerActivity::default()),
         ] {
             let mut actual = RunnerActivity::default();

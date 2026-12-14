@@ -8,6 +8,27 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public final class RunnerWorkTest {
+    @Test public void onlyCurrentQuestionsThatStillNeedAnAnswerCount()throws Exception{
+        var snapshot=new JSONObject("""
+            {"runners":[{"id":"laptop","connection":"online","last_seen_unix_ms":100000}],
+             "commands":[
+               {"id":"old","runner_id":"laptop","kind":"run_agent","state":"accepted",
+                "created_unix_ms":1,"agent_progress":{"phase":"waiting_input"}},
+               {"id":"now","runner_id":"laptop","kind":"run_agent","state":"accepted",
+                "created_unix_ms":2,"agent_spec":{"continuation":{"root_command_id":"old"}},"agent_progress":{"phase":"running"}},
+               {"id":"delivery","runner_id":"laptop","kind":"run_agent","state":"accepted","agent_progress":{"phase":"waiting_input"}},
+               {"id":"automation","runner_id":"laptop","kind":"run_agent","state":"accepted","agent_progress":{"phase":"waiting_input"}},
+               {"id":"ask","runner_id":"laptop","kind":"run_agent","state":"accepted","agent_progress":{"phase":"waiting_input"}}],
+             "questions":[{"command_id":"old","state":"pending"},
+                          {"command_id":"delivery","state":"answer_queued"},
+                          {"command_id":"automation","state":"pending","orchestration_note":"automation pending"},
+                          {"command_id":"ask","state":"pending"}]}
+            """);
+        var nodes=Infrastructure.nodes(snapshot,List.of(),"","Online",0,true,false,100100);
+        assertTrue(nodes.get(0).facts().contains("1 aktiv · 1 wartet auf Antwort"));
+        assertTrue(nodes.get(2).facts().contains("1 aktiv · 1 wartet auf Antwort"));
+    }
+
     @Test public void checkpointAndSyncMarkTheRunnerWhileHealthChecksAndWaitingDoNot()throws Exception{
         var snapshot=new JSONObject("""
             {"runners":[{"id":"laptop","connection":"online","last_seen_unix_ms":100000,

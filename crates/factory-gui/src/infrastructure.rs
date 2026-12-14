@@ -136,10 +136,46 @@ pub(crate) struct Activity {
     pub(crate) queued: usize,
 }
 impl Activity {
+    fn observed(app: &App) -> Option<&std::collections::BTreeMap<RunnerId, factory_protocol::RunnerActivity>> {
+        app.header_presence.as_ref()?.activity.as_ref()
+    }
+
+    fn record_count(&mut self, count: &factory_protocol::RunnerActivity) {
+        self.running += count.running;
+        self.waiting += count.waiting;
+        self.queued += count.queued;
+    }
+
     fn trackable(snapshot: &Snapshot, command: &RunnerCommand) -> bool {
         command.kind != CommandKind::CheckOpenCode
             && !crate::model::session_closed(snapshot, command)
             && !snapshot.runtime_terminations.iter().any(|entry| entry.command_id == command.id)
+            && !snapshot.controls.iter().any(|control| control.stream_id == command.stream_id
+                && control.state != factory_core::PauseState::Released)
+            && snapshot.streams.iter().find(|stream| stream.id == command.stream_id).is_none_or(|stream|
+                stream.runner_id == command.runner_id && stream.ownership_epoch == command.ownership_epoch)
+            && (command.kind != CommandKind::RunAgent || !snapshot.commands.iter().any(|newer|
+                newer.kind == CommandKind::RunAgent && newer.session_root() == command.session_root()
+                    && newer.created_unix_ms > command.created_unix_ms))
+    }
+
+    fn command_activity(snapshot: &Snapshot, command: &RunnerCommand) -> Option<CommandActivity> {
+        if !matches!(command.state, CommandState::Pending | CommandState::Accepted) || !Self::trackable(snapshot, command) {
+            return None;
+        }
+        let phase = command.agent_progress.as_ref().map(|progress| progress.phase);
+        match (command.state, phase) {
+            (CommandState::Pending, _) => Some(CommandActivity::Queued),
+            (_, None | Some(AgentPhase::Starting | AgentPhase::Running | AgentPhase::WaitingInput))
+                if snapshot.questions.iter().any(|question| question.command_id == command.id
+                    && crate::model::needs_answer(question) && crate::model::visible_question(question)) => Some(CommandActivity::Waiting),
+            (_, None | Some(AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing)) => Some(CommandActivity::Running),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn command_running(snapshot: &Snapshot, command: &RunnerCommand) -> bool {
+        Self::command_activity(snapshot, command) == Some(CommandActivity::Running)
     }
 
     pub(crate) fn from_commands<'a>(
@@ -148,23 +184,11 @@ impl Activity {
     ) -> Self {
         let mut result = Self::default();
         for c in commands {
-            if !Self::trackable(snapshot, c) {
-                continue;
-            }
-            match c.state {
-                CommandState::Pending => result.queued += 1,
-                CommandState::Accepted => {
-                    if crate::model::command_waits_for_answer(snapshot, c)
-                        || c.agent_progress.as_ref().is_some_and(|progress| progress.phase == AgentPhase::WaitingInput)
-                    {
-                        result.waiting += 1;
-                    } else if c.agent_progress.as_ref().is_none_or(|progress|
-                        matches!(progress.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing))
-                    {
-                        result.running += 1;
-                    }
-                }
-                _ => {}
+            match Self::command_activity(snapshot, c) {
+                Some(CommandActivity::Queued) => result.queued += 1,
+                Some(CommandActivity::Waiting) => result.waiting += 1,
+                Some(CommandActivity::Running) => result.running += 1,
+                None => {}
             }
         }
         result
@@ -190,6 +214,9 @@ impl Activity {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum CommandActivity { Running, Waiting, Queued }
+
 fn runner_key(id: RunnerId) -> String {
     format!("runner:{id}")
 }
@@ -213,8 +240,7 @@ fn activity_details(snapshot: &Snapshot, commands: &[&RunnerCommand]) -> String 
     let mut detail = String::new();
     for command in commands
         .iter()
-        .filter(|c| matches!(c.state, CommandState::Accepted | CommandState::Pending)
-            && Activity::trackable(snapshot, c))
+        .filter(|c| Activity::command_activity(snapshot, c).is_some())
         .take(8)
     {
         let project = command_project(snapshot, command)
@@ -275,11 +301,13 @@ fn infrastructure(app: &App, now: u64) -> Graph {
     } else {
         clients
     };
-    let activity = app
-        .snapshot
-        .as_ref()
-        .map(|s| Activity::from_commands(s, s.commands.iter()))
-        .unwrap_or_default();
+    let activity = if let Some(observed) = Activity::observed(app) {
+        let mut total = Activity::default();
+        for count in observed.values() { total.record_count(count); }
+        total
+    } else {
+        app.snapshot.as_ref().map(|s| Activity::from_commands(s, s.commands.iter())).unwrap_or_default()
+    };
     let server=Node {version:version_text(app.snapshot.as_ref().map(|s|s.server_version.as_str()),app.snapshot.as_ref().map(|s|s.protocol_version)),
         resources:Some(resource_display(app.snapshot.as_ref().and_then(|s|s.server_resources.as_ref()), app.online)),
         compatibility:Some(compatibility::server(app.snapshot.as_deref(),app.online)),
@@ -388,7 +416,13 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         let age = now.saturating_sub(r.last_seen_unix_ms);
         let healthy = app.online && runner_is_online(r, now);
         let workspace_error = r.resources.as_ref().and_then(|usage| usage.workspace_error.as_deref());
-        let a = Activity::from_commands(s, commands.iter().copied());
+        let a = if let Some(observed) = Activity::observed(app).filter(|_| project.is_none() && !unassigned) {
+            let mut activity = Activity::default();
+            if let Some(count) = observed.get(&r.id) { activity.record_count(count); }
+            activity
+        } else {
+            Activity::from_commands(s, commands.iter().copied())
+        };
         let (status, color) = if !app.online {
             (crate::tr!("Stand veraltet"), MUTED)
         } else if healthy && !r.issues.is_empty() {
@@ -465,7 +499,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
             icon: icons::TERMINAL_WINDOW,
             title: "OpenCode".into(),
             status: crate::tr!("Runner unbekannt").into(),
-            activity: crate::tr!("Zuordnung ungeklärt").into(),
+            activity: crate::tr!("Runner fehlt in der Factory-Liste").into(),
             detail: crate::tr!("Instanz: {}\nRunner: {}\nBeobachtet: {}", instance.id,
                 instance.runner_id,
                 timestamp(instance.observed_unix_ms)),
@@ -1159,6 +1193,8 @@ mod tests {
         let mut app = live_fixture();
         app.settings.page = crate::model::Page::Infrastructure;
         let ctx = app.backend.context().clone();
+        // Check the base color; the separate header animation test checks pulsing.
+        ctx.style_mut(|style| style.animation_time = 0.0);
         let mut slot = None;
         use egui_phosphor::regular::DESKTOP;
         let id = app.snapshot.as_ref().unwrap().runners[0].id;
@@ -1166,7 +1202,7 @@ mod tests {
         for (frame, (behind, blocked, syncing, color, label)) in [
             (3, 0, false, AMBER, "3 Projekte hinterher"),
             (3, 1, false, RED, "3 Projekte hinterher · Sync blockiert"),
-            (3, 1, true, RED, "3 Projekte hinterher · Sync blockiert · Andere Syncs laufen"),
+            (3, 1, true, BLUE, "3 Projekte hinterher · Sync blockiert · Andere Syncs laufen"),
             (3, 0, true, BLUE, "3 Projekte hinterher · Sync läuft"),
             (0, 0, false, GREEN, "Sync aktuell"),
         ].into_iter().enumerate() {
@@ -1810,6 +1846,44 @@ mod tests {
         assert_eq!(graph.columns[0].1[0].color, GREEN, "Connectivity stays green; work and compatibility have separate indicators");
         assert!(graph.columns[1].1[0].detail.contains("Projekt 界"));
         assert!(graph.columns[1].1[0].detail.contains("Test-Runner"));
+    }
+
+    #[test]
+    fn topology_does_not_count_answer_delivery_or_a_previous_turn() {
+        let mut app = live_fixture();
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        for question in &mut s.questions { question.state = factory_core::QuestionState::AnswerQueued; }
+        let count = Activity::from_commands(s, s.commands.iter());
+        assert_eq!((count.running, count.waiting), (0, 0));
+
+        // A late question and an accepted state from the old turn do not make
+        // it current again. Only the replacement is counted.
+        s.questions[0].state = factory_core::QuestionState::Pending;
+        let mut newer = s.commands[0].clone();
+        let root = newer.id;
+        newer.id = CommandId::new();
+        newer.created_unix_ms += 1;
+        newer.agent_spec.as_mut().unwrap().continuation = Some(factory_core::SessionContinuation {
+            root_command_id: root, previous_command_id: root,
+        });
+        newer.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        s.commands.push(newer);
+        let count = Activity::from_commands(s, s.commands.iter());
+        assert_eq!((count.running, count.waiting), (1, 0));
+    }
+
+    #[test]
+    fn topology_uses_global_server_counts_instead_of_counting_the_current_page() {
+        let mut app = live_fixture();
+        let s = app.snapshot.as_ref().unwrap();
+        app.header_presence = Some(crate::connection_info::HeaderPresence {
+            runners: s.runners.clone(), projects: None, work: None,
+            activity: Some([(s.runners[0].id, factory_protocol::RunnerActivity {
+                running: 2, waiting: 0, queued: 0,
+            })].into()),
+        });
+        assert_eq!(infrastructure(&app, now_ms()).columns[1].1[0].activity, crate::tr!("{} aktiv", 2));
+        assert_eq!(workers(&app, None, false, now_ms()).columns[0].1[0].activity, crate::tr!("{} aktiv", 2));
     }
 
     #[test]

@@ -241,8 +241,10 @@ impl Store {
                     activity_counts = page.counts;
                 }
             } else if query.view=="infrastructure" {
-                let mut sql = String::from("SELECT c.rowid,c.id FROM commands c
-                    WHERE c.kind='run_agent' AND c.state IN ('pending','accepted')");
+                let mut sql = format!("SELECT c.rowid,c.id FROM commands c
+                    JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
+                    LEFT JOIN command_agents a ON a.command_id=c.id
+                    WHERE c.kind='run_agent' AND {}", super::desktop::CURRENT_RUNNER_WORK_SQL);
                 let mut values = Vec::new();
                 if let Some(before) = query.before_sequence {
                     values.push(before.to_string());

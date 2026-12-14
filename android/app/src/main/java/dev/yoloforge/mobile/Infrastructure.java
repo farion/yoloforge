@@ -111,13 +111,13 @@ final class Infrastructure {
             String pageBoot=page.getString("boot_id");
             if(boot!=null&&!boot.equals(pageBoot))throw new java.io.IOException("Factory wurde neu gestartet.");
             boot=pageBoot;
-            for(JSONObject command:records(page.optJSONArray("commands"))){
+            IntentFlow flow=new IntentFlow(page);
+            for(JSONObject command:flow.list("commands")){
                 if(!runner.equals(field(command,"runner_id"))||!"run_agent".equals(field(command,"kind"))
                     ||!"accepted".equals(field(command,"state")))continue;
-                String phase=IntentFlow.phase(command),id=command.getString("id"),root=IntentFlow.root(command);
+                String phase=IntentFlow.phase(command),id=command.getString("id");
                 if(!List.of("","starting","running","finalizing").contains(phase)
-                    ||records(page.optJSONArray("session_closures")).stream().anyMatch(c->root.equals(field(c,"root_command_id")))
-                    ||records(page.optJSONArray("runtime_terminations")).stream().anyMatch(t->id.equals(field(t,"command_id")))
+                    ||!trackable(flow,command)
                     ||!"finalizing".equals(phase)&&records(page.optJSONArray("questions")).stream()
                         .anyMatch(q->id.equals(field(q,"command_id"))&&MainActivity.questionOpen(q))
                     ||!seen.add(id))continue;
@@ -196,9 +196,17 @@ final class Infrastructure {
 
     private static boolean trackable(IntentFlow flow,JSONObject command){
         String id=field(command,"id"), root=IntentFlow.root(command);
+        String streamId=field(command,"stream_id");
+        JSONObject stream=flow.find("streams",streamId);
         return !"check_open_code".equals(field(command,"kind"))&&
             flow.list("session_closures").stream().noneMatch(c->root.equals(field(c,"root_command_id")))&&
-            flow.list("runtime_terminations").stream().noneMatch(t->id.equals(field(t,"command_id")));
+            flow.list("runtime_terminations").stream().noneMatch(t->id.equals(field(t,"command_id")))&&
+            flow.list("controls").stream().noneMatch(c->streamId.equals(field(c,"stream_id"))&&!"released".equals(field(c,"state")))&&
+            (stream==null||(!stream.has("runner_id")||field(stream,"runner_id").equals(field(command,"runner_id")))&&
+                stream.optLong("ownership_epoch")==command.optLong("ownership_epoch"))&&
+            (!"run_agent".equals(field(command,"kind"))||flow.list("commands").stream().noneMatch(c->
+                "run_agent".equals(field(c,"kind"))&&root.equals(IntentFlow.root(c))&&
+                    c.optLong("created_unix_ms")>command.optLong("created_unix_ms")));
     }
 
     static List<Node> nodes(JSONObject snapshot,List<JSONObject> clients,String base,String connection,
@@ -227,8 +235,8 @@ final class Infrastructure {
                 if(!"pending".equals(state)&&!"accepted".equals(state))continue;
                 if(!trackable(flow,command))continue;
                 String phase=IntentFlow.phase(command);
-                boolean waiting="accepted".equals(state)&&!"finalizing".equals(phase)
-                    &&(questions.getOrDefault(field(command,"id"),false)||"waiting_input".equals(phase));
+                boolean waiting="accepted".equals(state)&&List.of("","starting","running","waiting_input").contains(phase)
+                    &&questions.getOrDefault(field(command,"id"),false);
                 if("accepted".equals(state)&&!waiting&&!List.of("","starting","running","finalizing").contains(phase))continue;
                 total.add(state,waiting);
                 perRunner.computeIfAbsent(field(command,"runner_id"),id->new Activity()).add(state,waiting);

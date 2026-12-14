@@ -3683,9 +3683,9 @@
     "Runner unbekannt",
     "Unknown Runner"
   ],
-  "Zuordnung ungeklärt": [
-    "Zuordnung ungeklärt",
-    "Assignment uncertain"
+  "Runner fehlt in der Factory-Liste": [
+    "Runner fehlt in der Factory-Liste",
+    "Runner is missing from the Factory list"
   ],
   "Instanz: {}\nRunner: {}\nBeobachtet: {}": [
     "Instanz: {}\nRunner: {}\nBeobachtet: {}",

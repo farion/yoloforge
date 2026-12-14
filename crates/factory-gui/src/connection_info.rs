@@ -7,7 +7,9 @@ use crate::{
 };
 use egui::{Color32, FontId, Galley};
 use egui_phosphor::regular as icons;
-use factory_core::{AgentPhase, CommandId, CommandKind, CommandState, ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId, RunnerLocation};
+use factory_core::{CommandId, CommandKind, ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId, RunnerLocation};
+#[cfg(test)]
+use factory_core::{AgentPhase, CommandState};
 use factory_protocol::{project_sync, RunnerActivity, RunnerView, RunnerWork, Snapshot};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -69,11 +71,7 @@ pub(crate) fn needs_runner_work_fallback(app: &App, id: RunnerId) -> bool {
 /// lists global agent commands, not every kind of work counted by Presence.
 pub(crate) fn legacy_agent_work(snapshot: &Snapshot, runner: RunnerId) -> impl Iterator<Item = (CommandId, RunnerWork)> + '_ {
     snapshot.commands.iter().filter(move |c| {
-        c.runner_id == runner && c.kind == CommandKind::RunAgent && c.state == CommandState::Accepted
-            && c.agent_progress.as_ref().is_none_or(|p| matches!(p.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing))
-            && !crate::model::command_waits_for_answer(snapshot, c)
-            && !crate::model::session_closed(snapshot, c)
-            && !snapshot.runtime_terminations.iter().any(|entry| entry.command_id == c.id)
+        c.runner_id == runner && c.kind == CommandKind::RunAgent && Activity::command_running(snapshot, c)
     }).map(|c| {
         let project_id = crate::model::command_project(snapshot, c);
         let project = project_id.and_then(|id| snapshot.projects.iter().find(|p| p.id == id))
