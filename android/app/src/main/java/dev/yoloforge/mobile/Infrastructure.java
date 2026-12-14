@@ -14,10 +14,15 @@ import static dev.yoloforge.mobile.IntentFlow.records;
 final class Infrastructure {
     enum Kind { SERVER, THIS_DEVICE, CLIENT, RUNNER }
     record Node(Kind kind,String title,int icon,String status,int color,int linkColor,
-                List<String> facts,long observed,boolean working) {
+                List<String> facts,long observed,boolean working,String runnerId) {
+        Node(Kind kind,String title,int icon,String status,int color,int linkColor,
+             List<String> facts,long observed,boolean working){
+            this(kind,title,icon,status,color,linkColor,facts,observed,working,"");
+        }
         boolean sameDisplay(Node other){
             return kind==other.kind&&title.equals(other.title)&&icon==other.icon&&status.equals(other.status)
-                &&color==other.color&&linkColor==other.linkColor&&facts.equals(other.facts)&&working==other.working;
+                &&color==other.color&&linkColor==other.linkColor&&facts.equals(other.facts)&&working==other.working
+                &&runnerId.equals(other.runnerId);
         }
     }
 
@@ -43,6 +48,9 @@ final class Infrastructure {
         List<Node> nodes(String status,int color,boolean online,boolean internet,long now){
             return Infrastructure.nodes(latest,clients,endpoint,status,color,online,internet,now);
         }
+        List<String> runnerWork(String id,boolean online,long now){
+            return Infrastructure.runnerWork(latest,id,online,now);
+        }
     }
 
     static List<JSONObject> readClients(Api client)throws Exception{
@@ -56,10 +64,69 @@ final class Infrastructure {
     static JSONObject withPresence(JSONObject snapshot,JSONObject presence)throws org.json.JSONException{
         JSONObject merged=new JSONObject();
         for(var keys=snapshot.keys();keys.hasNext();){String key=keys.next();
-            if(!"runner_activity".equals(key))merged.put(key,snapshot.get(key));}
+            if(!"runner_activity".equals(key)&&!"runner_work".equals(key))merged.put(key,snapshot.get(key));}
         JSONObject activity=presence.optJSONObject("runner_activity");
         if(activity!=null)merged.put("runner_activity",activity);
+        JSONObject work=presence.optJSONObject("runner_work");
+        if(work!=null)merged.put("runner_work",work);
         return merged.put("runners",presence.getJSONArray("runners"));
+    }
+
+    static List<String> runnerWork(JSONObject snapshot,String id,boolean online,long now){
+        if(!online)return List.of("Keine Verbindung zur Factory.");
+        JSONObject runner=snapshot==null?null:records(snapshot.optJSONArray("runners")).stream()
+            .filter(r->id.equals(field(r,"id"))).findFirst().orElse(null);
+        if(runner==null)return List.of("Der Runner ist noch nicht verbunden.");
+        long age=age(now,runner.optLong("last_seen_unix_ms"));
+        if("unreachable".equals(field(runner,"connection"))||age>=60)return List.of("Runner nicht erreichbar");
+        if(!"online".equals(field(runner,"connection"))||age>=30)return List.of("Wartet auf Runner-Rückmeldung");
+        List<String> lines=new ArrayList<>();
+        if(runner.optBoolean("release_running"))lines.add("Release läuft");
+        JSONObject sync=runner.optJSONObject("project_sync"),projects=runner.optJSONObject("project_sync_status");
+        boolean syncing=sync!=null&&sync.optBoolean("syncing");
+        if(projects!=null)for(var keys=projects.keys();keys.hasNext();){
+            JSONObject state=projects.optJSONObject(keys.next());
+            syncing|=state!=null&&state.optBoolean("syncing");
+        }
+        if(syncing)lines.add("Sync läuft");
+        JSONObject work=snapshot.optJSONObject("runner_work"),activity=snapshot.optJSONObject("runner_activity");
+        if(work!=null){
+            for(JSONObject row:records(work.optJSONArray(id)))lines.add(workLabel(row));
+        }else if(activity!=null){
+            JSONObject counts=activity.optJSONObject(id);
+            if(counts!=null&&counts.optInt("running")>0){
+                lines.add(counts.optInt("running")+" aktiv");
+                lines.add("Factory liefert keine einzelnen Tätigkeiten.");
+            }
+        }else lines.add("Factory liefert keine Aktivitätsdaten.");
+        return lines.isEmpty()?List.of("Keine laufenden Tätigkeiten."):lines;
+    }
+
+    private static String workLabel(JSONObject work){
+        String kind=field(work,"kind");
+        String label=switch(kind){
+            case "run_agent" -> switch(field(work,"role")){
+                case "merger","approved-publication" -> "Integrator";
+                case "orchestrator","orchestrator-question","orchestrator-memory" -> "Orchestrator";
+                case "memorizer" -> "Memorizer";
+                case "supervisor" -> "Supervisor";
+                case "reviewer" -> "Reviewer";
+                case "implementer" -> "Implementierung";
+                case "direct" -> "Direct";
+                case "release-agent" -> "Release Agent";
+                default -> "OpenCode";
+            };
+            case "prepare_workspace" -> "Workspace wird vorbereitet";
+            case "checkpoint","review_checkpoint" -> "Arbeitsstand wird gespeichert";
+            case "integrate_review" -> "Review wird integriert";
+            case "target_git" -> "Zielbranch wird abgeglichen";
+            default -> kind;
+        };
+        List<String> parts=new ArrayList<>();parts.add(label);
+        for(String key:List.of("project","intent_key","title")){
+            String value=field(work,key);if(!value.isBlank())parts.add(value);
+        }
+        return String.join(" · ",parts);
     }
 
     private static boolean current(IntentFlow flow,JSONObject command){
@@ -182,7 +249,7 @@ final class Infrastructure {
             fresh&&!storageBlocked&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
             List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
                 storageBlocked?workspaceError:"OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
-                  work),observed,fresh&&(releasing||activity!=null&&activity.active>0));
+                   work),observed,fresh&&(releasing||activity!=null&&activity.active>0),field(runner,"id"));
     }
 
     private static long age(long now,long observed){return observed<=0?Long.MAX_VALUE:Math.max(0,now-observed)/1000;}

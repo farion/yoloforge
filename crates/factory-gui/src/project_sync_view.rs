@@ -1225,6 +1225,7 @@ mod tests {
         let head=app.snapshot.as_ref().unwrap().project_sync[&project].head.clone();
         app.header_presence = Some(crate::connection_info::HeaderPresence {
             activity: None,
+            work: None,
             runners: vec![],
             projects: Some([(project, wire::HeaderProject { head: head.clone(), ..Default::default() })].into()),
         });

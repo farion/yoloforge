@@ -129,6 +129,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private ConnectionDetailsView connectionView;
     private InfrastructureView infrastructureView;
     private final Infrastructure.Observations infrastructureObservations=new Infrastructure.Observations();
+    private String runnerDetailsId;
+    private LinearLayout runnerWorkView;
+    private List<String> displayedRunnerWork=List.of();
     private volatile ComponentLog componentLog=new ComponentLog();
     private ComponentLogView logView;
     private boolean logLoading;
@@ -278,7 +281,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             connectionHandler.postDelayed(connectionProbe,10000);return;
         }
         JSONObject cached=snapshot;
-        boolean topologyOpen=infrastructureView!=null||logView!=null;
+        boolean topologyOpen=infrastructureView!=null||runnerWorkView!=null||logView!=null;
         ReleaseOutput output=releaseOutput;
         String releasePath=output!=null&&!output.loading&&(output.data==null||output.running())?output.path:null;
         JSONObject previousRelease=output==null?null:output.data;
@@ -426,6 +429,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!"Verbinden".equals(title)){openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}
         overviewTargets.clear();
         infrastructureView=null;
+        runnerWorkView=null;runnerDetailsId=null;displayedRunnerWork=List.of();
         connectionView=null;
         logView=null;logLoading=false;
         inlineDrafts.forEach(Runnable::run);inlineDrafts.clear();
@@ -3411,9 +3415,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(online&&client!=null)loadInfrastructureClients(client);
     }
     private void renderInfrastructure(){
+        renderRunnerWork();
         if(infrastructureView==null)return;
         infrastructureView.show(infrastructureObservations.nodes(nodeStatus(),connectionColor(),online,
             viaInternet(),System.currentTimeMillis()),this::openInfrastructureNode);
+    }
+    private void renderRunnerWork(){
+        if(runnerWorkView==null)return;
+        List<String> lines=infrastructureObservations.runnerWork(runnerDetailsId,online,System.currentTimeMillis());
+        if(lines.equals(displayedRunnerWork))return;
+        displayedRunnerWork=lines;
+        runnerWorkView.removeAllViews();
+        for(String line:lines){
+            TextView view=label(this,line,15,TEXT);
+            view.setTextIsSelectable(true);view.setPadding(0,dp(5),0,dp(5));runnerWorkView.addView(view);
+        }
     }
     private void loadInfrastructureClients(Api client){
         int started=generation;
@@ -3442,8 +3458,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(node.kind()==Infrastructure.Kind.THIS_DEVICE){appSettings();return;}
         screen(node.kind()==Infrastructure.Kind.RUNNER?"Runner":"Client",back);
         sectionLabel(page,node.title());text(node.status());
-        for(String fact:node.facts())if(!fact.isBlank())text(fact);
+        List<String> facts=node.facts();
+        int factCount=node.kind()==Infrastructure.Kind.RUNNER?facts.size()-1:facts.size(); // Activity is shown live below.
+        for(int i=0;i<factCount;i++)text(facts.get(i));
         if(node.observed()>0)text("Letzter Kontakt: "+date(node.observed()));
+        if(node.kind()==Infrastructure.Kind.RUNNER){
+            runnerDetailsId=node.runnerId();
+            sectionLabel(page,"Laufende Tätigkeiten");
+            runnerWorkView=new LinearLayout(this);runnerWorkView.setOrientation(LinearLayout.VERTICAL);
+            page.addView(runnerWorkView,new LinearLayout.LayoutParams(-1,-2));
+            try{
+                Api client=api();infrastructureObservations.open(client.base,snapshot);
+                if(online)loadInfrastructureClients(client);
+            }catch(Exception ignored){}
+            renderRunnerWork();
+        }
     }
     private void showLog(){
         section=Section.LOG;
