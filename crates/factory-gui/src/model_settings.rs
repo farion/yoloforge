@@ -476,7 +476,7 @@ fn claude_setup_hint(ui: &mut egui::Ui, app: &mut App, runner: RunnerId) {
         .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".claude")));
     match (local, login) {
         (Some(_), _) if opted_in => {
-            ui.label(crate::tr!("Dieser Runner darf deine Claude-Anmeldung verwenden, meldet aber noch keine Claude-Modelle. Nach dem Freigeben dauert das bis zu einer Minute. Ist Claude Code nicht angemeldet, im Terminal claude auth login ausführen und den Runner unter Infrastructure neu starten; den Grund nennt factory-runner.log."));
+            ui.label(crate::tr!("Dieser Runner darf deine Claude-Code-Anmeldung verwenden, meldet aber noch keine Claude-Modelle. Nach dem Freigeben dauert das bis zu einer Minute. Ist Claude Code nicht angemeldet, im Terminal claude auth login ausführen und den Runner unter Infrastructure neu starten; den Grund nennt factory-runner.log."));
         }
         (Some(_), Some(login)) if login.is_dir() => {
             ui.label(crate::tr!("Dieser Runner darf deine Claude-Code-Anmeldung noch nicht verwenden. Gib sie einmalig frei: YoloForge trägt dazu nur den Ordner {} in die Einstellungen des Runners ein und startet ihn neu. Es wird kein Token gespeichert. Gib sie nur frei, wenn ausschließlich du diesem Runner Aufträge gibst: Alle seine Claude-Aufträge laufen dann über dein Claude-Abo.", login.display()));

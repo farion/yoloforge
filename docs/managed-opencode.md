@@ -157,12 +157,14 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    muss dasselbe sein wie bei `claude auth login` (ggf. `CLAUDE_CONFIG_DIR` setzen).
    Bei einem Runner, den der Desktop angelegt hat, geht das ohne Datei: Der
    Dialog in Schritt 3 bietet dann **Bestehende Claude-Code-Anmeldung für
-   diesen Runner freigeben** an (nur mit Admin-Zugang und ohne laufende
-   Aufträge, wie der Runner-Neustart). Der Button startet den Runner neu und
+   diesen Runner freigeben** an (wie der Runner-Neustart nur mit Admin-Zugang,
+   einer Factory mit Runner-Neustart und ohne laufende Aufträge). Der Button startet den Runner neu und
    trägt dabei, erst nach dem Beenden des alten Prozesses, nur
    `claude_agent_config_dir` (Ordner aus `CLAUDE_CONFIG_DIR` oder `~/.claude`)
    in die `managed-opencode.json` dieses Runners ein; er meldet niemanden an und
-   speichert kein Token. Sonst nach dem Eintrag den Runner neu starten.
+   speichert kein Token. Scheitert danach der Start, bleibt der Eintrag
+   bestehen; dann den Runner unter Infrastructure starten. Sonst nach dem
+   Eintrag den Runner neu starten.
    Dieser Eintrag ist die ausdrückliche Zustimmung, dass der Runner die
    Claude-Anmeldung dieses Benutzers verwenden darf.
    Der Runner startet mit `--location local`; der verwaltete OpenCode-Dienst

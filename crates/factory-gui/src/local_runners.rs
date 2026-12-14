@@ -52,7 +52,8 @@ pub enum Action {
     Remove(RunnerId),
     RemoveRemote(RunnerId),
     /// `claude_login` carries the user's consent to use that Claude Code login; it is recorded only
-    /// once the old process is gone, so a rejected restart leaves the settings untouched.
+    /// once the old process is gone, so a rejected restart leaves the settings untouched. It is not
+    /// persisted: a restart that Restore completes later starts without it, and the button stays.
     Restart { id: RunnerId, recovery_start: bool, claude_login: Option<PathBuf> },
 }
 pub struct Report {
@@ -139,12 +140,12 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     factory_platform::sync_dir(dir)?;
     Ok(())
 }
-fn allow_claude_agent_in(settings: &Path, login: &Path) -> Result<()> {
+fn claude_agent_consent(settings: &Path, login: &Path) -> Result<serde_json::Value> {
     ensure!(login.is_absolute(), crate::tr!("Der Ordner der Claude-Anmeldung muss absolut sein."));
     let mut value: serde_json::Value = serde_json::from_slice(&fs::read(settings)?)?;
     value.as_object_mut().context(crate::tr!("Die Runner-Einstellungen sind ungültig."))?
         .insert("claude_agent_config_dir".into(), serde_json::to_value(login)?);
-    atomic_json(settings, &value)
+    Ok(value)
 }
 
 #[test]
@@ -153,10 +154,12 @@ fn claude_agent_consent_keeps_the_runner_settings() {
     let settings = root.path().join("managed-opencode.json");
     fs::write(&settings, r#"{"port":4711,"model_key_file":"/k"}"#).unwrap();
     let login = root.path().join(".claude");
-    allow_claude_agent_in(&settings, &login).unwrap();
+    atomic_json(&settings, &claude_agent_consent(&settings, &login).unwrap()).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
     assert_eq!(value, serde_json::json!({"port":4711,"model_key_file":"/k","claude_agent_config_dir":login}));
-    assert!(allow_claude_agent_in(&settings, Path::new("relative")).is_err());
+    assert!(claude_agent_consent(&settings, Path::new("relative")).is_err());
+    fs::write(&settings, "[]").unwrap();
+    assert!(claude_agent_consent(&settings, &login).is_err());
 }
 
 fn lock(dir: &Path) -> Result<fs::File> {
@@ -640,6 +643,8 @@ async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: b
     // Validate all local prerequisites before stopping an existing process.
     runner_executable()?;
     ensure!(root.join("runner.token").is_file(), crate::tr!("Gespeicherter Runner-Zugang fehlt"));
+    let settings = root.join("managed-opencode.json");
+    let consent = claude_login.map(|login| claude_agent_consent(&settings, login)).transpose()?;
     // A persisted restart request can outlive the process, including when the
     // server rejected the original hold. Recover the stopped process instead
     // of repeatedly requesting permission to interrupt work that is not running.
@@ -656,9 +661,8 @@ async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: b
         client.hold_runner_restart(runner.id, request).await?;
         stop(runner).await?;
     }
-    if let Some(login) = claude_login {
-        allow_claude_agent_in(&root.join("managed-opencode.json"), login)?;
-    }
+    // A failed write must not leave the stopped runner down; report it after the start.
+    let consent_error = consent.and_then(|value| atomic_json(&settings, &value).err());
     if root.join("runner.lock").exists() { wait_for_journal_release(&root).await?; }
     let instance = InstanceId::new();
     start_instance(runner, Some(instance))?;
@@ -666,7 +670,7 @@ async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: b
     if let Some(request) = runner.restarting {
         client.release_runner_restart(runner.id, request).await?;
     }
-    Ok(())
+    consent_error.map_or(Ok(()), Err)
 }
 
 fn restart_confirmed(status: &RunnerRestartStatus, expected: InstanceId) -> bool {
