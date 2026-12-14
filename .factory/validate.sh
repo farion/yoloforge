@@ -16,10 +16,11 @@ else
     exit 2
 fi
 
-# Cover Python startup as well as all checks; reserve a second for forced stop.
+# Bound the whole worker tree, including tool startup and cold compilation.
+# Leave margin for Bash startup and reporting the result.
 export PYTHONDONTWRITEBYTECODE=1
 status=0
-"$watchdog" --kill-after=1s 28s python3 scripts/preflight.py --integration || status=$?
+"$watchdog" --signal=KILL 9.5s python3 scripts/preflight.py --integration || status=$?
 case "$status" in
     124|137) printf '%s\n' 'INTEGRATION VERIFY FAILED: total time budget exceeded.' >&2; exit 124 ;;
     125|126|127) printf '%s\n' 'INTEGRATION VERIFY ERROR: could not start the watchdog or Python.' >&2; exit 2 ;;

@@ -2,6 +2,7 @@
 """Shared local/CI checks; never starts PostgreSQL or a Factory service."""
 import argparse
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 from pathlib import Path
@@ -11,13 +12,14 @@ import sys
 import signal
 import tarfile
 import tempfile
-import time
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("source", "native", "android")
-INTEGRATION_TIMEOUT = 9
 QUICK_TIMEOUT = 9
+INTEGRATION_RUST = ("factory-core", "factory-protocol")
+NATIVE_RELEASE_BUILD = ["cargo", "build", "--locked", "--release",
+                        "-p", "factoryd", "-p", "factory-runner", "-p", "factory-gui"]
 # Legacy integration fixtures exercise a live Factory backed by PostgreSQL.
 # Neither local checks nor CI run these; domain decisions are tested offline.
 POSTGRES_RUNNER_TESTS = (
@@ -85,32 +87,62 @@ def check_environment():
     return env
 
 
-def run_integration(source, env):
-    # Only Python checks that do not start child processes. Each gets the
-    # remaining budget, so a slow check cannot multiply the total timeout.
-    deadline = time.monotonic() + INTEGRATION_TIMEOUT
+def integration_source(source, env):
     for command in source_checks():
         print(f"\nINTEGRATION VERIFY: {shlex.join(command)}", flush=True)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        try:
-            result = subprocess.run(command, cwd=source, env=env, timeout=remaining)
-        except subprocess.TimeoutExpired:
-            break
-        except OSError as error:
-            print(f"INTEGRATION VERIFY ERROR: {error}", flush=True)
-            return 2
-        if time.monotonic() >= deadline:
-            break
+        result = subprocess.run(command, cwd=source, env=env)
         if result.returncode:
             print(f"INTEGRATION VERIFY FAILED: check exited with {result.returncode}.", flush=True)
             return 1
-    else:
-        print("\nINTEGRATION VERIFY PASSED.", flush=True)
+    return 0
+
+
+def integration_rust(source, env):
+    env = dict(env, CARGO_ENCODED_RUSTFLAGS="-Dwarnings", LC_ALL="C")
+    env.setdefault("RUSTUP_TOOLCHAIN", "stable")
+    for tool in ("cargo", "rustc"):
+        if subprocess.run([tool, "--version"], cwd=source, env=env).returncode:
+            print(f"INTEGRATION VERIFY ERROR: {tool} could not start.", flush=True)
+            return 2
+    # Factory removes the whole job directory even if the watchdog kills us.
+    scratch = source.parent if env.get("FACTORY_VALIDATION_ID") else None
+    with tempfile.TemporaryDirectory(prefix="yoloforge-integration-rust-", dir=scratch) as target:
+        command = ["cargo", "check", "--offline", "--locked", "--all-targets",
+                   *[arg for package in INTEGRATION_RUST for arg in ("-p", package)]]
+        print(f"\nINTEGRATION VERIFY: {shlex.join(command)} (-D warnings)", flush=True)
+        result = subprocess.run([*command, "--target-dir", target], cwd=source, env=env,
+                                stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+    if not result.returncode:
         return 0
-    print(f"INTEGRATION VERIFY FAILED: exceeded {INTEGRATION_TIMEOUT}s.", flush=True)
-    return 124
+    if result.returncode < 0 or re.search(
+        r"(?m)^error: (?:no matching package named |failed to download |"
+        r"could not execute process |linker .+ not found|internal compiler error)", result.stderr
+    ):
+        print("INTEGRATION VERIFY ERROR: offline Cargo dependencies or compiler tooling are unavailable or failed.",
+              flush=True)
+        return 2
+    print(f"INTEGRATION VERIFY FAILED: Cargo exited with {result.returncode}.", flush=True)
+    return 1
+
+
+def integration_step(check, source, env):
+    try:
+        return check(source, env)
+    except OSError as error:
+        print(f"INTEGRATION VERIFY ERROR: {error}", flush=True)
+        return 2
+
+
+def run_integration(source, env):
+    # Both branches share the .factory/validate.sh process-group watchdog.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(integration_step, check, source, env)
+                   for check in (integration_source, integration_rust)]
+        status = max(future.result() for future in futures)
+    if status == 0:
+        print("\nINTEGRATION VERIFY PASSED.", flush=True)
+    return status
 
 
 def run_checks(source, scopes, target, env):
@@ -213,7 +245,7 @@ def push_commits(lines):
     return commits
 
 
-def check_commit(commit, scopes, target, env):
+def check_commit(commit, scopes, target, env, *, release_build=False):
     commit = git("rev-parse", "--verify", commit + "^{commit}")
     env = dict(env)
     if scopes is not None and "CARGO_TARGET_DIR" not in env:
@@ -235,7 +267,13 @@ def check_commit(commit, scopes, target, env):
         with tarfile.open(archive) as file:
             file.extractall(source, filter="data")
         print(f"PREFLIGHT COMMIT: {commit}", flush=True)
-        return run_quick(source, env) if scopes is None else run_checks(source, scopes, target, env)
+        if scopes is None:
+            return run_quick(source, env)
+        status = run_checks(source, scopes, target, env)
+        if status == 0 and release_build:
+            print(f"RELEASE GATE: {shlex.join(NATIVE_RELEASE_BUILD)}", flush=True)
+            status = subprocess.run(NATIVE_RELEASE_BUILD, cwd=source, env=env).returncode
+        return status
 
 
 def main():
@@ -245,7 +283,7 @@ def main():
     mode.add_argument("--commit", help="Check an immutable exported commit, ignoring checkout edits")
     mode.add_argument("--push", action="store_true", help="Read outgoing refs from Git's pre-push hook")
     mode.add_argument("--integration", action="store_true",
-                      help="Run only the fast checks for an isolated Factory integration candidate")
+                      help="Worker for .factory/validate.sh, which enforces the integration deadline")
     parser.add_argument("--scope", action="append", choices=SCOPES,
                          help="Explicit CI partition; default: syntax/contracts only (9s total)")
     parser.add_argument("--target", help="Native Rust target, as used by the CI matrix")
