@@ -185,6 +185,12 @@ impl ProjectSettings {
         ui.add_space(4.0);
         ui.painter().hline(ui.available_rect_before_wrap().x_range(), ui.cursor().top(),
             egui::Stroke::new(1.0_f32, design::SEPARATOR_COLOR));
+        if self.selected == ProjectSection::Values {
+            let blocked = design::saving(running)
+                .or(self.confirm_close.then_some(crate::tr!("Schließe zuerst die Bestätigung ab.")));
+            return self.values.show_footer(ui, app, Some(project), bottom, blocked)
+                && self.request_close(app);
+        }
         let dirty = self.has_changes(app, project);
         let pending = self.has_pending(app, project);
         let (save, cancel) = design::settings_footer(ui, bottom, |ui| {
@@ -215,6 +221,9 @@ impl ProjectSettings {
         ui.add_space(4.0);
         ui.painter().hline(ui.available_rect_before_wrap().x_range(), ui.cursor().top(),
             egui::Stroke::new(1.0_f32, design::SEPARATOR_COLOR));
+        if self.selected == ProjectSection::Values {
+            return self.values.show_footer(ui, app, None, bottom, design::saving(saving));
+        }
         let language = self.language_draft.filter(|language| *language != app.settings.language);
         let (save, cancel) = design::settings_footer(ui, bottom, |ui| {
             let can_save = language.is_some() || crate::model_settings::factory_defaults_can_save(app);
@@ -1208,6 +1217,65 @@ mod tests {
         assert!(render(crate::tests::click_events(position("test-discard-project-settings"))).0);
         assert!(app.settings.pending.is_empty());
         assert!(app.settings.form_drafts.is_empty());
+    }
+
+    #[test]
+    fn values_editor_fills_the_pane_and_uses_one_fixed_footer() {
+        let mut app = crate::tests::fixture();
+        let project = app.project().unwrap().id;
+        for factory in [false, true] {
+            for (width, height, fits) in [(950.0, 440.0, true), (600.0, 245.0, false)] {
+                let mut settings = if factory {
+                    ProjectSettings::factory()
+                } else {
+                    ProjectSettings::new(project)
+                };
+                settings.selected = ProjectSection::Values;
+                settings.values = crate::values_settings::View::test_editor(project);
+                let ctx = app.backend.context().clone();
+                let mut render = |events| {
+                    let output = ctx.run(egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height + 40.0))),
+                        events, ..Default::default()
+                    }, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| assert!(!settings.show(ui, &mut app, height)));
+                    });
+                    let mut text = vec![];
+                    for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+                    text
+                };
+                let text = render(vec![]);
+                let ((key, description, value), (body, content), (_, _, pane), save, cancel) = ctx.data_mut(|d| {
+                    (
+                        d.get_temp::<(egui::Rect, egui::Rect, Option<egui::Rect>)>(egui::Id::new("test-values-fields")).unwrap(),
+                        d.get_temp::<(egui::Rect, egui::Vec2)>(egui::Id::new("test-values-scroll")).unwrap(),
+                        d.get_temp::<(f32, egui::Rect, egui::Rect)>(egui::Id::new("test-settings-geometry")).unwrap(),
+                        d.get_temp::<egui::Rect>(egui::Id::new("test-settings-save")).unwrap(),
+                        d.get_temp::<egui::Rect>(egui::Id::new("test-values-cancel")).unwrap(),
+                    )
+                });
+                let value = value.unwrap();
+                assert_eq!(text.iter().filter(|label| *label == crate::tr!("Speichern")).count(), 1);
+                assert_eq!(text.iter().filter(|label| *label == crate::tr!("Abbrechen")).count(), 1);
+                assert!((value.left() - body.left()).abs() < 2.0);
+                assert!((value.right() - body.right()).abs() < 2.0, "{value:?} {body:?}");
+                assert!((save.right() - pane.right()).abs() < 2.0);
+                assert!(pane.bottom() + 12.0 <= save.top() && cancel.center().y == save.center().y);
+                if fits {
+                    assert!((body.width() - pane.width()).abs() < 2.0, "{body:?} {pane:?}");
+                    assert!(key.right() < description.left() && key.top() == description.top());
+                    assert!(content.y <= body.height() + 1.0, "factory={factory} {content:?} {body:?}");
+                    assert!(text.iter().any(|label| label == "release"));
+                } else {
+                    assert!(key.bottom() < description.top());
+                    assert!(content.y > body.height());
+                }
+                render(crate::tests::click_events(cancel.center()));
+                let text = render(vec![]);
+                assert!(text.iter().any(|label| label == crate::tr!("Hinzufügen")));
+                assert!(!text.iter().any(|label| label == crate::tr!("Speichern")));
+            }
+        }
     }
 
     #[test]
