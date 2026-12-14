@@ -157,6 +157,7 @@ impl Store {
         if command.kind != CommandKind::RunAgent
             || command.state != CommandState::Accepted
             || command.agent_progress.is_none()
+            || factory_protocol::directs::startup_step(command.agent_progress.as_ref()).is_some()
             || latest(tx, id)?.is_some_and(|v| !v.state.terminal())
             || super::controls::load(tx, stream.id)?
                 .is_some_and(|v| v.state != PauseState::Released)

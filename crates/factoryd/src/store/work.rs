@@ -228,6 +228,16 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut value = command(&tx, id, runner, body.ownership_epoch)?;
         validate_agent(&value, &body.progress)?;
+        if let Some((step, _)) = factory_protocol::directs::startup_step(Some(&body.progress)) {
+            if factory_protocol::directs::accepts_startup_step(&value, step)
+                && value.agent_progress.as_ref() != Some(&body.progress) {
+                value.agent_progress = Some(body.progress);
+                super::command_storage::progress(&tx, &value)?;
+                event(&tx,"command.updated",value.id.to_string(),&value)?;
+            }
+            tx.commit()?;
+            return Ok(value);
+        }
         if value.kind != CommandKind::RunAgent
             || value.state != CommandState::Accepted
             || matches!(
@@ -253,7 +263,7 @@ impl Store {
             if super::tasks::deletion_stop_requested(&tx, id)? {
                 return Err(StoreError::WorkConflict);
             }
-            if value.agent_progress.is_none() {
+            if value.agent_progress.is_none() || factory_protocol::directs::startup_step(value.agent_progress.as_ref()).is_some() {
                 super::checkpoints::pin_native_start(&tx, &value)?;
             }
         }
@@ -992,7 +1002,7 @@ impl Store {
             }
             None
         };
-        let value = RunnerCommand {
+        let mut value = RunnerCommand {
             id: if direct && body.kind == CommandKind::RunAgent {
                 factory_protocol::directs::prompt_command_id(body.request_id)
             } else { CommandId::new() },
@@ -1008,6 +1018,9 @@ impl Store {
             agent_progress: None,
             created_unix_ms: super::super::unix_ms(),
         };
+        if role == factory_protocol::directs::ROLE && value.kind == CommandKind::PrepareWorkspace {
+            value.agent_progress = Some(factory_protocol::directs::startup_progress(&value, "runner", ""));
+        }
         if !deferred {
             Self::queue_command(tx, &mut owner, &value)?;
             if value.kind == CommandKind::Checkpoint {
@@ -1292,6 +1305,10 @@ impl Store {
                     CommandState::Failed
                 };
                 value.result = Some(body.result.clone());
+                if value.kind == CommandKind::PrepareWorkspace
+                    && factory_protocol::directs::startup_step(value.agent_progress.as_ref()).is_some() {
+                    value.agent_progress = None;
+                }
                 super::controls::completed(tx, value.stream_id, id)?;
                 super::questions::close(tx, id)?;
                 super::command_storage::save_result(tx,&value)?;

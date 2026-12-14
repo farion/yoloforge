@@ -475,13 +475,19 @@ pub(crate) fn discard(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn prepare(
     journal: &Journal,
     command: &RunnerCommand,
     mapping: Option<&Path>,
     root: &Path,
 ) -> CommandOutput {
-    match prepare_inner(journal, command, mapping, root, false) {
+    prepare_with_startup(journal, command, mapping, root, || {})
+}
+
+pub fn prepare_with_startup(journal: &Journal, command: &RunnerCommand,
+    mapping: Option<&Path>, root: &Path, creating: impl FnOnce()) -> CommandOutput {
+    match prepare_inner(journal, command, mapping, root, false, creating) {
         Ok(workspace) => CommandOutput::Workspace { workspace },
         // Errors here are ours, never Git stderr (which could contain credentials).
         Err(error) => {
@@ -499,6 +505,7 @@ fn prepare_inner(
     mapping: Option<&Path>,
     root: &Path,
     snapshot_only: bool,
+    creating: impl FnOnce(),
 ) -> Result<Workspace> {
     let mut spec = command
         .workspace_spec
@@ -632,6 +639,7 @@ fn prepare_inner(
             !plan.ready,
             "Previously prepared workspace is missing; restore it before retrying"
         );
+        creating();
         let refs = git(
             &repository,
             &["for-each-ref", "--format=%(objectname)", &reference],
@@ -716,13 +724,13 @@ pub fn existing(
         .workspace_plan(&key(command))?
         .context("Prepare workspace on this runner first")?;
     ensure!(plan.ready, "Workspace preparation is not confirmed");
-    prepare_inner(journal, command, mapping, root, false)
+    prepare_inner(journal, command, mapping, root, false, || {})
 }
 
 pub(crate) fn existing_for_snapshot(
     journal: &Journal, command: &RunnerCommand, mapping: Option<&Path>, root: &Path,
 ) -> Result<Workspace> {
-    prepare_inner(journal, command, mapping, root, true)
+    prepare_inner(journal, command, mapping, root, true, || {})
 }
 
 #[cfg(test)]
@@ -814,7 +822,7 @@ mod tests {
             }
         }
         fn prepare(&self, command: &RunnerCommand) -> Result<Workspace> {
-            prepare_inner(&self.journal, command, Some(&self.mapping), &self.root, false)
+            prepare_inner(&self.journal, command, Some(&self.mapping), &self.root, false, || {})
         }
         fn plan(&self, command: &RunnerCommand) -> Plan {
             self.journal.workspace_plan(&command.stream_id.to_string()).unwrap().unwrap()

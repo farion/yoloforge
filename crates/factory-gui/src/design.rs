@@ -869,9 +869,9 @@ pub fn tab_with_icon_blocked(
     (tab, close.is_some_and(|close| close.clicked()))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct SessionTabStatus {
-    pub label: Option<&'static str>,
+    pub label: Option<std::borrow::Cow<'static, str>>,
     pub glyph: &'static str,
     pub color: Color32,
     pub working: bool,
@@ -919,7 +919,6 @@ pub fn run_tab(
         attempts.then_some(TabAction::Attempts), Some(id), None)
 }
 
-#[derive(Clone, Copy)]
 enum TabIcon<'a> {
     Glyph(&'a str),
     Session(SessionTabStatus, bool),
@@ -960,7 +959,7 @@ fn tab_control(
     // A child action takes hovered() away from its parent, but the whole tab
     // must stay highlighted while the pointer is over that action.
     let hovered = ui.is_enabled() && ui.rect_contains_pointer(rect);
-    let label = match icon {
+    let label = match &icon {
         Some(TabIcon::Status(status, _)) => std::borrow::Cow::Owned(format!("{text} — {}", status.label())),
         Some(TabIcon::Session(SessionTabStatus { label: Some(status), .. }, _)) =>
             std::borrow::Cow::Owned(format!("{text} — {status}")),

@@ -256,6 +256,7 @@ pub(super) async fn observe_agent(
     let location = guard.entries[&runner].input.location;
     db_call(RequestId::new(), move || {
         if location == RunnerLocation::Server && body.progress.phase == AgentPhase::Starting
+            && factory_protocol::directs::startup_step(Some(&body.progress)).is_none()
             && !runner_can_use_model(location, &store.command_payload(id)?) {
             return Err(StoreError::Invalid("Claude Agent benötigt einen lokalen Runner."));
         }

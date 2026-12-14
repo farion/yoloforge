@@ -52,6 +52,7 @@ pub async fn prepare(
     j: &Journal,
     record: &mut crate::journal::Record,
     args: &Args,
+    startup: &crate::startup::Updates,
 ) -> CommandOutput {
     if let Some(spec) = record.command.workspace_spec.as_ref()
         .filter(|s| s.branch == factory_protocol::releases::AGENT_WORKSPACE) {
@@ -79,20 +80,21 @@ pub async fn prepare(
             Err(error) => CommandOutput::WorkspaceError { workspace_error: error.to_string().chars().take(240).collect() },
         };
     }
-    if let Err(e) = crate::managed::ensure_repository(j, record, args).await {
+    if let Err(e) = crate::managed::ensure_repository_with_startup(j, record, args, startup).await {
         return CommandOutput::WorkspaceError {
             workspace_error: e.to_string().chars().take(240).collect(),
         };
     }
     let c = &record.command;
     let output = tokio::task::block_in_place(|| {
-        workspace::prepare(
+        workspace::prepare_with_startup(
             j,
             c,
             args.repositories.as_deref(),
             args.workspace_root
                 .as_deref()
                 .expect("workspace root initialized"),
+            || startup.show("worktree", ""),
         )
     });
     let CommandOutput::Workspace { workspace } = &output else {
@@ -108,6 +110,7 @@ pub async fn prepare(
     };
     let checked = async {
         if let Some(config) = &s.harness {
+            startup.show("harness", "");
             tokio::task::block_in_place(|| {
                 let path = Path::new(&workspace.path);
                 if args.managed_opencode.is_some() {
@@ -126,6 +129,9 @@ pub async fn prepare(
             .opencode_registration
             .as_ref()
             .context("OpenCode registration missing")?;
+        // A Direct checks the effective OpenCode registration immediately before
+        // starting its agent, not again in this independent Git command.
+        if startup.enabled() { return Ok(()); }
         let status = async {
             match factory_opencode::OpenCodeClient::from_registration(path) {
                 Ok(client) => client.status().await,

@@ -125,7 +125,13 @@ fn save(j: &Journal, r: &mut Record, p: &Plan) -> Result<()> {
     r.repository = Some(p.clone());
     tokio::task::block_in_place(|| j.save(r))
 }
+#[cfg(test)]
 pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Result<()> {
+    ensure_repository_with_startup(j, r, args, &Default::default()).await
+}
+
+pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &Args,
+    startup: &crate::startup::Updates) -> Result<()> {
     let spec = r
         .command
         .workspace_spec
@@ -161,6 +167,7 @@ pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Resu
         {
             tokio::task::block_in_place(|| refresh_local_base(
                 &repository, Path::new(&setup.repository_source), &spec.base_branch,
+                || startup.show("fetch", ""),
             ))?;
         }
         return Ok(());
@@ -200,6 +207,7 @@ pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Resu
     };
     if !plan.ready {
         if plan.create_local {
+            startup.show("init_repository", "");
             tokio::task::block_in_place(|| {
                 initialize_local(&plan.source, &plan.branch, spec.project_id)
             })?;
@@ -229,6 +237,7 @@ pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Resu
             })
             .context("Cannot import checkpoint repository objects")?;
         } else if plan.source == "factory:managed" {
+            startup.show("init_repository", "");
             tokio::task::block_in_place(|| -> Result<()> {
                 git(
                     &plan.path,
@@ -266,6 +275,7 @@ pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Resu
             } else {
                 std::borrow::Cow::Borrowed(plan.source.as_str())
             };
+            startup.show("clone", "");
             let mut command = tokio::process::Command::from(factory_platform::background_command("git"));
             for (key, _) in std::env::vars_os() {
                 if key.to_string_lossy().starts_with("GIT_") {
@@ -367,7 +377,7 @@ fn git_import_cause(stderr: &str) -> &'static str {
 
 /// Refresh only the managed base ref from committed source history. An
 /// existing worktree remains pinned to its original command and commit.
-fn refresh_local_base(repository: &Path, source: &Path, branch: &str) -> Result<()> {
+fn refresh_local_base(repository: &Path, source: &Path, branch: &str, fetching: impl FnOnce()) -> Result<()> {
     let source = source.canonicalize().context("The local project checkout is unavailable")?;
     let reference = format!("refs/heads/{branch}");
     let revision = format!("{reference}^{{commit}}");
@@ -377,6 +387,7 @@ fn refresh_local_base(repository: &Path, source: &Path, branch: &str) -> Result<
     if previous == current {
         return Ok(());
     }
+    fetching();
     crate::workspace::git_network(repository, &[
         "fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
         "--", git_path(&source)?.as_ref(), &reference,

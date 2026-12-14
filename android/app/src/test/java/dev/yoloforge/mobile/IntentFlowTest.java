@@ -270,12 +270,18 @@ public final class IntentFlowTest {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject("{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");
         JSONObject run=new JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"pending\"}");
-        assertEquals(new IntentFlow.DirectActivity("Wird gesendet …",true),flow.directActivity(direct,run,true,true,false));
+        assertEquals(new IntentFlow.DirectActivity("Prüfe Startvoraussetzungen",true),flow.directActivity(direct,run,true,true,false));
         direct.remove("root_command_id");
-        assertEquals(new IntentFlow.DirectActivity("Wird vorbereitet",true),flow.directActivity(direct,run,true,false,false));
+        assertEquals(new IntentFlow.DirectActivity("Warte auf Runner",true),flow.directActivity(direct,run,true,false,false));
+        run.put("kind","prepare_workspace").put("state","accepted").put("agent_progress",new JSONObject()
+            .put("phase","starting").put("summary","direct-start:worktree:"));
+        assertEquals(new IntentFlow.DirectActivity("Lege Worktree an",true),flow.directActivity(direct,run,true,false,false));
+        run.put("kind","run_agent").put("state","pending");
         direct.put("root_command_id","run");
-        assertEquals(new IntentFlow.DirectActivity("Wird gestartet",true),flow.directActivity(direct,run,true,false,false));
+        assertEquals(new IntentFlow.DirectActivity("Warte auf Runner",true),flow.directActivity(direct,run,true,false,false));
         assertFalse(IntentFlow.directPromptReceived(run));
+        run.put("state","accepted").getJSONObject("agent_progress").put("summary","direct-start:mcp_wait:GitHub");
+        assertEquals(new IntentFlow.DirectActivity("Warte auf MCP: GitHub",true),flow.directActivity(direct,run,true,false,false));
         run.put("state","accepted").put("agent_progress",new JSONObject().put("phase","running"));
         var idle=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"idle\",\"outcome\":\"succeeded\"}"),1,1);
         var prompt=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"user\"}"),2,2);

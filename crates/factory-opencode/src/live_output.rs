@@ -25,7 +25,7 @@ impl Drop for LiveOutput {
 }
 
 impl OpenCodeClient {
-    pub async fn observe_live_output(&self, session: &str) -> LiveOutput {
+    fn start_observing(&self, session: &str) -> (LiveOutput, oneshot::Receiver<()>) {
         let state = Arc::new(Mutex::new(Fragments::default()));
         let (ready, wait) = oneshot::channel();
         let task = tokio::spawn(observe(
@@ -35,15 +35,24 @@ impl OpenCodeClient {
             state.clone(),
             ready,
         ));
-        // Give the subscription a head start before submitting a prompt, but
-        // never make prompt delivery depend on the optional feed.
-        let _ = tokio::time::timeout(Duration::from_millis(500), wait).await;
-        LiveOutput {
+        (LiveOutput {
             endpoint: self.endpoint().to_owned(),
             session: session.to_owned(),
             state,
             task,
-        }
+        }, wait)
+    }
+
+    pub async fn observe_live_output(&self, session: &str) -> LiveOutput {
+        let (output, ready) = self.start_observing(session);
+        let _ = tokio::time::timeout(Duration::from_millis(500), ready).await;
+        output
+    }
+
+    /// Direct delivery need not wait for the optional live feed. The durable
+    /// native history remains the source of truth for the turn.
+    pub fn observe_live_output_in_background(&self, session: &str) -> LiveOutput {
+        self.start_observing(session).0
     }
 }
 

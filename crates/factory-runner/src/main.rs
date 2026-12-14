@@ -40,6 +40,7 @@ mod runtime;
 mod releases;
 mod project_checks;
 mod setup;
+mod startup;
 mod termination;
 mod target_git;
 mod workspace;
@@ -298,12 +299,15 @@ async fn commands(
     next_cleanup: &mut usize,
     next_delivery: &mut usize,
     health: &health::Health,
+    startup_readiness: &startup::Readiness,
     live_output: &mut std::collections::HashMap<CommandId, factory_opencode::LiveOutput>,
-) -> Result<bool> {
+) -> Result<(bool, bool)> {
     let pending = client.pending_wait(args.id, registration, 10).await?;
+    startup_readiness.retain(&pending);
     live_output.retain(|id, _| pending.iter().any(|command| command.id == *id));
     let mut deferred_archive = None;
     let mut dispatch = Ok(false);
+    let mut direct_workspace_ready = false;
     if !pending.is_empty() {
         let index = *next_command % pending.len();
         *next_command = next_command.wrapping_add(1);
@@ -324,10 +328,10 @@ async fn commands(
             other => other,
         };
         let (first, second, archive) = tokio::join!(
-            Box::pin(process_command(client, journal, args, registration, health, live_output, primary.clone())),
+            Box::pin(process_command(client, journal, args, registration, health, startup_readiness, live_output, primary.clone())),
             async {
                 match secondary {
-                    Some(peer) => Box::pin(process_command(client, journal, args, registration, health,
+                    Some(peer) => Box::pin(process_command(client, journal, args, registration, health, startup_readiness,
                         &mut secondary_output, peer.clone())).await,
                     None => Ok(false),
                 }
@@ -338,6 +342,13 @@ async fn commands(
         // All lanes finish even if one fails. A lease error from either lane
         // must still reach the outer loop, rather than being hidden by a peer.
         dispatch = command_batch_result(first, second);
+        if dispatch.is_ok() {
+            direct_workspace_ready = [Some(primary), secondary].into_iter().flatten().any(|command|
+                command.kind == CommandKind::PrepareWorkspace
+                    && factory_protocol::directs::startup_step(command.agent_progress.as_ref()).is_some()
+                    && tokio::task::block_in_place(|| journal.record(command.id)).is_ok_and(|record|
+                        record.is_some_and(|record| record.reported && matches!(record.result, Some(CommandOutput::Workspace { .. })))));
+        }
         health.deferred("Session archive import", archive)?;
     } else {
         health.deferred("Session archive import",
@@ -352,7 +363,7 @@ async fn commands(
     // ordered, but do not put their network calls ahead of command pickup.
     let maintenance = command_maintenance(client, journal, args, registration, next_cleanup,
         next_delivery, health).await;
-    command_batch_result(dispatch, maintenance.map(|()| false))
+    command_batch_result(dispatch, maintenance.map(|()| false)).map(|worked| (worked, direct_workspace_ready))
 }
 
 async fn command_maintenance(client: &FactoryClient, journal: &Journal, args: &Args,
@@ -502,9 +513,12 @@ mod dispatch_tests {
 
 async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
     registration: RegistrationId, health: &health::Health,
+    startup_readiness: &startup::Readiness,
     live_output: &mut std::collections::HashMap<CommandId, factory_opencode::LiveOutput>,
     command: RunnerCommand,
 ) -> Result<bool> {
+    let pickup_ms = startup::unix_ms();
+    let pass_started = std::time::Instant::now();
         let operation = format!("Command {}", command.id);
         let outcome = async {
         anyhow::ensure!(
@@ -550,6 +564,12 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
             return Ok(true);
         }
         record.command = ack;
+        let startup = startup::Updates::new(client, registration, &record.command);
+        if startup.enabled() && record.agent.as_ref().is_none_or(|a| !a.prompt_attempted) && record.result.is_none() {
+            eprintln!("direct_start event=pickup stream={} command={} kind={:?} queued_ms={} pickup_ms={} ack_ms={}",
+                record.command.stream_id, record.command.id, record.command.kind,
+                record.command.created_unix_ms, pickup_ms, startup::unix_ms());
+        }
         tokio::task::block_in_place(|| journal.save(&record))?;
         if termination::process(client, journal, &mut record, args, registration).await? {
             return Ok(true);
@@ -651,19 +671,22 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 if let Some(native) = args.opencode_registration.as_ref()
                     .and_then(|path| OpenCodeClient::from_registration(path).ok())
                 {
-                    live_output.insert(record.command.id, native.observe_live_output(&record.command.session_id()).await);
+                    live_output.insert(record.command.id, native.observe_live_output_in_background(&record.command.session_id()));
                 }
             }
             let mut continued_start = false;
+            let mut checked_open_code = startup_readiness.take(&record.command, registration);
             let mut progress = loop {
-                let progress = match agent::step(journal, &mut record, args, Some((client, registration))).await {
+                let progress = match agent::step_with_startup(journal, &mut record, args, Some((client, registration)), &startup, &mut checked_open_code).await {
                     Ok(progress) => progress,
                     Err(error) if error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some() => {
                         // Retry this same journal/session on the next round-robin poll.
                         // No synthetic progress, command result, prompt replay or
                         // process restart: the managed native turn keeps running.
                         eprintln!("OpenCode observation deferred for {}: {error:#}", record.command.id);
-                        if let Some(progress) = record.command.agent_progress.clone() {
+                        if startup.enabled() && record.agent.as_ref().is_none_or(|a| !a.prompt_attempted) {
+                            startup.show("opencode_retry", "");
+                        } else if let Some(progress) = record.command.agent_progress.clone() {
                             client.observe_agent_report(args.id, registration, record.command.id, &ObserveAgentReport {
                                 ownership_epoch: record.command.ownership_epoch, progress,
                                 recovery: Some(AgentRecoveryAction::ReconnectOpenCode),
@@ -688,12 +711,21 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 }
                 break progress;
             };
+            if startup.enabled() && progress.phase == AgentPhase::Starting
+                && !progress.summary.starts_with("MCP-Verbindung wird erneut versucht:")
+                && record.agent.as_ref().is_some_and(|a| !a.prompt_attempted) {
+                if let Some(native) = checked_open_code {
+                    startup_readiness.keep(&record.command, registration, native);
+                }
+            }
             // Show delivery of a manual turn before compaction, questions,
             // transcript sampling or archive transfers can delay the update.
             let reported_running = progress.phase == AgentPhase::Running
                 && record.command.agent_spec.as_ref().is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
                 && !record.command.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Running);
             if reported_running {
+                eprintln!("direct_start event=running stream={} command={} pass_ms={} at_ms={}",
+                    record.command.stream_id, record.command.id, pass_started.elapsed().as_millis(), startup::unix_ms());
                 client.observe_agent_report(args.id, registration, record.command.id, &ObserveAgentReport {
                     ownership_epoch: record.command.ownership_epoch,
                     recovery: record.agent.as_ref().and_then(|a| a.recovery),
@@ -965,7 +997,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 CommandKind::CheckOpenCode => {
                     opencode_status(&args.opencode_registration).await.into()
                 }
-                CommandKind::PrepareWorkspace => setup::prepare(journal, &mut record, args).await,
+                CommandKind::PrepareWorkspace => setup::prepare(journal, &mut record, args, &startup).await,
                 CommandKind::TargetGit => {
                     let (git_succeeded, git_summary) = tokio::task::block_in_place(|| target_git::execute(journal, &mut record, None));
                     CommandOutput::TargetGit { git_succeeded, git_summary }
@@ -977,6 +1009,10 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 }
             });
             tokio::task::block_in_place(|| journal.save(&record))?;
+            if startup.enabled() && record.command.kind == CommandKind::PrepareWorkspace {
+                eprintln!("direct_start event=workspace_result stream={} command={} pass_ms={} at_ms={}",
+                    record.command.stream_id, record.command.id, pass_started.elapsed().as_millis(), startup::unix_ms());
+            }
         }
         report(client, journal, registration, record, args).await?;
         Ok(true)
@@ -1290,6 +1326,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
     let instance_id = args.instance_id.unwrap_or_else(InstanceId::new);
     let mut registration: Option<heartbeat::Lease> = None;
     let health = health::Health::default();
+    let startup_readiness = startup::Readiness::default();
     let mut next_delivery = 0;
     let mut live_output = std::collections::HashMap::new();
     let mut waiting_for_registration = false;
@@ -1454,6 +1491,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     &mut next_cleanup,
                     &mut next_delivery,
                     &health,
+                    &startup_readiness,
                     &mut live_output,
                 )
                 .await;
@@ -1527,7 +1565,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     }
                 }
                 if command_result.is_ok() && check_publication {
-                    if matches!(command_result, Ok(false)) && args.managed_opencode.is_some() {
+                    if matches!(command_result, Ok((false, _))) && args.managed_opencode.is_some() {
                         if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(8),
                             draft_reset::step(&client, &journal, &args, current.registration_id)).await
                         {
@@ -1617,10 +1655,10 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                         }
                     }
                 } else {
-                    delay = if matches!(command_result, Ok(true)) {
+                    delay = if matches!(command_result, Ok((true, false))) {
                         Duration::from_secs(1)
                     } else {
-                        Duration::ZERO // Idle polling already waited on Factory.
+                        Duration::ZERO // Idle long-poll or freshly queued Direct agent.
                     };
                 }
             }

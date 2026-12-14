@@ -103,17 +103,45 @@ impl std::fmt::Display for RemoteAccessDenied {
 }
 impl std::error::Error for RemoteAccessDenied {}
 
+type StateMap = std::collections::BTreeMap<String, String>;
+
+/// One location snapshot per pass, invalidated only by an attempted connection.
+pub(crate) struct Statuses<'a> {
+    client: &'a OpenCodeClient,
+    directory: &'a str,
+    allowed: &'a [String],
+    states: Option<StateMap>,
+}
+
+impl<'a> Statuses<'a> {
+    pub fn new(client: &'a OpenCodeClient, directory: &'a str, allowed: &'a [String]) -> Self {
+        Self { client, directory, allowed, states: None }
+    }
+
+    async fn get(&mut self) -> Result<&StateMap> {
+        if self.states.is_none() {
+            let states = self.client.local_mcp_statuses(self.directory).await?;
+            ensure!(states.keys().all(|name| self.allowed.contains(name)),
+                "OpenCode meldet nicht freigegebene MCPs in dieser Location");
+            self.states = Some(states);
+        }
+        Ok(self.states.as_ref().unwrap())
+    }
+}
+
 pub async fn prepare_remote(
-    client: &OpenCodeClient,
+    statuses: &mut Statuses<'_>,
     factory: &FactoryClient,
     registration: RegistrationId,
     command: &RunnerCommand,
-    directory: &str,
     names: &[String],
     retry: bool,
     replace: bool,
+    startup: &crate::startup::Updates,
 ) -> Result<Option<String>> {
-    let states = client.local_mcp_statuses(directory).await?;
+    if names.is_empty() { return Ok(None); }
+    let states = statuses.get().await?.clone();
+    let mut attempted = false;
     let mcps = &command
         .agent_spec
         .as_ref()
@@ -138,12 +166,15 @@ pub async fn prepare_remote(
             return Ok(Some(mcp.name.clone()));
         }
         let (url, token) = lease().await?;
-        client
-            .connect_remote_mcp(directory, name, &url, &token)
+        startup.show("mcp", &mcp.name);
+        attempted = true;
+        statuses.states = None;
+        statuses.client
+            .connect_remote_mcp(statuses.directory, name, &url, &token)
             .await?;
     }
-    if !names.is_empty() {
-        let statuses = client.local_mcp_statuses(directory).await?;
+    if attempted {
+        let statuses = statuses.get().await?;
         if let Some(mcp) = mcps.iter().zip(names).find_map(|(mcp, name)| {
             (statuses.get(name).map(String::as_str) != Some("connected")).then(|| mcp.name.clone())
         }) {
@@ -155,30 +186,120 @@ pub async fn prepare_remote(
 
 /// Returns the first incomplete connection. No tools are invoked here.
 pub async fn prepare(
-    client: &OpenCodeClient,
-    directory: &str,
+    statuses: &mut Statuses<'_>,
     mcps: &[LocalMcp],
     names: &[String],
     reconnect: bool,
+    startup: &crate::startup::Updates,
 ) -> Result<Option<String>> {
-    let states = client.local_mcp_statuses(directory).await?;
-    ensure!(
-        states.keys().all(|name| names.contains(name)),
-        "OpenCode meldet nicht freigegebene MCPs in dieser Location"
-    );
+    if names.is_empty() { return Ok(None); }
+    let states = statuses.get().await?.clone();
     for (mcp, name) in mcps.iter().zip(names) {
         let state = states.get(name).map(String::as_str);
         if state == Some("connected") {
             continue;
         }
-        if reconnect && state != Some("pending") {
-            if executable(&mcp.command) {
-                client
-                    .connect_local_mcp(directory, name, &mcp.command)
-                    .await?;
+        if reconnect && state != Some("pending") && executable(&mcp.command) {
+            startup.show("mcp", &mcp.name);
+            statuses.states = None;
+            statuses.client
+                .connect_local_mcp(statuses.directory, name, &mcp.command)
+                .await?;
+            let states = statuses.get().await?;
+            if let Some(waiting) = mcps.iter().zip(names).find_map(|(mcp, name)| {
+                (states.get(name).map(String::as_str) != Some("connected")).then(|| mcp.name.clone())
+            }) {
+                return Ok(Some(waiting));
             }
+            return Ok(None);
         }
         return Ok(Some(mcp.name.clone()));
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{extract::Request, response::IntoResponse, Json, Router};
+    use factory_core::{CommandId, RunnerId, StreamId};
+    use serde_json::json;
+    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}};
+
+    #[tokio::test]
+    async fn local_and_remote_share_one_snapshot_but_remote_access_is_revalidated() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let leases = Arc::new(AtomicUsize::new(0));
+        let allowed = Arc::new(AtomicBool::new(true));
+        let runner = RunnerId::new();
+        let id = CommandId::new();
+        let command: RunnerCommand = serde_json::from_value(json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
+            "kind":"run_agent","state":"accepted","created_unix_ms":1,
+            "agent_spec":{"profile":{"provider_id":"test","model_id":"test","toolchain":"","start_command":"","test_command":""},"prompt":"test",
+                "remote_mcps":[{"id":"github","name":"GitHub","revision":1}]}
+        })).unwrap();
+        let local = LocalMcp { id: "local".into(), name: "Local".into(),
+            command: vec![std::env::current_exe().unwrap().to_string_lossy().into()],
+            runners: vec![runner], all_runners: false, excluded_runners: Vec::new() };
+        let local_name = name(&local).unwrap();
+        let remote_name = remote_name(&command.agent_spec.as_ref().unwrap().remote_mcps[0]).unwrap();
+        let names = [local_name.clone(), remote_name.clone()];
+        let connected = Arc::new(AtomicBool::new(true));
+        let app = Router::new().fallback({
+            let (reads, leases, allowed, connected) = (reads.clone(), leases.clone(), allowed.clone(), connected.clone());
+            move |request: Request| {
+                let (reads, leases, allowed, connected, local, remote) =
+                    (reads.clone(), leases.clone(), allowed.clone(), connected.clone(), local_name.clone(), remote_name.clone());
+                async move {
+                    match request.uri().path() {
+                        "/api/mcp" => {
+                            reads.fetch_add(1, SeqCst);
+                            assert!(request.uri().query().unwrap_or_default().contains("prepared"));
+                            Json(json!({"location":{"directory":"/prepared"},"data":[
+                                {"name":local,"status":{"status":if connected.load(SeqCst) {"connected"} else {"disabled"}}},
+                                {"name":remote,"status":{"status":"connected"}}
+                            ]})).into_response()
+                        }
+                        path if path.ends_with("/mcp/github") => {
+                            leases.fetch_add(1, SeqCst);
+                            if allowed.load(SeqCst) {
+                                Json(json!({"path":format!("/mcp-runtime/{runner}/{id}/github"),"token":"a".repeat(64)})).into_response()
+                            } else { axum::http::StatusCode::FORBIDDEN.into_response() }
+                        }
+                        path if path == format!("/api/experimental/mcp/{local}") => {
+                            connected.store(true, SeqCst);
+                            axum::http::StatusCode::NO_CONTENT.into_response()
+                        }
+                        _ => axum::http::StatusCode::NOT_FOUND.into_response(),
+                    }
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = OpenCodeClient::from_credentials(url.clone(), "test".into()).unwrap();
+        let factory = FactoryClient::new(&url, &"a".repeat(32)).unwrap();
+        let registration = RegistrationId::new();
+        let startup = crate::startup::Updates::default();
+        let mut empty = Statuses::new(&client, "/prepared", &[]);
+        assert_eq!(prepare(&mut empty, &[], &[], true, &startup).await.unwrap(), None);
+        assert_eq!(prepare_remote(&mut empty, &factory, registration, &command, &[], true, false, &startup).await.unwrap(), None);
+        let mut statuses = Statuses::new(&client, "/prepared", &names);
+        assert_eq!(reads.load(SeqCst), 0);
+        assert_eq!(prepare(&mut statuses, std::slice::from_ref(&local), &names, true, &startup).await.unwrap(), None);
+        assert_eq!(prepare_remote(&mut statuses, &factory, registration, &command, &names[1..], true, false, &startup).await.unwrap(), None);
+        assert_eq!(reads.load(SeqCst), 1);
+        assert_eq!(leases.load(SeqCst), 1);
+        connected.store(false, SeqCst);
+        allowed.store(false, SeqCst);
+        let mut statuses = Statuses::new(&client, "/prepared", &names);
+        assert_eq!(prepare(&mut statuses, &[local], &names, true, &startup).await.unwrap(), None);
+        let denied = prepare_remote(&mut statuses, &factory, registration, &command, &names[1..], true, false, &startup).await.unwrap_err();
+        assert!(denied.is::<RemoteAccessDenied>());
+        assert_eq!(reads.load(SeqCst), 3, "retry pass plus one refresh after the local connection");
+        assert_eq!(leases.load(SeqCst), 2);
+        server.abort();
+    }
 }
