@@ -574,7 +574,6 @@ pub struct App {
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
     pub(crate) session_attachment_target: Option<(CommandId, RequestId)>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
-    pub(crate) rejected_session_prompts: BTreeMap<(CommandId, u64), crate::conversation::SubmittedPrompt>,
     reported_session_failures: BTreeSet<CommandId>,
     pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
@@ -772,7 +771,6 @@ impl App {
             session_prompts: BTreeMap::new(),
             session_attachment_target: None,
             queued_session_prompts: BTreeMap::new(),
-            rejected_session_prompts: BTreeMap::new(),
             reported_session_failures: BTreeSet::new(),
             confirmed_session_prompts: BTreeMap::new(),
             local_runners_busy: false,
@@ -1018,7 +1016,6 @@ impl App {
         self.events_loading = false;
         self.tabs.clear();
         self.queued_session_prompts.clear();
-        self.rejected_session_prompts.clear();
         self.reported_session_failures.clear();
         for (_, composer) in std::mem::take(&mut self.session_prompts) { composer.persist(self); }
         self.active_tab = 0;
@@ -3431,8 +3428,10 @@ impl App {
                                     && request.body["request_id"] == serde_json::json!(receipt.request_id) => {
                                     if request.server == self.server {
                                         if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
-                                            prompt.native_message_id = Some(queued_prompt_message_id(receipt.request_id));
-                                            prompt.steering = Some((receipt.command_id, receipt.request_id));
+                                             if !receipt.continuation {
+                                                 prompt.native_message_id = Some(queued_prompt_message_id(receipt.request_id));
+                                                 prompt.steering = Some((receipt.command_id, receipt.request_id));
+                                             }
                                             self.queued_session_prompts.insert((receipt.root, id), (None, Some(receipt.command_id), prompt));
                                         }
                                     }
@@ -3625,13 +3624,7 @@ impl App {
                         }
                     }
                     if let Err(error) = &result {
-                        if let Some((request, target)) = self.settings.pending.iter().find(|r| r.id == id)
-                            .and_then(|r| session_prompt_target(r).map(|(target, _)| (r, target))) {
-                            if !error.uncertain && request.server == self.server {
-                                if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
-                                    self.rejected_session_prompts.insert((target, id), prompt);
-                                }
-                            }
+                        if let Some(request) = self.settings.pending.iter().find(|r| r.id == id && session_prompt_target(r).is_some()) {
                             self.action_errors.push((crate::overview::now_ms(), format!("Session-Prompt ({} · {}): {}", request.server, request.path, error.message)));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                             if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {

@@ -1382,7 +1382,7 @@ impl TaskDialog {
                 app.project_notice(ToastKind::Error, Some(self.draft.project), error);
             } else {
                 self.persist(app);
-                let body = if let Some((_, selection)) = direct.as_ref().filter(|_| !native_queue) {
+                 let mut body = if let Some((_, selection)) = direct.as_ref().filter(|_| !native_queue) {
                     json!(factory_protocol::directs::PromptDirect {
                         request_id: self.id, prompt: self.draft.prompt.clone(),
                         selection: selection.clone(), images: self.draft.images.clone(), files: self.draft.files.clone(),
@@ -1391,7 +1391,11 @@ impl TaskDialog {
                     request_id: self.id, prompt: self.draft.prompt.clone(),
                     images: self.draft.images.clone(), files: self.draft.files.clone(),
                 }) };
-                self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path.clone(), body));
+                 if native_queue && direct.is_none() && app.snapshot.as_deref().is_some_and(|s|
+                     server_supports(s, SESSION_PROMPT_CONTINUATION_CAPABILITY)) {
+                     body["allow_continuation"] = json!(true);
+                 }
+                 self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path.clone(), body));
                 submitted = self.request;
                 if let Some(tab) = app.tabs.iter_mut().find(|tab| tab.root == native_root.unwrap_or(root)) {
                      if let Some((intent, _)) = reopen { tab.intent = Some(intent); }

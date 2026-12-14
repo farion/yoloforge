@@ -282,6 +282,13 @@ final class Api {
                             return JSONObject.NULL;
                     }catch(Exception ignored){/* Keep the original HTTP failure. */}
                 }
+                if((status==400||status==409)&&"POST".equals(method)&&path.matches("/v1/commands/[^/]+/(queued|manual)-prompt")){
+                    String detail="";
+                    try(InputStream error=connection.getErrorStream()){
+                        if(error!=null)detail=new JSONObject(new String(read(error,4096),StandardCharsets.UTF_8)).optString("message");
+                    }catch(Exception ignored){/* Keep the original HTTP failure. */}
+                    if(!detail.isBlank())throw new HttpFailure(status,detail);
+                }
                 throw new HttpFailure(status);
             }
             int limit=path.equals(VIEW_PATH)?200_000:16 * 1024 * 1024;
@@ -305,5 +312,6 @@ final class Api {
     static final class HttpFailure extends Exception {
         final int status;
         HttpFailure(int status) { super("Factory HTTP " + status + (status == 401 ? ": Anmeldung widerrufen/ungueltig" : "")); this.status = status; }
+        HttpFailure(int status,String detail) { super(detail); this.status=status; }
     }
 }

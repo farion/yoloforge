@@ -436,6 +436,7 @@ Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false }
 Column { path:&["request_id"],name:"request_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["command_id"],name:"command_id",kind:Kind::Text,source:Some("command_id"),scope:true },
 Column { path:&["root"],name:"root",kind:Kind::Text,source:None,scope:false },
+Column { path:&["continuation"],name:"continuation",kind:Kind::Boolean,source:None,scope:false },
 ]},
 Table { name:"history_steer_session_prompt", parent:None, path:&[],depth:0, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },

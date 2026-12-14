@@ -2361,7 +2361,7 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
         let request_id = serde_json::from_value(pending.body["request_id"].clone()).unwrap();
         messages.push(queued_prompt_message_id(request_id));
         requests.push(request_id);
-        let receipt = QueuedPromptReceipt { request_id, root, command_id: root };
+        let receipt = QueuedPromptReceipt { request_id, root, command_id: root, continuation: false };
         app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(receipt))));
         app.receive();
         assert!(app.settings.pending.is_empty());
@@ -2382,6 +2382,32 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining.values().next().unwrap().0.native_message_id.as_ref(), Some(&messages[1]));
     assert_eq!(app.snapshot.as_ref().unwrap().tickets.len(), 1);
+}
+
+#[test]
+fn queued_session_prompt_continuation_is_replaced_by_the_next_turns_archived_message() {
+    let mut app = fixture();
+    let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
+    app.open_session(app.settings.project.unwrap(), root);
+    let request_id = RequestId::new();
+    let prompt = "Follow-up while OpenCode is finishing";
+    let request = app.write("Session prompten", "POST", format!("/v1/commands/{root}/queued-prompt"),
+        json!({"request_id": request_id, "prompt": prompt, "allow_continuation": true}));
+    let command_id = CommandId::new();
+    app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(QueuedPromptReceipt {
+        request_id, command_id, root, continuation: true,
+    }))));
+    app.receive();
+    assert!(app.settings.pending.is_empty());
+    let submitted = app.submitted_session_prompts(0);
+    let (entry, marker) = &submitted[&request];
+    assert_eq!(*marker, crate::conversation::PENDING_PROMPT_MARKER);
+    assert!(entry.steering.is_none());
+    app.tabs[0].archives.insert(command_id, vec![Arc::new(ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+        message: json!({"id": agent_message_id(command_id), "type": "user", "text": prompt}),
+    })]);
+    assert!(app.submitted_session_prompts(0).is_empty());
 }
 
 #[test]
@@ -2411,7 +2437,7 @@ fn queued_session_prompt_is_rendered_in_the_transcript_before_archive_arrives() 
 
 #[test]
 fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
-    use crate::{app::{BLUE, RED}, backend::{ArchiveRead, Event}};
+    use crate::{app::BLUE, backend::{ArchiveRead, Event}};
     let mut app = fixture();
     Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -2508,8 +2534,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     app.receive();
     let (text, markers) = render(&mut app, vec![]);
     assert!(app.submitted_session_prompts(0).is_empty());
-    assert_eq!(markers, [BLUE, RED]);
-    assert!(text.iter().any(|line| line == "Nicht angenommener Prompt"), "{text:?}");
+    assert_eq!(markers, [BLUE]);
     assert!(!text.iter().any(|line| line == crate::tr!("Fehlgeschlagen")));
     assert_eq!(app.notices.len(), notices + 2);
     assert_eq!(app.notices.last().unwrap().0, crate::tr!("Session-Prompt nicht gesendet: {}", "Request rejected"));
