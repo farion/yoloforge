@@ -438,9 +438,9 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
     let context = s.intent_context(ticket.id, None).unwrap();
     assert_review(&context.commands);
     assert!(context.streams.iter().any(|stream| stream.id == review.stream_id));
-    let view = |id| s.desktop_view(&desktop_reads::ViewQuery {
+    let view = |id| s.desktop_view_with_online(&desktop_reads::ViewQuery {
         view: "intent".into(), project: Some(project.id), intent: Some(id), ..Default::default()
-    }).unwrap();
+    }, &[]).unwrap();
     assert_review(&view(ticket.id).snapshot.commands);
     assert!(!view(normal.id).snapshot.commands.iter().any(|c| c.id == review.id));
     assert!(!s.intent_context(normal.id, None).unwrap().commands.iter().any(|c| c.id == review.id));
