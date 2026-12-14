@@ -639,8 +639,6 @@ pub struct App {
     pub(crate) unread_notifications_before: Option<u64>,
     pub(crate) unread_notifications_loading: bool,
     pub(crate) show_unread_notifications: bool,
-    pub notification_states_loading: bool,
-    pub notification_states_updated: Option<Instant>,
     pub notification_error: Option<String>,
     pub unread: u64,
     pub notification_before: Option<u64>,
@@ -827,8 +825,6 @@ impl App {
             unread_notifications_before: None,
             unread_notifications_loading: false,
             show_unread_notifications: false,
-            notification_states_loading: false,
-            notification_states_updated: None,
             notification_error: None,
             unread: 0,
             notification_before: None,
@@ -1005,8 +1001,6 @@ impl App {
         self.unread_notifications.clear();
         self.unread_notifications_before = None;
         self.unread_notifications_loading = false;
-        self.notification_states_loading = false;
-        self.notification_states_updated = None;
         self.events.clear();
         self.log_view = Default::default();
         self.event_cursor = 0;
@@ -2939,7 +2933,6 @@ impl App {
                     if result.is_ok() && self.settings.pending.iter().any(|r| r.id==id && r.server==self.server
                         && matches!(r.path.as_str(),"/v1/notifications/read"|"/v1/notifications/read-all")) {
                         self.backend.invalidate_notification_reads();
-                        self.notification_states_loading=false;
                         self.unread_notifications_loading=false;
                     }
                     if self.settings.pending.iter().any(|r| r.id==id && r.server==self.server
