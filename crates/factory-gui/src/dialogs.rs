@@ -115,6 +115,11 @@ impl RunnerEditor {
                 ui.label(&self.metadata);
                 let runner = app.header_presence.as_ref().and_then(|presence| presence.runners.iter().find(|r| r.id == self.id))
                     .or_else(|| app.snapshot.as_ref().and_then(|snapshot| snapshot.runners.iter().find(|r| r.id == self.id)));
+                if let Some(error) = runner.and_then(|runner| runner.resources.as_ref())
+                    .and_then(|resources| resources.workspace_error.as_deref()) {
+                    ui.colored_label(RED, crate::tr!("Arbeitsbereich nicht verfügbar"));
+                    ui.add(egui::Label::new(egui::RichText::new(error).color(RED)).wrap());
+                }
                 let issues = runner.map_or(self.issues.as_slice(), |runner| runner.issues.as_slice());
                 if !issues.is_empty() {
                     ui.colored_label(RED, crate::tr!("Fehlerhaft"));
