@@ -2,10 +2,8 @@
 """Verify an exact Git commit before tagging, without starting a test database."""
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
-import tempfile
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]

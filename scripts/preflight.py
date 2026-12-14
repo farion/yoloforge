@@ -146,12 +146,12 @@ def run_checks(source, scopes, target, env):
 def run_quick(source, env):
     """Syntax/contracts only: no compilation, network, JVM, or test services."""
     import tomllib
-    files = []
-    for directory, dirs, names in os.walk(source):
-        dirs[:] = [name for name in dirs if name not in {
-            ".git", "target", "build", ".gradle", ".venv", "node_modules", "__pycache__",
-        }]
-        files.extend(Path(directory) / name for name in names)
+    if (source / ".git").exists():
+        tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=source).decode().split("\0")
+        files = [source / name for name in tracked if name and (source / name).is_file()]
+    else:
+        # An immutable git archive contains only versioned files.
+        files = [path for path in source.rglob("*") if path.is_file()]
     for path in files:
         if path.suffix == ".py":
             ast.parse(path.read_bytes(), filename=str(path))
