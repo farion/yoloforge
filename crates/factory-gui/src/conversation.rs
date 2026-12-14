@@ -226,9 +226,35 @@ pub fn ordered_messages(
     }
     let mut ordered: Vec<_> = latest.into_iter().map(|(key, entry)| (first_seen[&key], entry)).collect();
     ordered.sort_by_key(|(sequence, _)| *sequence);
-    // The archive position is the source order. Native clocks can be absent,
-    // revised, or from a different host; never use them to reshuffle the log.
+    // Keep archive order by default. Not every native row has a reliable clock.
     ordered.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// A live sample can archive a reply before its prompt is captured. Repair
+/// only Factory user messages with an earlier native timestamp than the
+/// adjacent reply, without moving other rows or changing the archive cursor.
+pub(crate) fn place_direct_prompts(entries: &mut [(CommandId, Arc<ArchivedMessage>)]) {
+    let created = |row: &Value| row.pointer("/time/created").and_then(Value::as_f64)
+        .filter(|time| time.is_finite() && *time > 0.0);
+    for index in 0..entries.len() {
+        let prompt = &entries[index].1.message;
+        if prompt["type"] != "user" || !prompt["id"].as_str().is_some_and(|id| id.starts_with("msg_factory_")) {
+            continue;
+        }
+        let Some(time) = created(prompt) else { continue; };
+        let mut position = index;
+        for previous in (0..index).rev() {
+            let row = &entries[previous].1.message;
+            match row["type"].as_str() {
+                Some("assistant") if created(row).is_some_and(|start| start > time) => position = previous,
+                Some("idle") if created(row).is_some_and(|start| start > time) => {},
+                _ => break,
+            }
+        }
+        if position != index {
+            entries[position..=index].rotate_right(1);
+        }
+    }
 }
 
 /// A durable manual request must not disappear when its turn settles before
@@ -3224,6 +3250,34 @@ mod tests {
                     "text":format!("input-{sequence}"),"time":{"created":time}})})));
         let rows=ordered_messages(entries,false,None);
         assert_eq!(rows.iter().map(|(_,entry)|entry.sequence).collect::<Vec<_>>(),vec![10,11,12]);
+    }
+
+    #[test]
+    fn direct_places_a_late_archived_prompt_before_its_reply_only() {
+        let command = CommandId::new();
+        let prompt = factory_protocol::queued_prompt_message_id(factory_core::RequestId::new());
+        let messages = [
+            ("assistant", "previous", Some(10.0)),
+            ("idle", "previous-end", Some(20.0)),
+            ("assistant", "tools", Some(30.0)),
+            ("assistant", "reply", Some(40.0)),
+            ("idle", "end", Some(50.0)),
+            ("user", &prompt, Some(21.5)),
+            ("assistant", "same-time", Some(60.0)),
+            ("user", "msg_factory_tied", Some(60.0)),
+            ("assistant", "missing-clock", None),
+            ("user", "msg_factory_later", Some(70.0)),
+            ("assistant", "unrelated", Some(90.0)),
+            ("user", "native", Some(80.0)),
+        ];
+        let mut rows = ordered_messages(messages.into_iter().enumerate().map(|(index, (kind, id, time))| {
+            (command, Arc::new(ArchivedMessage {sequence: index as u64 + 1, sample_revision: 1,
+                captured_unix_ms: 100, message: json!({"id":id,"type":kind,"time":{"created":time}})}))
+        }), false, None);
+        place_direct_prompts(&mut rows);
+        assert_eq!(rows.iter().map(|(_, entry)|entry.sequence).collect::<Vec<_>>(),
+            vec![1, 2, 6, 3, 4, 5, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(rows[2].1.message["id"], prompt);
     }
 
     #[test]

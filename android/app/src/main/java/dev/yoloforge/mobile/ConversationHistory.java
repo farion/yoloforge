@@ -334,4 +334,33 @@ final class ConversationHistory {
         rows.sort(Comparator.comparingLong(Message::position));
         return rows;
     }
+
+    private static double created(JSONObject message){
+        JSONObject time=message.optJSONObject("time");
+        return time!=null&&time.opt("created") instanceof Number value?value.doubleValue():Double.NaN;
+    }
+
+    // Archive positions reflect first capture, which can lag behind a reply.
+    // Keep the correction in the display list, not the paged archive window.
+    static List<Message> placeDirectPrompts(List<Message> messages){
+        List<Message> rows=new ArrayList<>(messages);
+        for(int index=0;index<rows.size();index++){
+            Message prompt=rows.get(index);
+            JSONObject value=prompt.value();
+            if(!"user".equals(value.optString("type"))||!value.optString("id").startsWith("msg_factory_"))continue;
+            double time=created(value);
+            if(!Double.isFinite(time)||time<=0)continue;
+            int position=index;
+            for(int previous=index-1;previous>=0;previous--){
+                JSONObject row=rows.get(previous).value();
+                double start=created(row);
+                if(!Double.isFinite(start)||start<=time)break;
+                String type=row.optString("type");
+                if("assistant".equals(type))position=previous;
+                else if(!"idle".equals(type))break;
+            }
+            if(position!=index){rows.remove(index);rows.add(position,prompt);}
+        }
+        return rows;
+    }
 }
