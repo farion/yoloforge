@@ -302,31 +302,44 @@ async fn commands(
     health: &health::Health,
     startup_readiness: &startup::Readiness,
     live_output: &mut std::collections::HashMap<CommandId, factory_opencode::LiveOutput>,
-) -> Result<(bool, bool)> {
-    let pending = client.pending_wait(args.id, registration, 10).await?;
+    startup_followup: Option<StreamId>,
+) -> Result<(bool, Option<StreamId>)> {
+    // The Factory can queue the first agent in the workspace result transaction.
+    // Check once without waiting; if admission is blocked, resume normal polling.
+    let pending = client.pending_wait(args.id, registration, if startup_followup.is_some() { 0 } else { 10 }).await?;
     startup_readiness.retain(&pending);
     live_output.retain(|id, _| pending.iter().any(|command| command.id == *id));
     let mut deferred_archive = None;
     let mut dispatch = Ok(false);
-    let mut direct_workspace_ready = false;
     if !pending.is_empty() {
-        let index = *next_command % pending.len();
-        *next_command = next_command.wrapping_add(1);
+        let index = startup_followup.and_then(|stream| startup_followup_index(&pending, stream)).unwrap_or_else(|| {
+            let index = *next_command % pending.len();
+            *next_command = next_command.wrapping_add(1);
+            index
+        });
         let primary = &pending[index];
         let secondary = parallel_peer(journal, &pending, index);
+        let preparing_startup = startup_followup.is_none() && primary.kind == CommandKind::PrepareWorkspace
+            && factory_protocol::directs::startup_step(primary.agent_progress.as_ref()).is_some();
         let mut secondary_output = std::collections::HashMap::new();
         if let Some(peer) = secondary {
             if let Some(output) = live_output.remove(&peer.id) {
                 secondary_output.insert(peer.id, output);
             }
         }
-        let archive = match archive::backfill_candidate(journal) {
-            Ok(Some(record)) if [Some(primary), secondary].into_iter().flatten()
-                .any(|active| !independent_sessions(&record.command, active)) => {
-                deferred_archive = Some(record.command.id);
-                Ok(None)
+        let archive = if preparing_startup {
+            // Even an unrelated archive upload can keep the join open after Git
+            // has finished and the agent is already queued.
+            Ok(None)
+        } else {
+            match archive::backfill_candidate(journal) {
+                Ok(Some(record)) if [Some(primary), secondary].into_iter().flatten()
+                    .any(|active| !independent_sessions(&record.command, active)) => {
+                    deferred_archive = Some(record.command.id);
+                    Ok(None)
+                }
+                other => other,
             }
-            other => other,
         };
         let (first, second, archive) = tokio::join!(
             Box::pin(process_command(client, journal, args, registration, health, startup_readiness, live_output, primary.clone())),
@@ -343,14 +356,16 @@ async fn commands(
         // All lanes finish even if one fails. A lease error from either lane
         // must still reach the outer loop, rather than being hidden by a peer.
         dispatch = command_batch_result(first, second);
-        if dispatch.is_ok() {
-            direct_workspace_ready = [Some(primary), secondary].into_iter().flatten().any(|command|
-                command.kind == CommandKind::PrepareWorkspace
-                    && factory_protocol::directs::startup_step(command.agent_progress.as_ref()).is_some()
-                    && tokio::task::block_in_place(|| journal.record(command.id)).is_ok_and(|record|
-                        record.is_some_and(|record| record.reported && matches!(record.result, Some(CommandOutput::Workspace { .. })))));
-        }
         health.deferred("Session archive import", archive)?;
+        if preparing_startup {
+            if matches!(dispatch, Ok(true)) && tokio::task::block_in_place(|| journal.record(primary.id))?
+                .is_some_and(|record| record.reported && matches!(record.result, Some(CommandOutput::Workspace { .. })))
+            {
+                return Ok((true, Some(primary.stream_id)));
+            }
+            health.deferred("Session archive import",
+                archive::backfill(client, journal, args, registration).await)?;
+        }
     } else {
         health.deferred("Session archive import",
             archive::backfill(client, journal, args, registration).await)?;
@@ -364,7 +379,13 @@ async fn commands(
     // ordered, but do not put their network calls ahead of command pickup.
     let maintenance = command_maintenance(client, journal, args, registration, next_cleanup,
         next_delivery, health).await;
-    command_batch_result(dispatch, maintenance.map(|()| false)).map(|worked| (worked, direct_workspace_ready))
+    command_batch_result(dispatch, maintenance.map(|()| false)).map(|worked| (worked, None))
+}
+
+fn startup_followup_index(pending: &[RunnerCommand], stream: StreamId) -> Option<usize> {
+    pending.iter().position(|command| command.stream_id == stream
+        && command.state == CommandState::Pending && factory_protocol::directs::reports_agent_startup(command)
+        && command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_none()))
 }
 
 async fn command_maintenance(client: &FactoryClient, journal: &Journal, args: &Args,
@@ -482,6 +503,24 @@ mod dispatch_tests {
         progress.summary = agent::SESSION_CREATED_WITHOUT_PROMPT.into();
         command.agent_spec.as_mut().unwrap().role = "orchestrator".into();
         assert!(!continue_direct_start(&command, &progress, false));
+    }
+
+    #[test]
+    fn workspace_followup_picks_only_a_starting_agent_in_that_stream() {
+        let agent = direct();
+        let stream = agent.stream_id;
+        let mut unrelated = direct();
+        let mut workspace = agent.clone();
+        workspace.kind = CommandKind::PrepareWorkspace;
+        let mut accepted = agent.clone();
+        accepted.state = CommandState::Accepted;
+        assert_eq!(startup_followup_index(&[unrelated.clone(), workspace.clone(), accepted.clone(), agent.clone()], stream), Some(3));
+        assert_eq!(startup_followup_index(&[unrelated.clone(), workspace, accepted], stream), None);
+        unrelated.stream_id = stream;
+        unrelated.agent_spec.as_mut().unwrap().role = "implementer".into();
+        assert_eq!(startup_followup_index(std::slice::from_ref(&unrelated), stream), Some(0));
+        unrelated.agent_spec.as_mut().unwrap().discussion = true;
+        assert_eq!(startup_followup_index(&[unrelated], stream), None);
     }
 
     #[test]
@@ -1332,6 +1371,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
     let mut live_output = std::collections::HashMap::new();
     let mut waiting_for_registration = false;
     let mut next_command = 0;
+    let mut startup_followup = None;
     let mut next_cleanup = 0;
     let mut next_publication_recovery = 0usize;
     let mut next_publication_check = std::time::Instant::now();
@@ -1348,7 +1388,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
     loop {
         if let Some(child) = &mut managed_child {
             anyhow::ensure!(child.try_wait()?.is_none(), "Verwaltetes OpenCode wurde beendet");
-            if std::time::Instant::now() >= next_model_catalog {
+            if startup_followup.is_none() && std::time::Instant::now() >= next_model_catalog {
                 let settings = args.managed_opencode.as_deref().expect("managed settings");
                 let registration = args.opencode_registration.as_deref().expect("managed registration");
                 if managed_opencode::refresh(settings, registration, &args.server, args.allows_local_models()).await.is_err() {
@@ -1496,9 +1536,14 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     &health,
                     &startup_readiness,
                     &mut live_output,
+                    startup_followup.take(),
                 )
                 .await;
                 health.command("Command polling and maintenance", &command_result);
+                if let Ok((_, Some(stream))) = command_result {
+                    startup_followup = Some(stream);
+                    continue;
+                }
                  if std::time::Instant::now() >= next_presence {
                      if args.managed_opencode.is_some() && mcp_probe.as_ref().is_none_or(|task| task.is_finished()) {
                          let client = client.clone();
@@ -1658,10 +1703,10 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                         }
                     }
                 } else {
-                    delay = if matches!(command_result, Ok((true, false))) {
+                    delay = if matches!(command_result, Ok((true, _))) {
                         Duration::from_secs(1)
                     } else {
-                        Duration::ZERO // Idle long-poll or freshly queued Direct agent.
+                        Duration::ZERO // Idle long-poll.
                     };
                 }
             }

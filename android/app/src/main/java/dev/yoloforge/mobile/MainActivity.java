@@ -5138,7 +5138,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 transcript.setVisibility(!passive&&!integrator&&run==null&&reopeningPrompt==null&&!IntentFlow.permits(ticket,"reopen")?View.GONE:View.VISIBLE);
                 String status=flow.conversationStatus(run,ticket);
                 JSONObject namedIntent=ticket!=null?ticket:run==null?null:flow.sessionIntent(IntentFlow.root(run));
-                IntentFlow.PhaseStatus headerActivity=namedIntent!=null&&flow.conversationColor(run,ticket)==BLUE
+                String startup=online&&namedIntent!=null?flow.implementationStartupLabel(namedIntent):null;
+                boolean starting=startup!=null&&startup.equals(status);
+                IntentFlow.PhaseStatus headerActivity=starting?IntentFlow.PhaseStatus.WORKING:namedIntent!=null&&flow.conversationColor(run,ticket)==BLUE
                     ?flow.headerActivity(namedIntent,online,this::phaseTurnEnded):null;
                 bindIntentAcceptButton(titleAccept,flow,namedIntent);
                 String title=namedIntent==null?(run!=null?sessionTitle(run):"OpenCode"):IntentFlow.field(namedIntent,"intent_title");
@@ -5742,7 +5744,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject profile=IntentFlow.child(IntentFlow.spec(run),"profile");
                 String model=intentModel(profile,"provider_id");
                 String runner=IntentFlow.field(flow.runner(run),"name");
-                activityStatus.setText(model.isEmpty()?runner:runner.isEmpty()?model:model+" · "+runner);
+                String startup=online&&ticket!=null&&IntentFlow.field(ticket,"execution_command").equals(IntentFlow.field(run,"id"))
+                    ?flow.implementationStartupLabel(ticket):null;
+                activityStatus.setText(startup!=null?startup:model.isEmpty()?runner:runner.isEmpty()?model:model+" · "+runner);
                 activityStatus.setVisibility(composerVisible?View.VISIBLE:View.GONE);
                 thinking.display(online&&OpenCodeWorkingDots.isWorking(flow,run,follow,pending,submittedAnswers.keySet(),
                     sending||awaitingRun||reopeningPrompt!=null||follow&&"pending".equals(IntentFlow.field(deferred,"state"))),composerVisible);

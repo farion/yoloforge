@@ -343,6 +343,19 @@ pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
     } else { task_status(s, t) }
 }
 
+pub(crate) fn implementation_startup_label(s: &Snapshot, t: &Ticket) -> Option<String> {
+    if !matches!(t.status, TicketState::ImplementationPreparing | TicketState::ImplementationStarting | TicketState::InProgress) {
+        return None;
+    }
+    let c = s.commands.iter().find(|c| Some(c.id) == t.execution_command)?;
+    if c.kind != CommandKind::PrepareWorkspace || t.status != TicketState::ImplementationPreparing {
+        if !is_implementer(c) || !factory_protocol::directs::reports_agent_startup(c) { return None; }
+    }
+    if runner_offline_for_command(s, c) || session_status(s, c) != command_status(c) { return None; }
+    if c.state == CommandState::Pending { return Some(crate::tr!("Warte auf Runner").into()); }
+    crate::directs::startup_label(c)
+}
+
 pub fn task_runner_blocker(s: &Snapshot, t: &Ticket) -> Option<&'static str> {
     if t.status == TicketState::Draft || t.execution_command.is_some()
         || t.status != TicketState::WaitingRunner

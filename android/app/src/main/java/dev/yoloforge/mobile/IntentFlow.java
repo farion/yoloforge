@@ -757,6 +757,18 @@ final class IntentFlow {
             &&List.of("running","waiting_input","finalizing","succeeded").contains(phase(command));
     }
 
+    String implementationStartupLabel(JSONObject ticket){
+        IntentState status=state(ticket);
+        if(!List.of(IntentState.ImplementationPreparing,IntentState.ImplementationStarting,IntentState.InProgress).contains(status))return null;
+        JSONObject run=find("commands",field(ticket,"execution_command"));
+        boolean workspace="prepare_workspace".equals(field(run,"kind"))&&status==IntentState.ImplementationPreparing;
+        if(!workspace&&(!agent(run)||discussion(run)||!List.of("","implementer").contains(role(run))))return null;
+        String base=sessionStatus(run);
+        if("pending".equals(field(run,"state"))&&"Wartet auf Start".equals(base))return "Warte auf Runner";
+        if(!"accepted".equals(field(run,"state"))||!"starting".equals(phase(run))||!"Wird gestartet".equals(base))return null;
+        return directStartupLabel(field(child(run,"agent_progress"),"summary"));
+    }
+
     private String sessionStatus(JSONObject c,boolean discussion){
         for(JSONObject closed:list("session_closures"))if(root(c).equals(field(closed,"root_command_id")))return "Session geschlossen";
         for(JSONObject stopped:list("runtime_terminations"))if(field(c,"id").equals(field(stopped,"command_id")))return switch(field(stopped,"state")){
@@ -819,6 +831,8 @@ final class IntentFlow {
         };
     }
     String status(JSONObject ticket){
+        String startup=implementationStartupLabel(ticket);
+        if(startup!=null)return startup;
         return analyzing(ticket)&&"working".equals(state(ticket).pillStatus())?"Analysiere Intent":state(ticket).label(true);
     }
     static boolean activityFinished(JSONObject command){

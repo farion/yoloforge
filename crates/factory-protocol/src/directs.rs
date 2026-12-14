@@ -35,6 +35,11 @@ pub fn startup_progress(command: &RunnerCommand, step: &str, detail: &str) -> Ag
     }
 }
 
+pub fn reports_agent_startup(command: &RunnerCommand) -> bool {
+    command.kind == CommandKind::RunAgent && command.agent_spec.as_ref().is_some_and(|spec|
+        is_manual_role(&spec.role) || is_implementer(command) && !spec.discussion && !command.requires_target_git())
+}
+
 /// Late cosmetic updates cannot replace a delivered prompt, an error, or a terminal result.
 pub fn accepts_startup_step(command: &RunnerCommand, step: &str) -> bool {
     if command.state != CommandState::Accepted { return false; }
@@ -42,7 +47,7 @@ pub fn accepts_startup_step(command: &RunnerCommand, step: &str) -> bool {
     match command.kind {
         CommandKind::PrepareWorkspace => startup_step(current).is_some()
             && matches!(step, "clone" | "fetch" | "init_repository" | "worktree" | "harness"),
-        CommandKind::RunAgent => command.agent_spec.as_ref().is_some_and(|s| is_manual_role(&s.role))
+        CommandKind::RunAgent => reports_agent_startup(command)
             && current.is_none_or(|p| startup_step(Some(p)).is_some()
                 || p.phase == AgentPhase::Starting && matches!(p.summary.as_str(),
                     AGENT_START_GRANT | SESSION_CREATED_WITHOUT_PROMPT))
@@ -64,6 +69,11 @@ mod startup_tests {
         })).unwrap();
         assert!(accepts_startup_step(&command, "opencode"));
         assert!(!accepts_startup_step(&command, "clone"));
+        command.agent_spec.as_mut().unwrap().role = "implementer".into();
+        assert!(accepts_startup_step(&command, "mcp_wait"));
+        command.agent_spec.as_mut().unwrap().discussion = true;
+        assert!(!accepts_startup_step(&command, "opencode"));
+        command.agent_spec.as_mut().unwrap().discussion = false;
         let mut progress = startup_progress(&command, "session", "");
         progress.summary = AGENT_START_GRANT.into();
         command.agent_progress = Some(progress.clone());

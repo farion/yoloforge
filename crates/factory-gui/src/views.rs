@@ -978,6 +978,9 @@ impl App {
         }
         use factory_protocol::desktop_reads::TabSessionStatus;
         if !self.online { return crate::tab_activity::session_status(TabSessionStatus::Working, false); }
+        if let Some(step) = implementation_startup_label(snapshot, ticket) {
+            return crate::directs::activity(step, BLUE, true);
+        }
         let phase = run.map_or(Idle, |run| self.run_tab_status(snapshot, ticket, run, &[run]));
         match phase {
             Working(color) => design::SessionTabStatus { label: Some(label.into()), glyph: design::status_icon(color), color, working: true },
@@ -3400,6 +3403,11 @@ impl App {
         if direct_id.is_some() {
             let status = self.direct_tab_status(index);
             footer.status = status.label.map(|label| (label, status.color));
+        } else if let Some((snapshot, ticket)) = self.snapshot.as_deref().and_then(|snapshot|
+            self.tabs[index].intent.and_then(|id| snapshot.tickets.iter().find(|t| t.id == id)).map(|t| (snapshot, t))) {
+            if self.online && (execution.or(starting_execution)).is_some_and(|c| Some(c.id) == ticket.execution_command) {
+                footer.status = implementation_startup_label(snapshot, ticket).map(|label| (label.into(), BLUE));
+            }
         }
         // A second layout pass must not replay interaction with the question or composer.
         let passive_frame = ui.input(|input| !input.pointer.any_down()
@@ -4234,7 +4242,8 @@ fn analysis_gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
 }
 
 fn intent_status_badge(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket, animate: bool) {
-    design::status_badge(ui, task_display_status(snapshot, ticket).into(), intent_pill_color(ticket.status), animate);
+    let label = implementation_startup_label(snapshot, ticket).unwrap_or_else(|| task_display_status(snapshot, ticket).into());
+    design::status_badge(ui, label.into(), intent_pill_color(ticket.status), animate);
 }
 
 pub(crate) fn intent_pill_color(state: TicketState) -> egui::Color32 {

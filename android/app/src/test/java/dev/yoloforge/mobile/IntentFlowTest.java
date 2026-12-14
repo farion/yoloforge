@@ -266,6 +266,28 @@ public final class IntentFlowTest {
         assertEquals("Projekt-Engineer",flow.directTitle(direct));
     }
 
+    @Test public void implementationUsesOnlyTheAssignedCurrentStartupStep() throws Exception {
+        JSONObject ticket=new JSONObject().put("status","implementation_preparing").put("execution_command","run");
+        JSONObject run=new JSONObject("{\"id\":\"run\",\"kind\":\"prepare_workspace\",\"state\":\"pending\"}");
+        IntentFlow flow=new IntentFlow(new JSONObject().put("commands",new JSONArray().put(run)));
+        assertEquals("Warte auf Runner",flow.conversationStatus(null,ticket));
+        JSONObject progress=new JSONObject().put("phase","starting").put("summary","direct-start:fetch:");
+        run.put("state","accepted").put("agent_progress",progress);
+        assertEquals("Aktualisiere Git-Stand",flow.conversationStatus(null,ticket));
+        ticket.put("status","in_progress");
+        run.put("kind","run_agent").put("agent_spec",new JSONObject().put("role","implementer"));
+        progress.put("summary","direct-start:mcp_wait:GitHub");
+        assertEquals("Warte auf MCP: GitHub",flow.conversationStatus(run,ticket));
+        ticket.put("status","implementation_waiting_runner");
+        assertNull(flow.implementationStartupLabel(ticket));
+        ticket.put("status","in_progress");
+        progress.put("phase","running");
+        assertNull(flow.implementationStartupLabel(ticket));
+        progress.put("phase","starting");
+        ticket.put("execution_command","other");
+        assertNull(flow.implementationStartupLabel(ticket));
+    }
+
     @Test public void directActivityDistinguishesDeliveryWorkAndNativeCompletion() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject("{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");

@@ -114,33 +114,8 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     }
     if command.state == CommandState::Pending { return active(crate::tr!("Warte auf Runner")); }
     if command.state == CommandState::Accepted && !ended {
-        if let Some((step, detail)) = startup_step(command.agent_progress.as_ref()) {
-            let label = match step {
-                "clone" => crate::tr!("Klone Repository"),
-                "fetch" => crate::tr!("Aktualisiere Git-Stand"),
-                "init_repository" => crate::tr!("Initialisiere Repository"),
-                "worktree" => crate::tr!("Lege Worktree an"),
-                "harness" => crate::tr!("Richte OpenCode-Konfiguration ein"),
-                "runner" => crate::tr!("Warte auf Runner"),
-                "opencode" => crate::tr!("Prüfe OpenCode"),
-                "opencode_retry" => crate::tr!("OpenCode nicht erreichbar – erneuter Versuch"),
-                "session" => crate::tr!("Erstelle Session"),
-                "send" => crate::tr!("Sende Prompt an OpenCode"),
-                "mcp" => return activity(crate::tr!("Verbinde MCP: {}", detail), BLUE, true),
-                "mcp_wait" => return activity(crate::tr!("Warte auf MCP: {}", detail), BLUE, true),
-                _ => crate::tr!("Lade Startstatus …"),
-            };
-            return active(label);
-        }
-        if let Some(summary) = command.agent_progress.as_ref().filter(|p| p.phase == AgentPhase::Starting).map(|p| p.summary.as_str()) {
-            if let Some(name) = summary.strip_prefix("Wartet auf MCP: ") {
-                return activity(crate::tr!("Warte auf MCP: {}", name), BLUE, true);
-            }
-            if summary.starts_with("MCP-Verbindung wird erneut versucht:") || summary.starts_with("Wartet auf Factory-MCP-Freigabe:")
-                || summary.starts_with("Wartet auf Factory-Skill")
-                || matches!(summary, PROMPT_DELIVERY_WAIT | PROMPT_QUEUED_WAIT | PROMPT_HISTORY_WAIT) {
-                return activity(summary.to_owned(), BLUE, true);
-            }
+        if let Some(label) = startup_label(command) {
+            return activity(label, BLUE, true);
         }
     }
     match (command.state, command.agent_progress.as_ref().map(|p| p.phase)) {
@@ -167,6 +142,35 @@ impl Action {
             Self::Release => crate::tr!("Release anlegen"),
         }
     }
+}
+
+pub(crate) fn startup_label(command: &RunnerCommand) -> Option<String> {
+    let progress = command.agent_progress.as_ref().filter(|p|
+        command.state == CommandState::Accepted && p.phase == AgentPhase::Starting)?;
+    if let Some((step, detail)) = startup_step(Some(progress)) {
+        return Some(match step {
+            "clone" => crate::tr!("Klone Repository"),
+            "fetch" => crate::tr!("Aktualisiere Git-Stand"),
+            "init_repository" => crate::tr!("Initialisiere Repository"),
+            "worktree" => crate::tr!("Lege Worktree an"),
+            "harness" => crate::tr!("Richte OpenCode-Konfiguration ein"),
+            "runner" => crate::tr!("Warte auf Runner"),
+            "opencode" => crate::tr!("Prüfe OpenCode"),
+            "opencode_retry" => crate::tr!("OpenCode nicht erreichbar – erneuter Versuch"),
+            "session" => crate::tr!("Erstelle Session"),
+            "send" => crate::tr!("Sende Prompt an OpenCode"),
+            "mcp" => return Some(crate::tr!("Verbinde MCP: {}", detail)),
+            "mcp_wait" => return Some(crate::tr!("Warte auf MCP: {}", detail)),
+            _ => return None,
+        }.into());
+    }
+    let summary = progress.summary.as_str();
+    if let Some(name) = summary.strip_prefix("Wartet auf MCP: ") {
+        return Some(crate::tr!("Warte auf MCP: {}", name));
+    }
+    (summary.starts_with("MCP-Verbindung wird erneut versucht:") || summary.starts_with("Wartet auf Factory-MCP-Freigabe:")
+        || summary.starts_with("Wartet auf Factory-Skill")
+        || matches!(summary, PROMPT_DELIVERY_WAIT | PROMPT_QUEUED_WAIT | PROMPT_HISTORY_WAIT)).then(|| summary.to_owned())
 }
 
 pub(crate) fn accepts_actions(direct: &Direct) -> bool {
