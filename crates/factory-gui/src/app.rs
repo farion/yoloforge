@@ -3479,6 +3479,7 @@ impl App {
                                     }
                                 }
                             }
+                            Ok(_) if request.server != self.server && request.path.ends_with("/archive") => {}
                             Ok(value) => {
                                 if let Ok(direct) = serde_json::from_value::<directs::Direct>(value.clone()) {
                                     if let Some(s) = &mut self.snapshot {
@@ -3491,6 +3492,9 @@ impl App {
                                              self.sessions_closed = false;
                                          }
                                          self.open_direct(&direct);
+                                     } else if request.path == format!("/v1/directs/{}/archive", direct.id)
+                                         && direct.state == directs::DirectState::Archived {
+                                         task_notice = Some(crate::tr!("Direct archiviert.").into());
                                      } else if request.path.ends_with("/prompt") {
                                         if request.server == self.server {
                                              if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {

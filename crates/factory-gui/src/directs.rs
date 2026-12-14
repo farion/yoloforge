@@ -205,11 +205,31 @@ pub(crate) fn busy(s: &Snapshot, direct: &Direct) -> bool {
         .is_none_or(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted)))
 }
 
-pub(crate) fn delete_blocker(app: &App, s: &Snapshot, direct: &Direct) -> Option<&'static str> {
+fn lifecycle_pending(app: &App, direct: &Direct) -> bool {
     let path = format!("/v1/directs/{}",direct.id);
-    design::offline(app.online).or(design::incompatible(!server_supports(s,DELETE_CAPABILITY)))
-        .or(design::pending(pending(app,&path) || pending(app,&format!("{path}/prompt"))))
+    pending(app,&path) || pending(app,&format!("{path}/archive")) || pending(app,&format!("{path}/prompt"))
+        || direct.root_command_id.is_some_and(|root| pending(app,&format!("/v1/commands/{root}/queued-prompt")))
+}
+
+fn lifecycle_blocker(app: &App, s: &Snapshot, direct: &Direct, capability: &str) -> Option<&'static str> {
+    design::offline(app.online).or(design::incompatible(!server_supports(s,capability)))
+        .or(design::pending(lifecycle_pending(app,direct)))
         .or(busy(s,direct).then_some(crate::tr!("Warte, bis der laufende OpenCode-Turn beendet ist.")))
+}
+
+pub(crate) fn delete_blocker(app: &App, s: &Snapshot, direct: &Direct) -> Option<&'static str> {
+    lifecycle_blocker(app, s, direct, DELETE_CAPABILITY)
+}
+
+pub(crate) fn archive_blocker(app: &App, s: &Snapshot, direct: &Direct) -> Option<&'static str> {
+    (direct.state == DirectState::Archived).then_some(crate::tr!("Archiviert"))
+        .or_else(|| lifecycle_blocker(app, s, direct, ARCHIVE_CAPABILITY))
+}
+
+pub(crate) fn confirm_archive(app: &mut App, direct: &Direct) {
+    app.dialog = Some(Dialog::form(crate::tr!("Direct archivieren"),
+        crate::tr!("Diesen Direct archivieren? Verlauf und Arbeitsdateien bleiben erhalten. Die Session ist danach schreibgeschützt."),
+        "POST",format!("/v1/directs/{}/archive",direct.id),json!(SetDirectArchived {request_id:RequestId::new(), archived:true})));
 }
 
 pub(crate) fn confirm_delete(app: &mut App, direct: &Direct) {
@@ -328,10 +348,9 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
     footer: &mut crate::dialogs::SessionPromptFooter) -> Option<u64> {
     let s = app.snapshot.clone()?;
     if prompt_blocked || direct.state == DirectState::Archived { return None; }
-    let path = format!("/v1/directs/{}",direct.id);
     let busy = busy(&s,direct);
     let selection = initial_choices(None, app, index, direct);
-    let blocked = design::pending(pending(app, &path) || pending(app, &format!("{path}/prompt")))
+    let blocked = design::pending(lifecycle_pending(app, direct))
         .or((busy && !direct.root_command_id.is_some_and(|root| app.native_prompt_queue(root)))
             .then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
         .or((direct.selection.is_none() && selection.is_none()).then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")));
@@ -441,6 +460,9 @@ mod tests {
         assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(created.id));
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
         let trash_center = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-direct-trash"))).unwrap().center();
+        let archive_button = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-direct-archive"))).unwrap();
+        assert_ne!(trash_center(), archive_button().0.center());
+        assert!(!archive_button().1);
         let label = crate::tr!("Direct löschen");
         let reason = crate::tr!("Funktion deaktiviert: Serverversion inkompatibel");
         let text = crate::tests::hover_frame_text(&ctx, trash_center(), |events| draw(&mut app, events));
@@ -449,7 +471,25 @@ mod tests {
         let _ = draw(&mut app, crate::tests::click_events(trash_center()));
         assert!(app.dialog.is_none());
 
-        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(DELETE_CAPABILITY.into());
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.extend([DELETE_CAPABILITY.into(), ARCHIVE_CAPABILITY.into()]);
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        assert!(archive_button().1);
+        let _ = draw(&mut app, crate::tests::click_events(archive_button().0.center()));
+        let path = format!("/v1/directs/{}/archive", created.id);
+        assert!(matches!(app.dialog,Some(Dialog::Form(ref form)) if form.path == path));
+        assert!(!app.settings.pending.iter().any(|r| r.path == path));
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let confirm = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-direct-archive-confirm"))).unwrap();
+        let _ = draw(&mut app, crate::tests::click_events(confirm.center()));
+        let request = app.settings.pending.iter().find(|r| r.path == path).unwrap();
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.body["archived"], json!(true));
+        let request_id = request.id;
+        let created = Direct { state: DirectState::Archived, ..created };
+        app.backend.emit_for_test(crate::backend::Event::Request(request_id, Ok(json!(created))));
+        app.receive();
+        assert_eq!(app.snapshot.as_ref().unwrap().directs.iter().find(|d| d.id == created.id).unwrap().state, DirectState::Archived);
+        assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(created.id));
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
         let text = crate::tests::hover_frame_text(&ctx, trash_center(), |events| draw(&mut app, events));
         assert_eq!(text.iter().filter(|line| line.as_str() == label).count(), 1, "{text:?}");
