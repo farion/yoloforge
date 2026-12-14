@@ -447,6 +447,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=116")?;
             version=116;
         }
+        if version == 116 {
+            tx.execute_batch(include_str!("../postgres/117_command_snapshot_bundles.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=117")?;
+            version=117;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
