@@ -421,14 +421,14 @@ public final class AppFlowTest {
             factory.reply(SNAPSHOT,200,sample.toString());
             click("Anmelden");click("Navigation öffnen");
             selectProject("Projekt auswählen","Anderes Projekt");
-            View chooser=projectSpinner("AND · Anderes Projekt");
+            Spinner chooser=projectSpinner("AND · Anderes Projekt");
             assertEquals("other",vault.get("project-choice:"+factory.endpoint()).getString("id"));
 
             instrument.runOnMainSync(chooser::performClick);
             var option=projectOption("AND · Anderes Projekt");
             instrument.runOnMainSync(()->{
                 assertNotSame(chooser.getRootView(),option.getRootView());
-                assertTrue(option.isChecked());
+                assertEquals(option.getText().toString(),chooser.getSelectedItem());
             });
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             waitForDetach(option);
@@ -458,8 +458,9 @@ public final class AppFlowTest {
             var logoOption=projectOption("Logoprojekt");
             var plainOption=projectOption("Testprojekt");
             instrument.runOnMainSync(()->{
-                assertNull(plainOption.getCompoundDrawablesRelative()[0]);
-                var drawable=(android.graphics.drawable.BitmapDrawable)logoOption.getCompoundDrawablesRelative()[0];
+                assertNull(((android.widget.ImageView)((ViewGroup)plainOption.getParent()).getChildAt(0)).getDrawable());
+                var drawable=(android.graphics.drawable.BitmapDrawable)((android.widget.ImageView)
+                    ((ViewGroup)logoOption.getParent()).getChildAt(0)).getDrawable();
                 assertNotNull(drawable);
                 assertEquals(image.getPixel(64,64),drawable.getBitmap().getPixel(64,64));
             });
@@ -470,6 +471,17 @@ public final class AppFlowTest {
                 assertEquals(image.getPixel(64,64),drawable.getBitmap().getPixel(64,64));
             });
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"LOGO")));
+            Spinner selected=projectSpinner("LOGO · Logoprojekt");
+            View add=waitView("Neuer Intent",false);
+            instrument.runOnMainSync(()->{
+                TextView title=(TextView)selected.getSelectedView();
+                var drawable=(android.graphics.drawable.BitmapDrawable)title.getCompoundDrawablesRelative()[0];
+                assertNotNull(drawable);
+                assertEquals(image.getPixel(64,64),drawable.getBitmap().getPixel(64,64));
+                ViewGroup row=(ViewGroup)add.getParent();
+                assertEquals("Intents",row.getContentDescription());
+                assertSame(add,row.getChildAt(row.getChildCount()-1));
+            });
             click("Neuer Intent");
             View heading=waitLabel("neuer Intent");
             View projectLogo=waitLabel("Projektlogo: Logoprojekt");
@@ -1973,15 +1985,15 @@ public final class AppFlowTest {
     }
     private void fill(String hint,String text)throws Exception {EditText view=(EditText)waitView(hint,true);instrument.runOnMainSync(()->view.setText(text));}
     private Spinner spinner(View view){if(view instanceof Spinner)return (Spinner)view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){Spinner found=spinner(group.getChildAt(i));if(found!=null)return found;}}return null;}
-    private android.widget.CheckedTextView projectOption(String name)throws Exception{
+    private TextView projectOption(String name)throws Exception{
         long deadline=SystemClock.uptimeMillis()+5000;
         do{
-            android.widget.CheckedTextView[] found={null};
+            TextView[] found={null};
             instrument.runOnMainSync(()->{
                 for(View window:WindowInspector.getGlobalWindowViews()){
                     if(window==activity.getWindow().getDecorView())continue;
                     View match=findProjectOption(window,name);
-                    if(match instanceof android.widget.CheckedTextView item){
+                    if(match instanceof TextView item){
                         var visible=new android.graphics.Rect();
                         if(item.getLocalVisibleRect(visible)&&visible.contains(item.getWidth()/2,item.getHeight()/2))found[0]=item;
                     }
@@ -1994,7 +2006,7 @@ public final class AppFlowTest {
     }
     private View findProjectOption(View view,String name){
         if(!view.isShown())return null;
-        if(view instanceof android.widget.CheckedTextView item){
+        if(view instanceof TextView item){
             String label=item.getText().toString();
             if(label.equals(name)||label.endsWith(" · "+name))return item;
         }

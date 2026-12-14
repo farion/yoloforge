@@ -421,13 +421,7 @@ impl App {
                                 design::disabled_tooltip(menu, design::offline(self.online))
                                     .on_hover_text(crate::tr!("Projektmenü"));
                             });
-                            ui.add_space(8.0);
-                            let project_logo = self.project().and_then(|p| p.logo.as_ref());
-                            if crate::project_logo::intent_button(ui, project_logo, self.settings.project.is_some()).clicked()
-                            {
-                                self.new_task();
-                            }
-                            ui.add_space(10.0);
+                             ui.add_space(8.0);
                             let selected_page = (self.active_tab == 0).then(|| self.page());
                             let reveal_selected = selected_page.is_some_and(|page| {
                                 ui.ctx().data_mut(|data| {
@@ -480,21 +474,31 @@ impl App {
                                        let selected = selected_page == Some(page);
                                        if page == Page::Overview {
                                             crate::overview::navigation(ui, selected, attention, self.factory_flow.animations_enabled())
-                                        } else if page == Page::Sessions {
-                                            let indicator = snapshot.as_deref().zip(self.settings.project)
-                                                .and_then(|(s, project)| crate::directs::navigation_indicator(
-                                                    s, project, self.online, self.navigation_counts.as_ref()));
-                                            let (row, rect) = design::navigation_row_with_trailing_action(
-                                                ui, page.icon(), page.title(), selected, indicator,
-                                                self.factory_flow.animations_enabled());
-                                           let reason = blocked.or(snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s)))
-                                               .or(self.settings.project.is_none().then_some(crate::tr!("Kein Projekt ausgewählt")));
-                                           let add = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui|
-                                                design::navigation_icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Neue manuelle Session"), reason)).inner;
-                                           if add.clicked() {
-                                               if let Some(project) = self.settings.project { crate::directs::create(self, project); }
-                                           }
-                                           row
+                                        } else if matches!(page, Page::Tasks | Page::Sessions) {
+                                             let (indicator, label, action_blocked) = if page == Page::Tasks {
+                                                 (None, crate::tr!("Neue Aufgabe"), None)
+                                             } else {
+                                                 let indicator = snapshot.as_deref().zip(self.settings.project)
+                                                     .and_then(|(s, project)| crate::directs::navigation_indicator(
+                                                         s, project, self.online, self.navigation_counts.as_ref()));
+                                                 (indicator, crate::tr!("Neue manuelle Session"),
+                                                     snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s)))
+                                             };
+                                             let (row, rect) = design::navigation_row_with_trailing_action(
+                                                 ui, page.icon(), page.title(), selected, &badges, indicator,
+                                                 self.factory_flow.animations_enabled());
+                                             let reason = blocked.or(action_blocked)
+                                                 .or(design::no_project(self.settings.project.is_none()));
+                                             let add = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui|
+                                                 design::navigation_icon_button(ui, egui_phosphor::regular::PLUS, label, reason)).inner;
+                                             if add.clicked() {
+                                                 if page == Page::Tasks {
+                                                     self.new_task();
+                                                 } else if let Some(project) = self.settings.project {
+                                                     crate::directs::create(self, project);
+                                                 }
+                                             }
+                                             row
                                        } else if page == Page::Synchronization && blocked.is_none() {
                                            crate::project_sync_view::navigation(ui, self, selected)
                                        } else if release_running {

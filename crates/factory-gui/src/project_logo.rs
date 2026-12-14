@@ -1,6 +1,6 @@
 //! Optional project artwork: bounded raster upload, retained form draft and square display.
-use crate::{app::BLUE, design};
-use egui::{Rect, Response, Ui};
+use crate::design;
+use egui::{AtomExt, Rect, Response, Ui};
 use factory_core::{Project, ProjectId, ProjectLogo, PROJECT_LOGO_SIDE};
 use serde_json::{json, Value};
 use std::{
@@ -10,8 +10,6 @@ use std::{
 };
 
 const SOURCE_LIMIT: u64 = 16 * 1024 * 1024;
-const LOGO_GAP: f32 = 8.0;
-const ACTION_HEIGHT: f32 = 55.0;
 
 #[derive(Default)]
 pub(crate) struct Picker {
@@ -244,72 +242,46 @@ pub(crate) fn project_picker(
     let anchor = ui.cursor().top();
     let room = (anchor - viewport.top())
         .max(viewport.bottom() - anchor - ui.spacing().interact_size.y);
-    egui::ComboBox::from_id_salt("project-select")
-        .width(width)
-        .height((room - 24.0).max(design::PICKER_ROW_HEIGHT))
+    let project = projects.iter().find(|p| Some(p.id) == *selected);
+    let title = project.map_or_else(|| crate::tr!("Projekt auswählen").into(), label);
+    let logo = project.and_then(|p| p.logo.as_ref())
+        .and_then(|logo| image_widget(ui.ctx(), logo, 24.0));
+    let text = title.clone().atom_shrink(true);
+    let button = match logo {
+        Some(logo) => egui::Button::new((logo, text)),
+        None => egui::Button::new(text),
+    };
+    let size = egui::vec2(width, ui.spacing().interact_size.y);
+    let trigger = ui.allocate_ui(size, |ui| {
+        ui.add(button.right_text(egui_phosphor::regular::CARET_DOWN).min_size(size).truncate())
+    }).inner.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(title);
+    egui::Popup::menu(&trigger)
+        .width(trigger.rect.width())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .wrap_mode(egui::TextWrapMode::Truncate)
-        .selected_text(projects.iter().find(|p| Some(p.id) == *selected)
-            .map_or_else(|| crate::tr!("Projekt auswählen").into(), label))
-        .show_ui(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            for project in projects {
-                let option = design::picker_row_with_logo(
-                    ui, &label(project), Some(project.id) == *selected, project.logo.as_ref(),
-                    attention(project.id).map(crate::overview::FactoryAttention::indicator), motion,
-                );
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| d.insert_temp(
-                    egui::Id::new(("test-project-picker-option", project.id)),
-                    (option.rect, ui.clip_rect()),
-                ));
-                if option.clicked() {
-                    *selected = Some(project.id);
-                    ui.close();
-                }
-            }
-        })
-        .response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-pub(crate) fn intent_button(ui: &mut Ui, image: Option<&ProjectLogo>, enabled: bool) -> Response {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = LOGO_GAP;
-        let width = ui.available_width();
-        let logo_rect = image.and_then(|image| show_image(ui, image, ACTION_HEIGHT));
-        let button_width = if logo_rect.is_some() {
-            width - ACTION_HEIGHT - LOGO_GAP
-        } else {
-            width
-        };
-        let label = egui::RichText::new(crate::tr!("Intent")).size(20.0).strong();
-        let text = egui::WidgetText::from(label.clone()).into_galley(
-            ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button,
-        );
-        let action = design::accent_button(
-            ui,
-            egui::Button::new(label)
-                .min_size(egui::vec2(button_width.max(1.0), ACTION_HEIGHT)),
-            design::no_project(!enabled),
-            BLUE.gamma_multiply(0.8),
-        );
-        let icon_anchor = action.rect.center() - egui::vec2(text.size().x / 2.0 + 6.0, 0.0);
-        let color = ui.style().interact(&action).text_color();
-        ui.painter().with_clip_rect(action.rect).text(
-            icon_anchor, egui::Align2::RIGHT_CENTER, egui_phosphor::regular::PLUS,
-            egui::FontId::proportional(20.0), color,
-        );
-        #[cfg(test)]
-        ui.ctx().data_mut(|data| {
-            data.insert_temp(
-                egui::Id::new("test-project-logo-action"),
-                (logo_rect, action.rect),
-            )
+        .show(|ui| {
+            ui.set_min_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .max_height((room - 24.0).max(design::PICKER_ROW_HEIGHT))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for project in projects {
+                        let option = design::picker_row_with_logo(
+                            ui, &label(project), Some(project.id) == *selected, project.logo.as_ref(),
+                            attention(project.id).map(crate::overview::FactoryAttention::indicator), motion,
+                        );
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| d.insert_temp(
+                            egui::Id::new(("test-project-picker-option", project.id)),
+                            (option.rect, ui.clip_rect()),
+                        ));
+                        if option.clicked() {
+                            *selected = Some(project.id);
+                            ui.close();
+                        }
+                    }
+                });
         });
-        action
-    })
-    .inner
+    trigger
 }
 
 #[cfg(test)]
@@ -356,53 +328,6 @@ mod tests {
     }
 
     #[test]
-    fn logo_and_intent_share_a_row_and_without_logo_the_button_keeps_its_full_width() {
-        let app = fixture();
-        let ctx = app.backend.context().clone();
-        let logo = logo();
-        let render = |logo: Option<&ProjectLogo>| {
-            let mut row = None;
-            let output = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.set_width(280.0);
-                    intent_button(ui, logo, true);
-                    row = ui.ctx().data_mut(|data| {
-                        data.get_temp::<(Option<Rect>, Rect)>(egui::Id::new(
-                            "test-project-logo-action",
-                        ))
-                    });
-                });
-            });
-            let (logo_rect, button) = row.unwrap();
-            let text_rect = |label| {
-                output.shapes.iter().find_map(|shape| match &shape.shape {
-                    egui::epaint::Shape::Text(text) if text.galley.job.text == label =>
-                        Some(Rect::from_min_size(text.pos, text.galley.size())),
-                    _ => None,
-                }).unwrap()
-            };
-            let label = text_rect(crate::tr!("Intent"));
-            let icon = text_rect(egui_phosphor::regular::PLUS);
-            assert!((label.center().x - button.center().x).abs() <= 1.0);
-            assert!(icon.right() < label.left());
-            (logo_rect, button)
-        };
-        let (_, plain) = render(None);
-        let (image, action) = render(Some(&logo));
-        let image = image.unwrap();
-        assert_eq!(image.size(), egui::vec2(55.0, 55.0));
-        assert!((image.center().y - action.center().y).abs() < 0.1);
-        assert!((action.left() - image.right() - LOGO_GAP).abs() < 0.1);
-        assert!((plain.right() - action.right()).abs() < 0.1);
-        assert!((plain.width() - action.width() - 55.0 - LOGO_GAP).abs() < 0.1);
-        assert!(render(Some(&ProjectLogo {
-            png_base64: "bad".into()
-        }))
-        .0
-        .is_none());
-    }
-
-    #[test]
     fn project_picker_uses_viewport_height_and_selects_an_inactive_row_with_logo_and_status() {
         for height in [300.0, 620.0] {
             let app = fixture();
@@ -429,7 +354,7 @@ mod tests {
                         else if id == projects[0].id { Some(crate::overview::FactoryAttention::Blocked) }
                         else { None }
                     }, false);
-                    picker.set((response.id, response.rect));
+                    picker.set((egui::Popup::default_response_id(&response), response.rect));
                 });
             });
             draw(vec![]);
@@ -472,8 +397,18 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             };
             draw(click_events(target));
+            assert!(!egui::Popup::is_id_open(&ctx, picker_id));
+            let output = draw(vec![]);
             assert_eq!(selected, Some(projects[7].id));
-            assert!(!egui::ComboBox::is_open(&ctx, picker_id));
+            let (_, selected_trigger) = picker.get();
+            assert_eq!(selected_trigger.x_range(), trigger.x_range());
+            let title = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if selected_trigger.contains(text.pos) && text.galley.text().ends_with("Project 7") => Some(text.pos),
+                _ => None,
+            }).unwrap();
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(image) if image.brush.is_some() && selected_trigger.contains_rect(image.rect)
+                    && image.rect.right() <= title.x && image.rect.size() == egui::Vec2::splat(24.0))));
         }
     }
 
@@ -553,18 +488,19 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].logo = Some(logo());
         // The real egui image loader decodes PNGs on a background thread.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        let (output, image) = loop {
+        let (output, image, title) = loop {
             let output = draw(&mut app);
-            let image = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(shape) if shape.brush.is_some() && shape.rect.size() == egui::vec2(24.0, 24.0) => Some(shape.rect),
+            let title: Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-intent-title"))).unwrap();
+            let image = output.shapes.iter().find_map(|item| match &item.shape {
+                egui::Shape::Rect(shape) if item.clip_rect.contains(title.center())
+                    && shape.brush.is_some() && shape.rect.size() == egui::vec2(24.0, 24.0) => Some(shape.rect),
                 _ => None,
             });
-            if let Some(image) = image { break (output, image); }
+            if let Some(image) = image { break (output, image, title); }
             assert!(std::time::Instant::now() < deadline, "The project logo was not painted");
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         assert!(!has_key(&output));
-        let title: Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-intent-title"))).unwrap();
         assert!(image.right() < title.left());
         assert!((image.center().y - title.center().y).abs() <= 1.0, "{image:?} vs {title:?}");
     }
