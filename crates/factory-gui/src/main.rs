@@ -31,6 +31,7 @@ mod overview;
 mod patch_view;
 mod persistence;
 mod project_settings;
+mod values_settings;
 mod releases;
 mod project_logo;
 mod skill_settings;

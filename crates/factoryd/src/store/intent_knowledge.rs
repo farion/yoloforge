@@ -34,7 +34,7 @@ impl Scope {
 // Dedicated controller streams do not authorize any knowledge about their own
 // checkout when the job is about a different stream. Resolve the persisted
 // workflow link instead; neither the model nor the Runner supplies scope IDs.
-fn scope(db: &Connection, command: CommandId) -> Result<Option<Scope>> {
+fn scope(db: &Connection, command: CommandId, require_knowledge: bool) -> Result<Option<Scope>> {
     let rows = db.prepare("WITH job AS (
         SELECT c.stream_id, a.role, a.review_of, a.review_source,
             sv.target_command_id AS supervised, q.command_id AS questioned,
@@ -70,9 +70,10 @@ fn scope(db: &Connection, command: CommandId) -> Result<Option<Scope>> {
     LEFT JOIN tickets t ON t.id=COALESCE(target.ticket,st.ticket_id)
     WHERE (target.role NOT IN ('reviewer','orchestrator-question','memorizer') OR target.source IS NOT NULL)
       AND (target.role <> 'orchestrator' OR target.ticket IS NOT NULL OR st.ticket_id IS NOT NULL)
-    LIMIT 2")?.query_map([command.to_string()], |r| Ok((
+      AND ($2::boolean OR NOT EXISTS (SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
+    LIMIT 2")?.query_map(params![command.to_string(), require_knowledge], |r| Ok((
         Scope { project: r.get(0)?, ticket: r.get(1)?, branch: r.get(3)? },
-        r.get::<_, bool>(2)?, r.get::<_, bool>(4)?, r.get::<_, bool>(5)?,
+        !require_knowledge || r.get::<_, bool>(2)?, r.get::<_, bool>(4)?, r.get::<_, bool>(5)?,
     )))?.collect::<pg::Result<Vec<_>>>()?;
     Ok(authorized_scope(rows))
 }
@@ -84,7 +85,7 @@ fn authorized_scope(rows: Vec<(Scope, bool, bool, bool)>) -> Option<Scope> {
     Some(Scope { project: scope.project.clone(), ticket: scope.ticket.clone(), branch: scope.branch.clone() })
 }
 
-fn active_root(db: &Connection, runner: RunnerId, command: CommandId) -> Result<Option<CommandId>> {
+pub(super) fn active_root(db: &Connection, runner: RunnerId, command: CommandId) -> Result<Option<CommandId>> {
     let root: Option<String> = db.query_row("SELECT COALESCE(a.continuation_root,c.id)
         FROM commands c JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
         JOIN active_projects p ON p.id=s.project_id
@@ -94,11 +95,20 @@ fn active_root(db: &Connection, runner: RunnerId, command: CommandId) -> Result<
     root.map(|id| id.parse().map_err(|_| StoreError::Internal)).transpose()
 }
 
-fn active_scope(db: &Connection, runner: RunnerId, command: CommandId) -> Result<Option<(CommandId, Scope)>> {
+fn active_scope_with_policy(db: &Connection, runner: RunnerId, command: CommandId, require_knowledge: bool) -> Result<Option<(CommandId, Scope)>> {
     let Some(root) = active_root(db, runner, command)? else { return Ok(None); };
-    let Some(current) = scope(db, command)? else { return Ok(None); };
-    if root != command && scope(db, root)?.as_ref() != Some(&current) { return Ok(None); }
+    let Some(current) = scope(db, command, require_knowledge)? else { return Ok(None); };
+    if root != command && scope(db, root, require_knowledge)?.as_ref() != Some(&current) { return Ok(None); }
     Ok(Some((root, current)))
+}
+
+fn active_scope(db: &Connection, runner: RunnerId, command: CommandId) -> Result<Option<(CommandId, Scope)>> {
+    active_scope_with_policy(db, runner, command, true)
+}
+
+pub(super) fn value_scope(db: &Connection, runner: RunnerId, command: CommandId) -> Result<Option<(CommandId, ProjectId)>> {
+    active_scope_with_policy(db, runner, command, false)?.map(|(root, scope)|
+        Ok((root, scope.project.parse().map_err(|_| StoreError::Internal)?))).transpose()
 }
 
 impl Store {

@@ -41,11 +41,29 @@ struct Keys {
 impl Gateway {
     pub fn open(path: &FsPath, must_exist: bool) -> anyhow::Result<Self> {
         let rng = SystemRandom::new();
+        let key = private_key(path, must_exist, "Remote MCP")?;
+        let vault = aead::UnboundKey::new(&aead::AES_256_GCM, &key)
+            .map_err(|_| anyhow::anyhow!("Invalid MCP vault key"))?;
+        let lease = hmac::Key::generate(hmac::HMAC_SHA256, &rng)
+            .map_err(|_| anyhow::anyhow!("MCP lease key generation failed"))?;
+        Ok(Self(Arc::new(Keys {
+            vault: aead::LessSafeKey::new(vault),
+            lease,
+            oauth_pending: Default::default(),
+            oauth_results: Default::default(),
+            oauth_refresh: Default::default(),
+            oauth_origin: None,
+        })))
+    }
+}
+
+pub(crate) fn private_key(path: &FsPath, must_exist: bool, label: &str) -> anyhow::Result<[u8; 32]> {
+        let rng = SystemRandom::new();
         if fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-            anyhow::ensure!(!must_exist, "Remote MCP vault key is missing");
+            anyhow::ensure!(!must_exist, "{label} vault key is missing: restore {}", path.display());
             let mut key = [0; 32];
             rng.fill(&mut key)
-                .map_err(|_| anyhow::anyhow!("MCP key generation failed"))?;
+                .map_err(|_| anyhow::anyhow!("{label} key generation failed"))?;
             let mut temp = tempfile::NamedTempFile::new_in(
                 path.parent()
                     .filter(|p| !p.as_os_str().is_empty())
@@ -68,24 +86,13 @@ impl Gateway {
         let meta = fs::symlink_metadata(path)?;
         anyhow::ensure!(
             meta.is_file() && meta.len() == 32,
-            "Remote MCP vault key must be a private regular file of 32 bytes"
+            "{label} vault key must be a private regular file of 32 bytes"
         );
         factory_platform::ensure_private(path)?;
-        let key = fs::read(path)?;
-        let vault = aead::UnboundKey::new(&aead::AES_256_GCM, &key)
-            .map_err(|_| anyhow::anyhow!("Invalid MCP vault key"))?;
-        let lease = hmac::Key::generate(hmac::HMAC_SHA256, &rng)
-            .map_err(|_| anyhow::anyhow!("MCP lease key generation failed"))?;
-        Ok(Self(Arc::new(Keys {
-            vault: aead::LessSafeKey::new(vault),
-            lease,
-            oauth_pending: Default::default(),
-            oauth_results: Default::default(),
-            oauth_refresh: Default::default(),
-            oauth_origin: None,
-        })))
-    }
+        fs::read(path)?.try_into().map_err(|_| anyhow::anyhow!("Invalid {label} vault key"))
+}
 
+impl Gateway {
     pub fn with_oauth_origin(mut self, origin: &str) -> anyhow::Result<Self> {
         let url = valid_url(origin)
             .filter(|url| url.path() == "/")

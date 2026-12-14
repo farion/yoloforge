@@ -84,6 +84,43 @@ Example manifest:
 
 Use uppercase keys starting with a letter and containing only letters, digits and underscores. The runner passes values as environment variables such as `FACTORY_RELEASE_VERSION`; quote expansions in Bash. Missing optional values are unset. Checkboxes have values `true` or `false`, and `required` means that a value must be present, not that the box must be checked. `FACTORY_RELEASE_ID` and `FACTORY_RELEASE_RUNNER_ID` are reserved. An exit code of zero marks the run successful; any nonzero exit marks it failed. Avoid printing secrets: standard output and standard error are retained in the release log (latest 1 MiB).
 
+### Values, Secrets and GitHub publishing
+
+In **Values and Secrets**, create normal values or replace stored secrets. Keys
+are unique across both types within a scope. Factory entries are administered on
+desktop; project entries can also be managed on Android. A project entry with
+the same key always takes precedence, even if its type differs or the consumer
+has no access. There is no fallback. Grant access to each consumer explicitly.
+For a Factory entry, also grant access to the project. Secrets are encrypted
+using the Factory's private `<database-path>.values-key` file; the settings UI
+never receives their contents.
+
+For example, add these fields to the committed release manifest:
+
+```json
+{
+  "inputs": [{ "key": "DEPLOY_CHANNEL", "kind": "value" }],
+  "github_publish": {
+    "tag": { "key": "RELEASE_TAG", "kind": "value" },
+    "token": { "key": "GITHUB_RELEASE_TOKEN", "kind": "secret" }
+  }
+}
+```
+
+Grant the `release` workflow access to all three keys. The script receives
+only `FACTORY_INPUT_DEPLOY_CHANNEL`; `github_publish` is a separate step, run
+by Factory after the script succeeds. It publishes an existing draft for the
+configured `vX.Y.Z` tag, in the project's configured GitHub repository. The
+tag must be pushed and the draft prepared first. Use a token scoped to the
+repository with Contents write access. Publishing an already published release
+is a no-op. The token never reaches the runner or release log. Omit
+`github_publish` for workflows that should not publish, including previews.
+
+Managed agents can list granted key metadata and read granted normal values.
+Only the Release Agent (`release-agent`) can use a granted secret with
+`factory_publish_github_release`. This tool does not read secrets or accept a
+repository URL.
+
 **New release** pins the committed script and manifest versions. With `runner_selection: true`, choose an available runner with those versions; otherwise Factory selects one. Confirmation starts the run immediately or rejects it—there is no queue. Other project work and releases cannot start while a release is active. The run records its script version, starting commit and whether local changes were present, and the chosen values.
 
 An explicit release request in Engineer chat uses the same deterministic

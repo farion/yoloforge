@@ -36,6 +36,17 @@ pub struct Manifest {
     pub runner_selection: bool,
     #[serde(default)]
     pub attributes: Vec<Attribute>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<crate::settings_values::Input>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_publish: Option<GithubStep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GithubStep {
+    pub token: crate::settings_values::Input,
+    pub tag: crate::settings_values::Input,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,6 +90,19 @@ pub type Values = BTreeMap<String, Value>;
 
 impl Manifest {
     pub fn validate(&self) -> Result<(), &'static str> {
+        use crate::settings_values::{valid_key, Kind};
+        let mut input_keys = BTreeSet::new();
+        if self.inputs.len() > 32 || self.inputs.iter().any(|input| {
+            input.kind != Kind::Value || !valid_key(&input.key) || !input_keys.insert(&input.key)
+        }) {
+            return Err("Release script inputs must be unique normal value keys; use a fixed release step for secrets");
+        }
+        if self.github_publish.as_ref().is_some_and(|step| {
+            step.token.kind != Kind::Secret || step.tag.kind != Kind::Value || step.token.key == step.tag.key
+                || !valid_key(&step.token.key) || !valid_key(&step.tag.key)
+        }) {
+            return Err("GitHub publishing requires a secret token key and a normal tag key");
+        }
         let mut keys = BTreeSet::new();
         let label_ok =
             |s: &str| !s.trim().is_empty() && s.len() <= 160 && !s.chars().any(char::is_control);
@@ -244,6 +268,8 @@ pub struct Job {
     pub run: Release,
     pub checkout: Checkout,
     pub definition: Definition,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub script_inputs: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

@@ -136,10 +136,12 @@ fn configure(store: &Store, execution: &Execution, api: &str) -> Result<()> {
     factory_platform::private_dir(parent)?;
     let plugin=parent.join("yoloforge-project-knowledge");
     let grants=plugin.join("knowledge-grants");
+    let value_grants=plugin.join("values-grants");
     factory_platform::private_dir(&plugin)?;
     factory_platform::private_dir(&grants)?;
+    factory_platform::private_dir(&value_grants)?;
     write_config_file(&plugin.join("package.json"), br#"{"name":"yoloforge-project-knowledge","type":"module","exports":"./index.js"}"#)?;
-    write_config_file(&plugin.join("index.js"), b"import { Plugin } from '@opencode/plugin';\nimport { registerProjectKnowledge } from './project-knowledge.js';\nexport default Plugin.define({id:'yoloforge.project-knowledge',setup:ctx=>registerProjectKnowledge(ctx)});\n")?;
+    write_config_file(&plugin.join("index.js"), b"import { Plugin } from '@opencode/plugin';\nimport { registerProjectKnowledge, registerFactoryValues } from './project-knowledge.js';\nexport default Plugin.define({id:'yoloforge.project-knowledge',async setup(ctx){await registerProjectKnowledge(ctx);await registerFactoryValues(ctx);}});\n")?;
     write_config_file(&plugin.join("project-knowledge.js"), factory_opencode::PROJECT_KNOWLEDGE_PLUGIN)?;
     let command=&execution.command;
     let file=grants.join(format!("{}.json",command.session_id()));
@@ -151,6 +153,19 @@ fn configure(store: &Store, execution: &Execution, api: &str) -> Result<()> {
                 ensure!(grant.session_root==command.session_root(),"Merger knowledge session differs");
                 serde_json::json!({"command":key,"token":grant.token,
                     "endpoint":format!("{api}/project-knowledge-runtime/{}/{}",command.runner_id,command.id)})
+            },
+            None=>serde_json::json!({"command":key}),
+        };
+        write_config_file(&file,&serde_json::to_vec(&value)?)?;
+    }
+    let file=value_grants.join(format!("{}.json",command.session_id()));
+    let current=std::fs::read(&file).ok().and_then(|bytes|serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    if !current.is_some_and(|value|value["command"]==key) {
+        let value=match store.factory_merger_value_grant(command.id).map_err(store_error)? {
+            Some(grant)=>{
+                ensure!(grant.session_root==command.session_root(),"Merger values session differs");
+                serde_json::json!({"command":key,"token":grant.token,"publish":grant.publish,
+                    "endpoint":format!("{api}/values-runtime/{}/{}",command.runner_id,command.id)})
             },
             None=>serde_json::json!({"command":key}),
         };

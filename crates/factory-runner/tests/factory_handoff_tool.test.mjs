@@ -19,6 +19,7 @@ async function fixture(session, permission = async () => {}, pluginSource = sour
     FACTORY_HANDOFF_DESCRIPTION: handoffDescription,
     FACTORY_HANDOFF_ACTION: "factory_handoff",
     registerProjectKnowledge: async () => {},
+    registerFactoryValues: async () => {},
     FACTORY_DIRECT_SYSTEM: directSystem,
     TextEncoder,
   }

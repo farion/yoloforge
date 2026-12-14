@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import test from "node:test"
 
 const source = await readFile(new URL("../src/project_knowledge_tool.js", import.meta.url), "utf8")
-const { registerProjectKnowledge } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
+const { registerProjectKnowledge, registerFactoryValues } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
 const name = "factory_project_knowledge"
 const command = "00000000-0000-4000-8000-000000000001"
 const root = `ses_factory_${command.replaceAll("-", "")}`
@@ -57,4 +57,53 @@ test("opt-out hides and rejects the tool; upstream errors differ from empty resu
   for (const options of [{ status: 500 }, { content: "invalid JSON" }, { content: "🌿".repeat(2049) }]) {
     assert.match((await (await fixture(options)).execute(root)).content, /could not be retrieved/)
   }
+})
+
+const list = "factory_list_values", read = "factory_read_value", publish = "factory_publish_github_release"
+
+async function valuesFixture({ publishAllowed = false, response = () => Response.json({ entries: [] }) } = {}) {
+  const tools = {}, calls = []
+  let hook
+  await registerFactoryValues({
+    tool: { transform: callback => callback({ add: entry => { tools[entry.name] = entry } }) },
+    session: {
+      get: ({ sessionID }) => sessionID === "child" ? { id: "child", parentID: root } : { id: sessionID, metadata: { factory_command: command } },
+      hook: (_, callback) => { hook = callback },
+    },
+  }, {
+    grantFor: id => id === root ? { token: "opaque", endpoint: "https://factory.example/values", publish: publishAllowed } : undefined,
+    request: (url, options) => { calls.push({ url, options }); return response() },
+  })
+  return { calls, async visible(sessionID) {
+    const visible = { ...tools }
+    await hook({ sessionID, tools: visible })
+    return Object.keys(visible)
+  }, run: (tool, sessionID, input = {}) => tools[tool].execute(input, { sessionID }) }
+}
+
+test("values tools require the managed root and only the release role can publish", async () => {
+  const f = await valuesFixture()
+  assert.deepEqual(await f.visible(root), [list, read])
+  for (const id of ["child", "foreign"]) {
+    assert.deepEqual(await f.visible(id), [])
+    assert.match((await f.run(list, id)).content, /Not available/)
+  }
+  assert.match((await f.run(publish, root)).content, /Not available/)
+  assert.equal(f.calls.length, 0)
+  const release = await valuesFixture({ publishAllowed: true, response: () => new Response("discard this") })
+  assert.deepEqual(await release.visible(root), [list, read, publish])
+  assert.equal((await release.run(publish, root, { key: "TOKEN", tag: "v1.2.3", repository: "other" })).content, "GitHub release published.")
+  const [{ url, options }] = release.calls
+  assert.equal(url, "https://factory.example/values")
+  assert.equal(options.redirect, "error")
+  assert.equal(options.headers.authorization, "Bearer opaque")
+  assert.deepEqual(JSON.parse(options.body), { action: "publish_github_release", key: "TOKEN", tag: "v1.2.3" })
+})
+
+test("tool listing projects metadata only and a denied read never echoes its body", async () => {
+  const f = await valuesFixture({ response: () => Response.json({ entries: [{ key: "TOKEN", kind: "secret", description: "Publish", value: "discard this" }] }) })
+  assert.deepEqual(JSON.parse((await f.run(list, root)).content), [{ key: "TOKEN", kind: "secret", description: "Publish" }])
+  const denied = await valuesFixture({ response: () => new Response("discard this", { status: 404 }) })
+  assert.equal((await denied.run(read, root, { key: "TOKEN", action: "list" })).content, "Not available for this Factory run or key. Check Values and Secrets grants.")
+  assert.deepEqual(JSON.parse(denied.calls[0].options.body), { action: "read", key: "TOKEN" })
 })

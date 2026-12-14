@@ -27,6 +27,9 @@ fn available(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<
                 .observations
                 .iter()
                 .find(|o| o.checkout.project == project)?;
+            if matches!(&observation.configuration, Configuration::Ready(d) if
+                (!d.manifest.inputs.is_empty() || d.manifest.github_publish.is_some()) &&
+                !entry.input.capabilities.iter().any(|c| c == factory_protocol::settings_values::CAPABILITY)) { return None; }
             Some(AvailableRunner {
                 checks: observation.checks.clone(),
                 id: *id,
@@ -319,7 +322,7 @@ pub(super) async fn update(
     headers: HeaderMap,
     body: Result<Json<factory_protocol::releases::Update>, JsonRejection>,
 ) -> Response {
-    let Ok(Json(body)) = body else {
+    let Ok(Json(mut body)) = body else {
         return invalid();
     };
     let registry = match runner_access(&app, runner, &headers).await {
@@ -328,6 +331,42 @@ pub(super) async fn update(
     };
     let registration = registry.entries[&runner].registration;
     let store = app.store.clone();
+    drop(registry);
+    if body.finish == Some(Status::Succeeded) {
+        if body.log.len() > 64*1024-1024 || body.checkout.as_ref().is_some_and(|(hash,_)| !store::releases::valid_object(hash)) {
+            return invalid();
+        }
+        // Finish the claimed step even if the runner's HTTP request disconnects.
+        return tokio::spawn(async move {
+            use store::releases::GithubClaim;
+            let db = store.clone();
+            let checkout = body.checkout.as_ref().map(|(commit,_)| commit.clone());
+            let claim = tokio::task::spawn_blocking(move || db.claim_release_github(runner,registration,id,checkout.as_deref())).await;
+            match claim {
+                Ok(Ok(GithubClaim::None)) => {}
+                Ok(Ok(GithubClaim::InProgress)) => return Json(Directive::Continue).into_response(),
+                Ok(Ok(GithubClaim::Cancelled)) => body.finish = Some(Status::Cancelled),
+                Ok(Ok(GithubClaim::Claimed(input))) => {
+                    let result = match input {
+                        Ok(input) => super::settings_values::publish(input).await.map_err(str::to_owned),
+                        Err(StoreError::ValueInput(message)) => Err(message),
+                        Err(StoreError::Invalid(message)) => Err(message.into()),
+                        Err(_) => Err("GitHub release inputs could not be resolved. Check the Factory and retry the release.".into()),
+                    };
+                    match result {
+                        Ok(()) => body.log.push_str("\nGitHub release published.\n"),
+                        Err(message) => {
+                            body.finish = Some(Status::Failed);
+                            body.log.push_str(&format!("\n{message}\n"));
+                        }
+                    }
+                }
+                Ok(Err(err)) => return db_error(err,id),
+                Err(_) => return db_error(StoreError::Internal,id),
+            }
+            db_call(id,move || store.update_release(runner,registration,id,body)).await
+        }).await.unwrap_or_else(|_| db_error(StoreError::Internal,id));
+    }
     db_call(RequestId::new(), move || {
         store.update_release(runner, registration, id, body)
     })

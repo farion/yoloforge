@@ -421,6 +421,7 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str, loc
     configure_claude_agent(&mut content, settings.claude_agent_config_dir.as_deref(), local)?;
     let plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-direct-intents"))?;
     owned_dir(&plugin.join("knowledge-grants"))?;
+    owned_dir(&plugin.join("values-grants"))?;
     let script = direct_intent_plugin();
     for (name, bytes) in [
         ("package.json", br#"{"name":"yoloforge-direct-intents","type":"module","exports":"./index.js"}"#.as_slice()),
@@ -514,6 +515,31 @@ pub(crate) async fn sync_project_knowledge(
         None => serde_json::json!({"command":command_id,"registration":registration_id}),
     };
     replace_private(&file, &serde_json::to_vec(&value)?)
+}
+
+pub(crate) async fn sync_values_grant(args: &crate::Args, factory: &factory_protocol::client::FactoryClient,
+    registration: factory_core::RegistrationId, command: &factory_core::RunnerCommand) -> Result<()> {
+    let path = args.opencode_registration.as_deref().context("Missing managed OpenCode registration")?;
+    let dir = path.parent().context("Missing managed runtime directory")?
+        .join("config/opencode/yoloforge-direct-intents/values-grants");
+    let file = dir.join(format!("{}.json",command.session_id()));
+    let command_id = command.id.to_string();
+    let registration_id = registration.to_string();
+    let current = fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    if current.is_some_and(|v| v["command"] == command_id && v["registration"] == registration_id) { return Ok(()); }
+    let grant = match factory.values_grant(command.runner_id,registration,command.id).await {
+        Ok(grant) => grant,
+        Err(factory_protocol::client::ClientError::Http { status, .. }) if status == reqwest::StatusCode::NOT_FOUND => None,
+        Err(error) => return Err(error.into()),
+    };
+    let mut value = serde_json::json!({"command":command_id,"registration":registration_id});
+    if let Some(grant) = grant {
+        ensure!(grant.session_root == command.session_root(), "Factory values grant has the wrong session root");
+        value["token"] = serde_json::json!(grant.token);
+        value["publish"] = serde_json::json!(grant.publish);
+        value["endpoint"] = serde_json::json!(format!("{}/values-runtime/{}/{}",factory.base_url(),command.runner_id,command.id));
+    }
+    replace_private(&file,&serde_json::to_vec(&value)?)
 }
 
 async fn add_gateway_config(factory_url: &str, key_file: &Path, config: &mut Value) -> Result<()> {

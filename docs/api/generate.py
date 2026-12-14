@@ -348,9 +348,13 @@ def document(gateway=False):
         public = path in ("/healthz", "/mcp-oauth/callback", "/mcp-oauth/client.json")
         relay = path.startswith("/mcp-runtime/")
         knowledge_runtime = path.startswith("/project-knowledge-runtime/")
+        values_runtime = path.startswith("/values-runtime/")
         if knowledge_runtime:
             doc["components"]["securitySchemes"]["ProjectKnowledgeGrant"] = {
                 "type": "http", "scheme": "bearer", "description": "Read-only grant bound to the current Factory command and Runner registration"}
+        if values_runtime:
+            doc["components"]["securitySchemes"]["SettingsValuesRunGrant"] = {
+                "type": "http", "scheme": "bearer", "description": "Grant bound to the active Factory command, role, project and Runner registration"}
         parameters = []
         path_names = re.findall(r"{(\w+)}", path)
         path_types = []
@@ -361,7 +365,7 @@ def document(gateway=False):
         for i, name in enumerate(path_names):
             value = schema(path_types[i], file) if i < len(path_types) else {"type": "string"}
             parameters.append({"name": name, "in": "path", "required": True, "schema": value})
-        if not gateway and not public and not relay and not knowledge_runtime:
+        if not gateway and not public and not relay and not knowledge_runtime and not values_runtime:
             parameters.append({"name": "x-factory-protocol", "in": "header", "required": True, "schema": {"type": "string", "enum": ["1"], "default": "1"}})
         if "runner_access(" in body:
             parameters.append({"name": "x-factory-runner-registration", "in": "header", "required": True, "schema": {"type": "string", "format": "uuid"}, "description": "Current registration ID from runner registration; invalidated by re-registration."})
@@ -389,6 +393,8 @@ def document(gateway=False):
         }
         if knowledge_runtime:
             op["security"] = [{"ProjectKnowledgeGrant": []}]
+        if values_runtime:
+            op["security"] = [{"SettingsValuesRunGrant": []}]
         returned = re.search(r"db_call\([^;]*?move\s*\|\|\s*(?:app\.)?store\s*\.\s*(\w+)\s*\(", body, re.S)
         if returned and returned[1] in STORE_RETURNS:
             typ, source = STORE_RETURNS[returned[1]]
@@ -408,6 +414,9 @@ def document(gateway=False):
             "project_sync_routes::status": "factory_protocol::project_sync::StatusView",
             "indexed_desktop_view": "factory_protocol::desktop_reads::ViewResponse",
             "indexed_desktop_view_json": "factory_protocol::desktop_reads::ViewResponse",
+            "settings_values::factory_list": "factory_protocol::settings_values::Catalog",
+            "settings_values::project_list": "factory_protocol::settings_values::Catalog",
+            "settings_values::issue": "Option<factory_protocol::settings_values::RunGrant>",
         }
         if handler in known_responses:
             op["responses"]["200"] = response(schema(known_responses[handler], file))

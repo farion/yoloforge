@@ -662,8 +662,11 @@ async fn advance(
     }
     let legacy_read_only = permissions.clone();
     if args.managed_opencode.is_some() && (spec.read_only || spec.discussion) {
-        permissions.as_mut().and_then(|rules| rules.as_array_mut()).context("Missing read-only permissions")?
-            .push(project_knowledge_permission());
+        let rules = permissions.as_mut().and_then(|rules| rules.as_array_mut()).context("Missing read-only permissions")?;
+        rules.push(project_knowledge_permission());
+        for action in &factory_protocol::settings_values::TOOLS[..2] {
+            rules.push(serde_json::json!({"action":action,"resource":"*","effect":"allow"}));
+        }
     }
     if args.managed_opencode.is_some() && agent_can_handoff(&command) {
         let rules = permissions.get_or_insert_with(|| serde_json::json!([]));
@@ -797,6 +800,7 @@ async fn advance(
     if args.managed_opencode.is_some() {
         if let Some((factory, registration)) = factory {
             crate::managed_opencode::sync_project_knowledge(args, factory, registration, &command).await?;
+            crate::managed_opencode::sync_values_grant(args, factory, registration, &command).await?;
         }
     }
     if !execution.prompt_attempted {

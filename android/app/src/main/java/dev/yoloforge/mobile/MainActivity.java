@@ -855,6 +855,137 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 write(create?"POST":"PATCH",path,body);
             }catch(Exception e){toast("Projekt konnte nicht gespeichert werden.");}
         });
+        if(!create)button("Werte und Secrets",()->projectValues(project));
+    }
+
+    private void projectValues(JSONObject project){
+        screen("Werte und Secrets",()->projectEditor(project),project);
+        final int opened=generation;
+        final String path=projectPath(project)+"/values";
+        TextView loading=label(this,"Werte und Secrets werden geladen …",14,MUTED);
+        page.addView(loading);
+        background(()->{try{
+            JSONObject data=api().request("GET",path,null);
+            ui(()->{if(generation!=opened)return;
+                page.removeView(loading);
+                for(String kind:new String[]{"value","secret"}){
+                    sectionLabel(page,"secret".equals(kind)?"Secrets":"Werte");
+                    valueTableHeader();
+                    for(JSONObject entry:records(data.optJSONArray("entries"))){
+                        if(!kind.equals(entry.optString("kind")))continue;
+                        String key=entry.optString("key");
+                        String name=key+(entry.optBoolean("shadows_factory")?"\nÜberschreibt Factory-Eintrag":"");
+                        valueTableRow(name,"secret".equals(kind)?"Gespeichert (verdeckt)":entry.optString("value"),entry.optString("description"),false);
+                        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END);page.addView(actions);
+                        button(actions,"Bearbeiten",()->valueEditor(project,data,entry,kind));
+                        button(actions,"Löschen",()->compactConfirmation("Eintrag wirklich löschen?",key,"Löschen",()->
+                            valueMutation(project,"DELETE",path+"/"+key,null,opened,null)));
+                        divider(page);
+                    }
+                    button("Hinzufügen",()->valueEditor(project,data,null,kind));
+                }
+            });
+        }catch(Exception failure){ui(()->{if(generation==opened){
+            loading.setText("Werte und Secrets konnten nicht geladen werden.");
+            button("Neu laden",()->projectValues(project));
+        }});}});
+    }
+
+    private void valueTableHeader(){valueTableRow("Key","Wert","Beschreibung",true);}
+
+    private void valueTableRow(String key,String value,String description,boolean heading){
+        LinearLayout row=new LinearLayout(this);row.setPadding(0,dp(8),0,dp(8));page.addView(row);
+        for(String word:new String[]{key,value,description}){
+            TextView cell=label(this,word,heading?13:14,heading?MUTED:TEXT);
+            cell.setPadding(0,0,dp(8),0);
+            row.addView(cell,new LinearLayout.LayoutParams(0,-2,1));
+        }
+    }
+
+    private void valueEditor(JSONObject project,JSONObject data,JSONObject entry,String kind){
+        boolean secret="secret".equals(kind), create=entry==null;
+        screen(create?"Eintrag hinzufügen":"Eintrag bearbeiten",()->projectValues(project),project);
+        final int opened=generation;
+        String old=create?"":entry.optString("key");
+        EditText key=projectField("Key","DEPLOY_URL",old);
+        EditText description=projectField("Beschreibung","Verwendungszweck",create?"":entry.optString("description"));
+        CheckBox replace=new CheckBox(this);
+        if(secret&&!create){replace.setText("Secret ersetzen");page.addView(replace);}
+        TextView caption=label(this,secret?"Secret":"Wert",14,TEXT);page.addView(caption);
+        // Keep this field out of saved instance state and the Android autofill system.
+        EditText value=input("",secret||create?"":entry.optString("value"),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            |(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS:0));
+        value.setId(View.generateViewId());caption.setLabelFor(value.getId());value.setSaveEnabled(false);
+        value.setMinLines(2);
+        if(secret){
+            value.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+            value.setImeOptions(value.getImeOptions()|android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+            if(android.os.Build.VERSION.SDK_INT>=26)value.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        }
+        page.addView(value);
+        if(secret&&!create){
+            value.setVisibility(View.GONE);caption.setVisibility(View.GONE);
+            replace.setOnCheckedChangeListener((box,checked)->{
+                value.setVisibility(checked?View.VISIBLE:View.GONE);caption.setVisibility(checked?View.VISIBLE:View.GONE);
+                if(!checked)value.setText("");
+            });
+        }
+        JSONObject grants=entry==null?null:entry.optJSONObject("grants");
+        List<CheckBox> agents=valueGrants("Agenten",data.optJSONArray("agents"),grants==null?null:grants.optJSONArray("agents"));
+        List<CheckBox> workflows=valueGrants("Workflows",data.optJSONArray("workflows"),grants==null?null:grants.optJSONArray("workflows"));
+        LinearLayout footer=new LinearLayout(this);footer.setGravity(Gravity.END);footer.setPadding(dp(14),dp(12),dp(14),dp(8));
+        surface.addView(footer,surface.indexOfChild(pageBody)+1);
+        Button save=FactoryStyle.button(this,"Speichern",true);footer.addView(save);
+        save.setOnClickListener(v->{
+            String name=key.getText().toString();
+            if(!name.matches("[A-Z][A-Z0-9_]{0,63}")){key.setError("Mit A–Z beginnen; nur Großbuchstaben, Ziffern und _ (max. 64 Zeichen).");return;}
+            if(description.getText().toString().trim().isEmpty()){description.setError("Beschreibung fehlt.");return;}
+            boolean send=!secret||create||replace.isChecked();
+            if(secret&&send&&value.length()==0){value.setError("Secret fehlt.");return;}
+            try{
+                JSONObject body=new JSONObject().put("key",name).put("kind",kind).put("description",description.getText().toString())
+                    .put("grants",new JSONObject().put("agents",checkedValueGrants(agents)).put("workflows",checkedValueGrants(workflows)));
+                if(send)body.put("value",value.getText().toString());
+                if(secret)value.setText("");
+                save.setEnabled(false);
+                valueMutation(project,create?"POST":"PUT",projectPath(project)+"/values"+(create?"":"/"+old),body,opened,save);
+            }catch(JSONException failure){toast("Eintrag konnte nicht gespeichert werden.");}
+        });
+    }
+
+    private List<CheckBox> valueGrants(String title,JSONArray options,JSONArray active){
+        sectionLabel(page,title);
+        Set<String> selected=new HashSet<>();
+        if(active!=null)for(int i=0;i<active.length();i++)selected.add(active.optString(i));
+        List<CheckBox> boxes=new ArrayList<>();
+        if(options!=null)for(int i=0;i<options.length();i++){
+            String option=options.optString(i);
+            CheckBox box=new CheckBox(this);box.setText(option);box.setChecked(selected.contains(option));
+            page.addView(box);boxes.add(box);
+        }
+        return boxes;
+    }
+
+    private static JSONArray checkedValueGrants(List<CheckBox> boxes){
+        JSONArray out=new JSONArray();
+        for(CheckBox box:boxes)if(box.isChecked())out.put(box.getText().toString());
+        return out;
+    }
+
+    private void valueMutation(JSONObject project,String method,String path,JSONObject body,int opened,Button save){
+        final Api client;
+        try{client=api();}catch(Exception failure){if(save!=null)save.setEnabled(true);toast("Keine Verbindung zur Factory.");return;}
+        // Direct request: do not send secret-bearing bodies through write()/Vault.
+        background(()->{try{
+            client.request(method,path,body);
+            ui(()->{if(generation==opened)projectValues(project);});
+        }catch(Api.HttpFailure failure){ui(()->{if(generation==opened){
+            if(save!=null)save.setEnabled(true);
+            toast(failure.getMessage());
+        }});}catch(Exception failure){ui(()->{if(generation==opened){
+            toast("Verbindung beim Speichern unterbrochen. Liste neu laden und Eintrag prüfen.");
+            projectValues(project);
+        }});}finally{if(body!=null)body.remove("value");}});
     }
     android.app.Dialog confirmProjectDeletion(JSONObject project){
         String name=project.optString("name");
