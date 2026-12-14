@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.Collectors;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 @RunWith(AndroidJUnit4.class)
@@ -310,6 +311,27 @@ public final class ContractTest {
                 assertEquals("<b>Ergebnis</b> &lt;img&gt;",OpenCodeTranscript.markdownHtml("**Ergebnis** <img>"));
             }catch(Throwable error){failure[0]=error;}
         });
+        if(failure[0]!=null)throw new AssertionError(failure[0]);
+    }
+    @Test public void archivedAndSubmittedPromptsRenderMarkdown()throws Exception {
+        String source="Projektauftrag\n\n## Ziel\n\n- **Prüfen** mit `cargo test`";
+        var archive=new JSONObject().put("type","user").put("parts",new JSONArray()
+            .put(new JSONObject().put("type","text").put("text",source)));
+        Throwable[] failure={null};
+        getInstrumentation().runOnMainSync(()->{try{
+            for(boolean archived:new boolean[]{false,true}){
+                var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
+                var renderer=new OpenCodeTranscript(rows);
+                if(archived)renderer.append(archive);else renderer.submittedPrompt(source,FactoryStyle.BLUE);
+                renderer.finish();
+                var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
+                var prose=(android.text.Spanned)labels.stream().map(android.widget.TextView::getText)
+                    .filter(text->text.toString().startsWith("Projektauftrag")).findFirst().orElseThrow();
+                assertTrue(prose.toString().contains("Ziel\n\n• Prüfen mit cargo test"));
+                assertFalse(prose.toString().contains("##"));
+                assertEquals(2,prose.getSpans(0,prose.length(),android.text.style.StyleSpan.class).length);
+            }
+        }catch(Throwable error){failure[0]=error;}});
         if(failure[0]!=null)throw new AssertionError(failure[0]);
     }
     @Test public void openCodeRendersNativeCompactionStatusSummaryAndError()throws Exception {

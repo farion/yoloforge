@@ -9,6 +9,7 @@ use crate::{
 };
 
 use egui::{self, Color32, FontFamily, FontId, RichText};
+use egui_commonmark::CommonMarkCache;
 use factory_core::*;
 use serde_json::Value;
 use std::{borrow::Cow, collections::{BTreeMap, BTreeSet}, sync::Arc};
@@ -113,7 +114,7 @@ impl SubmittedPrompt {
         })
     }
 
-    pub(crate) fn show(&self, ui: &mut egui::Ui, marker: Color32) -> egui::Response {
+    pub(crate) fn show(&self, ui: &mut egui::Ui, cache: &mut CommonMarkCache, marker: Color32) -> egui::Response {
         if self.text.trim().is_empty() && self.attachments.is_empty() {
             return ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover());
         }
@@ -123,7 +124,7 @@ impl SubmittedPrompt {
             ui.set_min_width((width - 44.0).max(1.0));
             let height = line_height(ui);
             ui.add_space(height);
-            if !self.text.is_empty() { read_text(ui, &self.text, true); }
+            if !self.text.is_empty() { prompt_text(ui, cache, &self.text); }
             if marker == RED {
                 ui.label(RichText::new(crate::tr!("Nicht gesendet · Entwurf bleibt erhalten.")).monospace().color(MUTED));
             }
@@ -1673,16 +1674,50 @@ pub fn transcript_style(ui: &mut egui::Ui) {
     style.url_in_tooltip = true;
 }
 
+const MAX_MARKDOWN_BYTES: usize = 64 * 1024;
+
+fn is_prompt_markdown(text: &str) -> bool {
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+
+    if text.len() > MAX_MARKDOWN_BYTES { return false; }
+    let mut formatted = false;
+    for event in Parser::new_ext(text, Options::ENABLE_TABLES) {
+        match event {
+            // Prompt text can contain literal XML or HTML-like delimiters.
+            // The Markdown viewer doesn't display all HTML events.
+            Event::Html(_) | Event::InlineHtml(_) => return false,
+            Event::Start(Tag::Heading { .. } | Tag::List(_) | Tag::BlockQuote(_)
+                | Tag::CodeBlock(CodeBlockKind::Fenced(_)) | Tag::Table(_)
+                | Tag::Strong | Tag::Emphasis | Tag::Link { .. }) | Event::Code(_) | Event::Rule => formatted = true,
+            _ => {}
+        }
+    }
+    formatted
+}
+
+fn prompt_text(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str) {
+    if is_prompt_markdown(text) {
+        // The enclosing prompt already copies its exact source, not a rendered fragment.
+        render_markdown(ui, cache, text, false);
+    } else {
+        read_text(ui, text, true);
+    }
+}
+
 pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
-    if text.len() > 64 * 1024 {
+    render_markdown(ui, &mut app.markdown_cache, text, true);
+}
+
+fn render_markdown(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, copy: bool) {
+    if text.len() > MAX_MARKDOWN_BYTES {
         // Expensive Markdown can fall back to plain text, never to hidden sections.
         let block = ui.scope(|ui| read_text(ui, text, true));
-        copy_block(ui, &block.response, || text.to_owned());
+        if copy { copy_block(ui, &block.response, || text.to_owned()); }
     } else {
         // Model-provided Markdown must never read local files or load tracking
         // images. Actual captured attachments use the bounded preview worker.
         let safe = markdown_without_images(text);
-        let viewer = |ui: &mut egui::Ui, app: &mut App, text: &str| {
+        let viewer = |ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str| {
             if !text.trim().is_empty() {
                 // CommonMark lays out some inline spans as separate widgets.
                 // A long path, URL or padded log line can widen the entire
@@ -1698,10 +1733,10 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
                     } else {
                         egui_commonmark::CommonMarkViewer::new()
                             .explicit_image_uri_scheme(true)
-                            .show(ui, &mut app.markdown_cache, text);
+                            .show(ui, cache, text);
                     }
                 });
-                copy_block(ui, &block.response, || text.trim_end().to_owned());
+                if copy { copy_block(ui, &block.response, || text.trim_end().to_owned()); }
             }
         };
         let mut start = 0;
@@ -1710,7 +1745,7 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
         let mut blocks: Vec<_> = tables.chain(code).collect();
         blocks.sort_by_key(|(range, _, _)| range.start);
         for (index, (range, table, code)) in blocks.into_iter().enumerate() {
-            viewer(ui, app, &safe[start..range.start]);
+            viewer(ui, cache, &safe[start..range.start]);
             ui.push_id(("transcript-block", index), |ui| {
                 if let Some((language, code)) = code {
                     // CommonMark uses a TextEdit here, which has its own text
@@ -1721,31 +1756,36 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
                         ui.add_space(gap);
                     }
                     let code = code.strip_suffix('\n').unwrap_or(&code);
-                    code_block(ui, code, language.as_deref().or_else(|| inferred_code_language(code)));
+                    let block = code_block_frame(ui, code, language.as_deref().or_else(|| inferred_code_language(code)));
+                    if copy { copy_block(ui, &block, || code.to_owned()); }
                     if !safe[range.end..].trim().is_empty() {
                         ui.add_space(gap);
                     }
                 } else if let Some(table) = table {
                     let text = &safe[range.clone()];
                     let block = ui.scope(|ui| table.show(ui));
-                    copy_block(ui, &block.response, || text.to_owned());
+                    if copy { copy_block(ui, &block.response, || text.to_owned()); }
                 }
             });
             start = range.end;
         }
-        viewer(ui, app, &safe[start..]);
+        viewer(ui, cache, &safe[start..]);
     }
 }
 
 fn code_block(ui: &mut egui::Ui, code: &str, language: Option<&str>) {
-    let block = egui::Frame::new()
+    let response = code_block_frame(ui, code, language);
+    copy_block(ui, &response, || code.to_owned());
+}
+
+fn code_block_frame(ui: &mut egui::Ui, code: &str, language: Option<&str>) -> egui::Response {
+    egui::Frame::new()
         .fill(ui.visuals().extreme_bg_color)
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             read_code(ui, code, language);
-        });
-    copy_block(ui, &block.response, || code.to_owned());
+        }).response
 }
 
 fn is_json_document(text: &str) -> bool {
@@ -2210,6 +2250,7 @@ fn message_content(
     let background = user.then(|| ui.painter().add(egui::epaint::Shape::Noop));
     let inset = if user { LOG_INSET } else { 0 };
     let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0));
+    let content = parts(value);
     let response = frame
         .show(ui, |ui| {
             ui.set_min_width((width - 2.0 * inset as f32).max(1.0));
@@ -2223,10 +2264,9 @@ fn message_content(
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
-                    native_blocks::prompt(ui,text,agent_spec,owner.is_some());
+                    native_blocks::prompt(ui,&mut app.markdown_cache,text,agent_spec,owner.is_some());
                 }
             }
-            let content = parts(value);
             let log_inset = if user { 0 } else { LOG_INSET };
             let retry = (role == "assistant").then(|| native_blocks::retry_info(value)).flatten();
             let turn_error = &value["_factory_turn_marker"]["error"];
@@ -2248,7 +2288,7 @@ fn message_content(
                 ui.push_id(("content", index), |ui| match part {
                     Part::Text(text) if !user || value["text"].as_str() != Some(text) => {
                         if user {
-                            native_blocks::prompt(ui,text,agent_spec,owner.is_some());
+                            native_blocks::prompt(ui,&mut app.markdown_cache,text,agent_spec,owner.is_some());
                         } else if let Some((first, decision)) = &decision {
                             if index == *first {
                                 log_line(ui, LOG_INSET, |ui| show_reviewer_decision(ui, decision));
@@ -2333,8 +2373,12 @@ fn message_content(
     if let Some(background) = background {
         let (fill, marker) = if factory_prompt { (FACTORY_BACKGROUND, PURPLE) } else { (USER_BACKGROUND, BLUE) };
         paint_marked_background(ui, background, response.rect, fill, marker, USER_MARKER_WIDTH);
-        if let Some(text) = value["text"].as_str().filter(|text| !text.is_empty()) {
-            copy_block(ui, &response, || text.to_owned());
+        let texts = || content.iter().filter_map(|part| match part {
+            Part::Text(text) => Some(*text),
+            _ => None,
+        });
+        if texts().next().is_some() {
+            copy_block(ui, &response, || texts().collect::<Vec<_>>().join("\n"));
         }
     }
     response
@@ -4345,6 +4389,57 @@ mod tests {
     }
 
     #[test]
+    fn prompt_markdown_requires_actual_markup() {
+        for text in ["Bitte prüfen.\n\n  Pfad: src/a_b.rs", "#42 und 2 * 3", r"\*wörtlich\*",
+            "    eingerückter Klartext", "## Ziel\n\n<details>\nOriginalinhalt\n</details>"] {
+            assert!(!is_prompt_markdown(text), "{text}");
+        }
+        for text in ["## Ziel", "- Eintrag", "1. Eintrag", "**Fett**", "`src/a_b.rs`",
+            "```rust\nlet a = 1;\n```", "| A | B |\n| --- | --- |\n| 1 | 2 |"] {
+            assert!(is_prompt_markdown(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn archived_and_submitted_prompt_blocks_render_markdown_and_preserve_plain_text() {
+        let source = "Projektauftrag\n\n## Ziel\n\n- **Prüfen** mit `cargo test`";
+        let literal = "Zeile eins\n  Zeile zwei: #42";
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let id = app.snapshot.as_ref().unwrap().commands[0].id;
+        for archived in [false, true] {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    for (i, text) in [source, literal].into_iter().enumerate() {
+                        ui.push_id(i, |ui| {
+                            if archived {
+                                let entry = ArchivedMessage { sequence:i as u64 + 1, sample_revision:1, captured_unix_ms:1,
+                                    message:json!({"type":"user","parts":[{"type":"text","text":text}]}) };
+                                message(ui, &mut app, id, &entry, false);
+                            } else {
+                                SubmittedPrompt::new(text, std::iter::empty()).show(ui, &mut app.markdown_cache, BLUE);
+                            }
+                        });
+                    }
+                });
+            });
+            let painted = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()), _ => None,
+            }).collect::<Vec<_>>();
+            assert!(painted.contains(&literal), "{painted:?}");
+            let text = painted.join("\n");
+            for expected in ["Projektauftrag", "Ziel", "Prüfen", "cargo test"] {
+                assert!(text.contains(expected), "{text}");
+            }
+            assert!(!text.contains("## Ziel") && !text.contains("**Prüfen**") && !text.contains("`cargo test`"), "{text}");
+        }
+    }
+
+    #[test]
     fn empty_user_rows_are_not_conversation_blocks_but_files_and_failures_remain() {
         for value in [json!({"type":"user","text":""}), json!({"role":"user","parts":[]}),
             json!({"type":"user","text":" \n\t","parts":[{"type":"text","text":"  "}]})] {
@@ -4364,7 +4459,7 @@ mod tests {
                 let entry = ArchivedMessage { sequence:1,sample_revision:1,captured_unix_ms:1,
                     message:json!({"type":"user","text":""}) };
                 assert_eq!(message(ui,&mut app,id,&entry,false).rect.height(),0.0);
-                assert_eq!(SubmittedPrompt::new("",std::iter::empty()).show(ui,BLUE).rect.height(),0.0);
+                assert_eq!(SubmittedPrompt::new("",std::iter::empty()).show(ui,&mut app.markdown_cache,BLUE).rect.height(),0.0);
             }); });
         }
     }

@@ -1,0 +1,16 @@
+package dev.yoloforge.mobile;
+
+import static org.junit.Assert.*;
+
+import org.junit.Test;
+
+public class OpenCodePromptMarkdownTest {
+    @Test public void detectsMarkdownWithoutTreatingPlainTextAsMarkup(){
+        for(String text:new String[]{"Bitte prüfen.\n\n  Pfad: src/a_b.rs","#42 und 2 * 3","\\*wörtlich\\*",
+                "    eingerückter Klartext","<details>Originalinhalt</details>"})
+            assertFalse(text,OpenCodeTranscript.isPromptMarkdown(text));
+        for(String text:new String[]{"## Ziel","- Eintrag","1. Eintrag","**Fett**","`src/a_b.rs`",
+                "```rust\nlet a = 1;\n```","| A | B |\n| --- | --- |\n| 1 | 2 |"})
+            assertTrue(text,OpenCodeTranscript.isPromptMarkdown(text));
+    }
+}

@@ -2470,7 +2470,7 @@ impl App {
                                 }
                                 conversation::SubmittedPrompt::new(task_intent_source(payload),
                                     payload.files.iter().map(|f| f.name.as_str()))
-                                    .show(ui, BLUE);
+                                    .show(ui, &mut self.markdown_cache, BLUE);
                             } else if let Some((_, error)) = self.task_errors.get(&id) {
                                 ui.colored_label(RED, error);
                                 if self.online && ui.button(crate::tr!("Erneut versuchen")).clicked() {
@@ -3656,7 +3656,7 @@ impl App {
                 conversation::restore_history_anchor(ui, self, &display_rows, show_versions, visible.top(), anchor);
             }
             if let Some(prompt) = &initial_prompt {
-                prompt.show(ui, conversation::PENDING_PROMPT_MARKER);
+                prompt.show(ui, &mut self.markdown_cache, conversation::PENDING_PROMPT_MARKER);
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
             }
@@ -3687,13 +3687,13 @@ impl App {
             for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
-                let response = ui.push_id(("submitted-prompt", id), |ui| prompt.show(ui, color)).inner;
+                let response = ui.push_id(("submitted-prompt", id), |ui| prompt.show(ui, &mut self.markdown_cache, color)).inner;
                 if Some(id) == new_prompt { response.scroll_to_me(Some(egui::Align::BOTTOM)); }
             }
             for (prompt, color) in restored {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
-                prompt.show(ui, color);
+                prompt.show(ui, &mut self.markdown_cache, color);
             }
             for question in &active_questions {
                 let height = conversation::line_height(ui);
