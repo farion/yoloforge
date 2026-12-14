@@ -156,9 +156,19 @@ impl RunnerEditor {
                     ui.add(egui::Label::new(egui::RichText::new(error).color(RED)).wrap());
                 }
                 let issues = runner.map_or(self.issues.as_slice(), |runner| runner.issues.as_slice());
-                if !issues.is_empty() {
+                let (read_failures, other): (Vec<_>, Vec<_>) = issues.iter()
+                    .partition(|issue| crate::infrastructure::is_opencode_read_transport_issue(issue));
+                if !read_failures.is_empty() {
+                    ui.colored_label(RED, crate::infrastructure::opencode_read_notice());
+                    ui.collapsing(crate::tr!("Technische Details"), |ui| {
+                        for issue in read_failures {
+                            ui.label(format!("{}: {}", issue.operation, issue.message));
+                        }
+                    });
+                }
+                if !other.is_empty() {
                     ui.colored_label(RED, crate::tr!("Fehlerhaft"));
-                    for issue in issues {
+                    for issue in other {
                         ui.label(egui::RichText::new(&issue.operation).strong());
                         ui.add(egui::Label::new(egui::RichText::new(&issue.message).color(RED)).wrap());
                     }

@@ -64,11 +64,25 @@ public final class RunnerWorkTest {
         assertEquals("Fehlerhaft",node.status());
         assertEquals(FactoryStyle.RED,node.color());
         assertEquals(List.of("Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected\nAutomatischer Wiederholungsversuch folgt."),
-            Infrastructure.runnerWork(snapshot,"laptop",true,100100));
+            Infrastructure.runnerWork(snapshot,"laptop",true,100100).lines());
         runner.put("issues",new org.json.JSONArray());
         assertEquals("Online",Infrastructure.runner(runner,true,100100).status());
         assertEquals(List.of("Keine laufenden Tätigkeiten."),
-            Infrastructure.runnerWork(snapshot,"laptop",true,100100));
+            Infrastructure.runnerWork(snapshot,"laptop",true,100100).lines());
+    }
+
+    @Test public void showsOneOpenCodeReadNoticeAndKeepsBothTechnicalDetails()throws Exception{
+        var snapshot=new JSONObject("""
+            {"runners":[{"id":"laptop","connection":"online","last_seen_unix_ms":100000,"issues":[
+                {"operation":"Command 123","message":"OpenCode read transport unavailable"},
+                {"operation":"Command polling and maintenance","message":"Reading session: OpenCode read transport unavailable"},
+                {"operation":"Snapshot upload","message":"HTTP 500: bundle rejected"}]}],"runner_work":{}}
+            """);
+        var work=Infrastructure.runnerWork(snapshot,"laptop",true,100100);
+        assertEquals(List.of(Infrastructure.OPENCODE_READ_NOTICE,
+            "Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected\nAutomatischer Wiederholungsversuch folgt."),work.lines());
+        assertEquals(List.of("Command 123: OpenCode read transport unavailable",
+            "Command polling and maintenance: Reading session: OpenCode read transport unavailable"),work.readFailures());
     }
 
     @Test public void showsGlobalWorkForOnlyTheSelectedRunnerAndClearsItOnRefresh()throws Exception{
@@ -85,19 +99,19 @@ public final class RunnerWorkTest {
         var live=Infrastructure.withPresence(navigation,presence);
         observations.update("https://factory.example",live,null);
         assertEquals(List.of("Release läuft","Sync läuft","Reviewer · Other project · OTHER-42 · Read me"),
-            observations.runnerWork("hetzner",true,100100));
-        assertEquals(List.of("Keine laufenden Tätigkeiten."),observations.runnerWork("laptop",true,100100));
-        assertEquals(List.of("Keine Verbindung zur Factory."),observations.runnerWork("hetzner",false,100100));
+            observations.runnerWork("hetzner",true,100100).lines());
+        assertEquals(List.of("Keine laufenden Tätigkeiten."),observations.runnerWork("laptop",true,100100).lines());
+        assertEquals(List.of("Keine Verbindung zur Factory."),observations.runnerWork("hetzner",false,100100).lines());
         presence.put("runner_work",new JSONObject());
         presence.getJSONArray("runners").getJSONObject(0).remove("release_running");
         presence.getJSONArray("runners").getJSONObject(0).remove("project_sync_status");
         observations.update("https://factory.example",Infrastructure.withPresence(live,presence),null);
-        assertEquals(List.of("Keine laufenden Tätigkeiten."),observations.runnerWork("hetzner",true,100100));
+        assertEquals(List.of("Keine laufenden Tätigkeiten."),observations.runnerWork("hetzner",true,100100).lines());
         presence.remove("runner_work");
         presence.put("runner_activity",new JSONObject("{\"hetzner\":{\"running\":1}}"));
         observations.update("https://factory.example",Infrastructure.withPresence(live,presence),null);
         assertEquals(List.of("Laufende Agentenaufträge werden geladen …"),
-            observations.runnerWork("hetzner",true,100100));
+            observations.runnerWork("hetzner",true,100100).lines());
         var fallback=Infrastructure.readLegacyWork("hetzner",query->{
             assertEquals("infrastructure",query.getString("view"));
             if(!query.has("before_sequence"))return new JSONObject("""
@@ -116,9 +130,9 @@ public final class RunnerWorkTest {
         });
         var legacy=Infrastructure.withPresence(navigation,presence).put("_legacy_runner_work",fallback);
         observations.update("https://factory.example",legacy,null);
-        assertEquals(List.of("Reviewer · Other project · OTHER-42"),observations.runnerWork("hetzner",true,100100));
+        assertEquals(List.of("Reviewer · Other project · OTHER-42"),observations.runnerWork("hetzner",true,100100).lines());
         observations.update("https://factory.example",legacy.put("_legacy_runner_work",new org.json.JSONArray()),null);
         assertEquals(List.of("Für die vollständige Auftragsliste ist ein Factory-Server-Update erforderlich."),
-            observations.runnerWork("hetzner",true,100100));
+            observations.runnerWork("hetzner",true,100100).lines());
     }
 }

@@ -5,7 +5,7 @@ use crate::{
 };
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use factory_core::*;
-use factory_protocol::Snapshot;
+use factory_protocol::{RunnerIssue, Snapshot};
 mod compatibility;
 use compatibility::{Compatibility, State as CompatibilityState};
 
@@ -32,6 +32,22 @@ pub(crate) fn version_text(version: Option<&str>, protocol: Option<u16>) -> Stri
 fn opencode_version(status: &OpenCodeStatus) -> Option<&str> {
     match status { OpenCodeStatus::Ready { version } | OpenCodeStatus::Unsupported { version } => Some(version),
         _ => None }
+}
+
+pub(crate) fn is_opencode_read_transport_issue(issue: &RunnerIssue) -> bool {
+    // Runner health formats error chains with `: ` between causes.
+    issue.message.rsplit(": ").next() == Some("OpenCode read transport unavailable")
+}
+
+pub(crate) fn opencode_read_notice() -> &'static str {
+    crate::tr!("Der Runner kann gerade keine Session-Daten von OpenCode abrufen und versucht es automatisch erneut.")
+}
+
+pub(crate) fn runner_issue_lines(issues: &[RunnerIssue]) -> impl Iterator<Item = String> + '_ {
+    issues.iter().any(is_opencode_read_transport_issue).then(opencode_read_notice)
+        .into_iter().map(str::to_owned)
+        .chain(issues.iter().filter(|issue| !is_opencode_read_transport_issue(issue))
+            .map(|issue| format!("{}: {}", issue.operation, issue.message)))
 }
 
 #[derive(Clone, Debug)]
@@ -439,7 +455,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         let count = instances.iter().filter(|i| i.runner_id == r.id && healthy && now.saturating_sub(i.observed_unix_ms) < 30_000)
             .map(|i| &i.id).collect::<std::collections::BTreeSet<_>>().len();
         let service = if healthy && !r.issues.is_empty() {
-                r.issues.iter().map(|issue| format!("{}: {}", issue.operation, issue.message)).collect::<Vec<_>>().join("\n")
+                runner_issue_lines(&r.issues).collect::<Vec<_>>().join("\n")
             } else if healthy && workspace_error.is_some() { workspace_error.unwrap().to_owned() }
             else if !healthy { crate::tr!("OpenCode: Stand veraltet").into() }
             else if count > 1 { crate::tr!("OpenCode: {count} Server bestätigt", count = count) }
@@ -459,7 +475,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
             resources:Some(resource_display(r.resources.as_ref(), healthy)),
             service:Some(service),address:Some(address_with_ping(r.ip,r.ping_ms.filter(|_| healthy))),id:runner_key(r.id),icon:crate::design::RUNNER_ICON,title:r.name.clone(),status:status.into(),activity:a.text(),
             sync:Some(runner_sync(r.project_sync, healthy)),
-            detail:crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}\nEine konfigurierte OpenCode-Version ist kein Nachweis einer laufenden Instanz.", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands)),color});
+            detail:crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands)),color});
         for instance in instances.iter().filter(|i| i.runner_id == r.id) {
             let commands = instance
                 .commands
@@ -1127,14 +1143,23 @@ mod tests {
     }
 
     #[test]
-    fn runner_details_render_the_full_operational_error() {
+    fn runner_details_summarize_duplicate_opencode_read_failures_and_keep_other_errors() {
         let mut app = live_fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let id = snapshot.runners[0].id;
         snapshot.runners[0].issues = vec![factory_protocol::RunnerIssue {
+            operation: "Command 123".into(),
+            message: "OpenCode read transport unavailable".into(),
+        }, factory_protocol::RunnerIssue {
+            operation: "Command polling and maintenance".into(),
+            message: "Reading session: OpenCode read transport unavailable".into(),
+        }, factory_protocol::RunnerIssue {
             operation: "Result delivery 123".into(),
             message: "Snapshot upload failed: HTTP 500".into(),
         }];
+        assert_eq!(runner_issue_lines(&snapshot.runners[0].issues).collect::<Vec<_>>(), [
+            opencode_read_notice(), "Result delivery 123: Snapshot upload failed: HTTP 500",
+        ]);
         crate::dialogs::RunnerEditor::open(&mut app, id, "Laptop".into(), "Online".into());
         let ctx = app.backend.context().clone();
         let render = |app: &mut App| ctx.run(egui::RawInput {
@@ -1143,11 +1168,12 @@ mod tests {
             }, |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
         let _ = render(&mut app); // Modal sizing pass.
         let output = render(&mut app);
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(text) if text.galley.job.text == "Snapshot upload failed: HTTP 500")),
-            "Visible text: {:?}", output.shapes.iter().filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) => Some(&text.galley.job.text), _ => None,
-            }).collect::<Vec<_>>());
+        let visible = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.text.as_str()), _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(visible.iter().filter(|&&line| line == opencode_read_notice()).count(), 1, "{visible:?}");
+        assert!(visible.contains(&"Snapshot upload failed: HTTP 500"), "{visible:?}");
+        assert!(!visible.iter().any(|line| line.contains("OpenCode read transport unavailable")), "{visible:?}");
     }
 
     #[test]
