@@ -100,6 +100,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int overviewStage;
     private int[] overviewScrollY=new int[OVERVIEW_STAGES.length];
     private ScrollView[] overviewScrolls;
+    private OverviewMotion overviewMotion;
     private final java.util.concurrent.ExecutorService previewWorker=Executors.newFixedThreadPool(2);
     private final Map<String,List<OpenCodeTranscript.PreviewLine>> overviewText=new HashMap<>();
     private final Set<String> overviewReading=new HashSet<>();
@@ -276,6 +277,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void refreshFromEvents(){
         eventRefreshScheduled=false;
         if(!snapshotDirty||!foreground||!online)return;
+        // Let the short board transition finish before replacing its views again.
+        if(overviewMotion!=null&&overviewMotion.isRunning()){
+            scheduleEventRefresh(250);return;
+        }
         if(eventRefreshRunning||loading!=null||flyout!=null||composing||deliveryInFlight||archiveImageDialog!=null||(!inlineDrafts.isEmpty()&&liveConversation==null)||
             !Arrays.asList("Overview","Sessions","Intents","Intent","Agenten","Infrastructure","Releases","Synchronisierung","Log","OpenCode").contains(screenTitle)){
             scheduleEventRefresh(1000);return;
@@ -463,7 +468,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         releaseOverviewFailed=false;
 
         if(liveConversation!=null){liveConversation.close();liveConversation=null;}
-        rememberOverviewScroll();overviewScrolls=null;
+        rememberOverviewScroll();overviewScrolls=null;overviewMotion=null;
         if(!Arrays.asList("OpenCode","Archiv","Verbinden").contains(title))overviewSession=false;
         detailBack=back;detailNavigation.setEnabled(back!=null);
         if(!"Verbinden".equals(title)){openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}
@@ -1411,6 +1416,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 return;
             }
             JSONObject previousSnapshot=snapshot;
+            boolean sameOverview=overviewMotion!=null&&online&&previousSnapshot!=null
+                &&Objects.equals(previousSnapshot.opt("boot_id"),fresh.opt("boot_id"))
+                &&fresh.optLong("event_cursor")>=previousSnapshot.optLong("event_cursor")
+                &&Objects.equals(IntentFlow.field(previousSnapshot.optJSONObject("_query"),"project"),projectId);
             IntentFlow previousFlow=new IntentFlow(previousSnapshot);
             JSONObject previousRun=openRun==null?null:previousFlow.find("commands",openRun);
             boolean following=previousRun!=null&&openRun.equals(IntentFlow.field(previousFlow.latestRun(IntentFlow.root(previousRun)),"id"));
@@ -1449,7 +1458,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(finishedIntent(ticket)){session(run==null?new IntentFlow(fresh).currentRun(ticket):run,ticket,this::showSection);return;}
             if(run!=null){session(run,ticket,ticket==null?this::showSection:section==Section.INTENTS?this::project:()->intentDetails(ticket));return;}
             if(ticket!=null){intentDetails(ticket);return;}
-            showSection();
+            if(section==Section.OVERVIEW&&sameOverview&&overviewMotion!=null)overview(false,overviewMotion.capture());
+            else showSection();
         });});
     }
     private JSONObject viewQuery=new JSONObject();
@@ -1609,6 +1619,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void selectProject(String project){
         if(!Objects.equals(projectId,project)){
             overviewScrolls=null;
+            overviewMotion=null;
             Arrays.fill(overviewScrollY,0);
             overviewStage=0;
         }
@@ -2656,6 +2667,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void overview(){overview(false);}
     private void overview(boolean reopenMenu){
+        overview(reopenMenu,Map.of());
+    }
+    private void overview(boolean reopenMenu,Map<String,OverviewMotion.Position> previous){
         section=Section.OVERVIEW;
         if(projectId==null){
             viewQuery=new JSONObject();viewKey="";
@@ -2669,6 +2683,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         int count=OVERVIEW_STAGES.length;
         OverviewLane[] lanes=new OverviewLane[count];
         overviewScrolls=new ScrollView[count];
+        FrameLayout board=new FrameLayout(this);
+        OverviewMotion motion=new OverviewMotion(board,count);
+        overviewMotion=motion;
         ViewPager pager=new ViewPager(this){
             @Override public void requestDisallowInterceptTouchEvent(boolean disallow){
                 // A lane may still be flinging when the next gesture starts. Let the pager
@@ -2689,6 +2706,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     scroll.removeOnLayoutChangeListener(this);scroll.scrollTo(0,offset);
                 }
             });
+            scroll.setOnScrollChangeListener((view,x,y,oldX,oldY)->{
+                if(motion.isRunning())motion.finish();
+            });
             lanes[i]=lane;overviewScrolls[i]=scroll;
         }
         pager.setAdapter(new PagerAdapter(){
@@ -2700,9 +2720,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         pager.setCurrentItem(overviewStage,false);
         pager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener(){
             @Override public void onPageSelected(int position){overviewStage=position;}
+            @Override public void onPageScrollStateChanged(int state){
+                if(state==ViewPager.SCROLL_STATE_DRAGGING)motion.finish();
+            }
         });
-        page.addView(pager,new LinearLayout.LayoutParams(-1,-1));
-        Runnable render=()->renderStages(lanes);
+        board.addView(pager,new FrameLayout.LayoutParams(-1,-1));
+        page.addView(board,new LinearLayout.LayoutParams(-1,-1));
+        Runnable render=()->renderStages(lanes,motion);
         ImageButton menu=iconButton(header,R.drawable.ic_dots_three,"Overview-Optionen",null);
         menu.setOnClickListener(v->showOverviewOptions(menu,render));
         String project=projectId;
@@ -2711,6 +2735,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             :!new IntentFlow(snapshot).supports(ProjectAutomation.MERGER_CAPABILITY)?"Diese Factory-Version unterstützt den Integrator noch nicht.":null,
             "Integrator öffnen");
         render.run();
+        if(!previous.isEmpty())motion.playFrom(previous,lanes[0].scroll);
     }
     private void showOverviewOptions(View anchor,Runnable render){
         OverflowMenu.open(anchor,menu->{
@@ -2718,7 +2743,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 checked->{overviewPreview=checked;render.run();});
         });
     }
-    private void renderStages(OverviewLane[] columns){
+    private void renderStages(OverviewLane[] columns,OverviewMotion motion){
+        motion.clear();
         overviewTargets.clear();
         IntentFlow flow=new IntentFlow(snapshot);
         List<List<JSONObject>> lanes=new ArrayList<>();
@@ -2737,7 +2763,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 i==IntentFlow.EXECUTION?implementationLimit:0);
             LinearLayout cards=columns[i].cards;
             cards.removeAllViews();
-            for(JSONObject ticket:lane)intentCard(cards,flow,ticket,overviewPreview);
+            for(JSONObject ticket:lane)motion.add(ticket.optString("id"),i,intentCard(cards,flow,ticket,overviewPreview));
         }
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){
@@ -2765,7 +2791,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static String ticketReference(JSONObject ticket){
         return IntentFlow.field(ticket,"key");
     }
-    private void intentCard(LinearLayout list,IntentFlow flow,JSONObject ticket,boolean preview){
+    private LinearLayout intentCard(LinearLayout list,IntentFlow flow,JSONObject ticket,boolean preview){
         int statusColor=IntentFlow.intentColor(ticket);
         boolean overview=section==Section.OVERVIEW;
         JSONObject run=flow.currentRun(ticket), command=flow.command(ticket);
@@ -2817,6 +2843,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(!overview){openIntentCard(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);
         });
+        return card;
     }
     private String addIntentMilestones(LinearLayout card,TextView metadata,IntentState status,boolean working){
         int[] icons={R.drawable.ic_clock,R.drawable.ic_gear_six,R.drawable.ic_shield_check,
