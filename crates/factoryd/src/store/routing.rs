@@ -433,9 +433,9 @@ pub(super) fn prepare_title(
     const WAITING_FOR_TITLE: &str = "Orchestrator erstellt den Intent-Titel und prüft benötigte MCPs";
     if let Some(status) = title_waiting_state(t.status, !p.runner_ids.is_empty()) {
         if t.status != status || t.routing_note != WAITING_FOR_TITLE {
-        t.status = status;
-        t.routing_note = WAITING_FOR_TITLE.into();
-        super::scheduler::save_ticket(tx, t)?;
+            t.status = status;
+            t.routing_note = WAITING_FOR_TITLE.into();
+            super::scheduler::save_ticket(tx, t)?;
         }
     }
     Ok(false)
