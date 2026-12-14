@@ -681,7 +681,7 @@ pub struct App {
     pub(crate) notices: Vec<Toast>,
     pub next_request: u64,
     pub settings_dirty: bool,
-    pub language_save: Option<(crate::i18n::Language, std::sync::mpsc::Receiver<bool>)>,
+    pub language_save: Option<(crate::i18n::Language, std::sync::mpsc::Receiver<anyhow::Result<()>>)>,
     pub next_save: Instant,
     pub previews: BTreeMap<String, Option<Result<egui::TextureHandle, String>>>,
     pub started: Instant,
@@ -4431,7 +4431,7 @@ impl App {
 impl App {
     pub fn on_exit(&mut self) {
         if let Some((language, ack)) = self.language_save.take() {
-            if ack.recv_timeout(Duration::from_secs(5)).unwrap_or(false) {
+            if matches!(ack.recv_timeout(Duration::from_secs(5)), Ok(Ok(()))) {
                 self.settings.language = language;
             }
         }
@@ -4442,8 +4442,8 @@ impl App {
         if let Some(dialog) = self.dialog.take() {
             dialog.persist_drafts(self);
         }
-        if !self.backend.flush(self.settings.clone()) {
-            eprintln!("{}", crate::tr!("YoloForge: letzte Desktop-Einstellungen konnten nicht bestätigt gespeichert werden.", ));
+        if let Err(error) = self.backend.flush(self.settings.clone()) {
+            eprintln!("{}", crate::tr!("YoloForge: Desktop-Settings beim Beenden: {error:#}", error = error));
         }
     }
     pub fn clipboard_image_target(&self) -> Option<RequestId> {
@@ -4467,7 +4467,7 @@ impl App {
     pub(crate) fn poll_language_save(&mut self) {
         use std::sync::mpsc::TryRecvError;
         let result = self.language_save.as_ref().and_then(|(_, rx)| match rx.try_recv() {
-            Ok(result) => Some(result),
+            Ok(result) => Some(result.is_ok()),
             Err(TryRecvError::Disconnected) => Some(false),
             Err(TryRecvError::Empty) => None,
         });

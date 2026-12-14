@@ -459,7 +459,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
             resources:Some(resource_display(r.resources.as_ref(), healthy)),
             service:Some(service),address:Some(address_with_ping(r.ip,r.ping_ms.filter(|_| healthy))),id:runner_key(r.id),icon:crate::design::RUNNER_ICON,title:r.name.clone(),status:status.into(),activity:a.text(),
             sync:Some(runner_sync(r.project_sync, healthy)),
-            detail:crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}\nEine konfigurierte OpenCode-Version ist kein Nachweis einer laufenden Instanz.", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands)),color});
+            detail:crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands)),color});
         for instance in instances.iter().filter(|i| i.runner_id == r.id) {
             let commands = instance
                 .commands
@@ -473,13 +473,13 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
             let key = instance_key(r.id, &instance.id);
             nodes.push(Node {resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
                 service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:format!("OpenCode · {}",crate::design::elide(&instance.id,6)),status:if fresh {crate::tr!("Präsenz bestätigt")} else {crate::tr!("Präsenz veraltet")}.into(),activity:a.text(),
-                detail:crate::tr!("Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}\nPräsenz meldet den Dienst, nicht den Fortschritt einzelner Aufträge.", instance.id,r.name,timestamp(instance.observed_unix_ms),a.text(),activity_details(s,&commands)),color});
+                detail:crate::tr!("Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}", instance.id,r.name,timestamp(instance.observed_unix_ms),a.text(),activity_details(s,&commands)),color});
             edges.push((runner_key(r.id), key, color));
         }
         if !has_instances {
             let key = format!("unknown:{}", r.id);
             nodes.push(Node {resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
-                service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:"OpenCode".into(),status:crate::tr!("Präsenz unbekannt").into(),activity:crate::tr!("Keine Instanz bestätigt").into(),detail:crate::tr!("Für {} liegt keine Instanzmeldung vor. Das bedeutet nicht zwingend, dass OpenCode nicht läuft.", r.name),color:MUTED});
+                service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:"OpenCode".into(),status:crate::tr!("Keine Instanzmeldung").into(),activity:String::new(),detail:crate::tr!("Runner: {}", r.name),color:MUTED});
             edges.push((runner_key(r.id), key, MUTED));
         }
     }
@@ -1968,7 +1968,38 @@ mod tests {
 
         app.instances.clear();
         let graph = workers(&app, None, false, observed);
-        assert_eq!(graph.columns[1].1[0].status, crate::tr!("Präsenz unbekannt"));
+        assert_eq!(graph.columns[1].1[0].status, "Keine Instanzmeldung");
+    }
+
+    #[test]
+    fn runner_and_instance_details_end_with_reported_activity_in_both_languages() {
+        use crate::i18n::{set_language, Language};
+
+        let mut app = live_fixture();
+        let observed = app.instances[0].observed_unix_ms;
+        for language in [Language::German, Language::English] {
+            set_language(language);
+            let s = app.snapshot.as_ref().unwrap();
+            let commands = [&s.commands[0]];
+            let activity = Activity::from_commands(s, commands.iter().copied());
+            let expected_end = format!("\n{}{}", activity.text(), activity_details(s, &commands));
+            let graph = workers(&app, None, false, observed);
+            assert!(graph.columns[0].1[0].detail.ends_with(&expected_end));
+            assert!(graph.columns[1].1[0].detail.ends_with(&expected_end));
+        }
+
+        app.instances.clear();
+        for (language, status) in [
+            (Language::German, "Keine Instanzmeldung"),
+            (Language::English, "No instance report"),
+        ] {
+            set_language(language);
+            let graph = workers(&app, None, false, observed);
+            let node = &graph.columns[1].1[0];
+            let runner = &app.snapshot.as_ref().unwrap().runners[0];
+            assert_eq!(node.status, status);
+            assert_eq!(node.detail, format!("Runner: {}", runner.name));
+        }
     }
 
     #[test]

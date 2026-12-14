@@ -1,4 +1,5 @@
 //! All network and blocking desktop operations stay off the egui thread.
+use anyhow::Context as _;
 use factory_core::*;
 use factory_protocol::{
     client::{ClientError, FactoryClient},
@@ -282,16 +283,20 @@ impl Backend {
         let repaint = ctx.clone();
         runtime.spawn(async move {
             while let Some(write) = storage_rx.recv().await {
-                let acknowledged = write.ack.is_some();
-                let result = tokio::task::spawn_blocking(move || crate::persistence::save_settings(&write.settings)).await;
-                if let Some(ack) = write.ack { let _ = ack.send(matches!(result, Ok(Ok(())))); }
+                let result = tokio::task::spawn_blocking(move || crate::persistence::save_settings(&write.settings))
+                    .await.context(crate::tr!("Schreibaufgabe für desktop.json wurde abgebrochen"))
+                    .and_then(|result| result.context(crate::tr!("desktop.json konnte nicht gespeichert werden")));
+                if let Some(ack) = write.ack {
+                    let _ = ack.send(result);
+                    continue;
+                }
                 if let Some(request) = write.request {
-                    if matches!(result, Ok(Ok(()))) {
+                    if result.is_ok() {
                         tokio::spawn(async move { request.sender.send(Event::Request(request.id, perform_request(&request.client, &request.method, &request.path, &request.body).await)); });
                     } else {
                         request.sender.send(Event::Request(request.id, Err(Failure { message: crate::tr!("Nicht gesendet: lokales Anfragejournal konnte nicht gespeichert werden.").into(), uncertain: false })));
                     }
-                } else if !acknowledged && !matches!(result, Ok(Ok(()))) {
+                } else if result.is_err() {
                     let _ = error_tx.send(Envelope { generation: u64::MAX, event: Event::Saved(Err(crate::tr!("Lokales Speichern fehlgeschlagen. Entwurf vor dem Beenden sichern.").into())) }); repaint.request_repaint();
                 }
             }
@@ -324,29 +329,19 @@ impl Backend {
         });
     }
     /// Save a local preference without blocking the UI or applying it before confirmation.
-    pub fn persist_confirmed(&self, settings: crate::persistence::Settings) -> mpsc::Receiver<bool> {
+    pub fn persist_confirmed(&self, settings: crate::persistence::Settings) -> mpsc::Receiver<anyhow::Result<()>> {
         let (tx, rx) = mpsc::channel();
         if let Err(error) = self.storage_tx.send(StorageWrite {
             settings, request: None, ack: Some(tx),
         }) {
-            if let Some(ack) = error.0.ack { let _ = ack.send(false); }
+            if let Some(ack) = error.0.ack {
+                let _ = ack.send(Err(anyhow::anyhow!(crate::tr!("Schreibdienst für desktop.json ist nicht verfügbar"))));
+            }
         }
         rx
     }
-    pub fn flush(&self, settings: crate::persistence::Settings) -> bool {
-        let (tx, rx) = std::sync::mpsc::channel();
-        if self
-            .storage_tx
-            .send(StorageWrite {
-                settings,
-                request: None,
-                ack: Some(tx),
-            })
-            .is_err()
-        {
-            return false;
-        }
-        rx.recv_timeout(Duration::from_secs(5)).unwrap_or(false)
+    pub fn flush(&self, settings: crate::persistence::Settings) -> anyhow::Result<()> {
+        wait_for_settings_write(self.persist_confirmed(settings), Duration::from_secs(5))
     }
     pub fn connect(&mut self, server: &str, token: &str) -> anyhow::Result<()> {
         anyhow::ensure!(!self.is_connected(), crate::tr!("Bitte zuerst die bestehende Verbindung trennen."));
@@ -1974,8 +1969,48 @@ impl Sender {
 struct StorageWrite {
     settings: crate::persistence::Settings,
     request: Option<DurableRequest>,
-    ack: Option<std::sync::mpsc::Sender<bool>>,
+    ack: Option<mpsc::Sender<anyhow::Result<()>>>,
 }
+
+fn wait_for_settings_write(rx: mpsc::Receiver<anyhow::Result<()>>, timeout: Duration) -> anyhow::Result<()> {
+    match rx.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(anyhow::anyhow!(crate::tr!("Schreibdienst für desktop.json wurde beendet"))),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(anyhow::anyhow!(crate::tr!(
+            "Schreibdienst für desktop.json antwortete nicht innerhalb von {} Sekunden", timeout.as_secs()
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod settings_write_tests {
+    use super::*;
+
+    #[test]
+    fn settings_write_preserves_the_io_error() {
+        let (tx, rx) = mpsc::channel();
+        let io_error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        tx.send(Err(anyhow::Error::new(io_error).context("desktop.json"))).unwrap();
+        let error = wait_for_settings_write(rx, Duration::ZERO).unwrap_err();
+        assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(format!("{error:#}").starts_with("desktop.json: "));
+    }
+
+    #[test]
+    fn settings_write_distinguishes_timeout_from_writer_exit() {
+        crate::i18n::set_language(crate::i18n::Language::English);
+        let (tx, rx) = mpsc::channel();
+        assert_eq!(wait_for_settings_write(rx, Duration::ZERO).unwrap_err().to_string(),
+            "The desktop.json writer did not respond within 0 seconds");
+        drop(tx);
+
+        let (tx, rx) = mpsc::channel();
+        drop(tx);
+        assert_eq!(wait_for_settings_write(rx, Duration::ZERO).unwrap_err().to_string(),
+            "The desktop.json writer stopped");
+    }
+}
+
 struct DurableRequest {
     id: u64,
     client: FactoryClient,
