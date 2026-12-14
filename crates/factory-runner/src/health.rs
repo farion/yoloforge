@@ -76,6 +76,22 @@ mod tests {
     }
 
     #[test]
+    fn another_command_cannot_clear_a_failed_command_and_slot_contention_is_not_a_fault() {
+        let health = Health::default();
+        health.command("Command first", &Err::<(), _>(anyhow::anyhow!("Snapshot context is empty")));
+        health.command("Command second", &Ok::<_, anyhow::Error>(()));
+        assert_eq!(health.issues()[0].operation, "Command first");
+        let contention = factory_protocol::client::ClientError::Http {
+            status: reqwest::StatusCode::CONFLICT,
+            code: Some(factory_protocol::ErrorCode::WorkConflict), current_revision: None,
+        };
+        health.command("Command second", &Err::<(), _>(contention.into()));
+        assert_eq!(health.issues().len(), 1);
+        health.command("Command first", &Ok::<_, anyhow::Error>(()));
+        assert!(health.issues().is_empty());
+    }
+
+    #[test]
     fn registration_loss_is_not_swallowed() {
         let health = Health::default();
         let error = factory_protocol::client::ClientError::Http {
