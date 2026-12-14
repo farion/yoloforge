@@ -291,6 +291,28 @@ impl RunnerIssue {
     }
 }
 
+#[cfg(test)]
+mod runner_health_tests {
+    use super::*;
+
+    #[test]
+    fn runner_health_reports_are_bounded_and_optional_for_old_servers() {
+        let issue = RunnerIssue { operation: "Snapshot upload".into(), message: "HTTP 500".into() };
+        assert!(issue.valid());
+        assert!(!RunnerIssue { message: String::new(), ..issue.clone() }.valid());
+        assert!(!RunnerIssue { message: "x".repeat(4097), ..issue }.valid());
+        let heartbeat = Heartbeat {
+            issues: None, claude_catalog: None, resources: None,
+            registration_id: RegistrationId::new(), opencode: OpenCodeStatus::NotConfigured,
+        };
+        assert!(serde_json::to_value(&heartbeat).unwrap().get("issues").is_none());
+        let registration: Registration = serde_json::from_value(serde_json::json!({
+            "registration_id": RegistrationId::new(), "boot_id": BootId::new(), "heartbeat_seconds": 10
+        })).unwrap();
+        assert!(!registration.runner_health);
+    }
+}
+
 pub const DESKTOP_PRESENCE_CAPABILITY: &str = "desktop-presence-v1";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
