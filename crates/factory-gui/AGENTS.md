@@ -177,6 +177,7 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
    OpenCode-Session, ohne einen neuen Intent zu erzeugen. Runner,
    MCPs und Modell werden geerbt. Direkt unter der Promptbox stehen links
    dauerhaft die OpenCode-Punkte, daneben Modell und Runner, rechts „Senden“.
+   Eingabefehler der Session-Promptleiste erscheinen als Toast statt unter der Promptbox.
    Die Punkte animieren bereits beim Absenden eines Prompts oder einer Antwort.
    Bei nachgewiesenem Abschluss oder beim Warten auf Nutzerinput bleiben sie dunkel.
    „An Factory übergeben“ steht nur im Kopfmenü und startet den Review beim

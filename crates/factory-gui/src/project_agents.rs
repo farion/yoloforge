@@ -192,7 +192,7 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
         })
     }).inner;
     let label = if steerable { format!("{name} · {}", crate::tr!("Direkt steuerbar")) } else { name.into() };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label.as_str()));
     response
 }
 

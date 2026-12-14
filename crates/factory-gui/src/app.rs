@@ -3937,6 +3937,7 @@ impl App {
                             Some(Dialog::Task(task)) if !task.read_only && task.id == target && task.request.is_none() => Some(task.as_mut()),
                             _ => None,
                         };
+                        let session_prompt = dialog_task.is_none();
                         let task = dialog_task.or_else(|| self.session_prompts.values_mut()
                             .find(|task| task.id == target && task.request.is_none()).map(|task| task.as_mut()));
                         if let Some(task) = task {
@@ -3944,12 +3945,17 @@ impl App {
                                 InputAttachment::Image(v) => task.draft.images.push(v),
                                 InputAttachment::File(v) => task.draft.files.push(v),
                             }
-                            task.error = validate_images(&task.draft.images)
-                                .and_then(|()| validate_files(&task.draft.files))
-                                .err()
-                                .map(str::to_string);
+                            let error = validate_images(&task.draft.images)
+                                .and_then(|()| validate_files(&task.draft.files)).err();
+                            let project = task.draft.project;
+                            if !session_prompt {
+                                task.error = error.map(str::to_string);
+                            }
                             task.dirty = true;
                             task.refocus_prompt();
+                            if let Some(error) = error.filter(|_| session_prompt) {
+                                self.project_notice(ToastKind::Error, Some(project), error);
+                            }
                         } else {
                             self.notice(crate::tr!("Anhang gehört zu einem anderen oder bereits gesendeten Entwurf und wurde nicht übernommen."));
                         }
