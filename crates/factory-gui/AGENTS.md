@@ -181,6 +181,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
    Bei nachgewiesenem Abschluss oder beim Warten auf Nutzerinput bleiben sie dunkel.
    „An Factory übergeben“ steht nur im Kopfmenü und startet den Review beim
    nächsten Scheduler-Lauf ohne Bestätigungsdialog.
+   Im Verlauf bleiben Übergabestatus und Hinweis sichtbar; OpenCode-Anfrage
+   und Factory-Entscheidung sind standardmäßig eingeklappt und aufklappbar.
   Gesendete Prompts sofort als Nutzernachricht im Verlauf anzeigen; ihren
   Zustellstatus kenntlich machen und sie durch die echte Archivnachricht ersetzen.
   CLI-Zeilen ohne zusätzlichen vertikalen Widgetabstand rendern. Keine vertikalen

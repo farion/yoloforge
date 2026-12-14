@@ -819,9 +819,12 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
             if !question.orchestration_note.is_empty() {
                 read_text(ui, &question.orchestration_note, true);
             }
-            ui.add_space(line);
-            ui.visuals_mut().override_text_color = Some(MUTED);
-            read_text(ui, &details, true);
+            egui::CollapsingHeader::new(RichText::new(crate::tr!("OpenCode-Details")).monospace().color(MUTED))
+                .id_salt(("factory-handoff-details", question.id))
+                .show(ui, |ui| {
+                    ui.visuals_mut().override_text_color = Some(MUTED);
+                    read_text(ui, &details, true);
+                });
             ui.add_space(line);
         }).response;
         paint_marked_background(ui, background, block.rect, FACTORY_BACKGROUND, PURPLE, USER_MARKER_WIDTH);

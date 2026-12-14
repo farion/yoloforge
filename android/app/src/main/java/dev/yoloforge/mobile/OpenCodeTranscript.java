@@ -391,7 +391,8 @@ final class OpenCodeTranscript {
         if(external!=null)handoffFields(details,context.getString(R.string.open_code_handoff_request),external.opt("payload"),0);
         if(!row.isNull("answer"))handoffFields(details,context.getString(R.string.open_code_handoff_decision),row.opt("answer"),0);
         if(details.length()>0){
-            line(block,details.toString(),MUTED).setPaddingRelative(0,lineHeight,0,0);
+            block.addView(collapsible(context.getString(R.string.open_code_details),true,messageKey+"/details",null,
+                body->line(body,details.toString(),MUTED)));
         }
         addLogBlock(block);
     }
