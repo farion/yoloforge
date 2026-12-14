@@ -484,11 +484,13 @@ fn claude_setup_hint(ui: &mut egui::Ui, app: &mut App, runner: RunnerId) {
             let incompatible = app.snapshot.as_deref()
                 .is_some_and(|snapshot| !crate::model::server_supports(snapshot, factory_core::RUNNER_RESTART_CAPABILITY));
             let admin = app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin);
-            let allow = design::button(ui, egui::Button::new(crate::tr!("Bestehende Claude-Code-Anmeldung für diesen Runner freigeben")),
+            ui.add_space(4.0);
+            let allow = design::accent_button(ui, egui::Button::new(crate::tr!("Bestehende Claude-Code-Anmeldung für diesen Runner freigeben")),
                 design::offline(app.online).or(design::incompatible(incompatible))
                     .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
                     .or(blocked.then_some(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")))
-                    .or(design::pending(app.local_runners_busy)));
+                    .or(design::pending(app.local_runners_busy)), crate::app::BLUE.gamma_multiply(0.7));
+            ui.add_space(4.0);
             if allow.clicked() {
                 app.manage_local_runners(crate::local_runners::Action::Restart { id: runner, recovery_start: false, claude_login: Some(login) });
             }
