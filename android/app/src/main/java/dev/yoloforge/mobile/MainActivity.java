@@ -3210,7 +3210,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 renderer=factoryRows.before(row,renderer);
                 if(renderer==null||!row.source().equals(source)){
                     if(renderer!=null)renderer.finish(false);source=row.source();
-                     renderer=new OpenCodeTranscript(timeline,specs.get(source),expanded,MainActivity.this::previewArchiveImage,true,toolLinks(source));
+                      renderer=new OpenCodeTranscript(timeline,specs.get(source),expanded,MainActivity.this::previewArchiveImage,true,toolLinks(source),fileLinks(source));
                 }
                 String messageId=row.value().optString("id",source+"/"+row.sequence());
                 renderer.append(row.value(),messageId,List.of(),nativePage.prompts().get(messageId));
@@ -3310,6 +3310,57 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(toolOutput!=null)toolOutput.dialog.dismiss();
             toolOutput=new ToolOutput(source,key,activity);
             toolOutput.dialog.show();
+        };
+    }
+
+    private java.util.function.Consumer<String> fileLinks(String source){
+        return target->{
+            Dialog dialog=new Dialog(this);
+            dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            LinearLayout body=column();body.setBackground(fill(this,PANEL,8));body.setClipToOutline(true);
+            LinearLayout header=new LinearLayout(this);
+            header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(24),dp(12),dp(8),0);
+            header.addView(label(this,getString(R.string.open_code_file_preview),20,TEXT),new LinearLayout.LayoutParams(0,-2,1));
+            iconButton(header,R.drawable.ic_x,getString(android.R.string.cancel),dialog::dismiss);
+            body.addView(header,new LinearLayout.LayoutParams(-1,-2));
+            ScrollView scroll=new ScrollView(this);
+            scroll.setBackgroundColor(android.graphics.Color.BLACK);
+            LinearLayout log=column();log.setPadding(dp(24),dp(8),dp(24),dp(24));scroll.addView(log);
+            TextView path=label(this,target,14,MUTED);path.setTextIsSelectable(true);log.addView(path);
+            TextView content=label(this,getString(R.string.open_code_file_loading),14,TEXT);
+            content.setPadding(0,dp(12),0,0);
+            content.setTypeface(android.graphics.Typeface.MONOSPACE);content.setTextIsSelectable(true);log.addView(content);
+            body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            dialog.setContentView(body);
+            dialog.setOnShowListener(d->sizeOutputDialog(dialog,Integer.MAX_VALUE));
+            dialog.show();
+            Runnable previewFailed=()->{
+                if(!dialog.isShowing()||isFinishing()||isDestroyed())return;
+                content.setVisibility(View.GONE);
+                toast(getString(R.string.open_code_file_failed));
+            };
+            final Api client;
+            try{client=api();}
+            catch(Exception unavailable){previewFailed.run();return;}
+            var task=previewWorker.submit(()->{
+                String text;
+                try{
+                    JSONObject result=client.request("POST","/v1/commands/"+source+"/file-preview",new JSONObject().put("target",target));
+                    text=switch(result.getString("status")){
+                        case "text" -> result.getString("content").isEmpty()?getString(R.string.open_code_file_empty):result.getString("content");
+                        case "runner_unavailable" -> getString(R.string.open_code_file_runner_unavailable);
+                        case "workspace_unavailable" -> getString(R.string.open_code_file_workspace_unavailable);
+                        case "file_unavailable" -> getString(R.string.open_code_file_unavailable);
+                        case "too_large" -> getString(R.string.open_code_file_too_large);
+                        case "not_text" -> getString(R.string.open_code_file_not_text);
+                        default -> throw new org.json.JSONException("Unknown file preview status");
+                    };
+                }catch(Exception unavailable){ui(previewFailed);return;}
+                String ready=text;
+                ui(()->{if(dialog.isShowing()&&!isFinishing()&&!isDestroyed())content.setText(ready);});
+            });
+            dialog.setOnDismissListener(d->task.cancel(true));
         };
     }
 
@@ -5737,7 +5788,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(renderer==null||!row.source().equals(source)){
                     if(renderer!=null)renderer.finish(false);source=row.source();
                     renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)),expandedTranscriptBlocks,
-                          MainActivity.this::previewArchiveImage,engineer,toolLinks(source));
+                           MainActivity.this::previewArchiveImage,engineer,toolLinks(source),fileLinks(source));
                 }
                 List<OpenCodeQuestion> anchored=questionsAfter.getOrDefault(i,List.of());
                 renderQuestions(renderer,questionsBefore.get(i));
@@ -5890,7 +5941,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(before>0){
                 button(target,"Neueste Einträge anzeigen",()->readSubagentPage(command,child,target,0));
             }
-            OpenCodeTranscript renderer=new OpenCodeTranscript(target,null,new HashSet<>(),this::previewArchiveImage,false,toolLinks(command));
+            OpenCodeTranscript renderer=new OpenCodeTranscript(target,null,new HashSet<>(),this::previewArchiveImage,false,toolLinks(command),fileLinks(command));
             for(JSONObject entry:records(reply.optJSONArray("entries"))){
                 JSONObject value=entry.optJSONObject("message");
                 if(value!=null)renderer.append(value,value.optString("id",command+"/"+entry.optLong("sequence")),List.of());

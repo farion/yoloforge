@@ -24,6 +24,7 @@ pub mod store;
 use store::{Store, StoreError};
 mod access;
 mod archive_routes;
+mod file_preview;
 mod checkpoint_routes;
 mod compaction_routes;
 mod direct_routes;
@@ -121,6 +122,7 @@ struct App {
     mcp_probes: Arc<tokio::sync::Mutex<mcp_probe::Probes>>,
     releases: Arc<tokio::sync::Mutex<releases::Runners>>,
     snapshot_work: snapshot_work::Gate,
+    file_previews: Arc<file_preview::Broker>,
 }
 
 pub fn router(token: &str, store: Store) -> Router {
@@ -144,6 +146,7 @@ pub fn router_with_shutdown(
         mcp_probes: Default::default(),
         releases: Default::default(),
         snapshot_work: Default::default(),
+        file_previews: Default::default(),
     };
     Router::new()
         .route("/v1/desktop/projects/{id}/intents", get(indexed_intents))
@@ -408,6 +411,9 @@ pub fn router_with_shutdown(
             get(compaction_routes::runner_read).put(compaction_routes::report),
         )
         .route("/v1/commands/{id}/archive", get(archive_routes::read))
+        .route("/v1/commands/{id}/file-preview", post(file_preview::read))
+        .route("/v1/runners/{runner}/file-preview", get(file_preview::poll))
+        .route("/v1/runners/{runner}/file-preview/{id}", post(file_preview::report))
         .route("/v1/commands/{id}/subagents", get(archive_routes::subagents))
         .route("/v1/commands/{id}/subagents/{child}", get(archive_routes::subagent_window))
         .route("/v1/commands/{id}/subagent-assets/{hash}/{offset}", get(archive_routes::subagent_asset_chunk))

@@ -315,7 +315,7 @@ public final class ContractTest {
     }
     @Test public void assistantMarkdownRendersLongWebLinksWithoutExposingTheDestination()throws Exception {
         String url="https://github.com/example/project/blob/main/"+"long-path".repeat(35)+"/shell.rs?a=1&b=2#L317-L334";
-        String source="### Tool-Aufrufe eindeutig anzeigen\n\nDie [native OpenCode-TUI]("+url+") zeigt `Writing command…`.\n\n**Ziel:**\n- Text";
+        String source="### Tool-Aufrufe eindeutig anzeigen\n\nDie [native OpenCode-TUI]("+url+") zeigt `Writing command…`.\n\n**Ziel:**\n- [Text](file:///tmp/test)";
         var archive=new JSONObject().put("type","assistant").put("content",new JSONArray()
             .put(new JSONObject().put("type","text").put("text",source)));
         Throwable[] failure={null};
@@ -334,7 +334,8 @@ public final class ContractTest {
             assertEquals(2,prose.getSpans(0,prose.length(),android.text.style.StyleSpan.class).length);
             assertEquals(android.text.method.LinkMovementMethod.getInstance(),view.getMovementMethod());
             assertTrue(OpenCodeTranscript.isPromptMarkdown("[Dokumentation]("+url+")"));
-            assertFalse(OpenCodeTranscript.markdownHtml("![Bild]("+url+") [Datei](file:///tmp/test) [Script](javascript:alert)").contains("<a "));
+            assertEquals(1,prose.getSpans(0,prose.length(),android.text.style.ClickableSpan.class).length);
+            assertFalse(OpenCodeTranscript.markdownHtml("![Bild]("+url+") [Script](javascript:alert)").contains("<a "));
         }catch(Throwable error){failure[0]=error;}});
         if(failure[0]!=null)throw new AssertionError(failure[0]);
     }

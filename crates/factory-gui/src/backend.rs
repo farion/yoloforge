@@ -1116,6 +1116,19 @@ impl Backend {
             sender.send(Event::NotificationRead(epoch,Box::new(Event::NotificationStates(result))));
         });
     }
+    pub(crate) fn file_preview(&self, ctx: egui::Context, command: CommandId, target: String,
+        result: crate::conversation::FilePreviewResult) {
+        let Some(client) = self.client.clone() else {
+            *result.lock().unwrap() = Some(Err(()));
+            return;
+        };
+        self.runtime.spawn(async move {
+            let preview = client.file_preview(command, &factory_protocol::file_preview::Request { target }).await.map_err(|_| ());
+            *result.lock().unwrap() = Some(preview);
+            ctx.request_repaint();
+        });
+    }
+
     pub fn archive(&self, id: CommandId, mode: ArchiveRead, request: u64, versions: bool) {
         let Some(c) = self.client.clone() else {
             return;

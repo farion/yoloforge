@@ -1727,9 +1727,13 @@ fn has_markdown_formatting(text: &str, reject_html: bool) -> bool {
 }
 
 fn prompt_text(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str) {
+    prompt_text_with_links(ui, cache, text, &mut |_| {});
+}
+
+fn prompt_text_with_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, local: &mut impl FnMut(&str)) {
     if is_prompt_markdown(text) {
         // The enclosing prompt already copies its exact source, not a rendered fragment.
-        render_markdown(ui, cache, text, false);
+        render_markdown_links(ui, cache, text, false, local);
     } else {
         read_text(ui, text, true);
     }
@@ -1740,16 +1744,25 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
 }
 
 fn render_markdown(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, copy: bool) {
+    render_markdown_links(ui, cache, text, copy, &mut |_| {});
+}
+
+fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, copy: bool, local: &mut impl FnMut(&str)) {
     if text.len() > MAX_MARKDOWN_BYTES {
         // Expensive Markdown can fall back to plain text, never to hidden sections.
         let block = ui.scope(|ui| read_text(ui, text, true));
         if copy { copy_block(ui, &block.response, || text.to_owned()); }
     } else {
-        // Model-provided Markdown must never read local files or load tracking
-        // images. Actual captured attachments use the bounded preview worker.
+        // Never load images or local files during Markdown rendering. File link
+        // clicks are handled separately by the workspace preview flow.
         let safe = markdown_without_images(text);
-        let viewer = |ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str| {
+        let viewer = |ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, local: &mut dyn FnMut(&str)| {
             if !text.trim().is_empty() {
+                let links: std::collections::BTreeSet<String> = pulldown_cmark::Parser::new(text).filter_map(|event| match event {
+                    pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { dest_url, .. })
+                        if factory_protocol::file_preview::is_local(&dest_url) => Some(dest_url.into_string()),
+                    _ => None,
+                }).collect();
                 // Preserve padded logs as wrapped plain text, but let CommonMark
                 // wrap actual Markdown. Source tokens such as link destinations
                 // may be much wider than the text actually displayed.
@@ -1762,9 +1775,13 @@ fn render_markdown(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, c
                         let text = text.strip_suffix("\n>").unwrap_or(text).trim_end();
                         read_text(ui, text, true);
                     } else {
+                        for link in &links { cache.add_link_hook(link.as_str()); }
                         egui_commonmark::CommonMarkViewer::new()
                             .explicit_image_uri_scheme(true)
                             .show(ui, cache, text);
+                        for link in &links {
+                            if cache.remove_link_hook(link) == Some(true) { local(link); }
+                        }
                     }
                 });
                 if copy { copy_block(ui, &block.response, || text.trim_end().to_owned()); }
@@ -1776,7 +1793,7 @@ fn render_markdown(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, c
         let mut blocks: Vec<_> = tables.chain(code).collect();
         blocks.sort_by_key(|(range, _, _)| range.start);
         for (index, (range, table, code)) in blocks.into_iter().enumerate() {
-            viewer(ui, cache, &safe[start..range.start]);
+            viewer(ui, cache, &safe[start..range.start], local);
             ui.push_id(("transcript-block", index), |ui| {
                 if let Some((language, code)) = code {
                     // CommonMark uses a TextEdit here, which has its own text
@@ -1794,13 +1811,13 @@ fn render_markdown(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, c
                     }
                 } else if let Some(table) = table {
                     let text = &safe[range.clone()];
-                    let block = ui.scope(|ui| table.show(ui));
+                    let block = ui.scope(|ui| table.show(ui, local));
                     if copy { copy_block(ui, &block.response, || text.to_owned()); }
                 }
             });
             start = range.end;
         }
-        viewer(ui, cache, &safe[start..]);
+        viewer(ui, cache, &safe[start..], local);
     }
 }
 
@@ -2282,6 +2299,8 @@ fn message_content(
     let inset = if user { LOG_INSET } else { 0 };
     let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0));
     let content = parts(value);
+    let mut target = None;
+    let mut local = |link: &str| target = Some(link.to_owned());
     let response = frame
         .show(ui, |ui| {
             ui.set_min_width((width - 2.0 * inset as f32).max(1.0));
@@ -2295,7 +2314,7 @@ fn message_content(
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
-                    native_blocks::prompt(ui,&mut app.markdown_cache,text,agent_spec,owner.is_some());
+                    native_blocks::prompt(ui,&mut app.markdown_cache,text,agent_spec,owner.is_some(),&mut local);
                 }
             }
             let log_inset = if user { 0 } else { LOG_INSET };
@@ -2319,7 +2338,7 @@ fn message_content(
                 ui.push_id(("content", index), |ui| match part {
                     Part::Text(text) if !user || value["text"].as_str() != Some(text) => {
                         if user {
-                            native_blocks::prompt(ui,&mut app.markdown_cache,text,agent_spec,owner.is_some());
+                            native_blocks::prompt(ui,&mut app.markdown_cache,text,agent_spec,owner.is_some(),&mut local);
                         } else if let Some((first, decision)) = &decision {
                             if index == *first {
                                 log_line(ui, LOG_INSET, |ui| show_reviewer_decision(ui, decision));
@@ -2332,7 +2351,7 @@ fn message_content(
                                 } else {
                                     let body = direct_suggestion.as_ref().filter(|(_, (i, _, _))| *i == index)
                                         .map_or(*text, |(_, (_, _, brief))| *brief);
-                                    markdown(ui, app, body);
+                                    render_markdown_links(ui, &mut app.markdown_cache, body, true, &mut local);
                                 }
                             });
                         }
@@ -2401,6 +2420,7 @@ fn message_content(
             }
         })
         .response;
+    if let Some(target) = target { open_file_preview(ui.ctx(), app, command, target); }
     if let Some(background) = background {
         let (fill, marker) = if factory_prompt { (FACTORY_BACKGROUND, PURPLE) } else { (USER_BACKGROUND, BLUE) };
         paint_marked_background(ui, background, response.rect, fill, marker, USER_MARKER_WIDTH);
@@ -2988,6 +3008,66 @@ pub(crate) fn show_tool_dialog(ctx: &egui::Context, rows: &[TranscriptRow], onli
     }
 }
 
+pub(crate) type FilePreviewResult = std::sync::Arc<std::sync::Mutex<Option<Result<factory_protocol::file_preview::Preview, ()>>>>;
+
+#[derive(Clone)]
+struct FilePreviewDialog {
+    target: String,
+    request: RequestId,
+    generation: u64,
+    result: FilePreviewResult,
+}
+
+fn open_file_preview(ctx: &egui::Context, app: &App, command: CommandId, target: String) {
+    let result = FilePreviewResult::default();
+    app.backend.file_preview(ctx.clone(), command, target.clone(), result.clone());
+    let dialog = FilePreviewDialog { target, request: RequestId::new(), generation: app.backend.generation, result };
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("opencode-file-preview"), dialog));
+}
+
+pub(crate) fn show_file_preview(ctx: &egui::Context, app: &App) {
+    use factory_protocol::file_preview::Preview;
+    let id = egui::Id::new("opencode-file-preview");
+    let Some(dialog) = ctx.data(|d| d.get_temp::<FilePreviewDialog>(id)) else { return; };
+    if dialog.generation != app.backend.generation {
+        ctx.data_mut(|d| d.remove::<FilePreviewDialog>(id));
+        return;
+    }
+    let size = design::wide_dialog_content_size(ctx.content_rect().size());
+    let modal = egui::Modal::new(id)
+        .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
+        .show(ctx, |ui| {
+            ui.set_width(size.x);
+            ui.set_max_height(size.y);
+            let close = design::dialog_header(ui, crate::tr!("Dateivorschau")).clicked();
+            ui.separator();
+            egui::ScrollArea::vertical().id_salt(dialog.request).max_height(ui.available_height())
+                .auto_shrink([false, false]).show(ui, |ui| {
+                    transcript_style(ui);
+                    read_text(ui, &dialog.target, true);
+                    let gap = line_height(ui);
+                    ui.add_space(gap);
+                    let result = dialog.result.lock().unwrap();
+                    let error = match result.as_ref() {
+                        None => { ui.spinner(); return; }
+                        Some(Ok(Preview::Text { content })) if !content.is_empty() => { read_text(ui, content, true); return; }
+                        Some(Ok(Preview::Text { .. })) => crate::tr!("Die Datei ist leer."),
+                        Some(Ok(Preview::RunnerUnavailable)) => crate::tr!("Der Runner hat auf die Vorschau nicht geantwortet."),
+                        Some(Ok(Preview::WorkspaceUnavailable)) => crate::tr!("Der Worktree dieser Session ist nicht mehr verfügbar."),
+                        Some(Ok(Preview::FileUnavailable)) => crate::tr!("Die Datei ist im Worktree nicht verfügbar."),
+                        Some(Ok(Preview::TooLarge)) => crate::tr!("Die Datei ist für die Vorschau zu groß (maximal 256 KiB)."),
+                        Some(Ok(Preview::NotText)) => crate::tr!("Die Vorschau unterstützt nur UTF-8-Textdateien."),
+                        Some(Err(())) => crate::tr!("Dateivorschau konnte nicht von der Factory geladen werden."),
+                    };
+                    read_text(ui, error, true);
+                });
+            close
+        });
+    if modal.inner || modal.should_close() {
+        ctx.data_mut(|d| d.remove::<FilePreviewDialog>(id));
+    }
+}
+
 fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &ArchivedMessage, preview: bool, inset: i8) {
     let mut files = archive_inline_files(&entry.message);
     if let Some(value) = entry.message.get(ARCHIVE_FILES_KEY) {
@@ -3035,6 +3115,37 @@ fn transcript_thumbnail(ui: &mut egui::Ui, app: &mut App, key: String, image: &P
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn worktree_file_link_calls_preview_instead_of_opening_a_browser() {
+        use super::*;
+        let ctx = egui::Context::default();
+        let mut cache = CommonMarkCache::default();
+        let mut targets = Vec::new();
+        let target = format!("docs/{}/direct-start-latency.md#L4", "nested/".repeat(60));
+        let source = format!("[Latenzbericht]({target}) und [Website](https://example.com)");
+        let mut draw = |events| ctx.run(egui::RawInput {
+            events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0,720.0))), ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                transcript_style(ui);
+                render_markdown_links(ui, &mut cache, &source, false,
+                    &mut |target| targets.push(target.to_owned()));
+            });
+        });
+        let frame = draw(vec![]);
+        let pos = frame.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Latenzbericht" => Some(t.pos + t.galley.size() * 0.5),
+            _ => None,
+        }).expect("rendered project link");
+        let click = |pressed| egui::Event::PointerButton {
+            pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+        };
+        draw(vec![egui::Event::PointerMoved(pos), click(true)]);
+        let clicked = draw(vec![click(false)]);
+        assert_eq!(targets, [target]);
+        assert!(!clicked.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(_))));
+    }
+
     #[test]
     fn tool_preview_shares_twenty_lines_across_input_and_output_without_splitting_utf8() {
         use super::*;
