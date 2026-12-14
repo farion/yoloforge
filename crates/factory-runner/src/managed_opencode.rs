@@ -273,6 +273,11 @@ pub(crate) async fn start(
     let binary = distribution::binary(&root, settings.binary.as_deref().or(override_path.as_deref())).await?;
     #[cfg(target_os = "linux")]
     if let Some(child) = adopt_running(registration, &binary, port).await? {
+        // An adopted OpenCode may have missed an earlier link, e.g. before the user signed in.
+        if settings.claude_agent_config_dir.is_some() {
+            let client = factory_opencode::OpenCodeClient::from_registration(registration)?;
+            tokio::spawn(link_claude_agent(client, base.to_string_lossy().into_owned(), Duration::from_secs(1)));
+        }
         return Ok(child);
     }
     prepare_loopback_port(port, &root, &binary).await?;
@@ -354,11 +359,50 @@ pub(crate) async fn start(
         if let OpenCodeStatus::Ready { version } = client.status().await {
             ensure!(version == VERSION, "Unerwartete Factory-OpenCode-Version");
             replace_private(registration, &descriptor)?;
+            if claude_agent {
+                tokio::spawn(link_claude_agent(client, base.to_string_lossy().into_owned(), Duration::from_secs(1)));
+            }
             return Ok(ManagedChild { child: Some(child), #[cfg(target_os = "linux")] adopted: None, #[cfg(windows)] _job: job });
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     bail!("Factory-OpenCode ist auf 127.0.0.1:{port} nicht erreichbar. Diagnose: {}", stderr_path.display())
+}
+
+/// Setting claude_agent_config_dir is the user's consent; this only links OpenCode to the existing
+/// Claude Code login (like /connect -> Claude Agent) and never signs in. Each connect adds a global
+/// credential, so it connects only while none exists, and a fresh OpenCode answers 404 at first.
+async fn link_claude_agent(client: factory_opencode::OpenCodeClient, directory: String, pause: Duration) -> bool {
+    let mut last = None;
+    for _ in 0..30 {
+        // An unreadable integration list must not add another credential.
+        let linked = match client.claude_agent_connected(&directory).await {
+            Ok(true) => Ok(()),
+            Ok(false) => client.connect_claude_agent(&directory).await,
+            Err(error) => Err(error),
+        };
+        match linked {
+            Ok(()) => return login_usable(&client, &directory, pause).await,
+            Err(error) => last = Some(error),
+        }
+        tokio::time::sleep(pause).await;
+    }
+    eprintln!("Claude Agent: OpenCode ließ sich nicht mit der Claude-Code-Anmeldung verknüpfen: {:#}",
+        last.unwrap_or_else(|| anyhow::anyhow!("keine Antwort")));
+    false
+}
+
+/// Without a login OpenCode still stores the reference and marks it `needs_auth` a few seconds
+/// later, after checking Claude Code in the background; report OpenCode's own reason then.
+async fn login_usable(client: &factory_opencode::OpenCodeClient, directory: &str, pause: Duration) -> bool {
+    for _ in 0..30 {
+        if let Ok(Some(problem)) = client.claude_agent_login_problem(directory).await {
+            eprintln!("Claude Agent: {problem}");
+            return false;
+        }
+        tokio::time::sleep(pause).await;
+    }
+    true
 }
 
 pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &str, local: bool) -> Result<()> {
@@ -890,6 +934,49 @@ mod tests {
     }
 
     use super::*;
+    #[tokio::test]
+    async fn claude_agent_link_connects_once_and_reports_a_missing_login() {
+        use axum::{http::StatusCode, routing::{get, post}, Json, Router};
+        use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
+        // (already connected, connection status, connect answer) -> (linked, connect calls)
+        let cases = [
+            (false, None, StatusCode::NO_CONTENT, true, 1),
+            (true, None, StatusCode::NO_CONTENT, true, 0),
+            (false, Some("needs_auth"), StatusCode::NO_CONTENT, false, 1),
+            // The first of 30 rounds only sees the 404.
+            (false, None, StatusCode::INTERNAL_SERVER_ERROR, false, 29),
+        ];
+        for (already, status, answer, linked, calls) in cases {
+            let lists = Arc::new(AtomicUsize::new(0));
+            let connects = Arc::new(AtomicUsize::new(0));
+            let (l, c, c2) = (lists.clone(), connects.clone(), connects.clone());
+            let app = Router::new()
+                .route("/api/integration", get(move || async move {
+                    // A fresh OpenCode answers 404 until the integration has loaded.
+                    if l.fetch_add(1, Ordering::SeqCst) == 0 { return Err(StatusCode::NOT_FOUND); }
+                    let connection = match status {
+                        Some(status) => serde_json::json!({"id":"c","status":{"status":status,"message":"Claude Code is not logged in."}}),
+                        None => serde_json::json!({"id":"c"}),
+                    };
+                    let connected = already || (answer.is_success() && c2.load(Ordering::SeqCst) > 0);
+                    let connections = if connected { serde_json::json!([connection]) } else { serde_json::json!([]) };
+                    Ok(Json(serde_json::json!({"data":[{"id":"claude-agent","connections":connections}]})))
+                }))
+                .route("/api/integration/claude-agent/connect/external", post(move || async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    answer
+                }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let registration = tempfile::NamedTempFile::new().unwrap();
+            fs::write(registration.path(), serde_json::json!({"url": url, "password": "p"}).to_string()).unwrap();
+            let client = factory_opencode::OpenCodeClient::from_registration(registration.path()).unwrap();
+            assert_eq!(link_claude_agent(client, "/work".into(), Duration::from_millis(1)).await, linked);
+            assert_eq!(connects.load(Ordering::SeqCst), calls, "already={already} status={status:?} answer={answer}");
+        }
+    }
+
     #[test]
     fn operator_build_budgets_reach_native_tools_without_credentials() {
         let env=build_budget_env(|key|Some(match key {

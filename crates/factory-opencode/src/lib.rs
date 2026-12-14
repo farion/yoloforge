@@ -58,6 +58,27 @@ fn claude_agent_has_connection(value: &serde_json::Value) -> Result<bool> {
         && integration["connections"].as_array().is_some_and(|connections| !connections.is_empty())))
 }
 
+/// OpenCode stores the Claude Code login reference even when that login is missing and marks it
+/// `needs_auth`; its message names the `claude auth login` command for the configured directory.
+fn claude_agent_login_problem(value: &serde_json::Value) -> Result<Option<String>> {
+    let integrations = value["data"].as_array().context("OpenCode-Integrationsliste ohne data")?;
+    Ok(integrations.iter().filter(|integration| integration["id"] == "claude-agent")
+        .flat_map(|integration| integration["connections"].as_array().into_iter().flatten())
+        .find_map(|connection| connection["status"]["status"].as_str()
+            .map(|status| connection["status"]["message"].as_str().unwrap_or(status).to_owned())))
+}
+
+#[test]
+fn claude_agent_login_problem_reports_only_unauthenticated_references() {
+    let missing = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c",
+        "status":{"status":"needs_auth","message":"Claude Code is not logged in."}}]}]});
+    assert_eq!(claude_agent_login_problem(&missing).unwrap().as_deref(), Some("Claude Code is not logged in."));
+    let ready = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c"}]},
+        {"id":"openai","connections":[{"id":"o","status":{"status":"needs_auth","message":"x"}}]}]});
+    assert_eq!(claude_agent_login_problem(&ready).unwrap(), None);
+    assert!(claude_agent_login_problem(&serde_json::json!({})).is_err());
+}
+
 #[test]
 fn claude_agent_connection_is_detected_only_for_claude_agent() {
     let connected = serde_json::json!({"data":[{"id":"openai","connections":[{"id":"a"}]},
@@ -297,13 +318,22 @@ impl OpenCodeClient {
 
     /// Whether OpenCode already holds a Claude Agent credential; credentials are not per directory.
     pub async fn claude_agent_connected(&self, directory: &str) -> Result<bool> {
+        claude_agent_has_connection(&self.integrations(directory).await?)
+    }
+
+    /// OpenCode's reason why the linked Claude Code login cannot be used, if any.
+    pub async fn claude_agent_login_problem(&self, directory: &str) -> Result<Option<String>> {
+        claude_agent_login_problem(&self.integrations(directory).await?)
+    }
+
+    async fn integrations(&self, directory: &str) -> Result<serde_json::Value> {
         let response = self.client
             .get(format!("{}/api/integration", self.registration.url.trim_end_matches('/')))
             .query(&[("location[directory]", directory)])
             .basic_auth("opencode", Some(&self.registration.password))
             .timeout(std::time::Duration::from_secs(3))
             .send().await?.error_for_status()?;
-        claude_agent_has_connection(&response.json().await?)
+        Ok(response.json().await?)
     }
 
     /// Connects Claude Agent for this project directory to the Claude Code login on this machine.

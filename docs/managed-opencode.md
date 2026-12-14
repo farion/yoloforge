@@ -142,7 +142,7 @@ Zugriff auf OpenCode. Kein automatischer Wechsel zu kostenpflichtigen Modellen.
 Gratisangebote können sich ändern und manche behalten Eingaben zur
 Modellverbesserung; siehe [OpenCode-Datenschutzhinweise](https://opencode.ai/docs/console/models#privacy).
 
-**Claude Agent für lokale Rollen**
+### Claude Agent einrichten
 
 **Claude Agent (OpenCode)** nutzt die [native OpenCode-Integration](https://opencode.ai/docs/claude-agent),
 nicht den Factory-Zugang **Anthropic (Claude)**. OpenCode startet Claude Code
@@ -155,6 +155,13 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    Anmeldung explizit in der Runner-JSON (`--managed-opencode`) angeben,
    z. B. `"claude_agent_config_dir": "/home/operator/.claude"`. Das Verzeichnis
    muss dasselbe sein wie bei `claude auth login` (ggf. `CLAUDE_CONFIG_DIR` setzen).
+   Bei einem Runner, den der Desktop angelegt hat, ist das die Datei
+   `managed-opencode.json` im Ordner dieses Runners; der Dialog in Schritt 3 zeigt
+   ihren genauen Pfad, solange auf dem Runner keine Claude-Agent-Modelle gemeldet
+   sind. Danach den Runner neu starten, z. B. über **Lokalen Runner neu starten**
+   unter **Infrastructure**.
+   Dieser Eintrag ist die ausdrückliche Zustimmung, dass der Runner die
+   Claude-Anmeldung dieses Benutzers verwenden darf.
    Der Runner startet mit `--location local`; der verwaltete OpenCode-Dienst
    übernimmt keine persönlichen OpenCode-Logins.
    Unter macOS liegt die Claude-Anmeldung im Anmelde-Schlüsselbund. Solange
@@ -164,10 +171,22 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    Standard-Schlüsselbund, auch für Agenten-Shells (z. B. Git mit
    `credential.helper=osxkeychain`). Ein Runner ohne angemeldete
    GUI-Sitzung (launchd, SSH) kann einen gesperrten Schlüsselbund nicht nutzen.
-2. Mit **genau der Loopback-Instanz des Runners** verbinden: URL und Passwort
-   stehen in ihrer privaten `registration.json`. Für die CLI `OPENCODE_PASSWORD`
-   nur im lokalen Prozess setzen und `opencode --server <url>` öffnen. Dort in
-   `/connect` **Claude Agent** verbinden.
+2. Der Runner verknüpft Claude Agent in seinem OpenCode beim Start selbst mit
+   dieser bestehenden Anmeldung (`connect/external`, Methode „Claude Code login“,
+   wie `/connect` → **Claude Agent**), aber nur, wenn `claude_agent_config_dir`
+   gesetzt ist. Dabei meldet sich niemand an, es startet kein Login und kein
+   Token verlässt den Rechner. Ist Claude Code dort nicht angemeldet, legt
+   OpenCode die Verknüpfung trotzdem an und meldet einige Sekunden später
+   `needs_auth`; der Runner schreibt OpenCodes Hinweis dann ins Runner-Log (beim
+   Desktop `factory-runner.log`). Nach `claude auth login` den Runner neu starten.
+   Nach einem Neustart meldet OpenCode das nicht erneut und listet die
+   Claude-Agent-Modelle auch ohne Anmeldung; erst ein Modellaufruf scheitert dann.
+   > **Nur für den eigenen Runner.** Ein Runner mit `claude_agent_config_dir`
+   > führt jeden ihm zugewiesenen Auftrag über das Claude-Abo seines Benutzers
+   > aus. In einer Factory mit mehreren Benutzern darf ein solcher Runner nur
+   > Aufträge dieses Benutzers bekommen; sonst laufen Aufträge anderer über sein
+   > Abo. Dort ist für gemeinsame Rollen der API-Key-Zugang „Anthropic (Claude)“
+   > zu verwenden.
 3. Im Desktop als Factory-Admin **Factory-Einstellungen → Modell-Anbieter →
    Claude Agent (OpenCode) → Hinzufügen** wählen. Namen eingeben und den lokalen
    Runner auswählen. Die Factory übernimmt alle von dessen OpenCode gemeldeten

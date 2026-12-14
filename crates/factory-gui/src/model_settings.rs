@@ -458,11 +458,34 @@ fn claude_runner_state(runner: &ClaudeRunner) -> &'static str {
     } else if !runner.catalog_ready {
         crate::tr!("OpenCode-Modellkatalog nicht erreichbar")
     } else if runner.models.is_empty() {
-        crate::tr!("Claude Agent in OpenCode verbinden")
+        crate::tr!("Claude Agent ist auf diesem Runner nicht eingerichtet.")
     } else {
         crate::tr!("Modelle aus OpenCode")
     }
 }
+
+/// The runner's own JSON is the user's consent to use their Claude Code login, so the GUI only explains it.
+fn claude_setup_hint(ui: &mut egui::Ui, app: &App, runner: RunnerId) {
+    let file = app.local_runners.iter().find(|local| local.id == runner)
+        .and_then(|local| local.root().ok()).map(|root| root.join("managed-opencode.json"));
+    let opted_in = file.as_ref().and_then(|file| std::fs::read(file).ok())
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|settings| settings["claude_agent_config_dir"].is_string());
+    // JSON encoding keeps Windows backslashes valid when the line is copied into the file.
+    let login = directories::BaseDirs::new()
+        .and_then(|dirs| serde_json::to_string(&dirs.home_dir().join(".claude")).ok());
+    match (file, login) {
+        (Some(_), _) if opted_in => ui.label(crate::tr!("Claude Agent ist für diesen Runner freigegeben, aber OpenCode meldet keine Modelle. Ist Claude Code dort nicht angemeldet, im Terminal claude auth login ausführen und den Runner neu starten; den Grund nennt factory-runner.log.")),
+        (Some(file), Some(login)) => ui.label(crate::tr!(
+            "In {} \"claude_agent_config_dir\": {} eintragen und den Runner neu starten. Ist Claude Code auf diesem Rechner nicht angemeldet, vorher im Terminal claude auth login ausführen.",
+            file.display(), login)),
+        _ => ui.label(crate::tr!("In der Runner-JSON (--managed-opencode) \"claude_agent_config_dir\" auf den absoluten Ordner der Claude-Code-Anmeldung setzen und den Runner neu starten.")),
+    };
+    let link = ui.hyperlink_to(crate::tr!("Anleitung: Claude Agent einrichten"), CLAUDE_AGENT_GUIDE);
+    design::action_tooltip(ui, link, None);
+}
+
+const CLAUDE_AGENT_GUIDE: &str = "https://github.com/farion/yoloforge/blob/main/docs/managed-opencode.md#claude-agent-einrichten";
 
 #[test]
 fn claude_offline_runner_keeps_its_catalog_visible() {
@@ -777,6 +800,7 @@ impl FactoryPane {
                              } else if let Some(runner) = runners.iter().find(|r| Some(r.id) == self.claude_runner) {
                                  ui.colored_label(MUTED, claude_runner_state(runner));
                                  if !runner.models.is_empty() { ui.label(runner.models.join(", ")); }
+                                 else if runner.online && runner.catalog_ready { claude_setup_hint(ui, app, runner.id); }
                              }
                          });
                      } else {
