@@ -147,9 +147,9 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
 - Toasts nutzen die Statusfarben der Pills: Erfolg grün, Fragen und Hinweise
   mit Handlungsbedarf orange, Fehler rot und Informationen blau. Bei zugehörigem
   Projekt mit Logo steht dieses links im Toast; globale Toasts haben kein Logo.
-- **Hover und Linien:** Buttons (auch farbige Hauptaktionen), Tabs und Menüs
-  verwenden dieselbe Hoverfarbe aus `design::HOVER_FILL`. Die blauen Plus-Buttons
-  für Chats und Intents heben sich bei direktem Hover heller von ihrer Zeile ab. Buttons haben keine
+- **Hover und Linien:** Neutrale Buttons, Tabs und Menüs verwenden die Hoverfarbe
+  aus `design::HOVER_FILL`. Blaue Primary Buttons einschließlich der Plus-Buttons
+  für Chats und Intents hellen bei Hover ihr Blau leicht auf. Buttons haben keine
   Rahmenlinie. Horizontale/vertikale Trennlinien und neutrale Flächenrahmen
   verwenden `design::SEPARATOR_COLOR`: hellerer Ton der Hintergrundfarbe,
   kein neutrales Framework-Grau. Statusfarben und Fokusakzente bleiben erhalten.
