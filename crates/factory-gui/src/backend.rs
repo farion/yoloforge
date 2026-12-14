@@ -106,7 +106,6 @@ pub enum Event {
     Instances(Result<Vec<OpenCodeInstance>, String>),
     Clients(Result<Vec<ClientPresence>, String>),
     Notifications(Result<NotificationPage, String>, bool),
-    NotificationStates(Result<Vec<NotificationReadState>, String>),
     Events(Result<EventPage, String>),
     History(Result<EventHistoryPage, String>),
     Request(u64, Result<Value, Failure>),
@@ -1054,21 +1053,6 @@ impl Backend {
             ));
         });
     }
-    pub fn notifications(&self, before: u64) {
-        let Some(c) = self.client.clone() else {
-            return;
-        };
-        let s = self.sender();
-        let epoch=self.notification_epoch();
-        self.runtime.spawn(async move {
-            s.send(Event::NotificationRead(epoch,Box::new(Event::Notifications(
-                c.notifications(Some(before))
-                    .await
-                    .map_err(|e| e.to_string()),
-                true,
-            ))));
-        });
-    }
     pub fn notification_head(&self) {
         let Some(client)=self.client.clone() else { return; };
         let sender=self.sender();
@@ -1085,35 +1069,6 @@ impl Backend {
         self.runtime.spawn(async move {
             sender.send(Event::NotificationRead(epoch,Box::new(Event::UnreadNotifications(client.unread_notifications(before).await
                 .map_err(|e| e.to_string()), before.is_some()))));
-        });
-    }
-    pub fn notification_states(&self, ids: Vec<u64>) {
-        let Some(client) = self.client.clone() else {
-            return;
-        };
-        let sender = self.sender();
-        let epoch=self.notification_epoch();
-        self.runtime.spawn(async move {
-            let result = async {
-                let mut states = Vec::new();
-                for ids in ids.chunks(1000) {
-                    let value = client
-                        .management_request(
-                            "POST",
-                            "/v1/notifications/status",
-                            &serde_json::json!({"ids":ids}),
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    states.extend(
-                        serde_json::from_value::<Vec<NotificationReadState>>(value)
-                            .map_err(|e| e.to_string())?,
-                    );
-                }
-                Ok(states)
-            }
-            .await;
-            sender.send(Event::NotificationRead(epoch,Box::new(Event::NotificationStates(result))));
         });
     }
     pub(crate) fn file_preview(&self, ctx: egui::Context, command: CommandId, target: String,

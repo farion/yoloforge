@@ -640,7 +640,6 @@ pub struct App {
     pub(crate) unread_notifications_loading: bool,
     pub(crate) show_unread_notifications: bool,
     pub notification_states_loading: bool,
-    pub next_notification_states: Instant,
     pub notification_states_updated: Option<Instant>,
     pub notification_error: Option<String>,
     pub unread: u64,
@@ -829,7 +828,6 @@ impl App {
             unread_notifications_loading: false,
             show_unread_notifications: false,
             notification_states_loading: false,
-            next_notification_states: Instant::now(),
             notification_states_updated: None,
             notification_error: None,
             unread: 0,
@@ -2464,6 +2462,7 @@ impl App {
         }
     }
 
+    #[cfg(test)]
     pub fn notification_target(&self, n: &Notification) -> Option<Target> {
         let Some(project) = n.project_id else { return Some(Target::Diagnose(None)) };
         if let Some(q) = n.question_id {
@@ -2500,34 +2499,6 @@ impl App {
         Some(Target::Diagnose(Some(project)))
     }
 
-    pub fn notification_reads_pending(&self) -> BTreeSet<u64> {
-        self.settings.pending.iter().filter(|r| r.server == self.server && r.path == "/v1/notifications/read")
-            .filter_map(|r| serde_json::from_value::<MarkNotifications>(r.body.clone()).ok())
-            .filter(|r| r.read).flat_map(|r| r.ids).collect()
-    }
-
-    pub fn visible_unread_notifications(&self, pending: &BTreeSet<u64>) -> u64 {
-        let waiting = self.notifications.iter().filter(|n| !n.read && pending.contains(&n.id)).count();
-        self.unread.saturating_sub(waiting as u64)
-    }
-
-    pub fn open_notification(&mut self, id: u64, target: Target) {
-        self.mark_notifications_read([id]);
-        self.navigate(target);
-    }
-
-    pub fn mark_notifications_read(&mut self, ids: impl IntoIterator<Item = u64>) {
-        if !self.online {
-            return;
-        }
-        let pending = self.notification_reads_pending();
-        let ids: BTreeSet<_> = ids.into_iter().filter(|id| !pending.contains(id) &&
-            !self.notifications.iter().any(|n| n.id == *id && n.read)).collect();
-        for ids in ids.into_iter().collect::<Vec<_>>().chunks(1000) {
-            let body = MarkNotifications { request_id: RequestId::new(), ids: ids.to_vec(), read: true };
-            self.write(crate::tr!("Benachrichtigung gelesen"), "POST", "/v1/notifications/read".into(), serde_json::json!(body));
-        }
-    }
     pub(crate) fn receive(&mut self) {
         for _ in 0..128 {
             let Ok(envelope) = self.backend.rx.try_recv() else {
@@ -2955,30 +2926,6 @@ impl App {
                             }
                         }
                         Err(e) => self.notice_error(e),
-                    }
-                }
-                Event::NotificationStates(result) => {
-                    self.notification_states_loading = false;
-                    match result {
-                        Ok(states) => {
-                            let states = states
-                                .into_iter()
-                                .map(|s| (s.id, s.read))
-                                .collect::<BTreeMap<_, _>>();
-                            for notification in &mut self.notifications {
-                                if let Some(read) = states.get(&notification.id) {
-                                    if notification.read != *read {
-                                        self.unread = if *read { self.unread.saturating_sub(1) }
-                                            else { self.unread.saturating_add(1) };
-                                    }
-                                    notification.read = *read;
-                                }
-                            }
-                            self.notification_states_updated = Some(Instant::now());
-                        }
-                        Err(e) => {
-                            self.notice_error(crate::tr!("Lesestatus konnte nicht aktualisiert werden: {e}", e = e))
-                        }
                     }
                 }
                 Event::Request(id, result) => {

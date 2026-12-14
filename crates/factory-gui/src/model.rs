@@ -113,20 +113,6 @@ pub enum Target {
     Diagnose(Option<ProjectId>),
 }
 
-impl Target {
-    pub fn notification_label(&self) -> &'static str {
-        match self {
-            Self::Task(..) => crate::tr!("Zur Aufgabe"),
-            Self::Questions(..) => crate::tr!("Zur Rückfrage"),
-            Self::IntentProblem(..) => crate::tr!("Zum Intent"),
-            Self::Session(..) => crate::tr!("Zur Session"),
-            Self::RunDetails(..) => crate::tr!("Laufdetails …"),
-            Self::Release(..) => crate::tr!("Zum Release"),
-            Self::Diagnose(..) => crate::tr!("Zum Log"),
-        }
-    }
-}
-
 pub fn command_project(s: &Snapshot, c: &RunnerCommand) -> Option<ProjectId> {
     s.streams
         .iter()
@@ -532,6 +518,7 @@ pub fn generic_question_title(title: &str) -> bool {
     )
 }
 
+#[cfg(test)]
 pub fn question_field_count(q: &Question) -> usize {
     q.external.payload["fields"].as_array().into_iter().flatten()
         .filter(|field| field["hidden"] != true).count()
@@ -877,6 +864,7 @@ pub(crate) fn intent_run_summary(
 
 /// Include both assigned and queued Intents. An explicitly selected Intent can
 /// also be shown here when viewing a run outside its original session.
+#[cfg(test)]
 pub fn session_intents(s: &Snapshot, root: CommandId, selected: Option<TicketId>) -> Vec<&Ticket> {
     let commands: Vec<_> = s.commands.iter()
         .filter(|c| c.kind == CommandKind::RunAgent && c.session_root() == root)
@@ -906,15 +894,6 @@ pub fn session_intents(s: &Snapshot, root: CommandId, selected: Option<TicketId>
     intents
 }
 
-/// Identify the live Intent; attention and wording come from its canonical state.
-pub fn session_active_intent(s: &Snapshot, root: CommandId) -> Option<(TicketId, Option<&'static str>)> {
-    let command = viewed_execution(s, root, None).filter(|c| !session_closed(s, c))?;
-    let ticket = s.tickets.iter().filter(|t| t.execution_command == Some(command.id))
-        .max_by_key(|t| (t.created_unix_ms, t.id)).or_else(|| session_last_task(s, command))?;
-    let question = ticket.status.permits("answer").then(|| task_display_status(s, ticket));
-    Some((ticket.id, question))
-}
-
 #[cfg(test)]
 pub fn question_groups_for_tab(
     s: &Snapshot,
@@ -930,13 +909,13 @@ pub fn question_groups_for_tab(
         .collect()
 }
 
+#[cfg(test)]
 pub struct QuestionTaskGroup<'a> {
     pub command: &'a RunnerCommand,
     pub questions: Vec<Question>,
-    pub task: String,
-    pub ticket_key: String,
 }
 
+#[cfg(test)]
 pub fn question_task_groups(s: &Snapshot, project: ProjectId, archived: bool) -> Vec<QuestionTaskGroup<'_>> {
     let mut groups: Vec<QuestionTaskGroup<'_>> = Vec::new();
     for q in &s.questions {
@@ -946,14 +925,7 @@ pub fn question_task_groups(s: &Snapshot, project: ProjectId, archived: bool) ->
         if let Some(group) = groups.iter_mut().find(|group| group.command.id == command.id) {
             group.questions.push(q.clone());
         } else {
-            let ticket=s.tickets.iter().find(|t| t.execution_command == Some(command.id));
-            let task = ticket
-                .map(|t| task_preview_source(s, t).to_string())
-                .filter(|text| !text.trim().is_empty())
-                .or_else(|| command.agent_spec.as_ref().map(|spec| spec.prompt.clone()))
-                .unwrap_or_else(|| session_title(s, command));
-            groups.push(QuestionTaskGroup {command,questions:vec![q.clone()],task,
-                ticket_key:ticket.map_or_else(String::new,|ticket|ticket.key.clone())});
+            groups.push(QuestionTaskGroup {command,questions:vec![q.clone()]});
         }
     }
     groups.retain(|group| group.questions.iter().all(|q| q.state == QuestionState::Answered) == archived);
@@ -1010,6 +982,7 @@ pub fn session_archived_for_page(
     }
 }
 
+#[cfg(test)]
 pub fn assignable_sessions(s: &Snapshot, project: ProjectId) -> Vec<RunnerCommand> {
     sessions(s, project, false)
         .into_iter()
