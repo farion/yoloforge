@@ -382,7 +382,7 @@ impl App {
                                 let width =
                                     (ui.available_width() - 36.0 - ui.spacing().item_spacing.x)
                                         .max(60.0);
-                                 let _selector = crate::project_logo::project_picker(
+                                let selector = crate::project_logo::project_picker(
                                      ui, width, self.available_projects(), &mut selected_project,
                                      |project| self.project_overview_attention(snapshot.as_deref(), project),
                                      self.factory_flow.animations_enabled(),
@@ -394,16 +394,16 @@ impl App {
                                 let menu = ui
                                     .add_enabled_ui(self.online, |ui| {
                                         ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0);
-                                        ui.menu_button(
+                                        let button = egui::Button::new(
                                             RichText::new(
                                                 egui_phosphor::regular::DOTS_THREE_VERTICAL,
                                             )
                                             .size(20.0),
-                                            |ui| self.project_menu(ui),
-                                        )
+                                        ).min_size(egui::vec2(0.0, selector.rect.height()));
+                                        egui::containers::menu::MenuButton::from_button(button)
+                                            .ui(ui, |ui| self.project_menu(ui)).0
                                     })
-                                    .inner
-                                    .response;
+                                    .inner;
                                 menu.widget_info(|| {
                                     egui::WidgetInfo::labeled(
                                         egui::WidgetType::Button,
@@ -415,7 +415,7 @@ impl App {
                                 ui.ctx().data_mut(|data| {
                                     data.insert_temp(
                                         egui::Id::new("test-project-controls"),
-                                        (_selector.rect, menu.rect),
+                                        (selector.rect, menu.rect),
                                     )
                                 });
                                 design::disabled_tooltip(menu, design::offline(self.online))

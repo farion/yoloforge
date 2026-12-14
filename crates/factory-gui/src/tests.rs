@@ -9830,6 +9830,10 @@ fn sidebar_version_stays_bottom_left_or_scrolls_after_the_menu() {
 #[test]
 fn project_menu_is_an_adjacent_icon_with_only_basic_actions() {
     let mut app = fixture();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(128, 128).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].logo =
+        Some(ProjectLogo::from_png(png.get_ref()).unwrap());
     let ctx = app.backend.context().clone();
     let size = egui::vec2(1360.0, 900.0);
     let draw = |app: &mut App, events| {
@@ -9851,9 +9855,10 @@ fn project_menu_is_an_adjacent_icon_with_only_basic_actions() {
         })
         .unwrap();
     assert!(
-        menu.left() >= select.right() && (menu.center().y - select.center().y).abs() < 2.0,
+        menu.left() >= select.right(),
         "{select:?} {menu:?}"
     );
+    assert_eq!((menu.top(), menu.bottom()), (select.top(), select.bottom()));
     assert!(menu.width() < 50.0);
     let pos = menu.center();
     let _ = draw(
