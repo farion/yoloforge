@@ -333,6 +333,8 @@ impl Store {
                     if !snapshot.commands.iter().any(|c| c.id==command.id) { snapshot.commands.push(command); }
                 }
             }
+            let direct_ids=snapshot.directs.iter().map(|direct|direct.id.to_string()).collect::<Vec<_>>();
+            snapshot.session_titles=super::directs::session_titles(&tx,Some(&direct_ids))?;
             snapshot.streams=super::relational::streams_for_ids(&tx,
                 &snapshot.commands.iter().map(|c|c.stream_id).collect::<Vec<_>>())?;
             let command_ids = snapshot.commands.iter().map(|c| c.id.to_string()).collect::<Vec<_>>();
@@ -724,10 +726,12 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
     if !query.q.is_empty() {
         values.push(crate::database::ToValue::to_value(&query.q));
         let q = values.len();
-        scope.push_str(&format!(" AND (EXISTS(SELECT 1 FROM directs d WHERE d.id=page.id
-            AND strpos(factory_archive_lower(d.reference),factory_archive_lower(${q}))>0)
+        let title_join=super::directs::TITLE_JOIN;
+        scope.push_str(&format!(" AND (EXISTS(SELECT 1 FROM directs d {title_join} WHERE page.kind='direct' AND d.id=page.id
+            AND (strpos(factory_archive_lower(d.reference),factory_archive_lower(${q}))>0
+                OR strpos(factory_archive_lower(direct_title.title),factory_archive_lower(${q}))>0))
             OR EXISTS(SELECT 1 FROM commands c JOIN excerpts e ON e.command_id=c.id
-            WHERE (c.id=page.id OR c.id=(SELECT d.current_command_id FROM directs d WHERE d.id=page.id))
+            WHERE page.kind='run' AND c.id=page.id
             AND strpos(factory_archive_lower(COALESCE(e.session_title,'')),
                 factory_archive_lower(${q}))>0))"));
     }

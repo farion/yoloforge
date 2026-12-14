@@ -2256,7 +2256,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             var status=flow.directActivity(direct,run,online,false,false);
             JSONObject spec=IntentFlow.spec(run);
             String prompt=spec!=null&&spec.has("user_prompt")?IntentFlow.field(spec,"user_prompt"):IntentFlow.field(spec,"prompt");
-            sessionListCard(list,IntentFlow.field(direct,"reference"),run==null?"Neues Direct":sessionTitle(run),
+            sessionListCard(list,IntentFlow.field(direct,"reference"),flow.directTitle(direct),
                 prompt,"Direct",status.label(),status.color(),IntentFlow.field(direct,"root_command_id"),run,
                 direct.optLong("created_unix_ms"),()->directSession(direct));
             empty=false;
@@ -3364,8 +3364,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }catch(Exception failure){toast("Direct konnte nicht geladen werden.");}
             return;
         }
-        LinearLayout header=conversationScreen(agent?"Projekt-Engineer":"Direct",this::showSection,find("projects",direct.optString("project_id")));openDirect=id;
         IntentFlow flow=new IntentFlow(snapshot);
+        LinearLayout header=conversationScreen(flow.directTitle(direct),this::showSection,find("projects",direct.optString("project_id")));openDirect=id;
         JSONObject run=directConversationRun(flow,direct);
         LinearLayout transcript=conversationTranscript();
         LiveConversation live=new LiveConversation(null,id,this::showSection,transcript,true);
@@ -4969,6 +4969,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             renderReplyControls();updateReplyComposer();request(true);
         }
         private void updateDirect(IntentFlow flow){
+            String title=flow.directTitle(direct);
+            screenHeading.setText(title);
+            screenHeading.setTooltipText(title);
             boolean open=IntentFlow.directOpen(direct);
             if(direct.optBoolean("preparation_failed")&&(info==null||info.getVisibility()!=View.VISIBLE)){
                 if(info==null){info=column();info.setPadding(dp(14),dp(14),dp(14),dp(8));page.addView(info,0);info.addView(label(MainActivity.this,

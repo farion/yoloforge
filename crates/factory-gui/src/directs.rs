@@ -573,7 +573,13 @@ mod tests {
         snapshot.tickets[0].execution_command = None;
         snapshot.streams[0].ticket_ids.clear();
         app.open_direct(&direct);
-        let title = app.tabs[app.active_tab - 1].title.clone();
+        let index = app.active_tab - 1;
+        assert_eq!(app.tabs[index].title, crate::tr!("Manuelle Session"));
+        let title = "Suche verbessern";
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.session_titles.insert(agent_session_id(direct.root_command_id.unwrap()), title.into());
+        assert_eq!(card_title(snapshot, &direct), title);
+        assert_eq!(app.tabs[index].display_title(Some(snapshot)), title);
         let ctx = app.backend.context().clone();
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 700.0))),
@@ -581,7 +587,7 @@ mod tests {
         }, |ctx| app.draw_shell(ctx));
         let mut text = Vec::new();
         for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-        for expected in [&title, "Neuer Entwurf", "Wichtiger Inhalt", "Intent einreihen"] {
+        for expected in [title, "Neuer Entwurf", "Wichtiger Inhalt", "Intent einreihen"] {
             assert!(text.iter().any(|line| line.contains(expected)), "{expected:?}: {text:?}");
         }
         assert!(!text.iter().any(|line| line.contains(crate::tr!("OpenCode · Manuelle Session"))));

@@ -202,6 +202,22 @@ public final class IntentFlowTest {
             flow.phaseStatus(new JSONObject("{\"id\":\"other\"}"),tabs.get(2),review,true,c->false));
     }
 
+    @Test public void directTitleUsesTheRootSessionAcrossTurnsAndWithoutACommandRow() throws Exception {
+        JSONObject titles=new JSONObject();
+        IntentFlow flow=new IntentFlow(new JSONObject().put("session_titles",titles));
+        JSONObject direct=new JSONObject().put("current_command_id","later-turn");
+        assertEquals("Manuelle Session",flow.directTitle(direct));
+        direct.put("root_command_id","first-turn");
+        titles.put("ses_factory_firstturn","Factory first-turn").put("ses_factory_laterturn","Anderer Titel");
+        assertEquals("Manuelle Session",flow.directTitle(direct));
+        titles.put("ses_factory_firstturn","Suche verbessern");
+        assertEquals("Suche verbessern",flow.directTitle(direct));
+        direct.put("state","archived");
+        assertEquals("Suche verbessern",flow.directTitle(direct));
+        direct.put("release_agent",true);
+        assertEquals("Projekt-Engineer",flow.directTitle(direct));
+    }
+
     @Test public void directActivityDistinguishesDeliveryWorkAndNativeCompletion() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject("{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");
