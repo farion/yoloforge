@@ -280,6 +280,25 @@ fn save_policy(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     super::scheduler_policy::save(tx,p)?;
     event(tx, "scheduler.policy", p.project_id.to_string(), p)
 }
+
+fn live_runner_hardware(tx: &Transaction<'_>, since: u64) -> Result<BTreeMap<RunnerId, (logic::Hardware, bool)>> {
+    let mut statement = tx.prepare("SELECT l.runner_id,l.logical_cpus,l.memory_bytes,l.checkpoint
+        FROM live_automatic_runners l WHERE l.seen_ms>=$1
+          AND NOT EXISTS(SELECT 1 FROM runner_restart_holds h WHERE h.runner_id=l.runner_id AND h.expires_ms>$2)")?;
+    statement.query_map(params![since, super::super::unix_ms()], |row| {
+        Ok((row.get::<_, String>(0)?, logic::Hardware { cpus: row.get(1)?, memory: row.get(2)? }, row.get::<_, bool>(3)?))
+    })?.map(|row| {
+        let (id, hardware, checkpoint) = row?;
+        Ok((id.parse().map_err(|_| StoreError::Internal)?, (hardware, checkpoint)))
+    }).collect()
+}
+
+fn strongest_runner(eligible: Vec<RunnerId>, live: &BTreeMap<RunnerId, (logic::Hardware, bool)>,
+    counts: &BTreeMap<RunnerId, usize>) -> Option<RunnerId> {
+    logic::strongest(eligible.into_iter().map(|id| {
+        (id, live.get(&id).map_or_else(logic::Hardware::default, |v| v.0), counts.get(&id).copied().unwrap_or(0))
+    }))
+}
 fn bind_project_runner(project: &mut Project, runner: RunnerId) {
     let binding = project.runner_bindings.entry(runner).or_insert_with(|| ProjectLocation {
         repository_path: String::new(),
@@ -348,35 +367,28 @@ fn checkpoint_runner_ready(tx: &Transaction<'_>, runner: RunnerId, since: u64) -
 }
 
 fn failover_target(tx: &Transaction<'_>, source: RunnerId, ticket: &Ticket, since: u64) -> Result<Option<RunnerId>> {
-    automatic_target(tx, source, ticket, since, false)
+    let live = live_runner_hardware(tx, since)?;
+    let (_, counts) = capacity(tx, ticket.project_id, &[])?;
+    automatic_target(tx, Some(source), ticket, &live, &counts)
 }
 
 fn automatic_target(
-    tx: &Transaction<'_>, source: RunnerId, ticket: &Ticket, since: u64, server_only: bool,
+    tx: &Transaction<'_>, exclude: Option<RunnerId>, ticket: &Ticket,
+    live: &BTreeMap<RunnerId, (logic::Hardware, bool)>, counts: &BTreeMap<RunnerId, usize>,
 ) -> Result<Option<RunnerId>> {
     let mcps = super::mcp::for_ticket(tx, ticket.id, ticket.project_id)?;
     let local_only = super::models::ticket_requires_local(tx, ticket)?;
-    if server_only && local_only { return Ok(None); }
-    if !super::mcp::allowed(tx, ticket.project_id, &mcps)? {
+    if !super::mcp::allowed_for_ticket(tx, ticket, &mcps)? {
         return Ok(None);
     }
-    let mut query = tx.prepare("SELECT runner_id FROM live_automatic_runners
-        WHERE runner_id<>$1 AND seen_ms>=$2 AND checkpoint=1
-          AND ($4=0 OR server_runner=1)
-          AND NOT EXISTS(SELECT 1 FROM runner_restart_holds h
-                         WHERE h.runner_id=live_automatic_runners.runner_id AND h.expires_ms>$3)
-        ORDER BY server_runner DESC NULLS LAST, runner_id NULLS FIRST")?;
-    let rows = query.query_map(
-        params![source.to_string(), since, super::super::unix_ms(), server_only],
-        |row| row.get::<_, String>(0),
-    )?;
-    for id in rows {
-        let id = id?.parse().map_err(|_| StoreError::Internal)?;
+    let mut eligible = Vec::new();
+    for (&id, &(_, checkpoint)) in live {
+        if Some(id) == exclude || !checkpoint { continue; }
         if (!local_only || super::models::claude_ticket_ready(tx, ticket, id)?) && super::mcp::runner_ready(tx, id, &mcps)? {
-            return Ok(Some(id));
+            eligible.push(id);
         }
     }
-    Ok(None)
+    Ok(strongest_runner(eligible, live, counts))
 }
 
 fn restart_on_runner(
@@ -458,7 +470,7 @@ fn restart_on_runner(
 fn restart_source_runner(tx: &Transaction<'_>, project: &Project, ticket: &Ticket, previous: RunnerId, since: u64) -> Result<Option<RunnerId>> {
     let mcps = super::mcp::for_ticket(tx, ticket.id, project.id)?;
     let local_only = super::models::ticket_requires_local(tx, ticket)?;
-    if !super::mcp::allowed(tx, project.id, &mcps)? { return Ok(None); }
+    if !super::mcp::allowed_for_ticket(tx, ticket, &mcps)? { return Ok(None); }
     let sync = super::project_sync::state(tx, project.id)?;
     let mut candidates = tx.prepare("SELECT runner_id FROM live_automatic_runners l
         WHERE runner_id<>$1 AND seen_ms>=$2 AND NOT EXISTS(SELECT 1 FROM runner_restart_holds h
@@ -644,7 +656,7 @@ pub(super) fn set_limit(tx: &Transaction<'_>, id: ProjectId, limit: u8) -> Resul
     Ok(())
 }
 
-fn is_local_repository(repository: &str) -> bool {
+pub(super) fn is_local_repository(repository: &str) -> bool {
     repository.starts_with('/')
         || repository.starts_with("\\\\")
         || matches!(repository.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
@@ -668,7 +680,8 @@ pub(super) fn has_runner_repository_source(
     ))
 }
 
-fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, ticket: TicketId) -> Result<()> {
+fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy,
+    live: &BTreeMap<RunnerId, (logic::Hardware, bool)>) -> Result<()> {
     let mut project=super::relational::load_project(tx,policy.project_id)?;
     match project.runner_mapping {
         Some(ProjectRunnerMapping::Runner(_)) => return Ok(()),
@@ -676,36 +689,17 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, 
         None if !project.setup.as_ref().is_some_and(|setup| policy.runner_ids == [setup.runner_id]) => return Ok(()),
         _ => {}
     }
-    let now = super::super::unix_ms().saturating_sub(30_000);
-    let mut query = tx.prepare(
-        "SELECT runner_id,local_source FROM live_automatic_runners WHERE seen_ms >= $1 ORDER BY runner_id NULLS FIRST",
-    )?;
-    let candidates = query.query_map([now], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
-        .collect::<pg::Result<Vec<_>>>()?;
-    let local_repository = is_local_repository(&project.repository);
-    let task = super::relational::load_ticket(tx, ticket)?;
-    let local_only = super::models::ticket_requires_local(tx, &task)?;
-    let mcps = super::mcp::for_ticket(tx, ticket, project.id)?;
-    if !super::mcp::allowed(tx, project.id, &mcps)? {
-        return Ok(());
-    }
-    let mut replacement = None;
-    for (id, local_source) in candidates {
-        let id = id.parse().map_err(|_| StoreError::Internal)?;
-        if (local_repository && !local_source && !has_runner_repository_source(tx, &project, id)?)
-            || (local_only && !super::models::claude_ticket_ready(tx, &task, id)?)
-            || !super::mcp::runner_ready(tx, id, &mcps)?
-        {
-            continue;
-        }
+    let mut candidates = Vec::new();
+    for &id in live.keys() {
+        if !has_runner_repository_source(tx, &project, id)? { continue; }
+        // Keep the project's source anchor while usable. Implementation
+        // placement is independent and determined per Intent below.
         if policy.runner_ids.contains(&id) {
             return Ok(());
         }
-        if replacement.is_none() {
-            replacement = Some(id);
-        }
+        candidates.push(id);
     }
-    let Some(id) = replacement else { return Ok(()); };
+    let Some(id) = strongest_runner(candidates, live, &BTreeMap::new()) else { return Ok(()); };
     bind_project_runner(&mut project, id);
     project.runner_mapping = Some(ProjectRunnerMapping::Automatic);
     project.revision.0 += 1;
@@ -1285,8 +1279,16 @@ impl Store {
         self.observe_automatic_runner_location(id, ready, local_source, checkpoint, false)
     }
 
+    #[cfg(test)]
     pub(crate) fn observe_automatic_runner_location(
         &self, id: RunnerId, ready: bool, local_source: bool, checkpoint: bool, server_runner: bool,
+    ) -> Result<()> {
+        self.observe_runner_hardware(id, ready, local_source, checkpoint, server_runner, None)
+    }
+
+    pub(crate) fn observe_runner_hardware(
+        &self, id: RunnerId, ready: bool, local_source: bool, checkpoint: bool, server_runner: bool,
+        resources: Option<&factory_core::resources::ResourceUsage>,
     ) -> Result<()> {
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
@@ -1295,21 +1297,25 @@ impl Store {
         db.execute("INSERT INTO automatic_runner_contacts VALUES($1,$2)
             ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms",
             params![id.to_string(), now])?;
-        let previously_ready: Option<(bool, bool, bool)> = db.query_row(
-            "SELECT local_source,checkpoint,server_runner FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms >= $2",
-            params![id.to_string(), now.saturating_sub(30_000)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        let cpus = resources.and_then(|sample| sample.logical_cpus).unwrap_or(0);
+        let memory = resources.map_or(0, |sample| sample.host_memory_total_bytes.min(i64::MAX as u64));
+        let previously_ready: Option<(bool, bool, bool, u32, u64)> = db.query_row(
+            "SELECT local_source,checkpoint,server_runner,logical_cpus,memory_bytes FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms >= $2",
+            params![id.to_string(), now.saturating_sub(30_000)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         ).optional()?;
         db.execute("DELETE FROM live_automatic_runners WHERE seen_ms < $1", [now.saturating_sub(60_000)])?;
         if ready {
-            db.execute("INSERT INTO live_automatic_runners VALUES($1,$2,$3,$4,$5)
+            db.execute("INSERT INTO live_automatic_runners(runner_id,seen_ms,local_source,checkpoint,server_runner,logical_cpus,memory_bytes)
+                VALUES($1,$2,$3,$4,$5,$6,$7)
                 ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms,local_source=excluded.local_source,
-                    checkpoint=excluded.checkpoint,server_runner=excluded.server_runner",
-                params![id.to_string(), now, local_source, checkpoint, server_runner])?;
+                    checkpoint=excluded.checkpoint,server_runner=excluded.server_runner,
+                    logical_cpus=excluded.logical_cpus,memory_bytes=excluded.memory_bytes",
+                params![id.to_string(), now, local_source, checkpoint, server_runner, cpus, memory])?;
         } else {
             db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [id.to_string()])?;
         }
         db.commit()?;
-        if previously_ready != ready.then_some((local_source, checkpoint, server_runner)) {
+        if previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)) {
             self.wake_scheduler();
         }
         Ok(())
@@ -1610,15 +1616,14 @@ impl Store {
             }
             tx.execute_batch("RELEASE validation_start")?;
             let priority = super::intent_actions::priority_implementations(&tx, p.project_id)?;
+            let live = live_runner_hardware(&tx, since)?;
             if sync.is_none() {
-                let ticket:Option<String>=tx.query_row(&format!("SELECT t.id FROM tickets t
-                     WHERE t.project_id=$1 AND NOT t.draft AND t.requested_session IS NULL AND t.requested_runner IS NULL
-                        AND factory_intent_lifecycle(t.status) IN ('backlog','ready') AND {DEPENDENCIES_READY_SQL}
-                    ORDER BY NOT (t.id=ANY($2::text[])),t.priority DESC,t.created_ms,t.id LIMIT 1"),
-                    params![p.project_id.to_string(),priority.iter().map(ToString::to_string).collect::<Vec<_>>()],
-                    |row|row.get(0)).optional()?;
-                if let Some(ticket)=ticket {
-                    refresh_automatic_runner(&tx,&mut p,ticket.parse().map_err(|_|StoreError::Internal)?)?;
+                let queued: bool = tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM tickets t
+                     WHERE t.project_id=$1 AND NOT t.draft AND t.requested_session IS NULL
+                        AND factory_intent_lifecycle(t.status) IN ('backlog','ready') AND {DEPENDENCIES_READY_SQL})"),
+                    [p.project_id.to_string()], |row|row.get(0))?;
+                if queued {
+                    refresh_automatic_runner(&tx,&mut p,&live)?;
                 }
             }
             tx.execute_batch("SAVEPOINT question_orchestration")?;
@@ -1735,11 +1740,21 @@ impl Store {
                     tx.execute_batch("RELEASE automatic_checkpoint")?;
                     continue;
                 }
-                // A rejected transition must not prevent other projects from advancing.
-                tx.execute_batch("SAVEPOINT scheduled_start")?;
-                let pins = super::models::ticket(&tx, tid)?;
-                let repo_skills = super::skills::for_ticket(&tx, tid, t.project_id)?;
-                let local_mcps = super::mcp::for_ticket(&tx, tid, t.project_id)?;
+                 let local_mcps = super::mcp::for_ticket(&tx, tid, t.project_id)?;
+                 if !super::mcp::allowed_for_ticket(&tx, t, &local_mcps)? {
+                     let mut ticket = t.clone();
+                     super::routing::note(&tx, &mut ticket, "Implementer wartet auf die Projektfreigabe der benötigten MCPs.")?;
+                     continue;
+                 }
+                 if !super::mcp::runner_ready(&tx, owner.runner_id, &local_mcps)? {
+                     let mut ticket = t.clone();
+                     super::routing::note(&tx, &mut ticket, &super::mcp::waiting_note(&local_mcps))?;
+                     continue;
+                 }
+                 // A rejected transition must not prevent other projects from advancing.
+                 tx.execute_batch("SAVEPOINT scheduled_start")?;
+                 let pins = super::models::ticket(&tx, tid)?;
+                 let repo_skills = super::skills::for_ticket(&tx, tid, t.project_id)?;
                 let followup = if discussion { None } else { super::intent_actions::implementation_followup(&tx, tid)? };
                 let has_followup = followup.is_some();
                 let prompt = if let Some(followup) = &followup {
@@ -1868,14 +1883,14 @@ impl Store {
                     t.status = TicketState::Ready;
                     super::routing::note(&tx, &mut t, "Dieser Intent erhält eine eigene OpenCode-Session.")?;
                 }
-                if p.runner_ids.is_empty() || active >= p.max_parallel as usize {
+                 if active >= p.max_parallel as usize {
                     continue;
                 }
                 if candidate.assigned {
                     continue;
                 }
                 let local_mcps = super::mcp::for_ticket(&tx, t.id, t.project_id)?;
-                if !super::mcp::allowed(&tx, t.project_id, &local_mcps)? {
+                 if !super::mcp::allowed_for_ticket(&tx, &t, &local_mcps)? {
                     t.status=TicketState::DispatchBlocked;
                     super::routing::note(&tx, &mut t, "MCP-Freigabe oder Konfiguration geändert; Aufgabe mit aktueller Auswahl neu einreihen")?;
                     continue;
@@ -1897,8 +1912,10 @@ impl Store {
                              SELECT 1 FROM runner_restart_holds h WHERE h.runner_id=r.runner_id AND h.expires_ms>$3))",
                          params![runner.to_string(),since,super::super::unix_ms()],|r|r.get(0))?;
                      if !ready || !super::mcp::runner_ready(&tx, runner, &local_mcps)? {
-                         t.status=TicketState::WaitingRunner;
-                         super::routing::note(&tx,&mut t,"Wartet auf den gewählten Runner. Runner starten, OpenCode und MCP-Freigaben prüfen oder den Intent mit einer anderen Zuordnung speichern.")?;
+                          t.status=TicketState::WaitingRunner;
+                          let note = if local_mcps.is_empty() { "Wartet auf den gewählten Runner.".into() }
+                              else { format!("Gewählter Runner: {}", super::mcp::waiting_note(&local_mcps)) };
+                          super::routing::note(&tx,&mut t,&note)?;
                          continue;
                      }
                      let project=super::relational::load_project(&tx,p.project_id)?;
@@ -1939,39 +1956,54 @@ impl Store {
                         super::routing::note(&tx, &mut t, "Aktueller Projekt-Checkpoint fehlt. Quell-Runner verbinden und die registrierte Projektquelle in Synchronisation prüfen oder einen aktuellen Checkpoint sichern.")?;
                         continue;
                     };
-                    let preferred = automatic_target(&tx, source.runner_id, &t, since, true)?;
-                    let runner = if preferred.is_some() {
-                        preferred
-                    } else if !offline && checkpoint_runner_ready(&tx, source.runner_id, since)?
-                        && (!local_only || super::models::claude_ticket_ready(&tx, &t, source.runner_id)?)
-                        && super::mcp::runner_ready(&tx, source.runner_id, &local_mcps)?
-                    {
-                        Some(source.runner_id)
-                    } else {
-                        failover_target(&tx, source.runner_id, &t, since)?
-                    };
+                     let runner = automatic_target(&tx, offline.then_some(source.runner_id), &t, &live, &counts)?;
                     let Some(runner) = runner else {
                         t.status=TicketState::WaitingRunner;
-                        super::routing::note(&tx, &mut t, "Auto benötigt einen verfügbaren, kompatiblen Runner für den bestätigten Projektstand. Runner starten oder aktualisieren.")?;
+                         let note = if local_mcps.is_empty() { "Wartet auf einen kompatiblen Runner für den bestätigten Projektstand.".into() }
+                             else { super::mcp::waiting_note(&local_mcps) };
+                         super::routing::note(&tx, &mut t, &note)?;
                         continue;
                     };
                     (runner, Some(seed))
-                } else {
-                    let mut eligible = Vec::new();
-                    for candidate in &p.runner_ids {
-                        if (!local_only || super::models::claude_ticket_ready(&tx, &t, *candidate)?)
-                            && super::mcp::runner_ready(&tx, *candidate, &local_mcps)?
-                            && (conversion_seed.is_none() || checkpoint_runner_ready(&tx, *candidate, since)?) {
-                            eligible.push(*candidate);
-                        }
-                    }
-                    let Some(runner) = eligible.into_iter()
-                        .min_by_key(|r| (counts.get(r).copied().unwrap_or(0), *r))
-                    else {
-                        t.status=TicketState::WaitingRunner;
-                        super::routing::note(&tx, &mut t, if local_only {
-                            "Wartet auf den für Claude Agent ausgewählten Runner mit den benötigten Modellen, dem Projektstand und den freigegebenen MCPs."
-                        } else { "Runner starten oder aktualisieren und die freigegebenen MCPs prüfen." })?;
+                 } else {
+                     let mut eligible = Vec::new();
+                     let source_project = if sync.is_none() && conversion_seed.is_none() {
+                         Some(super::relational::load_project(&tx, p.project_id)?)
+                     } else { None };
+                     let candidates = if automatic && conversion_seed.is_none() {
+                         live.keys().copied().collect()
+                     } else { p.runner_ids.clone() };
+                     let mut missing_source = false;
+                     for runner in candidates {
+                         // Old fixed policies may have no presence record yet. A
+                         // known runner that went away must not win on stale data.
+                         if !live.contains_key(&runner) && (sync.is_some() || automatic || tx.query_row(
+                             "SELECT EXISTS(SELECT 1 FROM automatic_runner_contacts WHERE runner_id=$1)",
+                             [runner.to_string()], |r| r.get::<_, bool>(0))?) {
+                             continue;
+                         }
+                         if (local_only && !super::models::claude_ticket_ready(&tx, &t, runner)?)
+                             || !super::mcp::runner_ready(&tx, runner, &local_mcps)?
+                             || (conversion_seed.is_some() && !checkpoint_runner_ready(&tx, runner, since)?) {
+                             continue;
+                         }
+                         if let Some(project) = &source_project {
+                             if (project.setup.is_some() && (!automatic || is_local_repository(&project.repository))
+                                 && !project.runner_bindings.contains_key(&runner))
+                                 || !has_runner_repository_source(&tx, project, runner)? {
+                                 missing_source = true;
+                                 continue;
+                             }
+                         }
+                         eligible.push(runner);
+                     }
+                     let Some(runner) = strongest_runner(eligible, &live, &counts) else {
+                         t.status=if missing_source { TicketState::WaitingSource } else { TicketState::WaitingRunner };
+                         let note = if missing_source { "Wartet auf eine nutzbare Projektquelle auf einem passenden Runner.".into() }
+                             else if !local_mcps.is_empty() { super::mcp::waiting_note(&local_mcps) }
+                             else if local_only { "Wartet auf den für Claude Agent ausgewählten Runner mit den benötigten Modellen und dem Projektstand.".into() }
+                             else { "Wartet auf einen verfügbaren Runner mit Projektstand.".into() };
+                         super::routing::note(&tx, &mut t, &note)?;
                         continue;
                     };
                     (runner, conversion_seed)
@@ -1998,9 +2030,14 @@ impl Store {
                 let before_routing=t.clone();
                 tx.execute_batch("SAVEPOINT routing_evaluation")?;
                  let route = (|| {
-                     if !super::routing::prepare_title(&tx, &routing_policy, &mut t, seed.as_ref())? {
-                         return Ok(super::routing::Route::Pending);
-                     }
+                      if !super::routing::prepare_title(&tx, &routing_policy, &mut t, seed.as_ref())? {
+                          return Ok(super::routing::Route::Pending);
+                      }
+                      // The same reply can add MCP requirements. Do not assign
+                      // using candidates computed before that reply was applied.
+                      if super::mcp::for_ticket(&tx, t.id, t.project_id)? != local_mcps {
+                          return Ok(super::routing::Route::Pending);
+                      }
                      super::routing::route(&tx, &mut t)
                  })();
                 let routed = match route {

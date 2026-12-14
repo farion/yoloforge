@@ -724,7 +724,9 @@ impl Store {
                     if let Some(binding) = binding {
                         setup.repository_path = binding.repository_path.clone();
                         setup.service_registration = binding.service_registration.clone();
-                    } else if body.kind == CommandKind::RunAgent {
+                    } else if body.kind == CommandKind::RunAgent
+                        || (project.runner_mapping == Some(ProjectRunnerMapping::Automatic)
+                            && !super::scheduler::is_local_repository(&project.repository)) {
                         setup.repository_path.clear();
                         setup.service_registration.clear();
                     } else {

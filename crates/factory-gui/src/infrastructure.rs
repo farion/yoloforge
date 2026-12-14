@@ -1043,6 +1043,7 @@ mod tests {
 
     fn resource_sample() -> factory_core::resources::ResourceUsage {
         factory_core::resources::ResourceUsage {
+            logical_cpus: None,
             workspace_error: None,
             captured_unix_ms: now_ms(), host_cpu_percent: Some(79.0),
             host_memory_used_bytes: 6 * 1024 * 1024 * 1024,

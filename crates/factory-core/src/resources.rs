@@ -11,6 +11,9 @@ pub struct ResourceUsage {
     pub host_cpu_percent: Option<f32>,
     pub host_memory_used_bytes: u64,
     pub host_memory_total_bytes: u64,
+    /// Logical CPUs available to the runner process (including affinity limits).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical_cpus: Option<u32>,
     /// This process and its descendants; 100% corresponds to one logical CPU.
     pub process_cpu_percent: Option<f32>,
     pub process_memory_bytes: u64,
@@ -22,6 +25,7 @@ impl ResourceUsage {
             && self.host_cpu_percent.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v))
             && self.process_cpu_percent.is_none_or(|v| v.is_finite() && v >= 0.0)
             && self.host_memory_used_bytes <= self.host_memory_total_bytes
+            && self.logical_cpus.is_none_or(|v| v > 0)
     }
 }
 
@@ -35,6 +39,7 @@ mod tests {
             workspace_error: None,
             captured_unix_ms: 1, host_cpu_percent: Some(50.0),
             host_memory_used_bytes: 10, host_memory_total_bytes: 20,
+            logical_cpus: None,
             process_cpu_percent: Some(250.0), process_memory_bytes: 5,
         };
         assert!(usage.valid());

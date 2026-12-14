@@ -1,5 +1,6 @@
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -82,6 +83,32 @@ fn response_object(summary: &str) -> Option<serde_json::Map<String, serde_json::
     serde_json::from_str(json).ok()
 }
 
+const MCP_TITLE_PREFIX: &str = "title-mcps-v1:";
+
+fn inferred_mcps(value: &serde_json::Value, choices: &BTreeMap<String, String>) -> Option<BTreeSet<String>> {
+    let mut ids = BTreeSet::new();
+    for item in value.as_array()? {
+        let id = item.as_str()?;
+        if choices.contains_key(id) {
+            ids.insert(id.to_owned());
+        }
+    }
+    Some(ids)
+}
+
+#[test]
+fn stateless_title_inference_accepts_only_offered_ids() {
+    let choices = BTreeMap::from([("blender".into(), "Blender".into())]);
+    for (response, expected) in [
+        (serde_json::json!(["blender", "unknown", "blender"]), Some(BTreeSet::from(["blender".into()]))),
+        (serde_json::json!([]), Some(BTreeSet::new())),
+        (serde_json::json!([42]), None),
+        (serde_json::Value::Null, None),
+    ] {
+        assert_eq!(inferred_mcps(&response, &choices), expected);
+    }
+}
+
 fn save_title(tx: &Transaction<'_>, ticket: &mut Ticket, title: String) -> Result<()> {
     if ticket.intent_title.is_none() {
         ticket.intent_title = Some(title);
@@ -143,10 +170,11 @@ pub(super) fn save_streamed_title(
          JOIN tickets t ON t.id=i.ticket_id JOIN active_projects p ON p.id=t.project_id
           WHERE i.command_id=$1 AND (
               EXISTS(SELECT 1 FROM task_routing r WHERE r.ticket_id=t.id AND r.command_id=$1)
-              OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id AND r.command_id=$1))
+               OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id AND r.command_id=$1
+                   AND NOT starts_with(r.input,$2)))
             AND t.intent_title IS NULL AND (NOT t.draft OR t.title_input_event IS NOT NULL)
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-        [command.id.to_string()])?.pop();
+         params![command.id.to_string(), MCP_TITLE_PREFIX])?.pop();
     if let Some(mut ticket) = ticket {
         save_title(tx, &mut ticket, title)?;
         return Ok(true);
@@ -381,7 +409,7 @@ pub(super) fn prepare_title(
     if t.intent_title.is_some() {
         return Ok(true);
     }
-    const WAITING_FOR_TITLE: &str = "Orchestrator erstellt den Intent-Titel";
+    const WAITING_FOR_TITLE: &str = "Orchestrator erstellt den Intent-Titel und prüft benötigte MCPs";
     if matches!(t.status, TicketState::Backlog | TicketState::Ready | TicketState::DispatchWaiting)
         && t.routing_note != WAITING_FOR_TITLE
     {
@@ -503,6 +531,7 @@ fn evaluate(
         offered.push(c.session_root());
     }
     let title_input = if title_only { title_input_event(tx, t.id)? } else { None };
+    let mcp_choices = if title_only { super::mcp::title_choices(tx, t.project_id)? } else { BTreeMap::new() };
     let input = if let Some(sequence) = title_input {
         format!("title-only:saved:{sequence}")
     } else {
@@ -523,6 +552,9 @@ fn evaluate(
         if title_only {
             format!("title-only:{}:{input}", t.intent_title_requested_unix_ms.unwrap_or_default())
         } else { format!("routing-v2:{input}") }
+    };
+    let input = if mcp_choices.is_empty() { input } else {
+        format!("{MCP_TITLE_PREFIX}{input}:{:x}", Sha256::digest(serde_json::to_vec(&mcp_choices)?))
     };
     let now = super::super::unix_ms();
     let mut previous = super::workflow_storage::load_routing_evaluation(tx, t.id, title_only)?;
@@ -545,7 +577,12 @@ fn evaluate(
                         if let Some(title) = result.remove("intent_title").as_ref()
                             .and_then(serde_json::Value::as_str).and_then(intent_title)
                         {
-                            save_title(tx, t, title)?;
+                            if mcp_choices.is_empty() {
+                                save_title(tx, t, title)?;
+                            } else if let Some(ids) = inferred_mcps(&result["required_mcps"], &mcp_choices) {
+                                super::mcp::save_inferred(tx, t.id, ids)?;
+                                save_title(tx, t, title)?;
+                            }
                         }
                         if !title_only {
                             e.decision = serde_json::from_value(serde_json::Value::Object(result)).ok();
@@ -796,7 +833,10 @@ fn evaluate(
     let saved = title_input.map(|seq| saved_title_input(tx, seq)).transpose()?;
     let prompt_source = saved.as_ref().unwrap_or(t);
     let task = prompt_source.prompt.as_deref().unwrap_or(&prompt_source.description);
-    let prompt = if title_only {
+    let prompt = if title_only && !mcp_choices.is_empty() {
+        embedded_prompt!("orchestrator/title-and-mcps.md", task = serde_json::to_string(&clip(task, 16_000))?,
+            mcps = serde_json::to_string(&mcp_choices)?)
+    } else if title_only {
         embedded_prompt!("orchestrator/title-intent.md", task = serde_json::to_string(&clip(task, 16_000))?)
     } else {
         embedded_prompt!("orchestrator/route-task.md", max_parallel = p.max_parallel,
@@ -909,7 +949,8 @@ pub(super) fn continue_task(
     let pins = super::models::ticket(tx, t.id)?;
     let repo_skills = super::skills::for_ticket(tx, t.id, t.project_id)?;
     let local_mcps = super::mcp::for_ticket(tx, t.id, t.project_id)?;
-    if !super::mcp::runner_ready(tx, owner.runner_id, &local_mcps)? {
+    if !super::mcp::allowed_for_ticket(tx, t, &local_mcps)?
+        || !super::mcp::runner_ready(tx, owner.runner_id, &local_mcps)? {
         tx.execute_batch("RELEASE routed_continue")?;
         note(tx, t, "Wartet auf den Runner der gewählten Session mit passendem MCP-Profil")?;
         return Ok(None);

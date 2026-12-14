@@ -76,6 +76,7 @@ fn sample() {
             host_cpu_percent: primed.then(|| system.global_cpu_usage()),
             host_memory_used_bytes: system.used_memory(),
             host_memory_total_bytes: system.total_memory(),
+            logical_cpus: std::thread::available_parallelism().ok().and_then(|n| n.get().try_into().ok()),
             process_cpu_percent: primed.then_some(cpu),
             process_memory_bytes: memory,
         };

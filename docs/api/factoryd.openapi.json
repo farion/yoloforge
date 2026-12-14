@@ -32094,6 +32094,17 @@
             "type": "integer",
             "minimum": 0
           },
+          "logical_cpus": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "process_cpu_percent": {
             "anyOf": [
               {
