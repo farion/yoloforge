@@ -24,6 +24,9 @@ pub(super) async fn open_merger(State(app): State<App>, Path(project): Path<Proj
     Json(query): Json<wire::MergerQuery>) -> Response {
     db_call(RequestId::new(),move ||app.store.open_project_merger(project,query)).await
 }
+pub(super) async fn merger_git_log(State(app): State<App>, Path((project,sequence)): Path<(ProjectId,u64)>) -> Response {
+    db_call(RequestId::new(),move ||app.store.merger_git_log(project,sequence)).await
+}
 pub(super) async fn merger_prompt(State(app): State<App>, Path(project): Path<ProjectId>,
     Json(input): Json<wire::MergerPrompt>) -> Response {
     let request=input.request_id;

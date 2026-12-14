@@ -246,6 +246,18 @@ final class ProjectAutomation {
         long duration=Math.max(0,operation.optLong("finished_ms")-operation.optLong("started_ms"));
         return "$ git "+String.join(" ",arguments)+"\n"+operation.optString("directory")+"\n"+gitStatus(operation)+" · "+duration+" ms";
     }
+    static String gitLog(JSONObject result,String missing,String empty,String truncated){
+        StringBuilder text=new StringBuilder(gitDetails(IntentFlow.child(result,"operation")));
+        String stdout=IntentFlow.field(result,"stdout"),stderr=IntentFlow.field(result,"stderr");
+        if(result.isNull("stdout")&&result.isNull("stderr"))text.append("\n\n").append(missing);
+        else if(stdout.isEmpty()&&stderr.isEmpty())text.append("\n\n").append(empty);
+        else{
+            if(!stdout.isEmpty())text.append("\n\nstdout:\n").append(stdout);
+            if(!stderr.isEmpty())text.append("\n\nstderr:\n").append(stderr);
+        }
+        if(result.optBoolean("truncated"))text.append("\n… ").append(truncated);
+        return text.toString();
+    }
     static JSONObject integrationProgress(JSONObject view){
         JSONObject progress=view.optJSONObject("integration_progress");
         if(progress==null||!"integrated".equals(progress.optString("status")))return progress;

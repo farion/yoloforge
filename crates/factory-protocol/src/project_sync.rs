@@ -328,6 +328,14 @@ pub struct MergerGitOperation {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MergerGitLog {
+    pub operation: MergerGitOperation,
+    pub stdout: Option<String>,
+    pub stderr: Option<String>,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MergerPromptAssignment {
     pub request: RequestId,
     pub command: Option<CommandId>,

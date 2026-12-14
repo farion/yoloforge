@@ -29,6 +29,10 @@
     <string name="factory_log_title">Factory-Log</string>
     <string name="factory_close_log">Log schließen</string>
     <string name="validation_log_read_failed">Validierungslog konnte nicht geladen werden.</string>
+    <string name="git_log_read_failed">Git-Log konnte nicht geladen werden.</string>
+    <string name="git_output_not_recorded">Git-Ausgabe wurde damals nicht gespeichert.</string>
+    <string name="git_output_empty">Keine Git-Ausgabe.</string>
+    <string name="git_output_truncated">Git-Ausgabe gekürzt (maximal 64 KiB pro Ausgabestrom).</string>
     <string name="validation_log_offline">Keine Verbindung zur Factory.</string>
     <string name="open_code_tool_title">Toolcall</string>
     <string name="open_code_close_tool">Toolcall schließen</string>

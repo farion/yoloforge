@@ -233,6 +233,7 @@ pub fn router_with_shutdown(
         .route("/v1/projects/{id}/local-sync", get(project_sync_routes::local_sync_state))
         .route("/v1/projects/{id}/local-sync/bundle", get(project_sync_routes::local_bundle))
         .route("/v1/projects/{id}/merger/open", post(project_sync_routes::open_merger))
+        .route("/v1/projects/{id}/merger/git/{sequence}", get(project_sync_routes::merger_git_log))
         .route("/v1/projects/{id}/merger/prompt", post(project_sync_routes::merger_prompt))
         .route("/v1/projects/{id}/merger/retry", post(project_sync_routes::retry_merger_workspace))
         .route("/v1/projects/{id}/integrations/{sequence}/approve", post(project_sync_routes::approve_resolution))

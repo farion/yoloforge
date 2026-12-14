@@ -2492,6 +2492,10 @@ pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, tit
 
 fn factory_log_dialog_id() -> egui::Id { egui::Id::new("factory-step-full-log") }
 
+pub(crate) fn open_factory_log_dialog(ctx: &egui::Context, title: String, log: String) {
+    ctx.data_mut(|d| d.insert_temp(factory_log_dialog_id(), (title, log)));
+}
+
 pub(crate) fn show_factory_log_dialog(ctx: &egui::Context) {
     let id = factory_log_dialog_id();
     let Some((title, log)) = ctx.data(|d| d.get_temp::<(String, String)>(id)) else { return; };
