@@ -2461,6 +2461,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         addAgentSessionActions(screenHeader,project,role,name,row,sessions);
     }
     private void addAgentSessionActions(LinearLayout header,String project,String role,String name,JSONObject row,List<JSONObject> sessions){
+        if("engineer".equals(role)){
+            loadEngineerSessionActions(header,project,row.optString("root"));
+            return;
+        }
         header.addView(agentSessionPicker(project,role,name,row,sessions),new LinearLayout.LayoutParams(dp(46),dp(46)));
         addAgentSessionCleanup(header,project,role);
     }
@@ -2485,7 +2489,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return delete;
     }
     private void loadEngineerSessionActions(LinearLayout header,String project,String root){
-        if(!root.isEmpty())iconButton(header,R.drawable.ic_list_checks,"Sessions auswählen",()->chooseEngineerSession(project,root));
+        iconButton(header,R.drawable.ic_list_checks,"Sessions auswählen",()->chooseEngineerSession(project,root));
         addAgentSessionCleanup(header,project,"engineer");
     }
     private void chooseEngineerSession(String project,String root){
@@ -2497,10 +2501,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 List<JSONObject> sessions=records(data.optJSONArray("sessions")).stream()
                     .filter(s->"engineer".equals(s.optString("role"))).collect(java.util.stream.Collectors.toList());
                 JSONObject current=sessions.stream().filter(s->root.equals(s.optString("root"))).findFirst().orElse(null);
+                JSONObject cleanup=IntentFlow.child(data.optJSONObject("cleanup"),"engineer");
+                String caption=cleanup==null?"Engineer":"Engineer · "+cleanup.optInt("pending")+" Sessions warten auf Löschung";
+                String error=IntentFlow.field(cleanup,"error");
                 ui(()->{
                     if(generation!=started)return;
                     if(sessions.isEmpty()){toast("Keine Engineer-Sessions verfügbar.");return;}
-                    showAgentSessionPicker(project,"engineer","Engineer",current,sessions);
+                    showAgentSessionPicker(project,"engineer",error.isEmpty()?caption:caption+"\n"+error,current,sessions);
                 });
             }catch(Exception failure){ui(()->{if(generation==started)reportReadFailure(failure,"Engineer-Sessions konnten nicht geladen werden.");});}
         });
@@ -6450,11 +6457,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(agentCleanup){
             ui(()->{if(generation==started){
                 loading(false);
-                if(path.endsWith("/agents/engineer/cleanup")&&liveConversation!=null
-                    &&IntentFlow.field(liveConversation.direct,"project_id").equals(path.split("/")[3])
-                    &&liveConversation.direct.optBoolean("release_agent")){
-                    liveConversation.requestSnapshot();
-                    toast("Engineer-Verlauf wird aktualisiert.");
+                if(path.endsWith("/agents/engineer/cleanup")){
+                    if(liveConversation!=null)liveConversation.requestSnapshot();
+                    toast("Engineer-Aufräumauftrag angenommen. Der Verlauf wird aktualisiert.");
                 }else{projectAgents();toast("Aufräumauftrag gespeichert.");}
             }});
             return;
