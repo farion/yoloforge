@@ -296,6 +296,7 @@ async fn commands(
     registration: RegistrationId,
     next_command: &mut usize,
     next_cleanup: &mut usize,
+    health: &health::Health,
 ) -> Result<bool> {
     let cleanups = client
         .terminal_cleanup_commands(args.id, registration)
@@ -308,30 +309,20 @@ async fn commands(
             termination::process(client, journal, &mut record, args, registration).await?;
         }
     }
-    if let Err(error) = input_purges::step(client, journal, args, registration).await {
-        eprintln!("Original input purge deferred: {error:#}");
-    }
-    if let Err(error) = agent_session_cleanup::step(client, journal, args, registration).await {
-        eprintln!("Agent session deletion deferred: {error:#}");
-    }
+    health.deferred("Original input cleanup", input_purges::step(client, journal, args, registration).await)?;
+    health.deferred("Agent session deletion", agent_session_cleanup::step(client, journal, args, registration).await)?;
     let outbox = tokio::task::block_in_place(|| journal.unreported())?;
     for id in outbox {
         if let Some(record)=tokio::task::block_in_place(||journal.record(id))? {
-            if let Err(error) = report(client, journal, registration, record, args).await {
-                if !archive::adapter_failure(&error) { return Err(error); }
-                eprintln!("Archive import deferred for {id}; other commands continue: {error:#}");
-            }
+            health.deferred(&format!("Result delivery {id}"),
+                report(client, journal, registration, record, args).await)?;
         }
     }
     // Run before dispatch: active agents and several other command paths
     // return early and must not starve completed discussions' final scans.
-    archive::backfill(client, journal, args, registration).await?;
-    if let Err(error) = direct_cleanup::step(client, journal, args, registration).await {
-        eprintln!("Direct cleanup deferred: {error:#}");
-    }
-    if let Err(error) = input_files::collect(client, journal, args, registration).await {
-        eprintln!("Input cleanup deferred: {error:#}");
-    }
+    health.deferred("Session archive import", archive::backfill(client, journal, args, registration).await)?;
+    health.deferred("Direct cleanup", direct_cleanup::step(client, journal, args, registration).await)?;
+    health.deferred("Input file cleanup", input_files::collect(client, journal, args, registration).await)?;
     // Process one command per poll in round-robin order.
     let pending = client.pending_wait(args.id, registration, 10).await?;
     let selected = if pending.is_empty() {
@@ -1044,6 +1035,7 @@ async fn run(mut args: Args) -> Result<()> {
     };
     let instance_id = args.instance_id.unwrap_or_else(InstanceId::new);
     let mut registration: Option<heartbeat::Lease> = None;
+    let health = health::Health::default();
     let mut waiting_for_registration = false;
     let mut next_command = 0;
     let mut next_cleanup = 0;
@@ -1179,6 +1171,7 @@ async fn run(mut args: Args) -> Result<()> {
                         args.opencode_registration.clone(),
                         matches!(args.location, Location::Local),
                         current.clone(),
+                        health.clone(),
                     ));
                 }
                 if std::time::Instant::now() >= next_project_sync && project_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
@@ -1286,8 +1279,10 @@ async fn run(mut args: Args) -> Result<()> {
                     current.registration_id,
                     &mut next_command,
                     &mut next_cleanup,
+                    &health,
                 )
                 .await;
+                health.record("Command processing", &command_result);
                 if command_result.is_ok() && check_publication {
                     if matches!(command_result, Ok(false)) && args.managed_opencode.is_some() {
                         if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(8),

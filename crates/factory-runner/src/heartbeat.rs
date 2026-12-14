@@ -27,6 +27,7 @@ impl Lease {
         opencode_path: Option<PathBuf>,
         local: bool,
         registration: Registration,
+        health: super::health::Health,
     ) -> Self {
         Self::spawn(
             client,
@@ -34,6 +35,7 @@ impl Lease {
             opencode_path,
             local,
             registration,
+            health,
             HEARTBEAT_INTERVAL,
             RETRY_DELAY,
         )
@@ -45,6 +47,7 @@ impl Lease {
         opencode_path: Option<PathBuf>,
         local: bool,
         mut registration: Registration,
+        health: super::health::Health,
         interval: Duration,
         retry_delay: Duration,
     ) -> Self {
@@ -78,6 +81,7 @@ impl Lease {
                     .heartbeat(
                         runner,
                         &Heartbeat {
+                            issues: registration.runner_health.then(|| health.issues()),
                             claude_catalog,
                             resources: registration.resource_telemetry.then(factory_platform::resources::latest).flatten(),
                             registration_id: registration.registration_id,
@@ -215,6 +219,7 @@ mod tests {
                 None,
                 true,
                 registration.clone(),
+                super::super::health::Health::default(),
                 TEST_INTERVAL,
                 TEST_INTERVAL,
             )
