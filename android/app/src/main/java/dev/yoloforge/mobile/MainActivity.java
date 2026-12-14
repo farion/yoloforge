@@ -282,6 +282,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         JSONObject cached=snapshot;
         boolean topologyOpen=infrastructureView!=null||runnerWorkView!=null||logView!=null;
+        String observedRunner=runnerDetailsId;
         ReleaseOutput output=releaseOutput;
         String releasePath=output!=null&&!output.loading&&(output.data==null||output.running())?output.path:null;
         JSONObject previousRelease=output==null?null:output.data;
@@ -297,9 +298,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(reachable&&topologyOpen)try{
                     if(new IntentFlow(cached).supports("desktop-presence-v1")){
                         JSONObject presence=client.request("GET","/v1/desktop/presence",null);
-                        notices=Infrastructure.withPresence(cached,presence);
+                         notices=Infrastructure.observePresence(client,cached,presence,observedRunner);
                         clients=records(presence.optJSONArray("clients"));
-                    }else clients=Infrastructure.readClients(client);
+                     }else{
+                         notices=Infrastructure.observePresence(client,cached,null,observedRunner);
+                         clients=Infrastructure.readClients(client);
+                     }
                 }
                 catch(Exception e){android.util.Log.d("YoloForge","Infrastructure clients unavailable",e);}
                 if(reachable&&releasePath!=null)try{release=client.request("GET",releasePath,null);}
@@ -3434,11 +3438,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void loadInfrastructureClients(Api client){
         int started=generation;
         JSONObject cached=snapshot;
+        String observedRunner=runnerDetailsId;
         worker.execute(()->{
             try{
                 JSONObject presence=new IntentFlow(cached).supports("desktop-presence-v1")?
                     client.request("GET","/v1/desktop/presence",null):null;
-                JSONObject state=presence==null?null:Infrastructure.withPresence(cached,presence);
+                JSONObject state=Infrastructure.observePresence(client,cached,presence,observedRunner);
                 List<JSONObject> clients=presence==null?Infrastructure.readClients(client):records(presence.getJSONArray("clients"));
                 ui(()->{
                     if(generation!=started)return;

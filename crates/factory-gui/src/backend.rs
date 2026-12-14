@@ -7,6 +7,29 @@ use factory_protocol::{
 use serde_json::Value;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
+async fn read_legacy_runner_work<F>(runner: RunnerId, mut read: impl FnMut(desktop_reads::ViewQuery) -> F)
+    -> Result<Vec<RunnerWork>, ClientError>
+where F: std::future::Future<Output = Result<desktop_reads::ViewResponse, ClientError>>,
+{
+    let mut query = desktop_reads::ViewQuery { view: "infrastructure".into(), independent_sync_status: true, ..Default::default() };
+    let mut work = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut boot = None;
+    loop {
+        let view = read(query.clone()).await?;
+        if *boot.get_or_insert(view.snapshot.boot_id) != view.snapshot.boot_id {
+            return Err(ClientError::InvalidResponse);
+        }
+        work.extend(crate::connection_info::legacy_agent_work(&view.snapshot, runner)
+            .filter_map(|(id, work)| seen.insert(id).then_some(work)));
+        let Some(next) = view.next_sequence else { return Ok(work); };
+        if next == 0 || query.before_sequence.is_some_and(|before| next >= before) {
+            return Err(ClientError::InvalidResponse);
+        }
+        query.before_sequence = Some(next);
+    }
+}
+
 fn selected_project_for_view(query: &desktop_reads::ViewQuery, projects: &[Project]) -> Option<ProjectId> {
     if query.direct.is_some() && query.project.is_some() { return query.project; }
     query.navigation_project.or(query.project).or_else(||projects.first().map(|p|p.id))
@@ -672,6 +695,25 @@ impl Backend {
             ));
         });
     }
+    pub(crate) fn legacy_runner_work(&self, runner: RunnerId)
+        -> Option<tokio::sync::oneshot::Receiver<Result<Vec<RunnerWork>, String>>>
+    {
+        let client = self.client.clone()?;
+        let ctx = self.ctx.clone();
+        let (mut tx, rx) = tokio::sync::oneshot::channel();
+        self.runtime.spawn(async move {
+            let result = tokio::select! {
+                result = read_legacy_runner_work(runner, |query| {
+                    let client = &client;
+                    async move { client.desktop_view(&query).await.map(|(view, _)| view) }
+                }) => result,
+                _ = tx.closed() => return,
+            };
+            let _ = tx.send(result.map_err(|error| error.to_string()));
+            ctx.request_repaint();
+        });
+        Some(rx)
+    }
     pub(crate) fn tab_status(&self, tabs: Vec<desktop_reads::TabStatusTarget>, request: u64) {
         use factory_protocol::desktop_reads::{PAGE_SIZE, TabStatus, TabStatusQuery};
         let Some(client) = self.client.clone() else { return; };
@@ -1293,6 +1335,34 @@ impl Backend {
 mod indexed_reads_tests {
     use super::*;
     use factory_protocol::desktop_reads::{PageCursor,ViewQuery};
+
+    #[test]
+    fn legacy_runner_work_reads_older_infrastructure_pages() {
+        let app = crate::tests::fixture();
+        let snapshot = app.snapshot.as_ref().unwrap();
+        let runner = snapshot.runners[0].id;
+        let mut older = crate::scroll_window::tests::page(snapshot, 25);
+        older.snapshot.questions.clear();
+        let command = &mut older.snapshot.commands[0];
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        command.intent_key = Some("OTHER-42".into());
+        older.next_sequence = None;
+        let mut latest = older.clone();
+        latest.snapshot.commands[0].runner_id = RunnerId::new();
+        latest.next_sequence = Some(12);
+        let mut pages = [latest, older].into_iter();
+        let mut cursors = Vec::new();
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let work = runtime.block_on(read_legacy_runner_work(runner, |query| {
+            assert_eq!(query.view, "infrastructure");
+            assert_eq!(query.project, None);
+            cursors.push(query.before_sequence);
+            std::future::ready(Ok(pages.next().unwrap()))
+        })).unwrap();
+        assert_eq!(cursors, [None, Some(12)]);
+        assert_eq!(work.len(), 1);
+        assert_eq!(work[0].intent_key.as_deref(), Some("OTHER-42"));
+    }
 
     #[tokio::test]
     async fn overview_collects_every_transport_page_from_the_head() {
