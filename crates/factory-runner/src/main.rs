@@ -312,6 +312,7 @@ async fn commands(
     health.deferred("Original input cleanup", input_purges::step(client, journal, args, registration).await)?;
     health.deferred("Agent session deletion", agent_session_cleanup::step(client, journal, args, registration).await)?;
     let outbox = tokio::task::block_in_place(|| journal.unreported())?;
+    health.retain_deliveries(&outbox);
     for id in outbox {
         if let Some(record)=tokio::task::block_in_place(||journal.record(id))? {
             health.deferred(&format!("Result delivery {id}"),
@@ -1282,7 +1283,12 @@ async fn run(mut args: Args) -> Result<()> {
                     &health,
                 )
                 .await;
-                health.record("Command processing", &command_result);
+                // Slot contention is an expected scheduling response, not an
+                // operational runner failure. It must not clear an older error.
+                if !matches!(&command_result, Err(error) if matches!(error.downcast_ref::<ClientError>(),
+                    Some(ClientError::Http { code: Some(ErrorCode::WorkConflict), .. }))) {
+                    health.record("Command processing", &command_result);
+                }
                 if command_result.is_ok() && check_publication {
                     if matches!(command_result, Ok(false)) && args.managed_opencode.is_some() {
                         if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(8),

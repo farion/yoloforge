@@ -7,6 +7,13 @@ use factory_protocol::RunnerIssue;
 pub(crate) struct Health(Arc<Mutex<BTreeMap<String, String>>>);
 
 impl Health {
+    pub(crate) fn retain_deliveries(&self, pending: &[factory_core::CommandId]) {
+        self.0.lock().unwrap().retain(|operation, _| {
+            operation.strip_prefix("Result delivery ").is_none_or(|id|
+                pending.iter().any(|command| command.to_string() == id))
+        });
+    }
+
     pub(crate) fn issues(&self) -> Vec<RunnerIssue> {
         self.0.lock().unwrap().iter().take(64).map(|(operation, message)| RunnerIssue {
             operation: operation.clone(), message: message.clone(),
@@ -62,5 +69,16 @@ mod tests {
             code: Some(factory_protocol::ErrorCode::NotFound), current_revision: None,
         };
         assert!(health.deferred("Result upload", Err(error.into())).is_err());
+    }
+
+    #[test]
+    fn delivery_completed_by_another_path_clears_its_error() {
+        let health = Health::default();
+        let id = factory_core::CommandId::new();
+        health.deferred(&format!("Result delivery {id}"), Err(anyhow::anyhow!("HTTP 500"))).unwrap();
+        health.retain_deliveries(&[id]);
+        assert_eq!(health.issues().len(), 1);
+        health.retain_deliveries(&[]);
+        assert!(health.issues().is_empty());
     }
 }
