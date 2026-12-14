@@ -62,6 +62,8 @@ pub struct ReportRecoveredReviewSnapshot {
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
+/// Bound registration metadata without truncating the current runner's feature set.
+pub const MAX_RUNNER_CAPABILITIES: usize = 64;
 pub const VERSION_HEADER: &str = "x-factory-protocol";
 pub const RUNNER_HEADER: &str = "x-factory-runner-registration";
 mod desktop;

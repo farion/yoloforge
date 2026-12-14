@@ -838,6 +838,37 @@ fn enrolled_desktop_can_supply_a_project_checkpoint_over_https() {
     assert!(!local_project_source(&principal, runner, RunnerLocation::Local, false, remote));
 }
 
+fn valid_runner_registration(body: &RegisterRunner) -> bool {
+    valid_text(&body.name, 80)
+        && valid_text(&body.version, 80)
+        && body.capabilities.len() <= MAX_RUNNER_CAPABILITIES
+        && body.capabilities.iter().all(|c| valid_text(c, 80))
+}
+
+#[test]
+fn stateless_runner_registration_accepts_full_feature_set_without_downgrade() {
+    let mut body = RegisterRunner {
+        id: RunnerId::new(),
+        instance_id: None,
+        name: "Laptop".into(),
+        location: RunnerLocation::Local,
+        version: "0.2.72".into(),
+        opencode: OpenCodeStatus::default(),
+        capabilities: (0..38).map(|i| format!("feature-{i}")).collect(),
+    };
+    body.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
+    assert!(valid_runner_registration(&body),
+        "Current runners must not fall back and lose reviewed publication");
+    body.capabilities.resize(MAX_RUNNER_CAPABILITIES, "feature".into());
+    assert!(valid_runner_registration(&body));
+    body.capabilities.push("overflow".into());
+    assert!(!valid_runner_registration(&body));
+    body.capabilities = vec!["x".repeat(81)];
+    assert!(!valid_runner_registration(&body));
+    body.capabilities = vec![String::new()];
+    assert!(!valid_runner_registration(&body));
+}
+
 async fn register(
     State(app): State<App>,
     axum::Extension(principal): axum::Extension<Principal>,
@@ -859,15 +890,11 @@ async fn register(
             "Runner identity does not match device",
         );
     }
-    if !valid_text(&body.name, 80)
-        || !valid_text(&body.version, 80)
-        || body.capabilities.len() > 32
-        || body.capabilities.iter().any(|c| !valid_text(c, 80))
-    {
+    if !valid_runner_registration(&body) {
         return error(
             StatusCode::BAD_REQUEST,
             ErrorCode::InvalidRequest,
-            "Invalid runner name or version",
+            "Invalid runner name, version or capabilities",
         );
     }
     let mut registry = app.registry.write().await;

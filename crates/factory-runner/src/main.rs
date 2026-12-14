@@ -994,8 +994,8 @@ async fn opencode_status(path: &Option<PathBuf>) -> OpenCodeStatus {
     }
 }
 
-fn registration_capabilities(managed: bool) -> Vec<String> {
-    [
+fn registration_capabilities(managed: bool, contained: bool) -> Vec<String> {
+    let mut capabilities: Vec<String> = [
         SESSION_LIFECYCLE_CAPABILITY,
         CONTAINER_FREEZE_CAPABILITY,
         RUNTIME_TERMINATION_CAPABILITY,
@@ -1025,7 +1025,47 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
         factory_protocol::project_knowledge::CAPABILITY,
     ]).into_iter().flatten())
     .map(str::to_owned)
-    .collect()
+    .collect();
+    capabilities.extend([
+        AUTOMATIC_CHECKPOINT_CAPABILITY,
+        MERGER_RECOVERY_CAPABILITY,
+        REVIEWED_MERGER_CAPABILITY,
+        INTENT_RECOVERY_CAPABILITY,
+        REVIEWED_PUBLICATION_CAPABILITY,
+        factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY,
+        factory_protocol::QUESTION_ANSWER_IMAGES_CAPABILITY,
+        factory_protocol::directs::SESSION_OPTIONS_CAPABILITY,
+        factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY,
+    ].map(str::to_owned));
+    if !contained {
+        capabilities.extend([
+            factory_protocol::releases::CAPABILITY,
+            factory_protocol::project_checks::CAPABILITY,
+        ].map(str::to_owned));
+    }
+    if managed {
+        capabilities.extend([DRAFT_RESET_CAPABILITY, MERGER_DRAFT_RESET_CAPABILITY].map(str::to_owned));
+    }
+    capabilities.push(factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY.into());
+    capabilities
+}
+
+#[test]
+fn registration_feature_sets_fit_server_limit_and_keep_publication() {
+    for managed in [false, true] {
+        for contained in [false, true] {
+            let capabilities = registration_capabilities(managed, contained);
+            assert!(capabilities.len() <= MAX_RUNNER_CAPABILITIES);
+            assert_eq!(capabilities.iter().collect::<std::collections::BTreeSet<_>>().len(),
+                capabilities.len(), "Duplicate capabilities waste registration capacity");
+            for required in [REVIEWED_PUBLICATION_CAPABILITY, REVIEWED_MERGER_CAPABILITY,
+                INTENT_RECOVERY_CAPABILITY, factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY] {
+                assert!(capabilities.iter().any(|c| c == required));
+            }
+        }
+    }
+    assert!(registration_capabilities(true, false).len() > 32,
+        "Regression fixture must cover the old server limit");
 }
 
 fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
@@ -1272,7 +1312,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
         } else {
             let opencode = opencode_status(&args.opencode_registration).await;
             let mut input = RegisterRunner {
-                    capabilities: registration_capabilities(args.managed_opencode.is_some()),
+                    capabilities: registration_capabilities(args.managed_opencode.is_some(), args.containment.is_some()),
                     id: args.id,
                     instance_id,
                     name: args.name.clone(),
@@ -1283,25 +1323,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     version: env!("CARGO_PKG_VERSION").into(),
                     opencode,
                 };
-            input.capabilities.push(AUTOMATIC_CHECKPOINT_CAPABILITY.into());
-            input.capabilities.push(MERGER_RECOVERY_CAPABILITY.into());
-            input.capabilities.push(REVIEWED_MERGER_CAPABILITY.into());
-            input.capabilities.push(INTENT_RECOVERY_CAPABILITY.into());
-            input.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
-            input.capabilities.push(factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY.into());
-            input.capabilities.push(factory_protocol::QUESTION_ANSWER_IMAGES_CAPABILITY.into());
-            input.capabilities.push(factory_protocol::directs::SESSION_OPTIONS_CAPABILITY.into());
-            input.capabilities.push(factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY.into());
-            if args.containment.is_none() {
-                input.capabilities.push(factory_protocol::releases::CAPABILITY.into());
-                input.capabilities.push(factory_protocol::project_checks::CAPABILITY.into());
-            }
-            if args.managed_opencode.is_some() {
-                input.capabilities.push(DRAFT_RESET_CAPABILITY.into());
-                input.capabilities.push(MERGER_DRAFT_RESET_CAPABILITY.into());
-            }
             let checkout_verification = factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY;
-            input.capabilities.push(checkout_verification.into());
             let workspace = args.workspace_root.as_deref();
             let mut result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
