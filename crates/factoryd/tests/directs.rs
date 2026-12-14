@@ -195,7 +195,7 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
         let body = SubmitTaskWithModel { implementer: None, local_mcps: None, submission: SubmitTask {
             task: SaveTask {request_id:RequestId::new(), id:None, expected_revision:Revision(0),
                 project_id:project.id, requested_session:None, prompt:prompt.into(), images:vec![]},
-            draft:true, files:vec![], runner_selection:None, include_project_knowledge:false, grill_me:None, edit_token:None,
+            draft:true, files:vec![], runner_selection:None, include_project_knowledge:Some(false), grill_me:None, edit_token:None,
         }};
         let ticket = store.submit_direct_conversion(direct.id, Some(agent.id), false, body.clone()).unwrap();
         assert_eq!(store.submit_direct_conversion(direct.id, Some(agent.id), false, body).unwrap().id, ticket.id);

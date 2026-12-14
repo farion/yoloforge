@@ -1190,7 +1190,7 @@ mod automatic_runner_tests {
         }
         let mut submit = SubmitTask {
             runner_selection: Some(IntentRunnerSelection { runner_id: Some(chosen) }),
-            include_project_knowledge: false, grill_me: None, edit_token: None, draft: true, files: vec![],
+            include_project_knowledge: Some(false), grill_me: None, edit_token: None, draft: true, files: vec![],
             task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None, prompt: "Pinned intent".into(), images: vec![] },
         };
@@ -2001,11 +2001,7 @@ impl Store {
                      if !super::routing::prepare_title(&tx, &routing_policy, &mut t, seed.as_ref())? {
                          return Ok(super::routing::Route::Pending);
                      }
-                     if priority.contains(&t.id) && !super::intent_knowledge::enabled(&tx, t.id)? {
-                         Ok(super::routing::Route::New)
-                     } else {
-                         super::routing::route(&tx, &routing_policy, &mut t)
-                     }
+                     super::routing::route(&tx, &mut t)
                  })();
                 let routed = match route {
                     Ok(route) => route,

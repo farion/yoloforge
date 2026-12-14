@@ -86,6 +86,9 @@ class ApiTests(unittest.TestCase):
             for op in methods.values():
                 if path.startswith("/mcp-runtime/"):
                     self.assertEqual(op["security"], [{"McpLease": []}])
+                elif path.startswith("/project-knowledge-runtime/"):
+                    self.assertEqual(op["security"], [{"ProjectKnowledgeGrant": []}])
+                    self.assertNotIn("x-factory-protocol", [p["name"] for p in op["parameters"]])
                 elif op.get("security") != []:
                     self.assertIn("x-factory-protocol", [p["name"] for p in op["parameters"]])
         gateway = self.docs["model-gateway"]

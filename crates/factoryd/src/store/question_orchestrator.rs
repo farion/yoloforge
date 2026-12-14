@@ -316,14 +316,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         let Some(controller) = controller_for_model(tx, p, selected.as_ref(), Some(owner.runner_id))? else {
             return Ok(());
         };
-        let knowledge = Store::select_knowledge(
-            tx,
-            p.project_id,
-            &owner.ticket_ids,
-            Some(&owner.branch),
-            3000,
-        )?;
-        let evidence = serde_json::json!({"goal":owner.goal,"task":target.agent_spec.as_ref().map(|a|clip(&a.prompt,3000)),"question":q.external,"knowledge":knowledge.text});
+        let evidence = serde_json::json!({"goal":owner.goal,"task":target.agent_spec.as_ref().map(|a|clip(a.user_prompt.as_deref().unwrap_or(&a.prompt),3000)),"question":q.external});
         let evidence = serde_json::to_string(&evidence)?;
         if evidence.len() > 12000 {
             // Preserve the whole form rather than silently dropping fields or choices.

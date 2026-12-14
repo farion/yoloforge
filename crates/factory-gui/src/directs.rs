@@ -176,7 +176,7 @@ impl FollowUp {
                         if let Dialog::Task(task) = &mut dialog {
                             task.direct_conversion = Some((self.direct, self.command, false));
                             task.draft.prompt = format!("{title}\n\n{prompt}");
-                            task.draft.include_project_knowledge = app.settings.task_include_project_knowledge;
+                            task.draft.include_project_knowledge = app.settings.task_include_project_knowledge.unwrap_or(true);
                         }
                         app.dialog = Some(dialog);
                         return true;

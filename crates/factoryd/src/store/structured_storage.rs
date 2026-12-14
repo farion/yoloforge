@@ -851,14 +851,14 @@ pub(super) fn problem_from_event_row(row: &pg::Row) -> pg::Result<IntentProblem>
 // 4. Request Receipts
 // ============================================================================
 
-pub(super) fn load_request_receipt(db: &Connection, id: RequestId, expected_fingerprint: &str) -> Result<Option<(String, serde_json::Value)>> {
+pub(super) fn load_request_receipt(db: &Connection, id: RequestId, expected_fingerprint: &str, legacy: Option<&str>) -> Result<Option<serde_json::Value>> {
     let key = id.to_string();
-    let fingerprint: Option<String> = db
-        .query_row("SELECT fingerprint FROM requests WHERE id=$1", [&key], |r| r.get(0))
+    let fingerprint: Option<(String, bool)> = db
+        .query_row("SELECT fingerprint,legacy_knowledge_wire FROM requests WHERE id=$1", [&key], |r| Ok((r.get(0)?,r.get(1)?)))
         .optional()?;
-    let Some(fp) = fingerprint else { return Ok(None); };
-    if fp != expected_fingerprint { return Err(StoreError::RequestConflict); }
-    Ok(Some((fp, event_replay::request_value(db, &key)?)))
+    let Some((fp, legacy_wire)) = fingerprint else { return Ok(None); };
+    if fp != expected_fingerprint && !(legacy_wire && legacy == Some(fp.as_str())) { return Err(StoreError::RequestConflict); }
+    Ok(Some(event_replay::request_value(db, &key)?))
 }
 
 pub(super) fn insert_request_receipt(

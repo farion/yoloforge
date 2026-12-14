@@ -660,6 +660,11 @@ async fn advance(
     if spec.discussion {
         permissions = Some(factory_opencode::discussion_permissions());
     }
+    let legacy_read_only = permissions.clone();
+    if args.managed_opencode.is_some() && (spec.read_only || spec.discussion) {
+        permissions.as_mut().and_then(|rules| rules.as_array_mut()).context("Missing read-only permissions")?
+            .push(project_knowledge_permission());
+    }
     if args.managed_opencode.is_some() && agent_can_handoff(&command) {
         let rules = permissions.get_or_insert_with(|| serde_json::json!([]));
         rules.as_array_mut().context("Session permissions must be an array")?
@@ -789,6 +794,11 @@ async fn advance(
         anyhow::bail!("OpenCode session directory no longer matches the pinned worktree");
     }
     let mut scoped_mcp_update = false;
+    if args.managed_opencode.is_some() {
+        if let Some((factory, registration)) = factory {
+            crate::managed_opencode::sync_project_knowledge(args, factory, registration, &command).await?;
+        }
+    }
     if !execution.prompt_attempted {
         let observed = session.get("permissions").filter(|value| !value.is_null());
         let scope = managed_mcp_denials();
@@ -814,7 +824,8 @@ async fn advance(
             if args.managed_opencode.is_some() && mcp_change {
                 if !guarded { prepend_mcp_denials(&mut permissions, &scope); }
                 scoped_mcp_update = true;
-            } else if args.managed_opencode.is_some() && continuation_permission_upgrade(spec, &skill_names, &mcp_names, observed) {
+            } else if args.managed_opencode.is_some() && (continuation_permission_upgrade(spec, &skill_names, &mcp_names, observed)
+                || spec.read_only && spec.continuation.is_some() && legacy_read_only.as_ref() == observed) {
                 client.set_session_permissions(&session_id, permissions.as_ref().context("Managed permissions missing")?).await?;
             } else {
                 return Ok(progress(&command, AgentPhase::Failed, "OpenCode meldet abweichende Integrationsfreigaben; kein Prompt gesendet"));
@@ -992,11 +1003,11 @@ async fn advance(
             client.set_session_permissions(&session_id, permissions.as_ref().context("Missing discussion rules")?).await?;
         }
         if spec.read_only && !spec.discussion {
-            ensure!(
-                session["permissions"]
-                    == serde_json::json!([{"action":"*","resource":"*","effect":"deny"}]),
-                "Supervisor tool permissions changed"
-            );
+            // The preflight above has either verified these exact rules or
+            // replaced the verified legacy read-only rules for this continuation.
+            ensure!(permissions.as_ref() == session.get("permissions")
+                || args.managed_opencode.is_some() && spec.continuation.is_some()
+                    && legacy_read_only.as_ref() == session.get("permissions"), "Read-only tool permissions changed");
         }
         // Older Runners archived each review as a one-shot decision. Reopen
         // only after checking the exact predecessor and read-only permissions.
@@ -1462,6 +1473,10 @@ fn managed_mcp_denials() -> Vec<serde_json::Value> {
         serde_json::json!({"action":"opencode_list_mcp_resources","resource":format!("{prefix}*"),"effect":"deny"}),
         serde_json::json!({"action":"opencode_read_mcp_resource","resource":format!("{prefix}*"),"effect":"deny"}),
     ]).collect()
+}
+
+fn project_knowledge_permission() -> serde_json::Value {
+    serde_json::json!({"action":factory_protocol::project_knowledge::TOOL,"resource":"*","effect":"allow"})
 }
 
 fn prepend_mcp_denials(permissions: &mut Option<serde_json::Value>, scope: &[serde_json::Value]) {

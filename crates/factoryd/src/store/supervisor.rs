@@ -168,15 +168,7 @@ impl Store {
                 limit -= 1;
             }
             evidence.truncate(limit);
-            let context = Self::select_knowledge(
-                &tx,
-                target_stream.project_id,
-                &target_stream.ticket_ids,
-                Some(&target_stream.branch),
-                4096,
-            )?;
-            let prompt = embedded_prompt!("supervisor/evaluate-session.md",
-                evidence = evidence, knowledge = context.text);
+            let prompt = embedded_prompt!("supervisor/evaluate-session.md", evidence = evidence);
             let pins = super::models::for_command(&tx, &target)?;
             let supervisor = match pins.and_then(|m| m.supervisor) {
                 Some(model) => Some(model),

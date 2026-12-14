@@ -18,7 +18,7 @@ fn project(store: &Store) -> Project {
 fn submission(project: ProjectId, draft: bool) -> SubmitTask {
     SubmitTask {
         runner_selection: None,
-        include_project_knowledge: false,
+        include_project_knowledge: Some(false),
         grill_me: None,
         edit_token: None,
         task: SaveTask {
@@ -406,7 +406,7 @@ fn legacy_task_replay_and_new_submission_have_distinct_fingerprints() {
     assert!(matches!(
         store.submit_task(SubmitTask {
             runner_selection: None,
-            include_project_knowledge: false,
+            include_project_knowledge: Some(false),
             grill_me: None,
             edit_token: None,
             task: body,

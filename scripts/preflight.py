@@ -61,6 +61,7 @@ def checks(scopes, target=None):
             [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--lib", "stateless_"],
             [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd", "factory_merger::tests"],
             ["node", "--test", "crates/factory-runner/tests/factory_handoff_tool.test.mjs"],
+            ["node", "--test", "crates/factory-opencode/tests/project_knowledge_tool.test.mjs"],
         ])
     if "android" in scopes:
         result.append((False, [python, "scripts/generate-intent-states.py", "--check", "--verify-java"]))

@@ -25,7 +25,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 121;
+pub const SCHEMA_VERSION: u32 = 122;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -471,6 +471,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=121")?;
             version=121;
         }
+        if version == 121 {
+            tx.execute_batch(include_str!("../postgres/122_project_knowledge_tool.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=122")?;
+            version=122;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
@@ -521,17 +526,25 @@ impl Store {
         body: &impl Serialize,
         change: impl FnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
-        let mut hash = Sha256::new();
-        hash.update(operation.as_bytes());
-        hash.update([0]);
-        hash.update(serde_json::to_vec(body)?);
-        let fingerprint = format!("{:x}", hash.finalize());
+        self.mutate_with_legacy(id, operation, body, None, change)
+    }
+
+    fn mutate_with_legacy<T: Serialize + DeserializeOwned, B: Serialize>(
+        &self, id: RequestId, operation: &str, body: &B, legacy: Option<&B>,
+        change: impl FnOnce(&Transaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let fingerprint_for = |body: &B| -> Result<String> {
+            let mut hash = Sha256::new();
+            hash.update(operation.as_bytes());
+            hash.update([0]);
+            hash.update(serde_json::to_vec(body)?);
+            Ok(format!("{:x}", hash.finalize()))
+        };
+        let fingerprint = fingerprint_for(body)?;
+        let legacy = legacy.map(fingerprint_for).transpose()?;
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some((original, response)) = structured_storage::load_request_receipt(&tx, id, &fingerprint)? {
-            if original != fingerprint {
-                return Err(StoreError::RequestConflict);
-            }
+        if let Some(response) = structured_storage::load_request_receipt(&tx, id, &fingerprint, legacy.as_deref())? {
             return Ok(serde_json::from_value(response)?);
         }
         let response = change(&tx)?;

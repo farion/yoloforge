@@ -3732,7 +3732,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         promptFiles.addAll(records(draft!=null&&draft.has("files")?draft.optJSONArray("files"):editFiles));
         if(draft!=null && draft.optJSONArray("images")!=null){JSONArray saved=draft.optJSONArray("images");for(int i=0;i<saved.length();i++)images.add(saved.optJSONObject(i));}
         composeProjectKnowledge=draft!=null?draft.optBoolean("include_project_knowledge"):
-            getPreferences(MODE_PRIVATE).getBoolean("intent-project-knowledge",false);
+            getPreferences(MODE_PRIVATE).getBoolean("intent-project-knowledge",true);
         composeGrillMe=draft!=null&&draft.has("grill_me")?Boolean.valueOf(draft.optBoolean("grill_me")):null;
         composeRunner=IntentFlow.field(draft!=null&&draft.has("requested_runner")?draft:ticket,"requested_runner");
         imageLabel=label(this,"",13,MUTED);truncate(imageLabel);page.addView(imageLabel);
@@ -3808,7 +3808,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject body=new JSONObject().put("request_id",task.getString("request_id")).put("task",task).put("draft",mode.draft);
         if(runnerSelection&&(editTicket!=null||!composeRunner.isEmpty()))body.put("runner_selection",
             new JSONObject().put("runner_id",composeRunner.isEmpty()?JSONObject.NULL:composeRunner));
-        if(composeProjectKnowledge)body.put("include_project_knowledge",true);
+        body.put("include_project_knowledge",composeProjectKnowledge);
         if(interviewSelection&&composeGrillMe!=null)body.put("grill_me",composeGrillMe.booleanValue());
         if(!promptFiles.isEmpty())body.put("files",new JSONArray(promptFiles));
         if(editToken!=null&&!editToken.isEmpty())body.put("edit_token",editToken);

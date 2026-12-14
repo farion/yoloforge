@@ -161,11 +161,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Inp
          ORDER BY k.rowid DESC NULLS LAST LIMIT 8",
         params![p.project_id.to_string()],
     )?;
-    let offered = candidates
-        .iter()
-        .map(|n| serde_json::json!({"id":n.id,"revision":n.revision,"memory":n.content}))
-        .collect::<Vec<_>>();
-    let evidence = serde_json::json!({"command":source.id,"base_commit":input.base,"integrated_main_commit":input.integrated,"verified_change_stat":input.details,"reported_result":clip(summary,4000),"previous_model_observations":offered});
+    let evidence = serde_json::json!({"command":source.id,"base_commit":input.base,"integrated_main_commit":input.integrated,"verified_change_stat":input.details,"reported_result":clip(summary,4000)});
     let prompt = embedded_prompt!("memorizer/extract-observations.md", evidence = evidence);
     let c = Store::enqueue_with_model(
         tx,

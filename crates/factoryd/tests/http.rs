@@ -166,7 +166,7 @@ async fn task_edit_endpoint_reserves_full_payload_and_requires_owner_to_release(
     let file = PromptFile::from_bytes("grüße.txt".into(), "Vollständige Daten".as_bytes()).unwrap();
     let mut submission = SubmitTask {
         runner_selection: None,
-        include_project_knowledge: false,
+        include_project_knowledge: Some(false),
         grill_me: None,
         edit_token: None,
         task: SaveTask {

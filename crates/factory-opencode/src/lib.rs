@@ -1058,6 +1058,8 @@ impl OpenCodeClient {
     }
 }
 
+pub const PROJECT_KNOWLEDGE_PLUGIN: &[u8] = include_bytes!("project_knowledge_tool.js");
+
 pub fn discussion_permissions() -> serde_json::Value {
     // Native search tools check external_directory separately from their
     // search expression. Keep that check denied, and never allow shell.

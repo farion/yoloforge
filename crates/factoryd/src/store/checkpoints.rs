@@ -55,17 +55,21 @@ pub(super) fn create(
             return Err(StoreError::WorkConflict);
         }
     }
-    let knowledge = Store::select_knowledge(
-        tx,
-        owner.project_id,
-        &owner.ticket_ids,
-        Some(&owner.branch),
-        8192,
-    )?;
     let project=super::relational::load_project(tx,owner.project_id)?;
-    let spec=CheckpointSpec {command_id:cmd.id,committed_only:project_result.is_some(),project_result,source_commands:commands.iter().map(|c|c.0).collect(),stopped_runtimes:proofs,context:serde_json::json!({"project_id":owner.project_id,"stream_id":owner.id,"goal":owner.goal,"ticket_ids":owner.ticket_ids,"branch":owner.branch,"predecessor_checkpoint":owner.checkpoint,"profile":project.profile,"knowledge":knowledge.text,"archives_may_be_incomplete":!commands.is_empty()}).to_string()};
+    let spec=CheckpointSpec {command_id:cmd.id,committed_only:project_result.is_some(),project_result,source_commands:commands.iter().map(|c|c.0).collect(),stopped_runtimes:proofs,context:serde_json::json!({"project_id":owner.project_id,"stream_id":owner.id,"goal":owner.goal,"ticket_ids":owner.ticket_ids,"branch":owner.branch,"predecessor_checkpoint":owner.checkpoint,"profile":project.profile,"knowledge":"","archives_may_be_incomplete":!commands.is_empty()}).to_string()};
     super::checkpoint_storage::save(tx,&spec)?;
     event(tx, "checkpoint.requested", cmd.id.to_string(), &spec)
+}
+
+pub(super) fn prompt_metadata(raw: &str) -> Result<String> {
+    let mut value: serde_json::Value = serde_json::from_str(raw)?;
+    value.as_object_mut().ok_or(StoreError::Internal)?.remove("knowledge");
+    Ok(value.to_string())
+}
+
+#[test]
+fn stateless_resume_does_not_inject_legacy_checkpoint_notes() {
+    assert_eq!(prompt_metadata(r#"{"branch":"main","knowledge":"private note"}"#).unwrap(), r#"{"branch":"main"}"#);
 }
 pub(super) fn mark_committed_only(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
     if tx.execute("UPDATE checkpoints SET committed_only=true WHERE command_id=$1",[id.to_string()])?!=1 {

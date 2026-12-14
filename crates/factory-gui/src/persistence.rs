@@ -20,7 +20,7 @@ pub struct Settings {
     pub language: crate::i18n::Language,
     pub task_keep_open: bool,
     pub task_as_draft: bool,
-    pub task_include_project_knowledge: bool,
+    pub task_include_project_knowledge: Option<bool>,
     pub hide_overview_session_activity: bool,
     pub cached_projects: Vec<CachedProjects>,
     pub offline_tasks: Vec<OfflineTask>,
@@ -242,7 +242,22 @@ pub fn load_settings() -> Result<Settings> {
     if !path.exists() {
         return Ok(Settings::default());
     }
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
+    let mut settings: Settings = serde_json::from_slice(&fs::read(path)?)?;
+    for pending in &mut settings.pending {
+        preserve_pending_knowledge(pending);
+    }
+    Ok(settings)
+}
+
+fn preserve_pending_knowledge(pending: &mut PendingWrite) {
+    let submission = match pending.path.as_str() {
+        "/v1/tasks/submit" => Some(&mut pending.body),
+        path if path == "/v1/tasks/submit-with-model" || path.starts_with("/v1/directs/") => pending.body.get_mut("submission"),
+        _ => None,
+    };
+    if let Some(submission) = submission.and_then(serde_json::Value::as_object_mut) {
+        submission.entry("include_project_knowledge").or_insert(serde_json::Value::Bool(false));
+    }
 }
 
 /// Only a confirmed connection updates this file. Independent GUI instances

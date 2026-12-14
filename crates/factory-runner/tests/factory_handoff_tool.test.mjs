@@ -17,9 +17,10 @@ async function fixture(session, permission = async () => {}, pluginSource = sour
     FACTORY_INTENT_BRIEF_DESCRIPTION: "Brief",
     FACTORY_HANDOFF_DESCRIPTION: handoffDescription,
     FACTORY_HANDOFF_ACTION: "factory_handoff",
+    registerProjectKnowledge: async () => {},
     TextEncoder,
   }
-  vm.runInNewContext(pluginSource.replace(/^import [^\r\n]*\r?\n/u, "")
+  vm.runInNewContext(pluginSource.replace(/^import [^\r\n]*\r?\n/gmu, "")
     .replace("export default Plugin.define", "globalThis.plugin = Plugin.define"), context)
   await context.plugin.setup({
     tool: { transform: async callback => callback({ add: tool => tools.set(tool.name, tool) }) },

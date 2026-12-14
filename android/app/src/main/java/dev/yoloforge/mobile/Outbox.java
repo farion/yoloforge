@@ -38,6 +38,7 @@ final class Outbox {
                 body=new JSONObject(body.toString());body.remove("request_id");
             }
             String method=pending.optString("method","POST"),path=pending.getString("path");
+            body=preservePendingKnowledge(path,body);
             if(reconcile&&"POST".equals(method)&&path.startsWith("/v1/projects/")&&path.endsWith("/releases")){
                 try{
                     JSONObject run=api.request("GET",path+"/"+body.getString("request_id"),null).getJSONObject("release");
@@ -76,6 +77,14 @@ final class Outbox {
         }throw error;}
     }
     static boolean rejected(int status){return status>=400&&status<500&&status!=401&&status!=408&&status!=429;}
+    static JSONObject preservePendingKnowledge(String path,JSONObject body)throws Exception{
+        boolean direct=path.startsWith("/v1/directs/")&&body.optJSONObject("submission")!=null;
+        if(!direct&&!"/v1/tasks/submit".equals(path)&&!"/v1/tasks/submit-with-model".equals(path))return body;
+        JSONObject copy=new JSONObject(body.toString());
+        JSONObject submission=direct||"/v1/tasks/submit-with-model".equals(path)?copy.optJSONObject("submission"):copy;
+        if(submission!=null&&!submission.has("include_project_knowledge"))submission.put("include_project_knowledge",false);
+        return copy;
+    }
     private void clear(JSONObject sent,boolean restoreDraft)throws Exception{
         synchronized(Vault.class){
             JSONObject current=vault.get("pending");

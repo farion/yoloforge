@@ -708,7 +708,7 @@ impl Store {
         self.submit_task_in(
             SubmitTask {
                 runner_selection: None,
-                include_project_knowledge: false,
+                include_project_knowledge: None,
                 grill_me: None,
                 edit_token: None,
                 task: b,
@@ -753,7 +753,7 @@ impl Store {
         };
         Ok(SubmitTask {
             runner_selection: None,
-            include_project_knowledge: false,
+            include_project_knowledge: None,
             grill_me: None,
             task: SaveTask {
                 request_id: body.request_id, id: None, expected_revision: Revision(0),
@@ -780,8 +780,17 @@ impl Store {
         } else {
             Fingerprint::Extended(&submission)
         };
+        let legacy_submission = (!legacy && submission.include_project_knowledge == Some(false)).then(|| {
+            let mut previous = submission.clone();
+            previous.include_project_knowledge = None;
+            previous
+        });
+        let legacy_fingerprint = legacy_submission.as_ref().map(|submission| match implementer {
+            Some(implementer) => Fingerprint::WithModel { submission, implementer, local_mcps: requested_mcps },
+            None => Fingerprint::Extended(submission),
+        });
          let operation = direct.map(|(id,source,with_changes)|format!("direct.convert/{id}/{}/{with_changes}",source.map_or_else(||"none".into(), |id|id.to_string())));
-         let result = self.mutate(b.request_id,operation.as_deref().unwrap_or(if legacy { "task.save" } else if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,|tx|{
+         let result = self.mutate_with_legacy(b.request_id,operation.as_deref().unwrap_or(if legacy { "task.save" } else if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,legacy_fingerprint.as_ref(),|tx|{
             if let Some((id,source,with_changes)) = direct { super::directs::validate_conversion(tx,id,b.project_id,source,with_changes)?; }
             if b.prompt.trim().is_empty() && b.images.is_empty() && submission.files.is_empty() {
                 return Err(StoreError::Invalid("Intent braucht Text oder Anhänge"));
@@ -857,8 +866,8 @@ impl Store {
                    Some(false) => { tx.execute("DELETE FROM intent_interviews WHERE ticket_id=$1", [t.id.to_string()])?; }
                    None => {}
                }
-              if !legacy {
-                  super::intent_knowledge::configure(tx, t.id, submission.include_project_knowledge)?;
+              if let Some(enabled) = super::intent_knowledge::submission_setting(b.id.is_none(), submission.include_project_knowledge) {
+                  super::intent_knowledge::configure(tx, t.id, enabled)?;
               }
               if !t.draft {
                   super::skills::pin(tx, t.id, &repo_skills)?;

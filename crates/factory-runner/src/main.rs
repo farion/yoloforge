@@ -1021,6 +1021,7 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
         factory_protocol::mcp::REMOTE_MCP_CAPABILITY,
         factory_protocol::mcp::LOCAL_MCP_PROBE_CAPABILITY,
         factory_protocol::skills::FACTORY_SKILLS_CAPABILITY,
+        factory_protocol::project_knowledge::CAPABILITY,
     ]).into_iter().flatten())
     .map(str::to_owned)
     .collect()

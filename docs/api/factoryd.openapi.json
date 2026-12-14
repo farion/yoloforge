@@ -26605,6 +26605,217 @@
         }
       }
     },
+    "/v1/runners/{runner}/commands/{command}/project-knowledge-grant": {
+      "post": {
+        "operationId": "post_v1_runners_runner_commands_command_project_knowledge_grant",
+        "tags": [
+          "project_knowledge_tool"
+        ],
+        "summary": "Issue",
+        "description": "Implemented by `project_knowledge_tool::issue` in `crates/factoryd/src/project_knowledge_tool.rs`.",
+        "x-rust-handler": "project_knowledge_tool::issue",
+        "x-rust-source": "crates/factoryd/src/project_knowledge_tool.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "command",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Command-scoped read grant, or null when unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/protocol.project_knowledge.Grant"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/project-knowledge-runtime/{runner}/{command}": {
+      "post": {
+        "operationId": "post_project_knowledge_runtime_runner_command",
+        "tags": [
+          "project_knowledge_tool"
+        ],
+        "summary": "Lookup",
+        "description": "Implemented by `project_knowledge_tool::lookup` in `crates/factoryd/src/project_knowledge_tool.rs`.",
+        "x-rust-handler": "project_knowledge_tool::lookup",
+        "x-rust-source": "crates/factoryd/src/project_knowledge_tool.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "command",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active references; an empty array means no matches",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/protocol.project_knowledge.Reference"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Grant or active scope unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid read grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ProjectKnowledgeGrant": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.project_knowledge.Lookup"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{id}/commands": {
       "get": {
         "operationId": "get_v1_runners_id_commands",
@@ -28646,6 +28857,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Short-lived per-command MCP lease token, not a Factory device token."
+      },
+      "ProjectKnowledgeGrant": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Read-only grant bound to the current Factory command and Runner registration"
       }
     },
     "schemas": {
@@ -35162,7 +35378,14 @@
             ]
           },
           "include_project_knowledge": {
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "grill_me": {
             "anyOf": [
@@ -38471,6 +38694,87 @@
         ],
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/project_checks.rs"
+      },
+      "protocol.project_knowledge.Grant": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "session_root": {
+            "$ref": "#/components/schemas/core.CommandId"
+          }
+        },
+        "required": [
+          "token",
+          "session_root"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_knowledge.rs"
+      },
+      "protocol.project_knowledge.Lookup": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.KnowledgeId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/project_knowledge.rs"
+      },
+      "protocol.project_knowledge.Reference": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/core.KnowledgeId"
+          },
+          "title": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "source_command": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "content",
+          "source",
+          "truncated"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_knowledge.rs"
       },
       "protocol.project_sync.Activity": {
         "type": "object",

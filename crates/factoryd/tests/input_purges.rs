@@ -11,7 +11,7 @@ fn project(store: &Store) -> Project {
 }
 
 fn task(store: &Store, project: ProjectId, draft: bool) -> (Ticket, SubmitTask) {
-    let body = SubmitTask { runner_selection: None, include_project_knowledge: false, grill_me: None, edit_token: None, draft,
+    let body = SubmitTask { runner_selection: None, include_project_knowledge: Some(false), grill_me: None, edit_token: None, draft,
         task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
             project_id: project, requested_session: None, prompt: "Inspect this video".into(), images: vec![] },
         files: vec![PromptFile::from_bytes("private.mkv".into(), b"private attachment bytes").unwrap()],
@@ -266,7 +266,7 @@ fn large_history_cleanup_is_batched_restart_safe_and_preserves_receipt_fencing()
     for i in 0..300 {
         let updated = store.submit_task(SubmitTask {
             runner_selection: None,
-            include_project_knowledge: false,
+            include_project_knowledge: Some(false),
             grill_me: None,
             edit_token: None,
             draft: true,

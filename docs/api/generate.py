@@ -347,6 +347,10 @@ def document(gateway=False):
         file, signature, body = handler_source(handler, route_file)
         public = path in ("/healthz", "/mcp-oauth/callback", "/mcp-oauth/client.json")
         relay = path.startswith("/mcp-runtime/")
+        knowledge_runtime = path.startswith("/project-knowledge-runtime/")
+        if knowledge_runtime:
+            doc["components"]["securitySchemes"]["ProjectKnowledgeGrant"] = {
+                "type": "http", "scheme": "bearer", "description": "Read-only grant bound to the current Factory command and Runner registration"}
         parameters = []
         path_names = re.findall(r"{(\w+)}", path)
         path_types = []
@@ -357,7 +361,7 @@ def document(gateway=False):
         for i, name in enumerate(path_names):
             value = schema(path_types[i], file) if i < len(path_types) else {"type": "string"}
             parameters.append({"name": name, "in": "path", "required": True, "schema": value})
-        if not gateway and not public and not relay:
+        if not gateway and not public and not relay and not knowledge_runtime:
             parameters.append({"name": "x-factory-protocol", "in": "header", "required": True, "schema": {"type": "string", "enum": ["1"], "default": "1"}})
         if "runner_access(" in body:
             parameters.append({"name": "x-factory-runner-registration", "in": "header", "required": True, "schema": {"type": "string", "format": "uuid"}, "description": "Current registration ID from runner registration; invalidated by re-registration."})
@@ -383,6 +387,8 @@ def document(gateway=False):
             "parameters": parameters,
             "responses": {"200": response({}, "Handler-specific JSON value; consult linked implementation.")},
         }
+        if knowledge_runtime:
+            op["security"] = [{"ProjectKnowledgeGrant": []}]
         returned = re.search(r"db_call\([^;]*?move\s*\|\|\s*(?:app\.)?store\s*\.\s*(\w+)\s*\(", body, re.S)
         if returned and returned[1] in STORE_RETURNS:
             typ, source = STORE_RETURNS[returned[1]]
@@ -405,6 +411,11 @@ def document(gateway=False):
         }
         if handler in known_responses:
             op["responses"]["200"] = response(schema(known_responses[handler], file))
+        if handler == "project_knowledge_tool::issue":
+            op["responses"]["200"] = response(schema("Option<factory_protocol::project_knowledge::Grant>", file), "Command-scoped read grant, or null when unavailable")
+        if knowledge_runtime:
+            op["responses"]["200"] = response(schema("Vec<factory_protocol::project_knowledge::Reference>", file), "Active references; an empty array means no matches")
+            op["responses"]["404"] = response(schema("ApiError", file), "Grant or active scope unavailable")
         if handler == "activity_count":
             op["responses"]["200"] = response({"type": "object", "properties": {"running": {"type": "integer", "minimum": 0}}, "required": ["running"]})
         # Json is always the last generic body extractor, including Result<Json<T>, JsonRejection>.
@@ -450,7 +461,9 @@ def document(gateway=False):
             if not gateway:
                 op["responses"]["default"] = response(schema("ApiError", file), "Factory error; extractor rejections may instead be text/plain.")
                 op["responses"]["default"]["content"]["text/plain"] = {"schema": {"type": "string"}}
-                if not public:
+                if knowledge_runtime:
+                    op["responses"]["401"] = response(schema("ApiError", file), "Missing or invalid read grant")
+                elif not public:
                     for code, desc in (("401", "Missing or invalid credential"), ("403", "Device role does not permit route"), ("426", "x-factory-protocol: 1 required")):
                         op["responses"][code] = response(schema("ApiError", file), desc)
             else:
