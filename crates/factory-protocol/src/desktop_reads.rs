@@ -224,7 +224,7 @@ pub enum ReviewOutcome {
 }
 
 /// A bounded summary of the integration belonging to the selected Intent.
-/// Full validation output is fetched separately when a preview is truncated.
+/// Git details and long validation logs are fetched separately from the preview.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntentIntegration {
     pub progress: super::project_sync::MergerIntegrationProgress,
@@ -239,6 +239,8 @@ pub struct IntentIntegrationStep {
     /// Fetch this exact run's log when the server could only include a preview.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validation_log_run: Option<factory_core::RequestId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_log_sequence: Option<u64>,
     #[serde(flatten)]
     pub event: IntentIntegrationEvent,
 }

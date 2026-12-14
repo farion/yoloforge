@@ -2872,9 +2872,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         void append(ProjectAutomation.TimelineEntry entry){
             JSONObject row=entry.value;
             switch(entry.kind){
-                case "git_operations" -> automationBlock(target,"git/"+row.optLong("sequence"),
-                    "Factory · Git · "+ProjectAutomation.gitStatus(row),ProjectAutomation.gitDetails(row),
-                    row.optInt("exit_code",-1)==0&&!row.optBoolean("spawn_failed")?GREEN:RED,expanded);
+                case "git_operations" -> {
+                    String title="Factory · Git · "+ProjectAutomation.gitStatus(row);
+                    automationBlock(target,"git/"+row.optLong("sequence"),title,ProjectAutomation.gitDetails(row),
+                        row.optInt("exit_code",-1)==0&&!row.optBoolean("spawn_failed")?GREEN:RED,expanded,true,
+                        ()->loadGitLog(project,row.optLong("sequence"),title));
+                }
                 case "validations" -> button(factoryOrderRow(target),"Factory · Integrationsvalidierung #"+row.optLong("integration")+" · "+
                     ProjectAutomation.status(row.optString("state")),()->openValidation(row),"running".equals(row.optString("state")));
                 case "history" -> button(factoryOrderRow(target),"Factory · "+ProjectRelease.title(row)+" · "+ProjectRelease.status(row),
@@ -2910,9 +2913,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 case "intent_step" -> {
                     String message=ProjectAutomation.intentIntegrationStep(row);
                     String run=IntentFlow.field(row,"validation_log_run");
-                    automationBlock(target,"intent-integration/"+entry.key,date(entry.time)+" · "+message,
-                        ProjectAutomation.intentLog(row,message),PURPLE,expanded,false,
-                        run.isEmpty()?null:()->loadValidationLog(project,run));
+                    long git=row.optLong("git_log_sequence",0);
+                    String title=date(entry.time)+" · "+message;
+                    String preview=git==0?ProjectAutomation.intentLog(row,message):row.isNull("log")
+                        ?getString(R.string.git_output_not_recorded):row.optString("log").isEmpty()
+                            ?getString(R.string.git_output_empty):row.optString("log");
+                    automationBlock(target,"intent-integration/"+entry.key,title,preview,PURPLE,expanded,false,
+                        git!=0?()->loadGitLog(project,git,title):run.isEmpty()?null:()->loadValidationLog(project,run));
                 }
                 case "intent_log" -> intentLogRow(target,row,expanded);
             }
@@ -3141,6 +3148,24 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
             });
         }catch(Exception failure){toast(getString(R.string.validation_log_read_failed));}
+    }
+    private void loadGitLog(String project,long sequence,String title){
+        if(!online){toast(getString(R.string.validation_log_offline));return;}
+        int started=generation;
+        try{
+            Api client=api();
+            background(()->{
+                try{
+                    JSONObject result=client.request("GET","/v1/projects/"+project+"/merger/git/"+sequence,null);
+                    String details=ProjectAutomation.gitLog(result,getString(R.string.git_output_not_recorded),
+                        getString(R.string.git_output_empty),getString(R.string.git_output_truncated));
+                    ui(()->{if(generation==started)showAutomationLog(title,details);});
+                }catch(Exception failure){
+                    android.util.Log.w("YoloForge","Git log read failed",failure);
+                    ui(()->{if(generation==started)toast(getString(R.string.git_log_read_failed));});
+                }
+            });
+        }catch(Exception failure){toast(getString(R.string.git_log_read_failed));}
     }
     private void showAutomationLog(String title,String details){
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(24),dp(12),dp(8),0);

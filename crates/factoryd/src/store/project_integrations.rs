@@ -379,7 +379,12 @@ impl Store {
             let repo = self.sync_repo(project, &head)?;
             let merged = merge_queue(&head,tips,|base,tip|
                 git::merge_tips(&repo,base,&[tip.to_owned()]))?;
-            if let Some(commit) = &merged { git::keep(&repo, commit)?; }
+            if let Some(commit) = &merged {
+                git::keep(&repo, commit)?;
+                // This diagnostic is journaled even if Git cannot produce it;
+                // it does not affect the candidate or its validation.
+                let _ = git::git(&repo,&["log","-n","8","--oneline","--no-decorate",commit,"--"]);
+            }
             Ok::<_,StoreError>(merged)
         })();
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;

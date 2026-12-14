@@ -1,6 +1,6 @@
 //! Actual deterministic Git calls, separate from native agent tool messages.
 use super::*;
-use factory_protocol::project_sync::{MergerGitOperation, MergerIntegrationEvent, MergerIntegrationStep, MergerView};
+use factory_protocol::project_sync::{MergerGitLog, MergerGitOperation, MergerIntegrationEvent, MergerIntegrationStep, MergerView};
 use std::{cell::RefCell,path::Path,process::Output};
 
 struct Operation {
@@ -10,8 +10,27 @@ struct Operation {
     args: Vec<String>,
     exit: Option<i32>,
     spawn_failed: bool,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    truncated: bool,
 }
 thread_local! { static CAPTURES: RefCell<Vec<Vec<Operation>>> = const {RefCell::new(Vec::new())}; }
+
+const STREAM_LIMIT: usize = 64 * 1024;
+
+fn bounded_output(stdout: &[u8], stderr: &[u8]) -> (Vec<u8>,Vec<u8>,bool) {
+    (stdout[..stdout.len().min(STREAM_LIMIT)].to_vec(),stderr[..stderr.len().min(STREAM_LIMIT)].to_vec(),
+        stdout.len()>STREAM_LIMIT || stderr.len()>STREAM_LIMIT)
+}
+
+pub(super) fn output_preview(stdout: &str, stderr: &str) -> String {
+    let lines=stdout.lines().take(3).chain(stderr.lines().take(3));
+    let mut preview=lines.collect::<Vec<_>>().join("\n");
+    if stdout.lines().count()>3 || stderr.lines().count()>3 {
+        preview.push_str("\n…");
+    }
+    preview
+}
 
 fn response_bytes(directory: &str, arguments: &[String]) -> Result<usize> {
     let bytes=serde_json::to_vec(&(directory,arguments))?.len()+512;
@@ -23,9 +42,13 @@ pub(super) fn record(directory: &Path, args: &[&str], started: u64, output: &std
     CAPTURES.with(|captures| {
         let mut captures=captures.borrow_mut();
         if let Some(capture)=captures.last_mut() {
+            let (stdout,stderr,truncated)=match output {
+                Ok(o)=>bounded_output(&o.stdout,&o.stderr),
+                Err(error)=>bounded_output(&[],error.to_string().as_bytes()),
+            };
             capture.push(Operation {started,finished:crate::unix_ms().max(started),
                 directory:directory.to_string_lossy().into_owned(),args:args.iter().map(|s|(*s).to_owned()).collect(),
-                exit:output.as_ref().ok().and_then(|o|o.status.code()),spawn_failed:output.is_err()});
+                exit:output.as_ref().ok().and_then(|o|o.status.code()),spawn_failed:output.is_err(),stdout,stderr,truncated});
         }
     });
 }
@@ -51,6 +74,8 @@ impl Capture {
             db.execute("INSERT INTO project_merger_git_arguments(operation_sequence,position,value)
                 SELECT $1,(ordinality-1)::integer,value FROM unnest($2::text[]) WITH ORDINALITY AS a(value,ordinality)",
                 params![id,operation.args])?;
+            db.execute("INSERT INTO project_merger_git_output(operation_sequence,stdout,stderr,truncated)
+                VALUES ($1,$2,$3,$4)",params![id,operation.stdout,operation.stderr,operation.truncated])?;
         }
         Ok(())
     }
@@ -62,6 +87,27 @@ impl Drop for Capture {
 }
 
 impl Store {
+    pub fn merger_git_log(&self, project: ProjectId, sequence: u64) -> Result<MergerGitLog> {
+        if sequence>i64::MAX as u64 {return Err(StoreError::NotFound);}
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut log=db.query_row("SELECT g.integration_sequence,g.started_ms,g.finished_ms,g.directory,g.exit_code,g.spawn_failed,
+                o.stdout,o.stderr,COALESCE(o.truncated,false)
+            FROM project_merger_git_operations g JOIN active_projects p ON p.id=g.project_id
+            LEFT JOIN project_merger_git_output o ON o.operation_sequence=g.sequence
+            WHERE g.project_id=$1 AND g.sequence=$2 AND g.integration_step IS NULL",
+            params![project.to_string(),sequence],|r| {
+                let stdout=r.get::<_,Option<Vec<u8>>>(6)?.map(|s|String::from_utf8_lossy(&s).into_owned());
+                let stderr=r.get::<_,Option<Vec<u8>>>(7)?.map(|s|String::from_utf8_lossy(&s).into_owned());
+                Ok(MergerGitLog {operation:MergerGitOperation {sequence,integration:r.get(0)?,started_ms:r.get(1)?,
+                    finished_ms:r.get(2)?,directory:r.get(3)?,exit_code:r.get(4)?,spawn_failed:r.get(5)?,arguments:Vec::new()},
+                    stdout,stderr,truncated:r.get(8)?})
+            }).optional()?.ok_or(StoreError::NotFound)?;
+        log.operation.arguments=db.prepare("SELECT value FROM project_merger_git_arguments
+            WHERE operation_sequence=$1 ORDER BY position")?.query_map([sequence],|r|r.get(0))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        Ok(log)
+    }
+
     pub fn factory_merger_git(&self, project: ProjectId, directory: &Path, args: &[&str]) -> Result<(bool,String)> {
         let capture=Capture::start();
         let result=super::project_sync::git(directory,args);
@@ -143,22 +189,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn captures_only_actual_git_processes_inside_the_scope() {
+    fn stateless_captures_only_actual_git_processes_inside_the_scope() {
         let directory=tempfile::tempdir().unwrap();
         let capture=Capture::start();
         let result=super::super::project_sync::git(directory.path(),&["--version"]).unwrap();
         assert!(result.0 && result.1.starts_with("git version "));
+        assert!(!super::super::project_sync::git(directory.path(),&["rev-parse","HEAD"]).unwrap().0);
         CAPTURES.with(|captures| {
             let captures=captures.borrow();
-            let [operation]=captures.last().unwrap().as_slice() else {panic!("one Git invocation expected")};
+            let [operation,failed]=captures.last().unwrap().as_slice() else {panic!("two Git invocations expected")};
             assert_eq!(operation.exit,Some(0));
             assert!(!operation.spawn_failed);
             assert_eq!(operation.args.last().unwrap(),"--version");
             assert_eq!(operation.directory,directory.path().to_str().unwrap());
             assert!(operation.finished>=operation.started);
+            assert!(operation.stdout.starts_with(b"git version "));
+            assert!(operation.stderr.is_empty());
+            assert!(failed.stderr.starts_with(b"fatal:"));
         });
         drop(capture);
         CAPTURES.with(|captures|assert!(captures.borrow().is_empty()));
+    }
+
+    #[test]
+    fn stateless_git_output_is_bounded_with_a_short_preview() {
+        let (stdout,stderr,truncated)=bounded_output(&vec![b'a';STREAM_LIMIT+1],b"Git error\n");
+        assert_eq!(stdout.len(),STREAM_LIMIT);
+        assert_eq!(stderr,b"Git error\n");
+        assert!(truncated);
+        assert_eq!(output_preview("one\ntwo\nthree\nfour\n","error\n"),"one\ntwo\nthree\nerror\n…");
     }
 
     #[test]

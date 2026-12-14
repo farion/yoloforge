@@ -4516,6 +4516,7 @@ impl App {
         if self.dialog.is_none() && self.image_preview.is_none() { crate::releases::show_dialog(ctx, self); }
         if self.dialog.is_none() && self.image_preview.is_none() {
             crate::project_merger_view::load_intent_validation_log(ctx,self);
+            crate::project_merger_view::load_git_log(ctx,self);
             crate::project_merger_view::show_script_dialog(ctx,self);
             crate::conversation::show_factory_log_dialog(ctx);
         }

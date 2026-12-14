@@ -266,8 +266,14 @@ fn show_intent_step(ui: &mut egui::Ui, step: &factory_protocol::desktop_reads::I
             Validation {state,commit}=>(format!("{} · {}",crate::tr!("Integrationsvalidierung"),validation_status(state)),Some(commit)),
             Integrated {commit}=>(crate::tr!("Im Factory-Stand übernommen").into(),Some(commit)),
         };
-        let title=format!("{} · {label}",crate::model::timestamp(step.at_ms));
-        crate::conversation::factory_step_log(ui,key,&title,
+         let title=format!("{} · {label}",crate::model::timestamp(step.at_ms));
+         if let Some(sequence)=step.git_log_sequence {
+             let preview=step.log.as_deref().map_or_else(||crate::tr!("Git-Ausgabe wurde damals nicht gespeichert."),|log|
+                 if log.is_empty() {crate::tr!("Keine Git-Ausgabe.")} else {log});
+             return crate::conversation::factory_step_log(ui,key,&title,preview,
+                 Some(select_git_log(sequence,title.clone())));
+         }
+         crate::conversation::factory_step_log(ui,key,&title,
             step.log.as_deref().or_else(||details.map(String::as_str)).unwrap_or(&label),
             step.validation_log_run.map(|run| move |ui: &egui::Ui| ui.data_mut(|d|
                 d.insert_temp(egui::Id::new("intent-validation-log-selected"),run))))
@@ -412,7 +418,7 @@ impl TimelineStep {
     }
 
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> bool {
-        let (title,status,details)=match self {
+        let (title,status,details):(String,String,String)=match self {
             Self::IntentStep(_, _, step) => return show_intent_step(ui, step, self.key()),
             Self::IntentLog(entry) => return crate::conversation::intent_log_step(ui, entry),
             Self::Validation(run)=>{
@@ -474,7 +480,9 @@ impl TimelineStep {
                     git.arguments.iter().map(|a|shell_argument(a)).collect::<Vec<_>>().join(" "),git.directory,
                     git.exit_code.map_or_else(||status.clone(),|code|format!("Exit {code}")),
                     git.finished_ms.saturating_sub(git.started_ms));
-                (title,status,details)
+                let title=format!("Factory · {title} · {status}");
+                return crate::conversation::factory_step_log(ui,self.key(),&title,&details,
+                    Some(select_git_log(git.sequence,title.clone())));
             }
             Self::Integration(event)=>{
                 use MergerIntegrationStep::*;
@@ -522,6 +530,56 @@ fn handoff_label(reason:factory_protocol::project_checks::HandoffReason) -> &'st
 
 fn script_dialog_id()->egui::Id {egui::Id::new("project-validation-output")}
 fn native_dialog_id()->egui::Id {egui::Id::new("project-native-script-output")}
+
+fn select_git_log(sequence:u64,title:String) -> impl FnOnce(&egui::Ui) {
+    move |ui| ui.data_mut(|d|d.insert_temp(egui::Id::new("merger-git-log-selected"),(sequence,title)))
+}
+
+fn git_log_text(log:&factory_protocol::project_sync::MergerGitLog) -> String {
+    let git=&log.operation;
+    let result=match (git.spawn_failed,git.exit_code) {
+        (true,_)=>crate::tr!("Git konnte nicht gestartet werden.").into(),
+        (_,Some(code))=>format!("Exit {code}"),
+        _=>crate::tr!("Durch Signal beendet").into(),
+    };
+    let mut text=format!("$ git {}\n{}\n{result} · {} ms\n",git.arguments.iter().map(|arg|shell_argument(arg)).collect::<Vec<_>>().join(" "),
+        git.directory,git.finished_ms.saturating_sub(git.started_ms));
+    match (log.stdout.as_deref(),log.stderr.as_deref()) {
+        (None,None)=>text.push_str(&format!("\n{}",crate::tr!("Git-Ausgabe wurde damals nicht gespeichert."))),
+        (Some(""),Some(""))=>text.push_str(&format!("\n{}",crate::tr!("Keine Git-Ausgabe."))),
+        (stdout,stderr)=>for (name,stream) in [("stdout",stdout),("stderr",stderr)] {
+            if let Some(stream)=stream.filter(|s|!s.is_empty()) {text.push_str(&format!("\n{name}:\n{stream}"));}
+        },
+    }
+    if log.truncated {text.push_str(&format!("\n… {}",crate::tr!("Git-Ausgabe gekürzt (maximal 64 KiB pro Ausgabestrom).")));}
+    text
+}
+
+pub(crate) fn load_git_log(ctx:&egui::Context,app:&mut App) {
+    let selected=egui::Id::new("merger-git-log-selected");
+    let pending=egui::Id::new("merger-git-log-pending");
+    type Pending=(u64,String,String);
+    let open=ctx.data_mut(|d|d.remove_temp::<(u64,String)>(selected));
+    if let Some((id,title,server))=ctx.data(|d|d.get_temp::<Pending>(pending)) {
+        let Some(response)=app.responses.remove(&id) else {return;};
+        ctx.data_mut(|d|d.remove::<Pending>(pending));
+        if app.server==server {
+            match response.map_err(|error|error.message).and_then(|value|serde_json::from_value(value).map_err(|error|error.to_string())) {
+                Ok(log)=>crate::conversation::open_factory_log_dialog(ctx,title,git_log_text(&log)),
+                Err(error)=>app.notice_error(crate::tr!("Git-Log konnte nicht geladen werden: {}",error)),
+            }
+        }
+    }
+    if let Some((sequence,title))=open {
+        if !app.online {app.notice_error(crate::tr!("Keine Verbindung zur Factory."));return;}
+        if let Some(tab)=app.active_tab.checked_sub(1).and_then(|i|app.tabs.get(i)) {
+            let id=app.next_request;
+            app.next_request+=1;
+            app.backend.request(id,"GET".into(),format!("/v1/projects/{}/merger/git/{sequence}",tab.project),serde_json::Value::Null);
+            ctx.data_mut(|d|d.insert_temp(pending,(id,title,app.server.clone())));
+        }
+    }
+}
 
 pub(crate) fn load_intent_validation_log(ctx:&egui::Context,app:&mut App) {
     let selected=egui::Id::new("intent-validation-log-selected");
@@ -882,6 +940,32 @@ mod tests {
         let (title, displayed) = ctx.data(|d|d.get_temp::<(String,String)>(egui::Id::new("factory-step-full-log"))).unwrap();
         assert!(title.ends_with("Git Merge abgeschlossen"));
         assert_eq!(displayed, log);
+    }
+
+    #[test]
+    fn integration_git_preview_links_to_the_exact_invocation_even_when_short() {
+        use factory_protocol::desktop_reads::{IntentIntegrationEvent,IntentIntegrationStep};
+        let ctx=egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let step=TimelineStep::IntentStep(9,0,IntentIntegrationStep {at_ms:1,
+            log:Some("abc1234 Candidate commit".into()),git_log_sequence:Some(42),validation_log_run:None,
+            event:IntentIntegrationEvent::Git {operation:"log".into(),exit_code:Some(0),spawn_failed:false}});
+        let draw=|events|ctx.run(egui::RawInput {events,..Default::default()},|ctx| {
+            egui::CentralPanel::default().show(ctx,|ui| {step.show(ui);});
+        });
+        let click=|widget| {
+            let pos=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(widget))).unwrap().center();
+            for pressed in [true,false] {draw(vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton {
+                pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE,
+            }]);}
+        };
+        draw(vec![]);
+        click("test-factory-step-header");
+        for _ in 0..3 {draw(vec![]);}
+        click("test-factory-full-log-link");
+        let (sequence,title)=ctx.data(|d|d.get_temp::<(u64,String)>(egui::Id::new("merger-git-log-selected"))).unwrap();
+        assert_eq!(sequence,42);
+        assert!(title.contains("Git log"));
     }
 
     #[test]

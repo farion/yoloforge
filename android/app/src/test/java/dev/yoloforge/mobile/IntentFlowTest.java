@@ -121,6 +121,22 @@ public final class IntentFlowTest {
             timeline.stream().map(entry->entry.kind).toList());
     }
 
+    @Test public void gitLogIncludesBothStreamsAndDistinguishesSilentAndHistoricalCommands() throws Exception {
+        JSONObject log=new JSONObject("""
+            {"operation":{"arguments":["log","--oneline"],"exit_code":0},
+             "stdout":"abc First commit\\ndef Last commit\\n","stderr":"warning from Git\\n","truncated":true}
+            """);
+        String text=ProjectAutomation.gitLog(log,"Not recorded","No output","Truncated");
+        assertTrue(text.contains("$ git log --oneline"));
+        assertTrue(text.contains("stdout:\nabc First commit\ndef Last commit\n"));
+        assertTrue(text.contains("stderr:\nwarning from Git\n"));
+        assertTrue(text.endsWith("… Truncated"));
+        log.put("stdout","").put("stderr","").put("truncated",false);
+        assertTrue(ProjectAutomation.gitLog(log,"Not recorded","No output","Truncated").endsWith("No output"));
+        log.remove("stdout");log.remove("stderr");
+        assertTrue(ProjectAutomation.gitLog(log,"Not recorded","No output","Truncated").endsWith("Not recorded"));
+    }
+
     @Test public void integratorShowsGitFailureRepairValidationAndIntegration() throws Exception {
         JSONObject integration=new JSONObject("""
             {"progress":{"status":"integrated"},"steps":[

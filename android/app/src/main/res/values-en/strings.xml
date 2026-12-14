@@ -25,6 +25,10 @@
     <string name="factory_log_title">Factory log</string>
     <string name="factory_close_log">Close log</string>
     <string name="validation_log_read_failed">Could not load validation log.</string>
+    <string name="git_log_read_failed">Could not load Git log.</string>
+    <string name="git_output_not_recorded">Git output was not recorded at the time.</string>
+    <string name="git_output_empty">No Git output.</string>
+    <string name="git_output_truncated">Git output truncated (up to 64 KiB per stream).</string>
     <string name="validation_log_offline">No connection to Factory.</string>
     <string name="open_code_tool_title">Tool call</string>
     <string name="open_code_close_tool">Close tool call</string>
