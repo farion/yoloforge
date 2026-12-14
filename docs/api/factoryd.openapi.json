@@ -32802,6 +32802,19 @@
       "protocol.Heartbeat": {
         "type": "object",
         "properties": {
+          "issues": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/protocol.RunnerIssue"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "claude_catalog": {
             "anyOf": [
               {
@@ -33440,6 +33453,9 @@
       "protocol.Registration": {
         "type": "object",
         "properties": {
+          "runner_health": {
+            "type": "boolean"
+          },
           "claude_catalog": {
             "type": "boolean"
           },
@@ -33888,6 +33904,12 @@
       "protocol.RunnerDetails": {
         "type": "object",
         "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.RunnerIssue"
+            }
+          },
           "name": {
             "type": "string"
           },
@@ -33905,6 +33927,23 @@
         "required": [
           "name"
         ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.RunnerIssue": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation",
+          "message"
+        ],
+        "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
       "protocol.RunnerName": {
@@ -33958,6 +33997,12 @@
       "protocol.RunnerView": {
         "type": "object",
         "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.RunnerIssue"
+            }
+          },
           "release_running": {
             "type": "boolean"
           },
