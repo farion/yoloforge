@@ -763,7 +763,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         };
         chooser.setMinimumHeight(dp(48));
         chooser.setDropDownWidth(ViewGroup.LayoutParams.MATCH_PARENT);
-        chooser.setContentDescription(current==null?prompt:projectLabel(current));
+        chooser.setContentDescription(current==null?prompt:current.optString("name"));
 
         List<JSONObject> options=new ArrayList<>();
         List<String> labels=new ArrayList<>();
@@ -774,7 +774,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         for(int i=0;i<projects.length();i++){
             JSONObject project=projects.optJSONObject(i);if(project==null)continue;
             if(project.optString("id").equals(projectId))selected=options.size();
-            options.add(project);labels.add(projectLabel(project));
+            options.add(project);labels.add(project.optString("name"));
         }
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels){
             private final android.util.SparseArray<android.graphics.Bitmap> logos=new android.util.SparseArray<>();
