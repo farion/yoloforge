@@ -229,6 +229,15 @@ final class FactoryStyle {
         return tab;
     }
 
+    static Button intentDetailsTab(Context context,boolean active){
+        Button tab=sessionTab(context,"Intent",active);
+        tab.setTooltipText(tab.getText());
+        Drawable glyph=context.getDrawable(R.drawable.ic_lightbulb).mutate();
+        glyph.setTint(tab.getCurrentTextColor());
+        setPhaseTabIcon(tab,glyph);
+        return tab;
+    }
+
     static Button phaseTab(Context context,String title,boolean active,IntentFlow.PhaseStatus status){
         Button tab=sessionTab(context,title,active);
         String description=title+" — "+context.getString(status.label);
@@ -247,11 +256,15 @@ final class FactoryStyle {
                 @Override public void onViewDetachedFromWindow(View view){spin.cancel();}
             });
         }
-        int size=dp(context,16);
+        setPhaseTabIcon(tab,glyph);
+        return tab;
+    }
+
+    private static void setPhaseTabIcon(Button tab,Drawable glyph){
+        int size=dp(tab.getContext(),16);
         glyph.setBounds(0,0,size,size);
         tab.setCompoundDrawablesRelative(glyph,null,null,null);
-        tab.setCompoundDrawablePadding(dp(context,6));
-        return tab;
+        tab.setCompoundDrawablePadding(dp(tab.getContext(),6));
     }
 
     static void selectFilterTab(Button tab,boolean active) {

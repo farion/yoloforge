@@ -1401,6 +1401,8 @@ public final class AppFlowTest {
             factory.reply(SNAPSHOT,200,sample.toString());
             assertFalse(controlExists("Ältere Einträge laden..."));
             assertTrue(windowControl("Implementer",false).isSelected());
+            Button intentTab=(Button)windowControl("Intent",false);
+            instrument.runOnMainSync(()->assertNotNull(intentTab.getCompoundDrawablesRelative()[0]));
             View attach=windowControl("Bilder und Dateien hinzufügen",false);
             assertTrue(attach.isEnabled());
             assertSame(windowControl("Prompt senden",false).getParent(),attach.getParent());
