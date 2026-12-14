@@ -10,15 +10,28 @@ public final class ApiIntentStateTest {
     @Test public void intentOutboxPreservesExplicitAndLegacyKnowledgeOptOut() throws Exception {
         String path="/v1/tasks/submit";
         JSONObject legacy=new JSONObject().put("task",new JSONObject());
-        JSONObject upgraded=Outbox.preservePendingKnowledge(path,legacy);
+        JSONObject upgraded=Outbox.wireBody(path,legacy);
         assertFalse(legacy.has("include_project_knowledge"));
         assertTrue(upgraded.has("include_project_knowledge"));
         assertFalse(upgraded.getBoolean("include_project_knowledge"));
         for(boolean setting:new boolean[]{false,true}){
             JSONObject body=new JSONObject().put("submission",new JSONObject().put("include_project_knowledge",setting));
-            assertEquals(setting,Outbox.preservePendingKnowledge("/v1/tasks/submit-with-model",body)
+            assertEquals(setting,Outbox.wireBody("/v1/tasks/submit-with-model",body)
                 .getJSONObject("submission").getBoolean("include_project_knowledge"));
         }
+    }
+
+    @Test public void directConversionSendsOnlyTheNestedTaskRequestId() throws Exception {
+        JSONObject submission=new JSONObject().put("task",new JSONObject().put("request_id","request"))
+            .put("draft",false).put("include_project_knowledge",true);
+        JSONObject pending=new JSONObject().put("request_id","request").put("submission",submission)
+            .put("implementer",JSONObject.NULL);
+        JSONObject wire=Outbox.wireBody("/v1/directs/direct/finish/intent/none/without-changes",pending);
+        assertEquals("request",pending.getString("request_id"));
+        assertFalse(wire.has("request_id"));
+        assertFalse(wire.getJSONObject("submission").has("request_id"));
+        assertEquals("request",wire.getJSONObject("submission").getJSONObject("task").getString("request_id"));
+        assertTrue(wire.getJSONObject("submission").getBoolean("include_project_knowledge"));
     }
 
     @Test public void missingIntentSettingsRouteIsNotTheSameAsAMissingIntent(){

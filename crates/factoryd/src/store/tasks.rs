@@ -791,7 +791,9 @@ impl Store {
         });
          let operation = direct.map(|(id,source,with_changes)|format!("direct.convert/{id}/{}/{with_changes}",source.map_or_else(||"none".into(), |id|id.to_string())));
          let result = self.mutate_with_legacy(b.request_id,operation.as_deref().unwrap_or(if legacy { "task.save" } else if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,legacy_fingerprint.as_ref(),|tx|{
-            if let Some((id,source,with_changes)) = direct { super::directs::validate_conversion(tx,id,b.project_id,source,with_changes)?; }
+             if let Some((id,source,with_changes)) = direct { super::directs::validate_conversion(tx,id,b.project_id,source,with_changes)?; }
+             let (status, routing_note) = submission_state(direct.is_some(), submission.draft);
+             let draft = status == TicketState::Draft;
             if b.prompt.trim().is_empty() && b.images.is_empty() && submission.files.is_empty() {
                 return Err(StoreError::Invalid("Intent braucht Text oder Anhänge"));
             }
@@ -823,11 +825,11 @@ impl Store {
                  t.requested_runner = selection.runner_id;
              }
              let title_input = if b.id.is_some() { super::routing::title_input_event(tx, t.id)? } else { None };
-             let saved_input = if !submission.draft {
+              let saved_input = if !draft {
                  title_input.map(|seq| super::routing::saved_title_input(tx, seq)).transpose()?
              } else { None };
              let source = saved_input.as_ref().unwrap_or(&t);
-             let replace_title = !submission.draft && !same_title_input(
+              let replace_title = !draft && !same_title_input(
                  (source.prompt.as_deref(), &source.images, &source.files),
                  (Some(&b.prompt), &b.images, &submission.files),
              );
@@ -839,19 +841,19 @@ impl Store {
                  t.intent_title = None;
                  t.intent_title_requested_unix_ms = None;
              }
-             let request_title = t.intent_title.is_none() && (replace_title || (title_input.is_none()
-                 && (submission.draft || t.intent_title_requested_unix_ms.is_none())))
-                 && (!submission.draft || !b.prompt.trim().is_empty());
+              let request_title = status != TicketState::Done && t.intent_title.is_none()
+                  && (replace_title || (title_input.is_none() && (draft || t.intent_title_requested_unix_ms.is_none())))
+                  && (!draft || !b.prompt.trim().is_empty());
              if request_title {
                  t.intent_title_requested_unix_ms = Some(now);
              }
-            t.draft = submission.draft;
-            t.status = if t.draft {TicketState::Draft} else {TicketState::Backlog};
+             t.draft = draft;
+             t.status = status;
             t.session_prompt_request = None;
             t.files = submission.files.clone();
             t.title=b.prompt.lines().next().unwrap_or("").chars().take(80).collect();if t.title.trim().is_empty(){t.title=if !submission.files.is_empty() { "Dateiaufgabe" } else { "Bildaufgabe" }.into();}
             t.description=b.prompt.clone();t.prompt=Some(b.prompt.clone());t.images=b.images.clone();t.revision.0+=1;t.updated_unix_ms=now;
-             t.requested_session=None;t.routing_note=if t.draft { "Entwurf — noch nicht freigegeben".into() } else {"Für eine neue Session eingereiht".into()};
+              t.requested_session=None;t.routing_note=routing_note.into();
                let models = super::models::for_task(tx, t.id, t.project_id, implementer, t.draft)?;
                let repo_skills = super::skills::selected(tx, t.project_id)?;
                 let optional_mcps = match requested_mcps {
@@ -893,6 +895,15 @@ impl Store {
     }
 }
 
+fn submission_state(from_direct: bool, draft: bool) -> (TicketState, &'static str) {
+    match (from_direct, draft) {
+        // A completed Intent without an execution belongs to the archive.
+        (true, _) => (TicketState::Done, "Aus Direct erstellt und archiviert."),
+        (false, true) => (TicketState::Draft, "Entwurf — noch nicht freigegeben"),
+        (false, false) => (TicketState::Backlog, "Für eine neue Session eingereiht"),
+    }
+}
+
 pub(super) fn interview_enabled(db: &Connection, ticket: TicketId) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM intent_interviews WHERE ticket_id=$1)",
         [ticket.to_string()], |row| row.get(0))?)
@@ -907,6 +918,14 @@ fn same_title_input(left: TitleInput<'_>, right: TitleInput<'_>) -> bool {
 #[cfg(test)]
 mod title_input_tests {
     use super::*;
+
+    #[test]
+    fn stateless_direct_conversion_starts_completed_instead_of_draft_or_backlog() {
+        assert_eq!(submission_state(true, false).0, TicketState::Done);
+        assert_eq!(submission_state(true, true).0, TicketState::Done);
+        assert_eq!(submission_state(false, true).0, TicketState::Draft);
+        assert_eq!(submission_state(false, false).0, TicketState::Backlog);
+    }
 
     #[test]
     fn title_input_ignores_outer_whitespace_but_detects_attachment_and_text_changes() {

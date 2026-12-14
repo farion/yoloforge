@@ -398,6 +398,7 @@ pub(super) fn advance_queued_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -
     let now = super::super::unix_ms();
     let candidates=super::relational::select_tickets(tx,"SELECT t.id FROM tickets t WHERE t.project_id=$1
         AND t.prompt IS NOT NULL AND t.intent_title IS NULL
+        AND (t.status<>'done' OR NOT EXISTS(SELECT 1 FROM direct_result_intents d WHERE d.ticket_id=t.id))
         AND (NOT $3 OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id))
         AND (NOT t.draft OR t.title_input_event IS NOT NULL)
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)

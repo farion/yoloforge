@@ -3889,10 +3889,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         actions.addView(grillMe,new LinearLayout.LayoutParams(-2,-2));
         if(ticket!=null&&!queued)addDraftDeleteButton(actions,new IntentFlow(snapshot),ticket);
         var preferences=getPreferences(MODE_PRIVATE);
-        IntentSubmitMode[] mode={queued?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
-        if(!queued)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
+        boolean converting=direct!=null;
+        IntentSubmitMode[] mode={queued||converting?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
+        if(!queued&&!converting)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
             if(choice.name().equals(preferences.getString("intent-submit-mode","")))mode[0]=choice;
-        if(!queued){
+        if(!queued&&!converting){
             Button modePicker=FactoryStyle.button(this,mode[0].label,false);
             modePicker.setId(R.id.intent_submit_mode);
             modePicker.setTooltipText("Einreichmodus wählen");
@@ -3913,7 +3914,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 menu.show();
             });
         }else actions.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
-        Button submit=FactoryStyle.button(this,queued?IntentSubmitMode.SAVE.label:"Senden",true);
+        Button submit=FactoryStyle.button(this,converting?"Archivieren":queued?IntentSubmitMode.SAVE.label:"Senden",true);
         actions.addView(submit,new LinearLayout.LayoutParams(-2,-2));
         submit.setOnClickListener(v->submitDraft(mode[0]));
     }
@@ -3950,7 +3951,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String path="/v1/tasks/submit";
         if(convertingDirect!=null){
             path="/v1/directs/"+convertingDirect+"/finish/intent/"+convertingSource;
-            body=new JSONObject().put("submission",body).put("implementer",JSONObject.NULL);
+            body.remove("request_id");
+            body=new JSONObject().put("request_id",task.getString("request_id"))
+                .put("submission",body).put("implementer",JSONObject.NULL);
         }
         new Outbox(vault).prepare(api(),"POST",path,body,null,mode.next);
         retry("Der Intent wird gerade übermittelt.");
@@ -6248,7 +6251,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     .put("include_project_knowledge",submission.optBoolean("include_project_knowledge"))
                     .put("grill_me",submission.optBoolean("grill_me"));
                 boolean cleared=clearSentDraft(key,submittedDraft,attachments,"prompt","include_project_knowledge","grill_me");
-                toast(submission.optBoolean("draft")?"Entwurf gespeichert."
+                 toast(converting&&result!=null&&IntentFlow.state(result)==IntentState.Done?"Intent archiviert."
+                     :submission.optBoolean("draft")?"Entwurf gespeichert."
                     :!task.isNull("id")&&submission.optString("edit_token").isEmpty()?"Intent gespeichert.":"Intent eingereiht.");
                 if(active&&cleared){
                     composing=false;

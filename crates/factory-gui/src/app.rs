@@ -3688,7 +3688,9 @@ impl App {
                                 } else {
                                     self.settings.task_drafts.retain(|d| !matches_draft(d));
                                 }
-                                task_notice = Some(if submitted.draft {
+                                 task_notice = Some(if request.path.starts_with("/v1/directs/") && value["status"] == "done" {
+                                     crate::tr!("Intent archiviert.").into()
+                                 } else if submitted.draft {
                                     crate::tr!("Entwurf gespeichert.").into()
                                 } else if let Some(key) = value["key"].as_str().filter(|key| !key.trim().is_empty()) {
                                     crate::tr!("Intent {key} eingereiht.", key = key)
