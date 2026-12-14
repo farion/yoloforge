@@ -1868,7 +1868,11 @@ impl App {
                     _ => "session",
                 },
                 &mut self.query,
-                crate::tr!("Sessions durchsuchen …"),
+                if page == Page::Sessions {
+                    crate::tr!("Chats durchsuchen...")
+                } else {
+                    crate::tr!("Sessions durchsuchen …")
+                },
                 &[
                       (if matches!(page,Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Memorizer) {crate::tr!("Aktiv")} else {crate::tr!("Offen")}, active_count),
                       (if page == Page::Sessions { crate::tr!("Archiviert") } else if matches!(page,Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Memorizer) {crate::tr!("Verlauf")} else if controllers {crate::tr!("Archiv")} else {crate::tr!("Geschlossen")}, archive_count),
@@ -1878,16 +1882,15 @@ impl App {
                     if page == Page::Sessions {
                         let height = ui.text_style_height(&egui::TextStyle::Body)
                             + f32::from(design::INPUT_MARGIN.top + design::INPUT_MARGIN.bottom);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(design::ICON_BUTTON_SIZE, height.max(design::ICON_BUTTON_SIZE)),
-                            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                            |ui| {
-                                let add = design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Neuer Chat"), create_blocked);
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-session-add-manual"), (add.rect, add.enabled())));
-                                 create = add.clicked();
-                            },
+                        let add = design::button(
+                            ui,
+                            egui::Button::new(crate::tr!("+ Chat"))
+                                .min_size(egui::vec2(0.0, height.max(design::ICON_BUTTON_SIZE))),
+                            create_blocked,
                         );
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-session-add-manual"), (add.rect, add.enabled())));
+                        create = add.clicked();
                     }
                 },
                  if page == Page::ProjectActivity { design::SECTION_FILTER_WIDTH } else { 0.0 },
