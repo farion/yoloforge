@@ -107,7 +107,7 @@ impl Store {
             validate_turn(&body)?;
             let project = project(tx, direct.project_id)?;
             if direct.selection.is_some() != body.selection.is_none() {
-                return Err(StoreError::Invalid("Direct settings can only be set on the first prompt"));
+                return Err(StoreError::Invalid("Chat settings can only be set on the first prompt"));
             }
             if tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
                 [prompt_command_id(body.request_id).to_string()], |r| r.get::<_, bool>(0))? {
@@ -125,7 +125,7 @@ impl Store {
             let mut pinned_mcps = None;
             if let Some(selection) = &body.selection {
                 if !runner_supports_directs {
-                    return Err(StoreError::Invalid("Runner does not support Directs"));
+                    return Err(StoreError::Invalid("Runner does not support chats"));
                 }
                 if !project.runner_bindings.contains_key(&selection.runner_id) {
                     return Err(StoreError::Invalid("Runner is not bound to the project"));
@@ -265,7 +265,7 @@ impl Store {
         // Keep replaying existing receipts without accepting any new close actions.
         self.mutate(body.request_id, &format!("direct.finish/{id}"), &body, |tx| {
             load(tx, id)?;
-            Err(StoreError::Invalid("Nutze die Archivieren- oder Löschen-Aktion des Directs."))
+            Err(StoreError::Invalid("Archiviere oder lösche den Chat über das Chat-Menü."))
         })
     }
 }
@@ -296,7 +296,7 @@ fn requested_archive_state(state: DirectState, archived: bool, release_agent: bo
         (_, true, true) => Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist.")),
         (_, true, false) => Ok(DirectState::Archived),
         (DirectState::Archiving, false, _) => Ok(DirectState::Open),
-        (DirectState::Archived, false, _) => Err(StoreError::Invalid("Archived Directs are read-only")),
+        (DirectState::Archived, false, _) => Err(StoreError::Invalid("Archived chats are read-only")),
         _ => Ok(state),
     }
 }
@@ -338,9 +338,9 @@ pub(super) fn stage_follow_up_proposal(tx: &Transaction<'_>, command: &RunnerCom
     let payload=&q.external.payload;
     let action=payload["resources"].as_array().filter(|items|items.len()==1)
         .and_then(|items|items[0].as_str()).filter(|action|matches!(*action,"intent_with_changes"|"intent_without_changes"))
-        .ok_or(StoreError::Invalid("Invalid Direct proposal action"))?;
+        .ok_or(StoreError::Invalid("Invalid chat proposal action"))?;
     let intent = serde_json::from_value::<DirectIntent>(payload["metadata"]["direct_intent"].clone())
-        .map_err(|_|StoreError::Invalid("Invalid Direct proposal"))?;
+        .map_err(|_|StoreError::Invalid("Invalid chat proposal"))?;
     validate_intent(&intent)?;
     tx.execute("INSERT INTO direct_finish_proposals(direct_id,question_id,action,title,summary)
         VALUES($1,$2,$3,$4,$5) ON CONFLICT(direct_id) DO UPDATE SET
@@ -498,7 +498,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     let mut mcps = if let Some(root) = direct.root_command_id {
         let first=super::command_storage::load(tx,root)?;
         let spec = first.agent_spec.ok_or(StoreError::Internal)?;
-        skills = skills.for_session_prompt(&spec).ok_or(StoreError::Invalid("Direct skills are no longer granted"))?;
+        skills = skills.for_session_prompt(&spec).ok_or(StoreError::Invalid("Chat skills are no longer granted"))?;
         McpProfile { local: spec.local_mcps, remote: spec.remote_mcps }
     } else {
         turn.mcps.ok_or(StoreError::Internal)?
@@ -717,9 +717,9 @@ pub(super) fn intent_request(
         params![command.stream_id.to_string(), command.id.to_string()], |row| row.get(0),
     )?;
     if !valid_direct || command.agent_spec.as_ref().is_none_or(|spec| spec.role != ROLE) {
-        return Err(StoreError::Invalid("Only an active Direct can propose an Intent"));
+        return Err(StoreError::Invalid("Only an active chat can propose an Intent"));
     }
-    let intent = DirectIntent::from_permission(&question.external).ok_or(StoreError::Invalid("Invalid Direct Intent"))?;
+    let intent = DirectIntent::from_permission(&question.external).ok_or(StoreError::Invalid("Invalid chat Intent"))?;
     validate_intent(&intent)?;
     Ok(Some(intent))
 }
@@ -729,7 +729,7 @@ fn validate_intent(intent: &DirectIntent) -> Result<()> {
     if intent.prompt.trim().is_empty() || intent.prompt.len() > 24 * 1024
         || intent.prompt.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
     {
-        return Err(StoreError::Invalid("Invalid Direct Intent text"));
+        return Err(StoreError::Invalid("Invalid chat Intent text"));
     }
     Ok(())
 }

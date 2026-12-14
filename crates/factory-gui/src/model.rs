@@ -77,7 +77,7 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Self::Tasks => crate::tr!("Intents"),
-            Self::Sessions => "Directs",
+            Self::Sessions => crate::tr!("Chats"),
             Self::Releases => crate::tr!("Releases"),
             Self::ProjectActivity => crate::tr!("Agenten"),
             Self::Synchronization => crate::tr!("Synchronisierung"),

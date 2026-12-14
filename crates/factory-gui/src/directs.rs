@@ -21,7 +21,7 @@ pub(crate) fn create_blocked(app: &App, s: &Snapshot) -> Option<&'static str> {
 }
 
 pub(crate) fn create(app: &mut App, project: ProjectId) {
-    app.write(crate::tr!("Neue manuelle Session"), "POST", "/v1/directs".into(), json!(CreateDirect {
+    app.write(crate::tr!("Neuer Chat"), "POST", "/v1/directs".into(), json!(CreateDirect {
         request_id: RequestId::new(), project_id: project,
     }));
 }
@@ -38,7 +38,7 @@ pub(crate) fn card_title<'a>(s: &'a Snapshot, direct: &Direct) -> &'a str {
         s.session_titles.get(&agent_session_id(root))
             .map(|title| title.trim())
             .filter(|title| !title.is_empty() && *title != format!("Factory {root}"))
-    }).unwrap_or(crate::tr!("Manuelle Session"))
+    }).unwrap_or(crate::tr!("Chat"))
 }
 
 pub(crate) fn activity(label: &'static str, color: egui::Color32, working: bool) -> design::SessionTabStatus {
@@ -403,14 +403,14 @@ pub(crate) fn archive_blocker(app: &App, s: &Snapshot, direct: &Direct) -> Optio
 }
 
 pub(crate) fn confirm_archive(app: &mut App, direct: &Direct) {
-    app.dialog = Some(Dialog::form(crate::tr!("Direct archivieren"),
-        crate::tr!("Diesen Direct archivieren? Verlauf und Arbeitsdateien bleiben erhalten. Die Session ist danach schreibgeschützt."),
+    app.dialog = Some(Dialog::form(crate::tr!("Chat archivieren"),
+        crate::tr!("Diesen Chat archivieren? Verlauf und Arbeitsdateien bleiben erhalten. Die Session ist danach schreibgeschützt."),
         "POST",format!("/v1/directs/{}/archive",direct.id),json!(SetDirectArchived {request_id:RequestId::new(), archived:true})));
 }
 
 pub(crate) fn confirm_delete(app: &mut App, direct: &Direct) {
-    app.dialog = Some(Dialog::form(crate::tr!("Direct löschen"),
-        crate::tr!("Diesen Direct löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten."),
+    app.dialog = Some(Dialog::form(crate::tr!("Chat löschen"),
+        crate::tr!("Diesen Chat löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten."),
         "DELETE",format!("/v1/directs/{}",direct.id),json!(DeleteDirect {request_id:RequestId::new()})));
 }
 
@@ -674,7 +674,7 @@ mod tests {
         let archive_button = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-direct-archive"))).unwrap();
         assert_ne!(trash_center(), archive_button().0.center());
         assert!(!archive_button().1);
-        let label = crate::tr!("Direct löschen");
+        let label = crate::tr!("Chat löschen");
         let reason = crate::tr!("Funktion deaktiviert: Serverversion inkompatibel");
         let text = crate::tests::hover_frame_text(&ctx, trash_center(), |events| draw(&mut app, events));
         assert_eq!(text.iter().filter(|line| line.as_str() == reason).count(), 1, "{text:?}");
@@ -724,8 +724,8 @@ mod tests {
     }
 
     #[test]
-    fn directs_navigation_plus_has_a_lighter_hover_than_its_row() {
-        use crate::design::{HOVER_FILL, NESTED_ACTION_HOVER_FILL};
+    fn navigation_plus_buttons_use_primary_fill_and_hover_above_the_row() {
+        use crate::design::{primary_action_fill, HOVER_FILL, NESTED_ACTION_HOVER_FILL};
 
         let mut app = crate::tests::fixture();
         app.online = true;
@@ -742,7 +742,7 @@ mod tests {
         // Match each output against the geometry recorded while drawing it.
         let geometry = || ctx.data(|d| (
             d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap(),
-            d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neue manuelle Session")))).unwrap(),
+            d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neuer Chat")))).unwrap(),
         ));
         let has_fill = |output: &egui::FullOutput, rect: egui::Rect, fill| {
             output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
@@ -750,7 +750,10 @@ mod tests {
         };
 
         let (row, plus) = geometry();
+        let intent_plus = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neue Aufgabe"))))).unwrap();
         assert!(row.contains_rect(plus));
+        assert!(has_fill(&idle, plus, primary_action_fill()));
+        assert!(has_fill(&idle, intent_plus, primary_action_fill()));
         assert!(!has_fill(&idle, row, HOVER_FILL));
         assert!(!has_fill(&idle, plus, NESTED_ACTION_HOVER_FILL));
         let row_hover = draw(&mut app, vec![egui::Event::PointerMoved(row.center())]);
@@ -825,7 +828,7 @@ mod tests {
         snapshot.streams[0].ticket_ids.clear();
         app.open_direct(&direct);
         let index = app.active_tab - 1;
-        assert_eq!(app.tabs[index].title, crate::tr!("Manuelle Session"));
+        assert_eq!(app.tabs[index].title, crate::tr!("Chat"));
         let title = "Suche verbessern";
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.session_titles.insert(agent_session_id(direct.root_command_id.unwrap()), title.into());

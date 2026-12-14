@@ -729,7 +729,7 @@ impl Store {
     }
     pub fn submit_direct_conversion(&self, direct: CommandId, source: Option<CommandId>, with_changes: bool, body: SubmitTaskWithModel) -> Result<Ticket> {
         if body.submission.task.id.is_some() || body.submission.task.requested_session.is_some() {
-            return Err(StoreError::Invalid("Ein Direct muss einen neuen Intent erzeugen"));
+            return Err(StoreError::Invalid("Ein Chat muss einen neuen Intent erzeugen"));
         }
         self.submit_task_in(body.submission, false, Some(&body.implementer), body.local_mcps.as_deref(), Some((direct,source,with_changes)))
     }
@@ -899,7 +899,7 @@ impl Store {
 fn submission_state(from_direct: bool, draft: bool) -> (TicketState, &'static str) {
     match (from_direct, draft) {
         // A completed Intent without an execution belongs to the archive.
-        (true, _) => (TicketState::Done, "Aus Direct erstellt und archiviert."),
+        (true, _) => (TicketState::Done, "Aus Chat erstellt und archiviert."),
         (false, true) => (TicketState::Draft, "Entwurf — noch nicht freigegeben"),
         (false, false) => (TicketState::Backlog, "Für eine neue Session eingereiht"),
     }

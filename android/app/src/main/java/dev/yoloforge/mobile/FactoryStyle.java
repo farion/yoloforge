@@ -146,7 +146,10 @@ final class FactoryStyle {
     }
 
     static Drawable navigationActionBackground(Context context) {
-        return nestedActionBackground(context,0x00000000,4);
+        StateListDrawable background=new StateListDrawable();
+        background.addState(new int[]{-android.R.attr.state_enabled},fill(context,0x00000000,4));
+        background.addState(new int[]{},nestedActionBackground(context,PRIMARY,4));
+        return background;
     }
 
     private static Drawable nestedActionBackground(Context context,int color,int radius) {

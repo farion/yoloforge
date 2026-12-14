@@ -220,8 +220,8 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         |r| r.get(0),
     )?;
     if held_by_direct {
-        return blocker(tx, ticket, "Die Anhänge befinden sich in einer unabhängig aufbewahrten Direct-Session.",
-            "Die Direct-Session zunächst exportieren und ihre Löschung ausdrücklich freigeben; der Intent-Löschauftrag löscht keine fremde Session.");
+        return blocker(tx, ticket, "Die Anhänge befinden sich in einem separat aufbewahrten Chat.",
+            "Den Chat zunächst exportieren und seine Löschung ausdrücklich freigeben; der Intent-Löschauftrag löscht keine fremde Session.");
     }
     if commands.iter().any(|command|matches!(command.state,CommandState::Pending|CommandState::Accepted)) {
         return blocker(tx, ticket, "Ein zugehöriger Auftrag ist noch nicht sicher beendet.",

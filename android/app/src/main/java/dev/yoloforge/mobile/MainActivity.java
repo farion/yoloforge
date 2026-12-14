@@ -598,20 +598,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         navigationRow(rows,R.drawable.ic_list_checks,"Alle Projekte auswählen",false,0,()->projectPage(null));
         IntentFlow flow=new IntentFlow(snapshot);
         Section selectedSection=detailBack==null?section:null;
-        LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",selectedSection==Section.OVERVIEW,0,AMBER,this::overview);
-        actionAvailability(overviewRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Overview");
-        overviewIndicator(flow,overviewRow);
+        LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Chats",selectedSection==Section.SESSIONS,0,BLUE,this::sessionList);
+        directsMenuIndicator=new ImageView(this);
+        directsMenuIndicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        directsRow.addView(directsMenuIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
+        renderDirectsMenu(snapshot.optJSONObject("_navigation"));
+        navigationAddButton(directsRow,"Neuer Chat",!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,this::createDirect);
         LinearLayout intentsRow=navigationRow(rows,R.drawable.ic_list_checks,"Intents",selectedSection==Section.INTENTS,0,BLUE,this::project);
         currentIntentsMenuBadge=addIntentMenuBadge(intentsRow,BLUE);
         draftIntentsMenuBadge=addIntentMenuBadge(intentsRow,MUTED);
         renderIntentsMenu(snapshot.optJSONObject("_navigation"));
         navigationAddButton(intentsRow,"Neuer Intent",project==null?"Wähle zuerst ein Projekt aus.":null,this::compose);
-        LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",selectedSection==Section.SESSIONS,0,BLUE,this::sessionList);
-        directsMenuIndicator=new ImageView(this);
-        directsMenuIndicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        directsRow.addView(directsMenuIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
-        renderDirectsMenu(snapshot.optJSONObject("_navigation"));
-        navigationAddButton(directsRow,"Neues Direct",!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,this::createDirect);
+        LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",selectedSection==Section.OVERVIEW,0,AMBER,this::overview);
+        actionAvailability(overviewRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Overview");
+        overviewIndicator(flow,overviewRow);
         LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_pulse,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
         if(project!=null){
             agentsMenuBadge=pill(this,"",BLUE);
@@ -694,7 +694,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         directsMenuIndicator.setTooltipText(visible?attention.hint:null);
         View row=(View)directsMenuIndicator.getParent();
         if(android.os.Build.VERSION.SDK_INT>=30)row.setStateDescription(visible?attention.hint:null);
-        else row.setContentDescription(visible?"Directs · "+attention.hint:"Directs");
+        else row.setContentDescription(visible?"Chats · "+attention.hint:"Chats");
         animateNavigationGear(directsMenuIndicator,attention==IntentFlow.DirectsAttention.WORKING);
     }
     private void refreshProjectMenu(TextView badge,String project){
@@ -2330,7 +2330,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void renderDirectAgent(LinearLayout card,String project,JSONArray assignments,int missingStatus){
         card.removeAllViews();
-        var role=new ProjectAgent("direct","Direct",R.drawable.ic_terminal_window,getString(R.string.project_agent_direct_description));
+        var role=new ProjectAgent("direct","Chats",R.drawable.ic_terminal_window,getString(R.string.project_agent_direct_description));
         List<JSONObject> directs=records(assignments);
         boolean available=online&&assignments!=null, working=available&&!directs.isEmpty();
         String label=available?getString(R.string.project_agent_direct_working,directs.size())
@@ -2580,12 +2580,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void createDirect(){
         if(!online||projectId==null)return;
         try{write("/v1/directs",new JSONObject().put("request_id",UUID.randomUUID().toString()).put("project_id",projectId));}
-        catch(Exception e){toast("Direct konnte nicht angelegt werden.");}
+        catch(Exception e){toast("Chat konnte nicht angelegt werden.");}
     }
     private void sessionList(){
         section=Section.SESSIONS;
         if(!scopedView("sessions","","directs",sessionArchive,"active",this::sessionList))return;
-        sectionScreen("Directs");
+        sectionScreen("Chats");
         JSONObject project=find("projects",projectId);
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
         LinearLayout header=(LinearLayout)surface.getChildAt(0);
@@ -2593,7 +2593,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         header.removeViewAt(header.getChildCount()-2);
         OverflowMenu.bind(actions,menu->{
             menu.action("Aktualisieren",this::refresh);
-            menu.action("Neues Direct",R.drawable.ic_plus,null,this::createDirect);
+            menu.action("Neuer Chat",R.drawable.ic_plus,null,this::createDirect);
         });
         List<JSONObject> directs=records(array("directs")).stream()
             .filter(d->projectId.equals(d.optString("project_id"))&&!d.optBoolean("release_agent")).collect(java.util.stream.Collectors.toList());
@@ -2615,11 +2615,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject spec=IntentFlow.spec(run);
             String prompt=spec!=null&&spec.has("user_prompt")?IntentFlow.field(spec,"user_prompt"):IntentFlow.field(spec,"prompt");
             sessionListCard(list,IntentFlow.field(direct,"reference"),flow.directTitle(direct),
-                prompt,"Direct",status.label(),status.color(),IntentFlow.field(direct,"root_command_id"),run,
+                prompt,"Chat",status.label(),status.color(),IntentFlow.field(direct,"root_command_id"),run,
                 direct.optLong("created_unix_ms"),()->directSession(direct));
             empty=false;
         }
-        if(empty)emptyList(list,"Keine Directs in dieser Ansicht.");
+        if(empty)emptyList(list,"Keine Chats in dieser Ansicht.");
         pageNavigation(this::sessionList);
     }
     private void sessionListCard(LinearLayout list,String reference,String title,String preview,String role,
@@ -3758,18 +3758,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         bindSessionMenu(header,live);
         if(agentActions!=null)agentActions.accept(header);
         else if(agent)loadEngineerSessionActions(header,direct.optString("project_id"),IntentFlow.field(direct,"root_command_id"));
-        if(!agent)live.directTrash=iconButton(header,R.drawable.ic_trash,"Direct löschen",()->{
-            if(live.direct!=null)compactConfirmation("Direct löschen",
-                "Diesen Direct löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten.","Löschen",()->{
-                    try{write("DELETE","/v1/directs/"+id,newRequest());}catch(Exception e){toast("Direct konnte nicht gelöscht werden.");}
+        if(!agent)live.directTrash=iconButton(header,R.drawable.ic_trash,"Chat löschen",()->{
+            if(live.direct!=null)compactConfirmation("Chat löschen",
+                "Diesen Chat löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten.","Löschen",()->{
+                    try{write("DELETE","/v1/directs/"+id,newRequest());}catch(Exception e){toast("Chat konnte nicht gelöscht werden.");}
                 });
         });
-        if(!agent)live.directArchive=iconButton(header,R.drawable.ic_book,"Direct archivieren",()->{
-            if(IntentFlow.directOpen(live.direct))compactConfirmation("Direct archivieren",
-                "Diesen Direct archivieren? Verlauf und Arbeitsdateien bleiben erhalten. Die Session ist danach schreibgeschützt.",
+        if(!agent)live.directArchive=iconButton(header,R.drawable.ic_book,"Chat archivieren",()->{
+            if(IntentFlow.directOpen(live.direct))compactConfirmation("Chat archivieren",
+                "Diesen Chat archivieren? Verlauf und Arbeitsdateien bleiben erhalten. Die Session ist danach schreibgeschützt.",
                 "Archivieren",()->{
                     try{write("/v1/directs/"+id+"/archive",newRequest().put("archived",true));}
-                    catch(Exception e){toast("Direct konnte nicht archiviert werden.");}
+                    catch(Exception e){toast("Chat konnte nicht archiviert werden.");}
                 });
         });
         liveConversation=live;live.update(flow,run,null,direct);live.requestSnapshot();
@@ -3780,7 +3780,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         try{
             JSONObject query=new JSONObject().put("view","intent").put("direct",id).put("project",project);
             viewQuery=query;viewKey="";
-            screen("Direct laden",this::showSection,null);int started=generation;
+            screen("Chat laden",this::showSection,null);int started=generation;
             background(()->{try{
                 JSONObject fresh=api().view(query);
                 ui(()->{if(generation!=started)return;JSONObject previous=snapshot;setSnapshot(fresh);
@@ -3790,8 +3790,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     else {showSection();toast(getString(R.string.project_agent_direct_gone));}
                 });
             }catch(Exception failure){ui(()->{if(generation==started){
-                toast("Direct konnte nicht geladen werden.");button("Erneut versuchen",()->loadDirectSession(id,project,agentActions));}});}});
-        }catch(Exception failure){toast("Direct konnte nicht geladen werden.");}
+                toast("Chat konnte nicht geladen werden.");button("Erneut versuchen",()->loadDirectSession(id,project,agentActions));}});}});
+        }catch(Exception failure){toast("Chat konnte nicht geladen werden.");}
     }
     private static JSONObject directConversationRun(IntentFlow flow,JSONObject direct){
         JSONObject current=flow.find("commands",IntentFlow.field(direct,"current_command_id"));
@@ -4480,7 +4480,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if("merger".equals(IntentFlow.field(IntentFlow.spec(merger),"role")))
                     menu.action("Integrator-Verlauf",()->archive(merger.optString("id"),0,null,()->directSession(direct)));
                 menu.action("Verknüpften Intent öffnen",()->readRelease("/v1/directs/"+direct.optString("id")+"/result-intent",reply->{
-                    if(reply.isNull("ticket_id")){toast("Kein Intent aus diesem Direct erstellt.");return;}
+                    if(reply.isNull("ticket_id")){toast("Kein Intent aus diesem Chat erstellt.");return;}
                     readRelease("/v1/tasks/"+reply.optString("ticket_id"),this::intentDetails);
                 }));
             }
@@ -5466,10 +5466,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean directQueue=flow.directPromptQueue(direct);
             boolean queued=!directQueue&&flow.nativePromptQueue(run);
             boolean pinned=!direct.isNull("selection");
-            if(directTrash!=null)actionAvailability(directTrash,directActionBlocker(flow,"direct-delete-v1"),"Direct löschen");
+            if(directTrash!=null)actionAvailability(directTrash,directActionBlocker(flow,"direct-delete-v1"),"Chat löschen");
             if(directArchive!=null){
                 directArchive.setVisibility(open?View.VISIBLE:View.GONE);
-                actionAvailability(directArchive,directActionBlocker(flow,"direct-archive-v1"),"Direct archivieren");
+                actionAvailability(directArchive,directActionBlocker(flow,"direct-archive-v1"),"Chat archivieren");
             }
             if(directOptions!=null)directOptions.setVisibility(open&&!pinned?View.VISIBLE:View.GONE);
             if(pinned&&editor!=null)editor.selection=null;
@@ -6370,8 +6370,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         :projectMutation?"Öffne die Projekteinstellungen und prüfe den aktuellen Projektstatus."
                         :releaseMutation?"Öffne Releases und prüfe Lauf und Runner-Verbindung."
                          :path.endsWith("/session-options")?"Session-Einstellungen wurden nicht gespeichert: "+failure.getMessage()
-                         :directArchive?"Direct konnte nicht archiviert werden: "+failure.getMessage()
-                        :"DELETE".equals(method)&&path.startsWith("/v1/directs/")?"Direct konnte nicht gelöscht werden: "+failure.getMessage()
+                         :directArchive?"Chat konnte nicht archiviert werden: "+failure.getMessage()
+                        :"DELETE".equals(method)&&path.startsWith("/v1/directs/")?"Chat konnte nicht gelöscht werden: "+failure.getMessage()
                         :sessionPromptPath(path)?"Öffne die Session erneut und prüfe die Steuerung. Der Prompt-Entwurf bleibt erhalten."
                         :path.startsWith("/v1/questions/")?"Öffne die Frage erneut und prüfe, ob sie noch offen ist."
                          :"Öffne den betroffenen Intent oder die Session erneut und prüfe den aktuellen Status. Entwürfe bleiben erhalten.");
@@ -6536,7 +6536,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     live.update(new IntentFlow(snapshot),live.run,null,result);
                     live.requestSnapshot();
                 }
-                toast("Direct archiviert.");
+                toast("Chat archiviert.");
             });return;
         }
         if("DELETE".equals(method)&&path.matches("/v1/directs/[^/]+")&&result!=null){
@@ -6545,7 +6545,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(generation==started&&reason!=null)loading(false);
                 markSnapshotDirty();
                 if(generation==started&&Objects.equals(openDirect,result.optString("id"))){openDirect=null;showSection();}
-                toast("Direct gelöscht.");
+                toast("Chat gelöscht.");
             });return;
         }
         if(path.endsWith("/session-options")&&result!=null){ui(()->{

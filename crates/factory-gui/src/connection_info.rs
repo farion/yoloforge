@@ -43,7 +43,7 @@ fn runner_work_label(work: &RunnerWork) -> String {
         "run_agent" => work.role.as_deref().and_then(factory_core::factory_agent_name).unwrap_or_else(||
             match work.role.as_deref() {
                 Some("implementer") => crate::tr!("Implementierung"),
-                Some("direct") => "Direct",
+                Some("direct") => crate::tr!("Chat"),
                 Some(factory_protocol::releases::AGENT_ROLE) => crate::tr!("Projekt-Engineer"),
                 _ => "OpenCode",
             }),

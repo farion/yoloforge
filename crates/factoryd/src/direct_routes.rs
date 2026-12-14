@@ -84,5 +84,5 @@ pub(super) async fn result_intent(State(app): State<App>, Path(id): Path<Command
 }
 
 fn invalid() -> Response {
-    error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid Direct request")
+    error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid chat request")
 }

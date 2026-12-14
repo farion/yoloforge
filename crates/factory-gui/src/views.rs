@@ -436,8 +436,8 @@ impl App {
                             #[cfg(test)]
                             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-overview-navigation-attention"), attention));
                               for page in [
-                                  Page::Overview, Page::Tasks,
-                                  Page::Sessions, Page::Releases, Page::ProjectActivity, Page::Synchronization,
+                                  Page::Sessions, Page::Tasks, Page::Overview,
+                                  Page::Releases, Page::ProjectActivity, Page::Synchronization,
                                ] {
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
@@ -481,7 +481,7 @@ impl App {
                                                  let indicator = snapshot.as_deref().zip(self.settings.project)
                                                      .and_then(|(s, project)| crate::directs::navigation_indicator(
                                                          s, project, self.online, self.navigation_counts.as_ref()));
-                                                 (indicator, crate::tr!("Neue manuelle Session"),
+                                                 (indicator, crate::tr!("Neuer Chat"),
                                                      snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s)))
                                              };
                                              let (row, rect) = design::navigation_row_with_trailing_action(
@@ -1882,7 +1882,7 @@ impl App {
                             egui::vec2(design::ICON_BUTTON_SIZE, height.max(design::ICON_BUTTON_SIZE)),
                             egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                             |ui| {
-                                let add = design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Neue manuelle Session"), create_blocked);
+                                let add = design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Neuer Chat"), create_blocked);
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-session-add-manual"), (add.rect, add.enabled())));
                                  create = add.clicked();
@@ -2590,8 +2590,8 @@ impl App {
                 } else if let Some(direct) = direct.filter(|d| d.state != factory_protocol::directs::DirectState::Archived) {
                     let archive_blocked = snapshot.as_ref().and_then(|s| crate::directs::archive_blocker(self, s, direct));
                     let [trash, archive, more] = design::session_content_header(ui, &title, [
-                        (egui_phosphor::regular::TRASH, crate::tr!("Direct löschen"), delete_blocked),
-                        (egui_phosphor::regular::BOOK, crate::tr!("Direct archivieren"), archive_blocked),
+                        (egui_phosphor::regular::TRASH, crate::tr!("Chat löschen"), delete_blocked),
+                        (egui_phosphor::regular::BOOK, crate::tr!("Chat archivieren"), archive_blocked),
                         (more_action.0, more_action.1, None),
                     ], status);
                     #[cfg(test)]
@@ -2602,7 +2602,7 @@ impl App {
                     Some((more, None, trash.clicked(), archive.clicked()))
                 } else if direct.is_some() {
                     let [trash, more] = design::session_content_header(ui, &title, [
-                        (egui_phosphor::regular::TRASH, crate::tr!("Direct löschen"), delete_blocked),
+                        (egui_phosphor::regular::TRASH, crate::tr!("Chat löschen"), delete_blocked),
                         (more_action.0, more_action.1, None),
                     ], status);
                     #[cfg(test)]

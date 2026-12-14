@@ -429,15 +429,15 @@ JSON, vollständige Metadaten und Exportaktionen gehören nicht in diese Fenster
 Listen, lange Dialoge und Archive scrollen unabhängig. Technische Originaldaten
 bleiben in den jeweiligen Details zugänglich.
 
-### Directs
+### Chats
 
-**Directs** steht im Menü direkt unter **Fragen** und zeigt die offenen Directs
-des ausgewählten Projekts.
-`+` links neben der Suche legt ein Direct an und öffnet seinen Tab. Bis zum
+**Chats** steht im Projektmenü vor **Intents** und **Overview** und zeigt die
+offenen Chats des ausgewählten Projekts. Das blaue `+` neben **Chats** legt
+einen Chat an und öffnet seinen Tab. Bis zum
 ersten Prompt sind Runner, Modell und MCPs wählbar. Der Runner braucht eine
 Projektzuordnung und eine aktualisierte, verwaltete OpenCode-Installation.
 
-Ein Direct benutzt einen eigenen Arbeitsbereich und erzeugt für seine Prompts
+Ein Chat benutzt einen eigenen Arbeitsbereich und erzeugt für seine Prompts
 keine Intents. Berechtigungen werden direkt im Tab entschieden.
 Bei größerem Umsetzungsbedarf bietet der Agent **Folge-Intent erstellen …** unter
 seiner Antwort an. Der Link öffnet das normale Intent-Formular mit dem Briefing
@@ -446,22 +446,22 @@ verfügbaren Vorschlag oder lässt einen neuen aus dem Verlauf formulieren.
 Dort lässt er sich bearbeiten, als Entwurf speichern oder einreihen. **Release
 anlegen** öffnet das Release-Formular des Projekts mit dessen Standardwerten;
 erst die Bestätigung startet das Release. Kleinere Konfigurationsänderungen,
-Dokumentation und Spezifikationen bleiben im Direct möglich. Größere
-Implementierungen und Releases führt der Direct-Agent nicht selbst aus.
-Es werden keine Git-Änderungen zum Folge-Intent übernommen. Das Direct und sein Arbeitsstand bleiben dabei
-erhalten. Orchestrator und Supervisor werten das Direct selbst nicht aus.
-Directs und der Projekt-Engineer belegen keine Factory-Scheduler-Slots. Sobald
+Dokumentation und Spezifikationen bleiben im Chat möglich. Größere
+Implementierungen und Releases führt der Agent im Chat nicht selbst aus.
+Es werden keine Git-Änderungen zum Folge-Intent übernommen. Der Chat und sein Arbeitsstand bleiben dabei
+erhalten. Orchestrator und Supervisor werten den Chat selbst nicht aus.
+Chats und der Projekt-Engineer belegen keine Factory-Scheduler-Slots. Sobald
 OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns
 steht **Überlege …** mit laufender Animation. Antwortfragmente, Zwischentexte
 und Tool-Aufrufe erscheinen bereits während der Bearbeitung, auf Desktop und
 Android. Danach steht **Eingabe nötig** in Gelb.
 
-Nach der Workspace-Vorbereitung legt der Runner für einen neuen Direct die
+Nach der Workspace-Vorbereitung legt der Runner für einen neuen Chat die
 OpenCode-Session an und stellt den ersten Prompt im selben Durchlauf zu, sofern
 kein Stopp, keine Pause und keine Startprüfung die Zustellung verhindert.
 
-Das Tab-X schließt nur die Ansicht. Das Direct bleibt für weitere Prompts
-verfügbar, bis du es ausdrücklich löschst. Bereits archivierte Directs aus
+Das Tab-X schließt nur die Ansicht. Der Chat bleibt für weitere Prompts
+verfügbar, bis du ihn ausdrücklich löschst. Bereits archivierte Chats aus
 älteren Versionen bleiben als Verlauf lesbar.
 
 ### Projekte

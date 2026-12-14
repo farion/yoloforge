@@ -94,9 +94,9 @@ final class IntentFlow {
     String directTitle(JSONObject direct){
         if(direct.optBoolean("release_agent"))return "Projekt-Engineer";
         String root=field(direct,"root_command_id");
-        if(root.isEmpty())return "Manuelle Session";
+        if(root.isEmpty())return "Chat";
         String title=field(snapshot.optJSONObject("session_titles"),"ses_factory_"+root.replace("-","")).trim();
-        return title.isEmpty()||title.equals("Factory "+root)?"Manuelle Session":title;
+        return title.isEmpty()||title.equals("Factory "+root)?"Chat":title;
     }
     static String visibleRoutingNote(JSONObject ticket){
         String note=field(ticket,"routing_note");
@@ -155,7 +155,7 @@ final class IntentFlow {
             case "approved-publication" -> "Git Merge";
             case "supervisor" -> "Supervisor";
             case "memorizer","orchestrator-memory" -> "Memorizer";
-            case "direct" -> "Direct";
+            case "direct" -> "Chat";
             case "release-agent" -> "Projekt-Engineer";
             default -> "Implementer";
         };

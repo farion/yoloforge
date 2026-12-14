@@ -3697,7 +3697,7 @@ fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
 }
 
 #[test]
-fn overview_navigation_requires_a_project_and_sits_above_intents() {
+fn overview_navigation_requires_a_project_and_sits_below_intents() {
     let mut app = fixture();
     let project = app.settings.project.take();
     let ctx = app.backend.context().clone();
@@ -3710,7 +3710,8 @@ fn overview_navigation_requires_a_project_and_sits_above_intents() {
     draw(&mut app, vec![]);
     let row = |page| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", page)))).unwrap();
     let overview = row(Page::Overview);
-    assert!(overview.bottom() <= row(Page::Tasks).top());
+    assert!(row(Page::Sessions).bottom() <= row(Page::Tasks).top());
+    assert!(row(Page::Tasks).bottom() <= overview.top());
     assert_hover_tooltip(&ctx, overview.center(), crate::tr!("Wähle zuerst ein Projekt aus."),
         |events| draw(&mut app, events));
     draw(&mut app, click_events(overview.center()));
@@ -3931,7 +3932,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             assert_eq!(badges(Page::Tasks),vec![(123,BLUE),(4,MUTED)]);
             let (row, plus) = ctx.data(|d| (
                 d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap(),
-                d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neue manuelle Session")))).unwrap(),
+                d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neuer Chat")))).unwrap(),
             ));
             let glyph = if working { egui_phosphor::regular::GEAR_SIX } else { egui_phosphor::regular::QUESTION };
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
@@ -4078,7 +4079,7 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
             )).unwrap();
             let plus = action(crate::tr!("Neue Aufgabe"));
             assert!(rect.contains_rect(plus));
-            assert_eq!(plus.x_range(), action(crate::tr!("Neue manuelle Session")).x_range());
+            assert_eq!(plus.x_range(), action(crate::tr!("Neuer Chat")).x_range());
             for shape in &output.shapes {
                 if let egui::Shape::Text(text) = &shape.shape {
                     if rect.contains(text.pos) && text.galley.text().parse::<usize>().is_ok() {
@@ -4096,7 +4097,7 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
         }
         assert_eq!(badges.into_iter().map(|(_, badge)| badge).collect::<Vec<_>>(), expected, "{page:?}");
     }
-    let project_rows = [Page::Tasks, Page::Sessions, Page::ProjectActivity].map(|page| {
+    let project_rows = [Page::Sessions, Page::Tasks, Page::Overview, Page::ProjectActivity].map(|page| {
         ctx.data_mut(|d| d.get_temp::<egui::Rect>(
             egui::Id::new(("test-project-navigation", page)),
         )).unwrap()
@@ -4141,7 +4142,7 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let card = |role: &'static str| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap();
     for (role, icon) in [("Orchestrator", icons::FUNNEL_SIMPLE), ("Implementer", icons::PENCIL_SIMPLE),
         ("Reviewer", icons::SHIELD_CHECK), ("Integrator", icons::PLUGS_CONNECTED), ("Memorizer", icons::TRAY),
-        ("Supervisor", icons::PULSE), ("Engineer", icons::GEAR), ("Direct", icons::TERMINAL_WINDOW)] {
+        ("Supervisor", icons::PULSE), ("Engineer", icons::GEAR), ("Chats", icons::TERMINAL_WINDOW)] {
         assert!(text.iter().any(|label| label == role), "missing tile: {role}");
         assert!(text.iter().any(|label| label == icon), "missing icon: {role}");
     }
@@ -4301,7 +4302,7 @@ fn agents_dashboard_counts_working_directs_and_opens_the_selected_session() {
     let card = rect(egui::Id::new(("test-agent-card", "direct")));
     draw(&mut app, click_events(card.left_center() + egui::vec2(6.0, 0.0)));
     let labels = text(draw(&mut app, vec![]));
-    assert!(labels.contains(&format!("YOLO-1 · {}", crate::tr!("Manuelle Session"))));
+    assert!(labels.contains(&format!("YOLO-1 · {}", crate::tr!("Chat"))));
     assert!(labels.iter().any(|label| label == "YOLO-2 · Fix the build"));
     assert!(app.tabs.is_empty());
     assert!(app.snapshot.as_ref().unwrap().directs.is_empty(), "the Agents snapshot doesn't need the Directs list");
@@ -12016,7 +12017,7 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
     app.open_session(app.settings.project.unwrap(), command);
     let ctx = app.backend.context().clone();
     let time = std::cell::Cell::new(0.0);
-    let draw = |app: &mut App, events| {
+    let frame = |app: &mut App, events| {
         time.set(time.get() + 0.25);
         ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 700.0))),
@@ -12026,13 +12027,12 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
             crate::conversation::show_transcript_dialog(ctx);
         })
     };
-    let frame = |app: &mut App| draw(app, vec![]);
-    let _ = frame(&mut app);
-    let _ = frame(&mut app);
+    let _ = frame(&mut app, vec![]);
+    let _ = frame(&mut app, vec![]);
     let (dots, active) = opencode_indicator(&ctx);
     assert!(active);
     let progress = Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.take();
-    let _ = frame(&mut app);
+    let _ = frame(&mut app, vec![]);
     assert_eq!(opencode_indicator(&ctx), (dots, true), "Missing progress does not prove completion");
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress = progress;
     let message = |sequence, body| Arc::new(ArchivedMessage {
@@ -12046,7 +12046,7 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
         ]})),
     ]);
     let mut text = vec![];
-    for shape in frame(&mut app).shapes { shape_text(&shape.shape, &mut text); }
+    for shape in frame(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|s| s == &format!("+ {}", crate::tr!("1 Änderung"))), "{text:?}");
     assert!(!text.iter().any(|s| s.starts_with("$ patch")), "{text:?}");
     assert_eq!(opencode_indicator(&ctx), (dots, true));
@@ -12059,7 +12059,7 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
         message(6, json!({"id":"end","type":"idle","outcome":"failed"}))
     ]);
     let mut text = vec![];
-    let output = frame(&mut app);
+    let output = frame(&mut app, vec![]);
     assert_eq!(opencode_indicator(&ctx), (dots, false));
     assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
         if dots.contains_rect(rect.rect) && rect.rect.size() == egui::Vec2::splat(3.0)
@@ -12075,16 +12075,17 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
             _ => None,
         }).unwrap_or_else(|| panic!("Missing {label}"));
         assert!(clip.contains(pos), "{label}: {pos:?} outside {clip:?}");
-        for event in click_events(pos) { draw(app, vec![event]); }
-        frame(app)
+        for event in click_events(pos) { frame(app, vec![event]); }
+        frame(app, vec![])
     };
     let expanded = click_label(&mut app, &output, crate::tr!("OpenCode-Details"));
     let details = click_label(&mut app, &expanded, crate::tr!("Technische Details öffnen"));
     let mut text = vec![];
     for shape in details.shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|s| s == crate::tr!("Technische Details")), "{text:?}");
-    assert!(text.iter().any(|s| s.contains("Model provider rejected the request (HTTP 200)")), "{text:?}");
-    assert!(text.iter().any(|s| s.contains("RAW_GATEWAY_JSON")), "Original native errors remain readable: {text:?}");
+    let header = text.iter().position(|s| s == crate::tr!("Technische Details"))
+        .unwrap_or_else(|| panic!("Missing technical details dialog: {text:?}"));
+    assert!(text[header + 1..].iter().any(|s| s.contains("Model provider rejected the request (HTTP 200)")
+        && s.contains("body: RAW_GATEWAY_JSON")), "Original native errors remain readable: {text:?}");
 }
 
 #[test]

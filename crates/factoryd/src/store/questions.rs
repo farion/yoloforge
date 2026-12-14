@@ -422,7 +422,7 @@ impl Store {
         }
         if super::directs::intent_request(tx, &command, &value)?.is_some() {
             if body.answer["decision"] == "always" {
-                return Err(StoreError::Invalid("Each Direct Intent requires individual approval"));
+                return Err(StoreError::Invalid("Each Intent proposed in a chat requires individual approval"));
             }
             if body.answer["decision"] == "once" {
                 let mut proposal=value.clone();
