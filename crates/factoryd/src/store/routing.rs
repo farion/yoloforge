@@ -1054,21 +1054,6 @@ fn retired_session(tx: &Transaction<'_>, root: CommandId, stream: StreamId) -> R
             [stream.to_string()], |row| row.get(0))?)
 }
 
-pub(super) fn check_fixed_session(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<bool> {
-    let Some(root) = ticket.requested_session else { return Ok(true); };
-    if ticket.session_prompt_request.is_none() {
-        // A selected session is a context reference, not an execution target.
-        // Even a missing reference must not park an otherwise runnable intent.
-        return Ok(true);
-    }
-    let available = candidates(tx, ticket.project_id)?;
-    if let Some(command) = available.iter().find(|c| c.session_root() == root) {
-        if !cannot_continue(command) && !retired_session(tx, root, command.stream_id)? { return Ok(true); }
-    }
-    unusable_session(tx, ticket, root)?;
-    Ok(false)
-}
-
 fn unusable_session(tx: &Transaction<'_>, ticket: &mut Ticket, root: CommandId) -> Result<()> {
     if ticket.requested_session == Some(root) {
         ticket.status=TicketState::WaitingSession;

@@ -2298,72 +2298,6 @@ impl App {
             ui.label(crate::tr!("Severity"));
         });
     }
-    fn session_sidebar(&mut self, ctx: &egui::Context) {
-        let index = self.active_tab - 1;
-        let max_width = (ctx.content_rect().width() * 0.8).max(1.0);
-        let _panel = egui::SidePanel::left("session-activity-sidebar")
-            .default_width(500.0_f32.min(max_width))
-            .width_range(240.0_f32.min(max_width)..=max_width)
-            .resizable(true)
-            .frame(egui::Frame::new()
-                .fill(egui::Color32::from_rgb(19, 22, 28))
-                .inner_margin(18))
-            .show(ctx, |ui| self.session_sidebar_intents(ui, index));
-        #[cfg(test)]
-        ctx.data_mut(|d| d.insert_temp(
-            egui::Id::new("test-session-sidebar-width"),
-            (_panel.response.rect, max_width),
-        ));
-    }
-
-    fn session_sidebar_intents(&mut self, ui: &mut egui::Ui, index: usize) {
-        let root = self.tabs[index].root;
-        let Some(snapshot) = self.snapshot.clone() else { return };
-        let intents = session_intents(&snapshot, root, None);
-        let active = session_active_intent(&snapshot, root);
-        ui.strong(Page::Tasks.title());
-        ui.add_space(10.0);
-        egui::ScrollArea::vertical().id_salt(("session-activities", root)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            if intents.is_empty() {
-                ui.colored_label(MUTED, crate::tr!("Noch keine Intents in dieser Session."));
-            }
-            for ticket in intents {
-                let id = ticket.id;
-                let title = task_text(&snapshot, ticket);
-                let current = active.filter(|(active_id, _)| *active_id == id);
-                let status = task_display_status(&snapshot, ticket);
-                let color = if current.is_some() { intent_pill_color(ticket.status) } else { MUTED };
-                let kind = crate::tr!("Intent");
-                let action = crate::tr!("Anzeigen");
-                ui.push_id(id, |ui| {
-                    let row = design::clickable_list_row(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_top(|ui| {
-                            let _kind = ui.small(kind);
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                let _pill = design::compact_status_pill(ui, status, color, ui.available_width());
-                                #[cfg(test)]
-                                ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-session-intent-pill", id)),
-                                    (_pill.rect, _kind.rect, status.to_string(), color)));
-                            });
-                        });
-                        design::ticket_title(ui, design::ListEntryKind::Intent, &ticket.key, &title,
-                            egui::FontId::proportional(16.0), ui.available_width())
-                            .on_hover_text(task_preview_source(&snapshot, ticket));
-                    }).response.on_hover_text(action);
-                    row.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button,
-                        ui.is_enabled(), format!("{kind}: {title} – {status} – {action}")));
-                    #[cfg(test)]
-                    ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-session-intent-row", id)), row.rect));
-                    if row.clicked() {
-                        self.view_task(id);
-                    }
-                });
-            }
-        });
-    }
-
     fn session_tab(&mut self, ui: &mut egui::Ui) {
         let index = self.active_tab - 1;
         if index >= self.tabs.len() {
@@ -2861,65 +2795,6 @@ impl App {
 
     fn session_body_contents(&mut self, ui: &mut egui::Ui, index: usize, height: f32) {
         conversation::session_surface(ui, height, |ui| self.session_content(ui, index));
-    }
-
-    fn intent_list(&mut self, ui: &mut egui::Ui, index: usize) {
-        let tab = &self.tabs[index];
-        let selected = tab.intent;
-        let root = tab.root;
-        let Some(snapshot) = self.snapshot.clone() else { return };
-        let selected_detail = selected.and_then(|id| self.task_payloads.get(&id)).cloned();
-        let mut tickets = session_intents(&snapshot, root, selected);
-        if let Some(ticket) = selected_detail.as_deref().filter(|ticket| !tickets.iter().any(|t| t.id == ticket.id)) {
-            tickets.push(ticket);
-        }
-        let active = session_active_intent(&snapshot, root);
-        egui::ScrollArea::vertical().id_salt(("intent-view-list", root)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            for ticket in tickets {
-                let id = ticket.id;
-                let is_selected = selected == Some(id);
-                let result = snapshot.task_result_summary(ticket).and_then(|summary| {
-                    // Publication receipts are not conversation previews.
-                    let preview = if summary.starts_with("[yoloforge:") {
-                        summary.split_once("\nAgentenergebnis:\n")?.1.trim()
-                    } else {
-                        summary
-                    };
-                    (!preview.is_empty() && !preview.starts_with("[yoloforge:")).then_some(preview)
-                });
-                let title = task_intent_text(ticket);
-                let question = active.filter(|(active_id, _)| *active_id == id).and_then(|(_, question)| question);
-                let status = task_display_status(&snapshot, ticket);
-                let color = if is_selected || question.is_some() { intent_pill_color(ticket.status) } else { MUTED };
-                let row = ui.push_id(id, |ui| {
-                    design::selectable_list_row(ui, is_selected, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_top(|ui| {
-                            ui.small(crate::tr!("Intent"));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                design::compact_status_pill(ui, status, color, ui.available_width());
-                            });
-                        });
-                        design::ticket_title(ui, design::ListEntryKind::Intent, &ticket.key, &title,
-                            egui::FontId::proportional(16.0), ui.available_width())
-                            .on_hover_text(result.unwrap_or_else(|| task_intent_source(ticket)));
-                    }).response
-                }).inner;
-                row.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel,
-                    ui.is_enabled(), is_selected, format!("{} {title} – {status}", ticket.key)));
-                #[cfg(test)]
-                ui.data_mut(|data| {
-                    data.insert_temp(egui::Id::new(("test-session-intent-sidebar-row", id)), row.rect);
-                    data.insert_temp(egui::Id::new(("test-session-intent-sidebar-pill-color", id)), color);
-                });
-                if row.clicked() && !is_selected {
-                    let execution = task_session_command(&snapshot, ticket)
-                        .filter(|command| command.session_root() == root).map(|command| command.id);
-                    self.tabs[index].select_intent(id, execution);
-                }
-            }
-        });
     }
 
     fn intent_accept_blocker(&self, snapshot: &Snapshot, ticket: &Ticket) -> Option<&'static str> {
