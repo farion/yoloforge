@@ -2718,16 +2718,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         milestones.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         StringJoiner summary=new StringJoiner(" · ");
         for(int i=0;i<icons.length;i++){
-            boolean complete=i<status.completedMilestones;
-            boolean active=working&&i==status.completedMilestones;
-            int state=i==3&&status==IntentState.WaitingAcceptance?R.string.milestone_not_needed:
-                complete?R.string.milestone_complete:active?R.string.milestone_working:R.string.milestone_open;
-            summary.add(getString(R.string.milestone_summary,getString(names[i]),getString(state)));
-            ImageView image=icon(icons[i],complete?GREEN:active?MUTED:0xff808080);
+            IntentFlow.MilestoneStatus state=IntentFlow.milestoneStatus(status,working,i);
+            summary.add(getString(R.string.milestone_summary,getString(names[i]),getString(state.label)));
+            ImageView image=icon(icons[i],state.color);
             var params=new LinearLayout.LayoutParams(dp(14),dp(14));
             params.setMarginStart(dp(i==0?0:4));
             milestones.addView(image,params);
-            if(active&&online)pulseWorkIcon(image);
+            if(state==IntentFlow.MilestoneStatus.WORKING&&online)pulseWorkIcon(image);
         }
         milestones.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         milestones.setContentDescription(summary.toString());

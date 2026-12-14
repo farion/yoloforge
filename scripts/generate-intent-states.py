@@ -24,6 +24,12 @@ def progress(row, settings):
     return (matches[0] if matches else 1, row[1] in settings["progress_active"].split(","))
 
 
+def milestone_input(row, settings):
+    matches = [index for index in range(5) if row[1] in settings[f"progress_input_{index}"].split(",")]
+    assert len(matches) <= 1, row[0]
+    return matches[0] if matches else -1
+
+
 def outputs():
     text = CONTRACT.read_text(encoding="utf-8")
     settings = dict(line[2:].split("=", 1) for line in text.splitlines()
@@ -68,20 +74,21 @@ def outputs():
         java.append("    " + variant + "(" + ",".join(map(quote,
             [code, by_variant[parent], column, de, en, actions])) + ","
             + str(attention(row)).lower() + "," + quote(tone(row)) + "," + quote(pill_status(row))
-            + f",{completed},{str(working).lower()}),")
+             + f",{completed},{str(working).lower()},{milestone_input(row, settings)}),")
     java[-1] = java[-1][:-1] + ";"
     java += [
         "    static final String CAPABILITY=" + quote(settings["capability"]) + ";",
         "    final String code,lifecycle,column,de,en,actions,tone,pillStatus;",
         "    final boolean attention,milestoneWorking;",
-        "    final int completedMilestones;",
-        "    IntentState(String code,String lifecycle,String column,String de,String en,String actions,boolean attention,String tone,String pillStatus,int completedMilestones,boolean milestoneWorking) {",
+        "    final int completedMilestones,milestoneInput;",
+        "    IntentState(String code,String lifecycle,String column,String de,String en,String actions,boolean attention,String tone,String pillStatus,int completedMilestones,boolean milestoneWorking,int milestoneInput) {",
         "        this.code=code;this.lifecycle=lifecycle;this.column=column;",
         "        this.de=de;this.en=en;this.actions=actions;",
         "        this.attention=attention;",
         "        this.tone=tone;",
         "        this.pillStatus=pillStatus;",
         "        this.completedMilestones=completedMilestones;this.milestoneWorking=milestoneWorking;",
+        "        this.milestoneInput=milestoneInput;",
         "    }",
         "    String label(boolean german) {return german?de:en;}",
         "    boolean requiresAttention() {return attention;}",
@@ -130,7 +137,8 @@ def outputs():
              "UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.", "",
              "Die Intent-Kachel zeigt fünf Meilensteine: Eingereiht, Implementiert, Gereviewed,",
              "Integriert und Abgenommen. Ist nach dem Review keine Git-Übernahme nötig, gilt",
-             "die Integrationsstufe als erledigt. Warten auf Abnahme animiert das Icon nicht.", "",
+              "die Integrationsstufe als erledigt. Wartet ein Meilenstein auf eine Nutzeraktion,",
+              "ist sein Icon gelb und animiert nicht.", "",
             "| Kennung | Deutsch | English | Overview | Pill-Status |",
             "| --- | --- | --- | --- | --- |"]
     for code, variant, parent, column, de, en, actions in rows:
@@ -154,7 +162,7 @@ final class CheckIntentStates {
             if(IntentState.parse(state.code)!=state) throw new AssertionError();
             output.println(String.join("\\t",state.code,state.name(),state.lifecycle,
                 state.column,state.de,state.en,state.actions,Boolean.toString(state.requiresAttention()),state.tone(),state.pillStatus(),
-                Integer.toString(state.completedMilestones),Boolean.toString(state.milestoneWorking)));
+                Integer.toString(state.completedMilestones),Boolean.toString(state.milestoneWorking),Integer.toString(state.milestoneInput)));
         }
         for(String removed:new String[]{"blocked","target_main_blocked","discussion_uncertain","implementation_uncertain"}) {
             try {IntentState.parse(removed);throw new AssertionError("Removed state accepted: "+removed);}
@@ -195,7 +203,8 @@ final class CheckIntentStates {
                              str(attention(row)).lower(), tone(row),
                              next(value for value in ("ready", "working", "technical", "user", "error", "inactive")
                                    if row[1] in settings["pill_" + value].split(",")),
-                              str(progress(row, settings)[0]), str(progress(row, settings)[1]).lower()])
+                               str(progress(row, settings)[0]), str(progress(row, settings)[1]).lower(),
+                               str(milestone_input(row, settings))])
                              for row in rows) + "\n"
         if actual != expected:
             raise SystemExit("Compiled Android state vocabulary differs from shared contract")

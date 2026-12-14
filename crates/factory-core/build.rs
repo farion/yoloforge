@@ -81,7 +81,17 @@ fn main() {
     let active=setting("progress_active").split(',').map(|variant|format!("Self::{variant}"))
         .collect::<Vec<_>>().join("|");
     code.push_str(&active);
-    code.push_str(")}\npub fn parse(raw:&str)->Option<Self> {match raw {");
+    code.push_str(")}\n/// Index of the milestone that needs user action, if any.\n\
+        pub const fn milestone_input(self)->Option<usize> {match self {");
+    let mut input_states=BTreeSet::new();
+    for index in 0..5 {
+        for variant in setting(&format!("progress_input_{index}")).split(',') {
+            assert!(variants.contains(variant) && input_states.insert(variant),
+                "Invalid or duplicate input milestone state: {variant}");
+            code.push_str(&format!("Self::{variant}=>Some({index}),"));
+        }
+    }
+    code.push_str("_=>None}}\npub fn parse(raw:&str)->Option<Self> {match raw {");
     for row in &rows {code.push_str(&format!("{:?}=>Some(Self::{}),",row[0],row[1]));}
     code.push_str("_=>None}}\n}\n");
     code.push_str(&format!("pub const INTENT_STATE_CAPABILITY:&str={:?};\n",

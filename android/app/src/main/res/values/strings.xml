@@ -21,6 +21,7 @@
     <string name="milestone_accepted">Abgenommen</string>
     <string name="milestone_complete">Erfüllt</string>
     <string name="milestone_not_needed">Nicht nötig</string>
+    <string name="milestone_input">Nutzeraktion erforderlich</string>
     <string name="milestone_working">In Bearbeitung</string>
     <string name="milestone_open">Offen</string>
     <string name="milestone_summary">%1$s: %2$s</string>

@@ -227,6 +227,7 @@ pub(crate) struct IntentMilestones {
     completed: usize,
     working: bool,
     integration_skipped: bool,
+    input: Option<usize>,
 }
 
 impl IntentMilestones {
@@ -235,11 +236,13 @@ impl IntentMilestones {
     pub(crate) const WIDTH: f32 = 4.0 * Self::STEP + Self::SIZE;
 
     pub(crate) fn new(status: factory_core::TicketState, merging: bool) -> Self {
+        let input = status.milestone_input();
         Self {
             completed: status.completed_milestones(),
-            working: status.milestone_working()
-                || (status == factory_core::TicketState::IntegrationQueued && merging),
+            working: input.is_none() && (status.milestone_working()
+                || (status == factory_core::TicketState::IntegrationQueued && merging)),
             integration_skipped: status == factory_core::TicketState::WaitingAcceptance,
+            input,
         }
     }
 
@@ -256,7 +259,8 @@ impl IntentMilestones {
 
     pub(crate) fn summary(&self) -> String {
         Self::stages().into_iter().enumerate().map(|(index, (_, label))| {
-            let state = if index == 3 && self.integration_skipped { crate::tr!("Nicht nötig") }
+            let state = if self.input == Some(index) { crate::tr!("Nutzeraktion erforderlich") }
+                else if index == 3 && self.integration_skipped { crate::tr!("Nicht nötig") }
                 else if index < self.completed { crate::tr!("Erfüllt") }
                 else if self.working && index == self.completed { crate::tr!("In Bearbeitung") }
                 else { crate::tr!("Offen") };
@@ -270,7 +274,8 @@ impl IntentMilestones {
     }
 
     fn color(&self, index: usize, pulse: f32) -> Color32 {
-        if index < self.completed { crate::app::GREEN }
+        if self.input == Some(index) { crate::app::AMBER }
+        else if index < self.completed { crate::app::GREEN }
         else if index == self.completed && self.working { crate::app::MUTED.gamma_multiply(pulse) }
         else { Color32::from_gray(128) }
     }
@@ -287,6 +292,31 @@ impl IntentMilestones {
                 egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(Self::SIZE), self.color(index, pulse));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn intent_milestone_input_overrides_gray_and_green_without_pulsing() {
+    use crate::app::{AMBER, GREEN};
+    use factory_core::TicketState::*;
+    let gray = Color32::from_gray(128);
+    for (state, colors) in [
+        (DispatchBlocked, [AMBER, gray, gray, gray, gray]),
+        (ImplementationNeedsReply, [GREEN, AMBER, gray, gray, gray]),
+        (ValidationNeedsReply, [GREEN, GREEN, AMBER, gray, gray]),
+        (MergerExhausted, [GREEN, GREEN, GREEN, AMBER, gray]),
+        (WaitingAcceptance, [GREEN, GREEN, GREEN, GREEN, AMBER]),
+        (TargetMainConfirmed, [GREEN, GREEN, GREEN, GREEN, AMBER]),
+        (Accepted, [GREEN; 5]),
+        (ImplementationWaitingRunner, [GREEN, gray, gray, gray, gray]),
+        (ValidationQueued, [GREEN, GREEN, gray, gray, gray]),
+    ] {
+        let milestones = IntentMilestones::new(state, false);
+        assert_eq!(std::array::from_fn(|i| milestones.color(i, 0.35)), colors, "{state:?}");
+        assert_eq!(milestones.summary().matches(crate::tr!("Nutzeraktion erforderlich")).count(),
+            usize::from(colors.contains(&AMBER)), "{state:?}");
+    }
+    assert!(IntentMilestones::new(WaitingAcceptance, false).summary().contains(crate::tr!("Nicht nötig")));
 }
 
 pub(crate) fn intent_footer_height(ui: &egui::Ui) -> f32 {

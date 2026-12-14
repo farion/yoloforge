@@ -17,6 +17,11 @@
 # progress_4=TargetMainConfirmed,WaitingAcceptance
 # progress_5=Accepted
 # progress_active=InProgress,ImplementationPreparing,ImplementationStarting,ExecutionRestoringSession,ExecutionDeliveringPrompt,ExecutionDeliveringFollowup,HandoffPending,SnapshotRetry,Validating,ValidationStarting,ValidationRecovering,ValidationFinalizing,IntegrationCheckoutResume,TargetMainPending
+# progress_input_0=DispatchBlocked
+# progress_input_1=DiscussionNeedsReply,DiscussionNeedsDecision,ImplementationNeedsReply,ManualHeld,HandoffBlocked,RecoveryNeedsReply,ExecutionModelMissing,ExecutionModelMismatch
+# progress_input_2=ValidationNeedsReply,ValidationBlocked,ValidationExhausted
+# progress_input_3=MergerExhausted,LegacyFactoryConfirmed,StateUnresolved
+# progress_input_4=TargetMainConfirmed,WaitingAcceptance
 # code	Rust variant	lifecycle	Overview	Deutsch	English	actions
 backlog	Backlog	Backlog	Orchestrator	Eingereiht	Queued	edit,enqueue,implement,cancel
 ready	Ready	Ready	Orchestrator	Bereit	Ready	edit,enqueue,implement,cancel

@@ -36,7 +36,8 @@ UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 
 Die Intent-Kachel zeigt fünf Meilensteine: Eingereiht, Implementiert, Gereviewed,
 Integriert und Abgenommen. Ist nach dem Review keine Git-Übernahme nötig, gilt
-die Integrationsstufe als erledigt. Warten auf Abnahme animiert das Icon nicht.
+die Integrationsstufe als erledigt. Wartet ein Meilenstein auf eine Nutzeraktion,
+ist sein Icon gelb und animiert nicht.
 
 | Kennung | Deutsch | English | Overview | Pill-Status |
 | --- | --- | --- | --- | --- |

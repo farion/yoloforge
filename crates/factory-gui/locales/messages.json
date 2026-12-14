@@ -3579,6 +3579,7 @@
   "Abgenommen": ["Abgenommen", "Accepted"],
   "Erfüllt": ["Erfüllt", "Complete"],
   "Nicht nötig": ["Nicht nötig", "Not needed"],
+  "Nutzeraktion erforderlich": ["Nutzeraktion erforderlich", "User action required"],
   "Antwort eingereiht": [
     "Antwort eingereiht",
     "Answer queued"

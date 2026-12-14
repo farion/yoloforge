@@ -30,6 +30,24 @@ public final class IntentFlowTest {
         assertTrue(flow.milestoneWorking(ticket));
     }
 
+    @Test public void intentMilestonesHighlightOnlyTheStepThatNeedsInput(){
+        IntentState[] states={IntentState.DispatchBlocked,IntentState.ImplementationNeedsReply,
+            IntentState.ValidationNeedsReply,IntentState.MergerExhausted,IntentState.WaitingAcceptance,
+            IntentState.TargetMainConfirmed,IntentState.Accepted,IntentState.ImplementationWaitingRunner,
+            IntentState.ValidationQueued};
+        int[] input={0,1,2,3,4,4,-1,-1,-1};
+        for(int i=0;i<states.length;i++)for(int step=0;step<5;step++){
+            int expected=step==input[i]?AMBER:step<states[i].completedMilestones?GREEN:0xff808080;
+            assertEquals(states[i].code,expected,IntentFlow.milestoneStatus(states[i],false,step).color);
+        }
+        assertEquals(IntentFlow.MilestoneStatus.INPUT,
+            IntentFlow.milestoneStatus(IntentState.ImplementationNeedsReply,true,1));
+        assertEquals(IntentFlow.MilestoneStatus.NOT_NEEDED,
+            IntentFlow.milestoneStatus(IntentState.WaitingAcceptance,false,3));
+        assertEquals(IntentFlow.MilestoneStatus.WORKING,
+            IntentFlow.milestoneStatus(IntentState.InProgress,true,1));
+    }
+
     @Test public void factoryAgentsAreReadOnlyButImplementerAndEngineerAreNot(){
         assertEquals("Integrator",IntentFlow.factoryAgentName("merger"));
         assertEquals("Orchestrator",IntentFlow.factoryAgentName("orchestrator-question"));

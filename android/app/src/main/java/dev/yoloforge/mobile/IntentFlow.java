@@ -33,6 +33,20 @@ final class IntentFlow {
         catch(IllegalArgumentException unknown){throw new IncompatibleServer();}
     }
     static boolean permits(JSONObject ticket,String action){return ticket!=null&&state(ticket).permits(action);}
+    enum MilestoneStatus {
+        INPUT(AMBER,R.string.milestone_input), COMPLETE(GREEN,R.string.milestone_complete),
+        NOT_NEEDED(GREEN,R.string.milestone_not_needed), WORKING(MUTED,R.string.milestone_working),
+        OPEN(0xff808080,R.string.milestone_open);
+        final int color,label;
+        MilestoneStatus(int color,int label){this.color=color;this.label=label;}
+    }
+    static MilestoneStatus milestoneStatus(IntentState status,boolean working,int index){
+        if(index==status.milestoneInput)return MilestoneStatus.INPUT;
+        if(index==3&&status==IntentState.WaitingAcceptance)return MilestoneStatus.NOT_NEEDED;
+        if(index<status.completedMilestones)return MilestoneStatus.COMPLETE;
+        if(status.milestoneInput<0&&working&&index==status.completedMilestones)return MilestoneStatus.WORKING;
+        return MilestoneStatus.OPEN;
+    }
     boolean milestoneWorking(JSONObject ticket){
         IntentState status=state(ticket);
         if(status!=IntentState.IntegrationQueued)return status.milestoneWorking;
