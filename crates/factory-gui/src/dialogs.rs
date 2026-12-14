@@ -1345,7 +1345,9 @@ impl TaskDialog {
             Some(root)
         };
         let native_path = native_root.map(|id| format!("/v1/commands/{id}/queued-prompt"));
-        let native_queue = reopen.is_none() && native_root.is_some_and(|id| app.native_prompt_queue(id));
+        let direct_queue = direct.is_some() && app.snapshot.as_deref().is_some_and(|s|
+            s.directs.iter().find(|d| d.id == root).is_some_and(|d| crate::directs::durable_prompt_queue(s, d)));
+        let native_queue = !direct_queue && reopen.is_none() && native_root.is_some_and(|id| app.native_prompt_queue(id));
         let normal_path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{root}/manual-prompt") };
         let reopen_path = reopen.map(|(ticket, implementation)| {
             let action = if implementation { "implementation-prompt" } else { "discussion-prompt" };

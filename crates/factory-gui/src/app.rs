@@ -3494,9 +3494,12 @@ impl App {
                                      } else if request.path.ends_with("/prompt") {
                                         if request.server == self.server {
                                              if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
-                                                 // Before preparation ends there is no agent message ID.
-                                                 // Keep the provisional row under the stable Direct ID.
-                                                 let execution = direct.root_command_id.and(direct.current_command_id);
+                                                 // A durable receipt may still point at an earlier turn.
+                                                 let execution = self.snapshot.as_ref().filter(|s|
+                                                     crate::directs::durable_prompt_queue(s, &direct))
+                                                     .and_then(|_| serde_json::from_value(request.body["request_id"].clone()).ok())
+                                                     .map(directs::prompt_command_id)
+                                                     .or_else(|| direct.root_command_id.and(direct.current_command_id));
                                                  if execution.is_none() {
                                                      self.queued_session_prompts.retain(|(session, _), (_, command, _)|
                                                          *session != direct.id || command.is_some());

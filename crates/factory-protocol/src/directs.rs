@@ -9,6 +9,15 @@ pub const FOLLOW_UP_CAPABILITY: &str = "direct-follow-up-intent-v1";
 pub const PROPOSE_FINISH: &str = "factory_direct_propose_finish";
 pub const SESSION_OPTIONS_CAPABILITY: &str = "session-options-v1";
 pub const DELETE_CAPABILITY: &str = "direct-delete-v1";
+/// POST /v1/directs/{id}/prompt accepts work even when a manual Direct is busy.
+/// Its Direct response still describes the current turn, not the queued one.
+pub const PROMPT_QUEUE_CAPABILITY: &str = "direct-prompt-queue-v1";
+
+/// A Direct prompt keeps the same execution identity while preparing, queued,
+/// and running. The mutation request ID is unique across submissions.
+pub fn prompt_command_id(request: RequestId) -> CommandId {
+    CommandId(request.0)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionOptions {

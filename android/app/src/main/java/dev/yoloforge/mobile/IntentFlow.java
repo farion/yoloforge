@@ -622,6 +622,7 @@ final class IntentFlow {
     }
 
     static boolean directOpen(JSONObject direct){return direct!=null&&!"archived".equals(field(direct,"state"));}
+    boolean directPromptQueue(JSONObject direct){return directOpen(direct)&&!direct.optBoolean("release_agent")&&supports("direct-prompt-queue-v1");}
 
     DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){
         if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);

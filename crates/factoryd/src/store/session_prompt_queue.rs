@@ -14,7 +14,9 @@ impl Store {
             validate_files(&body.files).map_err(StoreError::Invalid)?;
             let (command, owner) = if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {
                 super::workflow_storage::load_direct(tx, direct.id)?;
-                if direct.state == factory_protocol::directs::DirectState::Archived {
+                if direct.state == factory_protocol::directs::DirectState::Archived
+                    || tx.query_row("SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE deferred_direct_id=$1)",
+                        [direct.id.to_string()], |r| r.get::<_, bool>(0))? {
                     return Err(StoreError::WorkConflict);
                 }
                 let owner = super::work::stream(tx, direct.stream_id.ok_or(StoreError::WorkConflict)?)?;
@@ -57,7 +59,7 @@ impl Store {
             // Text never authorizes a handoff. The explicit typed discussion
             // action remains available after the current turn has settled.
             super::agent_handoff::supersede(tx, root)?;
-            super::workflow_storage::insert_queued_prompt(tx, command.id, &body)?;
+            super::workflow_storage::insert_queued_prompt(tx, command.id, &body, None)?;
             Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: command.id, root })
         })
     }
@@ -90,7 +92,7 @@ impl Store {
             }
             if tx.execute("UPDATE session_prompt_queue
                 SET steering='requested'
-                WHERE command_id=$1 AND request_id=$2 AND steering IS NULL",
+                WHERE command_id=$1 AND request_id=$2 AND steering IS NULL AND deferred_direct_id IS NULL",
                 params![command.id.to_string(), body.prompt_request_id.to_string()])? != 1 {
                 return Err(StoreError::WorkConflict);
             }
@@ -142,7 +144,7 @@ fn check_poll(tx: &Transaction<'_>, runner: RunnerId, id: CommandId, epoch: u64,
         return Err(StoreError::WorkConflict);
     }
     if after != 0 && !tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=$1 AND sequence=$2)",
+        "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=$1 AND sequence=$2 AND deferred_direct_id IS NULL)",
         params![id.to_string(), i64::try_from(after).map_err(|_| StoreError::WorkConflict)?],
         |row| row.get::<_, bool>(0),
     )? {
@@ -158,7 +160,7 @@ fn sealed(tx: &Connection, id: CommandId) -> Result<bool> {
 
 pub(super) fn require_drained(tx: &Connection, id: CommandId) -> Result<()> {
     if !sealed(tx, id)? && tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=$1)",
+        "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=$1 AND deferred_direct_id IS NULL)",
         [id.to_string()], |row| row.get::<_, bool>(0),
     )? {
         return Err(StoreError::WorkConflict);
@@ -168,7 +170,7 @@ pub(super) fn require_drained(tx: &Connection, id: CommandId) -> Result<()> {
 
 pub(super) fn directions(tx: &Connection, id: &str) -> Result<Vec<String>> {
     let mut query = tx.prepare("SELECT prompt_utf8
-        FROM session_prompt_queue WHERE command_id=$1 ORDER BY sequence DESC NULLS LAST LIMIT 6")?;
+        FROM session_prompt_queue WHERE command_id=$1 AND deferred_direct_id IS NULL ORDER BY sequence DESC NULLS LAST LIMIT 6")?;
     let mut prompts = query
         .query_map([id], |row| {
             let text = String::from_utf8(row.get::<_, Vec<u8>>(0)?).map_err(|_| pg::Error::Conversion)?;

@@ -253,6 +253,18 @@ public final class IntentFlowTest {
         assertEquals(new IntentFlow.DirectActivity("Archiviert",false),flow.directActivity(direct,run,true,false,false));
     }
 
+    @Test public void durableDirectQueueWorksBeforeTheNativeSessionExists() throws Exception {
+        JSONObject direct=new JSONObject("{\"state\":\"open\",\"current_command_id\":\"prepare\"}");
+        IntentFlow legacy=new IntentFlow(new JSONObject());
+        IntentFlow current=new IntentFlow(new JSONObject("{\"server_capabilities\":[\"direct-prompt-queue-v1\"]}"));
+        assertFalse(legacy.directPromptQueue(direct));
+        assertTrue(current.directPromptQueue(direct));
+        direct.put("release_agent",true);
+        assertFalse(current.directPromptQueue(direct));
+        direct.put("release_agent",false).put("state","archived");
+        assertFalse(current.directPromptQueue(direct));
+    }
+
     @Test public void overviewAcceptanceKeepsOrderWhenTheServerPageRefills() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject first=new JSONObject().put("id","b").put("status","waiting_acceptance").put("created_unix_ms",20);
