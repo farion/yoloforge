@@ -571,7 +571,7 @@ mod tests {
         // the relational journal, then replay it from a freshly opened journal.
         let mut direct = cmd.clone();
         direct.id = CommandId::new();
-        direct.kind = CommandKind::Agent;
+        direct.kind = CommandKind::RunAgent;
         direct.agent_spec = Some(serde_json::from_value(serde_json::json!({
             "role": factory_protocol::directs::ROLE,
             "prompt": "Factory instructions",
