@@ -2563,7 +2563,20 @@ impl App {
                         (egui_phosphor::regular::LIST_CHECKS, crate::tr!("Sessions auswählen"), None),
                     ], status);
                     crate::project_agents::show_session_actions(self, ui, index, role, choose, delete);
-                    Some((more, None, false))
+                    Some((more, None, false, false))
+                } else if let Some(direct) = direct.filter(|d| d.state != factory_protocol::directs::DirectState::Archived) {
+                    let archive_blocked = snapshot.as_ref().and_then(|s| crate::directs::archive_blocker(self, s, direct));
+                    let [trash, archive, more] = design::session_content_header(ui, &title, [
+                        (egui_phosphor::regular::TRASH, crate::tr!("Direct löschen"), delete_blocked),
+                        (egui_phosphor::regular::BOOK, crate::tr!("Direct archivieren"), archive_blocked),
+                        (more_action.0, more_action.1, None),
+                    ], status);
+                    #[cfg(test)]
+                    ui.data_mut(|d| {
+                        d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect);
+                        d.insert_temp(egui::Id::new("test-direct-archive"), (archive.rect, archive.enabled()));
+                    });
+                    Some((more, None, trash.clicked(), archive.clicked()))
                 } else if direct.is_some() {
                     let [trash, more] = design::session_content_header(ui, &title, [
                         (egui_phosphor::regular::TRASH, crate::tr!("Direct löschen"), delete_blocked),
@@ -2571,10 +2584,10 @@ impl App {
                     ], status);
                     #[cfg(test)]
                     ui.data_mut(|d| d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect));
-                    Some((more, None, trash.clicked()))
+                    Some((more, None, trash.clicked(), false))
                 } else {
                     let (_, [more], accept) = design::content_header(ui, &title, [more_action], status, accept, true, false);
-                    Some((more, accept, false))
+                    Some((more, accept, false, false))
                 }
             });
         if go_back {
@@ -2582,9 +2595,12 @@ impl App {
             ui.ctx().request_repaint();
             return;
         }
-        if let Some((more, accept, delete)) = controls {
+        if let Some((more, accept, delete, archive)) = controls {
             if let Some(direct) = direct.filter(|_| delete) {
                 crate::directs::confirm_delete(self, direct);
+            }
+            if let Some(direct) = direct.filter(|_| archive) {
+                crate::directs::confirm_archive(self, direct);
             }
             if let (Some(response), Some((_, ticket))) = (accept, intent) {
                 self.handle_intent_accept(ui, ticket, response);

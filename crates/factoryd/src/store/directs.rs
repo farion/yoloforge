@@ -193,8 +193,8 @@ impl Store {
     pub fn set_direct_archived(&self, id: CommandId, body: SetDirectArchived) -> Result<Direct> {
         self.mutate(body.request_id, &format!("direct.archive/{id}"), &body, |tx| {
             let mut direct = load(tx, id)?;
-            if direct.release_agent { return Err(StoreError::Invalid("Project Engineer cannot be archived here")); }
-            let next = requested_archive_state(direct.state, body.archived)?;
+            let running = body.archived && direct.state != DirectState::Archived && !direct.release_agent && busy(tx, &direct)?;
+            let next = requested_archive_state(direct.state, body.archived, direct.release_agent, running)?;
             if next == direct.state { return Ok(direct); }
             direct.state = next;
             save(tx, &direct)?;
@@ -213,16 +213,19 @@ impl Store {
         // Keep replaying existing receipts without accepting any new close actions.
         self.mutate(body.request_id, &format!("direct.finish/{id}"), &body, |tx| {
             load(tx, id)?;
-            Err(StoreError::Invalid("Directs bleiben offen, bis du sie löschst."))
+            Err(StoreError::Invalid("Nutze die Archivieren- oder Löschen-Aktion des Directs."))
         })
     }
 }
 
-fn requested_archive_state(state: DirectState, archived: bool) -> Result<DirectState> {
-    match (state, archived) {
-        (_, true) => Err(StoreError::Invalid("Directs bleiben offen, bis du sie löschst.")),
-        (DirectState::Archiving, false) => Ok(DirectState::Open),
-        (DirectState::Archived, false) => Err(StoreError::Invalid("Archived Directs are read-only")),
+fn requested_archive_state(state: DirectState, archived: bool, release_agent: bool, busy: bool) -> Result<DirectState> {
+    if release_agent { return Err(StoreError::Invalid("Project Engineer cannot be archived here")); }
+    match (state, archived, busy) {
+        (DirectState::Archived, true, _) => Ok(DirectState::Archived),
+        (_, true, true) => Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist.")),
+        (_, true, false) => Ok(DirectState::Archived),
+        (DirectState::Archiving, false, _) => Ok(DirectState::Open),
+        (DirectState::Archived, false, _) => Err(StoreError::Invalid("Archived Directs are read-only")),
         _ => Ok(state),
     }
 }
@@ -557,12 +560,15 @@ fn validate_intent(intent: &DirectIntent) -> Result<()> {
 }
 
 #[test]
-fn stateless_direct_closing_cannot_be_started_and_legacy_preparation_can_be_cleared() {
+fn stateless_direct_archiving_requires_an_idle_manual_session_and_is_idempotent() {
     use DirectState::*;
-    for state in [Open, Archiving, Archived] {
-        assert!(requested_archive_state(state, true).is_err());
+    for state in [Open, Archiving] {
+        assert_eq!(requested_archive_state(state, true, false, false).unwrap(), Archived);
+        assert!(requested_archive_state(state, true, false, true).is_err());
     }
-    assert_eq!(requested_archive_state(Archiving, false).unwrap(), Open);
-    assert_eq!(requested_archive_state(Open, false).unwrap(), Open);
-    assert!(requested_archive_state(Archived, false).is_err());
+    assert_eq!(requested_archive_state(Archived, true, false, false).unwrap(), Archived);
+    assert!(requested_archive_state(Open, true, true, false).is_err());
+    assert_eq!(requested_archive_state(Archiving, false, false, false).unwrap(), Open);
+    assert_eq!(requested_archive_state(Open, false, false, false).unwrap(), Open);
+    assert!(requested_archive_state(Archived, false, false, false).is_err());
 }

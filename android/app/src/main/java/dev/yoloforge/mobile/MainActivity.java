@@ -3431,6 +3431,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     try{write("DELETE","/v1/directs/"+id,newRequest());}catch(Exception e){toast("Direct konnte nicht gelöscht werden.");}
                 });
         });
+        if(!agent)live.directArchive=iconButton(header,R.drawable.ic_book,"Direct archivieren",()->{
+            if(IntentFlow.directOpen(live.direct))compactConfirmation("Direct archivieren",
+                "Diesen Direct archivieren? Verlauf und Arbeitsdateien bleiben erhalten. Die Session ist danach schreibgeschützt.",
+                "Archivieren",()->{
+                    try{write("/v1/directs/"+id+"/archive",newRequest().put("archived",true));}
+                    catch(Exception e){toast("Direct konnte nicht archiviert werden.");}
+                });
+        });
         liveConversation=live;live.update(flow,run,null,direct);live.requestSnapshot();
         if(!online||!IntentFlow.directOpen(direct)||!direct.isNull("selection"))return;
         directRunnerPicker(live,direct);
@@ -4191,7 +4199,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final List<Runnable> clarificationDrafts=new ArrayList<>();
         private LinearLayout info,directOptions;
         private HorizontalScrollView phaseStrip;
-        private ImageButton directTrash;
+        private ImageButton directTrash,directArchive;
         private DirectOptions initialOptions;
         private Button initialModelButton;
         private int initialModel;
@@ -5023,23 +5031,36 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             screenHeading.setText(title);
             screenHeading.setTooltipText(title);
             boolean open=IntentFlow.directOpen(direct);
-            if(direct.optBoolean("preparation_failed")&&(info==null||info.getVisibility()!=View.VISIBLE)){
+            boolean preparationFailed=open&&direct.optBoolean("preparation_failed");
+            if(preparationFailed&&(info==null||info.getVisibility()!=View.VISIBLE)){
                 if(info==null){info=column();info.setPadding(dp(14),dp(14),dp(14),dp(8));page.addView(info,0);info.addView(label(MainActivity.this,
                     "Die Vorbereitung ist fehlgeschlagen. Sende den Prompt erneut, um sie zu wiederholen.",14,MUTED));}
                 info.setVisibility(View.VISIBLE);
-            }else if(!direct.optBoolean("preparation_failed")&&info!=null)info.setVisibility(View.GONE);
+            }else if(!preparationFailed&&info!=null)info.setVisibility(View.GONE);
             String path="/v1/directs/"+directId+"/prompt",root=IntentFlow.root(run);
             boolean queued=flow.nativePromptQueue(run);
             boolean pinned=!direct.isNull("selection");
-            if(directTrash!=null)actionAvailability(directTrash,!online?"Keine Verbindung zur Factory.":
-                !flow.supports("direct-delete-v1")?"Factory aktualisieren.":
-                IntentFlow.live(run)||run==null&&!direct.isNull("current_command_id")?"Warte, bis der laufende OpenCode-Turn beendet ist.":null,null);
+            if(directTrash!=null)actionAvailability(directTrash,directActionBlocker(flow,"direct-delete-v1"),"Direct löschen");
+            if(directArchive!=null){
+                directArchive.setVisibility(open?View.VISIBLE:View.GONE);
+                actionAvailability(directArchive,directActionBlocker(flow,"direct-archive-v1"),"Direct archivieren");
+            }
             if(directOptions!=null)directOptions.setVisibility(open&&!pinned?View.VISIBLE:View.GONE);
             if(pinned&&editor!=null)editor.selection=null;
             if(pinned||editor!=null)updateEditor(path,open?(queued?queuedPromptPath(root):path):null,
                 !online?"Keine Verbindung zur Factory."
                 :flow.promptQuestionBlocker(run)!=null?flow.promptQuestionBlocker(run)
                 :!queued&&IntentFlow.live(run)?"In dieser Session läuft noch ein Auftrag.":null);
+        }
+        private String directActionBlocker(IntentFlow flow,String capability){
+            if(!online)return "Keine Verbindung zur Factory.";
+            if(!flow.supports(capability))return "Factory aktualisieren.";
+            String pending=sessionWriteBlocker();
+            if(pending!=null)return pending;
+            String currentId=IntentFlow.field(direct,"current_command_id");
+            JSONObject current=flow.find("commands",currentId);
+            return !currentId.isEmpty()&&(current==null||IntentFlow.live(current))
+                ?"Warte, bis der laufende OpenCode-Turn beendet ist.":null;
         }
         private void updateFactoryNotice(String agent){
             if(factoryNotice!=null&&!agent.equals(factoryNotice.getTag())){
@@ -5845,6 +5866,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!client.base.equals(pending.getString("base")))return;
         String path=pending.getString("path"), method=pending.optString("method","POST");
         boolean create=path.equals("/v1/projects"), releaseMutation=releaseMutationPath(path);
+        boolean directArchive="POST".equals(method)&&path.matches("/v1/directs/[^/]+/archive");
         boolean mergerPrompt=ProjectAutomation.mergerPrompt(path),mergerRetry=ProjectAutomation.mergerRetry(path);
         boolean agentCleanup=path.startsWith("/v1/projects/")&&path.contains("/agents/")&&path.endsWith("/cleanup");
         boolean projectMutation=create||path.startsWith("/v1/projects/")&&!releaseMutation&&!mergerPrompt&&!mergerRetry&&!agentCleanup;
@@ -5870,7 +5892,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         :agentCleanup?"Alte Sessions konnten nicht zum Löschen eingereiht werden: "+failure.getMessage()
                         :projectMutation?"Öffne die Projekteinstellungen und prüfe den aktuellen Projektstatus."
                         :releaseMutation?"Öffne Releases und prüfe Lauf und Runner-Verbindung."
-                        :path.endsWith("/session-options")?"Session-Einstellungen wurden nicht gespeichert: "+failure.getMessage()
+                         :path.endsWith("/session-options")?"Session-Einstellungen wurden nicht gespeichert: "+failure.getMessage()
+                         :directArchive?"Direct konnte nicht archiviert werden: "+failure.getMessage()
                         :"DELETE".equals(method)&&path.startsWith("/v1/directs/")?"Direct konnte nicht gelöscht werden: "+failure.getMessage()
                         :sessionPromptPath(path)?"Öffne die Session erneut und prüfe die Steuerung. Der Prompt-Entwurf bleibt erhalten."
                         :path.startsWith("/v1/questions/")?"Öffne die Frage erneut und prüfe, ob sie noch offen ist."
@@ -6015,6 +6038,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(generation==started){
                     if(liveConversation!=null)liveConversation.requestSnapshot();else refresh();
                 }
+            });return;
+        }
+        if(directArchive&&result!=null){
+            ui(()->{
+                try{if(!client.base.equals(api().base))return;}catch(Exception ignored){return;}
+                if(generation==started&&reason!=null)loading(false);
+                markSnapshotDirty();
+                LiveConversation live=liveConversation;
+                if(live!=null&&Objects.equals(live.directId,result.optString("id"))){
+                    live.update(new IntentFlow(snapshot),live.run,null,result);
+                    live.requestSnapshot();
+                }
+                toast("Direct archiviert.");
             });return;
         }
         if("DELETE".equals(method)&&path.matches("/v1/directs/[^/]+")&&result!=null){

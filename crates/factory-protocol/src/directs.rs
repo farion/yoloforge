@@ -9,6 +9,7 @@ pub const FOLLOW_UP_CAPABILITY: &str = "direct-follow-up-intent-v1";
 pub const PROPOSE_FINISH: &str = "factory_direct_propose_finish";
 pub const SESSION_OPTIONS_CAPABILITY: &str = "session-options-v1";
 pub const DELETE_CAPABILITY: &str = "direct-delete-v1";
+pub const ARCHIVE_CAPABILITY: &str = "direct-archive-v1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionOptions {
@@ -124,7 +125,8 @@ pub struct PromptDirect {
 #[serde(deny_unknown_fields)]
 pub struct SetDirectArchived {
     pub request_id: RequestId,
-    /// Legacy endpoint: true is no longer supported; false clears an old close preparation.
+    /// Archive an idle Direct without changing its history or worktree.
+    /// False only clears a legacy close preparation; archived Directs are read-only.
     pub archived: bool,
 }
 

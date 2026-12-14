@@ -3430,6 +3430,9 @@ impl FormDialog {
     }
 
     fn intent_confirmation(&self) -> Option<(&'static str, egui::Color32, &'static str)> {
+        if self.direct_archive_target().is_some() {
+            return Some((crate::tr!("Archivieren"),BLUE,"test-direct-archive-confirm"));
+        }
         if self.method == "DELETE" && self.path.starts_with("/v1/directs/") {
             return Some((crate::tr!("Löschen"),RED,"test-direct-delete-confirm"));
         }
@@ -3453,6 +3456,11 @@ impl FormDialog {
             Some((crate::views::intent_action_label(action),
                 if action == IntentAction::Merge { AMBER } else { BLUE }, "test-session-intent-action-confirm"))
         } else { None }
+    }
+
+    fn direct_archive_target(&self) -> Option<CommandId> {
+        if self.method != "POST" { return None; }
+        self.path.strip_prefix("/v1/directs/")?.strip_suffix("/archive")?.parse().ok()
     }
 
     fn intent_confirmation_loading(&self, app: &App) -> bool {
@@ -3782,10 +3790,11 @@ impl FormDialog {
                 None => Some(crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")),
             }
         }).flatten().or_else(|| {
-            if !direct_delete { return None; }
+            let archive = self.direct_archive_target();
+            let id = if direct_delete { self.path.strip_prefix("/v1/directs/")?.parse().ok()? } else { archive? };
             let snapshot = app.snapshot.as_deref()?;
-            let id: CommandId = self.path.strip_prefix("/v1/directs/")?.parse().ok()?;
             match snapshot.directs.iter().find(|direct| direct.id == id) {
+                Some(direct) if archive.is_some() => crate::directs::archive_blocker(app, snapshot, direct),
                 Some(direct) => crate::directs::delete_blocker(app, snapshot, direct),
                 None => Some(crate::tr!("Dieser Direct ist nicht mehr verfügbar.")),
             }
