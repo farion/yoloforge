@@ -3480,6 +3480,9 @@ impl App {
             .flat_map(|(id, values)| values.iter().map(move |entry| (*id, entry.clone()))),
             tab.show_versions, Some(&tab.message_positions));
         if !tab.show_versions {
+            if direct.as_ref().is_some_and(|d| !d.release_agent) {
+                conversation::place_direct_prompts(&mut entries);
+            }
             conversation::fold_turn_outcomes(&mut entries);
             conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
             if let Some(snapshot) = self.snapshot.as_deref().filter(|_| integrator.is_none()) {
