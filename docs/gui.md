@@ -15,10 +15,12 @@ Details: [Runner-Installation](runner-installation.md), [CI und Releases](ci.md)
 
 Projekte können optional ein eigenes Bild erhalten: beim Erstellen oder unter
 **Projekt-Settings → Allgemein**. PNG, JPEG, WebP und GIF bis 16 MiB werden mittig
-quadratisch zugeschnitten und als kleines PNG gespeichert. Das Logo erscheint links
-neben dem Intent-Button; ohne Logo bleibt der Button über die volle Breite erhalten.
+quadratisch zugeschnitten und als kleines PNG gespeichert. Das Logo erscheint vor
+dem Projektnamen in der Projektauswahl, sowohl geschlossen als auch in der Liste.
 Ersetzen und Entfernen werden erst mit dem Projekt gespeichert. Das Bild wird über
 die Factory synchronisiert und bleibt mit den Cache-Daten auch offline sichtbar.
+
+Das **+** rechts neben **Intents** öffnet den Dialog für einen neuen Intent. Die Zähler stehen links davon.
 
 ## Sprache und Begriffe
 

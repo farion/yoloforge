@@ -579,6 +579,21 @@ final class IntentFlow {
         if(state.permits("accept"))return CURRENT;
         return "done".equals(state.lifecycle)||"cancelled".equals(state.lifecycle)?ARCHIVE:CURRENT;
     }
+    record IntentMenuCounts(int current,int drafts){}
+    IntentMenuCounts intentMenuCounts(String project,boolean online,JSONObject navigation){
+        if(!online||project==null)return new IntentMenuCounts(0,0);
+        if(project.equals(field(navigation,"project_id")))
+            return new IntentMenuCounts(navigation.optInt("intents"),navigation.optInt("drafts"));
+        if(supports("indexed-desktop-reads-v1"))return new IntentMenuCounts(0,0);
+        int current=0,drafts=0;
+        for(JSONObject ticket:list("tickets"))if(project.equals(field(ticket,"project_id"))){
+            switch(bucket(ticket)){
+                case CURRENT -> current++;
+                case DRAFT -> drafts++;
+            }
+        }
+        return new IntentMenuCounts(current,drafts);
+    }
     int stage(JSONObject ticket){
         return switch(state(ticket).column){
             case "Orchestrator" -> ROUTING;

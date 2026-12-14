@@ -37,6 +37,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final Runnable eventRefresh=this::refreshFromEvents;
     private LinearLayout releasesMenuRow;
     private TextView agentsMenuBadge;
+    private TextView currentIntentsMenuBadge,draftIntentsMenuBadge;
     private ImageView directsMenuIndicator;
     private boolean releaseMenuRunning;
     private SignInAttempt signInAttempt;
@@ -388,7 +389,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             renderReleaseMenu(data);
         }
         if(!online&&agentsMenuBadge!=null)renderAgentsMenu(agentsMenuBadge,projectId,null);
-        if(!online)renderDirectsMenu(null);
+        if(!online){renderDirectsMenu(null);renderIntentsMenu(null);}
         renderInfrastructure();
         if(logView!=null)logView.availability(componentLog,online,logLoading);
         if(flyout!=null){
@@ -563,23 +564,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         addControl(rows,controls,true);
         navigationRow(rows,R.drawable.ic_list_checks,"Alle Projekte auswählen",false,0,()->projectPage(null));
-        intentShortcut(rows,project);
         IntentFlow flow=new IntentFlow(snapshot);
         Section selectedSection=detailBack==null?section:null;
         LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",selectedSection==Section.OVERVIEW,0,AMBER,this::overview);
         actionAvailability(overviewRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Overview");
         overviewIndicator(flow,overviewRow);
-        navigationRow(rows,R.drawable.ic_list_checks,"Intents",selectedSection==Section.INTENTS,0,this::project);
+        LinearLayout intentsRow=navigationRow(rows,R.drawable.ic_list_checks,"Intents",selectedSection==Section.INTENTS,0,BLUE,this::project);
+        currentIntentsMenuBadge=addIntentMenuBadge(intentsRow,BLUE);
+        draftIntentsMenuBadge=addIntentMenuBadge(intentsRow,MUTED);
+        renderIntentsMenu(snapshot.optJSONObject("_navigation"));
+        navigationAddButton(intentsRow,"Neuer Intent",project==null?"Wähle zuerst ein Projekt aus.":null,this::compose);
         LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",selectedSection==Section.SESSIONS,0,BLUE,this::sessionList);
         directsMenuIndicator=new ImageView(this);
         directsMenuIndicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         directsRow.addView(directsMenuIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
         renderDirectsMenu(snapshot.optJSONObject("_navigation"));
-        ImageButton quickDirect=iconButton(directsRow,R.drawable.ic_plus,"Neues Direct",()->{
-            closeFlyout();createDirect();
-        });
-        quickDirect.setBackground(FactoryStyle.navigationActionBackground(this));
-        actionAvailability(quickDirect,!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,"Neues Direct");
+        navigationAddButton(directsRow,"Neues Direct",!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,this::createDirect);
         LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_pulse,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
         if(project!=null){
             agentsMenuBadge=pill(this,"",BLUE);
@@ -614,6 +614,31 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         sectionLabel(rows,"APP");
         navigationRow(rows,R.drawable.ic_gear,"App-Einstellungen",false,0,this::appSettings);
         addConnectionMenuRow(rows);
+    }
+    private void navigationAddButton(LinearLayout row,String label,String blocked,Runnable action){
+        ImageButton button=iconButton(row,R.drawable.ic_plus,label,()->{closeFlyout();action.run();});
+        button.setBackground(FactoryStyle.navigationActionBackground(this));
+        actionAvailability(button,blocked,label);
+    }
+    private TextView addIntentMenuBadge(LinearLayout row,int color){
+        TextView badge=pill(this,"",color);
+        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
+        params.setMarginEnd(dp(6));row.addView(badge,params);
+        return badge;
+    }
+    private void renderIntentsMenu(JSONObject navigation){
+        if(currentIntentsMenuBadge==null)return;
+        var counts=new IntentFlow(snapshot).intentMenuCounts(projectId,online,navigation);
+        renderIntentMenuBadge(currentIntentsMenuBadge,counts.current());
+        renderIntentMenuBadge(draftIntentsMenuBadge,counts.drafts());
+        if(android.os.Build.VERSION.SDK_INT>=30)
+            ((View)currentIntentsMenuBadge.getParent()).setStateDescription(counts.current()==0&&counts.drafts()==0?null:
+                counts.current()+" aktuelle Intents · "+counts.drafts()+" Entwürfe");
+    }
+    private void renderIntentMenuBadge(TextView badge,int count){
+        badge.setVisibility(count>0?View.VISIBLE:View.GONE);
+        if(count>0)badge.setText(Integer.toString(count));
     }
     private void renderAgentsMenu(TextView badge,String project,JSONObject navigation){
         int count=online&&navigation!=null&&Objects.equals(project,navigation.optString("project_id"))
@@ -656,7 +681,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ui(()->{
                 if(agentsMenuBadge!=badge||!Objects.equals(project,projectId))return;
                 renderAgentsMenu(badge,project,result);
-                if(result!=null)renderDirectsMenu(result);
+                if(result!=null){renderDirectsMenu(result);renderIntentsMenu(result);}
                 connectionHandler.postDelayed(()->refreshProjectMenu(badge,project),5000);
             });
         });
@@ -721,8 +746,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels){
             private final android.util.SparseArray<android.graphics.Bitmap> logos=new android.util.SparseArray<>();
+            private android.graphics.Bitmap artwork(int position){
+                if(logos.indexOfKey(position)<0)logos.put(position,projectLogo(options.get(position)));
+                return logos.get(position);
+            }
             @Override public boolean areAllItemsEnabled(){return !hasPlaceholder;}
             @Override public boolean isEnabled(int position){return options.get(position)!=null;}
+            @Override public View getView(int position,View convertView,ViewGroup parent){
+                TextView title=(TextView)super.getView(position,convertView,parent);
+                truncate(title);
+                var bitmap=artwork(position);
+                var logo=bitmap==null?null:new android.graphics.drawable.BitmapDrawable(getResources(),bitmap);
+                if(logo!=null)logo.setBounds(0,0,dp(24),dp(24));
+                title.setCompoundDrawablePadding(dp(8));
+                title.setCompoundDrawablesRelative(logo,null,null,null);
+                return title;
+            }
             @Override public View getDropDownView(int position,View convertView,ViewGroup parent){
                 LinearLayout row=convertView instanceof LinearLayout?(LinearLayout)convertView:new LinearLayout(MainActivity.this);
                 row.setGravity(Gravity.CENTER_VERTICAL);
@@ -730,10 +769,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 row.setPaddingRelative(dp(12),0,dp(12),0);
                 row.removeAllViews();
                 TextView title=label(MainActivity.this,labels.get(position),16,TEXT);
-                if(logos.indexOfKey(position)<0)logos.put(position,projectLogo(options.get(position)));
-                android.graphics.Bitmap bitmap=logos.get(position);
                 ImageView logo=new ImageView(MainActivity.this);
-                logo.setImageBitmap(bitmap);
+                logo.setImageBitmap(artwork(position));
                 LinearLayout.LayoutParams artwork=new LinearLayout.LayoutParams(dp(24),dp(24));
                 artwork.setMarginEnd(dp(8));
                 row.addView(logo,artwork);
@@ -917,30 +954,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 .put("expected_revision",project.getLong("revision")).put("paused",!project.optBoolean("paused")));
         }catch(Exception e){toast("Projektstatus konnte nicht geändert werden.");}
     }
-    private void intentShortcut(LinearLayout parent,JSONObject project){
-        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-        addControl(parent,row,true);
-        android.graphics.Bitmap bitmap=projectLogo(project);
-        if(bitmap!=null){
-            ImageView logo=new ImageView(this);logo.setImageBitmap(bitmap);logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            logo.setBackground(fill(this,CELL,4));logo.setClipToOutline(true);logo.setContentDescription("Projektlogo");
-            LinearLayout.LayoutParams logoParams=new LinearLayout.LayoutParams(dp(55),dp(55));
-            logoParams.setMarginEnd(dp(8));row.addView(logo,logoParams);
-        }
-        Button create=FactoryStyle.button(this,"Intent",true);
-        android.graphics.drawable.Drawable plus=getDrawable(R.drawable.ic_plus);
-        plus.setBounds(0,0,dp(19),dp(19));
-        android.text.SpannableString caption=new android.text.SpannableString("\ufffc  Intent");
-        caption.setSpan(new android.text.style.ImageSpan(plus,android.text.style.ImageSpan.ALIGN_BOTTOM),
-            0,1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        create.setText(caption);
-        create.setPaddingRelative(dp(14),0,dp(14),0);
-        create.setTextSize(17);create.setContentDescription("Neuer Intent");
-        row.addView(create,new LinearLayout.LayoutParams(0,dp(55),1));
-        actionAvailability(create,project==null?"Wähle zuerst ein Projekt aus.":null,null);
-        if(project==null)create.setAlpha(.5f);
-        create.setOnClickListener(v->{closeFlyout();compose();});
-    }
     static android.graphics.Bitmap projectLogo(JSONObject project){
         JSONObject logo=project==null?null:project.optJSONObject("logo");
         if(logo==null)return null;
@@ -969,7 +982,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(flyout==null)return;
         flyout.animate().cancel();
         flyout.getChildAt(0).animate().cancel();
-        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;agentsMenuBadge=null;directsMenuIndicator=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;agentsMenuBadge=null;currentIntentsMenuBadge=null;draftIntentsMenuBadge=null;directsMenuIndicator=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     private void sectionLabel(LinearLayout rows,String title){
         TextView label=label(this,title,12,MUTED);label.setPaddingRelative(0,dp(9),0,dp(6));rows.addView(label);

@@ -3992,6 +3992,7 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
 
     app.task_filter = TaskBucket::Archive.index();
     app.query = "does not match any current item".into();
+    app.settings.page = Page::Overview;
     let ctx = app.backend.context().clone();
     let mut output = None;
     for _ in 0..4 {
@@ -4015,6 +4016,28 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
             _ => None,
         }).collect();
         badges.sort_by(|(x, _), (other, _)| x.total_cmp(other));
+        if page == Page::Tasks {
+            let action = |label| ctx.data(|d| d.get_temp::<egui::Rect>(
+                egui::Id::new(("test-icon-button", label)),
+            )).unwrap();
+            let plus = action(crate::tr!("Neue Aufgabe"));
+            assert!(rect.contains_rect(plus));
+            assert_eq!(plus.x_range(), action(crate::tr!("Neue manuelle Session")).x_range());
+            for shape in &output.shapes {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    if rect.contains(text.pos) && text.galley.text().parse::<usize>().is_ok() {
+                        assert!(text.pos.x + text.galley.size().x <= plus.left());
+                    }
+                }
+            }
+            let page_before = app.page();
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 1200.0))),
+                events: click_events(plus.center()), ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+            assert!(matches!(app.dialog, Some(Dialog::Task(_))));
+            assert_eq!(app.page(), page_before, "the add action must not navigate");
+        }
         assert_eq!(badges.into_iter().map(|(_, badge)| badge).collect::<Vec<_>>(), expected, "{page:?}");
     }
     let project_rows = [Page::Tasks, Page::Sessions, Page::ProjectActivity].map(|page| {

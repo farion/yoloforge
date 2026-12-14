@@ -1708,14 +1708,14 @@ pub fn navigation_row_with_status_icon(
 
 pub(crate) fn navigation_row_with_trailing_action(
     ui: &mut egui::Ui, icon: &str, title: &str, selected: bool,
-    indicator: Option<RowIndicator>, animate: bool,
+    counts: &[(usize, Color32)], indicator: Option<RowIndicator>, animate: bool,
 ) -> (egui::Response, egui::Rect) {
     let (activity, status, hint) = match indicator {
         Some(RowIndicator::Activity(color, hint)) => (Some((gear_angle(ui, animate), color, hint)), None, Some(hint)),
         Some(RowIndicator::Status(icon, color, hint)) => (None, Some((icon, color, hint)), Some(hint)),
         None => (None, None, None),
     };
-    let row = navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, &[],
+    let row = navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, counts,
         activity, status, LIST_ROW_HEIGHT, ICON_BUTTON_SIZE);
     let action = egui::Rect::from_center_size(
         egui::pos2(row.rect.right() - 5.0 - ICON_BUTTON_SIZE / 2.0, row.rect.center().y),
