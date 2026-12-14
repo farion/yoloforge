@@ -1245,9 +1245,29 @@
     "Lokaler Runner konnte nicht gestartet oder entfernt werden. Details stehen im Log.",
     "Could not start or remove local Runner. Details are in the log."
   ],
-  "YoloForge: letzte Desktop-Einstellungen konnten nicht bestätigt gespeichert werden.": [
-    "YoloForge: letzte Desktop-Settings konnten nicht bestätigt gespeichert werden.",
-    "YoloForge: saving the final desktop settings could not be confirmed."
+  "YoloForge: Desktop-Settings beim Beenden: {error:#}": [
+    "YoloForge: Desktop-Settings beim Beenden: {error:#}",
+    "YoloForge: desktop settings on exit: {error:#}"
+  ],
+  "desktop.json konnte nicht gespeichert werden": [
+    "desktop.json konnte nicht gespeichert werden",
+    "Could not save desktop.json"
+  ],
+  "Schreibaufgabe für desktop.json wurde abgebrochen": [
+    "Schreibaufgabe für desktop.json wurde abgebrochen",
+    "The desktop.json write task stopped"
+  ],
+  "Schreibdienst für desktop.json ist nicht verfügbar": [
+    "Schreibdienst für desktop.json ist nicht verfügbar",
+    "The desktop.json writer is unavailable"
+  ],
+  "Schreibdienst für desktop.json wurde beendet": [
+    "Schreibdienst für desktop.json wurde beendet",
+    "The desktop.json writer stopped"
+  ],
+  "Schreibdienst für desktop.json antwortete nicht innerhalb von {} Sekunden": [
+    "Schreibdienst für desktop.json antwortete nicht innerhalb von {} Sekunden",
+    "The desktop.json writer did not respond within {} seconds"
   ],
   "Seit mehr als 10 Sekunden kein Factory-Stand empfangen.": [
     "Seit mehr als 10 Sekunden kein Factory-Stand empfangen.",
@@ -3735,21 +3755,13 @@
     "Präsenz veraltet",
     "Presence stale"
   ],
-  "Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}\nPräsenz meldet den Dienst, nicht den Fortschritt einzelner Aufträge.": [
-    "Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}\nPräsenz meldet den Dienst, nicht den Fortschritt einzelner Aufträge.",
-    "Instance: {}\nRunner: {}\nObserved: {}\n{}{}\nPresence reports the service, not the progress of individual jobs."
+  "Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}": [
+    "Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}",
+    "Instance: {}\nRunner: {}\nObserved: {}\n{}{}"
   ],
-  "Präsenz unbekannt": [
-    "Präsenz unbekannt",
-    "Presence unknown"
-  ],
-  "Keine Instanz bestätigt": [
-    "Keine Instanz bestätigt",
-    "No confirmed instance"
-  ],
-  "Für {} liegt keine Instanzmeldung vor. Das bedeutet nicht zwingend, dass OpenCode nicht läuft.": [
-    "Für {} liegt keine Instanzmeldung vor. Das bedeutet nicht zwingend, dass OpenCode nicht läuft.",
-    "No instance report for {}. This does not necessarily mean OpenCode is not running."
+  "Keine Instanzmeldung": [
+    "Keine Instanzmeldung",
+    "No instance report"
   ],
   "Runner unbekannt": [
     "Runner unbekannt",

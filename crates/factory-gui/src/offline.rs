@@ -127,7 +127,7 @@ impl App {
                 && d.files == draft.files)
         });
         self.settings_dirty = true;
-        if !cfg!(test) && !self.backend.flush(self.settings.clone()) {
+        if !cfg!(test) && self.backend.flush(self.settings.clone()).is_err() {
             self.settings = previous;
             return Err(
                 crate::tr!("Aufgabe konnte nicht lokal gespeichert werden. Bitte erneut versuchen.").into(),
@@ -171,7 +171,7 @@ impl App {
             id: RequestId::new(), draft: copy.clone(), project_name,
             edit: Some(copy), sync_request: None, sync_error: None,
         });
-        if !cfg!(test) && !self.backend.flush(settings.clone()) {
+        if !cfg!(test) && self.backend.flush(settings.clone()).is_err() {
             self.project_notice(crate::app::ToastKind::Error, project,
                 crate::tr!("Aufgabe konnte nicht lokal gespeichert werden. Bitte erneut versuchen."));
             return;

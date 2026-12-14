@@ -127,7 +127,7 @@ fn confirmed_language_save_applies_even_after_settings_close_and_failure_keeps_o
     app.dialog = None;
     app.poll_language_save();
     assert_eq!(app.settings.language, Language::German);
-    tx.send(true).unwrap();
+    tx.send(Ok(())).unwrap();
     app.poll_language_save();
     assert_eq!(app.settings.language, Language::English);
     assert!(app.settings_dirty);
@@ -136,7 +136,7 @@ fn confirmed_language_save_applies_even_after_settings_close_and_failure_keeps_o
 
     let (tx, rx) = std::sync::mpsc::channel();
     app.language_save = Some((Language::German, rx));
-    tx.send(false).unwrap();
+    tx.send(Err(anyhow::anyhow!("disk full"))).unwrap();
     app.poll_language_save();
     assert_eq!(app.settings.language, Language::English);
     assert!(app
