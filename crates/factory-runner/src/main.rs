@@ -705,7 +705,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                     .await?;
                 return Ok(true);
             }
-            if record.command.agent_spec.as_ref().is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
+            if archive::streams_live_output(&record.command)
                 && !live_output.contains_key(&record.command.id)
             {
                 if let Some(native) = args.opencode_registration.as_ref()
