@@ -197,6 +197,10 @@ pub struct Activity<'a> {
 }
 
 impl Activity<'_> {
+    fn expansion_key(&self) -> egui::Id {
+        egui::Id::new(("session-activity", self.command, message_identity(self.entry), self.part))
+    }
+
     fn running(&self) -> bool {
         (self.part.is_some() || self.value["type"].as_str().or(self.value["role"].as_str()) == Some("shell"))
             && tool_running(self.value)
@@ -457,10 +461,11 @@ fn activity_summary(items: &[Activity<'_>]) -> String {
 }
 
 pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Response {
-    let first = items.last().unwrap();
-    // Virtual row indices can change when the transcript changes.
-    let id = egui::Id::new(("session-activity", first.command, first.entry.message["id"].as_str(), first.part));
-    let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
+    let id = items[0].expansion_key();
+    // Either end can grow: live events append tools and older history can prepend them.
+    let open = ui.data(|data| items.iter().any(|item| {
+        data.get_temp::<bool>(item.expansion_key()).unwrap_or_default()
+    }));
     let marker = if open { "-" } else { "+" };
     let summary = activity_summary(items);
     let action = if open {
@@ -506,7 +511,15 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
     let reveal_end = id.with("reveal-end");
     if response.clicked() {
         ui.data_mut(|data| {
-            data.insert_temp(id, !open);
+            for item in items {
+                let key = item.expansion_key();
+                if open {
+                    data.remove::<bool>(key);
+                } else {
+                    data.insert_temp(key, true);
+                }
+            }
+            // A live update must not trigger the scroll used for an explicit click.
             data.insert_temp(reveal_end, !open);
         });
         ui.ctx().request_repaint();
@@ -4631,9 +4644,10 @@ mod tests {
             row(3, json!({"id":"background","type":"synthetic","content":[{"type":"text","text":
                 "<background-result kind=\"shell\" state=\"completed\" command=\"check > report\ncd \"$PWD\"\">\n  Compiling example\n</background-result>"}]})),
         ];
-        let display = display_rows(&rows, false);
-        let DisplayRow::Activity(items) = &display[0] else { panic!("Expected activity group"); };
-        let render = |events| {
+        let render = |rows: &[TranscriptRow], events| {
+            let display = display_rows(rows, false);
+            let [DisplayRow::Activity(items)] = display.as_slice() else { panic!("Expected one activity group"); };
+            let summary = activity_summary(items);
             let mut rect = egui::Rect::NOTHING;
             let frame = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
@@ -4659,7 +4673,7 @@ mod tests {
             let mut blocks = 0;
             for shape in &frame.shapes { inspect(&shape.shape, &mut texts, &mut blocks); }
             let summary_shape = frame.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::epaint::Shape::Text(text) if text.galley.job.text.ends_with("3 Befehle, 1 Anweisung") => Some(text),
+                egui::epaint::Shape::Text(text) if text.galley.job.text.ends_with(&summary) => Some(text),
                 _ => None,
             }).expect("Expected activity summary");
             assert!(summary_shape.galley.job.sections.iter().all(|section| section.format.color == Color32::PLACEHOLDER));
@@ -4668,25 +4682,25 @@ mod tests {
             )), "The activity header should not paint a background");
             (rect, texts, blocks, summary_shape.fallback_color)
         };
-        let (rect, texts, blocks, color) = render(vec![]);
+        let (rect, texts, blocks, color) = render(&rows, vec![]);
         assert_eq!(color, MUTED);
         assert!(texts.iter().any(|text| text == "+ 3 Befehle, 1 Anweisung"));
         assert!(!texts.iter().any(|text| text.contains("Compiling example")));
         assert!(!texts.iter().any(|text| text.contains("Repository rules")));
         assert_eq!(blocks, 0);
         let edge = egui::pos2(rect.right() - 10.0, rect.center().y);
-        let (_, _, _, color) = render(vec![egui::Event::PointerMoved(edge)]);
+        let (_, _, _, color) = render(&rows, vec![egui::Event::PointerMoved(edge)]);
         assert_eq!(color, Color32::WHITE);
         let outside = egui::pos2(edge.x, rect.bottom() + 10.0);
-        let (_, _, _, color) = render(vec![egui::Event::PointerMoved(outside)]);
+        let (_, _, _, color) = render(&rows, vec![egui::Event::PointerMoved(outside)]);
         assert_eq!(color, MUTED);
-        render(vec![egui::Event::PointerMoved(edge)]);
+        render(&rows, vec![egui::Event::PointerMoved(edge)]);
         let click = |pressed| egui::Event::PointerButton {
             pos: edge, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
         };
-        render(vec![click(true)]);
-        render(vec![click(false)]);
-        let (_, texts, blocks, _) = render(vec![]);
+        render(&rows, vec![click(true)]);
+        render(&rows, vec![click(false)]);
+        let (_, texts, blocks, _) = render(&rows, vec![]);
         assert!(texts.iter().any(|text| text == "- 3 Befehle, 1 Anweisung"));
         assert!(texts.iter().any(|text| text == "$ check-first"));
         assert!(texts.iter().any(|text| text == "$ check-second"));
@@ -4695,9 +4709,27 @@ mod tests {
         assert!(texts.iter().any(|text| text == "  Compiling example"));
         assert!(!texts.iter().any(|text| text.contains("<background-result")));
         assert_eq!(blocks, 4);
-        render(vec![click(true)]);
-        render(vec![click(false)]);
-        let (_, texts, blocks, _) = render(vec![]);
+        let mut updated = rows.to_vec();
+        updated.push(row(4, json!({"id":"live","type":"assistant","content":[
+            {"type":"tool","name":"bash","state":{"status":"completed","input":{"command":"live-update"}}}
+        ]})));
+        let (_, texts, blocks, _) = render(&updated, vec![]);
+        assert!(texts.iter().any(|text| text == "- 4 Befehle, 1 Anweisung"));
+        assert!(texts.iter().position(|text| text == "$ check-first").unwrap()
+            < texts.iter().position(|text| text == "$ live-update").unwrap());
+        assert_eq!(blocks, 5);
+
+        updated.insert(0, row(0, json!({"id":"older","type":"shell","command":"older-tool"})));
+        let (_, texts, blocks, _) = render(&updated, vec![]);
+        assert!(texts.iter().any(|text| text == "- 5 Befehle, 1 Anweisung"));
+        assert_eq!(blocks, 6);
+
+        render(&updated, vec![click(true)]);
+        render(&updated, vec![click(false)]);
+        let (_, texts, blocks, _) = render(&updated, vec![]);
+        assert!(texts.iter().any(|text| text == "+ 5 Befehle, 1 Anweisung"));
+        assert_eq!(blocks, 0);
+        let (_, texts, blocks, _) = render(&rows, vec![]);
         assert!(texts.iter().any(|text| text == "+ 3 Befehle, 1 Anweisung"));
         assert!(!texts.iter().any(|text| text.contains("Repository rules")));
         assert_eq!(blocks, 0);
