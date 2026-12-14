@@ -189,7 +189,7 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
                         let (rect, marker) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
                         let glyph = ui.painter().layout_no_wrap(icons::KEYBOARD.into(), egui::FontId::proportional(18.0), text_color);
                         ui.painter().galley(rect.center() - glyph.mesh_bounds.center().to_vec2(), glyph, text_color);
-                        marker.on_hover_text(crate::tr!("Direkt steuerbar"));
+                        marker.on_hover_text(crate::tr!("Nimmt Prompts an"));
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), title);
                     });
                 } else {
@@ -209,7 +209,7 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
             }
         })
     }).inner;
-    let mut label = if steerable { format!("{name} · {}", crate::tr!("Direkt steuerbar")) } else { name.into() };
+    let mut label = if steerable { format!("{name} · {}", crate::tr!("Nimmt Prompts an")) } else { name.into() };
     if key == "direct" { label.push_str(&format!(" · {state}")); }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label.as_str()));
     response

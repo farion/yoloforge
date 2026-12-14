@@ -168,13 +168,9 @@ async fn deliver_followup(client: &OpenCodeClient, session: &str, next: &QueuedS
             && (input.files.is_empty() || payload["metadata"]["factory_files"] == files_digest(&input.files)),
             "Queued OpenCode prompt differs");
     } else {
-        // Native steer is delivered before the next model call, without
-        // interrupting the current model/tool step. queue would wait for the
-        // entire turn to finish and is too late for a between-prompt.
-        client.prompt_with_materialized_files(session, &id, prompt, &input.images, &input.files, false).await?;
+        // A normal follow-up starts after the current turn, not between its model calls.
+        client.prompt_with_materialized_files(session, &id, prompt, &input.images, &input.files, true).await?;
     }
-    // Also upgrade already-admitted legacy queue items without resubmitting.
-    steer_followup(client,session,input.request_id).await?;
     Ok(())
 }
 
@@ -1631,7 +1627,7 @@ mod tests {
     };
 
     #[tokio::test]
-    async fn followup_steers_at_next_model_boundary_without_interrupting_or_duplicate_admission() {
+    async fn followup_queues_by_default_and_only_explicit_steering_promotes_it() {
         use axum::{extract::Path, http::StatusCode, routing::{get, patch, post}};
         let dir = tempfile::tempdir().unwrap();
         let input = factory_protocol::PromptSession {
@@ -1641,7 +1637,6 @@ mod tests {
         };
         let id = queued_prompt_message_id(input.request_id);
         let projected = Arc::new(std::sync::Mutex::new(None::<serde_json::Value>));
-        let legacy = projected.clone();
         let inbox = projected.clone();
         let update_inbox = projected.clone();
         let interrupts = Arc::new(AtomicUsize::new(0));
@@ -1673,14 +1668,14 @@ mod tests {
             }))
             .route("/api/session/ses_test/prompt", post(move |Json(body): Json<serde_json::Value>| async move {
                 assert_eq!(body["id"], expected);
-                assert_eq!(body["delivery"], "steer");
+                assert_eq!(body["delivery"], "queue");
                 assert_eq!(body["files"].as_array().unwrap().len(), 1);
                 assert_eq!(body["files"][0]["name"], "notes.txt");
                 assert!(body["text"].as_str().unwrap().contains("00.mkv"));
                 assert!(body["metadata"]["factory_files"].is_string());
                 let mut inbox = projected.lock().unwrap();
                 assert!(inbox.is_none(), "An admitted prompt must not be submitted again");
-                *inbox = Some(json!({"type":"user","id":expected,"delivery":"steer","payload":body}));
+                *inbox = Some(json!({"type":"user","id":expected,"delivery":"queue","payload":body}));
                 StatusCode::SERVICE_UNAVAILABLE
             }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1694,15 +1689,17 @@ mod tests {
         let prompt = crate::input_files::prepare(dir.path(), command, &next.input.prompt, &next.input.files).unwrap();
         assert!(deliver_followup(&client, "ses_test", &next, &prompt).await.is_err());
         deliver_followup(&client, "ses_test", &next, &prompt).await.unwrap();
-        // Backwards compatibility: an old pending queue entry is promoted,
-        // without repeating its POST and without interrupting native execution.
-        legacy.lock().unwrap().as_mut().unwrap()["delivery"]=json!("queue");
+        let inbox = client.session_items("ses_test", "inbox").await.unwrap();
+        assert_eq!(inbox[0]["delivery"], "queue");
+        assert_eq!(inbox[1]["delivery"], "queue", "Retrying normal Send must not promote the prompt");
+        // Explicit steering remains separate from the prompt box's normal Send.
         assert!(steer_followup(&client, "ses_test", next.input.request_id).await.is_err());
         steer_followup(&client, "ses_test", next.input.request_id).await.unwrap();
+        deliver_followup(&client, "ses_test", &next, &prompt).await.unwrap();
         let inbox = client.session_items("ses_test", "inbox").await.unwrap();
         assert_eq!(inbox[0]["delivery"], "queue", "The other prompt retains its normal delivery");
         assert_eq!(inbox[1]["delivery"], "steer");
-        assert_eq!(interrupts.load(Ordering::SeqCst), 0, "Neither Enter nor legacy promotion may interrupt");
+        assert_eq!(interrupts.load(Ordering::SeqCst), 0, "Neither Send nor explicit steering may interrupt");
         server.abort();
     }
 

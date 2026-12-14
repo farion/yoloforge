@@ -1,5 +1,5 @@
 <resources>
-    <string name="project_agent_steerable">Direkt steuerbar</string>
+    <string name="project_agent_steerable">Nimmt Prompts an</string>
     <string name="project_agent_direct_description">Zeigt die arbeitenden Directs dieses Projekts.</string>
     <string name="project_agent_loading">Wird geladen …</string>
     <string name="project_agent_load_failed">Agenten konnten nicht geladen werden.</string>
