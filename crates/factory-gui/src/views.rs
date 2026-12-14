@@ -1938,7 +1938,6 @@ impl App {
             manual.retain(|d| manual_archived(d) == self.sessions_closed
                 && (needle.is_empty()
                     || crate::directs::title(&s, d).to_lowercase().contains(&needle)
-                    || crate::tr!("Manuelle Session").to_lowercase().contains(&needle)
                     || d.selection.as_ref().is_some_and(|selection| s.runners.iter()
                         .any(|r| r.id == selection.runner_id && r.name.to_lowercase().contains(&needle)))));
         }

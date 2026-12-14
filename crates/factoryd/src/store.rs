@@ -932,6 +932,7 @@ impl Store {
                     titles.insert(id, title);
                 }
             }
+            titles.extend(directs::session_titles(&tx,None)?);
             titles
         };
         let session_activity_unix_ms = {

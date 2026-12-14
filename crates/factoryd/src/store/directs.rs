@@ -2,6 +2,44 @@ use super::*;
 use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
 
+// Project a title from the root turn, not from the latest prompt. The same
+// projection feeds list search and both list/detail reads without storing a copy.
+pub(super) const TITLE_JOIN: &str = "LEFT JOIN LATERAL (
+    SELECT COALESCE(native.title,
+        CASE WHEN char_length(prompt_text.value)>80 THEN left(prompt_text.value,79)||'…'
+             ELSE COALESCE(NULLIF(prompt_text.value,''),'Attachments') END) AS title
+    FROM commands c JOIN command_agents a ON a.command_id=c.id
+    LEFT JOIN command_progress progress ON progress.command_id=c.id
+    CROSS JOIN LATERAL (SELECT btrim(regexp_replace(
+        factory_native_text(COALESCE(a.user_prompt_utf8,a.prompt_utf8)),
+        '[[:space:][:cntrl:]]+', ' ', 'g')) AS value) prompt_text
+    LEFT JOIN LATERAL (
+        SELECT btrim(e.session_title) AS title
+        FROM command_agents turn JOIN excerpts e ON e.command_id=turn.command_id
+        WHERE (turn.command_id=c.id OR turn.continuation_root=c.id)
+            AND NULLIF(btrim(e.session_title),'') IS NOT NULL
+            AND btrim(e.session_title) <> 'Factory '||c.id
+            AND btrim(e.session_title) !~ '^New session( - [0-9]{4}-[0-9]{2}-[0-9]{2}T.*)?$'
+        ORDER BY e.captured_ms DESC, e.command_id DESC LIMIT 1
+    ) native ON true
+    WHERE c.id=d.root_command_id AND NOT d.release_agent AND (
+        c.state='succeeded' OR progress.phase IN ('running','waiting_input','finalizing','succeeded')
+        OR EXISTS(SELECT 1 FROM excerpt_messages m WHERE m.command_id=c.id AND m.kind='user')
+    )
+) direct_title ON true";
+
+pub(super) fn session_titles(tx: &Transaction<'_>, ids: Option<&[String]>) -> Result<std::collections::BTreeMap<String, String>> {
+    if ids.is_some_and(|ids| ids.is_empty()) { return Ok(Default::default()); }
+    let rows = tx.prepare(&format!("SELECT d.root_command_id,direct_title.title
+        FROM directs d {TITLE_JOIN} WHERE NOT d.deleted AND direct_title.title IS NOT NULL
+            AND ($1::text[] IS NULL OR d.id=ANY($1::text[]))"))?
+        .query_map([ids.map(<[String]>::to_vec)], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    rows.map(|row| {
+        let (root, title) = row?;
+        Ok((agent_session_id(root.parse().map_err(|_| StoreError::Internal)?), title))
+    }).collect()
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Turn {
     pub prompt: String,

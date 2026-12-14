@@ -76,6 +76,14 @@ final class IntentFlow {
         }).get(id);
     }
     static String field(JSONObject object,String key){return object==null||object.isNull(key)?"":object.optString(key);}
+
+    String directTitle(JSONObject direct){
+        if(direct.optBoolean("release_agent"))return "Projekt-Engineer";
+        String root=field(direct,"root_command_id");
+        if(root.isEmpty())return "Manuelle Session";
+        String title=field(snapshot.optJSONObject("session_titles"),"ses_factory_"+root.replace("-","")).trim();
+        return title.isEmpty()||title.equals("Factory "+root)?"Manuelle Session":title;
+    }
     static String visibleRoutingNote(JSONObject ticket){
         String note=field(ticket,"routing_note");
         return DISCUSSION_OPEN_NOTE.equals(note)||"Entwurf — noch nicht freigegeben".equals(note)?"":note;

@@ -484,6 +484,11 @@ impl SessionTab {
 
     pub(crate) fn display_title(&self, snapshot: Option<&Snapshot>) -> Cow<'_, str> {
         if self.merger {return Cow::Borrowed(&self.title);}
+        if let Some(id) = self.direct_id {
+            return snapshot.and_then(|s| s.directs.iter().find(|direct| direct.id == id)
+                .map(|direct| Cow::Owned(crate::directs::title(s, direct))))
+                .unwrap_or(Cow::Borrowed(&self.title));
+        }
         snapshot.and_then(|snapshot| self.intent_title(snapshot))
             .map_or_else(|| Cow::Borrowed(self.intent_caption.as_deref().unwrap_or(&self.title)), Cow::Owned)
     }

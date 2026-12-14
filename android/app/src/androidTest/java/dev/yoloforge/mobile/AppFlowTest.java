@@ -595,12 +595,13 @@ public final class AppFlowTest {
 
             selectDemo();click("Navigation öffnen");click("Directs");
             assertFilterTabs(0,"Offen (5)","Archiviert (8)");
-            assertIntentPill("Neues Direct","DEMO-D1: Bereit für Prompt",FactoryStyle.BLUE);
-            sample.getJSONArray("directs").getJSONObject(0).put("state","archived");
+            assertIntentPill("Manuelle Session","DEMO-D1: Bereit für Prompt",FactoryStyle.BLUE);
+            sample.getJSONArray("directs").getJSONObject(0).put("state","archived").put("root_command_id","direct-run");
+            sample.put("session_titles",new JSONObject().put("ses_factory_directrun","Suche verbessern"));
             factory.reply(SNAPSHOT,200,reply.toString());
             click("Archiviert (8)");
             assertFilterTabs(1,"Offen (5)","Archiviert (8)");
-            assertIntentPill("Neues Direct","DEMO-D1: Archiviert",FactoryStyle.MUTED);
+            assertIntentPill("Suche verbessern","DEMO-D1: Archiviert",FactoryStyle.MUTED);
             sample.getJSONArray("directs").getJSONObject(0).put("state","open");
             factory.reply(SNAPSHOT,200,reply.toString());
             click("Offen (5)");
