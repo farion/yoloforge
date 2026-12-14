@@ -1007,7 +1007,17 @@ impl Dialog {
             if !close {
                 close = settings.overlay(ctx, app);
             }
-        } else if matches!(self, Self::Task(task) if task.is_transferring(app))
+         } else if matches!(self, Self::FactorySettings) {
+            if let Some(mut settings) = app.factory_settings.take() {
+                if !close && !settings.confirmation_open() && (header_close || response.should_close()) {
+                    close = settings.request_close(app);
+                }
+                if !close {
+                    close = settings.overlay(ctx, app);
+                }
+                app.factory_settings = Some(settings);
+            }
+         } else if matches!(self, Self::Task(task) if task.is_transferring(app))
             || matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
         {
             design::dialog_loading_overlay(&response.response, frame.corner_radius);

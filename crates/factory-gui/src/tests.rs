@@ -12015,10 +12015,18 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     app.open_session(app.settings.project.unwrap(), command);
     let ctx = app.backend.context().clone();
-    let frame = |app: &mut App| ctx.run(egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 700.0))),
-        ..Default::default()
-    }, |ctx| app.draw_shell(ctx));
+    let time = std::cell::Cell::new(0.0);
+    let draw = |app: &mut App, events| {
+        time.set(time.get() + 0.25);
+        ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 700.0))),
+            events, time: Some(time.get()), ..Default::default()
+        }, |ctx| {
+            app.draw_shell(ctx);
+            crate::conversation::show_transcript_dialog(ctx);
+        })
+    };
+    let frame = |app: &mut App| draw(app, vec![]);
     let _ = frame(&mut app);
     let _ = frame(&mut app);
     let (dots, active) = opencode_indicator(&ctx);
@@ -12056,10 +12064,27 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
     assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
         if dots.contains_rect(rect.rect) && rect.rect.size() == egui::Vec2::splat(3.0)
             && rect.fill == egui::Color32::from_rgb(48, 64, 102))).count(), 8);
-    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|s| s.contains("ChatGPT hat keinen Model-Stream geliefert")), "{text:?}");
-    assert!(text.iter().any(|s| s.contains("RAW_GATEWAY_JSON")),"Original native errors remain readable: {text:?}");
+    assert!(!text.iter().any(|s| s.contains("RAW_GATEWAY_JSON")), "{text:?}");
     assert!(!text.iter().any(|s| s.contains("Noch kein Nachrichtentext") || s.contains("Ausführung mit Fehler beendet")));
+
+    let click_label = |app: &mut App, output: &egui::FullOutput, label: &str| {
+        let (pos, clip) = output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some((t.pos + t.galley.size() * 0.5, s.clip_rect)),
+            _ => None,
+        }).unwrap_or_else(|| panic!("Missing {label}"));
+        assert!(clip.contains(pos), "{label}: {pos:?} outside {clip:?}");
+        for event in click_events(pos) { draw(app, vec![event]); }
+        frame(app)
+    };
+    let expanded = click_label(&mut app, &output, crate::tr!("OpenCode-Details"));
+    let details = click_label(&mut app, &expanded, crate::tr!("Technische Details öffnen"));
+    let mut text = vec![];
+    for shape in details.shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|s| s == crate::tr!("Technische Details")), "{text:?}");
+    assert!(text.iter().any(|s| s.contains("Model provider rejected the request (HTTP 200)")), "{text:?}");
+    assert!(text.iter().any(|s| s.contains("RAW_GATEWAY_JSON")), "Original native errors remain readable: {text:?}");
 }
 
 #[test]

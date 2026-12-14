@@ -917,12 +917,19 @@ mod tests {
             level: factory_protocol::TaskHistoryLevel::Success, command_id: None, factory_order: None,
             log: Some(log.clone()),
         });
+        let time = std::cell::Cell::new(0.0);
         let draw = |events| {
+            time.set(time.get() + 0.25);
             ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
-                egui::vec2(520.0, 800.0))), events, ..Default::default() }, |ctx| {
+                egui::vec2(520.0, 800.0))), events, time: Some(time.get()), ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| { step.show(ui); });
                 crate::conversation::show_transcript_dialog(ctx);
             })
+        };
+        let text = |output: egui::FullOutput| {
+            let mut lines = Vec::new();
+            for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut lines); }
+            lines
         };
         let click = |widget| {
             let pos = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(widget))).unwrap().center();
@@ -935,11 +942,14 @@ mod tests {
         draw(vec![]);
         assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-factory-full-log-link"))).is_none());
         click("test-factory-step-header");
-        for _ in 0..3 { draw(vec![]); }
+        let preview = text(draw(vec![]));
+        assert!(preview.iter().any(|line| line == crate::tr!("… Vollständiges Log anzeigen")));
+        assert!(!preview.iter().any(|line| line.contains("End of recorded output")));
         click("test-factory-full-log-link");
-        let (title, displayed) = ctx.data(|d|d.get_temp::<(String,String)>(egui::Id::new("factory-step-full-log"))).unwrap();
-        assert!(title.ends_with("Git Merge abgeschlossen"));
-        assert_eq!(displayed, log);
+        let dialog = text(draw(vec![]));
+        assert!(dialog.iter().any(|line| line == crate::tr!("Factory-Log")), "{dialog:?}");
+        assert!(dialog.iter().any(|line| line.ends_with("Git Merge abgeschlossen")), "{dialog:?}");
+        assert!(dialog.iter().any(|line| line == &log), "{dialog:?}");
     }
 
     #[test]
