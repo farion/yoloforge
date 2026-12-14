@@ -607,8 +607,8 @@ fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loadi
         assert_eq!(visible, bounds);
         assert_eq!(indicator.center(), bounds.center());
 
-        let message = "Orchestrator prüft";
-        let details = "Erste Zeile\nZweite Zeile";
+        let message = "Titel erzeugt: Build reparieren";
+        let details = "Titel: Build reparieren\nRunner: Büro-Runner";
         log.page = Some(TaskHistoryPage { entries: vec![TaskHistoryEntry {
             sequence: 1, created_unix_ms: 0, message: message.into(), level: TaskHistoryLevel::Info,
             command_id: None, factory_order: None, log: Some(details.into()),

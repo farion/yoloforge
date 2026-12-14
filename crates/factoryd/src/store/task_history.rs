@@ -324,8 +324,19 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
             _ => None,
         },
         "command.created" | "command.updated" => {
+            // Runner acceptance alone says nothing about what the Orchestrator checked.
+            if matches!(row.agent_role.as_deref(), Some("orchestrator" | "orchestrator-question")) {
+                return match row.entity_state.as_deref()? {
+                    "pending" => line("Orchestrator eingereiht", Info),
+                    "succeeded" => line("Orchestrator-Lauf abgeschlossen", Success),
+                    "failed" => match row.reason.as_deref() {
+                        Some(reason) => line(&format!("Orchestrator-Lauf fehlgeschlagen: {reason}"), Error),
+                        None => line("Orchestrator-Lauf fehlgeschlagen", Error),
+                    },
+                    _ => None,
+                };
+            }
             let labels = match row.agent_role.as_deref() {
-                Some("orchestrator" | "orchestrator-question") => Some(("Orchestrator eingereiht", "Orchestrator prüft", "Orchestrator-Lauf abgeschlossen", "Orchestrator-Lauf fehlgeschlagen")),
                 Some("reviewer") => Some(("Reviewer eingereiht", "Reviewer prüft", "Reviewer-Lauf abgeschlossen", "Reviewer-Lauf fehlgeschlagen")),
                 Some(APPROVED_PUBLICATION_ROLE) => Some(git_merge_labels()),
                 Some(MERGER_ROLE) if row.direct_merge == Some(true) => Some(git_merge_labels()),
@@ -471,6 +482,31 @@ mod tests {
         assert_eq!(title_event_log(&row).as_deref(), Some("Titel: Build reparieren\nRunner: Büro-Runner"));
         row.title_routing_reason = Some("Keine passende Session".into());
         assert_eq!(title_event_log(&row).as_deref(), Some("Titel: Build reparieren\nRunner: Büro-Runner\nRouting-Grund: Keine passende Session"));
+    }
+
+    #[test]
+    fn stateless_orchestrator_history_omits_runner_acceptance_but_keeps_concrete_outcomes() {
+        let mut row = history_row();
+        for role in ["orchestrator", "orchestrator-question"] {
+            row.agent_role = Some(role.into());
+            row.entity_state = Some("accepted".into());
+            for kind in ["command.created", "command.updated"] {
+                row.kind = kind.into();
+                for phase in [None, Some("running"), Some("succeeded")] {
+                    row.agent_phase = phase.map(str::to_owned);
+                    assert_eq!(summarize(&row), None);
+                }
+            }
+            row.entity_state = Some("failed".into());
+            row.reason = Some("Runner nicht erreichbar".into());
+            assert_eq!(summarize(&row), Some((
+                "Orchestrator-Lauf fehlgeschlagen: Runner nicht erreichbar".into(),
+                TaskHistoryLevel::Error,
+            )));
+        }
+        row.kind = "task.routing".into();
+        row.reason = Some("Orchestrator: neue Session. Keine passende Session vorhanden.".into());
+        assert_eq!(summarize(&row).unwrap().0, row.reason.unwrap());
     }
 
     #[test]
