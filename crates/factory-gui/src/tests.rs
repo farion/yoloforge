@@ -2263,17 +2263,42 @@ fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click()
         assert!(!command_waits_for_answer(&snapshot,command));
         assert!(!session_status(&snapshot,command).contains("Antwort"));
         let ctx=egui::Context::default();
-        let output=ctx.run(egui::RawInput::default(),|ctx|{
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        let render=|events|ctx.run(egui::RawInput { events, ..Default::default() },|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|crate::conversation::question(ui,&question,None));
         });
+        let output=render(vec![]);
         assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Vec(shapes) if matches!(
             shapes.as_slice(), [egui::Shape::Rect(background), egui::Shape::Rect(marker)]
             if marker.fill == crate::app::PURPLE && marker.rect.left_top() == background.rect.left_top()
                 && marker.rect.bottom() == background.rect.bottom()
         ))));
-        let text=output.shapes.iter().filter_map(|s|match &s.shape {
+        let transcript_text=|frame: &egui::FullOutput|frame.shapes.iter().filter_map(|s|match &s.shape {
             egui::Shape::Text(t)=>Some(t.galley.job.text.as_str()),_=>None,
         }).collect::<Vec<_>>().join("\n");
+        let text=transcript_text(&output);
+        assert!(text.contains(factory_handoff_status(&question)));
+        if !note.is_empty() { assert!(text.contains(note)); }
+        assert!(!text.contains("call_native"));
+        assert!(!text.contains("decision:"));
+        assert!(!text.contains("Berechtigung"));
+        assert!(!text.contains("Antwort gespeichert"));
+
+        let pos=output.shapes.iter().find_map(|s|match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == crate::tr!("OpenCode-Details") =>
+                Some(t.pos + t.galley.rect.center().to_vec2()),
+            _ => None,
+        }).expect("Handoff details disclosure");
+        let click=||{
+            render(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true,false] {
+                render(vec![egui::Event::PointerButton {
+                    pos, button:egui::PointerButton::Primary, pressed, modifiers:egui::Modifiers::NONE,
+                }]);
+            }
+            transcript_text(&render(vec![]))
+        };
+        let text=click();
         assert!(text.contains(factory_handoff_status(&question)));
         if !note.is_empty() { assert!(text.contains(note)); }
         assert!(text.contains("action: factory_handoff"));
@@ -2285,8 +2310,9 @@ fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click()
             assert!(!text.contains("decision:"));
         }
         assert!(!text.contains("\"action\":"));
-        assert!(!text.contains("Berechtigung"));
-        assert!(!text.contains("Antwort gespeichert"));
+        let text=click();
+        assert!(!text.contains("call_native"));
+        assert!(text.contains(factory_handoff_status(&question)));
     }
 }
 
