@@ -30,6 +30,7 @@ mod local_mcp;
 mod repo_skills;
 mod factory_skills;
 mod heartbeat;
+mod health;
 mod presence;
 mod publication;
 mod project_sync;
@@ -163,7 +164,7 @@ async fn report(
                 snapshot,
                 bytes,
             )
-            .await?;
+            .await.with_context(|| format!("Uploading snapshot bundle for command {}", record.command.id))?;
         anyhow::ensure!(
             receipt.sha256 == checkpoint.bundle_sha256 && receipt.bytes == checkpoint.bundle_bytes,
             "Factory bundle receipt differs"
