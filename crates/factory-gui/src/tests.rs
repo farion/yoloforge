@@ -5586,7 +5586,7 @@ fn header_shows_connection_attempts_and_live_server_details() {
 
     let mut app = fixture();
     let ctx = app.backend.context().clone();
-    app.server = "https://yoloforge.trigon-media.com:443/subpath".into();
+    app.server = "https://yoloforge.trigon-media.com:443".into();
     let draw = |app: &mut App| ctx.run(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -5618,38 +5618,40 @@ fn header_shows_connection_attempts_and_live_server_details() {
     assert!(has_status(&output, "Factory"));
     assert!(has_status(&output, "v0.1.12"));
     let snapshot = app.snapshot.as_deref().unwrap().clone();
+    let connecting = "Verbinde ... yoloforge.trigon-media.com";
+    app.backend.use_manual_snapshots_for_test();
+    app.backend.connect(&app.server, &"x".repeat(32)).unwrap();
     app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
     app.receive();
-    let output = draw(&mut app);
-    assert!(has_status(&output, "Offline"));
-
-    let connecting = "Verbinde ... yoloforge.trigon-media.com";
-    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
-    app.receive();
-    let output = draw(&mut app);
-    assert!(has_status(&output, connecting));
+    assert!(has_status(&draw(&mut app), connecting));
     crate::i18n::set_language(crate::i18n::Language::English);
     assert!(has_status(&draw(&mut app), "Connecting ... yoloforge.trigon-media.com"));
     crate::i18n::set_language(crate::i18n::Language::German);
 
-    app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
-    app.receive();
-    let output = draw(&mut app);
-    assert!(has_status(&output, "Offline"));
+    for error in ["Server nicht erreichbar", "Zeitüberschreitung"] {
+        app.backend.emit_for_test(Event::Snapshot(Err(error.into())));
+        app.receive();
+        assert!(has_status(&draw(&mut app), connecting));
+        assert!(!app.online, "Cached data must not enable online actions");
+    }
 
-    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
-    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
     app.receive();
     let output = draw(&mut app);
     assert!(!app.connecting);
     assert!(has_status(&output, "v0.1.12"));
 
     app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
-    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
     app.receive();
-    assert!(app.connecting);
-    // An attempt queued before disconnect must not change the header afterward.
-    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+    assert!(has_status(&draw(&mut app), connecting));
+    app.backend.emit_for_test(Event::SnapshotAuthRejected("HTTP 401".into()));
+    app.receive();
+    assert!(!app.connection_active());
+    assert!(has_status(&draw(&mut app), "Offline"));
+
+    app.connect(app.server.clone(), "x".repeat(32)).unwrap();
+    // A snapshot queued before disconnect must not change the header afterward.
+    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
     app.disconnect();
     app.receive();
     let output = draw(&mut app);

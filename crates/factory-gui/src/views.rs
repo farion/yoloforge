@@ -323,7 +323,8 @@ impl App {
         crate::tab_activity::poll(self, ctx);
         if !self.online {
             self.enter_offline_mode();
-            if !self.connecting && !self.available_projects().iter().any(|p| Some(p.id) == self.settings.project) {
+            if (!self.connecting || self.error.is_some())
+                && !self.available_projects().iter().any(|p| Some(p.id) == self.settings.project) {
                 let first = self.available_projects().first().map(|p| p.id);
                 self.set_project(first);
             }
@@ -4527,8 +4528,8 @@ mod tests {
         use crate::backend::Event;
         let mut app = crate::tests::fixture();
         app.online = false;
-        app.snapshot = None;
-        app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+        app.backend.use_manual_snapshots_for_test();
+        app.connect("https://factory.example".into(), "x".repeat(32)).unwrap();
         app.backend.emit_for_test(Event::Snapshot(Err("test connection timeout".into())));
         app.receive();
         app.log_source = Some(LogSource::Gui);

@@ -99,7 +99,6 @@ pub enum Event {
     NotificationRead(u64, Box<Event>),
     UnreadNotifications(Result<NotificationPage, String>, bool),
     SessionExecution(CommandId, CommandId, Result<RunnerCommand, String>),
-    ConnectionAttemptStarted,
     Snapshot(Result<Snapshot, String>),
     SnapshotAuthRejected(String),
     SnapshotPeer(Option<std::net::IpAddr>),
@@ -395,9 +394,6 @@ impl Backend {
                     }
                 }
                 first = false;
-                if !online {
-                    sender.send(Event::ConnectionAttemptStarted);
-                }
                 let query = scope.borrow_and_update().clone();
                 if query.q!=search_query {
                     search_query=query.q.clone();

@@ -1901,10 +1901,12 @@ mod tests {
         let queued = card(&s, &s.tickets[0]);
         assert_eq!(queued.status_label(&s), TicketState::IntegrationQueued.label_de());
         assert_eq!(queued.color(&s), crate::app::PURPLE);
-        for (page,color) in [(Page::Tasks,BLUE),(Page::Merger,crate::app::PURPLE)] {
-            assert_eq!(crate::views::project_navigation_badges(&s, s.tickets[0].project_id, page).0,
-                [(1, color)], "{page:?}");
-        }
+        let project = s.tickets[0].project_id;
+        // The Intents navigation counts drafts only, not queued integrations.
+        assert_eq!(crate::views::project_navigation_badges(&s, project, Page::Tasks),
+            (vec![], String::new()));
+        assert_eq!(crate::views::project_navigation_badges(&s, project, Page::Merger).0,
+            [(1, crate::app::PURPLE)]);
     }
 
     #[test]
