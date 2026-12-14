@@ -1018,7 +1018,8 @@ impl Store {
             agent_progress: None,
             created_unix_ms: super::super::unix_ms(),
         };
-        if role == factory_protocol::directs::ROLE && value.kind == CommandKind::PrepareWorkspace {
+        if value.kind == CommandKind::PrepareWorkspace && (role == factory_protocol::directs::ROLE
+            || matches!(role, "" | "implementer") && !owner.ticket_ids.is_empty()) {
             value.agent_progress = Some(factory_protocol::directs::startup_progress(&value, "runner", ""));
         }
         if !deferred {

@@ -13,4 +13,6 @@ Die Logzeilen `direct_start` enthalten IDs und Zeitpunkte, aber keinen Prompt, k
 | Native Zustellung | `native_ms − sent.at_ms`; fehlt der native Zeitstempel, ist `delivered.observed_ms` der spätere Eingang der Bestätigung beim Runner und damit eine Obergrenze. |
 | Anzeigeverzögerung | `visible.at_ms − delivered.observed_ms`: Zeit ab bestätigter Nachricht bis zum Status in der UI-Datenansicht. Dies umfasst Factory-Rückmeldung und Client-Aktualisierung, nicht das Zeichnen des nächsten Frames. |
 
+Für die Übergabe vom Git-Auftrag an den Agent-Auftrag zusätzlich `pickup.pickup_ms` des Agent-Auftrags minus `workspace_result.at_ms` vergleichen (gleicher `stream`). Das schließt die Ergebnismeldung an die Factory ein. Sobald sie bestätigt ist, fragt der Runner einmal sofort nach dem passenden Agent-Auftrag, noch vor Archivpflege und anderen Hintergrundarbeiten. Ist kein passender Auftrag freigegeben, läuft die normale Planung weiter.
+
 Für Differenzen zwischen Geräten müssen deren Uhren synchronisiert sein. Die Logpunkte lassen sich unabhängig von den sichtbaren Startschritten auswerten: Kurze Schritte dürfen ausfallen, weil Statusmeldungen zusammengefasst werden und die Arbeit nicht auf die Anzeige wartet.

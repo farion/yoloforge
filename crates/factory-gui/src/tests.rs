@@ -4761,6 +4761,39 @@ fn task_pill_reflects_orchestration_before_worker_execution() {
 }
 
 #[test]
+fn implementation_startup_labels_follow_the_assigned_command_only() {
+    let app = fixture();
+    let mut snapshot = (*app.snapshot.unwrap()).clone();
+    snapshot.questions.clear();
+    let ticket = &mut snapshot.tickets[0];
+    ticket.status = TicketState::ImplementationPreparing;
+    let cmd = &mut snapshot.commands[0];
+    ticket.execution_command = Some(cmd.id);
+    cmd.kind = CommandKind::PrepareWorkspace;
+    cmd.state = CommandState::Pending;
+    cmd.agent_progress = None;
+    assert_eq!(implementation_startup_label(&snapshot, &snapshot.tickets[0]).as_deref(), Some(crate::tr!("Warte auf Runner")));
+    let cmd = &mut snapshot.commands[0];
+    cmd.state = CommandState::Accepted;
+    cmd.agent_progress = Some(factory_protocol::directs::startup_progress(cmd, "fetch", ""));
+    assert_eq!(implementation_startup_label(&snapshot, &snapshot.tickets[0]).as_deref(), Some(crate::tr!("Aktualisiere Git-Stand")));
+    let cmd = &mut snapshot.commands[0];
+    cmd.kind = CommandKind::RunAgent;
+    cmd.agent_spec.as_mut().unwrap().role = "implementer".into();
+    cmd.agent_progress = Some(factory_protocol::directs::startup_progress(cmd, "mcp_wait", "GitHub"));
+    snapshot.tickets[0].status = TicketState::InProgress;
+    assert_eq!(implementation_startup_label(&snapshot, &snapshot.tickets[0]), Some(crate::tr!("Warte auf MCP: {}", "GitHub")));
+    snapshot.tickets[0].status = TicketState::ImplementationWaitingRunner;
+    assert_eq!(implementation_startup_label(&snapshot, &snapshot.tickets[0]), None);
+    snapshot.tickets[0].status = TicketState::InProgress;
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    assert_eq!(implementation_startup_label(&snapshot, &snapshot.tickets[0]), None);
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Starting;
+    snapshot.tickets[0].execution_command = Some(CommandId::new());
+    assert_eq!(implementation_startup_label(&snapshot, &snapshot.tickets[0]), None);
+}
+
+#[test]
 fn abbreviated_question_shows_loading_not_an_unsupported_format() {
     let app=fixture();
     let mut question=app.snapshot.as_ref().unwrap().questions[0].clone();

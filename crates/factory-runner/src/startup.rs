@@ -49,7 +49,7 @@ impl Updates {
     pub fn new(client: &FactoryClient, registration: RegistrationId, command: &RunnerCommand) -> Self {
         let enabled = match command.kind {
             CommandKind::PrepareWorkspace => directs::startup_step(command.agent_progress.as_ref()).is_some(),
-            CommandKind::RunAgent => command.agent_spec.as_ref().is_some_and(|s| directs::is_manual_role(&s.role)),
+            CommandKind::RunAgent => directs::reports_agent_startup(command),
             _ => false,
         };
         if !enabled { return Self::default(); }
