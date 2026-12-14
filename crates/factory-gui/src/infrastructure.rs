@@ -1119,12 +1119,17 @@ mod tests {
         }];
         crate::dialogs::RunnerEditor::open(&mut app, id, "Laptop".into(), "Online".into());
         let ctx = app.backend.context().clone();
-        let output = ctx.run(egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1360.0, 900.0))),
-            ..Default::default()
-        }, |ctx| app.draw_shell(ctx));
+        let render = |app: &mut App| ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1360.0, 900.0))),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+        let _ = render(&mut app); // Modal sizing pass.
+        let output = render(&mut app);
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(text) if text.galley.job.text == "Snapshot upload failed: HTTP 500")));
+            egui::Shape::Text(text) if text.galley.job.text == "Snapshot upload failed: HTTP 500")),
+            "Visible text: {:?}", output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(&text.galley.job.text), _ => None,
+            }).collect::<Vec<_>>());
     }
 
     #[test]
