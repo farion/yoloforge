@@ -522,6 +522,12 @@ mod tests {
                 archives_may_be_incomplete: false,
             }).unwrap().to_string(),
         };
+        // A rejected plan must leave the record saveable, including on the
+        // next poll after an optional Direct snapshot failed.
+        let invalid = CheckpointSpec { context: String::new(), ..spec.clone() };
+        assert!(capture(&journal, &mut record, &args, &invalid).is_err());
+        assert!(record.checkpoint.is_none());
+        journal.save(&record).unwrap();
         let result = capture(&journal, &mut record, &args, &spec).unwrap();
         assert!(result.manifest_path.is_empty());
         assert!(!Path::new(&result.bundle_path).parent().unwrap().join("manifest.json").exists());
@@ -561,6 +567,32 @@ mod tests {
         );
         assert!(!imported.join("deleted").exists());
         assert!(!imported.join("ignored").exists());
+        // Exercise the real Direct preview -> portable snapshot path against
+        // the relational journal, then replay it from a freshly opened journal.
+        let mut direct = cmd.clone();
+        direct.id = CommandId::new();
+        direct.kind = CommandKind::Agent;
+        direct.agent_spec = Some(serde_json::from_value(serde_json::json!({
+            "role": factory_protocol::directs::ROLE,
+            "prompt": "Factory instructions",
+            "user_prompt": "Keep these edits",
+            "profile": ExecutionProfile::default()
+        })).unwrap());
+        let mut direct_record = journal.receive(direct.clone()).unwrap();
+        crate::publication::prepare_for_review(&journal, &direct_record, &args, "Direct").unwrap().unwrap();
+        capture_direct(&journal, &mut direct_record, &args).unwrap();
+        let direct_plan = direct_record.checkpoint.as_ref().unwrap();
+        let context: CheckpointContext = serde_json::from_str(&direct_plan.spec.context).unwrap();
+        assert_eq!(context.goal, "Keep these edits");
+        assert_eq!(context.project_id, project);
+        assert_eq!(context.stream_id, stream);
+        assert_eq!(context.branch, cmd.workspace_spec.as_ref().unwrap().branch);
+        let artifact = direct_plan.artifact.clone().unwrap();
+        assert!(!bundle_bytes(&artifact).unwrap().is_empty());
+        let reopened = Journal::open(&db, &args.server, runner).unwrap();
+        let mut restored_direct = reopened.record(direct.id).unwrap().unwrap();
+        capture_direct(&reopened, &mut restored_direct, &args).unwrap();
+        assert_eq!(restored_direct.checkpoint.unwrap().artifact, Some(artifact));
         // Automatic transfer uses committed files only and the target has no
         // mapping, clone or access to the source folder.
         let mut automatic = cmd.clone();
