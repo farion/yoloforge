@@ -6,7 +6,10 @@ from pathlib import Path
 import subprocess
 import sys
 
+import preflight
+
 ROOT = Path(__file__).resolve().parents[1]
+POLICY = "full-preflight-and-native-build-v1"
 
 
 def git(*args):
@@ -22,19 +25,18 @@ def main():
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
     proof = common / "yoloforge-release-check.json"
     if args.require:
-        evidence = json.loads(proof.read_text())
-        if evidence.get("commit") != commit or evidence.get("complete") is not True:
+        evidence = json.loads(proof.read_text()) if proof.is_file() else {}
+        if evidence != {"commit": commit, "policy": POLICY, "complete": True}:
             raise SystemExit("Release gate has not passed for " + commit)
         print("Release gate verified:", commit)
         return
     proof.unlink(missing_ok=True)
-    checks = [
-        [sys.executable, str(ROOT / "scripts/preflight.py"), "--commit", commit],
-    ]
-    for check in checks:
-        subprocess.run(check, cwd=ROOT, check=True)
+    status = preflight.check_commit(commit, preflight.SCOPES, None, preflight.check_environment(),
+                                    release_build=True)
+    if status:
+        sys.exit(status)
     # A previous proof never authorizes a different commit.
-    proof.write_text(json.dumps({"commit": commit, "complete": True, "checks": checks}, indent=2) + "\n")
+    proof.write_text(json.dumps({"commit": commit, "policy": POLICY, "complete": True}, indent=2) + "\n")
     print("RELEASE GATE PASSED:", commit, flush=True)
 
 
