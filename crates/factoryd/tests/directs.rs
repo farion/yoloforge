@@ -191,22 +191,6 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
     assert!(preview.ready && !preview.can_adopt);
     assert_eq!(preview.proposal.unwrap().title,"Implement feature");
     assert!(store.finish_direct(direct.id,finish).is_err());
-    for (prompt, draft) in [("Implement feature", false), ("Document feature", true)] {
-        let body = SubmitTaskWithModel { implementer: None, local_mcps: None, submission: SubmitTask {
-            task: SaveTask {request_id:RequestId::new(), id:None, expected_revision:Revision(0),
-                project_id:project.id, requested_session:None, prompt:prompt.into(), images:vec![]},
-             draft, files:vec![], runner_selection:None, include_project_knowledge:Some(false), grill_me:None, edit_token:None,
-        }};
-        let ticket = store.submit_direct_conversion(direct.id, Some(agent.id), false, body.clone()).unwrap();
-        assert_eq!(ticket.status, TicketState::Done);
-        assert!(!ticket.draft && ticket.execution_command.is_none());
-        let replay = store.submit_direct_conversion(direct.id, Some(agent.id), false, body).unwrap();
-        assert_eq!((replay.id, replay.status), (ticket.id, TicketState::Done));
-        let archived = store.intent_archive(project.id, IntentArchiveQuery::default()).unwrap();
-        assert!(archived.rows.iter().any(|row| row.id == ticket.id));
-    }
-    assert_eq!(store.snapshot().unwrap().tickets.len(), 2);
-    assert!(store.pending_direct_discard(runner).unwrap().is_none());
     assert_eq!(store.list_directs(project.id).unwrap()[0].state, DirectState::Open);
     let next = store.prompt_direct(direct.id, PromptDirect {
         request_id: RequestId::new(), prompt: "And now?".into(),
@@ -253,6 +237,31 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
         finish_turn(turn);
     }
     assert!(store.pending(runner).unwrap().is_empty());
+
+    let another = store.create_direct(CreateDirect { request_id: RequestId::new(), project_id: project.id }).unwrap();
+    let submit = |prompt: &str, draft| SubmitTaskWithModel { implementer: None, local_mcps: None, submission: SubmitTask {
+        task: SaveTask { request_id:RequestId::new(), id:None, expected_revision:Revision(0),
+            project_id:project.id, requested_session:None, prompt:prompt.into(), images:vec![] },
+        draft, files:vec![], runner_selection:None, include_project_knowledge:Some(false), grill_me:None, edit_token:None,
+    }};
+    let state = |id| store.list_directs(project.id).unwrap().into_iter().find(|chat| chat.id == id).unwrap().state;
+    assert!(store.submit_direct_conversion(direct.id, None, false, submit(" ", false)).is_err());
+    assert_eq!(state(direct.id), DirectState::Open);
+    assert!(store.snapshot().unwrap().tickets.is_empty());
+    for (id, draft, status) in [(direct.id, false, TicketState::Backlog), (another.id, true, TicketState::Draft)] {
+        let body = submit("Implement feature", draft);
+        let ticket = store.submit_direct_conversion(id, None, false, body.clone()).unwrap();
+        assert_eq!(ticket.status, status);
+        assert_eq!(ticket.draft, draft);
+        assert_eq!(state(id), DirectState::Archived);
+        assert_eq!(store.direct_result_intent(id).unwrap(), Some(ticket.id));
+        let replay = store.submit_direct_conversion(id, None, false, body).unwrap();
+        assert_eq!((replay.id, replay.status), (ticket.id, status));
+        assert!(store.submit_direct_conversion(id, None, false, submit("Duplicate", draft)).is_err());
+    }
+    assert_eq!(store.snapshot().unwrap().tickets.len(), 2);
+    assert!(store.intent_archive(project.id, IntentArchiveQuery::default()).unwrap().rows.is_empty());
+    assert!(store.pending_direct_discard(runner).unwrap().is_none());
 
     let another = store.create_direct(CreateDirect { request_id: RequestId::new(), project_id: project.id }).unwrap();
     let prepare = store.prompt_direct(another.id, PromptDirect {

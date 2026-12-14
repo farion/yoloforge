@@ -4155,12 +4155,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         actions.addView(grillMe,new LinearLayout.LayoutParams(-2,-2));
         if(ticket!=null&&!queued)addDraftDeleteButton(actions,new IntentFlow(snapshot),ticket);
         var preferences=getPreferences(MODE_PRIVATE);
-        boolean converting=direct!=null;
-        IntentSubmitMode[] mode={queued||converting?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
-        if(!queued&&!converting)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
+        IntentSubmitMode[] mode={queued?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
+        if(!queued)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
             if(choice.name().equals(preferences.getString("intent-submit-mode","")))mode[0]=choice;
-        if(!queued&&!converting){
-            Button modePicker=FactoryStyle.button(this,mode[0].label,false);
+        Button submit=FactoryStyle.button(this,mode[0].label,true);
+        if(!queued){
+            Button modePicker=FactoryStyle.button(this,"Modus",false);
             modePicker.setId(R.id.intent_submit_mode);
             modePicker.setTooltipText("Einreichmodus wählen");
             modePicker.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,R.drawable.ic_caret_down,0);
@@ -4173,14 +4173,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
                     menu.getMenu().add(1,choice.ordinal(),0,choice.label).setChecked(mode[0]==choice)
                         .setOnMenuItemClickListener(item->{
-                            mode[0]=choice;modePicker.setText(choice.label);
+                            mode[0]=choice;submit.setText(choice.label);
                             preferences.edit().putString("intent-submit-mode",choice.name()).apply();return true;
                         });
                 menu.getMenu().setGroupCheckable(1,true,true);
                 menu.show();
             });
         }else actions.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
-        Button submit=FactoryStyle.button(this,converting?"Archivieren":queued?IntentSubmitMode.SAVE.label:"Senden",true);
         actions.addView(submit,new LinearLayout.LayoutParams(-2,-2));
         submit.setOnClickListener(v->submitDraft(mode[0]));
     }

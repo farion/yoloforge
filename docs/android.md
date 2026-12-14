@@ -18,6 +18,9 @@ Infrastructure und Log. Die
 Factory-Settings bleiben dem Desktop vorbehalten.
 
 Das blaue **+** rechts neben **Chats** legt einen neuen Chat an. Das blaue **+** rechts neben **Intents** öffnet den Dialog für einen neuen Intent. Die Zähler stehen links davon.
+**Folge-Intent erstellen** im Chat öffnet denselben Dialog mit vorausgefülltem
+Prompt. Erst wenn die Factory den Intent eingereiht oder als Entwurf gespeichert
+hat, archiviert sie den Chat automatisch.
 
 Im App-Block stehen die App-Einstellungen mit den Einstellungen für den Agentenstatus und optionales ntfy. Der letzte Menüpunkt zeigt **Verbunden**, **Verbinde...** oder
 **Nicht verbunden**. Antippen öffnet die Factory-Verbindung mit Serveradresse,

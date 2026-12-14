@@ -791,8 +791,10 @@ impl Store {
         });
          let operation = direct.map(|(id,source,with_changes)|format!("direct.convert/{id}/{}/{with_changes}",source.map_or_else(||"none".into(), |id|id.to_string())));
          let result = self.mutate_with_legacy(b.request_id,operation.as_deref().unwrap_or(if legacy { "task.save" } else if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,legacy_fingerprint.as_ref(),|tx|{
-             if let Some((id,source,with_changes)) = direct { super::directs::validate_conversion(tx,id,b.project_id,source,with_changes)?; }
-             let (status, routing_note) = submission_state(direct.is_some(), submission.draft);
+              let chat = direct.map(|(id,source,with_changes)| {
+                  super::directs::validate_conversion(tx,id,b.project_id,source,with_changes)
+              }).transpose()?;
+              let (status, routing_note) = submission_state(submission.draft);
              let draft = status == TicketState::Draft;
             if b.prompt.trim().is_empty() && b.images.is_empty() && submission.files.is_empty() {
                 return Err(StoreError::Invalid("Intent braucht Text oder Anhänge"));
@@ -886,7 +888,7 @@ impl Store {
                  tx.execute("UPDATE tickets SET title_input_event=$2 WHERE id=$1",
                      params![t.id.to_string(), saved_event])?;
              }
-             if let Some((id,source,with_changes)) = direct { super::directs::link_intent(tx,id,&t,source.filter(|_|with_changes))?; }
+              if let Some((chat, snapshot)) = chat { super::directs::finish_conversion(tx,chat,&t,snapshot)?; }
             Ok(t)
         });
         if result.is_ok() {
@@ -896,12 +898,10 @@ impl Store {
     }
 }
 
-fn submission_state(from_direct: bool, draft: bool) -> (TicketState, &'static str) {
-    match (from_direct, draft) {
-        // A completed Intent without an execution belongs to the archive.
-        (true, _) => (TicketState::Done, "Aus Chat erstellt und archiviert."),
-        (false, true) => (TicketState::Draft, "Entwurf — noch nicht freigegeben"),
-        (false, false) => (TicketState::Backlog, "Für eine neue Session eingereiht"),
+fn submission_state(draft: bool) -> (TicketState, &'static str) {
+    match draft {
+        true => (TicketState::Draft, "Entwurf — noch nicht freigegeben"),
+        false => (TicketState::Backlog, "Für eine neue Session eingereiht"),
     }
 }
 
@@ -921,11 +921,9 @@ mod title_input_tests {
     use super::*;
 
     #[test]
-    fn stateless_direct_conversion_starts_completed_instead_of_draft_or_backlog() {
-        assert_eq!(submission_state(true, false).0, TicketState::Done);
-        assert_eq!(submission_state(true, true).0, TicketState::Done);
-        assert_eq!(submission_state(false, true).0, TicketState::Draft);
-        assert_eq!(submission_state(false, false).0, TicketState::Backlog);
+    fn stateless_new_intent_submission_starts_in_draft_or_backlog() {
+        assert_eq!(submission_state(true).0, TicketState::Draft);
+        assert_eq!(submission_state(false).0, TicketState::Backlog);
     }
 
     #[test]

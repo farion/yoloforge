@@ -448,8 +448,10 @@ anlegen** öffnet das Release-Formular des Projekts mit dessen Standardwerten;
 erst die Bestätigung startet das Release. Kleinere Konfigurationsänderungen,
 Dokumentation und Spezifikationen bleiben im Chat möglich. Größere
 Implementierungen und Releases führt der Agent im Chat nicht selbst aus.
-Es werden keine Git-Änderungen zum Folge-Intent übernommen. Der Chat und sein Arbeitsstand bleiben dabei
-erhalten. Orchestrator und Supervisor werten den Chat selbst nicht aus.
+Es werden keine Git-Änderungen zum Folge-Intent übernommen. Sobald die Factory
+den Intent eingereiht oder als Entwurf gespeichert hat, archiviert sie den Chat
+automatisch. Sein Verlauf und Arbeitsstand bleiben erhalten. Orchestrator und
+Supervisor werten den Chat selbst nicht aus.
 Chats und der Projekt-Engineer belegen keine Factory-Scheduler-Slots. Sobald
 OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns
 steht **Überlege …** mit laufender Animation. Antwortfragmente, Zwischentexte
@@ -461,8 +463,8 @@ OpenCode-Session an und stellt den ersten Prompt im selben Durchlauf zu, sofern
 kein Stopp, keine Pause und keine Startprüfung die Zustellung verhindert.
 
 Das Tab-X schließt nur die Ansicht. Der Chat bleibt für weitere Prompts
-verfügbar, bis du ihn ausdrücklich löschst. Bereits archivierte Chats aus
-älteren Versionen bleiben als Verlauf lesbar.
+verfügbar, solange er nicht archiviert oder gelöscht ist. Archivierte Chats
+bleiben als Verlauf lesbar.
 
 ### Projekte
 

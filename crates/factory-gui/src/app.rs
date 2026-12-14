@@ -3512,8 +3512,9 @@ impl App {
                             self.action_errors.push((crate::overview::now_ms(), crate::tr!("Gerätezugang: {}", error.message)));
                         }
                     }
-                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id &&
-                        (r.path == "/v1/directs" || r.path.starts_with("/v1/directs/"))).cloned()
+                     // A follow-up submission returns an Intent receipt, not a Chat.
+                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id &&
+                         (r.path == "/v1/directs" || r.path.starts_with("/v1/directs/") && !r.path.contains("/finish/intent/"))).cloned()
                     {
                         match &result {
                             Ok(value) if request.method == "DELETE" => {

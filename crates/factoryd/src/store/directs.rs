@@ -349,7 +349,7 @@ pub(super) fn stage_follow_up_proposal(tx: &Transaction<'_>, command: &RunnerCom
     Ok(())
 }
 
-pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, project_id: ProjectId, source: Option<CommandId>, with_changes: bool) -> Result<()> {
+pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, project_id: ProjectId, source: Option<CommandId>, with_changes: bool) -> Result<(Direct, Option<CommandId>)> {
     let direct = load(tx, direct_id)?;
     if direct.project_id != project_id || direct.release_agent || direct.state == DirectState::Archived {
         return Err(StoreError::WorkConflict);
@@ -360,12 +360,16 @@ pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, pr
             return Err(StoreError::WorkConflict);
         }
     }
-    Ok(())
+    requested_archive_state(direct.state, true, direct.release_agent, busy(tx, &direct)?)?;
+    Ok((direct, source.filter(|_| with_changes)))
 }
 
-pub(super) fn link_intent(tx: &Transaction<'_>, id: CommandId, ticket: &Ticket, snapshot: Option<CommandId>) -> Result<()> {
+pub(super) fn finish_conversion(tx: &Transaction<'_>, mut direct: Direct, ticket: &Ticket, snapshot: Option<CommandId>) -> Result<()> {
     tx.execute("INSERT INTO direct_result_intents(direct_id,ticket_id,snapshot_command_id) VALUES($1,$2,$3)",
-        params![id.to_string(),ticket.id.to_string(),snapshot.map(|c|c.to_string())])?;
+        params![direct.id.to_string(),ticket.id.to_string(),snapshot.map(|c|c.to_string())])?;
+    direct.state = DirectState::Archived;
+    save(tx, &direct)?;
+    event(tx, "direct.state", direct.id.to_string(), &direct)?;
     Ok(())
 }
 

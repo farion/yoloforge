@@ -954,7 +954,7 @@ public final class AppFlowTest {
             EditText first=(EditText)windowControl("Was soll bearbeitet werden?",true);
             View title=waitLabel("neuer Intent");
             Toolbar more=intentComposerToolbar(title);
-            Button mode=intentModePicker(),send=(Button)windowControl("Senden",false);
+            Button mode=intentModePicker(),send=(Button)windowControl("Einreihen",false);
             View filter=windowControl("Erweiterte Optionen",false);
             var grillMe=(android.widget.CheckBox)windowControl("Grill me",false);
             instrument.runOnMainSync(()->{
@@ -999,10 +999,10 @@ public final class AppFlowTest {
                 EditText current=(EditText)windowControl("Was soll bearbeitet werden?",true);
                 fill("Was soll bearbeitet werden?",choice+" testen");
                 selectIntentMode(choice);
-                Button submit=(Button)waitView("Senden",false),picker=intentModePicker();
+                Button submit=(Button)waitView(choice,false),picker=intentModePicker();
                 instrument.runOnMainSync(()->{
-                    assertEquals(choice,picker.getText().toString());
-                    assertEquals("Senden",submit.getText().toString());
+                    assertEquals("Modus",picker.getText().toString());
+                    assertEquals(choice,submit.getText().toString());
                 });
                 String admitted=new JSONObject().put("id","admitted").put("project_id","demo")
                     .put("status",choice.startsWith("Entwurf")?"draft":"backlog").toString();
@@ -1024,10 +1024,10 @@ public final class AppFlowTest {
                 if(choice.endsWith("& neu")){
                     waitForDetach(current);
                     EditText next=(EditText)windowControl("Was soll bearbeitet werden?",true);
-                    Button nextPicker=intentModePicker();
+                     Button nextSubmit=(Button)waitView(choice,false);
                     instrument.runOnMainSync(()->{
                         assertEquals("",next.getText().toString());
-                        assertEquals(choice,nextPicker.getText().toString());
+                         assertEquals(choice,nextSubmit.getText().toString());
                     });
                 }else{
                     waitLabel("Intents");
@@ -2165,7 +2165,7 @@ public final class AppFlowTest {
             click("Navigation öffnen");click("Releases");waitLabel("Noch keine Releases.");
             click("Navigation öffnen");click("+ Intent");fill("Was soll bearbeitet werden?","Android draft parity");
             View composer=waitView("Was soll bearbeitet werden?",true);
-            selectIntentMode("Entwurf");click("Senden");waitForDetach(composer);
+            selectIntentMode("Entwurf");click("Entwurf");waitForDetach(composer);
             click("Entwurf");click("Android draft parity");
             EditText edited=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{
@@ -2227,7 +2227,7 @@ public final class AppFlowTest {
             click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");
             EditText reopened=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{assertEquals("Draft lock fixture",reopened.getText().toString());reopened.setText("Android after lock expiry");});
-            selectIntentMode("Entwurf");click("Senden");waitView("Android after lock expiry",false);
+            selectIntentMode("Entwurf");click("Entwurf");waitView("Android after lock expiry",false);
         }finally{instrument.runOnMainSync(()->activity.finish());}
     }
     private void waitForProjectPause(String endpoint,String key,boolean paused)throws Exception{
@@ -2294,7 +2294,7 @@ public final class AppFlowTest {
             assertNotNull("Activity must be recreated",replacement);activity=replacement;
             EditText rotated=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->assertEquals("Prompt from Android UI",rotated.getText().toString()));
-            selectIntentMode("Einreihen");click("Senden");
+            selectIntentMode("Einreihen");click("Einreihen");
             waitLabel("Intents");
             JSONObject credential=vault.get("credentials");Api api=new Api(credential.getString("base"),credential.getString("token"));JSONObject snapshot=api.view(new JSONObject().put("view","overview"));
             boolean answered=false,created=false;

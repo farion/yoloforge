@@ -2113,8 +2113,7 @@ impl TaskDialog {
             draft: save_draft,
             files: self.draft.files.clone(),
         };
-        let label = if self.direct_conversion.is_some() { crate::tr!("Archivieren") }
-            else if body.draft { crate::tr!("Entwurf speichern") } else { crate::tr!("Aufgabe einreihen") };
+        let label = if body.draft { crate::tr!("Entwurf speichern") } else { crate::tr!("Aufgabe einreihen") };
         let (path, value) = if let Some((direct,source,with_changes)) = self.direct_conversion {
             let mode=if with_changes { "with-changes" } else { "without-changes" };
             (format!("/v1/directs/{direct}/finish/intent/{}/{mode}",source.map_or_else(||"none".into(),|id|id.to_string())),
@@ -2354,9 +2353,9 @@ impl TaskDialog {
                 .is_some_and(|s| !s.editable_tasks.contains_key(&id)));
             let blocked = design::pending(self.request.is_some()).or(design::offline(app.online || (!converting && self.draft.ticket.is_none())))
                 .or(taken.then(|| crate::tr!("Die Factory hat diesen Intent bereits übernommen.")));
-            let keep = !converting && !queued && app.settings.task_keep_open;
-            let draft = !converting && !queued && !local && app.settings.task_as_draft;
-            let label = if converting { crate::tr!("Archivieren") } else if queued { crate::tr!("Speichern") } else { match (local, draft, keep) {
+             let keep = !queued && app.settings.task_keep_open;
+             let draft = !queued && !local && app.settings.task_as_draft;
+             let label = if queued { crate::tr!("Speichern") } else { match (local && !converting, draft, keep) {
                 (true, _, false) => crate::tr!("Lokal vorbereiten"),
                 (true, _, true) => crate::tr!("Vorbereiten & neu"),
                 (false, true, false) => crate::tr!("Entwurf"),
@@ -2376,7 +2375,6 @@ impl TaskDialog {
                 });
             }
             design::action_scope(ui, design::pending(self.request.is_some()).or(blocked), |ui| {
-                if converting { return; }
                 if !queued && !local {
                     let draft = design::action_widget(ui, egui::Checkbox::new(&mut app.settings.task_as_draft, crate::tr!("Entwurf")), None);
                     if draft.changed() { app.settings_dirty = true; }

@@ -6485,15 +6485,16 @@ fn new_intent_ignores_the_previous_global_opt_out_but_restores_its_own_draft() {
 
 #[test]
 fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
-    for (action, draft, stays_open) in [("queue", false, false), ("new", false, true), ("draft", true, false), ("draft-new", true, true), ("archive", false, false)] {
-        let direct = (action == "archive").then(CommandId::new);
+    for (action, draft, stays_open) in [("queue", false, false), ("new", false, true), ("draft", true, false), ("draft-new", true, true),
+        ("chat-queue", false, false), ("chat-new", false, true), ("chat-draft", true, false)] {
+        let direct = action.starts_with("chat-").then(CommandId::new);
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());
         let selected = draft.then_some(snapshot.runners[0].id);
         app.online = true;
-        app.settings.task_as_draft = draft || direct.is_some();
-        app.settings.task_keep_open = stays_open || direct.is_some();
+        app.settings.task_as_draft = draft;
+        app.settings.task_keep_open = stays_open;
         let ctx = app.backend.context().clone();
         let project = app.settings.project.unwrap();
         let mut dialog = Dialog::task(app.server.clone(), project, None);
@@ -6524,6 +6525,20 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
         let Dialog::Task(task) = &dialog else { unreachable!() };
         assert_eq!(task.draft.prompt, "Erste Aufgabe\n");
         assert!(!draw(&mut dialog, &mut app, vec![]).0);
+        if direct.is_some() {
+            let mut labels = vec![];
+            for shape in &draw(&mut dialog, &mut app, vec![]).1.shapes { shape_text(&shape.shape, &mut labels); }
+            let expected = match (draft, stays_open) {
+                (true, _) => crate::tr!("Entwurf"),
+                (false, true) => crate::tr!("Einreihen & neu"),
+                (false, false) => crate::tr!("Einreihen"),
+            };
+            assert!(labels.iter().any(|label| label == expected));
+            assert!(!labels.iter().any(|label| label == crate::tr!("Archivieren")));
+            for control in ["test-task-as-draft", "test-task-keep-open"] {
+                assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new((control, task_id)))).is_some());
+            }
+        }
         let dialog_rect = ctx.memory(|m| m.area_rect(modal_id)).unwrap();
         let close_rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-dialog-close-rect"))).unwrap();
         let advanced_rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-advanced", task_id)))).unwrap();
@@ -6592,15 +6607,14 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             app.notices.clear();
             assert!(matches!(&dialog, Dialog::Task(task) if task.draft.prompt == "Erste Aufgabe\n"));
         }
-        let (response, queued_notice) = if direct.is_some() {
-            (json!({"status": "done"}), crate::tr!("Intent archiviert."))
-        } else if action == "queue" {
+        let (response, queued_notice) = if action == "queue" {
             (json!({}), crate::tr!("Aufgabe eingereiht."))
         } else {
             let mut ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();
             ticket.id = TicketId::new();
             ticket.key = "YOLO-8".into();
             ticket.draft = draft;
+            ticket.status = if draft { TicketState::Draft } else { TicketState::Backlog };
             (json!(ticket), "Intent YOLO-8 eingereiht.")
         };
         app.backend.emit_for_test(crate::backend::Event::Request(request_id, Ok(response)));
@@ -6623,6 +6637,7 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             assert!(task.draft.include_project_knowledge);
             assert!(task.draft.ticket.is_none() && task.request.is_none());
             assert!(task.draft.requested_session.is_none());
+            assert!(task.direct_conversion.is_none());
         }
     }
 }
