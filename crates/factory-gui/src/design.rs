@@ -32,7 +32,6 @@ pub const SELECTED_FILL: Color32 = Color32::from_rgb(30, 48, 69);
 pub const SEPARATOR_COLOR: Color32 = Color32::from_rgb(44, 50, 62);
 pub(crate) const IDLE_AGENT_BORDER: Color32 = Color32::from_rgb(132, 144, 165);
 pub const PAGE_TITLE_FONT_SIZE: f32 = 20.0;
-pub const SESSION_INTENT_SIDEBAR_INSET: f32 = 12.0;
 pub const FLOW_CARD_SIZE: egui::Vec2 = egui::vec2(244.0, 106.0);
 pub const FLOW_MIN_CARD_WIDTH: f32 = 204.0;
 pub const FLOW_CARD_GAP: f32 = 14.0;
@@ -440,30 +439,6 @@ pub fn accent_button(
     }).inner
 }
 
-pub fn clickable_list_row<R>(
-    ui: &mut egui::Ui,
-    content: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::InnerResponse<R> {
-    selectable_list_row(ui, false, content)
-}
-
-pub fn selectable_list_row<R>(
-    ui: &mut egui::Ui,
-    selected: bool,
-    content: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::InnerResponse<R> {
-    let mut frame = task_row_frame().begin(ui);
-    let inner = content(&mut frame.content_ui);
-    let response = frame.allocate_space(ui).interact(egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if selected {
-        frame.frame.fill = SELECTED_FILL;
-    } else if response.hovered() || response.has_focus() {
-        frame.frame.fill = HOVER_FILL;
-    }
-    frame.paint(ui);
-    egui::InnerResponse {inner,response}
-}
 pub const TASK_METADATA_LINE_GAP: f32 = 6.0;
 pub const TASK_ROUTING_NOTE_GAP: f32 = 12.0;
 
@@ -573,7 +548,9 @@ pub fn ticket_pill(ui: &mut egui::Ui, key: &str) -> egui::Response {
 
 #[derive(Clone, Copy)]
 pub enum ListEntryKind {
+    #[cfg(test)]
     Intent,
+    #[cfg(test)]
     Question,
     Session,
     Memorizer,
@@ -582,10 +559,12 @@ pub enum ListEntryKind {
 
 impl ListEntryKind {
     fn show(self, ui: &mut egui::Ui) {
-        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW};
+        use egui_phosphor::regular::{BRAIN, EYE, TERMINAL_WINDOW};
         let (icon, label) = match self {
-            Self::Intent => (TARGET, crate::tr!("Intent")),
-            Self::Question => (QUESTION, crate::tr!("Frage")),
+            #[cfg(test)]
+            Self::Intent => (egui_phosphor::regular::TARGET, crate::tr!("Intent")),
+            #[cfg(test)]
+            Self::Question => (egui_phosphor::regular::QUESTION, crate::tr!("Frage")),
             Self::Session => (TERMINAL_WINDOW, "Session"),
             Self::Memorizer => (BRAIN, "Memorizer"),
             Self::Supervisor => (EYE, "Supervisor"),
@@ -649,6 +628,7 @@ fn compact_status_galley(
 }
 
 /// Small, bounded status pill; full status remains available on hover.
+#[cfg(test)]
 pub fn compact_status_pill(
     ui: &mut egui::Ui,
     text: &str,
@@ -1878,6 +1858,7 @@ pub fn paint_gear(ui: &egui::Ui, center: egui::Pos2, size: f32, color: Color32, 
 }
 
 /// Flat full-width session choice, with a wrapping title and a separate status.
+#[cfg(test)]
 pub fn session_choice(
     ui: &mut egui::Ui,
     title: &str,

@@ -594,8 +594,6 @@ pub(super) async fn report_instances(
 #[derive(serde::Deserialize)]
 pub(super) struct NotificationQuery {
     before: Option<u64>,
-    #[serde(default)]
-    unread_only: bool,
 }
 pub(super) async fn event_history(
     State(app): State<App>,
