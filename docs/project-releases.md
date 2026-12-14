@@ -34,10 +34,11 @@ losing its lease stops its process group instead of continuing silently.
 
 YoloForge's own integration script uses `python3 scripts/preflight.py --integration`:
 generated OpenAPI and intent-state files plus API contract tests, without a Rust
-or Android build. These checks share a 30-second execution budget and fail on
+or Android build. These checks share a 9-second execution budget and fail on
 timeout. Runner selection and checkout preparation are separate. The local
-release still runs `scripts/release-check.py` before tagging, with the full
-preflight and optimized native builds for the exact release commit.
+release runs `scripts/release-check.py` before tagging, with the same bounded
+syntax/contract preflight for the exact release commit. Optimized native builds
+and platform tests run on GitHub, not in the local push/tag gate.
 
 Failures automatically reach the Engineer. It repairs tooling and scripts, never
 weakens tests to obtain a green result. Product defects go back to the Merger.

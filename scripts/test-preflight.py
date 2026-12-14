@@ -116,11 +116,17 @@ class PreflightTests(unittest.TestCase):
     def test_push_checks_outgoing_tips_not_head_and_ignores_deletions(self):
         a, b = "a" * 40, "b" * 40
         rows = [f"refs/heads/main {a} refs/heads/main {b}\n",
-                f"refs/tags/v1 {a} refs/tags/v1 {'0' * 40}\n",
+                f"refs/tags/checkpoint {a} refs/tags/checkpoint {'0' * 40}\n",
                 f"(delete) {'0' * 40} refs/heads/old {b}\n"]
         with patch.object(preflight, "git", return_value=b) as git:
             self.assertEqual(preflight.push_commits(rows), [b])
             self.assertTrue(all(call.args[-1] == a + "^{commit}" for call in git.call_args_list))
+
+    def test_push_rejects_tag_version_mismatch_before_publication(self):
+        manifest = '[workspace.package]\nversion = "0.2.70"\n'
+        with patch.object(preflight, "git", side_effect=["a" * 40, manifest]):
+            with self.assertRaisesRegex(ValueError, "expected refs/tags/v0.2.70"):
+                preflight.push_commits([f"refs/tags/v0.2.69 {'a' * 40} refs/tags/v0.2.69 {'0' * 40}"])
 
     def test_failure_does_not_skip_other_checks(self):
         with patch.object(preflight, "checks", return_value=[(False, ["missing"])] * 2), \

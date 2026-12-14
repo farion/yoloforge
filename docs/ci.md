@@ -79,16 +79,24 @@ Es erfolgt kein Deployment auf Betreiber-Server.
 
 ## Lokale Checks
 
-Vor jedem Push läuft derselbe Vorabcheck wie in CI:
+Vor Push und Tagging läuft ein schneller Quellcheck mit insgesamt 9 Sekunden
+Zeitbudget (einschließlich Commit-Export):
 
 ```sh
 python3 scripts/preflight.py
 ```
 
-Er prüft generierte Quellen, kompiliert alle Rust-Targets und führt die
-Unit-Tests einschließlich der vollständigen Headless-GUI-Suite, der
-Runner-Journaltests und der Android-Unit-Tests samt Build und Lint aus.
-Er startet keinen PostgreSQL-Server und keine Factory-Dienste. Runner-Journale
+Er prüft Python-/TOML-Syntax, Rust-Syntax mit `rustfmt` ohne Formatänderungen,
+generierte Quellen, API-Verträge und Cargo-Metadaten offline.
+Er startet weder Compiler noch Gradle, Downloads, PostgreSQL oder Factory-Dienste.
+Ein Timeout stoppt auch die Kindprozesse und blockiert den Push. Benötigt werden
+Python 3.11+ und die Rust-Tools einschließlich `rustfmt`.
+Typfehler, Linking und plattformspezifische Fehler prüft GitHub; ein vollständiger
+Rust-/Android-Build lässt sich nicht zuverlässig in zehn Sekunden prüfen.
+
+Die ausführlichen CI-Partitionen kompilieren alle Rust-Targets und führen die
+datenbankfreien Unit-Tests einschließlich Headless-GUI, Runner und Android samt
+Build und Lint aus. Runner-Journale
 nutzen temporäre SQLite-Dateien. PostgreSQL-Integrationstests und eingebettete
 PostgreSQL-Lebenszyklustests laufen weder lokal noch in CI.
 Beim Runner sind zwei alte PostgreSQL-Integrationsfixtures ausgeschlossen;
@@ -112,7 +120,8 @@ git config --local core.hooksPath .githooks
 
 Der Hook prüft die tatsächlich ausgehenden Commit-IDs in temporären
 Git-Exports. Offene Änderungen im Checkout bleiben erhalten und beeinflussen
-das Ergebnis nicht. Tags werden auf ihren Commit aufgelöst, reine
+das Ergebnis nicht. Release-Tags müssen zur Cargo-Version passen.
+Tags werden auf ihren Commit aufgelöst, reine
 Branch-/Tag-Löschungen benötigen keinen Build. Ohne Push:
 
 ```sh
@@ -120,7 +129,8 @@ python3 scripts/preflight.py --commit HEAD
 ```
 
 CI teilt dieselbe Prüfdefinition über `--scope source`, `--scope native`
-und `--scope android` auf; lokal laufen standardmäßig alle drei Gruppen.
+und `--scope android` auf; diese ausführlichen Gruppen laufen lokal nur auf
+ausdrücklichen Aufruf, nicht im Push-Hook.
 Der Vorabcheck ist keine Freigabe der anderen Zielplattformen oder der
 Release-Pakete. Factory-Pushes mit `--no-verify` umgehen Git-Hooks;
 sie benötigen einen zusätzlichen festen Prüfschritt im Integrationsablauf.
@@ -128,9 +138,9 @@ sie benötigen einen zusätzlichen festen Prüfschritt im Integrationsablauf.
 Die Factory-Integration nutzt `python3 scripts/preflight.py --integration`:
 OpenAPI-Generierung, API-Vertragstests und generierte Statusdateien werden
 ohne Rust- oder Android-Build geprüft. Das gemeinsame Zeitlimit für diese
-Prüfungen ist 30 Sekunden; ein Timeout lässt die Integration nicht passieren.
-Der lokale Release-Check `scripts/release-check.py` führt weiterhin den
-vollständigen Vorabcheck und optimierte native Builds vor dem Tagging aus.
+Prüfungen ist 9 Sekunden; ein Timeout lässt die Integration nicht passieren.
+Der lokale Release-Check `scripts/release-check.py` nutzt denselben schnellen
+Commit-Check vor dem Tagging. Optimierte Builds und Paketprüfungen laufen auf GitHub.
 
 ```sh
 cargo test --locked -p factory-platform -p factory-opencode -p factory-runner

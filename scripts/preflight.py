@@ -12,6 +12,7 @@ import signal
 import tarfile
 import tempfile
 import time
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("source", "native", "android")
@@ -145,7 +146,6 @@ def run_checks(source, scopes, target, env):
 
 def run_quick(source, env):
     """Syntax/contracts only: no compilation, network, JVM, or test services."""
-    import tomllib
     if (source / ".git").exists():
         tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=source).decode().split("\0")
         files = [source / name for name in tracked if name and (source / name).is_file()]
@@ -166,7 +166,8 @@ def run_quick(source, env):
     ]
     for command in commands:
         print("QUICK CHECK:", shlex.join(command[:8]), flush=True)
-        result = subprocess.run(command, cwd=source, env=env, stdout=subprocess.DEVNULL)
+        result = subprocess.run(command, cwd=source, env=env,
+                                stdout=subprocess.DEVNULL if command[0] in ("cargo", "rustfmt") else None)
         if result.returncode:
             return result.returncode
     print("QUICK CHECK PASSED (syntax/contracts; platform builds run on GitHub).", flush=True)
@@ -202,6 +203,10 @@ def push_commits(lines):
         if set(oid) == {"0"}:
             continue
         commit = git("rev-parse", "--verify", oid + "^{commit}")
+        if remote_ref.startswith("refs/tags/v"):
+            version = tomllib.loads(git("show", commit + ":Cargo.toml"))["workspace"]["package"]["version"]
+            if remote_ref != "refs/tags/v" + version:
+                raise ValueError(f"{remote_ref}: expected refs/tags/v{version} for {commit}")
         if commit not in commits:
             commits.append(commit)
     return commits
