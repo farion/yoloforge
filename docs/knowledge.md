@@ -45,7 +45,9 @@ semantische Widerspruchserkennung und -auflösung fehlen noch.
 Neue Intents erlauben standardmäßig den Zugriff auf Projektwissen. In Desktop
 und Android lässt er sich über **Projektwissen hinzufügen** ausschalten; per API
 mit `include_project_knowledge: false`. Beim Bearbeiten lässt ein fehlendes Feld
-die bisherige Einstellung unverändert. Bestehende Intents behalten ihre Einstellung.
+die bisherige Einstellung unverändert. Eine Abwahl gilt nur für den jeweiligen
+Intent und bleibt in seinem Entwurf erhalten; der nächste neue Intent startet
+wieder mit freigegebenem Tool. Bestehende Intents behalten ihre Einstellung.
 
 Agenten und ihre Subagenten rufen Wissen bei Bedarf mit dem schreibgeschützten
 Tool `factory_project_knowledge` ab. Es gibt keinen Auswahlauftrag und keine

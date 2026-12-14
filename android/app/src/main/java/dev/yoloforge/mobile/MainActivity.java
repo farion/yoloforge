@@ -3891,8 +3891,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(draft==null)draft=ticket;
         promptFiles.addAll(records(draft!=null&&draft.has("files")?draft.optJSONArray("files"):editFiles));
         if(draft!=null && draft.optJSONArray("images")!=null){JSONArray saved=draft.optJSONArray("images");for(int i=0;i<saved.length();i++)images.add(saved.optJSONObject(i));}
-        composeProjectKnowledge=draft!=null?draft.optBoolean("include_project_knowledge"):
-            getPreferences(MODE_PRIVATE).getBoolean("intent-project-knowledge",true);
+        composeProjectKnowledge=IntentFlow.composerProjectKnowledge(draft);
         composeGrillMe=draft!=null&&draft.has("grill_me")?Boolean.valueOf(draft.optBoolean("grill_me")):null;
         composeRunner=IntentFlow.field(draft!=null&&draft.has("requested_runner")?draft:ticket,"requested_runner");
         imageLabel=label(this,"",13,MUTED);truncate(imageLabel);page.addView(imageLabel);
@@ -4059,7 +4058,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         advanced.add("Projektwissen hinzufügen").setCheckable(true).setChecked(composeProjectKnowledge)
             .setOnMenuItemClickListener(item->{
                 composeProjectKnowledge=!item.isChecked();item.setChecked(composeProjectKnowledge);
-                getPreferences(MODE_PRIVATE).edit().putBoolean("intent-project-knowledge",composeProjectKnowledge).apply();
                 persistIntentDraft();return true;
             });
         options.show();

@@ -2264,8 +2264,6 @@ impl TaskDialog {
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-knowledge", self.id)), knowledge.rect));
                 if knowledge.changed() {
                     self.dirty = true;
-                    app.settings.task_include_project_knowledge = Some(self.draft.include_project_knowledge);
-                    app.settings_dirty = true;
                 }
                 let attachments = design::icon_button(ui, egui_phosphor::regular::PAPERCLIP,
                     crate::tr!("Bilder und Dateien hinzufügen"), design::pending(!editable));

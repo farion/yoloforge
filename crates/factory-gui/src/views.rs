@@ -1073,9 +1073,6 @@ impl App {
             return;
         }
         let mut dialog = Dialog::task(self.server.clone(), p, None);
-        if let Dialog::Task(task) = &mut dialog {
-            task.draft.include_project_knowledge = self.settings.task_include_project_knowledge.unwrap_or(true);
-        }
         if let Some(draft) = self
             .settings
             .task_drafts

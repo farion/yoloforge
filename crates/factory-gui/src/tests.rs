@@ -6416,8 +6416,36 @@ fn task_composer_has_attachments_above_prompt_and_fixed_footer_actions() {
     let _ = draw(&mut app, &mut dialog, vec![]);
     let Dialog::Task(task) = &dialog else { unreachable!() };
     assert!(!task.draft.include_project_knowledge);
-    assert_eq!(app.settings.task_include_project_knowledge, Some(false));
     assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn new_intent_ignores_the_previous_global_opt_out_but_restores_its_own_draft() {
+    let mut app = fixture();
+    app.online = false;
+    let project = app.settings.project.unwrap();
+    app.settings = serde_json::from_value(json!({
+        "project": project,
+        "task_include_project_knowledge": false,
+    })).unwrap();
+
+    app.new_task();
+    let Some(Dialog::Task(task)) = app.dialog.take() else { unreachable!() };
+    assert!(task.draft.include_project_knowledge);
+
+    let mut saved = serde_json::to_value(task.draft).unwrap();
+    saved["prompt"] = json!("Entwurf");
+    for setting in [None, Some(false), Some(true)] {
+        saved.as_object_mut().unwrap().remove("include_project_knowledge");
+        if let Some(setting) = setting {
+            saved["include_project_knowledge"] = json!(setting);
+        }
+        app.settings.task_drafts = vec![serde_json::from_value(saved.clone()).unwrap()];
+        app.new_task();
+        let Some(Dialog::Task(task)) = app.dialog.take() else { unreachable!() };
+        assert_eq!(task.draft.prompt, "Entwurf");
+        assert_eq!(task.draft.include_project_knowledge, setting.unwrap_or(false));
+    }
 }
 
 #[test]
@@ -6438,6 +6466,7 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
         let task_id = task.id;
         task.direct_conversion = direct.map(|id| (id, None, false));
         task.draft.prompt = "Erste Aufgabe".into();
+        task.draft.include_project_knowledge = false;
         task.draft.requested_runner = selected;
         task.draft.files.push(PromptFile::from_bytes("notiz.txt".into(), b"Anhang").unwrap());
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0));
@@ -6472,6 +6501,7 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             &request.body["submission"]
         } else { &request.body };
         assert_eq!(submission["draft"], draft);
+        assert_eq!(submission["include_project_knowledge"], false);
         assert_eq!(submission["task"]["prompt"], "Erste Aufgabe\n");
         if let Some(runner) = selected {
             assert_eq!(submission["runner_selection"]["runner_id"], json!(runner));
@@ -6555,6 +6585,7 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             assert_ne!(task.id, task_id);
             assert_eq!(task.draft.project, project);
             assert!(task.draft.prompt.is_empty() && task.draft.files.is_empty());
+            assert!(task.draft.include_project_knowledge);
             assert!(task.draft.ticket.is_none() && task.request.is_none());
             assert!(task.draft.requested_session.is_none());
         }
