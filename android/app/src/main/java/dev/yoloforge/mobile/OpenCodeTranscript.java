@@ -531,8 +531,14 @@ final class OpenCodeTranscript {
         user(text,instructions,factoryOrder,factoryOrder?PURPLE:BLUE);
     }
     void submittedPrompt(String text,int marker){user(text,"",false,marker);}
+    void submittedPrompt(String text,int marker,java.util.function.Consumer<LinearLayout> attachments){
+        user(text,"",false,marker,attachments);
+    }
     private void user(String text,String instructions,boolean factoryOrder,int color){
-        if(text.isEmpty()&&instructions.isEmpty())return;
+        user(text,instructions,factoryOrder,color,null);
+    }
+    private void user(String text,String instructions,boolean factoryOrder,int color,java.util.function.Consumer<LinearLayout> attachments){
+        if(text.isEmpty()&&instructions.isEmpty()&&attachments==null)return;
         LinearLayout block=new LinearLayout(context);block.setBackgroundColor(factoryOrder?FACTORY_BACKGROUND:CELL);
         block.setBaselineAligned(false);
         String key=blockKey();block.setTag(key);
@@ -548,9 +554,10 @@ final class OpenCodeTranscript {
             if(isPromptMarkdown(text)){
                 if(instructions.isEmpty())line(content," ",TEXT);
                 markdown(content,text);
-                line(content," ",TEXT);
-            }else line(content,(instructions.isEmpty()?"\n":"")+text+"\n",TEXT);
-        }
+                if(attachments==null)line(content," ",TEXT);
+            }else line(content,(instructions.isEmpty()?"\n":"")+text+(attachments==null?"\n":""),TEXT);
+        }else if(attachments!=null)line(content," ",TEXT);
+        if(attachments!=null){attachments.accept(content);line(content," ",TEXT);}
         addBlock(block);
     }
 

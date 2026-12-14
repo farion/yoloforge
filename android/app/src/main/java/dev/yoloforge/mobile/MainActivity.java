@@ -2540,10 +2540,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         OpenCodeTranscript.insetLog(row);
         addControl(target,row,true);
     }
-    private void intentDetailImages(LinearLayout target,List<JSONObject> images){
+    private void promptImageThumbnails(LinearLayout target,List<JSONObject> images,boolean inset){
         if(images.isEmpty())return;
         var strip=new HorizontalScrollView(this);
-        OpenCodeTranscript.insetLog(strip);
+        if(inset)OpenCodeTranscript.insetLog(strip);
         var tiles=new LinearLayout(this);
         strip.addView(tiles);
         int size=dp(80);
@@ -2573,7 +2573,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }catch(Exception ignored){/* Keep the named attachment available in the preview dialog. */}
             });
         }
-        addControl(target,strip,true);
+        if(inset)addControl(target,strip,true);
+        else target.addView(strip,new LinearLayout.LayoutParams(-1,-2));
     }
     private static String sessionRoot(JSONObject command){
         JSONObject spec=command.optJSONObject("agent_spec");
@@ -5184,7 +5185,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 intentIntegrationLabel(messages,"Prompt",TEXT);
                 intentDetailBlankLine(messages);
                 if(intentPayload!=null&&intentPayload.optLong("revision")>=ticket.optLong("revision")){
-                    intentDetailImages(messages,records(intentPayload.optJSONArray("images")));
+                    promptImageThumbnails(messages,records(intentPayload.optJSONArray("images")),true);
                     List<String> names=new ArrayList<>();
                     for(JSONObject file:records(intentPayload.optJSONArray("files")))
                         names.add(file.optString("name"));
@@ -6030,10 +6031,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void showSentPrompt(LinearLayout transcript,JSONObject body,int marker){
         OpenCodeTranscript renderer=new OpenCodeTranscript(transcript);
-        renderer.submittedPrompt(body.optString("prompt"),marker);
+        List<JSONObject> images=new ArrayList<>();
+        List<String> names=new ArrayList<>();
+        for(JSONObject image:records(body.optJSONArray("images"))){
+            if(previewableImage(image)&&!IntentFlow.field(image,"data").isEmpty())images.add(image);
+            else names.add(image.optString("name"));
+        }
+        for(JSONObject file:records(body.optJSONArray("files")))names.add(file.optString("name"));
+        renderer.submittedPrompt(body.optString("prompt"),marker,images.isEmpty()&&names.isEmpty()?null:content->{
+            promptImageThumbnails(content,images,false);
+            for(String name:names)content.addView(label(this,name,13,MUTED));
+        });
         renderer.finish();
-        String attached=attachmentSummary(records(body.optJSONArray("images")),records(body.optJSONArray("files")));
-        if(!attached.isEmpty())transcript.addView(label(this,attached,13,MUTED));
     }
     private String sessionWriteBlocker(){
         if(deliveryInFlight)return "Der vorherige Auftrag wird gerade übermittelt.";

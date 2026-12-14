@@ -83,39 +83,50 @@ const QUESTION_MARKER_WIDTH: f32 = 3.0;
 pub(crate) struct SubmittedPrompt {
     text: String,
     attachments: Vec<String>,
+    images: Arc<Vec<PromptImage>>,
     pub native_message_id: Option<String>,
     pub steering: Option<(CommandId, RequestId)>,
 }
 
 impl SubmittedPrompt {
     pub(crate) fn new<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Self {
-        Self { text: text.into(), attachments: names.map(str::to_owned).collect(), native_message_id: None, steering: None }
+        Self { text: text.into(), attachments: names.map(str::to_owned).collect(), images: Arc::default(), native_message_id: None, steering: None }
+    }
+
+    pub(crate) fn from_inputs(text: &str, images: &[PromptImage], files: &[PromptFile]) -> Self {
+        let mut prompt = Self::new(text, files.iter().map(|file| file.name.as_str()));
+        for image in images {
+            if image.data.is_empty() {
+                prompt.attachments.push(image.name.clone());
+            } else {
+                Arc::make_mut(&mut prompt.images).push(image.clone());
+            }
+        }
+        prompt
     }
 
     pub(crate) fn from_agent(spec: &AgentSpec) -> Self {
-        Self {
-            text: spec.user_prompt.as_ref().filter(|text| !text.trim().is_empty()).unwrap_or(&spec.prompt).clone(),
-            native_message_id: None,
-            steering: None,
-            attachments: spec.images.iter().map(|file| file.name.clone())
-                .chain(spec.files.iter().map(|file| file.name.clone())).collect(),
-        }
+        Self::from_inputs(spec.user_prompt.as_ref().filter(|text| !text.trim().is_empty()).unwrap_or(&spec.prompt),
+            &spec.images, &spec.files)
     }
 
     pub(crate) fn from_request(body: &Value) -> Option<Self> {
-        Some(Self {
-            text: body["prompt"].as_str()?.to_owned(),
-            native_message_id: None,
-            steering: None,
-            attachments: ["images", "files"].into_iter()
-                .flat_map(|key| body[key].as_array().into_iter().flatten())
-                .filter_map(|file| file["name"].as_str().map(str::to_owned))
-                .collect(),
-        })
+        let mut prompt = Self::new(body["prompt"].as_str()?, body["files"].as_array().into_iter().flatten()
+            .filter_map(|file| file["name"].as_str()));
+        for file in body["images"].as_array().into_iter().flatten() {
+            if let (Some(name), Some(mime), Some(data)) = (file["name"].as_str(), file["mime"].as_str(), file["data"].as_str()) {
+                if !data.is_empty() {
+                    Arc::make_mut(&mut prompt.images).push(PromptImage { name: name.into(), mime: mime.into(), data: data.into() });
+                    continue;
+                }
+            }
+            if let Some(name) = file["name"].as_str() { prompt.attachments.push(name.into()); }
+        }
+        Some(prompt)
     }
 
-    pub(crate) fn show(&self, ui: &mut egui::Ui, cache: &mut CommonMarkCache, marker: Color32) -> egui::Response {
-        if self.text.trim().is_empty() && self.attachments.is_empty() {
+    pub(crate) fn show(&self, ui: &mut egui::Ui, app: &mut App, marker: Color32) -> egui::Response {
+        if self.text.trim().is_empty() && self.attachments.is_empty() && self.images.is_empty() {
             return ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover());
         }
         let width = ui.available_width();
@@ -124,9 +135,13 @@ impl SubmittedPrompt {
             ui.set_min_width((width - 44.0).max(1.0));
             let height = line_height(ui);
             ui.add_space(height);
-            if !self.text.is_empty() { prompt_text(ui, cache, &self.text); }
+            if !self.text.is_empty() { prompt_text(ui, &mut app.markdown_cache, &self.text); }
             if marker == RED {
                 ui.label(RichText::new(crate::tr!("Nicht gesendet · Entwurf bleibt erhalten.")).monospace().color(MUTED));
+            }
+            for image in self.images.iter() {
+                let key = format!("submitted/{:016x}", egui::util::hash((&image.mime, &image.data)));
+                transcript_thumbnail(ui, app, key, image);
             }
             for name in &self.attachments {
                 ui.colored_label(MUTED, crate::tr!("Anhang: {}", name));
@@ -2987,12 +3002,7 @@ fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc
                             mime: file.mime.clone(),
                             data: data.clone(),
                         };
-                        app.image_thumbnail(
-                            ui,
-                            format!("archive/{command}/{}/{index}", entry.sequence),
-                            &image,
-                            egui::vec2(240.0, 180.0),
-                        ).on_hover_text(&image.name);
+                        transcript_thumbnail(ui, app, format!("archive/{command}/{}/{index}", entry.sequence), &image);
                     }
                     if ui.link(crate::tr!("{} speichern …", file.name)).clicked() {
                         match file.bytes() {
@@ -3013,6 +3023,11 @@ fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc
             }
         }));
     }
+}
+
+fn transcript_thumbnail(ui: &mut egui::Ui, app: &mut App, key: String, image: &PromptImage) {
+    let size = egui::vec2(ui.available_width().clamp(1.0, 240.0), 180.0);
+    app.image_thumbnail(ui, key, image, size).on_hover_text(&image.name);
 }
 
 #[cfg(test)]
@@ -3619,6 +3634,36 @@ mod tests {
     }
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn submitted_image_only_prompt_displays_a_clickable_thumbnail_and_keeps_file_names() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let image = PromptImage::from_bytes("clipboard.png".into(), png.get_ref()).unwrap();
+        let prompt = SubmittedPrompt::from_request(&json!({"prompt":"", "images":[image,
+            {"name":"missing.png", "mime":"image/png", "data":""}], "files":[{"name":"notes.txt"}]})).unwrap();
+        assert_eq!(prompt.images.as_slice(), std::slice::from_ref(&image));
+        let key = format!("submitted/{:016x}", egui::util::hash((&image.mime, &image.data)));
+        let texture = ctx.load_texture("test-submitted-image", egui::ColorImage::filled([80, 60], BLUE), Default::default());
+        app.previews.insert(key.clone(), Some(Ok(texture)));
+        let mut render = |events| ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                prompt.show(ui, &mut app, PENDING_PROMPT_MARKER);
+            });
+        });
+        let output = render(vec![]);
+        let text: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.text()), _ => None,
+        }).collect();
+        assert!(text.contains(&"Anhang: notes.txt"));
+        assert!(text.contains(&"Anhang: missing.png"));
+        assert!(!text.contains(&"Anhang: clipboard.png"));
+        let thumbnail = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface", &key)))).unwrap();
+        render(crate::tests::click_events(thumbnail.center()));
+        assert!(app.image_preview.is_some());
+    }
 
     #[test]
     fn transcript_images_and_save_links_align_with_the_activity_marker() {
@@ -4442,7 +4487,7 @@ mod tests {
                                     message:json!({"type":"user","parts":[{"type":"text","text":text}]}) };
                                 message(ui, &mut app, id, &entry, false);
                             } else {
-                                SubmittedPrompt::new(text, std::iter::empty()).show(ui, &mut app.markdown_cache, BLUE);
+                                SubmittedPrompt::new(text, std::iter::empty()).show(ui, &mut app, BLUE);
                             }
                         });
                     }
@@ -4480,7 +4525,7 @@ mod tests {
                 let entry = ArchivedMessage { sequence:1,sample_revision:1,captured_unix_ms:1,
                     message:json!({"type":"user","text":""}) };
                 assert_eq!(message(ui,&mut app,id,&entry,false).rect.height(),0.0);
-                assert_eq!(SubmittedPrompt::new("",std::iter::empty()).show(ui,&mut app.markdown_cache,BLUE).rect.height(),0.0);
+                assert_eq!(SubmittedPrompt::new("",std::iter::empty()).show(ui,&mut app,BLUE).rect.height(),0.0);
             }); });
         }
     }
