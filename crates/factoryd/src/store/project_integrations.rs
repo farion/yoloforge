@@ -131,6 +131,12 @@ fn base(db: &Connection, project: ProjectId) -> Result<String> {
         .ok_or(StoreError::Invalid("Bestätigter Factory-Stand fehlt; Projekt-Sync in der Projektsynchronisierung prüfen"))
 }
 
+/// A failed/rebased candidate is the next required source, not a new
+/// submission identity. Keep oid unchanged for receipt replay and deduplication.
+fn repair_source(row: &wire::Integration) -> &str {
+    row.resolution.as_deref().unwrap_or(&row.oid)
+}
+
 fn advance(db: &Transaction<'_>, project: ProjectId, old: &str, new: &str) -> Result<()> {
     if old == new { return Ok(()); }
     let revision: u64 = db.query_row("UPDATE project_sync SET head=$1,revision=revision+1
@@ -295,7 +301,7 @@ impl Store {
         if let Some((sequence, pinned, oid)) = personal_merger(&cmd) {
             let row = entry(&db, project, sequence)?;
             if row.status == Status::Proposed && row.resolution.as_deref() == Some(&input.oid) { return Ok(row); }
-            if row.status != Status::Conflict || row.base.as_deref() != Some(pinned) || row.oid != oid {
+            if row.status != Status::Conflict || row.base.as_deref() != Some(pinned) || repair_source(&row) != oid {
                 return Err(StoreError::WorkConflict);
             }
             let row = db.query_row(&format!("UPDATE project_integrations SET status='proposed',resolution_oid=$1
@@ -352,7 +358,7 @@ impl Store {
             let head=base(&db,project)?;
             // Snapshot a bounded, contiguous queue prefix. Later arrivals join
             // the next batch; a conflict/proposal is never overtaken.
-            let tips=db.prepare("SELECT oid FROM project_integrations i
+            let tips=db.prepare("SELECT COALESCE(resolution_oid,oid) FROM project_integrations i
                 WHERE project_id=$1 AND sequence>=$2 AND status='queued'
                 AND NOT EXISTS(SELECT 1 FROM project_integrations stop
                     WHERE stop.project_id=i.project_id AND stop.sequence>=$2
@@ -397,11 +403,11 @@ impl Store {
             super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::Conflict,&row.oid,None,None)?;
         }
         let row = db.query_row(&format!("UPDATE project_integrations SET status=$1,base_oid=$2,result_oid=$3,
-            resolution_oid=$5,
+            resolution_oid=COALESCE($5,resolution_oid),
             processing_token=NULL,processing_until_ms=0,processing_failed=false
             WHERE sequence=$4 RETURNING {FIELDS}"),
             params![if merged.is_some() { "proposed" } else { "conflict" },head,None::<String>,sequence,merged], decode)?;
-        if let Some(commit)=row.resolution.as_deref() {super::project_checks::queue(&db,sequence,commit)?;}
+        if let Some(commit)=row.resolution.as_deref().filter(|_|row.status==Status::Proposed) {super::project_checks::queue(&db,sequence,commit)?;}
         super::intent_state::integration_transition(&db,project,sequence)?;
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
@@ -492,7 +498,7 @@ impl Store {
         // reads outside the writer and recheck each row when applying results.
         let queued={
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
-            let rows=db.prepare("SELECT sequence,oid FROM project_integrations
+            let rows=db.prepare("SELECT sequence,COALESCE(resolution_oid,oid) FROM project_integrations
                 WHERE project_id=$1 AND status='queued' ORDER BY sequence")?
                 .query_map([project.to_string()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
                 .collect::<pg::Result<Vec<_>>>()?;
@@ -535,9 +541,9 @@ impl Store {
             db.execute("UPDATE project_integrations SET status='integrated',result_oid=resolution_oid,resolution_oid=NULL WHERE sequence=$1", [sequence])?;
             super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::FactoryMerged,&input.resolution,None,None)?;
             for (id,oid) in covered {
-                if db.execute("UPDATE project_integrations SET status='integrated',base_oid=$1,result_oid=$2,
+                if db.execute("UPDATE project_integrations SET status='integrated',base_oid=$1,result_oid=$2,resolution_oid=NULL,
                     processing_token=NULL,processing_until_ms=0,processing_failed=false,retry_after_ms=0
-                    WHERE project_id=$3 AND sequence=$4 AND oid=$5 AND status='queued'",
+                    WHERE project_id=$3 AND sequence=$4 AND COALESCE(resolution_oid,oid)=$5 AND status='queued'",
                     params![input.base,input.resolution,project.to_string(),id,oid])?>0 {
                     super::git_journal::milestone(&db,project,id,MergerIntegrationStep::FactoryMerged,&input.resolution,None,None)?;
                     super::intent_state::integration_transition(&db,project,id)?;
@@ -546,7 +552,7 @@ impl Store {
         } else {
             // The original candidate is still pinned. Do not silently use a
             // different tree than the one the operator has just approved.
-            db.execute("UPDATE project_integrations SET status='queued',resolution_oid=NULL,merger_prepare=NULL,merger_command=NULL,retry_after_ms=0
+            db.execute("UPDATE project_integrations SET status='queued',merger_prepare=NULL,merger_command=NULL,retry_after_ms=0
                 WHERE sequence=$1", [sequence])?;
         }
         let row = entry(&db, project, sequence)?;
@@ -574,17 +580,17 @@ impl Store {
         let now = super::super::unix_ms();
         // Keep the failed candidate as the required source parent. A repair
         // must pass the same deterministic gate before it can advance main.
-        db.execute("UPDATE project_integrations i SET status='conflict',oid=i.resolution_oid,
-            resolution_oid=NULL,merger_command=NULL,merger_prepare=NULL,retry_after_ms=0
+        db.execute("UPDATE project_integrations i SET status='conflict',
+            merger_command=NULL,merger_prepare=NULL,retry_after_ms=0
             FROM active_projects p WHERE p.id=i.project_id AND NOT p.paused AND i.status='proposed'
             AND (SELECT v.state FROM project_validation_runs v WHERE v.integration=i.sequence
                 AND v.commit_oid=i.resolution_oid ORDER BY v.sequence DESC LIMIT 1) IN ('failed','script_error')",[])?;
         db.execute("UPDATE project_integrations i SET merger_command=NULL,merger_prepare=NULL,retry_after_ms=$1
             WHERE i.status='conflict' AND EXISTS(SELECT 1 FROM commands c WHERE c.id=i.merger_command AND c.state='failed')
-             AND EXISTS(SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.commit_oid=i.oid
+             AND EXISTS(SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.commit_oid=COALESCE(i.resolution_oid,i.oid)
                  AND v.state IN ('failed','script_error'))",
             [now.saturating_add(10_000)])?;
-        let rows = db.prepare("SELECT i.project_id,i.sequence,i.oid,i.base_oid
+        let rows = db.prepare("SELECT i.project_id,i.sequence,COALESCE(i.resolution_oid,i.oid),i.base_oid
             FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
             WHERE i.status='conflict' AND i.merger_command IS NULL AND NOT p.paused
             AND i.retry_after_ms<=$1

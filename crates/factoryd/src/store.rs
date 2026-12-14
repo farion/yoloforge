@@ -25,13 +25,12 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 117;
+pub const SCHEMA_VERSION: u32 = 118;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
 impl From<pg::Error> for StoreError {
     fn from(_error: pg::Error) -> Self {
-        #[cfg(debug_assertions)]
         eprintln!("Store database operation failed: {_error:?}");
         Self::Internal
     }
@@ -451,6 +450,11 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/117_command_snapshot_bundles.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=117")?;
             version=117;
+        }
+        if version == 117 {
+            tx.execute_batch(include_str!("../postgres/118_integration_candidate_identity.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=118")?;
+            version=118;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

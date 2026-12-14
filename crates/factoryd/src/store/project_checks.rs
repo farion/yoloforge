@@ -251,8 +251,8 @@ impl Store {
             } else if merge_conflict {
                 // Preserve both tips. The Merger receives the Engineer's script
                 // commit as an additional mandatory parent, never a user task.
-                if db.execute("UPDATE project_integrations SET status='conflict',oid=resolution_oid,
-                    resolution_oid=NULL,merger_command=NULL,merger_prepare=NULL,retry_after_ms=0
+                if db.execute("UPDATE project_integrations SET status='conflict',
+                    merger_command=NULL,merger_prepare=NULL,retry_after_ms=0
                     WHERE sequence=$1 AND status='proposed' AND resolution_oid=$2",
                     params![sequence,candidate])?!=1 {return Err(StoreError::WorkConflict);}
                 db.execute("UPDATE project_validation_runs SET engineer_command=$1,repair_command=$1
