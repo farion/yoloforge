@@ -143,7 +143,15 @@ impl Store {
             super::relational::load_project(tx, project)?;
             let queued = tx.execute(&DELETE_SCOPE.replace("{turns}", TURNS).replace("{role}", ROLE),
                 params![project.to_string(), FACTORY_EXECUTOR_ID, role, factory_protocol::models::CLAUDE_AGENT_ACCESS])?;
-            if queued == 0 { return Err(StoreError::Invalid("Keine älteren Sessions zum Löschen verfügbar.")); }
+            if role == "engineer" {
+                // The Engineer also shows project-wide Factory steps. Clear that
+                // projection even when there are no old native sessions to delete.
+                tx.execute("INSERT INTO project_engineer_timeline_cleanup(project_id,through_ms) VALUES($1,$2)
+                    ON CONFLICT(project_id) DO UPDATE SET through_ms=GREATEST(project_engineer_timeline_cleanup.through_ms,EXCLUDED.through_ms)",
+                    params![project.to_string(), crate::unix_ms()])?;
+            } else if queued == 0 {
+                return Err(StoreError::Invalid("Keine älteren Sessions zum Löschen verfügbar."));
+            }
             Ok(())
         })
     }

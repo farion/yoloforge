@@ -2459,7 +2459,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject direct=records(array("directs")).stream().filter(d->d.optBoolean("release_agent")
             &&root.equals(d.optString("root_command_id"))).findFirst().orElse(null);
         if("engineer".equals(role)&&direct!=null){
-            directSession(direct,header->addAgentSessionActions(header,project,role,name,row,sessions));
+            directSession(direct);
             return;
         }
         if("merger".equals(role)&&sessions.get(0)==row)projectMerger(project);
@@ -2471,14 +2471,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         addAgentSessionCleanup(header,project,role);
     }
     private ImageButton agentSessionPicker(String project,String role,String name,JSONObject row,List<JSONObject> sessions){
-        return iconButton(R.drawable.ic_list_checks,"Sessions auswählen",()->new AlertDialog.Builder(this).setTitle(name)
+        return iconButton(R.drawable.ic_list_checks,"Sessions auswählen",()->showAgentSessionPicker(project,role,name,row,sessions));
+    }
+    private void showAgentSessionPicker(String project,String role,String name,JSONObject row,List<JSONObject> sessions){
+        new AlertDialog.Builder(this).setTitle(name)
             .setSingleChoiceItems(sessions.stream().map(s->date(s.optLong("created_unix_ms"))).toArray(String[]::new),sessions.indexOf(row),
                 (dialog,index)->{dialog.dismiss();openAgentSession(project,role,name,sessions.get(index),sessions);})
-            .setNegativeButton("Schließen",null).show());
+            .setNegativeButton("Schließen",null).show();
     }
     private ImageButton addAgentSessionCleanup(LinearLayout header,String project,String role){
         ImageButton delete=iconButton(header,R.drawable.ic_trash,"Alte Sessions löschen",()->compactConfirmation("Alte Sessions löschen",
-            "Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.","Löschen",()->{
+            "Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."
+                +("engineer".equals(role)?" Frühere Factory-Schritte werden aus dem Engineer-Verlauf entfernt. Die Prüf- und Release-Protokolle bleiben gespeichert.":""),"Löschen",()->{
                 try{write("/v1/projects/"+project+"/agents/"+role+"/cleanup",newRequest());}
                 catch(Exception failure){toast("Löschauftrag konnte nicht gespeichert werden.");}
             }));
@@ -2487,8 +2491,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return delete;
     }
     private void loadEngineerSessionActions(LinearLayout header,String project,String root){
-        ImageButton delete=addAgentSessionCleanup(header,project,"engineer");
-        if(!online||root.isEmpty())return;
+        if(!root.isEmpty())iconButton(header,R.drawable.ic_list_checks,"Sessions auswählen",()->chooseEngineerSession(project,root));
+        addAgentSessionCleanup(header,project,"engineer");
+    }
+    private void chooseEngineerSession(String project,String root){
+        if(!online){toast("Keine Verbindung zur Factory.");return;}
         int started=generation;
         background(()->{
             try{
@@ -2496,8 +2503,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 List<JSONObject> sessions=records(data.optJSONArray("sessions")).stream()
                     .filter(s->"engineer".equals(s.optString("role"))).collect(java.util.stream.Collectors.toList());
                 JSONObject current=sessions.stream().filter(s->root.equals(s.optString("root"))).findFirst().orElse(null);
-                ui(()->{if(generation==started&&current!=null)header.addView(agentSessionPicker(project,"engineer","Engineer",current,sessions),
-                    header.indexOfChild(delete),new LinearLayout.LayoutParams(dp(46),dp(46)));});
+                ui(()->{
+                    if(generation!=started)return;
+                    if(sessions.isEmpty()){toast("Keine Engineer-Sessions verfügbar.");return;}
+                    showAgentSessionPicker(project,"engineer","Engineer",current,sessions);
+                });
             }catch(Exception failure){ui(()->{if(generation==started)reportReadFailure(failure,"Engineer-Sessions konnten nicht geladen werden.");});}
         });
     }
@@ -6438,7 +6448,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return;
         }
         if(agentCleanup){
-            ui(()->{if(generation==started){loading(false);projectAgents();toast("Löschauftrag für alte Sessions gespeichert.");}});
+            ui(()->{if(generation==started){
+                loading(false);
+                if(path.endsWith("/agents/engineer/cleanup")&&liveConversation!=null
+                    &&IntentFlow.field(liveConversation.direct,"project_id").equals(path.split("/")[3])
+                    &&liveConversation.direct.optBoolean("release_agent")){
+                    liveConversation.requestSnapshot();
+                    toast("Engineer-Verlauf wird aktualisiert.");
+                }else{projectAgents();toast("Aufräumauftrag gespeichert.");}
+            }});
             return;
         }
         if(mergerPrompt||mergerRetry){

@@ -2967,6 +2967,10 @@ impl App {
                 Event::Request(id, result) => {
                     if crate::project_agents::response(self, id, &result) { continue; }
                     if crate::releases::response(self, id, &result) { continue; }
+                    if result.is_ok() && self.settings.pending.iter().any(|r| r.id == id && r.server == self.server
+                        && r.path.starts_with("/v1/projects/") && r.path.ends_with("/agents/engineer/cleanup")) {
+                        crate::releases::refresh_engineer_timeline(self);
+                    }
                     if result.is_ok() && self.settings.pending.iter().any(|r| r.id==id && r.server==self.server
                         && matches!(r.path.as_str(),"/v1/notifications/read"|"/v1/notifications/read-all")) {
                         self.backend.invalidate_notification_reads();
