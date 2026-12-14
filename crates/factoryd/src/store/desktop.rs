@@ -14,6 +14,14 @@ pub(crate) struct RunnerObservation {
     pub work: BTreeMap<RunnerId, Vec<RunnerWork>>,
 }
 
+impl RunnerObservation {
+    fn record(&mut self, runner: RunnerId, state: &str, phase: Option<&str>, question: bool, work: RunnerWork) {
+        if count_runner_command(self.counts.entry(runner).or_default(), state, phase, question) {
+            self.work.entry(runner).or_default().push(work);
+        }
+    }
+}
+
 fn count_runner_command(activity: &mut RunnerActivity, state: &str, phase: Option<&str>, question: bool) -> bool {
     match (state, phase) {
         ("pending", _) => activity.queued += 1,
@@ -601,8 +609,8 @@ impl Store {
     pub(crate) fn runner_activity(&self, runner_ids: Vec<String>) -> Result<RunnerObservation> {
         if runner_ids.is_empty() { return Ok(Default::default()); }
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        // Read only active commands and the relations that identify their current work.
-        // Never load the commands or history of a particular desktop view for presence.
+        // The command state determines runner activity. Intent and routing links
+        // only add context: checkpoints and project agents can run without either.
         let mut stmt = db.prepare("SELECT c.runner_id,c.state,progress.phase,
             EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
                 AND NOT (q.state='pending' AND q.orchestration_note IS NOT DISTINCT FROM $1)
@@ -625,11 +633,9 @@ impl Store {
                     AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                 ORDER BY t.id LIMIT 1) routing ON true
             WHERE c.runner_id=ANY($3::text[]) AND c.state IN ('pending','accepted') AND c.kind<>'check_open_code'
+                AND c.runner_id=s.runner_id AND c.ownership_epoch=s.ownership_epoch
                 AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
                 AND NOT EXISTS(SELECT 1 FROM runtime_terminations rt WHERE rt.command_id=c.id)
-                AND (intent.id IS NOT NULL OR routing.id IS NOT NULL
-                    OR EXISTS(SELECT 1 FROM directs d WHERE d.current_command_id=c.id AND NOT d.deleted AND d.state<>'archived')
-                    OR EXISTS(SELECT 1 FROM manual_sessions m WHERE m.root_id=COALESCE(a.continuation_root,c.id) AND m.held=1))
             ORDER BY c.rowid")?;
         let mut activity = RunnerObservation::default();
         for row in stmt.query_map(params![QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION, runner_ids], |row| {
@@ -637,10 +643,7 @@ impl Store {
                 RunnerWork { kind: row.get(4)?, role: row.get(5)?, project: row.get(6)?, intent_key: row.get(7)?, title: row.get(8)? }))
         })? {
             let (runner, state, phase, question, work) = row?;
-            let runner = runner.parse().map_err(|_| StoreError::Internal)?;
-            if count_runner_command(activity.counts.entry(runner).or_default(), &state, phase.as_deref(), question) {
-                activity.work.entry(runner).or_default().push(work);
-            }
+            activity.record(runner.parse().map_err(|_| StoreError::Internal)?, &state, phase.as_deref(), question, work);
         }
         Ok(activity)
     }
@@ -998,6 +1001,25 @@ mod event_history_tests {
             assert_eq!(actual, expected, "{state}, {phase:?}, question={question}");
             assert_eq!(shown_in_work_list, expected.running == 1);
         }
+    }
+
+    #[test]
+    fn stateless_runner_work_includes_commands_without_intent_metadata() {
+        let mut observation = RunnerObservation::default();
+        let runner = RunnerId::new();
+        for (kind, role, state, phase) in [
+            ("checkpoint", None, "accepted", None),
+            ("run_agent", Some("merger"), "accepted", Some("running")),
+            ("target_git", None, "pending", None),
+        ] {
+            observation.record(runner, state, phase, false, RunnerWork {
+                kind: kind.into(), role: role.map(str::to_owned), project: "Project".into(),
+                intent_key: None, title: None,
+            });
+        }
+        assert_eq!(observation.counts[&runner], RunnerActivity { running: 2, waiting: 0, queued: 1 });
+        let kinds = observation.work[&runner].iter().map(|work| work.kind.as_str()).collect::<Vec<_>>();
+        assert_eq!(kinds, ["checkpoint", "run_agent"]);
     }
 
 

@@ -69,7 +69,7 @@ final class InfrastructureView extends LinearLayout {
             addView(card,params);cards.add(card);
 
             LinearLayout header=new LinearLayout(context);header.setGravity(Gravity.CENTER_VERTICAL);
-            ImageView icon=new ImageView(context);icon.setImageResource(node.icon());icon.setColorFilter(node.working()?BLUE:node.color());
+            ImageView icon=new ImageView(context);icon.setImageResource(node.icon());icon.setColorFilter(node.working()&&node.color()!=RED?BLUE:node.color());
             icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             LayoutParams iconParams=new LayoutParams(dp(context,20),dp(context,20));iconParams.setMarginEnd(dp(context,8));
             header.addView(icon,iconParams);

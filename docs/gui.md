@@ -295,9 +295,11 @@ wählt man pro Factory-Skill genau eine Version für den Implementer.
 Im globalen Header öffnet die Factory-Anzeige die **Verbindungsübersicht** mit einer
 Statusgrafik für Desktop und Factory sowie den direkten Aktionen
 **Trennen** bzw. **Verbinden…** und **Lokale Factory**.
-Runner-Symbole pulsieren bei laufender Arbeit oder einem aktiven Release,
-solange der Runner online ist. Die Aktivität kommt aus dem globalen Presence-Abruf
-und bleibt beim Wechsel zwischen Overview, Synchronisierung und anderen Ansichten sichtbar.
+Runner-Symbole pulsieren, solange der Runner online ist und arbeitet: bei
+Agentenläufen, deterministischen Schritten wie dem Speichern eines Checkpoints,
+Releases oder Synchronisierungen. Aufträge in der Warteschlange und Agenten,
+die auf eine Antwort warten, lösen kein Pulsieren aus. Die Aktivität kommt aus
+dem globalen Presence-Abruf und bleibt beim Ansichts- und Projektwechsel sichtbar.
 Ein Klick auf den Runner zeigt unter **Laufende Tätigkeiten** die aktuellen
 Aufträge mit Projekt und, wo vorhanden, Intent-Referenz und Titel. Auch aktive
 Releases und Synchronisierungen erscheinen dort. Die Liste aktualisiert sich
