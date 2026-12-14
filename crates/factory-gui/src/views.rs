@@ -2212,12 +2212,26 @@ impl App {
         for (_, id, _, _) in &self.runner_log {
             runners.entry(*id).or_insert_with(|| id.to_string());
         }
-        let source_name = |source: LogSource| match source {
-            LogSource::Gui => "GUI".into(),
-            LogSource::Factory => "Factory".into(),
-            LogSource::Runner(id) => format!("Runner · {}", runners.get(&id).cloned().unwrap_or_else(|| id.to_string())),
-        };
+        let source_name = |source| log_source_name(&runners, source);
+        let mut export = None;
         ui.horizontal(|ui| {
+            ui.menu_button(crate::tr!("Log exportieren"), |ui| {
+                ui.label(crate::tr!("Exportiert die geladenen Einträge der aktuellen Auswahl."));
+                if ui.button(crate::tr!("Anonymisiert exportieren"))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                {
+                    export = Some(true);
+                    ui.close();
+                }
+                ui.small(crate::tr!("Nur technische Kategorien, ohne Freitext, Namen, IDs oder Zeitstempel."));
+                if ui.button(crate::tr!("Unverändert exportieren"))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                {
+                    export = Some(false);
+                    ui.close();
+                }
+                ui.small(crate::tr!("Kann sensible Daten enthalten."));
+            }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
             if self.log_source != Some(LogSource::Gui) && self.event_before.is_some()
                 && design::button(ui, egui::Button::new(crate::tr!("Ältere Einträge laden")), design::offline(self.online)
                     .or(self.events_loading.then_some(crate::tr!("Ältere Einträge werden gerade geladen.")))).clicked()
@@ -2227,7 +2241,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let source_filter = egui::ComboBox::from_id_salt("log-source")
-                    .selected_text(self.log_source.map_or_else(|| crate::tr!("Alle Komponenten").into(), source_name))
+                    .selected_text(self.log_source.map_or_else(|| crate::tr!("Alle Komponenten").into(), &source_name))
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.log_source, None, crate::tr!("Alle Komponenten"));
                         for source in [LogSource::Gui, LogSource::Factory].into_iter()
@@ -2261,21 +2275,24 @@ impl App {
         });
         use crate::{diagnostics::Severity, log_view::Row};
         let mut rows: Vec<_> = self.action_errors.iter()
-            .map(|(time, message)| Row(*time, LogSource::Gui, Severity::Error, message.clone().into())).collect();
-        rows.extend(self.connection_log.iter().map(|(time, level, message)| Row(*time, LogSource::Gui, *level, message.clone().into())));
-        rows.extend(self.runner_log.iter().map(|(time, id, level, message)| Row(*time, LogSource::Runner(*id), *level, message.clone().into())));
-        rows.extend(self.client_error.iter().chain(&self.instance_error).map(|error| Row(0, LogSource::Gui, Severity::Error, error.clone().into())));
+            .map(|(time, message)| Row::message(*time, LogSource::Gui, Severity::Error, message.clone().into())).collect();
+        rows.extend(self.connection_log.iter().map(|(time, level, message)| Row::message(*time, LogSource::Gui, *level, message.clone().into())));
+        rows.extend(self.runner_log.iter().map(|(time, id, level, message)| Row::message(*time, LogSource::Runner(*id), *level, message.clone().into())));
+        rows.extend(self.client_error.iter().chain(&self.instance_error).map(|error| Row::message(0, LogSource::Gui, Severity::Error, error.clone().into())));
         rows.extend(self.tabs.iter().flat_map(|tab| tab.archive_errors.values().map(|error|
-            Row(0, LogSource::Gui, Severity::Error, format!("OpenCode · {}: {error}", tab.title).into()))));
-        rows.extend(self.task_errors.iter().map(|(id, (_, error))| Row(0, LogSource::Gui, Severity::Error, format!("{id}: {error}").into())));
+            Row::message(0, LogSource::Gui, Severity::Error, format!("OpenCode · {}: {error}", tab.title).into()))));
+        rows.extend(self.task_errors.iter().map(|(id, (_, error))| Row::message(0, LogSource::Gui, Severity::Error, format!("{id}: {error}").into())));
         self.log_view.update(&self.events, self.runner_process_logs.revision, &self.runner_process_logs.rows,
             rows, self.log_source, self.log_severity);
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-log-area"), ui.available_rect_before_wrap()));
         egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(10).show(ui, |ui| {
             ui.style_mut().override_font_id = Some(egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE));
-            self.log_view.show(ui, source_name);
+            self.log_view.show(ui, &source_name);
         });
+        if let Some(anonymized) = export {
+            self.backend.save_log(self.log_view.export_rows(), anonymized, move |source| log_source_name(&runners, source));
+        }
     }
     fn session_sidebar(&mut self, ctx: &egui::Context) {
         let index = self.active_tab - 1;
@@ -4294,6 +4311,14 @@ pub(crate) enum LogSource {
     Gui,
     Factory,
     Runner(RunnerId),
+}
+
+fn log_source_name(runners: &std::collections::BTreeMap<RunnerId, String>, source: LogSource) -> String {
+    match source {
+        LogSource::Gui => "GUI".into(),
+        LogSource::Factory => "Factory".into(),
+        LogSource::Runner(id) => format!("Runner · {}", runners.get(&id).cloned().unwrap_or_else(|| id.to_string())),
+    }
 }
 
 pub(crate) fn log_event_source(event: &FactoryEvent) -> LogSource {

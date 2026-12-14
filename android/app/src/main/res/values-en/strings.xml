@@ -1,4 +1,11 @@
 <resources>
+    <string name="component_log_export">Export log</string>
+    <string name="component_log_export_anonymize">Anonymize</string>
+    <string name="component_log_export_details">Exports the loaded entries in the current selection. The anonymized export keeps only technical categories. The unchanged export may contain sensitive data.</string>
+    <string name="component_log_export_saved">Log saved.</string>
+    <string name="component_log_export_failed">Could not write to the destination file. Choose a different location.</string>
+    <string name="component_log_export_picker_missing">No file picker available. Enable an app that can save documents.</string>
+    <string name="component_log_export_retry">The app restarted. Start the log export again.</string>
     <string name="project_agent_steerable">Accepts direct prompts</string>
     <string name="project_agent_direct_description">Shows this project’s working Directs.</string>
     <string name="project_agent_loading">Loading …</string>

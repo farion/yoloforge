@@ -5,6 +5,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.io.StringWriter;
 import java.util.List;
 
 import static org.junit.Assert.*;
@@ -66,5 +67,31 @@ public class ComponentLogTest {
         assertEquals("new local diagnostic",log.entries().get(0).message());
         assertSame(combined.get(1),log.entries().get(2));
         assertEquals(2,ComponentLog.indexOf(log.entries(),combined.get(1)));
+    }
+
+    @Test public void exportsLoadedSelectionAndOnlyAllowsSafeCategoriesInAnonymizedMode() throws Exception {
+        String secret="Projekt Ähre · 198.51.100.4 · 2001:db8::4 · a@example.test · /home/Ada · token=private";
+        ComponentLog log=new ComponentLog();
+        JSONObject command=event(2,2,true).put("aggregate_id",secret);
+        command.getJSONObject("payload").put("kind",secret).put("agent_progress",new JSONObject().put("phase",secret));
+        log.accept(page(0,event(1,1,false).put("kind","command.updated."+secret),command),true);
+        log.observeRunners(new JSONObject().put("runners",new JSONArray().put(new JSONObject().put("id",RUNNER).put("name","Ada's Runner"))));
+        log.gui("first line\n"+secret);
+        ComponentLog.Export all=log.export(true);
+        log.selected="runner:"+RUNNER;
+        StringWriter selected=new StringWriter();
+        log.export(true).writeTo(selected);
+        assertEquals("[Runner]  command.accepted\n",selected.toString());
+        StringWriter raw=new StringWriter();
+        log.export(false).writeTo(raw);
+        assertTrue(raw.toString().contains("[Runner · Ada's Runner]  Auftrag angenommen · "+secret));
+        assertFalse(raw.toString().contains("first line"));
+        log.selected=ComponentLog.ALL;
+        StringWriter allRaw=new StringWriter();
+        log.export(false).writeTo(allRaw);
+        assertTrue(allRaw.toString().contains("[GUI]  first line\n"+secret));
+        StringWriter anonymous=new StringWriter();
+        all.writeTo(anonymous);
+        assertEquals("[GUI]  log.message\n[Runner]  command.accepted\n[Factory]  factory.event\n",anonymous.toString());
     }
 }

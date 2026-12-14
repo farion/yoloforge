@@ -69,7 +69,13 @@
     <string name="open_code_compaction_failed">Kontextkomprimierung fehlgeschlagen</string>
     <string name="open_code_compaction_auto">automatisch</string>
     <string name="open_code_compaction_manual">manuell</string>
-    <string name="component_log_line" translatable="false">"%1$s  [%2$s]  %3$s"</string>
+    <string name="component_log_export">Log exportieren</string>
+    <string name="component_log_export_anonymize">Anonymisieren</string>
+    <string name="component_log_export_details">Exportiert die geladenen Einträge der aktuellen Auswahl. Anonymisiert bleiben nur technische Kategorien. Der unveränderte Export kann sensible Daten enthalten.</string>
+    <string name="component_log_export_saved">Log gespeichert.</string>
+    <string name="component_log_export_failed">Die Zieldatei konnte nicht geschrieben werden. Wähle einen anderen Speicherort.</string>
+    <string name="component_log_export_picker_missing">Keine Dateiauswahl verfügbar. Aktiviere eine App zum Speichern von Dokumenten.</string>
+    <string name="component_log_export_retry">Die App wurde neu gestartet. Starte den Log-Export erneut.</string>
     <string name="phase_working">Ausführung läuft</string>
     <string name="phase_finished">Abgeschlossen</string>
     <string name="phase_approved">Freigegeben</string>

@@ -5,7 +5,60 @@ use factory_core::RunnerId;
 use factory_protocol::FactoryEvent;
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Row(pub u64, pub LogSource, pub Severity, pub Arc<String>);
+pub(crate) struct Row(u64, LogSource, Severity, Arc<String>, &'static str);
+
+impl Row {
+    pub fn message(time: u64, source: LogSource, severity: Severity, message: Arc<String>) -> Self {
+        Self(time, source, severity, message, "log.message")
+    }
+
+    fn line(&self, source_name: impl FnOnce(LogSource) -> String) -> String {
+        let Self(time, source, severity, message, _) = self;
+        let time = if *time == 0 { "—".into() } else { timestamp(*time) };
+        let prefix = format!("{time}  [{}]  [{}]  ", severity.label(), source_name(*source));
+        if message.contains('\n') {
+            format!("{prefix}{}", message.replace('\n', &format!("\n{prefix}")))
+        } else { format!("{prefix}{message}") }
+    }
+
+    fn anonymous_line(&self) -> String {
+        let component = match self.1 {
+            LogSource::Gui => "GUI",
+            LogSource::Factory => "Factory",
+            LogSource::Runner(_) => "Runner",
+        };
+        format!("[{}]  [{component}]  {}", self.2.label(), self.4)
+    }
+}
+
+// Only constants may reach the anonymous export. Even structured input can contain free text.
+fn anonymous_event(event: &FactoryEvent) -> &'static str {
+    match (event.kind.as_str(), event.payload["state"].as_str()) {
+        ("command.updated", Some("accepted")) => "command.accepted",
+        ("command.updated", Some("succeeded")) => "command.succeeded",
+        ("command.updated", Some("failed")) => "command.failed",
+        ("command.created", _) => "command.created",
+        ("command.updated", _) => "command.updated",
+        ("project.created", _) => "project.created",
+        ("project.updated", _) => "project.updated",
+        ("project.sync", _) => "project.sync",
+        ("ticket.created", _) => "ticket.created",
+        ("ticket.updated", _) => "ticket.updated",
+        ("question.created", _) => "question.created",
+        ("question.updated", _) => "question.updated",
+        _ => "factory.event",
+    }
+}
+
+pub(crate) fn export_text(rows: &[Row], anonymized: bool, source_name: impl Fn(LogSource) -> String) -> String {
+    let mut text = String::new();
+    for row in rows {
+        let line = if anonymized { row.anonymous_line() } else { row.line(&source_name) };
+        text.push_str(&line);
+        text.push('\n');
+    }
+    text
+}
 
 #[derive(Default)]
 pub(crate) struct Events {
@@ -28,7 +81,7 @@ impl Events {
             let source = log_event_source(&event);
             if let LogSource::Runner(id) = source { self.runners.insert(id); }
             slot.insert(Row(event.created_unix_ms, source, crate::diagnostics::event_severity(&event),
-                log_event_message(&event).into()));
+                log_event_message(&event).into(), anonymous_event(&event)));
             self.revision += 1;
         }
     }
@@ -61,7 +114,7 @@ impl View {
         let mut rows: Vec<_> = local.iter().filter(|row| matches(row.1, row.2)).cloned().collect();
         rows.extend(process.iter().filter_map(|row| {
             let source = LogSource::Runner(row.runner);
-            matches(source, row.severity).then(|| Row(0, source, row.severity, row.message.clone()))
+            matches(source, row.severity).then(|| Row::message(0, source, row.severity, row.message.clone()))
         }));
         rows.extend(events.rows.values().filter(|row| matches(row.1, row.2)).cloned());
         rows.sort_by_key(|row| std::cmp::Reverse(row.0));
@@ -81,6 +134,8 @@ impl View {
         self.rows = rows;
     }
 
+    pub fn export_rows(&self) -> Vec<Row> { self.rows.clone() }
+
     pub fn show(&mut self, ui: &mut egui::Ui, source_name: impl Fn(LogSource) -> String) {
         let (_, _, source, severity) = self.key.expect("update log rows before rendering");
         self.list.hide_on_resize(None);
@@ -92,13 +147,9 @@ impl View {
                     return;
                 }
                 self.list.ui_custom_layout(ui, self.rows.len(), |ui, index| {
-                    let Row(time, source, severity, message) = &self.rows[index];
-                    let time = if *time == 0 { "—".into() } else { timestamp(*time) };
-                    let prefix = format!("{time}  [{}]  [{}]  ", severity.label(), source_name(*source));
-                    let line = if message.contains('\n') {
-                        format!("{prefix}{}", message.replace('\n', &format!("\n{prefix}")))
-                    } else { format!("{prefix}{message}") };
-                    let color = match severity {
+                    let row = &self.rows[index];
+                    let line = row.line(&source_name);
+                    let color = match row.2 {
                         Severity::Error => crate::app::RED, Severity::Warn => crate::app::AMBER,
                         Severity::Debug => crate::app::MUTED, Severity::Info => ui.visuals().text_color(),
                     };
@@ -118,6 +169,33 @@ mod tests {
     fn event(sequence: u64) -> FactoryEvent {
         FactoryEvent { sequence, kind: "command.created".into(), aggregate_id: format!("fixture-{sequence}"),
             created_unix_ms: sequence, payload: serde_json::json!({}) }
+    }
+
+    #[test]
+    fn exports_loaded_selection_without_leaking_untrusted_fields_in_anonymous_mode() {
+        let runner = RunnerId::new();
+        let secret = "Projekt Ähre · 198.51.100.4 · 2001:db8::4 · a@example.test · /home/Ada · token=private";
+        let mut command = event(2);
+        command.kind = "command.updated".into();
+        command.aggregate_id = secret.into();
+        command.payload = serde_json::json!({"state":"failed", "runner_id":runner, "kind":secret,
+            "agent_progress":{"phase":secret}});
+        let mut unknown = event(1);
+        unknown.kind = format!("command.updated.{secret}");
+        let events: Events = [unknown, command].into_iter().collect();
+        let mut view = View::default();
+        let local = vec![Row::message(3, LogSource::Gui, Severity::Warn, format!("first line\n{secret}").into())];
+        view.update(&events, 0, &[], local.clone(), None, Severity::Debug);
+        let rows = view.export_rows();
+        assert_eq!(export_text(&rows, true, |_| panic!("must not resolve names")),
+            "[WARN]  [GUI]  log.message\n[ERROR]  [Runner]  command.failed\n[INFO]  [Factory]  factory.event\n");
+        let raw = export_text(&rows, false, |_| "Ada's Runner".into());
+        assert!(raw.contains(&format!("first line\n{}  [WARN]  [Ada's Runner]  {secret}", timestamp(3))));
+        assert!(raw.contains(&format!("command.updated · failed · {secret}")));
+
+        view.update(&events, 0, &[], local, Some(LogSource::Runner(runner)), Severity::Error);
+        assert_eq!(export_text(&view.export_rows(), true, |_| unreachable!()), "[ERROR]  [Runner]  command.failed\n");
+        assert_eq!(rows.len(), 3); // Later filter changes don't affect an export in progress.
     }
 
     #[test]

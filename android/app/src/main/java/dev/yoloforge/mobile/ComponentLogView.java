@@ -17,16 +17,12 @@ import android.widget.TextView;
 
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.time.Instant;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 
 import static dev.yoloforge.mobile.FactoryStyle.*;
 
 final class ComponentLogView {
-    private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm:ss",Locale.ROOT);
     final LinearLayout root;
     private final Spinner filter;
     private final Button older;
@@ -36,7 +32,7 @@ final class ComponentLogView {
     private List<ComponentLog.Entry> rows=List.of();
     private final Map<String,String> names=new HashMap<>();
 
-    ComponentLogView(Context context,ComponentLog log,Runnable loadOlder){
+    ComponentLogView(Context context,ComponentLog log,Runnable loadOlder,Runnable exportLog){
         root=new LinearLayout(context);root.setOrientation(LinearLayout.VERTICAL);
         int inset=dp(context,10);root.setPadding(inset,inset,inset,inset);
         filter=new Spinner(context,Spinner.MODE_DROPDOWN);
@@ -53,6 +49,8 @@ final class ComponentLogView {
         });
         older=button(context,"Ältere Einträge laden",false);
         older.setOnClickListener(v->loadOlder.run());root.addView(older,new LinearLayout.LayoutParams(-1,-2));
+        Button export=button(context,context.getString(R.string.component_log_export),false);
+        export.setOnClickListener(v->exportLog.run());root.addView(export,new LinearLayout.LayoutParams(-1,-2));
         FrameLayout console=new FrameLayout(context);console.setBackgroundColor(Color.BLACK);
         root.addView(console,new LinearLayout.LayoutParams(-1,0,1));
         list=new ListView(context);list.setDivider(null);
@@ -112,8 +110,7 @@ final class ComponentLogView {
                 line.setTextIsSelectable(true);
             }
             ComponentLog.Entry item=getItem(position);
-            String stamp=item.time()==0?"—":TIME.format(Instant.ofEpochMilli(item.time()).atZone(ZoneId.systemDefault()));
-            line.setText(root.getContext().getString(R.string.component_log_line,stamp,names.get(item.source()),item.message()));
+            line.setText(ComponentLog.rawLine(item,names.get(item.source()),ZoneId.systemDefault()));
             return line;
         }
     }
