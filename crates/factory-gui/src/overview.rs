@@ -1157,13 +1157,8 @@ fn draw_card(
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
         ui.set_width(width);
         design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).show(ui);
-        ui.label(milestones.summary());
         if let Some(activity) = c.merge_activity() {
             ui.label(activity);
-        }
-        if let Some(note) = crate::model::visible_routing_note(c.ticket) {
-            let note = crate::model::task_runner_blocker(s, c.ticket).unwrap_or(note);
-            ui.colored_label(crate::views::intent_pill_color(c.ticket.status), note);
         }
         let prompt = task_intent_source(c.ticket);
         let prompt = if prompt.trim().is_empty() { c.ticket.title.as_str() } else { prompt };
@@ -3244,6 +3239,7 @@ mod tests {
     }
     #[test]
     fn tile_tooltip_shows_prompt_metadata_and_five_clipped_log_rows() {
+        let routing_note = "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen.";
         for size in [egui::vec2(1100.0, 720.0), egui::vec2(1800.0, 1000.0)] {
             let mut app = crate::tests::fixture();
             app.settings.page = Page::Overview;
@@ -3255,13 +3251,14 @@ mod tests {
             s.questions.clear();
             let ticket = &mut s.tickets[0];
             ticket.key = "WOAI-7".into();
-            ticket.routing_note.clear();
+            ticket.routing_note = routing_note.into();
             let prompt = format!("Original prompt {}\nSecond paragraph", "long text ".repeat(60));
             ticket.prompt = Some(prompt.clone());
             let id = ticket.id;
             let root = s.commands[0].id;
             s.commands[0].agent_spec.as_mut().unwrap().profile.model_id = "test-model".into();
             let status = card(s, &s.tickets[0]).status_label(s).into_owned();
+            let milestones = intent_milestones(s, &s.tickets[0]).summary();
             let long = format!("Log 5 {}", "long line ".repeat(100));
             frame(&mut app, size, vec![]);
             app.factory_flow.activity.entry(root).or_default().request = Some(1);
@@ -3307,6 +3304,10 @@ mod tests {
             let tooltip_text = |label: &str| text.iter().find(|(t, _)| {
                 t.galley.job.text.starts_with(label) && !tile.contains(t.pos)
             }).unwrap_or_else(|| panic!("Missing tooltip text: {label}")).0;
+            for omitted in [&milestones, routing_note] {
+                assert!(text.iter().all(|(t, _)| !t.galley.job.text.contains(omitted)),
+                    "Unexpected tooltip text: {omitted}");
+            }
             let status = tooltip_text(&format!("WOAI-7: {}", design::flow_status_text(&status)));
             let prompt = tooltip_text(&prompt);
             assert_eq!(prompt.galley.rows.len(), 5);
