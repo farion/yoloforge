@@ -2428,10 +2428,26 @@ impl App {
                         }
                         conversation::transcript_text(ui, |ui| {
                             ui.strong(crate::tr!("Prompt"));
+                            let line_height = conversation::line_height(ui);
+                            ui.add_space(line_height);
                             if let Some(payload) = payload.as_deref() {
+                                if !payload.images.is_empty() {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                                        for (i, image) in payload.images.iter().enumerate() {
+                                            ui.push_id(i, |ui| {
+                                                let detail = design::attachment_details(&image.mime, &image.data);
+                                                design::attachment_preview_tile(ui, &image.name, &detail, |ui| {
+                                                    self.image_thumbnail(ui, format!("intent/{id}/{}/{i}", payload.revision.0),
+                                                        image, design::ATTACHMENT_SIZE - egui::Vec2::splat(8.0))
+                                                });
+                                            });
+                                        }
+                                    });
+                                    ui.add_space(8.0);
+                                }
                                 conversation::SubmittedPrompt::new(task_intent_source(payload),
-                                    payload.images.iter().map(|i| i.name.as_str())
-                                        .chain(payload.files.iter().map(|f| f.name.as_str())))
+                                    payload.files.iter().map(|f| f.name.as_str()))
                                     .show(ui, BLUE);
                             } else if let Some((_, error)) = self.task_errors.get(&id) {
                                 ui.colored_label(RED, error);
@@ -2441,9 +2457,9 @@ impl App {
                             } else {
                                 ui.colored_label(MUTED, if self.online { crate::tr!("Wird geladen …") } else { crate::tr!("Offline") });
                             }
-                            let line_height = conversation::line_height(ui);
                             ui.add_space(line_height);
                             ui.strong(crate::tr!("Settings"));
+                            ui.add_space(line_height);
                             let runner = ticket.requested_runner.map(|id| snapshot.runners.iter()
                                 .find(|runner| runner.id == id).map(|runner| runner.name.clone())
                                 .unwrap_or_else(|| id.to_string())).unwrap_or_else(|| crate::tr!("Auto Runner").into());
@@ -2458,9 +2474,19 @@ impl App {
                                     _ => "Default".into(),
                                 };
                                 ui.label(format!("{}: {model}", crate::tr!("Modell")));
-                                let toggle = |enabled| if enabled { crate::tr!("Aktiviert") } else { crate::tr!("Deaktiviert") };
-                                ui.label(format!("{}: {}", crate::tr!("Grill me"), toggle(value.grill_me)));
-                                ui.label(format!("{}: {}", crate::tr!("Projektwissen"), toggle(value.include_project_knowledge)));
+                                for (label, enabled) in [(crate::tr!("Grill me"), value.grill_me),
+                                    (crate::tr!("Projektwissen"), value.include_project_knowledge)] {
+                                    let (icon, color, state) = if enabled {
+                                        (egui_phosphor::regular::CHECK_CIRCLE, GREEN, crate::tr!("Aktiviert"))
+                                    } else {
+                                        (egui_phosphor::regular::X, MUTED, crate::tr!("Deaktiviert"))
+                                    };
+                                    ui.horizontal(|ui| {
+                                        ui.label(format!("{label}:"));
+                                        ui.colored_label(color, icon).on_hover_text(state).widget_info(||
+                                            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, state));
+                                    });
+                                }
                                 ui.label(format!("MCPs: {}", if value.local_mcps.is_empty() { crate::tr!("Keine").into() }
                                     else { value.local_mcps.join(", ") }));
                             } else if let Some(error) = &settings.error {
