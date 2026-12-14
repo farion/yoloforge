@@ -244,6 +244,7 @@ mod tests {
 
     fn registration() -> Registration {
         Registration {
+            runner_health: false,
             claude_catalog: false,
             resource_telemetry: false,
             registration_id: RegistrationId::new(),

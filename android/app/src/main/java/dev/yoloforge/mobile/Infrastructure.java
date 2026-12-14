@@ -225,8 +225,9 @@ final class Infrastructure {
         boolean unreachable="unreachable".equals(connection)||observed>0&&age>=60;
         String workspaceError=field(runner.optJSONObject("resources"),"workspace_error");
         boolean storageBlocked=fresh&&!workspaceError.isEmpty();
-        int color=!online?MUTED:storageBlocked?RED:fresh?GREEN:unreachable?RED:AMBER;
-        String status=!online?"Stand veraltet":storageBlocked?"Arbeitsbereich nicht verfügbar":fresh?"Online":unreachable?"Nicht erreichbar":"Wartet auf Runner-Rückmeldung";
+        boolean faulty=fresh&&runner.optJSONArray("issues")!=null&&runner.optJSONArray("issues").length()>0;
+        int color=!online?MUTED:storageBlocked||faulty?RED:fresh?GREEN:unreachable?RED:AMBER;
+        String status=!online?"Stand veraltet":faulty?"Fehlerhaft":storageBlocked?"Arbeitsbereich nicht verfügbar":fresh?"Online":unreachable?"Nicht erreichbar":"Wartet auf Runner-Rückmeldung";
         JSONObject opencode=runner.optJSONObject("opencode");
         String runtimeVersion=field(opencode,"version");
         String runtime=switch(field(opencode,"status")){
@@ -246,10 +247,10 @@ final class Infrastructure {
         if(releasing)work=(fresh?"Release läuft":"Release läuft (letzter Stand)")
             +(activity==null?"":" · "+work);
         return new Node(Kind.RUNNER,runner.optString("name","Runner"),R.drawable.ic_cpu,status,color,
-            fresh&&!storageBlocked&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
+             fresh&&!faulty&&!storageBlocked&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
             List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
                 storageBlocked?workspaceError:"OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
-                   work),observed,fresh&&(releasing||activity!=null&&activity.active>0),field(runner,"id"));
+                    work),observed,fresh&&!faulty&&(releasing||activity!=null&&activity.active>0),field(runner,"id"));
     }
 
     private static long age(long now,long observed){return observed<=0?Long.MAX_VALUE:Math.max(0,now-observed)/1000;}

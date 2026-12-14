@@ -159,7 +159,7 @@ impl RunnerDetails<'_> {
     }
 
     fn working(&self) -> bool {
-        self.online() && (self.runner.release_running || self.activity.running > 0)
+        self.online() && self.runner.issues.is_empty() && (self.runner.release_running || self.activity.running > 0)
     }
 
     fn icon(&self) -> &'static str {
@@ -172,6 +172,7 @@ impl RunnerDetails<'_> {
     fn metadata(&self) -> String {
         let version = version_text(Some(&self.runner.version), None);
         let connection = match self.connection {
+            ConnectionState::Online if !self.runner.issues.is_empty() => crate::tr!("Fehlerhaft"),
             ConnectionState::Online => "Online",
             ConnectionState::Suspect => crate::tr!("Wartet auf Runner-Rückmeldung"),
             ConnectionState::Unreachable => crate::tr!("Offline"),
@@ -217,6 +218,9 @@ impl RunnerDetails<'_> {
             crate::tr!("Aktivität: {}", activity)
         };
         let mut tooltip = format!("{}\n{details}", self.metadata());
+        for issue in &self.runner.issues {
+            tooltip.push_str(&format!("\n{}: {}", issue.operation, issue.message));
+        }
         if let Some(issue) = self.opencode_issue() {
             tooltip.push('\n');
             tooltip.push_str(issue);
@@ -230,7 +234,9 @@ impl RunnerDetails<'_> {
             ConnectionState::Suspect => return AMBER,
             ConnectionState::Online => {}
         }
-        if self.runner.release_running {
+        if !self.runner.issues.is_empty() {
+            RED
+        } else if self.runner.release_running {
             BLUE
         } else if self.sync == Some(RunnerSync::Blocked) || matches!(self.runner.opencode,
             OpenCodeStatus::Unavailable | OpenCodeStatus::Unsupported { .. })

@@ -17,6 +17,7 @@ pub struct RunnerEditor {
     name: String,
     metadata: String,
     workspace: Option<String>,
+    issues: Vec<RunnerIssue>,
     draft: egui::Id,
     lookup: Option<u64>,
     saving: Option<u64>,
@@ -37,7 +38,7 @@ impl RunnerEditor {
         let lookup = (app.online && registered && !crate::infrastructure::runner_management_incompatible(app))
             .then(|| Self::request(app, id, "GET", Value::Null));
         Self { id, name: edited.unwrap_or_else(|| name.clone()), original: name, metadata,
-            workspace: None, draft, lookup, saving: None, registered, confirm_remove: false }
+            workspace: None, issues: Vec::new(), draft, lookup, saving: None, registered, confirm_remove: false }
     }
 
     fn request(app: &mut App, id: RunnerId, method: &str, body: Value) -> u64 {
@@ -55,6 +56,7 @@ impl RunnerEditor {
                     if self.name == self.original { self.name.clone_from(&details.name); }
                     self.original = details.name;
                     self.workspace = details.workspace_path;
+                    self.issues = details.issues;
                 }
                 failure => {
                     app.action_errors.push((crate::overview::now_ms(), format!("Runner details: {failure:?}")));
@@ -111,6 +113,17 @@ impl RunnerEditor {
                     else { ui.label(self.workspace.as_deref().unwrap_or(crate::tr!("Nicht gemeldet"))); }
                 });
                 ui.label(&self.metadata);
+                let runner = app.header_presence.as_ref().and_then(|presence| presence.runners.iter().find(|r| r.id == self.id))
+                    .or_else(|| app.snapshot.as_ref().and_then(|snapshot| snapshot.runners.iter().find(|r| r.id == self.id)));
+                let issues = runner.map_or(self.issues.as_slice(), |runner| runner.issues.as_slice());
+                if !issues.is_empty() {
+                    ui.colored_label(RED, crate::tr!("Fehlerhaft"));
+                    for issue in issues {
+                        ui.label(egui::RichText::new(&issue.operation).strong());
+                        ui.add(egui::Label::new(egui::RichText::new(&issue.message).color(RED)).wrap());
+                    }
+                    ui.label(crate::tr!("Automatischer Wiederholungsversuch folgt."));
+                }
                 ui.separator();
                 ui.label(egui::RichText::new(crate::tr!("Laufende Tätigkeiten")).strong());
                 for line in crate::connection_info::runner_work_lines(app, self.id) {
@@ -126,7 +139,7 @@ impl RunnerEditor {
             if self.confirm_remove {
                 let busy = app.snapshot.as_ref().is_some_and(|s| crate::local_runners::busy(s, self.id));
                 if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")), unavailable
-                    .or(busy.then_some(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")))).clicked() {
+                    .or(busy.then_some(crate::tr!("Laufende Aufträge müssen zuerst abgeschlossen werden.")))).clicked() {
                     app.manage_local_runners(crate::local_runners::Action::RemoveRemote(self.id));
                     close = true;
                 }

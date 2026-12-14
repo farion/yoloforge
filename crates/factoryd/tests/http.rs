@@ -18,6 +18,7 @@ async fn runner_resource_telemetry_is_live_optional_and_registration_fenced() {
         process_cpu_percent: Some(125.0), process_memory_bytes: 42,
     };
     let mut heartbeat = Heartbeat {
+        issues: None,
         claude_catalog: None,
         resources: Some(usage), registration_id: registration.registration_id,
         opencode: runner.opencode.clone(),
@@ -439,6 +440,7 @@ async fn overview_uses_trusted_client_addresses_except_for_server_runners() {
         )
         .header("x-real-ip", "2606:4700::42")
         .json(&Heartbeat {
+            issues: None,
              claude_catalog: None,
             resources: None,
             registration_id: registration.registration_id,
@@ -845,6 +847,7 @@ async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_heartbeats_
     let path = format!("/v1/runners/{}/heartbeat", first.id);
     let stale = request(&client, &server, reqwest::Method::POST, &path)
         .json(&Heartbeat {
+            issues: None,
              claude_catalog: None,
             resources: None,
             registration_id: RegistrationId::new(),
@@ -860,6 +863,7 @@ async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_heartbeats_
     );
     let ok = request(&client, &server, reqwest::Method::POST, &path)
         .json(&Heartbeat {
+            issues: None,
              claude_catalog: None,
             resources: None,
             registration_id: registration.registration_id,

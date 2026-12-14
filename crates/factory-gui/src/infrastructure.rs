@@ -408,6 +408,8 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         let a = Activity::from_commands(s, commands.iter().copied());
         let (status, color) = if !app.online {
             (crate::tr!("Stand veraltet"), MUTED)
+        } else if healthy && !r.issues.is_empty() {
+            (crate::tr!("Fehlerhaft"), RED)
         } else if healthy && workspace_error.is_some() {
             (crate::tr!("Arbeitsbereich nicht verfügbar"), RED)
         } else if healthy {
@@ -419,7 +421,9 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         };
         let count = instances.iter().filter(|i| i.runner_id == r.id && healthy && now.saturating_sub(i.observed_unix_ms) < 30_000)
             .map(|i| &i.id).collect::<std::collections::BTreeSet<_>>().len();
-        let service = if healthy && workspace_error.is_some() { workspace_error.unwrap().to_owned() }
+        let service = if healthy && !r.issues.is_empty() {
+                r.issues.iter().map(|issue| format!("{}: {}", issue.operation, issue.message)).collect::<Vec<_>>().join("\n")
+            } else if healthy && workspace_error.is_some() { workspace_error.unwrap().to_owned() }
             else if !healthy { crate::tr!("OpenCode: Stand veraltet").into() }
             else if count > 1 { crate::tr!("OpenCode: {count} Server bestätigt", count = count) }
             else if count == 1 || matches!(r.opencode, OpenCodeStatus::Ready { .. }) { crate::tr!("OpenCode: bereit").into() }

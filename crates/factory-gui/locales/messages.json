@@ -1,4 +1,7 @@
 {
+  "Fehlerhaft": ["Fehlerhaft", "Faulty"],
+  "Automatischer Wiederholungsversuch folgt.": ["Automatischer Wiederholungsversuch folgt.", "An automatic retry will follow."],
+  "Laufende Aufträge müssen zuerst abgeschlossen werden.": ["Laufende Aufträge müssen zuerst abgeschlossen werden.", "Running commands must finish first."],
   "Der Folgeprompt wurde nicht gesendet.": ["Der Folgeprompt wurde nicht gesendet.", "The follow-up prompt was not sent."],
   "Auto Runner": ["Auto Runner", "Auto Runner"],
   "Prompt": ["Prompt", "Prompt"],
