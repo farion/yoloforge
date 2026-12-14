@@ -191,6 +191,27 @@ fn project_path_access_denied(error: &str) -> bool {
     })
 }
 
+pub(super) const OLD_SYNC_WAIT_NOTE: &str = "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen.";
+
+// Match only former Factory-generated boilerplate, never arbitrary log text.
+pub(super) const ROUTINE_NOTES: &[&str] = &[
+    "",
+    OLD_SYNC_WAIT_NOTE,
+    "Der gewählte Runner hat den bestätigten Projektstand noch nicht. Git-Synchronisation des Runners prüfen.",
+    "Wartet auf einen kompatiblen Runner für den bestätigten Projektstand.",
+    "Wartet auf einen verfügbaren Runner mit Projektstand.",
+    "Wartet auf eine nutzbare Projektquelle auf einem passenden Runner.",
+    "Wartet auf den für Claude Agent ausgewählten Runner mit den benötigten Modellen und dem Projektstand.",
+    "Wartet auf den gewählten Runner.",
+    "Auto: Neuer Auftrag verwendet den letzten bestätigten Projektstand aus der Factory.",
+    "Dieser Intent erhält eine eigene OpenCode-Session.",
+    "Orchestrator kann noch nicht starten; Projektprofil, Runner-Zuordnung und Steuerung pruefen",
+];
+
+pub(super) fn visible_note(text: &str) -> Option<&str> {
+    (!ROUTINE_NOTES.contains(&text.trim())).then_some(text)
+}
+
 pub(super) fn note(tx: &Transaction<'_>, t: &mut Ticket, text: &str) -> Result<()> {
     let text = clip(text, 1024);
     let unchanged:bool=tx.query_row("SELECT status=$2 FROM tickets WHERE id=$1",
@@ -919,7 +940,7 @@ pub(super) fn continue_task(
         t.requested_session = None;
         t.session_prompt_request = None;
         t.status = TicketState::Ready;
-        note(tx, t, "Dieser Intent erhält eine eigene OpenCode-Session.")?;
+        note(tx, t, "")?;
         return Ok(None);
     }
     if retired_session(tx, root, owner.id)? || cannot_continue(previous) {

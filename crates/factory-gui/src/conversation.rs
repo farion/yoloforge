@@ -2572,8 +2572,16 @@ fn native_activity(ui: &mut egui::Ui, value: &Value, source: Option<ToolSelectio
 
 pub(crate) fn intent_log_step(ui: &mut egui::Ui, entry: &factory_protocol::TaskHistoryEntry) -> bool {
     let title = format!("{} · {}", crate::model::timestamp(entry.created_unix_ms), entry.message);
-    let details = entry.log.as_deref().filter(|log| !log.trim().is_empty()).unwrap_or(&entry.message);
-    factory_step(ui, ("intent-log", entry.sequence), &title, details)
+    if let Some(details) = entry.log.as_deref().filter(|log| {
+        !log.trim().is_empty() && log.trim() != entry.message.trim()
+    }) {
+        return factory_step(ui, ("intent-log", entry.sequence), &title, details);
+    }
+    let block = factory_order_block(ui, |ui| {
+        ui.label(RichText::new(&title).monospace().color(Color32::from_rgb(218,190,250)));
+    });
+    copy_block(ui, &block.response, || title);
+    false
 }
 
 pub(crate) fn factory_step(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str) -> bool {

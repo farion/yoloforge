@@ -500,7 +500,11 @@ impl Store {
     }
     pub fn task_payload(&self, id: TicketId) -> Result<Ticket> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        super::relational::load_visible_ticket(&db,id)
+        let mut ticket = super::relational::load_visible_ticket(&db,id)?;
+        if super::routing::visible_note(&ticket.routing_note).is_none() {
+            ticket.routing_note.clear();
+        }
+        Ok(ticket)
     }
     pub fn command_payload(&self, id: CommandId) -> Result<RunnerCommand> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;

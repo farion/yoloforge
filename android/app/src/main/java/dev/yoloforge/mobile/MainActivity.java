@@ -3395,8 +3395,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void intentLogRow(LinearLayout target,JSONObject row,Set<String> expanded){
         String message=row.optString("message");
-        automationBlock(target,"intent-log/"+row.optLong("sequence"),date(row.optLong("created_unix_ms"))+" · "+message,
-            ProjectAutomation.intentLog(row,message),PURPLE,expanded,false,null);
+        String key="intent-log/"+row.optLong("sequence");
+        String title=date(row.optLong("created_unix_ms"))+" · "+message;
+        String details=ProjectAutomation.intentLog(row,message);
+        if(details.trim().isEmpty()||details.trim().equals(message.trim())){
+            LinearLayout block=factoryOrderRow(target);
+            block.setTag(key);
+            TextView header=label(this,title,14,PURPLE);
+            header.setTypeface(android.graphics.Typeface.MONOSPACE);
+            header.setTextIsSelectable(true);
+            block.addView(header);
+            return;
+        }
+        automationBlock(target,key,title,details,PURPLE,expanded,false,null);
     }
     private View automationBlock(LinearLayout target,String key,String title,String details,int statusColor,Set<String> expanded){
         return automationBlock(target,key,title,details,statusColor,expanded,true,null);

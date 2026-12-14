@@ -643,5 +643,15 @@ fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loadi
             }
             assert_eq!(shows_details(&render(&log, vec![]).0), expected);
         }
+        // A log line without extra detail doesn't offer a disclosure control.
+        let header_id = egui::Id::new("test-factory-step-header");
+        for repeated_log in [None, Some(message.into())] {
+            log.page.as_mut().unwrap().entries[0].log = repeated_log;
+            ctx.data_mut(|d| d.remove::<egui::Rect>(header_id));
+            let (output, _) = render(&log, vec![]);
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text() == title)));
+            assert!(ctx.data(|d| d.get_temp::<egui::Rect>(header_id)).is_none());
+        }
     }
 }
