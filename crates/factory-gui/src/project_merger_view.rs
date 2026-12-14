@@ -274,22 +274,37 @@ fn show_intent_step(ui: &mut egui::Ui, step: &factory_protocol::desktop_reads::I
         }
 }
 
+pub(crate) fn intent_result(
+    state: Option<factory_core::TicketState>,
+    integration: Option<&factory_protocol::desktop_reads::IntentIntegration>,
+) -> Option<(&'static str, egui::Color32)> {
+    use crate::app::{AMBER, GREEN};
+    use factory_core::TicketState::*;
+    // The Intent owns acceptance; a Git command receipt or a successful validation alone cannot open it.
+    match state {
+        Some(TargetMainConfirmed) => Some((crate::tr!("In den Factory-Stand integriert und an die Abnahme übergeben."), GREEN)),
+        Some(WaitingAcceptance) => Some((crate::tr!("Ergebnis an die Abnahme übergeben."), GREEN)),
+        Some(Accepted) => Some((crate::tr!("Intent abgenommen."), GREEN)),
+        Some(Cancelled) => Some((crate::tr!("Intent abgebrochen."), AMBER)),
+        _ => integration.filter(|i| i.progress.status == IntegrationStatus::Integrated && i.progress.blocker.is_none())
+            .map(|_| (crate::tr!("Integration abgeschlossen: im Factory-Stand übernommen."), GREEN)),
+    }
+}
+
 pub(crate) fn show_intent_progress(ui:&mut egui::Ui, integration:&factory_protocol::desktop_reads::IntentIntegration) {
     use factory_protocol::desktop_reads::IntentIntegrationEvent::*;
-    if integration.progress.status!=IntegrationStatus::Integrated || !integration.steps.iter().any(|step|matches!(step.event,Integrated{..})) {
-        let progress=&integration.progress;
-        let repairing_validation=progress.status==IntegrationStatus::Conflict
-            && integration.steps.iter().rev().find_map(|step|match &step.event {
-                Validation{state,commit}=>Some(matches!(state.as_str(),"failed"|"script_error") && Some(commit)==progress.commit.as_ref()),
-                _=>None,
-            }).unwrap_or(false);
-        let status=progress.blocker.as_deref().map(blocker_label).unwrap_or_else(||match (repairing_validation,progress.working) {
-            (true,true)=>crate::tr!("Integrator repariert die fehlgeschlagene Validierung"),
-            (true,false)=>crate::tr!("Wartet auf den Integrator"),
-            _=>progress_status(progress),
-        });
-        crate::conversation::transcript_text(ui, |ui| ui.colored_label(crate::app::MUTED,status));
-    }
+    let progress=&integration.progress;
+    let repairing_validation=progress.status==IntegrationStatus::Conflict
+        && integration.steps.iter().rev().find_map(|step|match &step.event {
+            Validation{state,commit}=>Some(matches!(state.as_str(),"failed"|"script_error") && Some(commit)==progress.commit.as_ref()),
+            _=>None,
+        }).unwrap_or(false);
+    let status=progress.blocker.as_deref().map(blocker_label).unwrap_or_else(||match (repairing_validation,progress.working) {
+        (true,true)=>crate::tr!("Integrator repariert die fehlgeschlagene Validierung"),
+        (true,false)=>crate::tr!("Wartet auf den Integrator"),
+        _=>progress_status(progress),
+    });
+    crate::conversation::transcript_text(ui, |ui| ui.colored_label(crate::app::MUTED,status));
 }
 
 fn progress_status(progress:&MergerIntegrationProgress) -> &'static str {

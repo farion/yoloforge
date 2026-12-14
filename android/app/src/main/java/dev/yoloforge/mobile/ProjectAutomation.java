@@ -308,12 +308,22 @@ final class ProjectAutomation {
             default -> step.toString();
         };
     }
+    static int intentIntegrationResult(String intentState,JSONObject integration){
+        // Only the Intent state can say that acceptance was opened.
+        JSONObject progress=IntentFlow.child(integration,"progress");
+        return switch(intentState){
+            case "target_main_confirmed" -> R.string.integration_result_handed_to_acceptance;
+            case "waiting_acceptance" -> R.string.intent_result_handed_to_acceptance;
+            case "accepted" -> R.string.integration_result_accepted;
+            case "cancelled" -> R.string.integration_result_cancelled;
+            default -> "integrated".equals(IntentFlow.field(progress,"status"))&&IntentFlow.field(progress,"blocker").isEmpty()
+                ?R.string.integration_result_integrated:0;
+        };
+    }
     static String intentIntegrationStatus(JSONObject integration){
         JSONObject progress=integration.optJSONObject("progress");
         if(progress==null)return "";
         List<JSONObject> steps=IntentFlow.records(integration.optJSONArray("steps"));
-        if("integrated".equals(progress.optString("status"))&&steps
-            .stream().anyMatch(step->"integrated".equals(step.optString("kind"))))return "";
         String blocked=IntentFlow.field(progress,"blocker");
         if(!blocked.isEmpty())return blocker(blocked);
         if("conflict".equals(progress.optString("status")))for(int i=steps.size()-1;i>=0;i--){

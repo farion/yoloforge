@@ -7378,6 +7378,26 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
 }
 
 #[test]
+fn reviewed_git_submission_does_not_render_its_waiting_receipt_as_an_agent_answer() {
+    let app = fixture();
+    let mut command = app.snapshot.as_ref().unwrap().commands[0].clone();
+    let source = command.id;
+    let spec = command.agent_spec.as_mut().unwrap();
+    spec.role = MERGER_ROLE.into();
+    spec.prompt = format!("{DIRECT_MERGE_PREFIX}{source}");
+    command.state = CommandState::Succeeded;
+    command.result = Some(CommandOutput::Agent { agent: AgentProgress {
+        session_id: command.session_id(), message_id: agent_message_id(command.id),
+        phase: AgentPhase::Succeeded, summary: INTEGRATION_WAITING_NOTE.into(),
+    }});
+    assert!(crate::conversation::execution_outcome(&command, &[], false).is_none());
+    command.agent_spec.as_mut().unwrap().role = APPROVED_PUBLICATION_ROLE.into();
+    assert!(crate::conversation::execution_outcome(&command, &[], false).is_none());
+    command.agent_spec.as_mut().unwrap().role = "implementer".into();
+    assert!(crate::conversation::execution_outcome(&command, &[], false).is_some());
+}
+
+#[test]
 fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu() {
     // Cover a short virtualized viewport and full timelines at both widths.
     for size in [egui::vec2(820.0, 560.0), egui::vec2(820.0, 900.0), egui::vec2(1440.0, 1000.0)] {
@@ -7438,7 +7458,12 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
                  {"at_ms":5,"kind":"integrated","commit":"candidate"}
             ]
         })).unwrap();
+        assert_eq!(crate::project_merger_view::intent_result(Some(TicketState::IntegrationQueued), Some(&integration)),
+            Some((crate::tr!("Integration abgeschlossen: im Factory-Stand übernommen."), crate::app::GREEN)));
+        assert_eq!(crate::project_merger_view::intent_result(Some(TicketState::WaitingAcceptance), None),
+            Some((crate::tr!("Ergebnis an die Abnahme übergeben."), crate::app::GREEN)));
         app.intent_integrations.insert(ticket,Arc::new(integration));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::TargetMainConfirmed;
         let request = crate::project_agents::integrator_log(&app, ticket).unwrap().pending.unwrap();
         app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(TaskHistoryPage {
             entries: vec![TaskHistoryEntry { sequence: 9, created_unix_ms: 3,
@@ -7454,7 +7479,8 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
             }).collect();
             assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
         };
-        let labels = ["merge-tree", "Git archive", "Factory log entry", "Git-Konflikt erkannt", "OpenCode repair", "Im Factory-Stand übernommen"];
+        let labels = ["merge-tree", "Git archive", "Factory log entry", "Git-Konflikt erkannt", "OpenCode repair", "Im Factory-Stand übernommen",
+            crate::tr!("In den Factory-Stand integriert und an die Abnahme übergeben.")];
         let _ = draw(&mut app, vec![]);
         let start = draw(&mut app, vec![]);
         if size.y == 560.0 {

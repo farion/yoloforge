@@ -3,6 +3,11 @@
     <string name="milestone_implemented">Implementiert</string>
     <string name="milestone_reviewed">Gereviewed</string>
     <string name="milestone_integrated">Integriert</string>
+    <string name="integration_result_integrated">Integration abgeschlossen: im Factory-Stand übernommen.</string>
+    <string name="integration_result_handed_to_acceptance">In den Factory-Stand integriert und an die Abnahme übergeben.</string>
+    <string name="intent_result_handed_to_acceptance">Ergebnis an die Abnahme übergeben.</string>
+    <string name="integration_result_accepted">Intent abgenommen.</string>
+    <string name="integration_result_cancelled">Intent abgebrochen.</string>
     <string name="milestone_accepted">Abgenommen</string>
     <string name="milestone_complete">Erfüllt</string>
     <string name="milestone_not_needed">Nicht nötig</string>

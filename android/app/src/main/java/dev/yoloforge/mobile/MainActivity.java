@@ -5085,10 +5085,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             emptyArchive.setVisibility(!integrator&&finishedIntent(ticket)&&confirmedEmpty&&!hasOlder&&lastMessages.isEmpty()
                 &&toolQuestions.isEmpty()&&provisional.isEmpty()?View.VISIBLE:View.GONE);
             JSONObject integration=integrator?intentIntegrationData(ticket):null;
+            int integrationResult=integrator?ProjectAutomation.intentIntegrationResult(IntentFlow.field(ticket,"status"),integration):0;
             if(integrator){
                 automation=ProjectAutomation.intentTimeline(integration,integrationLog.values());
                 automationKey=automation.stream().map(entry->entry.kind+":"+entry.value).collect(java.util.stream.Collectors.joining("\n"))
-                    +"\n"+integration+"/"+integrationLogFailed+"/"+IntentFlow.field(run,"state");
+                    +"\n"+integration+"/"+integrationLogFailed+"/"+IntentFlow.field(run,"state")+"/"+integrationResult;
                 showEmpty=false;
             }
             if(toolOutput!=null)toolOutput.refresh(lastMessages);
@@ -5127,16 +5128,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             factoryRows.rest();
             renderQuestions(new OpenCodeTranscript(messages),questionsAfter.get(-1));
             if(integrator){
-                String current=integration==null?(integrationLog.isEmpty()&&run!=null?ProjectAutomation.intentIntegrationCommand(
-                    IntentFlow.field(run,"state"),"Git Merge".equals(IntentFlow.runRole(run))):""):
-                    ProjectAutomation.intentIntegrationStatus(integration);
-                if(!current.isEmpty())intentIntegrationLabel(messages,current,MUTED);
                 if(integrationLogFailed)intentIntegrationLabel(messages,"Factory-Log konnte nicht geladen werden. Die App versucht es erneut.",RED);
-                else if(messages.getChildCount()==0&&integrationLogReadAt>0)intentIntegrationLabel(messages,"Noch keine Einträge.",MUTED);
+                if(integrationResult==0){
+                    String current=integration==null?(integrationLog.isEmpty()&&run!=null?ProjectAutomation.intentIntegrationCommand(
+                        IntentFlow.field(run,"state"),"Git Merge".equals(IntentFlow.runRole(run))):""):
+                        ProjectAutomation.intentIntegrationStatus(integration);
+                    if(!current.isEmpty())intentIntegrationLabel(messages,current,MUTED);
+                    else if(messages.getChildCount()==0&&integrationLogReadAt>0)intentIntegrationLabel(messages,"Noch keine Einträge.",MUTED);
+                }
             }
             for(JSONObject body:provisional){
                 showSentPrompt(messages,body,direct==null?BLUE:promptMarkers.getOrDefault(body,MUTED));
             }
+            if(integrationResult!=0)intentIntegrationLabel(messages,getString(integrationResult),
+                integrationResult==R.string.integration_result_cancelled?AMBER:GREEN);
             viewport.showPromptHint(messages.getChildCount()==0&&showEmpty);
         }
         private void renderQuestions(OpenCodeTranscript renderer,List<OpenCodeQuestion> rows){

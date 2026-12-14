@@ -3317,6 +3317,10 @@ impl App {
                 .filter(|run| matches!(intent_run_stage(run),"Git Merge" | "Integrator"))
                 .map(|run|(intent,run.state,intent_run_stage(run)=="Git Merge")));
         let intent_integration = integrator.and_then(|intent|self.intent_integrations.get(&intent).cloned());
+        let integration_result = integrator.and_then(|intent| {
+            let state = self.snapshot.as_deref().and_then(|s| self.ticket_for_view(s, intent)).map(|t| t.status);
+            crate::project_merger_view::intent_result(state, intent_integration.as_deref())
+        });
         let mut footer = crate::dialogs::SessionPromptFooter::default();
         let discussion_decision=self.discussion_ticket(root).filter(|id| integrator.is_none() &&
             self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
@@ -3501,7 +3505,7 @@ impl App {
         }
         let empty = !awaiting_session && self.online && !prompt_blocked && rows.is_empty() && !working
             && (direct_id.is_none() || direct.as_ref().is_some_and(|d| d.state == factory_protocol::directs::DirectState::Open))
-            && outcome.is_none() && submitted.is_empty() && restored.is_empty() && intent_integration.is_none()
+            && outcome.is_none() && submitted.is_empty() && restored.is_empty() && intent_integration.is_none() && integration_result.is_none()
             && (integration_run.is_none() || log_pending);
         let list_key = integrator.map_or_else(|| format!("archive/{root}"), |ticket| format!("intent-integrator/{ticket}"));
         let mut list = self.take_list(
@@ -3597,13 +3601,6 @@ impl App {
             if let Some(outcome) = outcome {
                 outcome.show(ui, self);
             }
-            if let Some(integration) = &intent_integration {
-                crate::project_merger_view::show_intent_progress(ui,integration);
-            } else if let Some((_,state,git)) = integration_run {
-                conversation::transcript_text(ui, |ui| {
-                    ui.colored_label(MUTED,crate::project_merger_view::intent_step_command_label(state,git));
-                });
-            }
             for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
@@ -3627,6 +3624,15 @@ impl App {
                             .then_some(crate::tr!("Beantworte zuerst die andere offene Rückfrage."))));
                         conversation::question_with_composer(ui, question, Some(self), composer);
                     }
+                });
+            }
+            if let Some((label, color)) = integration_result {
+                conversation::transcript_text(ui, |ui| ui.colored_label(color, label));
+            } else if let Some(integration) = &intent_integration {
+                crate::project_merger_view::show_intent_progress(ui,integration);
+            } else if let Some((_,state,git)) = integration_run {
+                conversation::transcript_text(ui, |ui| {
+                    ui.colored_label(MUTED,crate::project_merger_view::intent_step_command_label(state,git));
                 });
             }
             // Virtual rows already end with a blank line. The content after them

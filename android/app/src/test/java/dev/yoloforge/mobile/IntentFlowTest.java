@@ -136,8 +136,13 @@ public final class IntentFlowTest {
             "Integrator-Agent läuft","Integrator hat die Reparatur zur Validierung übergeben",
             "Integrationsvalidierung · Erfolgreich","Im Factory-Stand übernommen"),
             IntentFlow.records(integration.getJSONArray("steps")).stream().map(ProjectAutomation::intentIntegrationStep).toList());
-        assertEquals("",ProjectAutomation.intentIntegrationStatus(integration));
+        assertEquals(R.string.integration_result_integrated,ProjectAutomation.intentIntegrationResult("integration_queued",integration));
+        assertEquals(R.string.integration_result_handed_to_acceptance,ProjectAutomation.intentIntegrationResult("target_main_confirmed",integration));
+        assertEquals(R.string.intent_result_handed_to_acceptance,ProjectAutomation.intentIntegrationResult("waiting_acceptance",null));
+        assertEquals(R.string.integration_result_accepted,ProjectAutomation.intentIntegrationResult("accepted",integration));
+        assertEquals(R.string.integration_result_cancelled,ProjectAutomation.intentIntegrationResult("cancelled",integration));
         integration.getJSONObject("progress").put("status","queued").put("working",true);
+        assertEquals(0,ProjectAutomation.intentIntegrationResult("integration_queued",integration));
         assertEquals("Factory führt den Git Merge aus",ProjectAutomation.intentIntegrationStatus(integration));
     }
 

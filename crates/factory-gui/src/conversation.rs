@@ -1155,8 +1155,11 @@ pub(crate) fn execution_outcome(
     let fallback = progress.filter(|p| failure || (command.state == CommandState::Succeeded && p.phase == AgentPhase::Succeeded))
         .map(|p| {
             let summary = p.summary.trim();
-            if command.runner_id.to_string() == FACTORY_EXECUTOR_ID && !failure
-                && matches!(summary, INTEGRATION_WAITING_NOTE | MERGER_HANDOFF_SUMMARY) {
+            let factory_executor = command.runner_id.to_string() == FACTORY_EXECUTOR_ID;
+            let reviewed_submission = direct_merge_source(command).is_some()
+                || command.agent_spec.as_ref().is_some_and(|s| s.role == APPROVED_PUBLICATION_ROLE);
+            if !failure && ((factory_executor || reviewed_submission) && summary == INTEGRATION_WAITING_NOTE
+                || factory_executor && summary == MERGER_HANDOFF_SUMMARY) {
                 // This is a Factory receipt, not an assistant reply. The project
                 // timeline shows the actual handoff and subsequent integration.
                 std::borrow::Cow::Borrowed("")
