@@ -371,6 +371,7 @@ struct QuestionAnswer {
     values: BTreeMap<String, Value>,
     custom_answers: BTreeMap<String, CustomQuestionAnswer>,
     decision: String,
+    images: Vec<PromptImage>,
 }
 pub struct FormDialog {
     pub(crate) settings_baseline: Option<Value>,
@@ -1379,8 +1380,15 @@ impl TaskDialog {
         }
         let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some()))
             .or(direct.as_ref().map_or(session_blocked, |(blocked, _)| *blocked));
+        if blocked.is_none() && ui.is_enabled() && ui.is_visible() && app.dialog.is_none() && app.image_preview.is_none() {
+            app.session_attachment_target = Some((root, self.id));
+        }
+        footer.offer_attachments = true;
         let (submit_from_prompt, submit) = session_prompt_bar(ui, root, footer, blocked,
             |ui| ui.add_enabled_ui(blocked.is_none(), |ui| self.show_body(ui, app)).inner);
+        if footer.pick_attachments {
+            app.backend.pick_attachments(self.id);
+        }
         let mut submitted = None;
         if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
             if !self.has_prompt_content() {
@@ -2446,7 +2454,7 @@ impl QuestionAnswer {
                     .or(field.get("default")).cloned().unwrap_or(Value::Null);
                 Some((key.to_owned(), value))
             }).collect();
-        Self { question, values, custom_answers: BTreeMap::new(), decision: String::new() }
+        Self { question, values, custom_answers: BTreeMap::new(), decision: String::new(), images: Vec::new() }
     }
 
     fn restore_draft(&mut self, app: &App) {
@@ -2456,6 +2464,7 @@ impl QuestionAnswer {
             self.values.extend(draft.values.clone());
             self.custom_answers.clone_from(&draft.custom_answers);
             self.decision.clone_from(&draft.decision);
+            self.images.clone_from(&draft.images);
         }
     }
 
@@ -2465,18 +2474,20 @@ impl QuestionAnswer {
             .find(|d| d.server == app.server && d.question == self.question.id)
         {
             if draft.values == self.values && draft.custom_answers == self.custom_answers
-                && draft.decision == self.decision
+                && draft.decision == self.decision && draft.images == self.images
             {
                 return;
             }
             draft.values.clone_from(&self.values);
             draft.custom_answers.clone_from(&self.custom_answers);
             draft.decision.clone_from(&self.decision);
+            draft.images.clone_from(&self.images);
         } else {
             drafts.push(crate::persistence::QuestionDraft {
                 server: app.server.clone(), question: self.question.id,
                 values: self.values.clone(), custom_answers: self.custom_answers.clone(),
                 decision: self.decision.clone(),
+                images: self.images.clone(),
             });
         }
         app.settings_dirty = true;
@@ -2492,10 +2503,42 @@ impl QuestionAnswer {
     }
 
     fn send(&self, app: &mut App, body: AnswerQuestion) {
-        app.write(crate::tr!("Frage beantworten"), "POST", self.path(), json!(body));
+        let mut body = json!(body);
+        if !self.images.is_empty() { body["images"] = json!(self.images); }
+        app.write(crate::tr!("Frage beantworten"), "POST", self.path(), body);
+    }
+
+    fn offer_images(&self, app: &App) -> bool {
+        self.question.external.kind == QuestionKind::Form
+            && !self.question.external.external_id.starts_with("intent-clarification-")
+            && !self.question.external.external_id.starts_with("routing-clarification-")
+            && app.snapshot.as_ref().is_some_and(|s| crate::model::server_supports(s,
+                factory_protocol::QUESTION_ANSWER_IMAGES_CAPABILITY))
+    }
+
+    fn pick_images(&self, app: &mut App) {
+        self.save_draft(app);
+        app.backend.pick_question_images(app.server.clone(), self.question.id);
+    }
+
+    fn show_images(&mut self, ui: &mut egui::Ui, app: &mut App, blocked: Option<&str>) {
+        let mut remove = None;
+        for (index, image) in self.images.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(&image.name);
+                if design::icon_button(ui, egui_phosphor::regular::X, crate::tr!("Entfernen"), blocked).clicked() {
+                    remove = Some(index);
+                }
+            });
+        }
+        if let Some(index) = remove {
+            self.images.remove(index);
+            self.save_draft(app);
+        }
     }
 
     fn payload(&self) -> Result<AnswerQuestion, String> {
+        validate_images(&self.images).map_err(str::to_string)?;
         let q = &self.question;
         let answer = if q.external.kind == QuestionKind::Permission {
             if self.decision.is_empty() {
@@ -2544,6 +2587,10 @@ pub(crate) struct SessionPromptFooter {
     pub(crate) status: Option<(&'static str, egui::Color32)>,
     pub(crate) discussion: Option<(CommandId, Option<&'static str>)>,
     pub(crate) discussion_action: Option<DiscussionAction>,
+    offer_attachments: bool,
+    question_images: bool,
+    question_images_blocked: Option<&'static str>,
+    pick_attachments: bool,
     indicator: Option<crate::conversation::WorkingIndicator>,
 }
 
@@ -2567,6 +2614,12 @@ impl SessionPromptFooter {
                             matches!(action,DiscussionAction::Implement))),(button.rect,button.enabled())));
                         if button.clicked() {self.discussion_action=Some(action);}
                     }
+                }
+                if self.offer_attachments {
+                    let attachments = design::icon_button(ui, egui_phosphor::regular::PAPERCLIP,
+                        if self.question_images { crate::tr!("Bilder hinzufügen") } else { crate::tr!("Bilder und Dateien hinzufügen") },
+                        if self.question_images { self.question_images_blocked } else { submit.and_then(|(_, blocked)| blocked) });
+                    self.pick_attachments = attachments.clicked();
                 }
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -2769,6 +2822,9 @@ pub(crate) fn session_question_prompt(ui: &mut egui::Ui, app: &mut App, root: Co
     let mut entry = QuestionAnswer::new(question.clone());
     if crate::model::needs_answer(question) { entry.restore_draft(app); }
     let pending = design::pending(entry.pending_request(app).is_some() || !crate::model::needs_answer(question));
+    footer.question_images = entry.offer_images(app);
+    footer.offer_attachments = footer.question_images;
+    footer.question_images_blocked = pending.or(design::offline(app.online));
     let invalid = |entry: &QuestionAnswer| fields.iter().any(|schema| {
         let value = session_field_value(entry, schema);
         (!value.is_null() || schema["required"] == true || fields.len() == 1)
@@ -2780,6 +2836,7 @@ pub(crate) fn session_question_prompt(ui: &mut egui::Ui, app: &mut App, root: Co
     let label = if !multi { crate::tr!("Antwort abgeben") }
         else if review { crate::tr!("Antworten absenden") } else { crate::tr!("Prüfen & absenden") };
     let (enter, submit) = session_prompt_bar_with_action(ui, root, footer, label, blocked, |ui| {
+        entry.show_images(ui, app, pending);
         let schema = fields.get(tab);
         let key = schema.and_then(|schema| schema["key"].as_str()).unwrap_or_default();
         let value = entry.values.get(key).unwrap_or(&Value::Null);
@@ -2825,6 +2882,7 @@ pub(crate) fn session_question_prompt(ui: &mut egui::Ui, app: &mut App, root: Co
         }
         enter
     });
+    if footer.pick_attachments { entry.pick_images(app); }
     if submit.clicked() && multi && !review {
         ui.data_mut(|d| d.insert_temp(tab_id, fields.len()));
         ui.ctx().request_repaint();
@@ -2911,6 +2969,7 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
             })
     });
     ui.add_space(design::QUESTION_SECTION_GAP);
+    entry.show_images(ui, app, design::pending(pending.is_some()));
     let button_padding = 8.0;
     let row_height = ui.spacing().interact_size.y + 2.0 * button_padding;
     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), row_height), egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2923,6 +2982,10 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
             ui, egui::Button::new(label),
             blocked, BLUE.gamma_multiply(0.7),
         );
+        if entry.offer_images(app) && design::icon_button(ui, egui_phosphor::regular::PAPERCLIP,
+            crate::tr!("Bilder hinzufügen"), design::offline(app.online).or(design::pending(pending.is_some()))).clicked() {
+            entry.pick_images(app);
+        }
         #[cfg(test)]
         ui.data_mut(|data| {
             data.insert_temp(egui::Id::new(("test-inline-question-submit", question.id)), submit.rect);

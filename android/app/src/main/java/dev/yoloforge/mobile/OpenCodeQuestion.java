@@ -147,14 +147,18 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
     static final class Reply {
         final OpenCodeQuestion question;
         final List<Choice> choices=new ArrayList<>();
+        final List<JSONObject> images=new ArrayList<>();
         int index;
         Reply(OpenCodeQuestion question,JSONObject draft){
             this.question=question;
+            JSONObject storedFields=child(draft,"fields");
+            if(storedFields!=null&&draft.optInt("version")==1)images.addAll(records(draft.optJSONArray("images")));
+            else storedFields=draft;
             JSONObject saved=question.row().optJSONObject("answer");
             for(JSONObject field:question.fields){
                 String key=field.optString("key");
                 Object value=saved!=null&&saved.has(key)?saved.opt(key):field.opt("default");
-                choices.add(new Choice(field,value,child(draft,key)));
+                choices.add(new Choice(field,value,child(storedFields,key)));
             }
         }
         boolean multi(){return choices.size()>1;}
@@ -170,7 +174,8 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
             JSONObject draft=new JSONObject();
             for(Choice c:choices)draft.put(c.key(),new JSONObject().put("selected",new JSONArray(c.selected))
                 .put("own",c.own).put("text",c.text));
-            return draft;
+            // Store attachments outside the field namespace.
+            return new JSONObject().put("version",1).put("fields",draft).put("images",new JSONArray(images));
         }
     }
 

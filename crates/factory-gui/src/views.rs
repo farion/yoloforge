@@ -318,6 +318,7 @@ impl App {
         handled
     }
     pub fn draw_shell(&mut self, ctx: &egui::Context) {
+        self.session_attachment_target = None;
         crate::project_sync_view::poll_status(self, ctx);
         crate::tab_activity::poll(self, ctx);
         if !self.online {

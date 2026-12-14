@@ -149,6 +149,8 @@ pub struct QuestionDraft {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub custom_answers: std::collections::BTreeMap<String, CustomQuestionAnswer>,
     pub decision: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<PromptImage>,
 }
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomQuestionAnswer {

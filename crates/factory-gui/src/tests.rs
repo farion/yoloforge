@@ -2132,9 +2132,8 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|t| t == crate::tr!("Senden")));
     assert!(!text.iter().any(|t| t == "Implementer-Modell" || t == "MCPs" || t == "Zuordnung"));
-    for icon in [egui_phosphor::regular::PAPERCLIP, egui_phosphor::regular::CLIPBOARD] {
-        assert!(!text.iter().any(|t| t == icon));
-    }
+    assert!(text.iter().any(|t| t == egui_phosphor::regular::PAPERCLIP));
+    assert!(!text.iter().any(|t| t == egui_phosphor::regular::CLIPBOARD));
     let target = app.clipboard_image_target().unwrap();
     assert_eq!(target, app.session_prompts[&root].id);
     let editor_id = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
@@ -2702,6 +2701,7 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     let enabled_id = egui::Id::new(("test-session-prompt-enabled", direct.id));
     let button = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
     assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(true));
+    assert_eq!(app.clipboard_image_target(), Some(app.session_prompts[&direct.id].id));
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = DirectState::Archiving;
     ctx.data_mut(|d| {
@@ -2862,6 +2862,7 @@ fn completed_intent_follows_prompt(implementation: bool) {
         let text = draw(&mut app, vec![]);
         assert!(text.iter().any(|text| text == "First answer"), "{text:?}");
         assert!(!text.iter().any(|text| text == prompt), "The radio controls take priority over the reopening prompt");
+        assert!(app.clipboard_image_target().is_none());
         assert_eq!(app.session_prompts[&root].draft.prompt, prompt);
         assert!(app.settings.pending.is_empty());
         Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
@@ -2869,10 +2870,20 @@ fn completed_intent_follows_prompt(implementation: bool) {
             Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ValidationStarting;
             let _ = draw(&mut app, vec![]);
             assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))), Some(false));
+            assert!(app.clipboard_image_target().is_none());
             assert_eq!(app.session_prompts[&root].draft.prompt, prompt);
             Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::WaitingAcceptance;
         }
-        let _ = draw(&mut app, vec![]);
+        let text = draw(&mut app, vec![]);
+        assert!(text.iter().any(|text| text == egui_phosphor::regular::PAPERCLIP));
+        let target = app.clipboard_image_target().expect("Editable follow-up accepts images");
+        assert_eq!(target, app.session_prompts[&root].id);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let image = PromptImage::from_bytes("screenshot.png".into(), png.get_ref()).unwrap();
+        app.backend.emit_for_test(Event::Attachment(target, Ok(crate::backend::InputAttachment::Image(image.clone()))));
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        assert_eq!(app.session_prompts[&root].draft.images, [image.clone()]);
         let submit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
         let text = draw(&mut app, click_events(submit.center()));
         assert!(text.iter().any(|text| text == prompt), "{text:?}");
@@ -2881,6 +2892,8 @@ fn completed_intent_follows_prompt(implementation: bool) {
         let action = if implementation { "implementation-prompt" } else { "discussion-prompt" };
         assert_eq!(request.path, format!("/v1/tasks/{intent}/{action}"));
         assert_eq!(request.body["prompt"], prompt);
+        assert_eq!(request.body["images"], json!([image]));
+        assert!(app.clipboard_image_target().is_none());
 
         receipt.revision.0 += 1;
         receipt.status = if implementation { TicketState::ImplementationQueued } else { TicketState::DiscussionQueued };
@@ -11213,6 +11226,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     let mut app = fixture();
     app.online = true;
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(factory_protocol::QUESTION_ANSWER_IMAGES_CAPABILITY.into());
     let root = snapshot.commands[0].session_root();
     snapshot.manual_sessions.push(root);
     snapshot.commands[0].agent_spec.as_mut().unwrap().read_only = false;
@@ -11263,6 +11277,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|line| line.contains(crate::tr!("Antwort fehlt"))));
+    assert!(text.iter().any(|line| line == egui_phosphor::regular::PAPERCLIP));
     assert!(app.settings.pending.is_empty(), "Opening the summary must not send");
     assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(false));
 
@@ -11271,6 +11286,9 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     let option = rect(egui::Id::new(("test-question-option", "Blue option")));
     let _ = frame(&mut app, click_events(option.left_center() + egui::vec2(6.0, 0.0)));
     assert_eq!(app.settings.question_drafts[0].values["color"], "blue");
+    let image = PromptImage::from_bytes("answer.png".into(), b"\x89PNG\r\n\x1a\n").unwrap();
+    app.backend.emit_for_test(crate::backend::Event::QuestionImage(app.server.clone(), question.id, Ok(image.clone())));
+    app.receive();
     let _ = frame(&mut app, click_events(tab(1).center()));
     assert!(app.settings.pending.is_empty(), "Tab changes must not send a partial reply");
     let option = rect(egui::Id::new(("test-question-option", "Small option")));
@@ -11298,6 +11316,8 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     let pending = pending.clone();
     assert_eq!(pending.path, format!("/v1/questions/{}/answer", question.id));
     assert_eq!(pending.body["answer"], json!({"color":"blue","size":["small","Medium"],"note":"Third answer"}));
+    assert_eq!(pending.body["images"], json!([image.clone()]));
+    assert!(app.session_prompts[&root].draft.images.is_empty());
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
     assert_eq!(app.settings.pending.len(), 1, "Do not submit twice while awaiting confirmation");
 
@@ -11312,6 +11332,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
     let [pending] = app.settings.pending.as_slice() else { panic!("Expected one retried answer"); };
     assert_eq!(pending.body["answer"], json!({"color":"blue","size":["small","Medium"],"note":"Third answer"}));
+    assert_eq!(pending.body["images"], json!([image]));
 
     question.state = QuestionState::AnswerQueued;
     question.update_seq.0 += 1;

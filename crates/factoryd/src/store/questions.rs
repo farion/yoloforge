@@ -133,6 +133,7 @@ fn list(tx: &Transaction<'_>, id: CommandId) -> Result<Vec<Question>> {
 }
 pub(super) fn close(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
     for mut value in list(tx, id)? {
+        clear_answer_images(tx, value.id)?;
         if !matches!(
             value.state,
             QuestionState::Answered | QuestionState::Unknown
@@ -143,6 +144,13 @@ pub(super) fn close(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
     }
     Ok(())
 }
+
+fn clear_answer_images(tx: &Transaction<'_>, id: QuestionId) -> Result<()> {
+    let mut stmt = tx.prepare("DELETE FROM question_answer_images WHERE question_id=$1 RETURNING blob_digest")?;
+    let digests = stmt.query_map([id.to_string()], |row| row.get(0))?.collect::<pg::Result<Vec<String>>>()?;
+    super::relational::collect_input_blobs(tx, digests)
+}
+
 impl Store {
     pub fn sync_questions(
         &self,
@@ -150,6 +158,11 @@ impl Store {
         id: CommandId,
         body: QuestionSnapshot,
     ) -> Result<Vec<Question>> {
+        Ok(self.sync_runner_questions(runner, id, body, false)?.into_iter().map(|q| q.question).collect())
+    }
+
+    pub fn sync_runner_questions(&self, runner: RunnerId, id: CommandId, body: QuestionSnapshot,
+        supports_images: bool) -> Result<Vec<RunnerQuestion>> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
@@ -288,11 +301,56 @@ impl Store {
                 save(&tx, value)?;
             }
         }
+        let mut result = Vec::with_capacity(existing.len());
+        for question in existing {
+            let mut answer_images = Vec::new();
+            if question.state == QuestionState::AnswerQueued {
+                let mut stmt = tx.prepare("SELECT a.name,a.mime,b.content FROM question_answer_images a
+                    JOIN input_blobs b ON b.digest=a.blob_digest WHERE a.question_id=$1 ORDER BY a.position")?;
+                use base64::Engine;
+                answer_images = stmt.query_map([question.id.to_string()], |row| Ok(PromptImage {
+                    name: row.get(0)?, mime: row.get(1)?,
+                    data: base64::engine::general_purpose::STANDARD.encode(row.get::<_, Vec<u8>>(2)?),
+                }))?.collect::<pg::Result<_>>()?;
+                // An older runner must never deliver the native answer alone.
+                if !supports_images && !answer_images.is_empty() { continue; }
+            }
+            result.push(RunnerQuestion { question, answer_images });
+        }
         tx.commit()?;
         if can_check == Some(true) {
             self.wake_scheduler();
         }
-        Ok(existing)
+        Ok(result)
+    }
+
+    pub fn answer_question_with_images(&self, id: QuestionId, body: AnswerQuestionWithImages,
+        capable_runners: &[RunnerId]) -> Result<Question> {
+        let native = AnswerQuestion { request_id: body.request_id, legacy_revision: body.legacy_revision,
+            answer: body.answer.clone() };
+        if body.images.is_empty() { return self.answer_question(id, native); }
+        validate_images(&body.images).map_err(StoreError::Invalid)?;
+        self.mutate(body.request_id, &format!("question.answer/{id}"), &body, |tx| {
+            let question = load(tx, id)?;
+            let command = super::command_storage::load(tx, question.command_id)?;
+            if question.external.kind != QuestionKind::Form
+                || question.external.external_id.starts_with("intent-clarification-")
+                || question.external.external_id.starts_with("routing-clarification-")
+                || command.agent_spec.as_ref().is_none_or(|spec| spec.role == MERGER_ROLE)
+            {
+                return Err(StoreError::Invalid("Images require a native OpenCode form on a runner"));
+            }
+            if !capable_runners.contains(&command.runner_id) {
+                return Err(StoreError::Invalid("Der zugewiesene Runner unterstützt keine Bilder in Antworten. Runner aktualisieren oder die Bilder entfernen."));
+            }
+            let result = Self::queue_answer(tx, id, &native)?;
+            for (position, image) in body.images.iter().enumerate() {
+                let digest = super::workflow_storage::store_blob(tx, &image.data)?;
+                tx.execute("INSERT INTO question_answer_images(question_id,position,name,mime,blob_digest)
+                    VALUES($1,$2,$3,$4,$5)", params![id.to_string(), position as i32, image.name, image.mime, digest])?;
+            }
+            Ok(result)
+        })
     }
 
     pub fn answer_question(&self, id: QuestionId, body: AnswerQuestion) -> Result<Question> {
@@ -414,6 +472,9 @@ impl Store {
                 }
                 value.state = body.state;
                 save(tx, &mut value)?;
+                if matches!(value.state, QuestionState::Answered | QuestionState::Rejected) {
+                    clear_answer_images(tx, id)?;
+                }
                 Ok(value)
             },
         )

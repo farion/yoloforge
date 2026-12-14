@@ -118,6 +118,7 @@ pub enum Event {
     ),
     OverviewArchive(CommandId, u64, Result<Vec<(CommandId, ArchiveWindow)>, String>),
     Attachment(RequestId, Result<InputAttachment, String>),
+    QuestionImage(String, QuestionId, Result<PromptImage, String>),
     Preview(String, Result<egui::ColorImage, String>),
     Saved(Result<String, String>),
     Local(Result<crate::persistence::LocalConnection, String>),
@@ -1167,6 +1168,22 @@ impl Backend {
             {
                 for path in paths {
                     s.send(Event::Attachment(target, load_attachment(&path)));
+                }
+            }
+        });
+    }
+    pub fn pick_question_images(&self, server: String, question: QuestionId) {
+        let sender = self.sender();
+        self.runtime.spawn_blocking(move || {
+            if let Some(paths) = rfd::FileDialog::new().set_title(crate::tr!("Bilder hinzufügen"))
+                .add_filter("PNG, JPEG, GIF, WebP", &["png", "jpg", "jpeg", "gif", "webp"]).pick_files()
+            {
+                for path in paths {
+                    let image = load_attachment(&path).and_then(|attachment| match attachment {
+                        InputAttachment::Image(image) => Ok(image),
+                        InputAttachment::File(_) => Err("PNG, JPEG, GIF oder WebP erforderlich".into()),
+                    });
+                    sender.send(Event::QuestionImage(server.clone(), question, image));
                 }
             }
         });

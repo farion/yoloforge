@@ -158,7 +158,7 @@ pub(super) async fn report_control(
 pub(super) async fn answer_question(
     State(app): State<App>,
     Path(id): Path<QuestionId>,
-    body: Result<Json<AnswerQuestion>, JsonRejection>,
+    body: Result<Json<AnswerQuestionWithImages>, JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
         return error(
@@ -167,7 +167,12 @@ pub(super) async fn answer_question(
             "Invalid answer JSON",
         );
     };
-    db_call(body.request_id, move || app.store.answer_question(id, body)).await
+    let runners = if body.images.is_empty() { Vec::new() } else {
+        app.registry.read().await.entries.iter().filter(|(_, entry)|
+            entry.input.capabilities.iter().any(|c| c == QUESTION_ANSWER_IMAGES_CAPABILITY))
+            .map(|(id, _)| *id).collect()
+    };
+    db_call(body.request_id, move || app.store.answer_question_with_images(id, body, &runners)).await
 }
 pub(super) async fn sync_questions(
     State(app): State<App>,
@@ -186,10 +191,10 @@ pub(super) async fn sync_questions(
         Ok(g) => g,
         Err(e) => return *e,
     };
+    let supports_images = _guard.entries.get(&runner).is_some_and(|entry|
+        entry.input.capabilities.iter().any(|c| c == QUESTION_ANSWER_IMAGES_CAPABILITY));
     let store = app.store.clone();
-    db_call(RequestId::new(), move || {
-        store.sync_questions(runner, id, body)
-    })
+    db_call(RequestId::new(), move || store.sync_runner_questions(runner, id, body, supports_images))
     .await
 }
 pub(super) async fn answer_delivery(
