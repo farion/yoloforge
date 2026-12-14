@@ -2266,7 +2266,7 @@ impl App {
         use crate::{diagnostics::Severity, log_view::Row};
         let mut rows: Vec<_> = self.action_errors.iter()
             .map(|(time, message)| Row(*time, LogSource::Gui, Severity::Error, message.clone().into())).collect();
-        rows.extend(self.connection_log.iter().map(|(time, level, message)| Row(*time, LogSource::Gui, *level, message.clone().into())));
+        rows.extend(self.gui_log.iter().rev().map(|(time, level, message)| Row(*time, LogSource::Gui, *level, message.clone().into())));
         rows.extend(self.runner_log.iter().map(|(time, id, level, message)| Row(*time, LogSource::Runner(*id), *level, message.clone().into())));
         rows.extend(self.client_error.iter().chain(&self.instance_error).map(|error| Row(0, LogSource::Gui, Severity::Error, error.clone().into())));
         rows.extend(self.tabs.iter().flat_map(|tab| tab.archive_errors.values().map(|error|
@@ -4451,6 +4451,38 @@ mod tests {
                     assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(severity));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn gui_log_shows_connection_and_toast_entries_without_a_factory_snapshot() {
+        use crate::backend::Event;
+        let mut app = crate::tests::fixture();
+        app.online = false;
+        app.snapshot = None;
+        app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+        app.backend.emit_for_test(Event::Snapshot(Err("test connection timeout".into())));
+        app.receive();
+        app.log_source = Some(LogSource::Gui);
+        let ctx = app.backend.context().clone();
+        let draw = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let mut text = vec![];
+        for _ in 0..3 {
+            let frame = ctx.run(draw(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.log_contents(ui));
+            });
+            text.clear();
+            for shape in frame.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        }
+        for (level, message) in [
+            ("INFO", "Connecting to the Factory…"),
+            ("ERROR", "test connection timeout"),
+            ("ERROR", crate::tr!("Verbindung zur Factory fehlgeschlagen.")),
+        ] {
+            assert!(text.iter().any(|line| line.contains(&format!("[{level}]  [GUI]")) && line.contains(message)), "{text:?}");
         }
     }
 

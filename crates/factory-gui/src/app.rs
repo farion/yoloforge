@@ -1,6 +1,7 @@
 use crate::{
     backend::{ArchiveRead, Backend, Event, Failure, InputAttachment},
     design,
+    diagnostics::Severity,
     dialogs::{Dialog, ImagePreview},
     model::*,
     persistence::{PendingWrite, Settings},
@@ -323,6 +324,14 @@ pub const AMBER: Color32 = Color32::from_rgb(244, 190, 84);
 pub(crate) enum ToastKind { Info, Success, Warning, Error }
 
 impl ToastKind {
+    fn severity(self) -> Severity {
+        match self {
+            Self::Info | Self::Success => Severity::Info,
+            Self::Warning => Severity::Warn,
+            Self::Error => Severity::Error,
+        }
+    }
+
     fn color(self) -> Color32 {
         match self {
             Self::Info => BLUE,
@@ -661,7 +670,7 @@ pub struct App {
     pub(crate) log_source: Option<crate::views::LogSource>,
     pub(crate) log_severity: crate::diagnostics::Severity,
     pub(crate) log_view: crate::log_view::View,
-    pub connection_log: VecDeque<(u64, crate::diagnostics::Severity, String)>,
+    pub(crate) gui_log: VecDeque<(u64, Severity, String)>,
     pub(crate) runner_log: VecDeque<(u64, RunnerId, crate::diagnostics::Severity, String)>,
     pub(crate) runner_process_logs: crate::runner_logs::Monitor,
     pub responses: BTreeMap<u64, Result<Value, Failure>>,
@@ -847,7 +856,7 @@ impl App {
             log_source: None,
             log_severity: crate::diagnostics::Severity::default(),
             log_view: Default::default(),
-            connection_log: VecDeque::new(),
+            gui_log: VecDeque::new(),
             runner_log: VecDeque::new(),
             runner_process_logs: crate::runner_logs::Monitor::default(),
             skill_settings: BTreeMap::new(),
@@ -937,9 +946,11 @@ impl App {
         if self.connection_active() {
             return Err(crate::tr!("Bitte zuerst die bestehende Verbindung trennen.").into());
         }
-        self.backend
-            .connect(&server, &token)
-            .map_err(|e| e.to_string())?;
+        if let Err(error) = self.backend.connect(&server, &token) {
+            let error = error.to_string();
+            self.record_gui_log(Severity::Error, format!("Factory connection setup failed: {error}"));
+            return Err(error);
+        }
         if let Some(settings) = self.factory_settings.take() {
             settings.persist(self);
         }
@@ -956,7 +967,7 @@ impl App {
         self.confirmed_session_prompts.clear();
         self.updated = None;
         self.online = false;
-        self.connecting = true;
+        self.begin_connection_attempt();
         self.access = None;
         self.error = None;
         self.instances.clear();
@@ -1564,7 +1575,12 @@ impl App {
     }
 
     pub(crate) fn project_notice(&mut self, kind: ToastKind, project: Option<ProjectId>, message: impl Into<String>) {
-        self.notices.push(Toast::new(message.into(), kind, self.toast_logo(project)));
+        self.push_toast(kind, self.toast_logo(project), message.into());
+    }
+
+    fn push_toast(&mut self, kind: ToastKind, logo: Option<ProjectLogo>, message: String) {
+        self.record_gui_log(kind.severity(), message.clone());
+        self.notices.push(Toast::new(message, kind, logo));
     }
 
     fn toast_logo(&self, project: Option<ProjectId>) -> Option<ProjectLogo> {
@@ -1648,9 +1664,18 @@ impl App {
             ctx.request_repaint();
         }
     }
+    fn begin_connection_attempt(&mut self) {
+        if !self.online && !self.connecting {
+            self.connecting = true;
+            self.record_gui_log(Severity::Info, "Connecting to the Factory…".into());
+        }
+    }
+
     fn connection_lost(&mut self, error: String) {
-        if self.online || self.error.as_deref() != Some(&error) {
-            self.record_connection_log(crate::diagnostics::Severity::Warn, error.clone());
+        if self.online {
+            self.record_gui_log(Severity::Warn, format!("Factory connection lost: {error}"));
+        } else if self.connecting || self.error.as_deref() != Some(&error) {
+            self.record_gui_log(Severity::Error, format!("Factory connection attempt failed: {error}"));
         }
         egui::Popup::close_all(self.backend.context());
         if self.online {
@@ -1663,11 +1688,11 @@ impl App {
         self.error = Some(error);
         self.enter_offline_mode();
     }
-    pub(crate) fn record_connection_log(&mut self, severity: crate::diagnostics::Severity, message: String) {
-        if self.connection_log.len() >= 200 {
-            self.connection_log.pop_front();
+    fn record_gui_log(&mut self, severity: Severity, message: String) {
+        if self.gui_log.len() >= 200 {
+            self.gui_log.pop_front();
         }
-        self.connection_log.push_back((crate::overview::now_ms(), severity, message));
+        self.gui_log.push_back((crate::overview::now_ms(), severity, message));
     }
     pub fn task_data(&mut self, ticket: &Ticket) -> Option<std::sync::Arc<Ticket>> {
         if let Some(data) = self
@@ -2525,11 +2550,20 @@ impl App {
                     self.direct_counts=view.direct_counts;
                     Event::Snapshot(Ok(view.snapshot))
                 }
+                Event::SnapshotAuthRejected(error) => {
+                    if !self.online && self.pending_credential.take().is_some() {
+                        self.backend.disconnect();
+                    }
+                    if (self.online || self.error.is_none()) && self.settings.pending.iter().any(|r| r.server == self.server) {
+                        self.notice_error(crate::tr!("Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an."));
+                    }
+                    Event::Snapshot(Err(error))
+                }
                 event=>event,
             };
             match event {
-                Event::DesktopView(..)=>continue, // normalized above
-                Event::ConnectionAttemptStarted => self.connecting = !self.online,
+                Event::DesktopView(..) | Event::SnapshotAuthRejected(_) => continue, // normalized above
+                Event::ConnectionAttemptStarted => self.begin_connection_attempt(),
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
                     if self.snapshot.as_ref().is_some_and(|old| old.boot_id != s.boot_id) {
@@ -2623,7 +2657,9 @@ impl App {
                             }
                         }
                     }
-                    let reconnected = !self.online && (self.updated.is_some() || self.error.is_some());
+                    let became_online = !self.online;
+                    let restored = became_online && self.updated.is_some();
+                    let reconnected = restored || (became_online && self.error.is_some());
                     let direct_preparation_failed = self.snapshot.as_ref().is_some_and(|old|
                         s.directs.iter().any(|direct| direct.preparation_failed
                             && old.directs.iter().any(|previous|
@@ -2755,6 +2791,11 @@ impl App {
                     self.online = true;
                     self.connecting = false;
                     self.error = None;
+                    if restored {
+                        self.notice_success(crate::tr!("Wieder mit der Factory verbunden."));
+                    } else if became_online {
+                        self.record_gui_log(Severity::Info, "Factory connection established.".into());
+                    }
                     let save_connection = |connection: &crate::persistence::RememberedFactory| {
                         if cfg!(test) { Ok(()) } else { crate::persistence::save_remembered_factory(connection) }
                     };
@@ -2765,18 +2806,6 @@ impl App {
                     }
                     self.sync_offline_tasks(reconnected);
                     self.reconcile_deliveries(Instant::now(), reconnected);
-                    if reconnected {
-                        self.record_connection_log(crate::diagnostics::Severity::Info, "Factory connection restored".into());
-                        self.notice_success(crate::tr!("Wieder mit der Factory verbunden."));
-                    }
-                }
-                Event::SnapshotAuthRejected => {
-                    if !self.online && self.pending_credential.take().is_some() {
-                        self.backend.disconnect();
-                    }
-                    if (self.online || self.error.is_none()) && self.settings.pending.iter().any(|r| r.server == self.server) {
-                        self.notice_error(crate::tr!("Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an."));
-                    }
                 }
                 Event::Snapshot(Err(e)) => {
                     self.header_presence = None;
@@ -2843,7 +2872,7 @@ impl App {
                             self.unread_notifications_before = page.next_before;
                         }
                         Err(error) => {
-                            self.record_connection_log(crate::diagnostics::Severity::Error, error);
+                            self.record_gui_log(Severity::Error, error);
                             self.notice_error(crate::tr!("Benachrichtigungen konnten nicht geladen werden."));
                         }
                     }
@@ -2891,7 +2920,7 @@ impl App {
                     }
                     Err(e) => {
                         if self.notification_error.as_ref() != Some(&e) {
-                            self.record_connection_log(crate::diagnostics::Severity::Error, e.clone());
+                            self.record_gui_log(Severity::Error, e.clone());
                             self.notice_error(crate::tr!("Benachrichtigungen konnten nicht geladen werden."));
                         }
                         self.notification_error = Some(e);
@@ -3754,7 +3783,7 @@ impl App {
                         self.settings_dirty = true;
                     }
                     if let Some(message) = task_notice {
-                          self.notices.push(Toast::new(message, ToastKind::Success, toast_logo));
+                           self.push_toast(ToastKind::Success, toast_logo, message);
                     }
                     if let Err(error) = &result {
                         let task_submission = self.settings.pending.iter().any(|r| r.id == id
@@ -3812,7 +3841,7 @@ impl App {
                             Err(error)=>{
                                 tab.question_details_failed=true;
                                 self.notice_error(crate::tr!("Frage konnte nicht geladen werden. Bitte erneut versuchen."));
-                                self.record_connection_log(crate::diagnostics::Severity::Error,error);
+                                self.record_gui_log(Severity::Error, error);
                             }
                         }
                     }
@@ -4116,7 +4145,7 @@ impl App {
                                     self.notice_error(crate::tr!("Intent-Daten konnten nicht geladen werden. Kachel erneut öffnen, um es noch einmal zu versuchen."));
                                 }
                             }
-                            self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent context {id}: {error}"));
+                             self.record_gui_log(Severity::Error, format!("Intent context {id}: {error}"));
                         }
                     }
                 }
@@ -4129,7 +4158,7 @@ impl App {
                                     self.intent_integrations.insert(id,std::sync::Arc::new(integration));
                                 } else {self.intent_integrations.remove(&id);}
                             }
-                            Err(error) => self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent phases {id}: {error}")),
+                             Err(error) => self.record_gui_log(Severity::Error, format!("Intent phases {id}: {error}")),
                         }
                     }
                 }
@@ -4148,7 +4177,7 @@ impl App {
                             }
                             Ok(_) => {}
                             Err(error) => {
-                                self.record_connection_log(crate::diagnostics::Severity::Error,
+                                 self.record_gui_log(Severity::Error,
                                     format!("Session execution {id}: {error}"));
                                 self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
                             }
@@ -4194,14 +4223,14 @@ impl App {
                             }
                         }
                         Err(error) => {
-                            self.record_connection_log(crate::diagnostics::Severity::Error, format!("Session context {root}: {error}"));
+                             self.record_gui_log(Severity::Error, format!("Session context {root}: {error}"));
                             self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
                         }
                     }
                 }
                 Event::IntentArchivePage(request, result) => {
                     if let Some(error) = self.intent_archive.receive(request, result, &self.confirmed_intent_deletions) {
-                        self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent archive: {error}"));
+                         self.record_gui_log(Severity::Error, format!("Intent archive: {error}"));
                         self.notice_error(crate::tr!("Intent-Archiv konnte nicht geladen werden."));
                     }
                 }
@@ -4219,7 +4248,7 @@ impl App {
                             }
                         }
                         result => {
-                            if let Err(error) = result { self.record_connection_log(crate::diagnostics::Severity::Error, format!("Archived intent {id}: {error}")); }
+                             if let Err(error) = result { self.record_gui_log(Severity::Error, format!("Archived intent {id}: {error}")); }
                             self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
                         }
                     }
@@ -4902,13 +4931,74 @@ mod remembered_connection_tests {
     fn rejected_startup_credentials_stop_retries_without_replacing_saved_credentials() {
         let mut app=crate::tests::fixture();
         app.online=false;
+        app.backend.use_manual_snapshots_for_test();
         app.backend.connect("https://remote.example",&"x".repeat(32)).unwrap();
         app.pending_credential=Some(ConnectionCredential::Existing("rejected.token".into()));
-        app.backend.emit_for_test(Event::SnapshotAuthRejected);
-        app.backend.emit_for_test(Event::Snapshot(Err("HTTP 401".into())));
+        app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+        app.backend.emit_for_test(Event::SnapshotAuthRejected("HTTP 401".into()));
         app.receive();
         assert!(!app.connection_active());
         assert!(app.pending_credential.is_none());
+        assert!(!app.connecting);
+        assert_eq!(app.error.as_deref(), Some("HTTP 401"));
+        assert!(app.gui_log.iter().any(|(_, level, line)| *level == Severity::Error && line.contains("HTTP 401")));
+    }
+
+    #[test]
+    fn gui_log_tracks_factory_connection_lifecycle_without_repeating_normal_snapshots() {
+        let mut app = crate::tests::fixture();
+        let snapshot = app.snapshot.as_deref().unwrap().clone();
+        app.online = false;
+        app.backend.use_manual_snapshots_for_test();
+        let token = "sensitive-test-token-not-for-the-log";
+        app.connect_with_credential("https://factory.example".into(), token.into(), Some("test.token".into())).unwrap();
+        app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+        app.backend.emit_for_test(Event::Snapshot(Err("timeout".into())));
+        app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.backend.emit_for_test(Event::Snapshot(Err("network down".into())));
+        app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+        app.receive();
+        app.disconnect();
+        let entries: Vec<_> = app.gui_log.iter().map(|(_, level, line)| (*level, line.as_str())).collect();
+        let relevant: Vec<_> = entries.iter().copied().filter(|(_, line)| line.contains("Factory")).collect();
+        assert_eq!(relevant, [
+            (Severity::Info, "Connecting to the Factory…"),
+            (Severity::Error, "Factory connection attempt failed: timeout"),
+            (Severity::Error, crate::tr!("Verbindung zur Factory fehlgeschlagen.")),
+            (Severity::Info, "Connecting to the Factory…"),
+            (Severity::Info, "Factory connection established."),
+            (Severity::Warn, "Factory connection lost: network down"),
+            (Severity::Warn, crate::tr!("Verbindung zur Factory unterbrochen.")),
+            (Severity::Info, "Connecting to the Factory…"),
+            (Severity::Info, crate::tr!("Wieder mit der Factory verbunden.")),
+            (Severity::Info, crate::tr!("Verbindung zur Factory getrennt.")),
+        ]);
+        assert!(entries.iter().all(|(_, line)| !line.contains(token)));
+    }
+
+    #[test]
+    fn toast_text_and_severity_remain_in_gui_log_after_toasts_are_removed() {
+        let mut app = crate::tests::fixture();
+        let project = app.snapshot.as_ref().unwrap().projects[0].id;
+        let cases = [
+            (ToastKind::Info, Severity::Info, "info"),
+            (ToastKind::Success, Severity::Info, "success"),
+            (ToastKind::Warning, Severity::Warn, "warning"),
+            (ToastKind::Error, Severity::Error, "error"),
+        ];
+        for (kind, _, text) in cases {
+            app.project_notice(kind, Some(project), text);
+        }
+        for (_, _, text) in cases {
+            assert!(app.notices.iter().any(|toast| toast.0 == text));
+        }
+        app.notices.clear();
+        for (_, severity, text) in cases {
+            assert!(app.gui_log.iter().any(|(time, level, line)| *time > 0 && *level == severity && line == text));
+        }
     }
 
     #[test]

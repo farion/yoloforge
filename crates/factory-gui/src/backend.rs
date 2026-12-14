@@ -100,7 +100,7 @@ pub enum Event {
     SessionExecution(CommandId, CommandId, Result<RunnerCommand, String>),
     ConnectionAttemptStarted,
     Snapshot(Result<Snapshot, String>),
-    SnapshotAuthRejected,
+    SnapshotAuthRejected(String),
     SnapshotPeer(Option<std::net::IpAddr>),
     Presence(DesktopPresence),
     Instances(Result<Vec<OpenCodeInstance>, String>),
@@ -384,8 +384,6 @@ impl Backend {
             let mut first = true;
             let mut project_details=std::collections::BTreeMap::<ProjectId,Project>::new();
             let mut window=crate::scroll_window::Window::default();
-            let mut unsupported_scroll_reported=false;
-            let mut unsupported_state_reported=false;
             let mut search_query=String::new();
             loop {
                 if !first {
@@ -432,23 +430,15 @@ impl Backend {
                 match result {
                     Ok((view, peer)) => {
                         if !view.snapshot.server_capabilities.iter().any(|c| c == factory_core::INTENT_STATE_CAPABILITY) {
-                            if !unsupported_state_reported {
-                                sender.send(Event::Snapshot(Err(crate::tr!("Für eindeutige Intent-Zustände ist ein Factory-Server-Update erforderlich. Aktualisiere den Server und verbinde dich erneut.").into())));
-                                unsupported_state_reported = true;
-                            }
+                            sender.send(Event::Snapshot(Err(crate::tr!("Für eindeutige Intent-Zustände ist ein Factory-Server-Update erforderlich. Aktualisiere den Server und verbinde dich erneut.").into())));
                             online = false;
                             continue;
                         }
-                        unsupported_state_reported = false;
                         if !view.snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::SCROLL_CAPABILITY) {
-                            if !unsupported_scroll_reported {
-                                sender.send(Event::Snapshot(Err(crate::tr!("Für automatische Listen ist ein Factory-Server-Update erforderlich.").into())));
-                                unsupported_scroll_reported=true;
-                            }
+                            sender.send(Event::Snapshot(Err(crate::tr!("Für automatische Listen ist ein Factory-Server-Update erforderlich.").into())));
                             online=false;
                             continue;
                         }
-                        unsupported_scroll_reported=false;
                         if *scope.borrow()!=query { first=true; continue; }
                          // Keep artwork out of the byte-bounded list response and
                          // resolve cache misses by global project ID, not view scope.
@@ -563,10 +553,12 @@ impl Backend {
                     }
                     Err(error) if snapshots.report_failure(&error) => {
                         online = false;
+                        let message = snapshot_error(&error);
                         if matches!(&error, ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403)) {
-                            sender.send(Event::SnapshotAuthRejected);
+                            sender.send(Event::SnapshotAuthRejected(message));
+                        } else {
+                            sender.send(Event::Snapshot(Err(message)));
                         }
-                        sender.send(Event::Snapshot(Err(snapshot_error(&error))));
                     }
                     Err(_) => { online = false; }
                 }
