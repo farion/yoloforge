@@ -632,6 +632,7 @@
   "Chat": ["Chat", "Chat"],
   "Chats": ["Chats", "Chats"],
   "Neuer Chat": ["Neuer Chat", "New chat"],
+  "+ Chat": ["+ Chat", "+ Chat"],
   "OpenCode · Manuelle Session": ["OpenCode · Manuelle Session", "OpenCode · Manual session"],
   "Session archivieren": ["Session archivieren", "Archive session"],
   "Session reaktivieren": ["Session reaktivieren", "Restore session"],
@@ -3132,6 +3133,10 @@
   "Sessions durchsuchen …": [
     "Sessions durchsuchen …",
     "Search Sessions …"
+  ],
+  "Chats durchsuchen...": [
+    "Chats durchsuchen...",
+    "Search chats..."
   ],
   "Geschlossen": [
     "Geschlossen",

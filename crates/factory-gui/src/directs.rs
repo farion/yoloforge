@@ -646,6 +646,7 @@ mod tests {
         snapshot.directs.extend([manual.clone(), archived.clone(),
             Direct { id: CommandId::new(), project_id: ProjectId::new(), ..manual.clone() }]);
         app.set_page(Page::Sessions);
+        crate::i18n::set_language(crate::i18n::Language::German);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
@@ -653,6 +654,12 @@ mod tests {
             ..Default::default()
         }, |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let mut text = Vec::new();
+        for shape in draw(&mut app, vec![]).shapes {
+            crate::tests::shape_text(&shape.shape, &mut text);
+        }
+        assert!(text.iter().any(|line| line == "+ Chat"), "{text:?}");
+        assert!(text.iter().any(|line| line == "Chats durchsuchen..."), "{text:?}");
         let rect = |name, id| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new((name, id))));
         assert!(rect("test-session-row-open", worker).is_none());
         assert!(rect("test-manual-session-card", manual.id).is_some());
