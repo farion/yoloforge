@@ -2088,17 +2088,17 @@ pub fn content_header<const N: usize>(
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
     single_line: bool, with_close: bool,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
-    content_header_impl(ui, title, actions.map(|(glyph, label)| (glyph, label, true)), status, pill_action, single_line, with_close, None)
+    content_header_impl(ui, title, actions.map(|(glyph, label)| (glyph, label, None)), status, pill_action, single_line, with_close, None)
 }
 
 pub fn session_content_header<const N: usize>(
-    ui: &mut egui::Ui, title: &str, actions: [(&str, &str, bool); N], status: Option<(&str, Color32)>,
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N], status: Option<(&str, Color32)>,
 ) -> [egui::Response; N] {
     content_header_impl(ui, title, actions, status, None, true, false, None).1
 }
 
 fn content_header_impl<const N: usize>(
-    ui: &mut egui::Ui, title: &str, actions: [(&str, &str, bool); N],
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N],
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
     single_line: bool, with_close: bool, logo: Option<egui::Image<'static>>,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
@@ -2200,14 +2200,14 @@ fn content_header_impl<const N: usize>(
         action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
     });
     let extra = std::array::from_fn(|index| {
-        let (glyph, label, enabled) = actions[index];
+        let (glyph, label, blocked) = actions[index];
         let rect = if with_close {
             close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0))
         } else {
             let center = egui::pos2(row.right() - ICON_BUTTON_SIZE / 2.0 - index as f32 * control_step, row.center().y);
             egui::Rect::from_center_size(center, egui::Vec2::splat(ICON_BUTTON_SIZE))
         };
-        let response = if enabled {
+        let response = if blocked.is_none() {
             ui.interact(rect, id.with(("header-action", index)), egui::Sense::click())
         } else {
             let action_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).disabled());
@@ -2219,10 +2219,10 @@ fn content_header_impl<const N: usize>(
         }
         let icon = ui.painter().layout_no_wrap(glyph.into(), egui::FontId::proportional(20.0), Color32::PLACEHOLDER);
         ui.painter().galley(rect.center() - icon.mesh_bounds.center().to_vec2(), icon, ui.style().interact(&response).text_color());
-        if enabled {
-            action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+        if response.enabled() {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
         } else {
-            response.on_disabled_hover_text(label)
+            action_tooltip(ui, response, blocked)
         }
     });
     let pill_action = pill_action.map(|(glyph, label, blocked)| {
