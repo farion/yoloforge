@@ -154,6 +154,8 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
         .status(),
         StatusCode::FORBIDDEN
     );
+    let foreign = format!("/v1/runners/{}/registrations/{}", RunnerId::new(), registration.registration_id);
+    assert_eq!(request(Method::DELETE, &foreign, &token).send().await.unwrap().status(), StatusCode::FORBIDDEN);
     let poll = request(
         Method::GET,
         &format!("/v1/runners/{runner}/commands?wait_seconds=10"),

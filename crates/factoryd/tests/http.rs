@@ -887,3 +887,34 @@ async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_heartbeats_
         }
     );
 }
+
+#[tokio::test]
+async fn only_the_departing_instance_frees_its_runner_for_a_replacement() {
+    let server = server().await;
+    let client = Client::new();
+    let first = runner();
+    let mut replacement = first.clone();
+    replacement.instance_id = InstanceId::new();
+    let register = |body: &RegisterRunner| {
+        request(&client, &server, reqwest::Method::POST, "/v1/runners/register").json(body).send()
+    };
+    let registration = register(&first).await.unwrap().json::<Registration>().await.unwrap();
+    assert_eq!(register(&replacement).await.unwrap().status(), StatusCode::CONFLICT);
+    let depart = |registration: RegistrationId| {
+        let path = format!("/v1/runners/{}/registrations/{registration}", first.id);
+        request(&client, &server, reqwest::Method::DELETE, &path).send()
+    };
+    assert_eq!(depart(RegistrationId::new()).await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(register(&replacement).await.unwrap().status(), StatusCode::CONFLICT);
+    assert_eq!(depart(registration.registration_id).await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(register(&replacement).await.unwrap().status(), StatusCode::OK);
+    let stale = request(&client, &server, reqwest::Method::POST, &format!("/v1/runners/{}/heartbeat", first.id))
+        .json(&Heartbeat {
+            claude_catalog: None,
+            resources: None,
+            registration_id: registration.registration_id,
+            opencode: OpenCodeStatus::Unavailable,
+        })
+        .send().await.unwrap();
+    assert_eq!(stale.json::<ApiError>().await.unwrap().code, ErrorCode::RegistrationExpired);
+}
