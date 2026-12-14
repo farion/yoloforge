@@ -116,10 +116,13 @@ impl Store {
                      (kind IN ('command.updated','command.created') AND agent_role IN ('merger','approved-publication')
                         AND (aggregate_id IN (SELECT id FROM assigned_commands) OR aggregate_id IN (SELECT id FROM integration_commands)))
                      OR kind IN ('publication.recovered','publication.retry_queued','publication.recovery_failed','task.merger_recovered','publication.manually_approved'))))
-              ORDER BY sequence DESC NULLS LAST LIMIT 101"),
+                AND (e.kind<>'task.routing' OR (e.reason IS NOT NULL AND e.reason <> ALL(
+                    ARRAY(SELECT convert_to(note,'UTF8') FROM unnest($4::text[]) AS hidden(note)))))
+               ORDER BY sequence DESC NULLS LAST LIMIT 101"),
         )?;
         let rows = statement.query_map(
-            params![id, before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64), role],
+            params![id, before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64), role,
+                super::routing::ROUTINE_NOTES.iter().map(|note| (*note).to_owned()).collect::<Vec<_>>()],
             |row| Ok(HistoryRow {
                 sequence: row.get(0)?,
                 kind: row.get(1)?,
@@ -291,7 +294,7 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         "memory.evaluation" if row.outcome.as_deref() == Some("pending") => line("Memorizer prüft den abgeschlossenen Lauf", Info),
         "memory.evaluation" => line("Memorizer-Auswertung abgeschlossen", Info),
         "task.routing" => {
-            let note = row.reason.as_deref()?;
+            let note = super::routing::visible_note(row.reason.as_deref()?)?;
             line(note, task_routing_level(note))
         }
         "task.routing_run" => line("Intent zur Analyse und Auswahl des nächsten Schritts vorgelegt", Info),
@@ -471,6 +474,28 @@ mod tests {
         assert_eq!(title_event_log(&row).as_deref(), Some("Titel: Build reparieren\nRunner: Büro-Runner"));
         row.title_routing_reason = Some("Keine passende Session".into());
         assert_eq!(title_event_log(&row).as_deref(), Some("Titel: Build reparieren\nRunner: Büro-Runner\nRouting-Grund: Keine passende Session"));
+    }
+
+    #[test]
+    fn stateless_routing_history_omits_boilerplate_but_preserves_concrete_blockers() {
+        let mut row = history_row();
+        row.kind = "task.routing".into();
+        for &note in super::super::routing::ROUTINE_NOTES {
+            row.reason = Some(note.into());
+            assert!(summarize(&row).is_none(), "{note}");
+        }
+        for note in [
+            "Kein gemeinsamer Projektstand: Git-Konflikt in der Projektsynchronisierung auflösen.",
+            "Projektquelle für den gewählten Runner fehlt. Runner in den Projekteinstellungen anbinden oder eine andere Zuordnung wählen.",
+        ] {
+            row.reason = Some(note.into());
+            assert_eq!(summarize(&row).unwrap().0, note);
+        }
+        // The same text in a real command failure must not be discarded.
+        row.kind = "command.updated".into();
+        let note = super::super::routing::OLD_SYNC_WAIT_NOTE;
+        row.reason = Some(note.into());
+        assert!(summarize(&row).unwrap().0.contains(note));
     }
 
     #[test]

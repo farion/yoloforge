@@ -282,7 +282,7 @@ pub(super) fn allowed_for_ticket(db: &Connection, ticket: &Ticket, pinned: &McpP
 pub(super) fn waiting_note(profile: &McpProfile) -> String {
     let names = profile.local.iter().map(|e| e.name.as_str())
         .chain(profile.remote.iter().map(|e| e.name.as_str())).collect::<Vec<_>>();
-    format!("Wartet auf einen verfügbaren Runner mit Projektstand, Modell und benötigten MCPs: {}.", names.join(", "))
+    format!("Wartet auf einen Runner mit den benötigten MCPs: {}.", names.join(", "))
 }
 
 pub(super) fn task_optional(db: &Connection, ticket: TicketId) -> Result<Vec<String>> {

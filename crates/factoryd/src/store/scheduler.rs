@@ -1,4 +1,6 @@
 use super::*;
+
+const SYNC_CONFLICT_NOTE: &str = "Kein gemeinsamer Projektstand: Git-Konflikt in der Projektsynchronisierung auflösen.";
 use std::collections::{BTreeMap, BTreeSet};
 mod logic;
 
@@ -1806,8 +1808,8 @@ impl Store {
                         if discussion {
                             ticket.status = TicketState::DiscussionPreparing;
                             ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
-                        } else if has_followup {
-                            ticket.routing_note.clear();
+                         } else {
+                             ticket.routing_note.clear();
                         }
                         ticket.execution_command = Some(c.id);
                         save_ticket(&tx, &mut ticket)?;
@@ -1844,16 +1846,21 @@ impl Store {
             if p.runner_ids.is_empty() {
                 if let Some(sync) = &sync {
                     let note = if sync.head.is_none() && !sync.conflict.is_empty() {
-                        "Kein gemeinsamer Projektstand: Git-Konflikt in der Projektsynchronisierung auflösen."
+                        SYNC_CONFLICT_NOTE
                     } else {
-                        "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen."
+                        ""
                     };
+                    // Report a real Git conflict, including one that appears while
+                    // intents already wait. Normal synchronization needs no log line.
+                    let project_wait_notes = ["", super::routing::OLD_SYNC_WAIT_NOTE, SYNC_CONFLICT_NOTE]
+                        .map(str::to_owned).to_vec();
                     let mut cursor:Option<String>=None;
                     loop {
                         let mut statement=tx.prepare("SELECT t.id FROM tickets t WHERE t.project_id=$1
-                            AND NOT t.draft AND factory_intent_lifecycle(t.status) IN ('backlog','ready') AND t.status<>$2
+                            AND NOT t.draft AND factory_intent_lifecycle(t.status) IN ('backlog','ready')
+                            AND (t.status<>$2 OR (t.routing_note=ANY($5::text[]) AND t.routing_note<>$6))
                             AND ($3::text IS NULL OR t.id>$3) ORDER BY t.id LIMIT $4")?;
-                        let ids=statement.query_map(params![p.project_id.to_string(),TicketState::WaitingSource.code(),cursor,WORK_PAGE_SIZE],
+                        let ids=statement.query_map(params![p.project_id.to_string(),TicketState::WaitingSource.code(),cursor,WORK_PAGE_SIZE,project_wait_notes,note],
                             |r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
                         let Some(last)=ids.last() else {break;};
                         cursor=Some(last.clone());
@@ -1881,7 +1888,7 @@ impl Store {
                     t.requested_session = None;
                     t.session_prompt_request = None;
                     t.status = TicketState::Ready;
-                    super::routing::note(&tx, &mut t, "Dieser Intent erhält eine eigene OpenCode-Session.")?;
+                    super::routing::note(&tx, &mut t, "")?;
                 }
                  if active >= p.max_parallel as usize {
                     continue;
@@ -1913,7 +1920,7 @@ impl Store {
                          params![runner.to_string(),since,super::super::unix_ms()],|r|r.get(0))?;
                      if !ready || !super::mcp::runner_ready(&tx, runner, &local_mcps)? {
                           t.status=TicketState::WaitingRunner;
-                          let note = if local_mcps.is_empty() { "Wartet auf den gewählten Runner.".into() }
+                          let note = if !ready || local_mcps.is_empty() { String::new() }
                               else { format!("Gewählter Runner: {}", super::mcp::waiting_note(&local_mcps)) };
                           super::routing::note(&tx,&mut t,&note)?;
                          continue;
@@ -1922,7 +1929,7 @@ impl Store {
                      let seed = if sync.is_some() {
                          if !p.runner_ids.contains(&runner) {
                              t.status=TicketState::WaitingSource;
-                             super::routing::note(&tx,&mut t,"Der gewählte Runner hat den bestätigten Projektstand noch nicht. Git-Synchronisation des Runners prüfen.")?;
+                              super::routing::note(&tx,&mut t,"")?;
                              continue;
                          }
                          conversion_seed
@@ -1959,7 +1966,7 @@ impl Store {
                      let runner = automatic_target(&tx, offline.then_some(source.runner_id), &t, &live, &counts)?;
                     let Some(runner) = runner else {
                         t.status=TicketState::WaitingRunner;
-                         let note = if local_mcps.is_empty() { "Wartet auf einen kompatiblen Runner für den bestätigten Projektstand.".into() }
+                          let note = if local_mcps.is_empty() { String::new() }
                              else { super::mcp::waiting_note(&local_mcps) };
                          super::routing::note(&tx, &mut t, &note)?;
                         continue;
@@ -1999,10 +2006,10 @@ impl Store {
                      }
                      let Some(runner) = strongest_runner(eligible, &live, &counts) else {
                          t.status=if missing_source { TicketState::WaitingSource } else { TicketState::WaitingRunner };
-                         let note = if missing_source { "Wartet auf eine nutzbare Projektquelle auf einem passenden Runner.".into() }
+                          let note = if missing_source { "Projektquelle für die verfügbaren Runner fehlt. Repository in den Projekteinstellungen anbinden.".into() }
                              else if !local_mcps.is_empty() { super::mcp::waiting_note(&local_mcps) }
-                             else if local_only { "Wartet auf den für Claude Agent ausgewählten Runner mit den benötigten Modellen und dem Projektstand.".into() }
-                             else { "Wartet auf einen verfügbaren Runner mit Projektstand.".into() };
+                              else if local_only { "Wartet auf einen Runner mit dem ausgewählten Claude-Modell.".into() }
+                              else { String::new() };
                          super::routing::note(&tx, &mut t, &note)?;
                         continue;
                     };
@@ -2051,15 +2058,18 @@ impl Store {
                         super::routing::note(&tx,&mut t,"Orchestrierungs-Tokenbudget blockiert: Projektverbrauch (u) und Tokenlimits (b) pruefen.")?;
                         super::routing::Route::Pending
                     }
-                    Err(
-                        StoreError::WorkConflict
-                        | StoreError::Invalid(_)
-                        | StoreError::RevisionConflict(_),
-                    ) => {
+                    Err(StoreError::Invalid(reason)) => {
                         tx.execute_batch("ROLLBACK TO routing_evaluation")?;
                         t = before_routing.clone();
                         t.status=TicketState::DispatchBlocked;
-                        super::routing::note(&tx,&mut t,"Orchestrator kann noch nicht starten; Projektprofil, Runner-Zuordnung und Steuerung pruefen")?;
+                        super::routing::note(&tx,&mut t,reason)?;
+                        super::routing::Route::Pending
+                    }
+                    Err(StoreError::WorkConflict | StoreError::RevisionConflict(_)) => {
+                        tx.execute_batch("ROLLBACK TO routing_evaluation")?;
+                        t = before_routing;
+                        t.status=TicketState::DispatchRetry;
+                        super::routing::note(&tx,&mut t,"")?;
                         super::routing::Route::Pending
                     }
                     Err(e) => return Err(e),
@@ -2166,8 +2176,8 @@ impl Store {
                 tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id,discussion) VALUES($1,$2,$3,$4,$5,$6)",params![t.id.to_string(),stream.id.to_string(),c.id.to_string(),prompt,direct.then(|| c.id.to_string()),discussion])?;
                 t.status = if discussion {TicketState::DiscussionPreparing} else {TicketState::ImplementationPreparing};
                 t.execution_command = Some(c.id);
-                if seed.is_some() && !discussion {
-                    t.routing_note = "Auto: Neuer Auftrag verwendet den letzten bestätigten Projektstand aus der Factory.".into();
+                if !discussion && !direct {
+                    t.routing_note.clear();
                 }
                 save_ticket(&tx, &mut t)?;
                 active += 1;

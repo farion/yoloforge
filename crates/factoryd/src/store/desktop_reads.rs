@@ -29,6 +29,7 @@ const ROW_SQL: &str = "t.id,t.project_id,t.revision,t.key,
     t.priority,t.created_ms,t.updated_ms,COALESCE(inputs.attachment_count,0) AS attachment_count";
 
 fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
+    let routing_note: String = row.get("routing_note")?;
     Ok(IntentRow {
         id:row.get::<_,String>("id")?.parse().map_err(|_|pg::Error::Conversion)?,
         project_id:row.get::<_,String>("project_id")?.parse().map_err(|_|pg::Error::Conversion)?,
@@ -44,7 +45,7 @@ fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
             .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
         requested_runner:row.get::<_,Option<String>>("requested_runner")?
             .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
-        routing_note:row.get("routing_note")?,priority:row.get("priority")?,
+        routing_note:super::routing::visible_note(&routing_note).unwrap_or_default().into(),priority:row.get("priority")?,
         created_unix_ms:row.get("created_ms")?,updated_unix_ms:row.get("updated_ms")?,
         attachment_count:row.get("attachment_count")?,
     })
