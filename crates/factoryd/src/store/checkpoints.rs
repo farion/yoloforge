@@ -290,6 +290,15 @@ mod restart_logic_tests {
     use super::*;
 
     #[test]
+    fn stateless_snapshot_bundles_reference_the_shared_command_owner() {
+        let migration = include_str!("../../postgres/117_command_snapshot_bundles.sql");
+        assert!(migration.contains("DROP CONSTRAINT checkpoint_bundles_command_id_fkey"));
+        assert!(migration.contains("REFERENCES commands(id)"));
+        assert!(!migration.contains("REFERENCES checkpoints(command_id)"));
+        assert!(!migration.contains("DELETE FROM"));
+    }
+
+    #[test]
     fn stateless_only_a_new_boot_on_the_same_machine_fences_the_original_execution() {
         let original = NativeRunnerBoot { machine: "a".repeat(64), boot: "1".repeat(64) };
         let rebooted = NativeRunnerBoot { machine: original.machine.clone(), boot: "2".repeat(64) };

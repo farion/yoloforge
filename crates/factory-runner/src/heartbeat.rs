@@ -254,6 +254,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn operational_failure_is_reported_until_the_same_operation_recovers() {
+        let mut server = Server::start().await;
+        let mut registration = registration();
+        registration.runner_health = true;
+        let health = super::super::health::Health::default();
+        health.record("Snapshot upload", &Err::<(), _>(anyhow::anyhow!("HTTP 500: bundle rejected")));
+        let _lease = Lease::spawn(server.client.clone(), RunnerId::new(), None, true,
+            registration.clone(), health.clone(), TEST_INTERVAL, TEST_INTERVAL);
+        let (body, reply) = timeout(TEST_TIMEOUT, server.requests.recv()).await.unwrap().unwrap();
+        assert_eq!(body.issues.unwrap(), health.issues());
+        reply.send(Ok(registration.clone())).unwrap();
+        health.record("Snapshot upload", &Ok::<_, anyhow::Error>(()));
+        let (body, reply) = timeout(TEST_TIMEOUT, server.requests.recv()).await.unwrap().unwrap();
+        assert_eq!(body.issues, Some(vec![]));
+        reply.send(Ok(registration)).unwrap();
+    }
+
+    #[tokio::test]
     async fn heartbeats_continue_while_the_work_loop_is_waiting() {
         let mut server = Server::start().await;
         let registration = registration();

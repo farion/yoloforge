@@ -6,6 +6,25 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public final class RunnerWorkTest {
+    @Test public void operationalFailureIsRedAndItsReasonClearsAfterRecovery()throws Exception{
+        var runner=new JSONObject("""
+            {"id":"laptop","connection":"online","last_seen_unix_ms":100000,
+             "opencode":{"status":"ready"},"issues":[
+               {"operation":"Snapshot upload","message":"HTTP 500: bundle rejected"}]}
+            """);
+        var snapshot=new JSONObject().put("runners",new org.json.JSONArray().put(runner))
+            .put("runner_work",new JSONObject());
+        var node=Infrastructure.runner(runner,true,100100);
+        assertEquals("Fehlerhaft",node.status());
+        assertEquals(Infrastructure.RED,node.color());
+        assertEquals(List.of("Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected\nAutomatischer Wiederholungsversuch folgt."),
+            Infrastructure.runnerWork(snapshot,"laptop",true,100100));
+        runner.put("issues",new org.json.JSONArray());
+        assertEquals("Online",Infrastructure.runner(runner,true,100100).status());
+        assertEquals(List.of("Keine laufenden Tätigkeiten."),
+            Infrastructure.runnerWork(snapshot,"laptop",true,100100));
+    }
+
     @Test public void showsGlobalWorkForOnlyTheSelectedRunnerAndClearsItOnRefresh()throws Exception{
         var navigation=new JSONObject("{\"commands\":[]}");
         var presence=new JSONObject("""

@@ -1109,6 +1109,27 @@ mod tests {
     }
 
     #[test]
+    fn runner_operational_failure_is_red_and_preserves_the_reason() {
+        let mut app = live_fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let id = snapshot.runners[0].id;
+        snapshot.runners[0].issues = vec![factory_protocol::RunnerIssue {
+            operation: "Result delivery 123".into(), message: "Snapshot upload: HTTP 500".into(),
+        }];
+        let graph = workers(&app, app.settings.project, false, now_ms());
+        let node = graph.columns.iter().flat_map(|(_, nodes)| nodes)
+            .find(|node| node.id == runner_key(id)).unwrap();
+        assert_eq!(node.color, RED);
+        assert_eq!(node.status, crate::tr!("Fehlerhaft"));
+        assert!(node.service.as_ref().unwrap().contains("Snapshot upload: HTTP 500"));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.clear();
+        let graph = workers(&app, app.settings.project, false, now_ms());
+        let node = graph.columns.iter().flat_map(|(_, nodes)| nodes)
+            .find(|node| node.id == runner_key(id)).unwrap();
+        assert_eq!(node.status, "Online");
+    }
+
+    #[test]
     fn runner_storage_failure_is_red_and_preserves_the_concrete_error() {
         let mut app = live_fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
