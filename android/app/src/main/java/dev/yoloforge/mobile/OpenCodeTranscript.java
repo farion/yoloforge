@@ -2,6 +2,8 @@ package dev.yoloforge.mobile;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.text.Html;
@@ -150,11 +152,7 @@ final class OpenCodeTranscript {
         if(action!=null){
             flushTools();
             String title=action.kind()==DirectAction.Kind.FOLLOW_UP?"Folge-Intent erstellen …":"Release anlegen";
-            TextView link=mono(context,title,BLUE);
-            link.setPaintFlags(link.getPaintFlags()|android.graphics.Paint.UNDERLINE_TEXT_FLAG);
-            link.setFocusable(true);
-            link.setOnClickListener(v->openAction.run());
-            addLogBlock(link);
+            addLogBlock(actionLink(title,openAction));
         }
         if(preview==null)return;
         try{
@@ -374,14 +372,14 @@ final class OpenCodeTranscript {
             JSONObject data=IntentFlow.child(error,"data");
             if(!(status instanceof Number)&&data!=null)status=data.opt("statusCode");
             if(status instanceof Number)line(details,context.getString(R.string.open_code_http_status,status.toString()),MUTED);
-            Button open=button(context,context.getString(R.string.open_code_open_technical_details),false);
-            open.setOnClickListener(v->showDiagnostics(heading,payload));
-            details.addView(open);
+            details.addView(actionLink(context.getString(R.string.open_code_open_technical_details),
+                ()->showDiagnostics(heading,payload)),new LinearLayout.LayoutParams(-2,-2));
         }));
     }
 
     private void showDiagnostics(String heading,Object payload){
         ScrollView scroll=new ScrollView(context);
+        scroll.setBackgroundColor(Color.BLACK);
         LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(24),dp(12),dp(24),dp(12));
         line(content,heading,TEXT);
@@ -1013,6 +1011,14 @@ final class OpenCodeTranscript {
     }
     private TextView mono(String value,int color){
         return mono(context,value,color);
+    }
+    private TextView actionLink(String title,Runnable action){
+        TextView link=mono(title,BLUE);
+        link.setTextIsSelectable(false);
+        link.setPaintFlags(link.getPaintFlags()|Paint.UNDERLINE_TEXT_FLAG);
+        link.setFocusable(true);
+        link.setOnClickListener(v->action.run());
+        return link;
     }
     static TextView mono(Context context,String value,int color){
         TextView view=label(context,value,14,color);view.setTypeface(Typeface.MONOSPACE);view.setIncludeFontPadding(false);

@@ -1,5 +1,6 @@
 package dev.yoloforge.mobile;
 
+import android.graphics.Paint;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -35,7 +36,7 @@ public final class OpenCodeRetryTest {
             ((Button)findText(transcript,context.getString(R.string.open_code_details))).performClick();
             assertNotNull(findText(transcript,context.getString(R.string.open_code_error_type,"provider.transport")));
             assertNotNull(findText(transcript,context.getString(R.string.open_code_http_status,"200")));
-            assertNotNull(findText(transcript,context.getString(R.string.open_code_open_technical_details)));
+            assertDetailsLink(transcript);
             assertNull(findText(transcript,"msg_retry"));
             assertNull(findText(transcript,"server_error"));
 
@@ -45,7 +46,7 @@ public final class OpenCodeRetryTest {
             assertNotNull(findText(failure,detail));
             assertNull(findText(failure,"provider.transport"));
             ((Button)findText(failure,context.getString(R.string.open_code_details))).performClick();
-            assertNotNull(findText(failure,context.getString(R.string.open_code_open_technical_details)));
+            assertDetailsLink(failure);
             assertNull(findText(failure,"server_error"));
 
             var fallback=new LinearLayout(context);
@@ -59,6 +60,16 @@ public final class OpenCodeRetryTest {
         assertTrue(fields.contains("code: server_error"));
         assertTrue(fields.contains("param: null"));
         assertFalse(fields.contains("\"error\":"));
+    }
+
+    private static void assertDetailsLink(View transcript){
+        TextView link=findText(transcript,transcript.getContext().getString(R.string.open_code_open_technical_details));
+        assertNotNull(link);
+        assertFalse(link instanceof Button);
+        assertEquals(FactoryStyle.BLUE,link.getCurrentTextColor());
+        assertTrue((link.getPaintFlags()&Paint.UNDERLINE_TEXT_FLAG)!=0);
+        assertTrue(link.isClickable());
+        assertTrue(link.isFocusable());
     }
 
     private static TextView findText(View view,String text){

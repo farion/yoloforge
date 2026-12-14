@@ -2584,11 +2584,15 @@ pub(crate) fn show_transcript_dialog(ctx: &egui::Context) {
             ui.set_max_height(size.y);
             let close = design::dialog_header(ui, header).clicked();
             ui.separator();
-            let scroll = egui::ScrollArea::vertical().max_height(ui.available_height()).auto_shrink([false, false]).show(ui, |ui| {
-                transcript_style(ui);
-                ui.label(RichText::new(title).monospace().strong());
-                ui.add(egui::Label::new(RichText::new(log).monospace()).wrap().selectable(true));
-            });
+            let scroll = egui::Frame::new().fill(Color32::BLACK).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(ui.available_height()).auto_shrink([false, false]).show(ui, |ui| {
+                    transcript_style(ui);
+                    egui::Frame::new().inner_margin(10).show(ui, |ui| {
+                        ui.label(RichText::new(title).monospace().strong());
+                        ui.add(egui::Label::new(RichText::new(log).monospace()).wrap().selectable(true));
+                    });
+                })
+            }).inner;
             (close, scroll.id)
         });
     if modal.inner.0 || modal.should_close() {

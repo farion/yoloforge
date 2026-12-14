@@ -168,11 +168,10 @@ fn diagnostics(ui: &mut egui::Ui, id: &str, heading: &str, error: &Value, retry_
             if let Some(status) = error["status"].as_u64().or_else(|| error["data"]["statusCode"].as_u64()) {
                 read_text(ui, &crate::tr!("HTTP-Status: {}", status), true);
             }
-            let header = crate::tr!("Technische Details");
-            if ui.button(crate::tr!("Technische Details öffnen")).clicked() {
+            if ui.link(RichText::new(crate::tr!("Technische Details öffnen")).monospace()).clicked() {
                 let mut text = String::new();
                 payload_fields(&mut text, "OpenCode", payload, 0, true);
-                open_transcript_dialog(ui.ctx(), header, heading.to_owned(), text);
+                open_transcript_dialog(ui.ctx(), crate::tr!("Technische Details"), heading.to_owned(), text);
             }
         });
 }
@@ -392,13 +391,22 @@ mod tests {
             assert!(text(&expanded).contains(&crate::tr!("HTTP-Status: {}", 200)));
             assert!(!text(&expanded).contains("server_error"));
             let open = position(&expanded, crate::tr!("Technische Details öffnen"));
-            draw(vec![egui::Event::PointerMoved(open), click(open, true)]);
+            let hovered = draw(vec![egui::Event::PointerMoved(open)]);
+            assert_eq!(hovered.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
+            draw(vec![click(open, true)]);
             draw(vec![click(open, false)]);
-            let dialog = text(&draw(vec![]));
+            let output = draw(vec![]);
+            let dialog = text(&output);
             assert!(dialog.contains(crate::tr!("Technische Details")));
             assert!(dialog.contains("code: server_error"));
             assert!(dialog.contains("1: provider extension"));
             assert!(!dialog.contains("\"error\":"));
+            let payload_pos = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text().contains("code: server_error") => Some(t.pos),
+                _ => None,
+            }).expect("technical payload text");
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                if r.fill == Color32::BLACK && r.rect.contains(payload_pos))));
         }
     }
 
