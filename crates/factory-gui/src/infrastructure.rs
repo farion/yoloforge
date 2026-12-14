@@ -1122,7 +1122,7 @@ mod tests {
         let render = |app: &mut App| ctx.run(egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1360.0, 900.0))),
                 ..Default::default()
-            }, |ctx| app.draw_shell(ctx));
+            }, |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
         let _ = render(&mut app); // Modal sizing pass.
         let output = render(&mut app);
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
