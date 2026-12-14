@@ -205,6 +205,10 @@ pub(crate) fn poll(app: &mut App) {
     }
 }
 
+pub(crate) fn refresh_engineer_timeline(app: &mut App) {
+    app.releases.next = None;
+}
+
 pub(crate) fn open(app: &mut App, project: ProjectId, id: RequestId) {
     app.set_project(Some(project));
     app.set_page(Page::Releases);

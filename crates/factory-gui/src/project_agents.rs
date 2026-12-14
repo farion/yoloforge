@@ -465,6 +465,9 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
         let modal = egui::Modal::new(egui::Id::new("project-agent-session-cleanup")).show(ui.ctx(), |ui| {
             ui.heading(crate::tr!("Alte Sessions löschen"));
             ui.label(crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."));
+            if role == "engineer" {
+                ui.label(crate::tr!("Frühere Factory-Schritte werden aus dem Engineer-Verlauf entfernt. Die Prüf- und Release-Protokolle bleiben gespeichert."));
+            }
             ui.horizontal(|ui| {
                 let cancel = ui.button(crate::tr!("Abbrechen"));
                 let confirm = ui.button(crate::tr!("Löschen"));
