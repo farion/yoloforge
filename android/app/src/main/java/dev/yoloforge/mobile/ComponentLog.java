@@ -2,6 +2,11 @@ package dev.yoloforge.mobile;
 
 import org.json.JSONObject;
 
+import java.io.IOException;
+import java.io.Writer;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.AbstractList;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -9,6 +14,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.RandomAccess;
 import java.util.Set;
@@ -21,7 +27,27 @@ final class ComponentLog {
     static final String ALL="", GUI="GUI", FACTORY="Factory";
     private static final String RUNNER="runner:";
     record Source(String key,String label){@Override public String toString(){return label;}}
-    record Entry(long time,String source,String message,long sequence){}
+    record Entry(long time,String source,String message,long sequence,String category){}
+    private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm:ss",Locale.ROOT);
+
+    static String rawLine(Entry row,String sourceName,ZoneId zone){
+        String stamp=row.time()==0?"—":TIME.format(Instant.ofEpochMilli(row.time()).atZone(zone));
+        return stamp+"  ["+sourceName+"]  "+row.message();
+    }
+
+    record Export(List<Entry> rows,Map<String,String> names,boolean anonymized){
+        String fileName(){return anonymized?"yoloforge-log-anonymized.txt":"yoloforge-log.txt";}
+        void writeTo(Writer out) throws IOException {
+            ZoneId zone=ZoneId.systemDefault();
+            for(Entry row:rows){
+                if(anonymized){
+                    String component=GUI.equals(row.source())?GUI:FACTORY.equals(row.source())?FACTORY:"Runner";
+                    out.write("["+component+"]  "+row.category());
+                }else out.write(rawLine(row,names.get(row.source()),zone));
+                out.write('\n');
+            }
+        }
+    }
     private static final Comparator<Entry> NEWEST=Comparator.comparingLong(Entry::time).reversed()
             .thenComparing(entry->!GUI.equals(entry.source()))
             .thenComparing(Comparator.comparingLong(Entry::sequence).reversed());
@@ -81,7 +107,7 @@ final class ComponentLog {
 
     void gui(String message){
         while(gui.size()>=200)gui.removeLast();
-        gui.addFirst(new Entry(System.currentTimeMillis(),GUI,message,++guiSequence));
+        gui.addFirst(new Entry(System.currentTimeMillis(),GUI,message,++guiSequence,"log.message"));
         if(ALL.equals(cachedSelection)||GUI.equals(cachedSelection))cachedEntries=null;
     }
 
@@ -117,6 +143,13 @@ final class ComponentLog {
     }
 
     static int indexOf(List<Entry> rows,Entry entry){return Collections.binarySearch(rows,entry,NEWEST);}
+
+    Export export(boolean anonymized){
+        Map<String,String> names=new TreeMap<>();
+        if(!anonymized)for(Source source:sources())names.put(source.key(),source.label());
+        // entries() already returns a stable, read-only snapshot of the current selection.
+        return new Export(entries(),Collections.unmodifiableMap(names),anonymized);
+    }
 
     /** GUI-only updates must not copy the full server history on the UI thread. */
     private static final class MergedRows extends AbstractList<Entry> implements RandomAccess {
@@ -157,6 +190,27 @@ final class ComponentLog {
         if(kind.startsWith("command.")&&!command.isEmpty())parts.add(command);
         if(!phase.isEmpty())parts.add(phase);
         parts.add(IntentFlow.field(event,"aggregate_id"));
-        return new Entry(event.optLong("created_unix_ms"),source,String.join(" · ",parts),sequence);
+        return new Entry(event.optLong("created_unix_ms"),source,String.join(" · ",parts),sequence,anonymousEvent(kind,state));
+    }
+
+    // Keep in sync with the desktop projection. Never export arbitrary event fields.
+    private static String anonymousEvent(String kind,String state){
+        return switch(kind){
+            case "command.updated" -> switch(state){
+                case "accepted" -> "command.accepted";
+                case "succeeded" -> "command.succeeded";
+                case "failed" -> "command.failed";
+                default -> "command.updated";
+            };
+            case "command.created" -> "command.created";
+            case "project.created" -> "project.created";
+            case "project.updated" -> "project.updated";
+            case "project.sync" -> "project.sync";
+            case "ticket.created" -> "ticket.created";
+            case "ticket.updated" -> "ticket.updated";
+            case "question.created" -> "question.created";
+            case "question.updated" -> "question.updated";
+            default -> "factory.event";
+        };
     }
 }

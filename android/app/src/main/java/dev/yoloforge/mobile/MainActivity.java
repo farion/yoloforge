@@ -136,6 +136,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private LinearLayout runnerWorkView;
     private List<String> displayedRunnerWork=List.of();
     private volatile ComponentLog componentLog=new ComponentLog();
+    private static final int CREATE_LOG_DOCUMENT=16;
+    private ComponentLog.Export pendingLogExport;
     private ComponentLogView logView;
     private boolean logLoading;
     private final android.os.Handler connectionHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -196,8 +198,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         super.onSaveInstanceState(state);
     }
 
+    @Override public Object onRetainCustomNonConfigurationInstance(){return pendingLogExport;}
+
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved); vault = new Vault(this);
+        // Retain across rotation, but don't persist the raw log in instance state.
+        pendingLogExport=(ComponentLog.Export)getLastCustomNonConfigurationInstance();
         getOnBackPressedDispatcher().addCallback(this,detailNavigation);
         getOnBackPressedDispatcher().addCallback(this,drawerBack);
         if(saved!=null){restoreBase=saved.getString("factory");selectProject(saved.getString("project"));restoreCompose=saved.getBoolean("compose");archiveCommand=saved.getString("archive");archiveAfter=saved.getLong("archiveAfter");if(saved.containsKey("archiveRevision"))archiveRevision=saved.getLong("archiveRevision");}
@@ -1244,6 +1250,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         infrastructureObservations.clear();
         componentLog=new ComponentLog(componentLog);
         wasConnected=false;
+        pendingLogExport=null;
         screen("Anmeldung");
         EditText endpoint=input("Factory-Adresse (HTTPS)",previousEndpoint,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText key=input("Zugangsschlüssel","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -3866,10 +3873,46 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         section=Section.LOG;
         LinearLayout header=sectionScreen("Log",false,null);
         iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",()->loadLog(0,true));
-        logView=new ComponentLogView(this,componentLog,()->loadLog(componentLog.before(),true));
+        logView=new ComponentLogView(this,componentLog,()->loadLog(componentLog.before(),true),this::chooseLogExport);
         page.addView(logView.root,new LinearLayout.LayoutParams(-1,-1));
         componentLog.observeRunners(snapshot);logView.show(componentLog,online,false);
         if(online)loadLog(0,true);
+    }
+    private void chooseLogExport(){
+        if(pendingLogExport!=null)return;
+        CheckBox anonymize=new CheckBox(this);
+        anonymize.setText(R.string.component_log_export_anonymize);
+        anonymize.setChecked(true);
+        LinearLayout options=new LinearLayout(this);
+        options.setPaddingRelative(dp(24),dp(8),dp(24),0);
+        options.addView(anonymize,new LinearLayout.LayoutParams(-1,-2));
+        new AlertDialog.Builder(this).setTitle(R.string.component_log_export)
+            .setMessage(R.string.component_log_export_details).setView(options)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(R.string.component_log_export,(dialog,which)->{
+                pendingLogExport=componentLog.export(anonymize.isChecked());
+                try{
+                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("text/plain").putExtra(Intent.EXTRA_TITLE,pendingLogExport.fileName()),CREATE_LOG_DOCUMENT);
+                }catch(android.content.ActivityNotFoundException failure){
+                    pendingLogExport=null;
+                    toast(getString(R.string.component_log_export_picker_missing));
+                }
+            }).show();
+    }
+    private void saveLogExport(ComponentLog.Export export,android.net.Uri uri){
+        worker.execute(()->{
+            try{
+                var stream=getContentResolver().openOutputStream(uri,"wt");
+                if(stream==null)throw new java.io.IOException("Missing output stream");
+                try(var out=new java.io.BufferedWriter(new java.io.OutputStreamWriter(stream,java.nio.charset.StandardCharsets.UTF_8))){
+                    export.writeTo(out);
+                }
+                ui(()->toast(getString(R.string.component_log_export_saved)));
+            }catch(java.io.IOException|SecurityException failure){
+                ui(()->toast(getString(R.string.component_log_export_failed)));
+            }
+        });
     }
     private void loadLog(long before,boolean feedback){
         if(logView==null||logLoading)return;
@@ -4054,6 +4097,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         retry("Der Intent wird gerade übermittelt.");
     }catch(Exception e){android.util.Log.w("YoloForge","Intent submission failed",e);toast("Intent konnte nicht gespeichert werden.");}}
     @Override public void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);
+        if(request==CREATE_LOG_DOCUMENT){
+            ComponentLog.Export export=pendingLogExport;pendingLogExport=null;
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                if(export!=null)saveLogExport(export,data.getData());
+                else toast(getString(R.string.component_log_export_retry));
+            }
+            return;
+        }
         if(request==15){
             var target=questionImagePicker;questionImagePicker=null;
             if(target!=null&&result==RESULT_OK&&data!=null&&data.getData()!=null)target.accept(data.getData());

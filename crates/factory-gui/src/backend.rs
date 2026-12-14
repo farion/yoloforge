@@ -1213,6 +1213,22 @@ impl Backend {
             s.send(Event::Attachment(target, clipboard_attachment(name, &bytes)));
         });
     }
+    pub(crate) fn save_log(&self, rows: Vec<crate::log_view::Row>, anonymized: bool,
+        source_name: impl Fn(crate::views::LogSource) -> String + Send + 'static) {
+        let sender = self.sender();
+        self.runtime.spawn_blocking(move || {
+            let name = if anonymized { "yoloforge-log-anonymized.txt" } else { "yoloforge-log.txt" };
+            if let Some(path) = rfd::FileDialog::new().set_title(crate::tr!("Log exportieren"))
+                .set_file_name(name).save_file()
+            {
+                let text = crate::log_view::export_text(&rows, anonymized, source_name);
+                sender.send(Event::Saved(crate::persistence::write_new(&path, text.as_bytes())
+                    .map(|()| path.display().to_string())
+                    .map_err(|error| crate::tr!("Log konnte nicht gespeichert werden: {error}", error = error.to_string()))));
+            }
+        });
+    }
+
     pub fn save_json(&self, name: &str, value: Value) {
         let s = self.sender();
         let name = name.to_string();
