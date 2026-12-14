@@ -744,7 +744,21 @@ pub struct PromptSession {
 }
 
 pub const SESSION_PROMPT_QUEUE_CAPABILITY: &str = "session-prompt-queue-v1";
+pub const SESSION_PROMPT_CONTINUATION_CAPABILITY: &str = "session-prompt-continuation-v1";
 pub const SESSION_PROMPT_STEERING_CAPABILITY: &str = "session-prompt-steering-v3";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueueSessionPrompt {
+    pub request_id: RequestId,
+    pub prompt: String,
+    #[serde(default)]
+    pub images: Vec<PromptImage>,
+    #[serde(default)]
+    pub files: Vec<PromptFile>,
+    #[serde(default)]
+    pub allow_continuation: bool,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -767,6 +781,9 @@ pub struct QueuedPromptReceipt {
     pub request_id: RequestId,
     pub command_id: CommandId,
     pub root: CommandId,
+    /// The prompt starts a continuation rather than entering the current turn's native inbox.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continuation: bool,
 }
 
 pub fn queued_prompt_message_id(id: RequestId) -> String {

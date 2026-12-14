@@ -6096,7 +6096,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(vault.get("pending")!=null){deliveryNotice();return;}
                     state.persist.run();
                     JSONObject body=newRequest().put("prompt",value).put("images",new JSONArray(attachments)).put("files",new JSONArray(files));
-                    if(state.path.startsWith("/v1/directs/"))body.put("selection",state.selection==null?JSONObject.NULL:state.selection.get());
+                     if(state.path.startsWith("/v1/directs/"))body.put("selection",state.selection==null?JSONObject.NULL:state.selection.get());
+                     if(state.path.endsWith(QUEUED_PROMPT)&&!draftPath.startsWith("/v1/directs/")
+                         &&new IntentFlow(snapshot).supports("session-prompt-continuation-v1"))body.put("allow_continuation",true);
                     write("POST",state.path,body,draftPath);
                     if(liveConversation!=null){liveConversation.renderMessages();liveConversation.scrollToEnd();}
                 }catch(Exception failure){toast("Prompt konnte nicht gesendet werden.");}
@@ -6521,7 +6523,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                          :path.endsWith("/session-options")?"Session-Einstellungen wurden nicht gespeichert: "+failure.getMessage()
                          :directArchive?"Chat konnte nicht archiviert werden: "+failure.getMessage()
                         :"DELETE".equals(method)&&path.startsWith("/v1/directs/")?"Chat konnte nicht gelöscht werden: "+failure.getMessage()
-                        :sessionPromptPath(path)?"Öffne die Session erneut und prüfe die Steuerung. Der Prompt-Entwurf bleibt erhalten."
+                         :sessionPromptPath(path)?"Prompt nicht gesendet: "+failure.getMessage()+". Der Entwurf bleibt erhalten."
                         :path.startsWith("/v1/questions/")?"Öffne die Frage erneut und prüfe, ob sie noch offen ist."
                          :"Öffne den betroffenen Intent oder die Session erneut und prüfe den aktuellen Status. Entwürfe bleiben erhalten.");
                      if(generation==started&&sessionPromptPath(path)){
@@ -6666,7 +6668,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(path.startsWith("/v1/directs/")&&new IntentFlow(snapshot).directPromptQueue(result))
                     rememberSentPrompt(sent.optString("request_id"),key,sent,false);
                 else if(path.startsWith("/v1/directs/")&&result.isNull("root_command_id"))preparingDirectPrompts.put(result.optString("id"),sent);
-                else if(!command.isEmpty())rememberSentPrompt(command,key,sent,queued);
+                 else if(!command.isEmpty())rememberSentPrompt(command,key,sent,queued&&!result.optBoolean("continuation"));
                 if(liveConversation!=null&&liveConversation.editor!=null){
                     liveConversation.editor.delivered(key,sent);
                     if(path.startsWith("/v1/directs/")&&result.optString("id").equals(liveConversation.directId)

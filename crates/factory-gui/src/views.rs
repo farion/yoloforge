@@ -3590,12 +3590,6 @@ impl App {
         } else {
             vec![]
         };
-        let tab = &self.tabs[index];
-        for id in std::iter::once(tab.root).chain(tab.direct_id.filter(|id| *id != tab.root)).filter(|_| integrator.is_none()) {
-            for (&(_, request), prompt) in self.rejected_session_prompts.range((id, 0)..=(id, u64::MAX)) {
-                submitted.insert(request, (prompt.clone(), RED));
-            }
-        }
         let empty = !awaiting_session && self.online && !prompt_blocked && rows.is_empty() && !working
             && (direct_id.is_none() || direct.as_ref().is_some_and(|d| d.state == factory_protocol::directs::DirectState::Open))
             && outcome.is_none() && submitted.is_empty() && restored.is_empty() && intent_integration.is_none() && integration_result.is_none()

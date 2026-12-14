@@ -137,7 +137,7 @@ impl SubmittedPrompt {
             ui.add_space(height);
             if !self.text.is_empty() { prompt_text(ui, &mut app.markdown_cache, &self.text); }
             if marker == RED {
-                ui.label(RichText::new(crate::tr!("Nicht gesendet · Entwurf bleibt erhalten.")).monospace().color(MUTED));
+                ui.label(RichText::new(crate::tr!("Factory konnte den eingereihten Prompt nicht zustellen.")).monospace().color(MUTED));
             }
             for image in self.images.iter() {
                 let key = format!("submitted/{:016x}", egui::util::hash((&image.mime, &image.data)));

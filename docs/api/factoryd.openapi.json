@@ -15278,7 +15278,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/protocol.PromptSession"
+                "$ref": "#/components/schemas/protocol.QueueSessionPrompt"
               }
             }
           }
@@ -35288,6 +35288,38 @@
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
+      "protocol.QueueSessionPrompt": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.images.PromptImage"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.images.PromptFile"
+            }
+          },
+          "allow_continuation": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "request_id",
+          "prompt"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
       "protocol.QueuedPromptReceipt": {
         "type": "object",
         "properties": {
@@ -35299,6 +35331,9 @@
           },
           "root": {
             "$ref": "#/components/schemas/core.CommandId"
+          },
+          "continuation": {
+            "type": "boolean"
           }
         },
         "required": [

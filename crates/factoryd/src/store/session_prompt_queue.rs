@@ -4,7 +4,13 @@ impl Store {
     pub fn queue_session_prompt(
         &self, root: CommandId, body: PromptSession, supported: &[RunnerId],
     ) -> Result<QueuedPromptReceipt> {
-        self.mutate(body.request_id, &format!("session.queue_prompt/{root}"), &body, |tx| {
+        self.admit_session_prompt(root, body, supported, false)
+    }
+
+    pub(crate) fn admit_session_prompt(
+        &self, root: CommandId, body: PromptSession, supported: &[RunnerId], allow_continuation: bool,
+    ) -> Result<QueuedPromptReceipt> {
+        let result = self.mutate(body.request_id, &format!("session.queue_prompt/{root}"), &body, |tx| {
             if (body.prompt.trim().is_empty() && body.images.is_empty() && body.files.is_empty())
                 || body.prompt.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
             {
@@ -12,7 +18,7 @@ impl Store {
             }
             validate_images(&body.images).map_err(StoreError::Invalid)?;
             validate_files(&body.files).map_err(StoreError::Invalid)?;
-            let (command, owner) = if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {
+            let (command, owner, ticket) = if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {
                 super::workflow_storage::load_direct(tx, direct.id)?;
                 if direct.state == factory_protocol::directs::DirectState::Archived
                     || tx.query_row("SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE deferred_direct_id=$1)",
@@ -22,23 +28,26 @@ impl Store {
                 let owner = super::work::stream(tx, direct.stream_id.ok_or(StoreError::WorkConflict)?)?;
                 let id = direct.current_command_id.ok_or(StoreError::WorkConflict)?;
                 let command = super::work::command(tx, id, owner.runner_id, owner.ownership_epoch)?;
-                (command, owner)
+                (command, owner, None)
             } else {
                 let (command, owner, ticket) = super::manual_sessions::context(tx, root)?;
                 // A takeover prompt already waiting behind this turn must not
                 // be overtaken by prompts sent through the native queue.
-                if ticket.status.blocks_implementation_prompt() || super::manual_sessions::has_deferred(tx, root)? {
-                    return Err(StoreError::WorkConflict);
+                if ticket.status.blocks_implementation_prompt() {
+                    return Err(if allow_continuation { StoreError::Invalid("The implementation cannot accept prompts during review or integration") }
+                        else { StoreError::WorkConflict });
                 }
-                (command, owner)
+                if super::manual_sessions::has_deferred(tx, root)? {
+                    return Err(if allow_continuation { StoreError::Invalid("A prompt is already waiting for the current turn to finish") }
+                        else { StoreError::WorkConflict });
+                }
+                (command, owner, Some(ticket))
             };
             let spec = command.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?;
             if factory_agent_name(&spec.role).is_some() {
                 return Err(StoreError::Invalid("Factory agents do not accept direct prompts"));
             }
-            if !supported.contains(&owner.runner_id) || command.session_root() != root
-                || command.state != CommandState::Accepted
-                || !command.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput))
+            if command.session_root() != root
                 || !(implementer_needs_review_snapshot(&command) || spec.manual_turn || spec.discussion
                     || factory_protocol::directs::is_manual_role(&spec.role))
                 || super::sessions::closed(tx, root)?
@@ -47,21 +56,34 @@ impl Store {
                 || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
                 || tx.query_row("SELECT paused FROM active_projects WHERE id=$1",
                     [owner.project_id.to_string()], |row| row.get::<_, bool>(0))?
-                || sealed(tx, command.id)?
             {
                 return Err(StoreError::WorkConflict);
             }
-            if super::workflow_storage::direct_by_root(tx, root)?.is_none()
-                && !super::manual_sessions::held(tx,owner.id)? {
-                let (_,_,mut ticket)=super::manual_sessions::context(tx,root)?;
-                super::manual_sessions::take_over(tx,&command,&owner,&mut ticket)?;
+            let native = native_inbox_open(command.state, command.agent_progress.as_ref().map(|p| p.phase),
+                supported.contains(&owner.runner_id), sealed(tx, command.id)?);
+            if !native {
+                if !allow_continuation || !ticket.as_ref().is_some_and(|t| !t.status.is_discussion()) {
+                    return Err(StoreError::WorkConflict);
+                }
+                // Use the same transaction and request receipt as native admission.
+                // The continuation only runs after the predecessor's final archive scan.
+                let (receipt, _) = Self::prompt_manual_session_in(tx, root, &body, false)?;
+                return Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: receipt.command.id,
+                    root, continuation: true });
+            }
+            if let Some(mut ticket) = ticket {
+                if !super::manual_sessions::held(tx,owner.id)? {
+                    super::manual_sessions::take_over(tx,&command,&owner,&mut ticket)?;
+                }
             }
             // Text never authorizes a handoff. The explicit typed discussion
             // action remains available after the current turn has settled.
             super::agent_handoff::supersede(tx, root)?;
             super::workflow_storage::insert_queued_prompt(tx, command.id, &body, None)?;
-            Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: command.id, root })
-        })
+            Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: command.id, root, continuation: false })
+        });
+        if result.as_ref().is_ok_and(|receipt| receipt.continuation) { self.wake_scheduler(); }
+        result
     }
 
     pub fn steer_session_prompt(
@@ -133,6 +155,21 @@ impl Store {
         tx.commit()?;
         Ok(next)
     }
+}
+
+fn native_inbox_open(state: CommandState, phase: Option<AgentPhase>, supported: bool, sealed: bool) -> bool {
+    state == CommandState::Accepted && matches!(phase, Some(AgentPhase::Running | AgentPhase::WaitingInput))
+        && supported && !sealed
+}
+
+#[test]
+fn stateless_native_prompt_admission_respects_the_turn_boundary() {
+    assert!(native_inbox_open(CommandState::Accepted, Some(AgentPhase::Running), true, false));
+    assert!(native_inbox_open(CommandState::Accepted, Some(AgentPhase::WaitingInput), true, false));
+    assert!(!native_inbox_open(CommandState::Accepted, Some(AgentPhase::Running), true, true));
+    assert!(!native_inbox_open(CommandState::Accepted, Some(AgentPhase::Finalizing), true, false));
+    assert!(!native_inbox_open(CommandState::Succeeded, Some(AgentPhase::Running), true, false));
+    assert!(!native_inbox_open(CommandState::Accepted, Some(AgentPhase::Running), false, false));
 }
 
 fn check_poll(tx: &Transaction<'_>, runner: RunnerId, id: CommandId, epoch: u64, after: u64) -> Result<()> {
