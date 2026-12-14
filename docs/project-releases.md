@@ -36,13 +36,15 @@ leases fence delayed results; interrupted attempts remain in history and are
 retried automatically. The Runner has a 75-minute outer limit for the full job;
 losing its lease stops its process group instead of continuing silently.
 
-YoloForge's own integration script uses `python3 scripts/preflight.py --integration`:
-generated OpenAPI and intent-state files plus API contract tests, without a Rust
-or Android build. These checks share a 9-second execution budget and fail on
-timeout. Runner selection and checkout preparation are separate. The local
-release runs `scripts/release-check.py` before tagging, with the same bounded
-syntax/contract preflight for the exact release commit. Optimized native builds
-and platform tests run on GitHub, not in the local push/tag gate.
+YoloForge's `.factory/validate.sh` checks generated OpenAPI and intent-state
+files and API contracts, alongside an offline compiler check of all
+`factory-core` targets. Compiler warnings in that package fail validation.
+The 9.5-second watchdog covers both branches, including tool startup and a
+fresh Rust build directory. Cargo dependencies must already be cached. Runner
+selection and checkout preparation are separate. Before tagging, the local
+release runs the full service-free preflight and optimized native builds for
+the exact release commit. GitHub additionally checks platform builds and release
+packages.
 
 Failures automatically reach the Engineer. It repairs tooling and scripts, never
 weakens tests to obtain a green result. Product defects go back to the Merger.
