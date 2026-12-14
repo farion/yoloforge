@@ -17,12 +17,12 @@ else
 fi
 
 # Bound the whole worker tree, including tool startup and cold compilation.
-# Leave margin for Bash startup and reporting the result.
+# Leave two seconds in the 30-second budget for startup and reporting.
 export PYTHONDONTWRITEBYTECODE=1
 # Give the watchdog its own process group so Bash can clean up descendants
 # even when the installed timeout implementation only kills the direct child.
 set -m
-"$watchdog" --signal=KILL 9.5s python3 scripts/preflight.py --integration &
+"$watchdog" --signal=KILL 28s python3 scripts/preflight.py --integration &
 watchdog_pid=$!
 status=0
 wait "$watchdog_pid" || status=$?

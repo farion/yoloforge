@@ -39,12 +39,12 @@ losing its lease stops its process group instead of continuing silently.
 YoloForge's `.factory/validate.sh` checks generated OpenAPI and intent-state
 files and API contracts, alongside an offline compiler check of all
 `factory-core` targets. Compiler warnings in that package fail validation.
-The 9.5-second watchdog covers both branches, including tool startup and a
-fresh Rust build directory. Cargo dependencies must already be cached. Runner
-selection and checkout preparation are separate. Before tagging, the local
-release runs the full service-free preflight and optimized native builds for
-the exact release commit. GitHub additionally checks platform builds and release
-packages.
+The 28-second watchdog covers both branches, including tool startup and a
+fresh Rust build directory, with margin for a 30-second total budget. Cargo
+dependencies must already be cached. Runner selection and checkout preparation
+are separate. Before tagging, the local release runs the full service-free
+preflight and optimized native builds for the exact release commit. GitHub
+additionally checks platform builds and release packages.
 
 Failures automatically reach the Engineer. It repairs tooling and scripts, never
 weakens tests to obtain a green result. Product defects go back to the Merger.

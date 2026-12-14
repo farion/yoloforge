@@ -151,6 +151,7 @@ fn resume_recovered_snapshots(tx: &Transaction<'_>) -> Result<()> {
             Err(StoreError::NotFound | StoreError::WorkConflict) => continue,
             Err(error) => return Err(error),
         };
+        if ticket.execution_command != Some(command.id) { continue; }
         let snapshot = matches!(&command.result, Some(CommandOutput::Agent { agent })
             if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX));
         if recovered_handoff_ready(ticket.status, command.state, snapshot,
