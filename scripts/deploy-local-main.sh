@@ -112,10 +112,13 @@ PY
     python3 "$root/docs/api/generate.py"
     git commit --only -m "Release $tag" -- Cargo.toml Cargo.lock \
         docs/api/factoryd.openapi.json docs/api/model-gateway.openapi.json docs/api/factory-gui.openapi.json
-    python3 "$root/scripts/release-check.py"
+    release_commit=$(git rev-parse HEAD)
+    python3 "$root/scripts/release-check.py" --commit "$release_commit"
     [[ $(git symbolic-ref -q HEAD) == refs/heads/main ]] || die "Release checkout changed during verification"
-    python3 "$root/scripts/release-check.py" --require
-    git tag -a "$tag" -m "Release $tag"
+    python3 "$root/scripts/release-check.py" --require --commit "$release_commit"
+    git merge-base --is-ancestor "$release_commit" refs/heads/main ||
+        die "Verified release commit is no longer reachable from main"
+    git tag -a "$tag" "$release_commit" -m "Release $tag"
 fi
 [[ $mode != prepare ]] || exit 0
 python3 "$root/scripts/release-check.py" --require --commit "refs/tags/$tag"

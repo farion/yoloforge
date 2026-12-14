@@ -37,7 +37,15 @@ if [[ -n $published ]]; then
 else
     source_ref=${local_tag:+refs/tags/$local_tag}
     source_ref=${source_ref:-HEAD}
-    if git -C "$root" show-ref --verify --quiet refs/heads/main &&
+    if [[ -n $local_tag ]]; then
+        # A release is an immutable, fully verified snapshot. Factory may
+        # integrate newer work into main while the release gate/build runs.
+        python3 "$root/scripts/release-check.py" --require --commit "$source_ref"
+        git -C "$root" merge-base --is-ancestor "$source_ref" refs/heads/main || {
+            printf 'Verified release %s is no longer reachable from main.\n' "$source_ref" >&2
+            exit 1
+        }
+    elif git -C "$root" show-ref --verify --quiet refs/heads/main &&
         ! git -C "$root" merge-base --is-ancestor refs/heads/main "$source_ref"; then
         printf 'Release source %s omits commits already integrated in local main. Rebase the release branch onto main before building; do not deploy an older integration base.\n' "$source_ref" >&2
         exit 1
