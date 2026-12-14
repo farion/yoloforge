@@ -1,4 +1,5 @@
 //! A native CLI-style transcript, not an archive-card inspector or terminal emulator.
+mod markdown_table;
 mod native_blocks;
 use crate::{
     app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED},
@@ -1641,12 +1642,11 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
             }
         };
         let mut start = 0;
-        let mut blocks = wide_markdown_tables(ui, &safe).into_iter()
-            .map(|range| (range, None)).collect::<Vec<_>>();
-        blocks.extend(markdown_code_blocks(&safe).into_iter()
-            .map(|(range, code)| (range, Some(code))));
-        blocks.sort_by_key(|(range, _)| range.start);
-        for (index, (range, code)) in blocks.into_iter().enumerate() {
+        let tables = markdown_table::parse(&safe).into_iter().map(|(range, table)| (range, Some(table), None));
+        let code = markdown_code_blocks(&safe).into_iter().map(|(range, code)| (range, None, Some(code)));
+        let mut blocks: Vec<_> = tables.chain(code).collect();
+        blocks.sort_by_key(|(range, _, _)| range.start);
+        for (index, (range, table, code)) in blocks.into_iter().enumerate() {
             viewer(ui, app, &safe[start..range.start]);
             ui.push_id(("transcript-block", index), |ui| {
                 if let Some((language, code)) = code {
@@ -1662,10 +1662,10 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
                     if !safe[range.end..].trim().is_empty() {
                         ui.add_space(gap);
                     }
-                } else {
+                } else if let Some(table) = table {
                     let text = &safe[range.clone()];
-                    let table = ui.scope(|ui| wrapped_markdown_table(ui, index, text));
-                    copy_block(ui, &table.response, || text.to_owned());
+                    let block = ui.scope(|ui| table.show(ui));
+                    copy_block(ui, &block.response, || text.to_owned());
                 }
             });
             start = range.end;
@@ -1773,102 +1773,8 @@ fn markdown_code_blocks(text: &str) -> Vec<(Range<usize>, (Option<String>, Strin
     blocks
 }
 
-/// CommonMark's grid sizes each column to its longest cell without wrapping.
-/// When it won't fit, render a grid with wrapped cells instead.
-fn wrapped_markdown_table(ui: &mut egui::Ui, id: usize, text: &str) {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-    let mut columns = 0;
-    let mut rows = Vec::new();
-    let mut row = Vec::new();
-    let mut cell = String::new();
-    for event in Parser::new_ext(text, Options::ENABLE_TABLES) {
-        match event {
-            Event::Start(Tag::Table(alignments)) => columns = alignments.len(),
-            Event::Start(Tag::TableCell) => cell.clear(),
-            Event::Text(text) | Event::Code(text) => cell.push_str(&text),
-            Event::SoftBreak | Event::HardBreak => cell.push('\n'),
-            Event::End(TagEnd::TableCell) => row.push(std::mem::take(&mut cell)),
-            Event::End(TagEnd::TableHead | TagEnd::TableRow) => rows.push(std::mem::take(&mut row)),
-            _ => {}
-        }
-    }
-    if columns == 0 { return; }
-    let width = (ui.available_width() / columns as f32).max(1.0);
-    let inset = egui::Margin::symmetric(10, 8);
-    let text_width = (width - inset.sum().x).max(1.0);
-    let code_background = ui.visuals().extreme_bg_color;
-    let gap = line_height(ui) * 0.5;
-    ui.add_space(gap);
-    let left = ui.cursor().left();
-    let right = ui.available_rect_before_wrap().right();
-    egui::Grid::new(("wrapped-markdown-table", id))
-        .spacing([0.0, 0.0]).min_col_width(0.0).max_col_width(width)
-        .show(ui, |ui| {
-            for (index, row) in rows.into_iter().enumerate() {
-                let background = ui.painter().add(egui::Shape::Noop);
-                let mut bounds = egui::Rect::NOTHING;
-                for cell in row {
-                    let mut job = egui::text::LayoutJob::default();
-                    job.wrap.max_width = text_width;
-                    job.wrap.break_anywhere = true;
-                    job.append(&cell, 0.0, egui::TextFormat::simple(FontId::monospace(CLI_FONT_SIZE),
-                        if index == 0 { EMPHASIS } else { TEXT }));
-                    let cell = egui::Frame::new().inner_margin(inset).show(ui, |ui| {
-                        ui.set_width(text_width);
-                        ui.add(egui::Label::new(job).wrap().selectable(true));
-                    });
-                    bounds = bounds.union(cell.response.rect);
-                }
-                if bounds.is_positive() {
-                    bounds.min.x = left;
-                    bounds.max.x = right;
-                    ui.painter().set(background, egui::Shape::rect_filled(
-                        bounds, 0,
-                        match index {
-                            0 => Color32::from_rgb(48, 57, 72),
-                            n if n % 2 == 0 => code_background,
-                            _ => Color32::from_rgb(32, 39, 51),
-                        },
-                    ));
-                }
-                ui.end_row();
-            }
-        });
-    ui.add_space(gap);
-}
-
-fn wide_markdown_tables(ui: &egui::Ui, text: &str) -> Vec<Range<usize>> {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-
-    if !text.contains('|') {
-        return Vec::new();
-    }
-    let font = FontId::monospace(CLI_FONT_SIZE);
-    let min_column = ui.spacing().interact_size.x;
-    let available = ui.available_width() - egui::Frame::group(ui.style()).total_margin().sum().x;
-    let mut wide = Vec::new();
-    let mut widths = Vec::<f32>::new();
-    let mut column = 0;
-    for (event, range) in Parser::new_ext(text, Options::ENABLE_TABLES).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Table(alignments)) => widths = vec![min_column; alignments.len()],
-            Event::Start(Tag::TableHead | Tag::TableRow) => column = 0,
-            Event::Start(Tag::TableCell) => {
-                if let Some(width) = widths.get_mut(column) {
-                    let cell = &text[range];
-                    let galley = ui.painter().layout_no_wrap(cell.to_owned(), font.clone(), TEXT);
-                    *width = width.max(galley.size().x);
-                }
-                column += 1;
-            }
-            Event::End(TagEnd::Table) if widths.iter().sum::<f32>() > available => wide.push(range),
-            _ => {}
-        }
-    }
-    wide
-}
 fn markdown_without_images(text: &str) -> std::borrow::Cow<'_, str> {
-    let mut positions = pulldown_cmark::Parser::new(text)
+    let mut positions = pulldown_cmark::Parser::new_ext(text, pulldown_cmark::Options::ENABLE_TABLES)
         .into_offset_iter()
         .filter_map(|(event, range)| {
             matches!(
@@ -4033,10 +3939,71 @@ mod tests {
     }
 
     #[test]
+    fn transcript_tables_use_full_width_and_reflow_from_the_first_frame() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let description = "Workspace-Auftrag wartet auf Runner-Annahme und startet danach OpenCode";
+        let source = format!("Dauer je Schritt:\n\n| Schritt | YOLO-6f | YOLO-77 |\n| --- | ---: | ---: |\n| {description} | 21,6 s | 29,3 s |\n| Git-Worktree | 0,3 s | 0,4 s |\n\nDanach geht es weiter.");
+        for width in [1051.0, 360.0, 800.0] {
+            let mut bounds = egui::Rect::NOTHING;
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    bounds = ui.available_rect_before_wrap();
+                    markdown(ui, &mut app, &source);
+                    assert!(ui.min_rect().right() <= bounds.right() + 1.0);
+                });
+            });
+            let backgrounds: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if [Color32::from_rgb(48, 57, 72), Color32::from_rgb(32, 39, 51)].contains(&rect.fill) => Some(rect.rect),
+                _ => None,
+            }).collect();
+            assert_eq!(backgrounds.len(), 2);
+            for rect in backgrounds {
+                assert!((rect.left() - bounds.left()).abs() < 1.0, "{rect:?} vs {bounds:?}");
+                assert!((rect.right() - bounds.right()).abs() < 1.0, "{rect:?} vs {bounds:?}");
+            }
+            let find = |expected| output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == expected => Some(text),
+                _ => None,
+            }).unwrap_or_else(|| panic!("Missing {expected}"));
+            let step = find(description);
+            let first_time = find("21,6 s");
+            let last_time = find("29,3 s");
+            assert_eq!(step.galley.rows.len() == 1, width > 800.0);
+            assert!((step.pos.y - first_time.pos.y).abs() < 1.0);
+            assert!(step.pos.x + step.galley.size().x < first_time.pos.x + first_time.galley.rect.left());
+            assert!((last_time.pos.x - (bounds.right() - 10.0)).abs() < 1.0);
+            assert!(find("Danach geht es weiter.").pos.y > find("Git-Worktree").pos.y);
+        }
+    }
+
+    #[test]
+    fn many_table_columns_do_not_widen_the_transcript() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 500.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                transcript_style(ui);
+                let right = ui.available_rect_before_wrap().right();
+                markdown(ui, &mut app, "| Eins | Zwei | Drei | Vier | Fünf |\n| --- | --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 |");
+                assert!((ui.min_rect().right() - right).abs() < 1.0);
+            });
+        });
+    }
+
+    #[test]
     fn markdown_image_references_do_not_read_local_files_or_fetch_remote_images() {
-        let text = "![lokal](file:///secret.png)\n\n![remote](https://example.org/tracker.png)\n\n```md\n![unverändertes Codebeispiel](x.png)\n```";
+        let text = "![lokal](file:///secret.png)\n\n| Bild | Text |\n| --- | --- |\n| ![remote](https://example.org/tracker.png) | Beschreibung |\n\n```md\n![unverändertes Codebeispiel](x.png)\n```";
         let safe = markdown_without_images(text);
-        assert!(!pulldown_cmark::Parser::new(&safe).any(|event| matches!(
+        assert!(!pulldown_cmark::Parser::new_ext(&safe, pulldown_cmark::Options::ENABLE_TABLES).any(|event| matches!(
             event,
             pulldown_cmark::Event::Start(pulldown_cmark::Tag::Image { .. })
         )));
