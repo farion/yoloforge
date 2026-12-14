@@ -431,13 +431,37 @@ pub(super) fn prepare_title(
         return Ok(true);
     }
     const WAITING_FOR_TITLE: &str = "Orchestrator erstellt den Intent-Titel und prüft benötigte MCPs";
-    if matches!(t.status, TicketState::Backlog | TicketState::Ready | TicketState::DispatchWaiting)
-        && t.routing_note != WAITING_FOR_TITLE
-    {
+    if let Some(status) = title_waiting_state(t.status, !p.runner_ids.is_empty()) {
+        if t.status != status || t.routing_note != WAITING_FOR_TITLE {
+        t.status = status;
         t.routing_note = WAITING_FOR_TITLE.into();
         super::scheduler::save_ticket(tx, t)?;
+        }
     }
     Ok(false)
+}
+
+fn title_waiting_state(status: TicketState, source_ready: bool) -> Option<TicketState> {
+    match status {
+        TicketState::WaitingSource | TicketState::WaitingRunner if source_ready => Some(TicketState::Dispatching),
+        TicketState::Backlog | TicketState::Ready | TicketState::DispatchWaiting | TicketState::Dispatching => Some(status),
+        _ => None,
+    }
+}
+
+#[test]
+fn stateless_title_wait_replaces_stale_source_status_only_after_runner_selection() {
+    for status in [TicketState::WaitingSource, TicketState::WaitingRunner] {
+        assert_eq!(title_waiting_state(status, true), Some(TicketState::Dispatching));
+        assert_eq!(title_waiting_state(status, false), None);
+    }
+    for status in [TicketState::Backlog, TicketState::Ready, TicketState::DispatchWaiting, TicketState::Dispatching] {
+        assert_eq!(title_waiting_state(status, true), Some(status));
+    }
+    for status in [TicketState::Draft, TicketState::InProgress, TicketState::DispatchBlocked,
+                   TicketState::DiscussionQueued, TicketState::Done] {
+        assert_eq!(title_waiting_state(status, true), None);
+    }
 }
 
 /// Name intents the dispatch pass could not process, including newly queued
