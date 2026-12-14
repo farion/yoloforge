@@ -27,15 +27,15 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("--verify-java", fast[-1])
         self.assertIn((False, [*fast[-1], "--verify-java"]), preflight.checks(preflight.SCOPES))
 
-    def test_integration_checks_share_a_single_thirty_second_deadline(self):
+    def test_integration_checks_share_a_single_nine_second_deadline(self):
         success = preflight.subprocess.CompletedProcess([], 0)
         timeout = preflight.subprocess.TimeoutExpired([], 10)
-        with patch.object(preflight.time, "monotonic", side_effect=[100, 100, 120, 120]), \
+        with patch.object(preflight.time, "monotonic", side_effect=[100, 100, 105, 105]), \
              patch.object(preflight.subprocess, "run", side_effect=[success, timeout]) as run, \
              patch("sys.stdout", new_callable=io.StringIO) as log:
             self.assertEqual(preflight.run_integration(Path("."), {}), 124)
-        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [30, 10])
-        self.assertIn("exceeded 30s", log.getvalue())
+        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [9, 4])
+        self.assertIn("exceeded 9s", log.getvalue())
         self.assertNotIn("PASSED", log.getvalue())
 
     def test_integration_does_not_authorize_a_failed_or_late_check(self):
@@ -56,6 +56,31 @@ class PreflightTests(unittest.TestCase):
             "GIT_DIR": "/user/repository/.git", "GIT_INDEX_FILE": "/user/index",
         }, clear=True):
             self.assertEqual(preflight.check_environment(), {"PATH": "/tools"})
+
+    def test_quick_timeout_kills_worker_and_children(self):
+        from unittest.mock import Mock
+        process = Mock(pid=123)
+        process.wait.side_effect = [preflight.subprocess.TimeoutExpired([], 9), 0]
+        with patch.object(preflight.os, "name", "posix"), \
+             patch.object(preflight.subprocess, "Popen", return_value=process), \
+             patch.object(preflight.os, "killpg", create=True) as kill, \
+             patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(preflight.bounded_quick(["--commit", "HEAD"]), 124)
+        kill.assert_called_once_with(123, preflight.signal.SIGKILL)
+        self.assertEqual(process.wait.call_args_list[0].kwargs["timeout"], 9)
+
+    def test_quick_plan_has_no_build_tests_or_network(self):
+        with tempfile.TemporaryDirectory() as raw, \
+             patch.object(preflight.subprocess, "run",
+                          return_value=preflight.subprocess.CompletedProcess([], 0)) as run, \
+             patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(preflight.run_quick(Path(raw), {}), 0)
+        commands = [call.args[0] for call in run.call_args_list]
+        cargo = next(cmd for cmd in commands if cmd[0] == "cargo")
+        self.assertIn("--offline", cargo)
+        self.assertEqual(cargo[1], "metadata")
+        self.assertFalse(any(cmd[0] in ("./gradlew", "javac", "rustc") for cmd in commands))
+        self.assertFalse(any(cmd[:2] in (["cargo", "test"], ["cargo", "build"]) for cmd in commands))
 
     def test_all_targets_are_compiled_and_gui_tests_are_not_name_filtered(self):
         commands = [command for _, command in preflight.checks(["native"], "native-target")]

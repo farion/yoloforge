@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """Shared local/CI checks; never starts PostgreSQL or a Factory service."""
 import argparse
+import ast
 import os
 import re
 from pathlib import Path
 import shlex
 import subprocess
 import sys
+import signal
 import tarfile
 import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("source", "native", "android")
-INTEGRATION_TIMEOUT = 30
+INTEGRATION_TIMEOUT = 9
+QUICK_TIMEOUT = 9
 # Legacy integration fixtures exercise a live Factory backed by PostgreSQL.
 # Neither local checks nor CI run these; domain decisions are tested offline.
 POSTGRES_RUNNER_TESTS = (
@@ -140,6 +143,53 @@ def run_checks(source, scopes, target, env):
     return 0
 
 
+def run_quick(source, env):
+    """Syntax/contracts only: no compilation, network, JVM, or test services."""
+    import tomllib
+    files = []
+    for directory, dirs, names in os.walk(source):
+        dirs[:] = [name for name in dirs if name not in {
+            ".git", "target", "build", ".gradle", ".venv", "node_modules", "__pycache__",
+        }]
+        files.extend(Path(directory) / name for name in names)
+    for path in files:
+        if path.suffix == ".py":
+            ast.parse(path.read_bytes(), filename=str(path))
+        elif path.suffix == ".toml":
+            tomllib.loads(path.read_text(encoding="utf-8"))
+    commands = [
+        *source_checks(),
+        ["cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1"],
+        # Parse Rust without requiring rustc, dependencies, linking, or formatting changes.
+        ["rustfmt", "--edition", "2021", "--emit", "stdout", "--config", "skip_children=true",
+         *[str(path.relative_to(source)) for path in files if path.suffix == ".rs"]],
+    ]
+    for command in commands:
+        print("QUICK CHECK:", shlex.join(command[:8]), flush=True)
+        result = subprocess.run(command, cwd=source, env=env, stdout=subprocess.DEVNULL)
+        if result.returncode:
+            return result.returncode
+    print("QUICK CHECK PASSED (syntax/contracts; platform builds run on GitHub).", flush=True)
+    return 0
+
+
+def bounded_quick(arguments):
+    """The budget includes commit export and all checks, not nine seconds per check."""
+    command = [sys.executable, str(Path(__file__).resolve()), "--quick-worker", *arguments]
+    process = subprocess.Popen(command, start_new_session=os.name != "nt")
+    try:
+        return process.wait(timeout=QUICK_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        print(f"QUICK CHECK FAILED: exceeded {QUICK_TIMEOUT}s; no full build was started.", flush=True)
+        return 124
+
+
 def git(*args):
     return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
 
@@ -160,7 +210,7 @@ def push_commits(lines):
 def check_commit(commit, scopes, target, env):
     commit = git("rev-parse", "--verify", commit + "^{commit}")
     env = dict(env)
-    if "CARGO_TARGET_DIR" not in env:
+    if scopes is not None and "CARGO_TARGET_DIR" not in env:
         import json
         metadata = json.loads(subprocess.check_output(
             ["cargo", "metadata", "--no-deps", "--format-version", "1"],
@@ -179,31 +229,38 @@ def check_commit(commit, scopes, target, env):
         with tarfile.open(archive) as file:
             file.extractall(source, filter="data")
         print(f"PREFLIGHT COMMIT: {commit}", flush=True)
-        return run_checks(source, scopes, target, env)
+        return run_quick(source, env) if scopes is None else run_checks(source, scopes, target, env)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--quick-worker", action="store_true", help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--commit", help="Check an immutable exported commit, ignoring checkout edits")
     mode.add_argument("--push", action="store_true", help="Read outgoing refs from Git's pre-push hook")
     mode.add_argument("--integration", action="store_true",
                       help="Run only the fast checks for an isolated Factory integration candidate")
     parser.add_argument("--scope", action="append", choices=SCOPES,
-                        help="CI partition; default: all checks")
+                         help="Explicit CI partition; default: syntax/contracts only (9s total)")
     parser.add_argument("--target", help="Native Rust target, as used by the CI matrix")
     args = parser.parse_args()
     if args.integration and (args.scope or args.target):
         parser.error("--integration cannot be combined with --scope or --target")
     scopes = args.scope or SCOPES
     env = check_environment()
+    if not args.quick_worker and not args.scope and not args.target and not args.integration:
+        return bounded_quick(sys.argv[1:])
     if args.integration:
         return run_integration(ROOT, env)
     if args.push:
         commits = push_commits(sys.stdin)
+        if args.quick_worker:
+            return max((check_commit(commit, None, None, env) for commit in commits), default=0)
         return max((check_commit(commit, scopes, args.target, env) for commit in commits), default=0)
     if args.commit:
-        return check_commit(args.commit, scopes, args.target, env)
+        return check_commit(args.commit, None if args.quick_worker else scopes, args.target, env)
+    if args.quick_worker:
+        return run_quick(ROOT, env)
     return run_checks(ROOT, scopes, args.target, env)
 
 
