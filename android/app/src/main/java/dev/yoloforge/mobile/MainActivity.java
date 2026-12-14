@@ -4410,7 +4410,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private boolean intentSettingsUnavailable;
         private String intentReadError="",passiveRenderKey="";
         private final Map<Long,JSONObject> integrationLog=new HashMap<>();
-        private long integrationBefore,integrationLogReadAt;
+        private long integrationBefore,integrationLogReadAt,integrationLogVersion;
         private boolean integrationLogFailed;
         private final OpenCodeWorkingDots thinking=new OpenCodeWorkingDots(MainActivity.this);
         private final LinearLayout activityRow=new LinearLayout(MainActivity.this);
@@ -4784,7 +4784,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         private void mergeIntegrationLog(JSONObject page,long before){
             if(before>0||integrationLog.isEmpty())integrationBefore=page.optLong("next_before");
-            for(JSONObject entry:records(page.optJSONArray("entries")))integrationLog.put(entry.optLong("sequence"),entry);
+            for(JSONObject entry:records(page.optJSONArray("entries"))){
+                JSONObject previous=integrationLog.put(entry.optLong("sequence"),entry);
+                if(previous==null||!previous.toString().equals(entry.toString()))integrationLogVersion++;
+            }
             updateOlderLink();
         }
         private record TranscriptAnchor(Object key,int y){}
@@ -4937,7 +4940,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String key=details+"/"+online+"/"+IntentFlow.field(ticket,"revision")+"/"+intentReadError+"/"+
                 (details?IntentFlow.field(intentPayload,"revision")+"/"+IntentFlow.field(intentSettings,"revision")+"/"+intentSettingsUnavailable
                     +"\n"+blockerDetail+"\n"+(recovery==null?"":recovery.renderKey())
-                    :(integrationLogReadAt>0)+"/"+integrationLog.keySet());
+                    :(integrationLogReadAt>0)+"/"+integrationLogVersion);
             if(key.equals(passiveRenderKey))return;
             passiveRenderKey=key;messages.removeAllViews();
             if(details){

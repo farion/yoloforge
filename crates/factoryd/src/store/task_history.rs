@@ -22,7 +22,30 @@ impl Store {
         }
         // Consult the assignment journal, not all commands on a reused session.
         let mut statement = db.prepare(
-            &format!("WITH assigned_commands(id) AS (
+            &format!("WITH history_start(sequence) AS (
+                SELECT COALESCE(MAX(sequence),0) FROM events
+                WHERE aggregate_id=$1 AND kind='intent.returned_to_draft'
+              ), title_step AS (
+                SELECT heading.sequence AS title_sequence, h.intent_title_value,
+                       COALESCE(runner.name, c.runner_id) AS title_runner,
+                       (SELECT d.decision_reason_value FROM events decision
+                        JOIN history_routing_decision_evidence d ON d.event_sequence=decision.sequence
+                        WHERE decision.aggregate_id=$1 AND decision.kind='orchestrator.decision'
+                          AND decision.command_id=launch.command_id AND decision.sequence>heading.sequence
+                        ORDER BY decision.sequence LIMIT 1) AS title_routing_reason
+                FROM events heading JOIN history_ticket h ON h.event_sequence=heading.sequence
+                JOIN LATERAL (
+                    SELECT run.command_id FROM events run
+                    WHERE run.aggregate_id=$1 AND run.kind IN ('task.title_run','task.routing_run')
+                      AND run.sequence >= (SELECT sequence FROM history_start) AND run.sequence<heading.sequence
+                    ORDER BY run.sequence DESC LIMIT 1
+                ) launch ON true
+                LEFT JOIN commands c ON c.id=launch.command_id
+                LEFT JOIN runner_identities runner ON runner.id=c.runner_id
+                WHERE $3='orchestrator' AND heading.aggregate_id=$1 AND heading.kind='ticket.updated'
+                  AND h.intent_title_present AND heading.sequence >= (SELECT sequence FROM history_start)
+                ORDER BY heading.sequence LIMIT 1
+              ), assigned_commands(id) AS (
                 SELECT r.prepare_id FROM scheduler_runs r WHERE r.ticket_id=$1
                   AND r.rowid=(SELECT MIN(first.rowid) FROM scheduler_runs first WHERE first.prepare_id=r.prepare_id)
                 UNION SELECT agent_id FROM scheduler_runs WHERE ticket_id=$1 AND agent_id IS NOT NULL
@@ -53,8 +76,7 @@ impl Store {
                       retry_of_command_id,
                      entity_state, command_kind, agent_role, agent_phase, direct_merge,
                       action, outcome,
-                      CASE WHEN kind='ticket.updated' THEN CASE WHEN $3='orchestrator' THEN
-                            (SELECT h.intent_title_value FROM history_ticket h WHERE h.event_sequence=e.sequence) END
+                       CASE WHEN kind='ticket.updated' THEN ts.intent_title_value
                            WHEN kind='scheduler.assigned' THEN (
                                SELECT convert_to(r.name,'UTF8') FROM history_scheduler_assignment_evidence h
                                JOIN runner_identities r ON r.id=convert_from(h.runner_value,'UTF8')
@@ -68,12 +90,13 @@ impl Store {
                         END,
                         CASE WHEN $3='integrator' THEN COALESCE(
                             NULLIF(hc.result_agent_summary_value,''::bytea),
-                            NULLIF(hc.agent_progress_summary_value,''::bytea)) END
-                FROM events e
-                LEFT JOIN history_runner_command hc ON hc.event_sequence=e.sequence AND $3='integrator'
+                             NULLIF(hc.agent_progress_summary_value,''::bytea)) END,
+                         ts.title_runner, ts.title_routing_reason
+                 FROM events e
+                 LEFT JOIN history_runner_command hc ON hc.event_sequence=e.sequence AND $3='integrator'
+                 LEFT JOIN title_step ts ON ts.title_sequence=e.sequence
                WHERE sequence<$2
-                 AND sequence>=COALESCE((SELECT MAX(sequence) FROM events
-                    WHERE aggregate_id=$1 AND kind='intent.returned_to_draft'),0)
+                  AND sequence >= (SELECT sequence FROM history_start)
                  AND (
                    aggregate_id IN (SELECT id FROM related)
                    OR (kind='supervisor.evaluation' AND source_command_id IN (SELECT id FROM assigned_commands))
@@ -86,12 +109,7 @@ impl Store {
                       'supervisor.evaluation','memory.evaluation','intent.draft_reset_requested','intent.returned_to_draft'))
                  OR ($3='orchestrator' AND (
                      (aggregate_id=$1 AND kind IN ('task.routing','task.routing_run','task.title_run','scheduler.assigned','scheduler.started'))
-                     OR (aggregate_id=$1 AND kind='ticket.updated' AND e.sequence=(SELECT MIN(h.event_sequence)
-                         FROM history_ticket h JOIN events heading ON heading.sequence=h.event_sequence
-                         WHERE heading.aggregate_id=$1 AND heading.kind='ticket.updated' AND h.intent_title_present
-                           AND EXISTS(SELECT 1 FROM events launch WHERE launch.aggregate_id=$1
-                               AND launch.kind IN ('task.title_run','task.routing_run') AND launch.sequence<heading.sequence)
-                           AND h.event_sequence>=COALESCE((SELECT MAX(sequence) FROM events WHERE aggregate_id=$1 AND kind='intent.returned_to_draft'),0)))
+                      OR ts.title_sequence IS NOT NULL
                       OR (kind IN ('command.updated','command.created') AND (agent_role IN ('orchestrator','orchestrator-question') OR command_kind='prepare_workspace')
                          AND aggregate_id IN (SELECT id FROM assigned_commands))))
                  OR ($3='integrator' AND (
@@ -120,8 +138,11 @@ impl Store {
                 bool_flag: row.get(13)?,
                 manual_turn: row.get(14)?,
                 without_user_input: row.get(15)?,
-                log: row.get::<_,Option<Vec<u8>>>(16)?
-                    .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
+                 log: row.get::<_,Option<Vec<u8>>>(16)?
+                     .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
+                 title_runner: row.get(17)?,
+                 title_routing_reason: row.get::<_,Option<Vec<u8>>>(18)?
+                     .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
             }),
         )?.collect::<std::result::Result<Vec<_>, _>>()?;
         let next_before = (rows.len() > 100).then(|| rows[99].sequence);
@@ -130,7 +151,11 @@ impl Store {
         let mut entries = Vec::new();
         let mut previous = None;
         for mut row in rows.into_iter().take(100) {
-            let log = if role == "integrator" { integration_event_log(&mut row) } else { None };
+            let log = match role {
+                "orchestrator" => title_event_log(&row),
+                "integrator" => integration_event_log(&mut row),
+                _ => None,
+            };
             if let Some((message, level)) = summarize(&row) {
                 let command_id = match row.kind.as_str() {
                     "command.created" | "command.updated" |
@@ -174,6 +199,21 @@ struct HistoryRow {
     manual_turn: Option<bool>,
     without_user_input: Option<bool>,
     log: Option<String>,
+    title_runner: Option<String>,
+    title_routing_reason: Option<String>,
+}
+
+fn title_event_log(row: &HistoryRow) -> Option<String> {
+    if row.kind != "ticket.updated" { return None; }
+    let title = row.reason.as_deref()?;
+    let mut details = format!("Titel: {title}");
+    if let Some(runner) = row.title_runner.as_deref().filter(|name| !name.trim().is_empty()) {
+        details.push_str(&format!("\nRunner: {runner}"));
+    }
+    if let Some(reason) = row.title_routing_reason.as_deref().filter(|reason| !reason.trim().is_empty()) {
+        details.push_str(&format!("\nRouting-Grund: {reason}"));
+    }
+    Some(details)
 }
 
 fn integration_event_log(row: &mut HistoryRow) -> Option<String> {
@@ -358,6 +398,8 @@ mod tests {
             manual_turn: None,
             without_user_input: None,
             log: None,
+            title_runner: None,
+            title_routing_reason: None,
         }
     }
 
@@ -414,6 +456,21 @@ mod tests {
             "Runner ausgewählt und Arbeitsbereich beauftragt".into(),
             TaskHistoryLevel::Success,
         ));
+    }
+
+    #[test]
+    fn stateless_title_history_details_show_the_runner_and_only_a_recorded_reason() {
+        let mut row = history_row();
+        assert_eq!(title_event_log(&row), None);
+        row.kind = "ticket.updated".into();
+        assert_eq!(title_event_log(&row), None);
+        row.reason = Some("Build reparieren".into());
+        assert_eq!(title_event_log(&row).as_deref(), Some("Titel: Build reparieren"));
+        row.title_runner = Some("Büro-Runner".into());
+        row.title_routing_reason = Some("  ".into());
+        assert_eq!(title_event_log(&row).as_deref(), Some("Titel: Build reparieren\nRunner: Büro-Runner"));
+        row.title_routing_reason = Some("Keine passende Session".into());
+        assert_eq!(title_event_log(&row).as_deref(), Some("Titel: Build reparieren\nRunner: Büro-Runner\nRouting-Grund: Keine passende Session"));
     }
 
     #[test]
