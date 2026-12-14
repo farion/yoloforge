@@ -569,16 +569,17 @@ async fn commands(
                             return Ok(NO_GIT_CHANGES_MARKER.into());
                         }
                         let diff = publication::review_diff(journal, record.command.id)?;
-                        if let Err(error) = checkpoint::capture_direct(journal, &mut record, args) {
-                            eprintln!("Direct {}: portable snapshot unavailable: {error:#}", record.command.id);
-                        }
+                        checkpoint::capture_direct(journal, &mut record, args)
+                            .context("Capturing portable Direct snapshot")?;
                         Ok(diff)
                     });
                     match preview {
                         Ok(diff) => progress.summary = format!("{PUBLICATION_PREPARED_PREFIX}\n{diff}"),
                         Err(error) => {
-                            eprintln!("Direct {}: Änderungsvorschau nicht verfügbar: {error:#}", record.command.id);
-                            progress.summary = format!("Direct-Änderungsvorschau nicht verfügbar.\n\n{}", progress.summary);
+                            // Do not publish a completed Direct while its
+                            // snapshot is missing. Retry this same native turn
+                            // and expose the cause through runner health.
+                            return Err(error).context("Preparing Direct result");
                         }
                     }
                 }
