@@ -414,10 +414,7 @@ impl TimelineStep {
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> bool {
         let (title,status,details)=match self {
             Self::IntentStep(_, _, step) => return show_intent_step(ui, step, self.key()),
-            Self::IntentLog(entry) => {
-                let title = format!("{} · {}", crate::model::timestamp(entry.created_unix_ms), entry.message);
-                return crate::conversation::factory_step(ui, self.key(), &title, entry.log.as_deref().unwrap_or(&entry.message));
-            },
+            Self::IntentLog(entry) => return crate::conversation::intent_log_step(ui, entry),
             Self::Validation(run)=>{
                 if crate::conversation::factory_order_block(ui,|ui|crate::conversation::activity_prefix(ui,run.state=="running",|ui|
                     ui.link(format!("Factory · {} #{} · {}",crate::tr!("Integrationsvalidierung"),run.integration,
