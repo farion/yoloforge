@@ -264,6 +264,8 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
     )).await.unwrap_or_default();
     let registry = app.registry.read().await;
     let now = unix_ms();
+    let (runner_activity, runner_work) = runner_activity
+        .map(|activity| (Some(activity.counts), Some(activity.work))).unwrap_or_default();
     Json(DesktopPresence {
         server_resources: factory_platform::resources::latest(),
         runners: registry.entries.iter().map(|(id, entry)| {
@@ -272,6 +274,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
             runner
         }).collect(),
         runner_activity,
+        runner_work,
         instances: registry.instances.values().flatten().filter(|instance|
             now.saturating_sub(instance.observed_unix_ms) < 30_000
                 && registry.entries.get(&instance.runner_id)

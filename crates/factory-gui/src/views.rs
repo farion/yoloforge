@@ -809,7 +809,7 @@ impl App {
         if show_runners {
             for (id, runner) in runners.iter().rev() {
                 let response = actions.push_id(id, |ui| runner.show(ui)).inner;
-                if response.clicked() { runner_clicked = Some((*id, runner.tooltip())); }
+                if response.clicked() { runner_clicked = Some(*id); }
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-header-runner", *id)), response.rect));
             }
@@ -822,11 +822,9 @@ impl App {
         });
         if connection.clicked() {
             self.dialog = Some(Dialog::ConnectionInfo);
-        } else if let Some((id, metadata)) = runner_clicked {
-            let runners = self.header_presence.as_ref().map(|presence| &presence.runners)
-                .or_else(|| self.snapshot.as_ref().map(|snapshot| &snapshot.runners));
-            if let Some(name) = runners.and_then(|runners| runners.iter().find(|r| r.id == id)).map(|r| r.name.clone()) {
-                crate::dialogs::RunnerEditor::open(self, id, name, metadata.to_owned());
+        } else if let Some(id) = runner_clicked {
+            if let Some((name, metadata)) = crate::connection_info::runner_identity(self, id) {
+                crate::dialogs::RunnerEditor::open(self, id, name, metadata);
             }
         } else if let Some(project) = project_id.filter(|_| local.is_some_and(|local| local.clicked())) {
             self.dialog = Some(Dialog::local_copy(project));

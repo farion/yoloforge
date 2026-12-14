@@ -277,6 +277,15 @@ pub struct RunnerActivity {
     pub queued: usize,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunnerWork {
+    pub kind: String,
+    pub role: Option<String>,
+    pub project: String,
+    pub intent_key: Option<String>,
+    pub title: Option<String>,
+}
+
 /// Infrastructure state, without loading the durable task snapshot.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DesktopPresence {
@@ -287,6 +296,9 @@ pub struct DesktopPresence {
     /// means the counts are unavailable (for example on older servers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner_activity: Option<std::collections::BTreeMap<RunnerId, RunnerActivity>>,
+    /// Running commands from the same observation as the counts, across all projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner_work: Option<std::collections::BTreeMap<RunnerId, Vec<RunnerWork>>>,
     pub instances: Vec<OpenCodeInstance>,
     pub clients: Vec<ClientPresence>,
     /// Global sync metadata for the header, independent of the selected view.
@@ -317,6 +329,7 @@ mod resource_compatibility_tests {
         assert!(presence.server_resources.is_none());
         assert!(presence.project_sync.is_none());
         assert!(presence.runner_activity.is_none());
+        assert!(presence.runner_work.is_none());
     }
 
     #[test]
@@ -325,6 +338,7 @@ mod resource_compatibility_tests {
         let mut presence = DesktopPresence {
             server_resources: None, runners: vec![], instances: vec![], clients: vec![],
             runner_activity: Some(Default::default()),
+            runner_work: Some(Default::default()),
             project_sync: Some(Default::default()),
         };
         assert_eq!(serde_json::to_value(&presence).unwrap()["project_sync"], serde_json::json!({}));

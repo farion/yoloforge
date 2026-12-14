@@ -111,6 +111,11 @@ impl RunnerEditor {
                     else { ui.label(self.workspace.as_deref().unwrap_or(crate::tr!("Nicht gemeldet"))); }
                 });
                 ui.label(&self.metadata);
+                ui.separator();
+                ui.label(egui::RichText::new(crate::tr!("Laufende Tätigkeiten")).strong());
+                for line in crate::connection_info::runner_work_lines(app, self.id) {
+                    ui.add(egui::Label::new(&line).truncate()).on_hover_text(line);
+                }
             });
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.insert_temp(modal.with("test-runner-body"), body.inner_rect));

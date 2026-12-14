@@ -298,6 +298,11 @@ Statusgrafik für Desktop und Factory sowie den direkten Aktionen
 Runner-Symbole pulsieren bei laufender Arbeit oder einem aktiven Release,
 solange der Runner online ist. Die Aktivität kommt aus dem globalen Presence-Abruf
 und bleibt beim Wechsel zwischen Overview, Synchronisierung und anderen Ansichten sichtbar.
+Ein Klick auf den Runner zeigt unter **Laufende Tätigkeiten** die aktuellen
+Aufträge mit Projekt und, wo vorhanden, Intent-Referenz und Titel. Auch aktive
+Releases und Synchronisierungen erscheinen dort. Die Liste aktualisiert sich
+bei geöffnetem Fenster und ist nicht auf das ausgewählte Projekt beschränkt.
+Auf Android ist dieselbe Liste über den Runner in **Infrastructure** erreichbar.
 Ein Klick auf die GUI-Version links unten öffnet den **About**-Dialog.
 
 ### Projekt-Overview

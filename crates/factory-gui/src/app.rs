@@ -2787,6 +2787,7 @@ impl App {
                         runners: presence.runners,
                         projects: presence.project_sync,
                         activity: presence.runner_activity,
+                        work: presence.runner_work,
                     });
                     self.instances = presence.instances;
                     self.clients = presence.clients;

@@ -8,7 +8,7 @@ use crate::{
 use egui::{Color32, FontId, Galley};
 use egui_phosphor::regular as icons;
 use factory_core::{ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId, RunnerLocation};
-use factory_protocol::{project_sync, RunnerActivity, RunnerView};
+use factory_protocol::{project_sync, RunnerActivity, RunnerView, RunnerWork};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 pub(crate) use factory_protocol::network::public_peer;
@@ -33,6 +33,68 @@ pub(crate) struct HeaderPresence {
     pub runners: Vec<RunnerView>,
     pub projects: Option<BTreeMap<ProjectId, project_sync::HeaderProject>>,
     pub activity: Option<BTreeMap<RunnerId, RunnerActivity>>,
+    pub work: Option<BTreeMap<RunnerId, Vec<RunnerWork>>>,
+}
+
+fn runner_work_label(work: &RunnerWork) -> String {
+    let task = match work.kind.as_str() {
+        "run_agent" => work.role.as_deref().and_then(factory_core::factory_agent_name).unwrap_or_else(||
+            match work.role.as_deref() {
+                Some("implementer") => crate::tr!("Implementierung"),
+                Some("direct") => "Direct",
+                Some("release-agent") => "Release Agent",
+                _ => "OpenCode",
+            }),
+        "prepare_workspace" => crate::tr!("Workspace wird vorbereitet"),
+        "checkpoint" | "review_checkpoint" => crate::tr!("Arbeitsstand wird gespeichert"),
+        "integrate_review" => crate::tr!("Review wird integriert"),
+        "target_git" => crate::tr!("Zielbranch wird abgeglichen"),
+        other => other,
+    };
+    let mut parts = vec![task, &work.project];
+    parts.extend(work.intent_key.as_deref().filter(|s| !s.is_empty()));
+    parts.extend(work.title.as_deref().filter(|s| !s.is_empty()));
+    design::single_line_title(&parts.join(" · "))
+}
+
+pub(crate) fn runner_work_lines(app: &App, id: RunnerId) -> Vec<String> {
+    if !app.online { return vec![crate::tr!("Keine Verbindung zur Factory.").into()]; }
+    let Some(details) = runners(app, None).find(|details| details.runner.id == id) else {
+        return vec![crate::tr!("Der Runner ist noch nicht verbunden.").into()];
+    };
+    if !details.online() {
+        return vec![match details.connection {
+            ConnectionState::Suspect => crate::tr!("Wartet auf Runner-Rückmeldung"),
+            _ => crate::tr!("Runner nicht erreichbar"),
+        }.into()];
+    }
+    let mut lines = Vec::new();
+    if details.runner.release_running { lines.push(crate::tr!("Release läuft").into()); }
+    if details.runner.project_sync.is_some_and(|sync| sync.syncing)
+        || details.runner.project_sync_status.values().any(|sync| sync.syncing) {
+        lines.push(crate::tr!("Sync läuft").into());
+    }
+    let presence = app.header_presence.as_ref();
+    if let Some(work) = presence.and_then(|presence| presence.work.as_ref()) {
+        lines.extend(work.get(&id).into_iter().flatten().map(runner_work_label));
+    } else if details.activity.running > 0 {
+        lines.push(crate::tr!("{} aktiv", details.activity.running));
+        lines.push(crate::tr!("Factory liefert keine einzelnen Tätigkeiten.").into());
+    } else if presence.and_then(|presence| presence.activity.as_ref()).is_none() {
+        lines.push(crate::tr!("Factory liefert keine Aktivitätsdaten.").into());
+    }
+    if lines.is_empty() { lines.push(crate::tr!("Keine laufenden Tätigkeiten.").into()); }
+    lines
+}
+
+pub(crate) fn runner_identity(app: &App, id: RunnerId) -> Option<(String, String)> {
+    let details = runners(app, None).find(|details| details.runner.id == id)?;
+    let mut metadata = details.metadata();
+    if let Some(issue) = details.opencode_issue() {
+        metadata.push('\n');
+        metadata.push_str(issue);
+    }
+    Some((details.runner.name.clone(), metadata))
 }
 
 pub(crate) fn header_project(app: &App) -> Option<&Project> {
@@ -107,13 +169,27 @@ impl RunnerDetails<'_> {
         }
     }
 
-    fn tooltip(&self) -> String {
+    fn metadata(&self) -> String {
         let version = version_text(Some(&self.runner.version), None);
         let connection = match self.connection {
             ConnectionState::Online => "Online",
             ConnectionState::Suspect => crate::tr!("Wartet auf Runner-Rückmeldung"),
             ConnectionState::Unreachable => crate::tr!("Offline"),
         };
+        format!("{}\n{version} · {connection}", self.runner.name)
+    }
+
+    fn opencode_issue(&self) -> Option<&'static str> {
+        if !self.online() { return None; }
+        match self.runner.opencode {
+            OpenCodeStatus::Ready { .. } => None,
+            OpenCodeStatus::Unavailable => Some(crate::tr!("OpenCode: nicht erreichbar")),
+            OpenCodeStatus::Unsupported { .. } => Some(crate::tr!("OpenCode: Version nicht unterstützt")),
+            OpenCodeStatus::NotConfigured => Some(crate::tr!("OpenCode: nicht eingerichtet")),
+        }
+    }
+
+    fn tooltip(&self) -> String {
         let sync = match self.sync {
             Some(RunnerSync::Current) if self.online() => crate::tr!("Sync aktuell"),
             Some(RunnerSync::Current) => crate::tr!("Sync zuletzt aktuell"),
@@ -140,18 +216,10 @@ impl RunnerDetails<'_> {
         } else {
             crate::tr!("Aktivität: {}", activity)
         };
-        let mut tooltip = format!("{}\n{version} · {connection}\n{details}", self.runner.name);
-        if self.online() {
-            let issue = match self.runner.opencode {
-                OpenCodeStatus::Ready { .. } => None,
-                OpenCodeStatus::Unavailable => Some(crate::tr!("OpenCode: nicht erreichbar")),
-                OpenCodeStatus::Unsupported { .. } => Some(crate::tr!("OpenCode: Version nicht unterstützt")),
-                OpenCodeStatus::NotConfigured => Some(crate::tr!("OpenCode: nicht eingerichtet")),
-            };
-            if let Some(issue) = issue {
-                tooltip.push('\n');
-                tooltip.push_str(issue);
-            }
+        let mut tooltip = format!("{}\n{details}", self.metadata());
+        if let Some(issue) = self.opencode_issue() {
+            tooltip.push('\n');
+            tooltip.push_str(issue);
         }
         tooltip
     }
@@ -296,6 +364,10 @@ mod tests {
         sync.tickets.clear();
         let runner = overview.runners[0].id;
         let mut presence = DesktopPresence {
+            runner_work: Some([(runner, vec![RunnerWork {
+                kind: "run_agent".into(), role: Some("reviewer".into()), project: "Other project".into(),
+                intent_key: Some("OTHER-42".into()), title: Some("Read me".into()),
+            }])].into()),
             runners: overview.runners.clone(), server_resources: None, instances: vec![], clients: vec![],
             project_sync: None, runner_activity: Some([(runner, RunnerActivity { running: 1, waiting: 0, queued: 0 })].into()),
         };
@@ -308,13 +380,16 @@ mod tests {
             let details = runners(&app, app.settings.project).next().unwrap();
             assert!(details.working());
             assert_eq!(details.activity.running, 1);
+            assert_eq!(runner_work_lines(&app, runner), ["Reviewer · Other project · OTHER-42 · Read me"]);
         }
 
         // An authoritative empty map stops the pulse even if the Overview is still stale.
         presence.runner_activity.as_mut().unwrap().clear();
+        presence.runner_work.as_mut().unwrap().clear();
         app.backend.emit_for_test(Event::Presence(presence));
         app.receive();
         assert!(!runners(&app, app.settings.project).next().unwrap().working());
+        assert_eq!(runner_work_lines(&app, runner), [crate::tr!("Keine laufenden Tätigkeiten.")]);
     }
 
     #[test]
@@ -369,6 +444,7 @@ mod tests {
         runners[0].release_running = true;
         runners[0].opencode = OpenCodeStatus::Unavailable;
         let release = DesktopPresence {
+            runner_work: None,
             server_resources: None, instances: vec![], clients: vec![], runners, project_sync: None, runner_activity: None,
         };
         app.backend.emit_for_test(Event::Presence(release.clone()));
@@ -391,8 +467,11 @@ mod tests {
             });
         };
         check(&app, true);
+        assert!(runner_work_lines(&app, assigned).iter().any(|line| line == crate::tr!("Release läuft")));
+        assert!(!runner_work_lines(&app, idle).iter().any(|line| line == crate::tr!("Release läuft")));
         app.online = false;
         check(&app, false);
+        assert_eq!(runner_work_lines(&app, assigned), [crate::tr!("Keine Verbindung zur Factory.")]);
         app.online = true;
 
         let mut finished = release;
@@ -422,6 +501,7 @@ mod tests {
         });
         runners[0].project_sync_status.insert(other, project_sync::ProjectStatus { syncing: true, ..Default::default() });
         let mut presence = DesktopPresence {
+            runner_work: None,
             server_resources: None, instances: vec![], clients: vec![], runners, runner_activity: None,
             project_sync: Some([
                 (project, project_sync::HeaderProject { head: Some(head.clone()), ..Default::default() }),
@@ -488,7 +568,6 @@ impl HeaderItem {
         Self::MIN_WIDTH + self.name.size().x.max(self.detail.size().x).ceil()
     }
 
-    pub(crate) fn tooltip(&self) -> &str { &self.tooltip }
 
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(

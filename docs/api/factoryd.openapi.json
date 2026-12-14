@@ -32582,6 +32582,22 @@
               }
             ]
           },
+          "runner_work": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/protocol.RunnerWork"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "instances": {
             "type": "array",
             "items": {
@@ -34029,6 +34045,52 @@
           "connection",
           "last_seen_unix_ms",
           "opencode"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.RunnerWork": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "intent_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "project"
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
