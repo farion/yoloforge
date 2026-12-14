@@ -258,6 +258,18 @@ public final class IntentFlowTest {
         }
     }
 
+    @Test public void directsIndicatorUsesProjectStatusInsteadOfTheCurrentPage() throws Exception {
+        JSONObject snapshot=new JSONObject().put("server_capabilities",new JSONArray().put("indexed-desktop-reads-v1"));
+        JSONObject navigation=new JSONObject().put("project_id","demo").put("directs_attention","working");
+        IntentFlow flow=new IntentFlow(snapshot);
+        assertEquals(IntentFlow.DirectsAttention.WORKING,flow.directsAttention("demo",true,navigation));
+        navigation.put("directs_attention","needs_input");
+        assertEquals(IntentFlow.DirectsAttention.NEEDS_INPUT,flow.directsAttention("demo",true,navigation));
+        assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("other",true,navigation));
+        assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("demo",false,navigation));
+        assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("demo",true,null));
+    }
+
     @Test public void legacyDirectClosePreparationDoesNotOverrideSessionStatus() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject("{\"state\":\"archiving\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");

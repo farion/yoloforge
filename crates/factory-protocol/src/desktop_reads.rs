@@ -377,6 +377,30 @@ pub struct NavigationCounts {
     pub activity_open: usize,
     #[serde(default)]
     pub working_agents: Option<usize>,
+    /// Status of the project's open manual Directs, independent of list filters.
+    #[serde(default)]
+    pub directs_attention: Option<DirectsAttention>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectsAttention {
+    #[default]
+    Idle,
+    Working,
+    NeedsInput,
+}
+
+impl DirectsAttention {
+    pub fn summarize(statuses: impl IntoIterator<Item = Self>) -> Self {
+        let mut any = false;
+        let mut all_working = true;
+        for status in statuses {
+            if status == Self::NeedsInput { return Self::NeedsInput; }
+            any = true;
+            all_working &= status == Self::Working;
+        }
+        if any && all_working { Self::Working } else { Self::Idle }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -534,7 +558,7 @@ mod tests {
                 overview_waiting_acceptance: false,
                 project_id:ProjectId::new(),intents:1_000_000,drafts:100_000,
                 working_sessions:10_000,activity_working:10_000,activity_open:10_000,
-                working_agents:Some(10_000),
+                working_agents:Some(10_000),directs_attention:Some(DirectsAttention::NeedsInput),
                 sync_attention:true,
             }),
             project_picker: Default::default(),

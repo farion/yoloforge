@@ -37,6 +37,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final Runnable eventRefresh=this::refreshFromEvents;
     private LinearLayout releasesMenuRow;
     private TextView agentsMenuBadge;
+    private ImageView directsMenuIndicator;
     private boolean releaseMenuRunning;
     private SignInAttempt signInAttempt;
     private MergerTimeline mergerTimeline;
@@ -387,6 +388,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             renderReleaseMenu(data);
         }
         if(!online&&agentsMenuBadge!=null)renderAgentsMenu(agentsMenuBadge,projectId,null);
+        if(!online)renderDirectsMenu(null);
         renderInfrastructure();
         if(logView!=null)logView.availability(componentLog,online,logLoading);
         if(flyout!=null){
@@ -569,6 +571,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         overviewIndicator(flow,overviewRow);
         navigationRow(rows,R.drawable.ic_list_checks,"Intents",selectedSection==Section.INTENTS,0,this::project);
         LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Directs",selectedSection==Section.SESSIONS,0,BLUE,this::sessionList);
+        directsMenuIndicator=new ImageView(this);
+        directsMenuIndicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        directsRow.addView(directsMenuIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
+        renderDirectsMenu(snapshot.optJSONObject("_navigation"));
         ImageButton quickDirect=iconButton(directsRow,R.drawable.ic_plus,"Neues Direct",()->{
             closeFlyout();createDirect();
         });
@@ -580,7 +586,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             agentsMenuBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             agentsRow.addView(agentsMenuBadge);
             renderAgentsMenu(agentsMenuBadge,projectId,snapshot.optJSONObject("_navigation"));
-            refreshAgentsMenu(agentsMenuBadge,projectId);
+            refreshProjectMenu(agentsMenuBadge,projectId);
         }
         if(flow.supports("project-releases-v1")){
             releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",selectedSection==Section.RELEASES,0,AMBER,this::releases);
@@ -617,10 +623,27 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(android.os.Build.VERSION.SDK_INT>=30)
             ((View)badge.getParent()).setStateDescription(count>0?count+" arbeitende Agenten":null);
     }
-    private void refreshAgentsMenu(TextView badge,String project){
+    private void renderDirectsMenu(JSONObject navigation){
+        if(directsMenuIndicator==null)return;
+        var attention=new IntentFlow(snapshot).directsAttention(projectId,online,navigation);
+        if(directsMenuIndicator.getTag()==attention)return;
+        directsMenuIndicator.setTag(attention);
+        boolean visible=attention!=IntentFlow.DirectsAttention.IDLE;
+        directsMenuIndicator.setVisibility(visible?View.VISIBLE:View.GONE);
+        if(visible){
+            directsMenuIndicator.setImageResource(attention.icon);
+            directsMenuIndicator.setColorFilter(attention.color);
+        }
+        directsMenuIndicator.setTooltipText(visible?attention.hint:null);
+        View row=(View)directsMenuIndicator.getParent();
+        if(android.os.Build.VERSION.SDK_INT>=30)row.setStateDescription(visible?attention.hint:null);
+        else row.setContentDescription(visible?"Directs · "+attention.hint:"Directs");
+        animateNavigationGear(directsMenuIndicator,attention==IntentFlow.DirectsAttention.WORKING);
+    }
+    private void refreshProjectMenu(TextView badge,String project){
         if(agentsMenuBadge!=badge||!Objects.equals(project,projectId)||isDestroyed())return;
         if(!foreground||!online){
-            connectionHandler.postDelayed(()->refreshAgentsMenu(badge,project),5000);
+            connectionHandler.postDelayed(()->refreshProjectMenu(badge,project),5000);
             return;
         }
         background(()->{
@@ -628,12 +651,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             try{
                 JSONObject query=new JSONObject().put("view","metadata").put("navigation_project",project);
                 navigation=api().request("POST",Api.VIEW_PATH,query).optJSONObject("navigation");
-            }catch(Exception failure){android.util.Log.d("YoloForge","Agent count unavailable",failure);}
+            }catch(Exception failure){android.util.Log.d("YoloForge","Project navigation unavailable",failure);}
             JSONObject result=navigation;
             ui(()->{
                 if(agentsMenuBadge!=badge||!Objects.equals(project,projectId))return;
                 renderAgentsMenu(badge,project,result);
-                connectionHandler.postDelayed(()->refreshAgentsMenu(badge,project),5000);
+                if(result!=null)renderDirectsMenu(result);
+                connectionHandler.postDelayed(()->refreshProjectMenu(badge,project),5000);
             });
         });
     }
@@ -945,7 +969,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(flyout==null)return;
         flyout.animate().cancel();
         flyout.getChildAt(0).animate().cancel();
-        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;agentsMenuBadge=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;agentsMenuBadge=null;directsMenuIndicator=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     private void sectionLabel(LinearLayout rows,String title){
         TextView label=label(this,title,12,MUTED);label.setPaddingRelative(0,dp(9),0,dp(6));rows.addView(label);

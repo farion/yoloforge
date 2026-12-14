@@ -631,6 +631,34 @@ final class IntentFlow {
 
     static boolean directOpen(JSONObject direct){return direct!=null&&!"archived".equals(field(direct,"state"));}
 
+    enum DirectsAttention {
+        IDLE(0,MUTED,""), WORKING(R.drawable.ic_gear_six,BLUE,"Arbeitende Sessions"),
+        NEEDS_INPUT(R.drawable.ic_question,AMBER,"Eingabe nötig");
+        final int icon,color;
+        final String hint;
+        DirectsAttention(int icon,int color,String hint){this.icon=icon;this.color=color;this.hint=hint;}
+    }
+
+    DirectsAttention directsAttention(String project,boolean online,JSONObject navigation){
+        if(!online||project==null)return DirectsAttention.IDLE;
+        if(supports("indexed-desktop-reads-v1")||navigation!=null){
+            if(!project.equals(field(navigation,"project_id")))return DirectsAttention.IDLE;
+            return switch(field(navigation,"directs_attention")){
+                case "working" -> DirectsAttention.WORKING;
+                case "needs_input" -> DirectsAttention.NEEDS_INPUT;
+                default -> DirectsAttention.IDLE;
+            };
+        }
+        boolean any=false,allWorking=true;
+        for(JSONObject direct:list("directs")){
+            if(!project.equals(field(direct,"project_id"))||!directOpen(direct)||direct.optBoolean("release_agent"))continue;
+            var status=directActivity(direct,find("commands",field(direct,"current_command_id")),true,false,false);
+            if("Eingabe nötig".equals(status.label()))return DirectsAttention.NEEDS_INPUT;
+            any=true;allWorking&=status.working();
+        }
+        return any&&allWorking?DirectsAttention.WORKING:DirectsAttention.IDLE;
+    }
+
     DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){
         if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);

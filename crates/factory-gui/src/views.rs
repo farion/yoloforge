@@ -447,13 +447,13 @@ impl App {
                                ] {
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
-                                  let (badges, hint) = if page == Page::Overview {
+                                  let (badges, hint) = if matches!(page, Page::Overview | Page::Sessions) {
                                       (Vec::new(), String::new())
                                   } else if page == Page::Tasks && !self.online {
                                      let queue = self.settings.offline_tasks.iter().filter(|t|
                                          t.draft.server == self.server && Some(t.draft.project) == self.settings.project).count();
                                       (vec![(queue, BLUE)], crate::tr!("{queue} lokal vorbereitet", queue = queue))
-                                   } else if matches!(page, Page::Sessions | Page::ProjectActivity) && !self.online {
+                                    } else if page == Page::ProjectActivity && !self.online {
                                       (Vec::new(), String::new())
                                   } else {
                                      snapshot.as_deref().zip(self.settings.project).map_or_else(
@@ -480,11 +480,13 @@ impl App {
                                        let selected = selected_page == Some(page);
                                        if page == Page::Overview {
                                             crate::overview::navigation(ui, selected, attention, self.factory_flow.animations_enabled())
-                                       } else if page == Page::Sessions {
-                                           let row = design::navigation_row_with_badges(ui, Some(page.icon()), page.title(), selected, &[]);
-                                           let rect = egui::Rect::from_center_size(
-                                               egui::pos2(row.rect.right() - 23.0, row.rect.center().y),
-                                               egui::Vec2::splat(design::ICON_BUTTON_SIZE));
+                                        } else if page == Page::Sessions {
+                                            let indicator = snapshot.as_deref().zip(self.settings.project)
+                                                .and_then(|(s, project)| crate::directs::navigation_indicator(
+                                                    s, project, self.online, self.navigation_counts.as_ref()));
+                                            let (row, rect) = design::navigation_row_with_trailing_action(
+                                                ui, page.icon(), page.title(), selected, indicator,
+                                                self.factory_flow.animations_enabled());
                                            let reason = blocked.or(snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s)))
                                                .or(self.settings.project.is_none().then_some(crate::tr!("Kein Projekt ausgewählt")));
                                            let add = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui|
@@ -4049,7 +4051,6 @@ fn indexed_navigation_badges(n: &factory_protocol::desktop_reads::NavigationCoun
 {
     let rows=match page {
         Page::Tasks=>vec![(n.intents,BLUE,TaskBucket::Current.title()),(n.drafts,MUTED,TaskBucket::Draft.title())],
-        Page::Sessions=>vec![(n.working_sessions,BLUE,crate::tr!("Arbeitende Sessions"))],
         Page::ProjectActivity=>vec![(n.working_agents.unwrap_or(n.activity_working),BLUE,crate::tr!("Arbeitende Agenten"))],
         _=>vec![],
     };
@@ -4095,23 +4096,6 @@ fn project_navigation_badges_with_archive(
                 bucket @ TaskBucket::Draft => Some((bucket.title(), MUTED)),
                 TaskBucket::Archive => None,
             }).for_each(&mut count),
-        Page::Sessions => {
-            let working = |c: &RunnerCommand| {
-                working_session_command(s, c.session_root(), Some(c.id)).is_some()
-            };
-            for _ in sessions_for_page(s, project, page).iter()
-                .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived) && working(c))
-            {
-                count((crate::tr!("Arbeitende Sessions"), BLUE));
-            }
-            for _ in s.directs.iter()
-                .filter(|d| d.project_id == project && !d.release_agent && d.state != factory_protocol::directs::DirectState::Archived)
-                .filter(|d| d.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
-                    .is_some_and(working))
-            {
-                count((crate::tr!("Arbeitende Sessions"), BLUE));
-            }
-        }
          Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
             sessions_for_page(s, project, page).iter()
                 .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived))

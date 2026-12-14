@@ -1628,7 +1628,7 @@ pub fn navigation_row(
 }
 
 pub fn picker_row(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Response {
-    navigation_row_content(ui, None, title, selected, &[], None, None, PICKER_ROW_HEIGHT)
+    navigation_row_content(ui, None, title, selected, &[], None, None, PICKER_ROW_HEIGHT, 0.0)
         .on_hover_text(title)
 }
 
@@ -1646,7 +1646,7 @@ pub(crate) fn picker_row_with_logo(
         Some(RowIndicator::Status(icon, color, hint)) => (None, Some((icon, color, hint)), Some(hint)),
         None => (None, None, None),
     };
-    navigation_row_content(ui, Some(RowIcon::Logo(logo)), title, selected, &[], activity, status, PICKER_ROW_HEIGHT)
+    navigation_row_content(ui, Some(RowIcon::Logo(logo)), title, selected, &[], activity, status, PICKER_ROW_HEIGHT, 0.0)
         .on_hover_text(hint.map_or_else(|| title.to_owned(), |hint| format!("{title} · {hint}")))
 }
 
@@ -1663,14 +1663,14 @@ pub fn navigation_row_with_icon(
 pub fn navigation_row_with_badges(
     ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool, counts: &[(usize, Color32)],
 ) -> egui::Response {
-    navigation_row_content(ui, icon.map(RowIcon::Glyph), title, selected, counts, None, None, LIST_ROW_HEIGHT)
+    navigation_row_content(ui, icon.map(RowIcon::Glyph), title, selected, counts, None, None, LIST_ROW_HEIGHT, 0.0)
 }
 
 pub fn navigation_row_with_activity(
     ui: &mut egui::Ui, icon: &str, title: &str, selected: bool, animate: bool, color: Color32, activity_label: &str,
 ) -> egui::Response {
     let angle = gear_angle(ui, animate);
-    navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, &[], Some((angle, color, activity_label)), None, LIST_ROW_HEIGHT)
+    navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, &[], Some((angle, color, activity_label)), None, LIST_ROW_HEIGHT, 0.0)
         .on_hover_text(activity_label)
 }
 
@@ -1701,8 +1701,26 @@ pub fn navigation_row_with_status_icon(
         None,
         Some((status_icon, status_color, status_label)),
         LIST_ROW_HEIGHT,
+        0.0,
     )
     .on_hover_text(status_label)
+}
+
+pub(crate) fn navigation_row_with_trailing_action(
+    ui: &mut egui::Ui, icon: &str, title: &str, selected: bool,
+    indicator: Option<RowIndicator>, animate: bool,
+) -> (egui::Response, egui::Rect) {
+    let (activity, status, hint) = match indicator {
+        Some(RowIndicator::Activity(color, hint)) => (Some((gear_angle(ui, animate), color, hint)), None, Some(hint)),
+        Some(RowIndicator::Status(icon, color, hint)) => (None, Some((icon, color, hint)), Some(hint)),
+        None => (None, None, None),
+    };
+    let row = navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, &[],
+        activity, status, LIST_ROW_HEIGHT, ICON_BUTTON_SIZE);
+    let action = egui::Rect::from_center_size(
+        egui::pos2(row.rect.right() - 5.0 - ICON_BUTTON_SIZE / 2.0, row.rect.center().y),
+        egui::Vec2::splat(ICON_BUTTON_SIZE));
+    (if let Some(hint) = hint { row.on_hover_text(hint) } else { row }, action)
 }
 
 enum RowIcon<'a> {
@@ -1714,7 +1732,7 @@ fn navigation_row_content(
     ui: &mut egui::Ui, icon: Option<RowIcon<'_>>, title: &str, selected: bool,
     counts: &[(usize, Color32)], activity: Option<(f32, Color32, &str)>,
     status_icon: Option<(&str, Color32, &str)>,
-    height: f32,
+    height: f32, trailing_width: f32,
 ) -> egui::Response {
     const BADGE_MIN_WIDTH: f32 = 24.0;
     let (rect, response) = ui.allocate_exact_size(
@@ -1785,14 +1803,14 @@ fn navigation_row_content(
         title.to_owned(),
         egui::FontId::proportional(16.0),
         color,
-        (rect.width() - 28.0 - badge_width - icon_width).max(1.0),
+        (rect.width() - 28.0 - badge_width - icon_width - trailing_width).max(1.0),
         1,
     );
     let galley = ui.painter().layout_job(job);
     let text_pos = egui::pos2(rect.left() + 14.0 + icon_width,
         rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(text_pos, galley, color);
-    let mut right = rect.right() - 14.0;
+    let mut right = rect.right() - 14.0 - trailing_width;
     for (text, size, color) in badges.into_iter().rev() {
         let center = egui::pos2(right - size.x / 2.0, rect.center().y);
         let pill = egui::Rect::from_center_size(center, size);
