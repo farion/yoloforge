@@ -437,13 +437,10 @@ fn role_sessions<'a>(app: &'a App, role: &'static str) -> impl Iterator<Item = &
     app.agents.data.iter().flat_map(|data| &data.sessions).filter(move |s| s.role == role)
 }
 
-pub(crate) fn session_actions(app: &mut App, ui: &egui::Ui, index: usize) -> Option<(&'static str, bool)> {
+pub(crate) fn session_actions(app: &mut App, ui: &egui::Ui, index: usize) -> Option<&'static str> {
     let role = session_role(app, index)?;
     refresh(app, ui, app.tabs[index].project);
-    let mut sessions = role_sessions(app, role);
-    let can_cleanup = app.online && sessions.next().is_some_and(|s| matches!(s.state.as_str(), "failed" | "succeeded"))
-        && sessions.next().is_some();
-    Some((role, can_cleanup))
+    Some(role)
 }
 
 pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, role: &'static str,
@@ -468,7 +465,13 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
         let modal = egui::Modal::new(egui::Id::new("project-agent-session-cleanup")).show(ui.ctx(), |ui| {
             ui.heading(crate::tr!("Alte Sessions löschen"));
             ui.label(crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."));
-            ui.horizontal(|ui| (ui.button(crate::tr!("Abbrechen")).clicked(), ui.button(crate::tr!("Löschen")).clicked())).inner
+            ui.horizontal(|ui| {
+                let cancel = ui.button(crate::tr!("Abbrechen"));
+                let confirm = ui.button(crate::tr!("Löschen"));
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-agent-session-confirm-cleanup"), confirm.rect));
+                (cancel.clicked(), confirm.clicked())
+            }).inner
         });
         if modal.should_close() || modal.inner.0 || modal.inner.1 { app.agents.confirm_cleanup = false; }
         if modal.inner.1 {

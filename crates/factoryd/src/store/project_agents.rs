@@ -42,8 +42,9 @@ SELECT role,root,id,CASE WHEN state='accepted' AND phase='waiting_input' THEN 'w
     WHEN state='accepted' AND phase='finalizing' THEN 'finalizing'
     ELSE state END,created_ms::text AS created_ms FROM roots ORDER BY role,rank";
 
-// Every turn on the root must be terminal, of the same role and project, and
-// have no pending input. Exclude live references used to perform Intent work.
+// Every turn on the candidate root must be terminal, of the same role and
+// project, and have no pending input. Keep the newest session and any live
+// references; activity on a different root does not block cleanup.
 const DELETE_SCOPE: &str = "WITH turns AS ({turns})
     INSERT INTO project_agent_session_deletions(root_id,execution_id)
     SELECT t.root,t.id FROM turns t WHERE t.turn=1 AND t.role=$3
@@ -140,12 +141,9 @@ impl Store {
         if !matches!(role, "orchestrator" | "merger" | "memorizer" | "supervisor" | "engineer") { return Err(StoreError::NotFound); }
         self.mutate(body.request_id, &format!("project.agent.cleanup/{project}/{role}"), &body, |tx| {
             super::relational::load_project(tx, project)?;
-            let turns = TURNS.replace("{role}", ROLE);
-            let busy: bool = tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM ({turns}) runs
-                WHERE role=$3 AND state IN ('pending','accepted'))"), params![project.to_string(), FACTORY_EXECUTOR_ID, role], |row| row.get(0))?;
-            if busy { return Err(StoreError::Invalid("Agent arbeitet noch. Alte Sessions können im Leerlauf gelöscht werden.")); }
-            tx.execute(&DELETE_SCOPE.replace("{turns}", TURNS).replace("{role}", ROLE),
+            let queued = tx.execute(&DELETE_SCOPE.replace("{turns}", TURNS).replace("{role}", ROLE),
                 params![project.to_string(), FACTORY_EXECUTOR_ID, role, factory_protocol::models::CLAUDE_AGENT_ACCESS])?;
+            if queued == 0 { return Err(StoreError::Invalid("Keine älteren Sessions zum Löschen verfügbar.")); }
             Ok(())
         })
     }

@@ -2467,21 +2467,27 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         addAgentSessionActions(screenHeader,project,role,name,row,sessions);
     }
     private void addAgentSessionActions(LinearLayout header,String project,String role,String name,JSONObject row,List<JSONObject> sessions){
-        iconButton(header,R.drawable.ic_list_checks,"Sessions auswählen",()->new AlertDialog.Builder(this).setTitle(name)
+        header.addView(agentSessionPicker(project,role,name,row,sessions),new LinearLayout.LayoutParams(dp(46),dp(46)));
+        addAgentSessionCleanup(header,project,role);
+    }
+    private ImageButton agentSessionPicker(String project,String role,String name,JSONObject row,List<JSONObject> sessions){
+        return iconButton(R.drawable.ic_list_checks,"Sessions auswählen",()->new AlertDialog.Builder(this).setTitle(name)
             .setSingleChoiceItems(sessions.stream().map(s->date(s.optLong("created_unix_ms"))).toArray(String[]::new),sessions.indexOf(row),
                 (dialog,index)->{dialog.dismiss();openAgentSession(project,role,name,sessions.get(index),sessions);})
             .setNegativeButton("Schließen",null).show());
-        ImageButton delete=iconButton(header,R.drawable.ic_trash,"Alte Sessions löschen",()->new AlertDialog.Builder(this).setTitle("Alte Sessions löschen")
-            .setMessage("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.")
-            .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(dialog,which)->{
+    }
+    private ImageButton addAgentSessionCleanup(LinearLayout header,String project,String role){
+        ImageButton delete=iconButton(header,R.drawable.ic_trash,"Alte Sessions löschen",()->compactConfirmation("Alte Sessions löschen",
+            "Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.","Löschen",()->{
                 try{write("/v1/projects/"+project+"/agents/"+role+"/cleanup",newRequest());}
                 catch(Exception failure){toast("Löschauftrag konnte nicht gespeichert werden.");}
-            }).show());
-        boolean enabled=online&&sessions.size()>1&&List.of("succeeded","failed").contains(sessions.get(0).optString("state"));
-        delete.setEnabled(enabled);
-        delete.setAlpha(enabled?1f:.5f);
+            }));
+        delete.setEnabled(online);
+        delete.setAlpha(online?1f:.5f);
+        return delete;
     }
     private void loadEngineerSessionActions(LinearLayout header,String project,String root){
+        ImageButton delete=addAgentSessionCleanup(header,project,"engineer");
         if(!online||root.isEmpty())return;
         int started=generation;
         background(()->{
@@ -2490,7 +2496,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 List<JSONObject> sessions=records(data.optJSONArray("sessions")).stream()
                     .filter(s->"engineer".equals(s.optString("role"))).collect(java.util.stream.Collectors.toList());
                 JSONObject current=sessions.stream().filter(s->root.equals(s.optString("root"))).findFirst().orElse(null);
-                ui(()->{if(generation==started&&current!=null)addAgentSessionActions(header,project,"engineer","Engineer",current,sessions);});
+                ui(()->{if(generation==started&&current!=null)header.addView(agentSessionPicker(project,"engineer","Engineer",current,sessions),
+                    header.indexOfChild(delete),new LinearLayout.LayoutParams(dp(46),dp(46)));});
             }catch(Exception failure){ui(()->{if(generation==started)reportReadFailure(failure,"Engineer-Sessions konnten nicht geladen werden.");});}
         });
     }
