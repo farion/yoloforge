@@ -1623,6 +1623,7 @@ mod tests {
         assert_eq!(context.profile, f.record.command.agent_spec.as_ref().unwrap().profile);
         let artifact = plan.artifact.clone().unwrap();
         assert!(!crate::checkpoint::bundle_bytes(&artifact).unwrap().is_empty());
+        drop(f.journal);
         let reopened = Journal::open(f.args.journal.as_deref().unwrap(), &f.args.server, f.args.id).unwrap();
         let mut restored = reopened.record(f.record.command.id).unwrap().unwrap();
         crate::checkpoint::capture_direct(&reopened, &mut restored, &f.args).unwrap();
