@@ -1602,6 +1602,34 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn direct_portable_snapshot_is_journaled_and_replays_after_restart() {
+        let mut f = fixture_with(|command| {
+            command.agent_spec = Some(serde_json::from_value(serde_json::json!({
+                "role": factory_protocol::directs::ROLE,
+                "prompt": "Factory instructions",
+                "user_prompt": "Keep these edits",
+                "profile": ExecutionProfile::default()
+            })).unwrap());
+        }).await;
+        prepare_for_review(&f.journal, &f.record, &f.args, "Direct").unwrap().unwrap();
+        crate::checkpoint::capture_direct(&f.journal, &mut f.record, &f.args).unwrap();
+        let plan = f.record.checkpoint.as_ref().unwrap();
+        let context: CheckpointContext = serde_json::from_str(&plan.spec.context).unwrap();
+        let workspace = f.record.command.workspace_spec.as_ref().unwrap();
+        assert_eq!(context.goal, "Keep these edits");
+        assert_eq!(context.project_id, workspace.project_id);
+        assert_eq!(context.stream_id, f.record.command.stream_id);
+        assert_eq!(context.branch, workspace.branch);
+        assert_eq!(context.profile, f.record.command.agent_spec.as_ref().unwrap().profile);
+        let artifact = plan.artifact.clone().unwrap();
+        assert!(!crate::checkpoint::bundle_bytes(&artifact).unwrap().is_empty());
+        let reopened = Journal::open(&f.args.journal, &f.args.server, f.args.id).unwrap();
+        let mut restored = reopened.record(f.record.command.id).unwrap().unwrap();
+        crate::checkpoint::capture_direct(&reopened, &mut restored, &f.args).unwrap();
+        assert_eq!(restored.checkpoint.unwrap().artifact, Some(artifact));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn implementer_without_defer_flag_cannot_publish_and_can_only_prepare_snapshot() {
         let mut f = fixture().await;
         f.record.command.agent_spec = Some(serde_json::from_value(serde_json::json!({
