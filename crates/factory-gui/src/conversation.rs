@@ -2268,11 +2268,12 @@ fn message_content(
                     Part::Text(text) if !user || value["text"].as_str() != Some(text) => {
                         if user {
                             native_blocks::prompt(ui,text,agent_spec,owner.is_some());
+                        } else if let Some((first, decision)) = &decision {
+                            if index == *first {
+                                log_line(ui, LOG_INSET, |ui| show_reviewer_decision(ui, decision));
+                            }
                         } else {
                             log_line(ui, LOG_INSET, |ui| {
-                                if let Some((first,decision))=&decision {
-                                    if index==*first {show_reviewer_decision(ui,decision);}
-                                }
                                 if orchestrator_reply && is_json_document(text) {
                                     // Render the original bytes, including key order and escapes.
                                     code_block(ui, text, Some("json"));
@@ -4120,16 +4121,17 @@ mod tests {
         let ctx = app.backend.context().clone();
         for width in [340.0, 1000.0] {
             for (reply, status, icon, color, details) in [
-                (r#"{"action":"approve"}"#, crate::tr!("Freigegeben"), CHECK_CIRCLE, GREEN, vec![]),
-                (r#"{"action":"approve_decision","no_change_reason":"Discussion complete."}"#,
+                (vec![r#"{"action":"approve"}"#], crate::tr!("Freigegeben"), CHECK_CIRCLE, GREEN, vec![]),
+                (vec![r#"{"action":"approve_decision","no_change_reason":"Discussion complete."}"#],
                     crate::tr!("Entscheidung freigegeben"), CHECK_CIRCLE, GREEN, vec!["Discussion complete."]),
-                (r#"{"action":"rework","problem":"The preview loses the draft.","evidence":"Closing clears it.","followup":"Preserve the draft."}"#,
+                (vec![r#"{"action":"rework","problem":"The preview loses the draft.","#,
+                      r#""evidence":"Closing clears it.","followup":"Preserve the draft."}"#],
                     crate::tr!("Nacharbeit erforderlich"), WARNING_CIRCLE, AMBER,
                     vec!["The preview loses the draft.", "Closing clears it.", "Preserve the draft."]),
             ] {
                 let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
                     message: json!({"id":"review", "type":"assistant", "finish":"stop",
-                        "content":[{"type":"text", "text":reply}],
+                        "content":reply.iter().map(|text| json!({"type":"text", "text":text})).collect::<Vec<_>>(),
                         "model":{"id":"test-model"}, "time":{"created":1000, "completed":2000}}) };
                 let output = ctx.run(egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
@@ -4156,11 +4158,12 @@ mod tests {
                 for detail in details {
                     let y = find(detail).pos.y;
                     assert!(y > last_y);
+                    assert_eq!(painted.iter().filter(|t| t.galley.job.text.contains(detail)).count(), 1);
                     last_y = y;
                 }
                 assert!(find("test-model · 1.0s").pos.y > last_y);
-                assert!(painted.iter().any(|t| t.galley.job.text.contains("\"action\"")),
-                    "The review status must not replace the original native reply");
+                assert!(!painted.iter().any(|t| ["\"action\"", "\"evidence\"", "\"followup\""]
+                    .iter().any(|key| t.galley.job.text.contains(*key))), "Duplicate review JSON");
             }
         }
     }
@@ -4174,6 +4177,7 @@ mod tests {
             ("implementer", "stop", r#"{"action":"approve"}"#),
             ("reviewer", "length", r#"{"action":"approve"}"#),
             ("reviewer", "stop", r#"{"action":"future_result","reason":"Keep this"}"#),
+            ("reviewer", "stop", r#"{"action":"approve","extra":"Keep this"}"#),
             ("reviewer", "stop", r#"{"action":"rework""#),
         ] {
             Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_spec.as_mut().unwrap().role = role.into();

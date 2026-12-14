@@ -49,6 +49,10 @@
     <string name="phase_working">Ausführung läuft</string>
     <string name="phase_finished">Abgeschlossen</string>
     <string name="phase_approved">Freigegeben</string>
+    <string name="open_code_review_decision_approved">Entscheidung freigegeben</string>
+    <string name="open_code_review_rework">Nacharbeit erforderlich</string>
+    <string name="open_code_review_evidence">Beleg: %1$s</string>
+    <string name="open_code_review_followup">Gewünschte Änderung: %1$s</string>
     <string name="phase_not_approved">Nicht freigegeben</string>
     <string name="phase_failed">Fehlgeschlagen</string>
     <string name="phase_question">Braucht Antwort</string>
