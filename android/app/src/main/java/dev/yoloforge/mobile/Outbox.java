@@ -33,12 +33,8 @@ final class Outbox {
         if(pending==null)return null;
         if(!api.base.equals(pending.getString("base")))throw new Exception("Auftrag gehoert zu einer anderen Factory");
         try{
-            JSONObject body=pending.getJSONObject("body");
-            if("/v1/tasks/submit".equals(pending.getString("path"))){
-                body=new JSONObject(body.toString());body.remove("request_id");
-            }
             String method=pending.optString("method","POST"),path=pending.getString("path");
-            body=preservePendingKnowledge(path,body);
+            JSONObject body=wireBody(path,pending.getJSONObject("body"));
             if(reconcile&&"POST".equals(method)&&path.startsWith("/v1/projects/")&&path.endsWith("/releases")){
                 try{
                     JSONObject run=api.request("GET",path+"/"+body.getString("request_id"),null).getJSONObject("release");
@@ -77,11 +73,12 @@ final class Outbox {
         }throw error;}
     }
     static boolean rejected(int status){return status>=400&&status<500&&status!=401&&status!=408&&status!=429;}
-    static JSONObject preservePendingKnowledge(String path,JSONObject body)throws Exception{
+    static JSONObject wireBody(String path,JSONObject body)throws Exception{
         boolean direct=path.startsWith("/v1/directs/")&&body.optJSONObject("submission")!=null;
         if(!direct&&!"/v1/tasks/submit".equals(path)&&!"/v1/tasks/submit-with-model".equals(path))return body;
         JSONObject copy=new JSONObject(body.toString());
         JSONObject submission=direct||"/v1/tasks/submit-with-model".equals(path)?copy.optJSONObject("submission"):copy;
+        if(direct||submission==copy)copy.remove("request_id"); // Local delivery key; the server reads task.request_id.
         if(submission!=null&&!submission.has("include_project_knowledge"))submission.put("include_project_knowledge",false);
         return copy;
     }

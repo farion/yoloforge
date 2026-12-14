@@ -6383,19 +6383,21 @@ fn task_composer_has_attachments_above_prompt_and_fixed_footer_actions() {
 
 #[test]
 fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
-    for (action, draft, stays_open) in [("queue", false, false), ("new", false, true), ("draft", true, false), ("draft-new", true, true)] {
+    for (action, draft, stays_open) in [("queue", false, false), ("new", false, true), ("draft", true, false), ("draft-new", true, true), ("archive", false, false)] {
+        let direct = (action == "archive").then(CommandId::new);
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());
         let selected = draft.then_some(snapshot.runners[0].id);
         app.online = true;
-        app.settings.task_as_draft = draft;
-        app.settings.task_keep_open = stays_open;
+        app.settings.task_as_draft = draft || direct.is_some();
+        app.settings.task_keep_open = stays_open || direct.is_some();
         let ctx = app.backend.context().clone();
         let project = app.settings.project.unwrap();
         let mut dialog = Dialog::task(app.server.clone(), project, None);
         let Dialog::Task(task) = &mut dialog else { unreachable!() };
         let task_id = task.id;
+        task.direct_conversion = direct.map(|id| (id, None, false));
         task.draft.prompt = "Erste Aufgabe".into();
         task.draft.requested_runner = selected;
         task.draft.files.push(PromptFile::from_bytes("notiz.txt".into(), b"Anhang").unwrap());
@@ -6426,12 +6428,16 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
         assert_eq!(app.settings.pending.len(), 1, "{action}");
         assert!(app.notices.is_empty());
         let request = &app.settings.pending[0];
-        assert_eq!(request.body["draft"], draft);
-        assert_eq!(request.body["task"]["prompt"], "Erste Aufgabe\n");
+        let submission = if let Some(id) = direct {
+            assert_eq!(request.path, format!("/v1/directs/{id}/finish/intent/none/without-changes"));
+            &request.body["submission"]
+        } else { &request.body };
+        assert_eq!(submission["draft"], draft);
+        assert_eq!(submission["task"]["prompt"], "Erste Aufgabe\n");
         if let Some(runner) = selected {
-            assert_eq!(request.body["runner_selection"]["runner_id"], json!(runner));
+            assert_eq!(submission["runner_selection"]["runner_id"], json!(runner));
         } else {
-            assert!(request.body.get("runner_selection").is_none());
+            assert!(submission.get("runner_selection").is_none());
         }
         let request_id = request.id;
         for _ in 0..2 {
@@ -6482,7 +6488,9 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             app.notices.clear();
             assert!(matches!(&dialog, Dialog::Task(task) if task.draft.prompt == "Erste Aufgabe\n"));
         }
-        let (response, queued_notice) = if action == "queue" {
+        let (response, queued_notice) = if direct.is_some() {
+            (json!({"status": "done"}), crate::tr!("Intent archiviert."))
+        } else if action == "queue" {
             (json!({}), crate::tr!("Aufgabe eingereiht."))
         } else {
             let mut ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();

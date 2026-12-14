@@ -34,6 +34,7 @@
   "Direct löschen": ["Direct löschen", "Delete Direct"],
   "Direct archivieren": ["Direct archivieren", "Archive Direct"],
   "Archivieren": ["Archivieren", "Archive"],
+  "Intent archiviert.": ["Intent archiviert.", "Intent archived."],
   "Direct archiviert.": ["Direct archiviert.", "Direct archived."],
   "Diesen Direct archivieren? Verlauf und Arbeitsdateien bleiben erhalten. Die Session ist danach schreibgeschützt.": ["Diesen Direct archivieren? Verlauf und Arbeitsdateien bleiben erhalten. Die Session ist danach schreibgeschützt.", "Archive this Direct? Its history and working files will be kept. The session will become read-only."],
   "Dieser Direct ist nicht mehr verfügbar.": ["Dieser Direct ist nicht mehr verfügbar.", "This Direct is no longer available."],
