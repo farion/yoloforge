@@ -10,6 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.core.view.ViewCompat;
+import java.util.function.IntConsumer;
 
 import static dev.yoloforge.mobile.FactoryStyle.*;
 
@@ -17,6 +18,7 @@ final class OverviewLane extends FrameLayout {
     // Keep the peek smaller than the half-gap: at rest the viewport cuts the
     // connection, not the next title or a tappable part of the next lane.
     static final int PAGE_PEEK = 12;
+    private static final int VISIBLE_CARDS = 20;
     private static final int HALF_GAP = 20;
     private static final int TOP = 12;
     private static final int HEADER_HEIGHT = 54;
@@ -71,6 +73,20 @@ final class OverviewLane extends FrameLayout {
 
     void setCount(int count, int limit) {
         heading.setText(title+" ("+count+(limit>0?"/"+limit:"")+")");
+    }
+
+    void setCards(int count, boolean expanded, IntConsumer addCard, Runnable toggle) {
+        cards.removeAllViews();
+        int shown = expanded ? count : Math.min(count,VISIBLE_CARDS);
+        for (int i=0;i<shown;i++) addCard.accept(i);
+        if (count>VISIBLE_CARDS) {
+            Context context = getContext();
+            String label = expanded ? context.getString(R.string.overview_show_less)
+                : context.getString(R.string.overview_more_intents,count-shown);
+            var button = button(context,label,false);
+            button.setOnClickListener(v->toggle.run());
+            cards.addView(button,new LinearLayout.LayoutParams(-1,-2));
+        }
     }
 
     @Override protected void onDraw(Canvas canvas) {
