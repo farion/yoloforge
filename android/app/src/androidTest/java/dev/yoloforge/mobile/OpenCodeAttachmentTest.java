@@ -2,6 +2,7 @@ package dev.yoloforge.mobile;
 
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.HashSet;
@@ -11,6 +12,22 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OpenCodeAttachmentTest {
+    @Test public void submittedImageOnlyPromptKeepsItsMarkerAndAttachmentTogether() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
+            var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+            var transcript=new LinearLayout(context);
+            transcript.setOrientation(LinearLayout.VERTICAL);
+            var thumbnail=new ImageView(context);
+            new OpenCodeTranscript(transcript).submittedPrompt("",FactoryStyle.MUTED,
+                content->content.addView(thumbnail));
+
+            assertEquals(1,transcript.getChildCount());
+            var block=(LinearLayout)transcript.getChildAt(0);
+            assertEquals(FactoryStyle.dp(context,6),block.getChildAt(0).getLayoutParams().width);
+            assertSame(block.getChildAt(1),thumbnail.getParent());
+        });
+    }
+
     @Test public void imageControlStartsAtTheActivityMarker() throws Exception {
         var message=new JSONObject("""
             {"type":"assistant","content":[{"type":"tool","name":"read"},

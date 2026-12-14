@@ -2466,7 +2466,7 @@ impl App {
                                 }
                                 conversation::SubmittedPrompt::new(task_intent_source(payload),
                                     payload.files.iter().map(|f| f.name.as_str()))
-                                    .show(ui, &mut self.markdown_cache, BLUE);
+                                    .show(ui, self, BLUE);
                             } else if let Some((_, error)) = self.task_errors.get(&id) {
                                 ui.colored_label(RED, error);
                                 if self.online && ui.button(crate::tr!("Erneut versuchen")).clicked() {
@@ -3332,9 +3332,8 @@ impl App {
                 && (implementation_queued || target_started || [crate::tr!("Eingereiht"), crate::tr!("Wird vorbereitet"), crate::tr!("Wartet auf Start"),
                         crate::tr!("Orchestrator prüft"), crate::tr!("Wird gestartet")].contains(&task_status(s, ticket)))
         });
-        let initial_prompt = waiting_intent.filter(|_|awaiting_session).map(|(_, ticket)| conversation::SubmittedPrompt::new(
-            task_intent_source(ticket), ticket.images.iter().map(|i| i.name.as_str())
-                .chain(ticket.files.iter().map(|f| f.name.as_str()))));
+        let initial_prompt = waiting_intent.filter(|_|awaiting_session).map(|(_, ticket)| conversation::SubmittedPrompt::from_inputs(
+            task_intent_source(ticket), &ticket.images, &ticket.files));
         let SessionPromptState { show_composer, send_blocked, finishing_factory_turn } =
             self.session_prompt_state(project, root, prompt_blocked);
         // Keep the draft visible but read-only when the session cannot accept prompts.
@@ -3651,7 +3650,7 @@ impl App {
                 conversation::restore_history_anchor(ui, self, &display_rows, show_versions, visible.top(), anchor);
             }
             if let Some(prompt) = &initial_prompt {
-                prompt.show(ui, &mut self.markdown_cache, conversation::PENDING_PROMPT_MARKER);
+                prompt.show(ui, self, conversation::PENDING_PROMPT_MARKER);
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
             }
@@ -3682,13 +3681,13 @@ impl App {
             for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
-                let response = ui.push_id(("submitted-prompt", id), |ui| prompt.show(ui, &mut self.markdown_cache, color)).inner;
+                let response = ui.push_id(("submitted-prompt", id), |ui| prompt.show(ui, self, color)).inner;
                 if Some(id) == new_prompt { response.scroll_to_me(Some(egui::Align::BOTTOM)); }
             }
             for (prompt, color) in restored {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
-                prompt.show(ui, &mut self.markdown_cache, color);
+                prompt.show(ui, self, color);
             }
             for question in &active_questions {
                 let height = conversation::line_height(ui);
@@ -3902,11 +3901,9 @@ impl App {
             }
             let id = ticket.execution_command.map(agent_message_id).unwrap_or_else(|| format!("queued/{request}"));
             if !archived.contains(id.as_str()) {
-                let names = ticket.images.iter().map(|image| image.name.as_str())
-                    .chain(ticket.files.iter().map(|file| file.name.as_str()));
                 let failed = ticket.status == TicketState::Cancelled || ticket.execution_command.is_some_and(|id|
                     self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c| c.id == id && c.state == CommandState::Failed)));
-                rows.insert(request, (conversation::SubmittedPrompt::new(ticket.prompt.as_deref().unwrap_or_default(), names),
+                rows.insert(request, (conversation::SubmittedPrompt::from_inputs(ticket.prompt.as_deref().unwrap_or_default(), &ticket.images, &ticket.files),
                     if failed { RED } else { conversation::PENDING_PROMPT_MARKER }));
             }
         };
