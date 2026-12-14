@@ -1,5 +1,6 @@
 package dev.yoloforge.mobile;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -38,6 +39,7 @@ final class OpenCodeTranscript {
     private static final Pattern FENCE=DirectAction.FENCE;
     private static final Pattern HUNK=Pattern.compile("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@.*$");
     private static final Pattern FILE_READ=Pattern.compile("Read file .+, (?:0 lines|lines [0-9]+-[0-9]+)");
+    private static final int FAILURE_BACKGROUND=0xff1d181d;
     private final LinearLayout rows;
     private final Context context;
     private final JSONObject spec;
@@ -271,7 +273,11 @@ final class OpenCodeTranscript {
                 default -> {flushTools();addLogBlock(mono(part.toString(),MUTED));}
             }
         }
-        boolean literalFallback=!answered&&onlyEmptyText&&message.isNull("error");
+        JSONObject marker=message.optJSONObject("_factory_turn_marker");
+        Object turnError=marker==null||marker.isNull("error")?null:marker.opt("error");
+        Object error=message.isNull("error")?null:message.opt("error");
+        if("idle".equals(role)&&error!=null){turnError=error;error=null;}
+        boolean literalFallback=!answered&&onlyEmptyText&&error==null&&turnError==null;
         boolean retryShown="assistant".equals(role)&&showRetry(message);
         if(literalFallback&&!retryShown){
             flushTools();addLogBlock(mono(message.toString(),MUTED));
@@ -282,14 +288,9 @@ final class OpenCodeTranscript {
             String footer=footer(message);
             if(!footer.isEmpty()){thinking=false;flushTools();answerFooter=line(rows,footer,MUTED);insetLog(answerFooter);answerFooter.setTag(blockKey());}
         }
-        if(!message.isNull("error")){
-            flushTools();JSONObject error=message.optJSONObject("error");
-            String detail=string(error,"message");
-            if(detail.isEmpty())detail=string(IntentFlow.child(error,"data"),"message");
-            if(detail.isEmpty())detail=string(message,"error");
-            TextView failure=line(rows,detail.isEmpty()?"OpenCode-Lauf fehlgeschlagen":detail,RED);
-            insetLog(failure);failure.setTag(blockKey());
-        }
+        if(turnError!=null&&(error==null||!turnError.toString().equals(error.toString())))
+            failure(turnError,R.string.open_code_turn_failed);
+        if(error!=null)failure(error,R.string.open_code_model_request_failed);
     }
 
     private static boolean emptyTextPart(JSONObject part){
@@ -335,16 +336,59 @@ final class OpenCodeTranscript {
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
         block.setBackgroundColor(CELL);insetLog(block);
         line(block," ",TEXT);
-        line(block,context.getString(R.string.open_code_retry_scheduled,count),AMBER);
+        String heading=context.getString(R.string.open_code_retry_scheduled,count);
+        line(block,heading,AMBER);
         line(block,detail,TEXT);
-        block.addView(collapsible(context.getString(R.string.open_code_details),true,blockKey()+"/retry",null,details->{
-            String raw=message.toString();
-            try{raw=message.toString(2);}catch(org.json.JSONException ignored){}
-            line(details,raw,MUTED);
-        }));
+        diagnostics(block,"retry",heading,retry.optJSONObject("error"),at.longValue(),message);
         line(block," ",TEXT);
         addBlock(block);
         return true;
+    }
+
+    private void failure(Object error,int title){
+        flushTools();
+        JSONObject fields=error instanceof JSONObject object?object:null;
+        String detail=string(fields,"message");
+        if(detail.isBlank())detail=string(IntentFlow.child(fields,"data"),"message");
+        if(error instanceof String text)detail=text;
+        if(detail.isBlank())detail=context.getString(R.string.open_code_execution_failed);
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
+        block.setBackgroundColor(FAILURE_BACKGROUND);
+        String heading=context.getString(title);
+        line(block,heading,RED);
+        line(block,detail,TEXT);
+        diagnostics(block,"error",heading,fields,null,error);
+        addLogBlock(block);
+    }
+
+    private void diagnostics(LinearLayout block,String kind,String heading,JSONObject error,Long retryAt,Object payload){
+        block.addView(collapsible(context.getString(R.string.open_code_details),true,blockKey()+"/"+kind,null,details->{
+            if(retryAt!=null){
+                var date=new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.ROOT).format(new java.util.Date(retryAt));
+                line(details,context.getString(R.string.open_code_retry_at,date),MUTED);
+            }
+            String type=string(error,"type");
+            if(type.isEmpty())type=string(error,"name");
+            if(!type.isEmpty())line(details,context.getString(R.string.open_code_error_type,type),MUTED);
+            Object status=error==null?null:error.opt("status");
+            JSONObject data=IntentFlow.child(error,"data");
+            if(!(status instanceof Number)&&data!=null)status=data.opt("statusCode");
+            if(status instanceof Number)line(details,context.getString(R.string.open_code_http_status,status.toString()),MUTED);
+            Button open=button(context,context.getString(R.string.open_code_open_technical_details),false);
+            open.setOnClickListener(v->showDiagnostics(heading,payload));
+            details.addView(open);
+        }));
+    }
+
+    private void showDiagnostics(String heading,Object payload){
+        ScrollView scroll=new ScrollView(context);
+        LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(24),dp(12),dp(24),dp(12));
+        line(content,heading,TEXT);
+        line(content,diagnosticFields(payload),TEXT);
+        scroll.addView(content);
+        new AlertDialog.Builder(context).setTitle(R.string.open_code_technical_details).setView(scroll)
+            .setPositiveButton(R.string.open_code_close_technical_details,null).show();
     }
 
     private void compaction(JSONObject message){
@@ -423,6 +467,19 @@ final class OpenCodeTranscript {
     }
 
     private static void handoffFields(StringBuilder text,String label,Object value,int depth){
+        payloadFields(text,label,value,depth,false);
+    }
+
+    static String diagnosticFields(Object payload){
+        var text=new StringBuilder();
+        payloadFields(text,"OpenCode",payload,0,true);
+        return text.toString();
+    }
+
+    private static void payloadFields(StringBuilder text,String label,Object value,int depth,boolean decodeBody){
+        if(decodeBody&&("body".equals(label)||"responseBody".equals(label))&&value instanceof String body&&isJsonDocument(body)){
+            try{value=new org.json.JSONTokener(body).nextValue();}catch(org.json.JSONException ignored){}
+        }
         if(text.length()>0)text.append('\n');
         for(int i=0;i<depth;i++)text.append("  ");
         text.append(label).append(':');
@@ -430,9 +487,9 @@ final class OpenCodeTranscript {
             var keys=new ArrayList<String>();
             fields.keys().forEachRemaining(keys::add);
             keys.sort(String::compareTo);
-            for(String key:keys)handoffFields(text,key,fields.opt(key),depth+1);
+            for(String key:keys)payloadFields(text,key,fields.opt(key),depth+1,decodeBody);
         }else if(value instanceof JSONArray values && values.length()>0){
-            for(int i=0;i<values.length();i++)handoffFields(text,Integer.toString(i+1),values.opt(i),depth+1);
+            for(int i=0;i<values.length();i++)payloadFields(text,Integer.toString(i+1),values.opt(i),depth+1,decodeBody);
         }else{
             text.append(' ').append(value instanceof JSONObject || value instanceof JSONArray ? "—" : String.valueOf(value));
         }

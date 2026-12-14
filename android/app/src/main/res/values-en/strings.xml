@@ -30,6 +30,15 @@
     <string name="open_code_thinking">Thinking …</string>
     <string name="open_code_retry_scheduled">Model request: retry scheduled (attempt %1$d)</string>
     <string name="open_code_details">OpenCode details</string>
+    <string name="open_code_model_request_failed">Model request failed</string>
+    <string name="open_code_turn_failed">Turn failed</string>
+    <string name="open_code_execution_failed">OpenCode ended the run with an error.</string>
+    <string name="open_code_retry_at">Scheduled for: %1$s</string>
+    <string name="open_code_error_type">Error type: %1$s</string>
+    <string name="open_code_http_status">HTTP status: %1$s</string>
+    <string name="open_code_technical_details">Technical details</string>
+    <string name="open_code_open_technical_details">Open technical details</string>
+    <string name="open_code_close_technical_details">Close technical details</string>
     <string name="open_code_empty_assistant">Model response without text · %1$s</string>
     <string name="open_code_full_tool">… Show full tool call</string>
     <string name="factory_full_log">… View full log</string>

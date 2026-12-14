@@ -30,6 +30,15 @@
     <string name="open_code_thinking">Überlege …</string>
     <string name="open_code_retry_scheduled">Modellanfrage: Wiederholung geplant (Versuch %1$d)</string>
     <string name="open_code_details">OpenCode-Details</string>
+    <string name="open_code_model_request_failed">Modellanfrage fehlgeschlagen</string>
+    <string name="open_code_turn_failed">Turn fehlgeschlagen</string>
+    <string name="open_code_execution_failed">OpenCode hat die Ausführung mit einem Fehler beendet.</string>
+    <string name="open_code_retry_at">Geplant für: %1$s</string>
+    <string name="open_code_error_type">Fehlertyp: %1$s</string>
+    <string name="open_code_http_status">HTTP-Status: %1$s</string>
+    <string name="open_code_technical_details">Technische Details</string>
+    <string name="open_code_open_technical_details">Technische Details öffnen</string>
+    <string name="open_code_close_technical_details">Technische Details schließen</string>
     <string name="open_code_empty_assistant">Modellantwort ohne Text · %1$s</string>
     <string name="open_code_full_tool">… Vollständigen Toolcall anzeigen</string>
     <string name="factory_full_log">… Vollständiges Log anzeigen</string>

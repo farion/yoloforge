@@ -16,7 +16,10 @@ public final class OpenCodeRetryTest {
         String detail="Connection lost while reading the response: ECONNRESET";
         var message=new JSONObject("{\"type\":\"assistant\",\"id\":\"msg_retry\",\"agent\":\"build\",\"content\":[],"
             +"\"retry\":{\"at\":1796677127832,\"attempt\":2,\"error\":{\"type\":\"provider.transport\",\"status\":200}}}");
-        message.getJSONObject("retry").getJSONObject("error").put("message",detail);
+        var error=message.getJSONObject("retry").getJSONObject("error");
+        error.put("message",detail);
+        error.put("response",new JSONObject().put("body","{\"error\":{\"code\":\"server_error\",\"param\":null}}"));
+        var failed=new JSONObject().put("type","assistant").put("error",error);
         var malformed=new JSONObject(message.toString());
         malformed.getJSONObject("retry").put("attempt","2");
         var instrumentation=InstrumentationRegistry.getInstrumentation();
@@ -30,15 +33,32 @@ public final class OpenCodeRetryTest {
             assertNotNull(findText(transcript,detail));
             assertNull(findText(transcript,"provider.transport"));
             ((Button)findText(transcript,context.getString(R.string.open_code_details))).performClick();
-            assertNotNull(findText(transcript,"provider.transport"));
-            assertNotNull(findText(transcript,"1796677127832"));
-            assertNotNull(findText(transcript,"msg_retry"));
+            assertNotNull(findText(transcript,context.getString(R.string.open_code_error_type,"provider.transport")));
+            assertNotNull(findText(transcript,context.getString(R.string.open_code_http_status,"200")));
+            assertNotNull(findText(transcript,context.getString(R.string.open_code_open_technical_details)));
+            assertNull(findText(transcript,"msg_retry"));
+            assertNull(findText(transcript,"server_error"));
+
+            var failure=new LinearLayout(context);
+            new OpenCodeTranscript(failure).append(failed);
+            assertEquals(FactoryStyle.RED,findText(failure,context.getString(R.string.open_code_model_request_failed)).getCurrentTextColor());
+            assertNotNull(findText(failure,detail));
+            assertNull(findText(failure,"provider.transport"));
+            ((Button)findText(failure,context.getString(R.string.open_code_details))).performClick();
+            assertNotNull(findText(failure,context.getString(R.string.open_code_open_technical_details)));
+            assertNull(findText(failure,"server_error"));
 
             var fallback=new LinearLayout(context);
             new OpenCodeTranscript(fallback).append(malformed);
             assertNull(findText(fallback,heading));
             assertNotNull(findText(fallback,"provider.transport"));
         });
+        String fields=OpenCodeTranscript.diagnosticFields(message);
+        assertTrue(fields.contains("id: msg_retry"));
+        assertTrue(fields.contains("at: 1796677127832"));
+        assertTrue(fields.contains("code: server_error"));
+        assertTrue(fields.contains("param: null"));
+        assertFalse(fields.contains("\"error\":"));
     }
 
     private static TextView findText(View view,String text){

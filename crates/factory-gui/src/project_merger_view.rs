@@ -921,7 +921,7 @@ mod tests {
             ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
                 egui::vec2(520.0, 800.0))), events, ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| { step.show(ui); });
-                crate::conversation::show_factory_log_dialog(ctx);
+                crate::conversation::show_transcript_dialog(ctx);
             })
         };
         let click = |widget| {
