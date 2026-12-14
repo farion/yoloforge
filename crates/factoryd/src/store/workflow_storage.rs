@@ -203,6 +203,10 @@ pub(super) fn save_direct_pending_turn(tx: &Transaction<'_>, direct_id: CommandI
         "INSERT INTO direct_pending_turns(direct_id,prompt_utf8,mcps_pinned) VALUES($1,$2,$3)",
         params![key, turn.prompt.as_bytes(), turn.mcps.is_some()],
     )?;
+    if let Some(request) = turn.request_id {
+        tx.execute("UPDATE direct_pending_turns SET prompt_request_id=$2 WHERE direct_id=$1",
+            params![key, request.to_string()])?;
+    }
     for (pos, img) in turn.images.iter().enumerate() {
         let digest = store_blob(tx, &img.data)?;
         tx.execute(
@@ -250,12 +254,12 @@ pub(super) fn save_direct_pending_turn(tx: &Transaction<'_>, direct_id: CommandI
 
 pub(super) fn load_direct_pending_turn(db: &Connection, direct_id: CommandId) -> Result<Option<super::directs::Turn>> {
     let key = direct_id.to_string();
-    let header: Option<(Vec<u8>, bool)> = db.query_row(
-        "SELECT prompt_utf8,mcps_pinned FROM direct_pending_turns WHERE direct_id=$1",
+    let header: Option<(Vec<u8>, bool, Option<String>)> = db.query_row(
+        "SELECT prompt_utf8,mcps_pinned,prompt_request_id FROM direct_pending_turns WHERE direct_id=$1",
         [&key],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ).optional()?;
-    let Some((prompt_bytes, mcps_pinned)) = header else { return Ok(None); };
+    let Some((prompt_bytes, mcps_pinned, request_id)) = header else { return Ok(None); };
     let prompt = String::from_utf8(prompt_bytes).map_err(|_| StoreError::Internal)?;
     let mut images = Vec::new();
     let mut files = Vec::new();
@@ -303,7 +307,8 @@ pub(super) fn load_direct_pending_turn(db: &Connection, direct_id: CommandId) ->
     } else {
         None
     };
-    Ok(Some(super::directs::Turn { prompt, images, files, mcps }))
+    let request_id = request_id.map(|id| id.parse()).transpose().map_err(|_| StoreError::Internal)?;
+    Ok(Some(super::directs::Turn { request_id, prompt, images, files, mcps }))
 }
 
 // ---- Draft Resets ----
@@ -361,10 +366,10 @@ pub(super) fn save_draft_reset(tx: &Transaction<'_>, runner: RunnerId, d: &Draft
 }
 
 // ---- Session Prompt Queue ----
-pub(super) fn insert_queued_prompt(tx: &Transaction<'_>, command_id: CommandId, body: &PromptSession) -> Result<u64> {
+pub(super) fn insert_queued_prompt(tx: &Transaction<'_>, command_id: CommandId, body: &PromptSession, deferred_direct: Option<CommandId>) -> Result<u64> {
     let seq: u64 = tx.query_row(
-        "INSERT INTO session_prompt_queue(command_id,request_id,prompt_utf8) VALUES($1,$2,$3) RETURNING sequence",
-        params![command_id.to_string(), body.request_id.to_string(), body.prompt.as_bytes()],
+        "INSERT INTO session_prompt_queue(command_id,request_id,prompt_utf8,deferred_direct_id) VALUES($1,$2,$3,$4) RETURNING sequence",
+        params![command_id.to_string(), body.request_id.to_string(), body.prompt.as_bytes(), deferred_direct.map(|id| id.to_string())],
         |r| r.get(0),
     )?;
     for (pos, img) in body.images.iter().enumerate() {
@@ -387,10 +392,21 @@ pub(super) fn insert_queued_prompt(tx: &Transaction<'_>, command_id: CommandId, 
 pub(super) fn poll_queued_prompt(db: &Connection, command_id: CommandId, after: u64) -> Result<Option<QueuedSessionPrompt>> {
     let row: Option<(u64, String, Vec<u8>)> = db.query_row(
         "SELECT sequence,request_id,prompt_utf8 FROM session_prompt_queue
-         WHERE command_id=$1 AND sequence>$2 ORDER BY sequence NULLS FIRST LIMIT 1",
+         WHERE command_id=$1 AND sequence>$2 AND deferred_direct_id IS NULL ORDER BY sequence NULLS FIRST LIMIT 1",
         params![command_id.to_string(), after],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ).optional()?;
+    load_queued_prompt(db, row)
+}
+
+pub(super) fn next_direct_prompt(db: &Connection, direct: CommandId) -> Result<Option<QueuedSessionPrompt>> {
+    let row = db.query_row("SELECT sequence,request_id,prompt_utf8 FROM session_prompt_queue
+         WHERE deferred_direct_id=$1 ORDER BY sequence LIMIT 1", [direct.to_string()],
+         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+    load_queued_prompt(db, row)
+}
+
+fn load_queued_prompt(db: &Connection, row: Option<(u64, String, Vec<u8>)>) -> Result<Option<QueuedSessionPrompt>> {
     let Some((sequence, req_id, prompt_bytes)) = row else { return Ok(None); };
     let mut images = Vec::new();
     let mut files = Vec::new();
@@ -417,10 +433,20 @@ pub(super) fn poll_queued_prompt(db: &Connection, command_id: CommandId, after: 
     }))
 }
 
+pub(super) fn remove_direct_prompts(tx: &Transaction<'_>, direct: CommandId, sequence: Option<u64>) -> Result<()> {
+    let key = direct.to_string();
+    let mut statement = tx.prepare("DELETE FROM session_prompt_queue_attachments WHERE sequence IN
+        (SELECT sequence FROM session_prompt_queue WHERE deferred_direct_id=$1 AND ($2::bigint IS NULL OR sequence=$2))
+        RETURNING blob_digest")?;
+    let digests = statement.query_map(params![key, sequence], |r| r.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+    tx.execute("DELETE FROM session_prompt_queue WHERE deferred_direct_id=$1 AND ($2::bigint IS NULL OR sequence=$2)", params![key, sequence])?;
+    super::relational::collect_input_blobs(tx, digests)
+}
+
 pub(super) fn purge_queued_prompt_inputs(tx: &Transaction<'_>, command_id: CommandId) -> Result<()> {
     let mut stmt = tx.prepare(
         "DELETE FROM session_prompt_queue_attachments
-         WHERE sequence IN (SELECT sequence FROM session_prompt_queue WHERE command_id=$1)
+         WHERE sequence IN (SELECT sequence FROM session_prompt_queue WHERE command_id=$1 AND deferred_direct_id IS NULL)
          RETURNING blob_digest",
     )?;
     let digests = stmt.query_map([command_id.to_string()], |r| r.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;

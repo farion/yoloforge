@@ -4889,7 +4889,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean changed=reply==null?next!=null:next==null||!next.version().equals(reply.question.version());
             if(changed){
                 OpenCodeQuestion.Reply previous=reply;
-                saveReplyDraft();reply=null;
+                saveReplyDraft();reply=null;directPromptInsteadOfAnswer=false;
                 if(next!=null){
                     JSONObject draft=null;
                     try{if(questionOpen(next.row()))draft=vault.get(replyDraftKey(next));}catch(Exception e){android.util.Log.w("YoloForge","Could not read question draft",e);}
@@ -4923,11 +4923,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 replyTabs.get(i).setText((c.valid()?"Bereit":c.required()||c.started()?"Offen":"Optional")+" · "+c.title());
             }
         }
+        private boolean directPromptInsteadOfAnswer;
         private void renderReplyControls(){
-            String key=reply==null?"":reply.question.version()+":"+reply.index+":"+replyLocked();
+            boolean directQueue=new IntentFlow(snapshot).directPromptQueue(direct);
+            String key=reply==null?"":reply.question.version()+":"+reply.index+":"+replyLocked()+":"+directQueue+":"+directPromptInsteadOfAnswer;
             if(key.equals(replyControlsKey))return;
             replyControlsKey=key;replyControls.removeAllViews();replyTabs.clear();
             if(reply==null)return;
+            if(directQueue){
+                Button toggle=FactoryStyle.button(MainActivity.this,directPromptInsteadOfAnswer?"Zur Frage":"Prompt schreiben",false);
+                toggle.setOnClickListener(v->{
+                    saveReplyDraft();directPromptInsteadOfAnswer=!directPromptInsteadOfAnswer;
+                    renderReplyControls();updateReplyComposer();
+                });
+                replyControls.addView(toggle);
+                if(directPromptInsteadOfAnswer)return;
+            }
             OpenCodeQuestion.Reply current=reply;
             if(current.multi()){
                 var scrollTabs=new android.widget.HorizontalScrollView(MainActivity.this);
@@ -4994,7 +5005,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return null;
         }
         private void updateReplyComposer(){
-            if(reply==null){
+            if(reply==null||directPromptInsteadOfAnswer&&new IntentFlow(snapshot).directPromptQueue(direct)){
                 if(editor!=null){editor.leaveAnswerMode();showNormalPrompt();}
                 return;
             }
@@ -5058,11 +5069,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean preparationFailed=open&&direct.optBoolean("preparation_failed");
             if(preparationFailed&&(info==null||info.getVisibility()!=View.VISIBLE)){
                 if(info==null){info=column();info.setPadding(dp(14),dp(14),dp(14),dp(8));page.addView(info,0);info.addView(label(MainActivity.this,
-                    "Die Vorbereitung ist fehlgeschlagen. Sende den Prompt erneut, um sie zu wiederholen.",14,MUTED));}
+                     flow.directPromptQueue(direct)?"Die Vorbereitung ist fehlgeschlagen. Ein neuer Prompt stößt die Vorbereitung erneut an. Eingereihte Prompts bleiben erhalten."
+                         :"Die Vorbereitung ist fehlgeschlagen. Sende den Prompt erneut, um sie zu wiederholen.",14,MUTED));}
                 info.setVisibility(View.VISIBLE);
             }else if(!preparationFailed&&info!=null)info.setVisibility(View.GONE);
             String path="/v1/directs/"+directId+"/prompt",root=IntentFlow.root(run);
-            boolean queued=flow.nativePromptQueue(run);
+            boolean directQueue=flow.directPromptQueue(direct);
+            boolean queued=!directQueue&&flow.nativePromptQueue(run);
             boolean pinned=!direct.isNull("selection");
             if(directTrash!=null)actionAvailability(directTrash,directActionBlocker(flow,"direct-delete-v1"),"Direct löschen");
             if(directArchive!=null){
@@ -5073,8 +5086,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(pinned&&editor!=null)editor.selection=null;
             if(pinned||editor!=null)updateEditor(path,open?(queued?queuedPromptPath(root):path):null,
                 !online?"Keine Verbindung zur Factory."
-                :flow.promptQuestionBlocker(run)!=null?flow.promptQuestionBlocker(run)
-                :!queued&&IntentFlow.live(run)?"In dieser Session läuft noch ein Auftrag.":null);
+                 :!directQueue&&flow.promptQuestionBlocker(run)!=null?flow.promptQuestionBlocker(run)
+                 :!directQueue&&!queued&&IntentFlow.live(run)?"In dieser Session läuft noch ein Auftrag.":null);
         }
         private String directActionBlocker(IntentFlow flow,String capability){
             if(!online)return "Keine Verbindung zur Factory.";
@@ -5142,7 +5155,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 SentSessionPrompt sent=entry.getValue();
                 boolean awaitingSnapshot=editor!=null&&editor.key.equals(sent.draftKey())
                     &&flow.find("commands",sent.command())==null&&!sent.command().equals(IntentFlow.field(deferred,"id"));
-                awaitingRun|=awaitingSnapshot;
+                awaitingRun|=awaitingSnapshot&&direct==null;
                 if(sources.contains(sent.command())||awaitingSnapshot){
                     provisional.add(sent.body());
                     JSONObject command=flow.find("commands",sent.command());
@@ -6054,10 +6067,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     live.update(new IntentFlow(snapshot),live.run,live.ticket,live.direct);
                     live.renderMessages();live.request(true);return;
                 }
-                if(path.startsWith("/v1/directs/")&&result.isNull("root_command_id"))preparingDirectPrompts.put(result.optString("id"),sent);
+                if(path.startsWith("/v1/directs/")&&new IntentFlow(snapshot).directPromptQueue(result))
+                    rememberSentPrompt(sent.optString("request_id"),key,sent,false);
+                else if(path.startsWith("/v1/directs/")&&result.isNull("root_command_id"))preparingDirectPrompts.put(result.optString("id"),sent);
                 else if(!command.isEmpty())rememberSentPrompt(command,key,sent,queued);
                 if(liveConversation!=null&&liveConversation.editor!=null){
-                    liveConversation.editor.delivered(key,sent);liveConversation.renderMessages();
+                    liveConversation.editor.delivered(key,sent);
+                    if(path.startsWith("/v1/directs/")&&result.optString("id").equals(liveConversation.directId)
+                        &&liveConversation.direct!=null&&liveConversation.direct.isNull("selection")){
+                        liveConversation.direct=result;
+                        liveConversation.updateDirect(new IntentFlow(snapshot));
+                    }
+                    liveConversation.renderMessages();
                 }
                 if(generation==started){
                     if(liveConversation!=null)liveConversation.requestSnapshot();else refresh();

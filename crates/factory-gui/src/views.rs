@@ -3403,10 +3403,23 @@ impl App {
                 .show_separator_line(false)
                 .frame(egui::Frame::new().inner_margin(egui::Margin { bottom: 8, ..egui::Margin::ZERO }))
                 .show_inside(ui, |ui| {
-                     let direct_prompt = direct.as_ref().and_then(|direct| {
-                          crate::directs::tab_controls(ui, self, index, direct, prompt_blocked, &mut footer)
-                     });
-                       if let Some(question) = composer_question {
+                      let direct_queue = direct.as_ref().is_some_and(|d| self.snapshot.as_deref().is_some_and(|s|
+                          crate::directs::durable_prompt_queue(s, d)));
+                      let mut answering = composer_question.is_some();
+                      if let Some(question) = composer_question.filter(|_| direct_queue) {
+                          let mode = panel_id.with((question.id, "queue-while-answering"));
+                          answering = !ui.ctx().data(|d| d.get_temp::<bool>(mode).unwrap_or_default());
+                          let label = if answering { crate::tr!("Prompt schreiben") } else { crate::tr!("Zur Frage") };
+                          if design::button(ui, egui::Button::new(label), None).clicked() {
+                              answering = !answering;
+                              ui.ctx().data_mut(|d| d.insert_temp(mode, !answering));
+                          }
+                      }
+                      let direct_prompt = direct.as_ref().and_then(|direct| {
+                           crate::directs::tab_controls(ui, self, index, direct,
+                               if direct_queue { answering } else { prompt_blocked }, &mut footer)
+                      });
+                        if let Some(question) = composer_question.filter(|_| answering) {
                            ui.push_id(root, |ui| crate::dialogs::session_question_prompt(ui, self, root, question, &mut footer));
                        } else if let Some(agent) = factory_agent {
                            egui::Frame::new().fill(design::HOVER_FILL)

@@ -46,7 +46,8 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
     let prepare = store.prompt_direct(direct.id, first.clone()).unwrap().current_command_id.unwrap();
     assert!(store.delete_direct(direct.id, DeleteDirect {request_id:RequestId::new()}).is_err());
     assert_eq!(store.prompt_direct(direct.id, first.clone()).unwrap().current_command_id, Some(prepare));
-    assert!(store.prompt_direct(direct.id, PromptDirect { request_id: RequestId::new(), ..first }).is_err());
+    assert!(store.prompt_direct(direct.id, PromptDirect { request_id: RequestId::new(), ..first }).is_err(),
+        "A follow-up cannot change the Direct's pinned settings");
     let archive = |archived| SetDirectArchived { request_id: RequestId::new(), archived };
     drop(store);
     let store = Store::open_test(&path).unwrap();
@@ -208,6 +209,57 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
     }).unwrap();
     assert_eq!(next.root_command_id, Some(agent.id));
     assert_ne!(next.current_command_id, Some(agent.id));
+
+    let active = store.pending(runner).unwrap().pop().unwrap();
+    let follow = |text: &str| PromptDirect { request_id: RequestId::new(), prompt: text.into(),
+        selection: None, images: vec![], files: vec![] };
+    let a = follow("Queued while the next turn is pending");
+    let b = follow("Queued after the native queue is sealed");
+    assert_eq!(store.prompt_direct(direct.id, a.clone()).unwrap().current_command_id, Some(active.id));
+    store.acknowledge(runner, active.id, ack()).unwrap();
+    assert!(store.poll_session_prompt_queue(runner, active.id, SessionPromptQueuePoll {
+        ownership_epoch: active.ownership_epoch, after: 0, seal: true,
+    }).unwrap().is_none(), "Deferred Direct prompts are not part of the current native turn");
+    store.prompt_direct(direct.id, b.clone()).unwrap();
+    store.prompt_direct(direct.id, a.clone()).unwrap();
+    drop(store);
+    let store = Store::open_test(&path).unwrap();
+    let finish_turn = |turn: &RunnerCommand| {
+        store.report_archive(runner, turn.id, ReportArchive { ownership_epoch: turn.ownership_epoch,
+            batch: ArchiveBatch { session_id: turn.session_id(), revision: 1, captured_unix_ms: 1,
+                final_scan_complete: true, messages: vec![] },
+        }).unwrap();
+        let mut result = complete();
+        result.result = CommandOutput::Agent { agent: AgentProgress { session_id: turn.session_id(),
+            message_id: agent_message_id(turn.id), phase: AgentPhase::Succeeded,
+            summary: format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}"),
+        }};
+        store.complete(runner, turn.id, result).unwrap();
+    };
+    finish_turn(&active);
+    for submitted in [a, b] {
+        let pending = store.pending(runner).unwrap();
+        assert_eq!(pending.len(), 1);
+        let turn = &pending[0];
+        assert_eq!(turn.id, prompt_command_id(submitted.request_id));
+        assert_eq!(turn.session_root(), agent.id);
+        assert_eq!(turn.agent_spec.as_ref().unwrap().prompt, submitted.prompt);
+        store.acknowledge(runner, turn.id, ack()).unwrap();
+        finish_turn(turn);
+    }
+    assert!(store.pending(runner).unwrap().is_empty());
+
+    let another = store.create_direct(CreateDirect { request_id: RequestId::new(), project_id: project.id }).unwrap();
+    let prepare = store.prompt_direct(another.id, PromptDirect {
+        selection: Some(DirectSelection { runner_id: runner, model: None, optional_mcps: None }),
+        ..follow("Start preparing a new workspace")
+    }).unwrap().current_command_id;
+    assert!(prepare.is_some());
+    for prompt in ["First follow-up during preparation", "Second follow-up during preparation"] {
+        let accepted = store.prompt_direct(another.id, follow(prompt)).unwrap();
+        assert_eq!(accepted.current_command_id, prepare);
+        assert!(accepted.root_command_id.is_none());
+    }
 }
 
 #[test]

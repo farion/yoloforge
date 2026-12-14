@@ -42,6 +42,8 @@ pub(super) fn session_titles(tx: &Transaction<'_>, ids: Option<&[String]>) -> Re
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Turn {
+    #[serde(default)]
+    pub request_id: Option<RequestId>,
     pub prompt: String,
     pub images: Vec<PromptImage>,
     pub files: Vec<PromptFile>,
@@ -86,25 +88,40 @@ impl Store {
                 return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
             }
             tx.execute("UPDATE directs SET deleted=true WHERE id=$1", [id.to_string()])?;
+            super::workflow_storage::remove_direct_prompts(tx, id, None)?;
+            super::workflow_storage::clear_direct_pending_turn(tx, id)?;
             event(tx, "direct.deleted", id.to_string(), &direct)?;
             Ok(direct)
         })
     }
 
     pub(crate) fn prompt_direct_with_runner_support(&self, id: CommandId, body: PromptDirect, runner_supports_directs: bool) -> Result<Direct> {
-        self.mutate(body.request_id, &format!("direct.prompt/{id}"), &body, |tx| {
+        let result = self.mutate(body.request_id, &format!("direct.prompt/{id}"), &body, |tx| {
             let mut direct = load(tx, id)?;
-            if direct.state == DirectState::Archived || busy(tx, &direct)? {
+            if direct.state == DirectState::Archived || (direct.release_agent && busy(tx, &direct)?) {
                 return Err(StoreError::WorkConflict);
             }
             direct.state = DirectState::Open;
             validate_turn(&body)?;
             let project = project(tx, direct.project_id)?;
-            if project.paused {
-                return Err(StoreError::WorkConflict);
-            }
             if direct.selection.is_some() != body.selection.is_none() {
                 return Err(StoreError::Invalid("Direct settings can only be set on the first prompt"));
+            }
+            if !direct.release_agent && tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
+                [prompt_command_id(body.request_id).to_string()], |r| r.get::<_, bool>(0))? {
+                return Err(StoreError::RequestConflict);
+            }
+            if let Some(current) = direct.current_command_id.filter(|_| !direct.release_agent) {
+                let input = PromptSession { request_id: body.request_id, prompt: body.prompt.clone(),
+                    images: body.images.clone(), files: body.files.clone() };
+                super::workflow_storage::insert_queued_prompt(tx, current, &input, Some(id))?;
+                advance(tx, &mut direct)?;
+                save(tx, &direct)?;
+                event(tx, "direct.prompted", id.to_string(), &direct)?;
+                return Ok(direct);
+            }
+            if direct.release_agent && project.paused {
+                return Err(StoreError::WorkConflict);
             }
             let mut pinned_mcps = None;
             if let Some(selection) = &body.selection {
@@ -154,23 +171,22 @@ impl Store {
                     optional_mcps: Some(optional),
                 });
             }
-            if direct.preparation_failed {
+            if direct.release_agent && direct.preparation_failed {
                 if let Some(old) = super::workflow_storage::load_direct_pending_turn(tx, id)? {
                     pinned_mcps = old.mcps;
                 }
             }
             if direct.release_agent && direct.root_command_id.is_some() {
-                let previous=super::command_storage::load(tx,direct.current_command_id.ok_or(StoreError::WorkConflict)?)?;
-                if release_protocol::unsent_agent_turn(&previous)
-                    && previous.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_none())
-                {
-                    // The initial workspace preflight failed before a native session
-                    // could be created. Preserve the chosen configuration, not a dead root.
-                    pinned_mcps = Some(McpProfile::from_agent(previous.agent_spec.as_ref().ok_or(StoreError::Internal)?));
-                    direct.root_command_id = None;
+                let previous = super::command_storage::load(tx, direct.current_command_id.ok_or(StoreError::WorkConflict)?)?;
+                if release_protocol::unsent_agent_turn(&previous) {
+                    if let Some(spec) = previous.agent_spec.as_ref().filter(|spec| spec.continuation.is_none()) {
+                        pinned_mcps = Some(McpProfile::from_agent(spec));
+                        direct.root_command_id = None;
+                    }
                 }
             }
-            let turn = Turn { prompt: body.prompt.clone(), images: body.images.clone(), files: body.files.clone(), mcps: pinned_mcps };
+            let turn = Turn { request_id: (!direct.release_agent).then_some(body.request_id), prompt: body.prompt.clone(),
+                images: body.images.clone(), files: body.files.clone(), mcps: pinned_mcps };
             let stream_id = direct.stream_id.ok_or(StoreError::Internal)?;
             if direct.root_command_id.is_none() {
                 let owner = super::work::stream(tx, stream_id)?;
@@ -187,7 +203,9 @@ impl Store {
             save(tx, &direct)?;
             event(tx, "direct.prompted", id.to_string(), &direct)?;
             Ok(direct)
-        })
+        });
+        if result.is_ok() { self.wake_scheduler(); }
+        result
     }
 
     pub fn set_direct_archived(&self, id: CommandId, body: SetDirectArchived) -> Result<Direct> {
@@ -447,7 +465,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     } else { prompt.into() };
     let original = (prompt != user_prompt).then_some(user_prompt);
     let mut command = Store::enqueue_with_pins(tx, stream_id, &EnqueueCommand {
-        request_id: RequestId::new(),
+        request_id: turn.request_id.unwrap_or_default(),
         expected_revision: owner.revision,
         kind: CommandKind::RunAgent,
         prompt: Some(prompt),
@@ -461,6 +479,93 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     direct.current_command_id = Some(command.id);
     direct.preparation_failed = false;
     Ok(())
+}
+
+/// Retry admission on the scheduler as well as on completion. Pauses and
+/// temporarily unavailable integrations must not discard an accepted prompt.
+pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
+    let mut statement = tx.prepare("SELECT d.id FROM directs d JOIN commands c ON c.id=d.current_command_id
+        JOIN active_projects p ON p.id=d.project_id
+        WHERE NOT d.deleted AND d.state!='archived' AND NOT p.paused AND c.state IN ('succeeded','failed')
+        AND (EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
+            OR (c.kind='prepare_workspace' AND c.state='succeeded' AND EXISTS
+                (SELECT 1 FROM direct_pending_turns t WHERE t.direct_id=d.id)))")?;
+    let ids = statement.query_map([], |r| r.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+    for id in ids {
+        let mut direct = load(tx, id.parse().map_err(|_| StoreError::Internal)?)?;
+        if advance(tx, &mut direct)? {
+            save(tx, &direct)?;
+            event(tx, "direct.state", id, &direct)?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum NextPrompt { Wait, RetryPreparation, StartFirst, StartFollowup }
+
+fn next_prompt(kind: CommandKind, state: CommandState, retry: bool) -> NextPrompt {
+    match (kind, state) {
+        (_, CommandState::Pending | CommandState::Accepted) => NextPrompt::Wait,
+        (CommandKind::PrepareWorkspace, CommandState::Succeeded) => NextPrompt::StartFirst,
+        (CommandKind::PrepareWorkspace, CommandState::Failed) if retry => NextPrompt::RetryPreparation,
+        (CommandKind::RunAgent, _) => NextPrompt::StartFollowup,
+        _ => NextPrompt::Wait,
+    }
+}
+
+fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool> {
+    use super::workflow_storage as storage;
+    if direct.state == DirectState::Archived || busy(tx, direct)? { return Ok(false); }
+    if tx.query_row("SELECT paused FROM active_projects WHERE id=$1",
+        [direct.project_id.to_string()], |r| r.get::<_, bool>(0))? { return Ok(false); }
+    let current = super::command_storage::load(tx, direct.current_command_id.ok_or(StoreError::Internal)?)?;
+    // At most one replacement preparation per batch. A second failed
+    // preparation needs a new prompt before trying the same workspace again.
+    let retry_preparation = current.kind == CommandKind::PrepareWorkspace && current.state == CommandState::Failed
+        && tx.query_row("SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE deferred_direct_id=$1 AND command_id=$2)",
+            params![direct.id.to_string(), current.id.to_string()], |r| r.get::<_, bool>(0))?;
+    let mut next = direct.clone();
+    tx.execute_batch("SAVEPOINT direct_admit")?;
+    let result = (|| {
+        match next_prompt(current.kind, current.state, retry_preparation) {
+            NextPrompt::Wait => return Ok(false),
+            NextPrompt::RetryPreparation => {
+                let owner = super::work::stream(tx, current.stream_id)?;
+                let prepare = Store::enqueue_role(tx, owner.id, &EnqueueCommand {
+                    request_id: RequestId::new(), expected_revision: owner.revision,
+                    kind: CommandKind::PrepareWorkspace, prompt: None,
+                }, None, role(&next))?;
+                next.current_command_id = Some(prepare.id);
+                next.preparation_failed = false;
+            }
+            NextPrompt::StartFirst => {
+                let Some(turn) = storage::load_direct_pending_turn(tx, next.id)? else { return Ok(false); };
+                enqueue_turn(tx, &mut next, turn)?;
+                storage::clear_direct_pending_turn(tx, next.id)?;
+            }
+            NextPrompt::StartFollowup => {
+                let Some(QueuedSessionPrompt { sequence, input }) = storage::next_direct_prompt(tx, next.id)? else { return Ok(false); };
+                let turn = Turn { request_id: Some(input.request_id), prompt: input.prompt,
+                    images: input.images, files: input.files, mcps: None };
+                enqueue_turn(tx, &mut next, turn)?;
+                storage::remove_direct_prompts(tx, next.id, Some(sequence))?;
+            }
+        }
+        Ok(true)
+    })();
+    match result {
+        Ok(started) => {
+            tx.execute_batch("RELEASE direct_admit")?;
+            if started { *direct = next; }
+            Ok(started)
+        }
+        Err(StoreError::Invalid(_) | StoreError::WorkConflict) => {
+            tx.execute_batch("ROLLBACK TO direct_admit; RELEASE direct_admit")?;
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
@@ -480,23 +585,6 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
     }
     if command.kind == CommandKind::PrepareWorkspace {
         direct.preparation_failed = true;
-        if command.state == CommandState::Succeeded && direct.state != DirectState::Archived {
-            if let Some(turn) = super::workflow_storage::load_direct_pending_turn(tx, direct.id)? {
-                // Settings can be revoked while the workspace is preparing. Do not
-                // roll back a valid runner receipt if the queued turn now fails admission.
-                tx.execute_batch("SAVEPOINT direct_start")?;
-                match enqueue_turn(tx, &mut direct, turn) {
-                    Ok(()) => tx.execute_batch("RELEASE direct_start")?,
-                    Err(StoreError::Invalid(_) | StoreError::WorkConflict) => {
-                        tx.execute_batch("ROLLBACK TO direct_start; RELEASE direct_start")?;
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-        }
-        if !direct.preparation_failed {
-            super::workflow_storage::clear_direct_pending_turn(tx, direct.id)?;
-        }
     }
     if direct.release_agent && matches!(&command.result, Some(CommandOutput::Agent { agent })
         if agent.phase == AgentPhase::Failed
@@ -511,9 +599,9 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
                     .and_then(|text| text.strip_prefix("\n\n")).unwrap_or(&spec.prompt)
             } else { &spec.prompt }
         });
-        let turn = Turn { prompt: prompt.into(), images: spec.images.clone(), files: spec.files.clone(),
+        let turn = Turn { request_id: None, prompt: prompt.into(), images: spec.images.clone(), files: spec.files.clone(),
             mcps: Some(McpProfile { local: spec.local_mcps.clone(), remote: spec.remote_mcps.clone() }) };
-        let fallback_turn = Turn { prompt: turn.prompt.clone(), images: turn.images.clone(), files: turn.files.clone(), mcps: turn.mcps.clone() };
+        let fallback_turn = Turn { request_id: None, prompt: turn.prompt.clone(), images: turn.images.clone(), files: turn.files.clone(), mcps: turn.mcps.clone() };
         direct.root_command_id = None;
         tx.execute_batch("SAVEPOINT release_agent_reopen")?;
         match enqueue_turn(tx, &mut direct, turn) {
@@ -525,6 +613,9 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
             }
             Err(e) => return Err(e),
         }
+    }
+    if !direct.release_agent || command.kind == CommandKind::PrepareWorkspace {
+        advance(tx, &mut direct)?;
     }
     save(tx, &direct)?;
     event(tx, "direct.state", direct.id.to_string(), &direct)?;
@@ -571,4 +662,21 @@ fn stateless_direct_archiving_requires_an_idle_manual_session_and_is_idempotent(
     assert_eq!(requested_archive_state(Archiving, false, false, false).unwrap(), Open);
     assert_eq!(requested_archive_state(Open, false, false, false).unwrap(), Open);
     assert!(requested_archive_state(Archived, false, false, false).is_err());
+}
+
+#[test]
+fn stateless_direct_queue_only_admits_after_the_current_turn() {
+    use CommandKind::*;
+    use CommandState::*;
+    use NextPrompt::*;
+    for kind in [PrepareWorkspace, RunAgent] {
+        for state in [Pending, Accepted] {
+            assert_eq!(next_prompt(kind, state, true), Wait);
+        }
+    }
+    assert_eq!(next_prompt(PrepareWorkspace, Succeeded, true), StartFirst);
+    assert_eq!(next_prompt(PrepareWorkspace, Failed, false), Wait);
+    assert_eq!(next_prompt(PrepareWorkspace, Failed, true), RetryPreparation);
+    assert_eq!(next_prompt(RunAgent, Succeeded, false), StartFollowup);
+    assert_eq!(next_prompt(RunAgent, Failed, false), StartFollowup);
 }

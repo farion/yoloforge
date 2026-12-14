@@ -228,6 +228,10 @@ pub(crate) fn busy(s: &Snapshot, direct: &Direct) -> bool {
         .is_none_or(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted)))
 }
 
+pub(crate) fn durable_prompt_queue(s: &Snapshot, direct: &Direct) -> bool {
+    !direct.release_agent && direct.state != DirectState::Archived && server_supports(s, PROMPT_QUEUE_CAPABILITY)
+}
+
 fn lifecycle_pending(app: &App, direct: &Direct) -> bool {
     let path = format!("/v1/directs/{}",direct.id);
     pending(app,&path) || pending(app,&format!("{path}/archive")) || pending(app,&format!("{path}/prompt"))
@@ -374,7 +378,8 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
     let busy = busy(&s,direct);
     let selection = initial_choices(None, app, index, direct);
     let blocked = design::pending(lifecycle_pending(app, direct))
-        .or((busy && !direct.root_command_id.is_some_and(|root| app.native_prompt_queue(root)))
+        .or((busy && !durable_prompt_queue(&s, direct)
+            && !direct.root_command_id.is_some_and(|root| app.native_prompt_queue(root)))
             .then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
         .or((direct.selection.is_none() && selection.is_none()).then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")));
     if direct.selection.is_none() {
