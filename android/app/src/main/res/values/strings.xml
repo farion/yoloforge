@@ -1,4 +1,8 @@
 <resources>
+    <string name="project_agent_steerable">Direkt steuerbar</string>
+    <string name="project_agent_direct_description">Zeigt die Directs dieses Projekts.</string>
+    <string name="project_agent_ready">Bereit</string>
+    <string name="project_agent_offline">Offline</string>
     <string name="milestone_queued">Eingereiht</string>
     <string name="milestone_implemented">Implementiert</string>
     <string name="milestone_reviewed">Gereviewed</string>

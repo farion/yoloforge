@@ -2032,6 +2032,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         section=Section.ACTIVITY;
         sectionScreen("Agenten");
         LinearLayout cards=column();page.addView(cards);
+        ProjectAgent direct=new ProjectAgent("direct","Direct",R.drawable.ic_terminal_window,getString(R.string.project_agent_direct_description));
+        ProjectAgentStatus status=new ProjectAgentStatus(getString(online?R.string.project_agent_ready:R.string.project_agent_offline),online?GREEN:MUTED);
+        addAgentCard(page,direct,status,online?GREEN:LINE,false,null,this::sessionList);
         String project=projectId;
         int started=generation;
         renderProjectAgents(project,started,cards,null);
@@ -2093,7 +2096,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         title.setIncludeFontPadding(false);
         title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
         truncate(title);title.setTooltipText(role.name());
+        title.setOnClickListener(v->card.performClick());title.setFocusable(false);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        boolean steerable=IntentFlow.factoryAgentName(role.key()).isEmpty();
+        if(steerable){
+            ImageView keyboard=icon(R.drawable.ic_keyboard,TEXT);
+            keyboard.setTooltipText(getString(R.string.project_agent_steerable));
+            keyboard.setOnClickListener(v->card.performClick());keyboard.setFocusable(false);
+            var keyboardParams=new LinearLayout.LayoutParams(dp(18),dp(18));
+            keyboardParams.setMarginStart(dp(8));header.addView(keyboard,keyboardParams);
+        }
         card.addView(header,new LinearLayout.LayoutParams(-1,-2));
         TextView badge=intentCardStatusPill(this,"",status.label(),status.color());
         var badgeParams=new LinearLayout.LayoutParams(-2,-2);
@@ -2104,7 +2116,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         var descriptionParams=new LinearLayout.LayoutParams(-1,-2);
         descriptionParams.topMargin=dp(4);card.addView(description,descriptionParams);
 
-        String accessibility=role.name()+". "+status.label()+". "+role.description();
+        String accessibility=role.name()+". "+(steerable?getString(R.string.project_agent_steerable)+". ":"")+status.label()+". "+role.description();
         if(cleanup!=null){
             String pending=cleanup.optInt("pending")+" Sessions warten auf Löschung";
             card.addView(label(this,pending,FLOW_META_SIZE,MUTED));

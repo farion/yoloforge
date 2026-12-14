@@ -37,6 +37,8 @@ public final class IntentFlowTest {
         assertEquals("Supervisor",IntentFlow.factoryAgentName("supervisor"));
         assertEquals("Reviewer",IntentFlow.factoryAgentName("reviewer"));
         assertEquals("",IntentFlow.factoryAgentName("implementer"));
+        assertEquals("",IntentFlow.factoryAgentName("engineer"));
+        assertEquals("",IntentFlow.factoryAgentName("direct"));
         assertEquals("",IntentFlow.factoryAgentName("release-agent"));
     }
     @Test public void intentContextPreservesQuestionDetailsUnlessSnapshotIsNewer() throws Exception {

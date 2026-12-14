@@ -4014,7 +4014,7 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let card = |role: &'static str| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap();
     for (role, icon) in [("Orchestrator", icons::FUNNEL_SIMPLE), ("Implementer", icons::PENCIL_SIMPLE),
         ("Reviewer", icons::SHIELD_CHECK), ("Integrator", icons::PLUGS_CONNECTED), ("Memorizer", icons::TRAY),
-        ("Supervisor", icons::PULSE), ("Engineer", icons::GEAR)] {
+        ("Supervisor", icons::PULSE), ("Engineer", icons::GEAR), ("Direct", icons::TERMINAL_WINDOW)] {
         assert!(text.iter().any(|label| label == role), "missing tile: {role}");
         assert!(text.iter().any(|label| label == icon), "missing icon: {role}");
     }
@@ -4103,23 +4103,46 @@ fn agent_session_actions_are_in_the_top_right_header() {
 #[test]
 fn agents_dashboard_wraps_into_fewer_columns_at_narrow_widths() {
     let mut app = fixture();
-    crate::project_agents::set_test_data(&mut app, Default::default());
+    app.set_page(Page::ProjectActivity);
+    let project = app.settings.project;
     let ctx = app.backend.context().clone();
-    for (width, columns) in [(360.0, 1), (500.0, 2), (760.0, 3)] {
-        let _ = ctx.run(egui::RawInput {
+    let draw = |app: &mut App, width, events| {
+        ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1000.0))),
+            events,
             ..Default::default()
         }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| crate::project_agents::show(&mut app, ui));
-        });
-        let rects = ["orchestrator", "implementer", "reviewer", "merger", "memorizer", "supervisor", "engineer"]
-            .map(|role| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap());
+            egui::CentralPanel::default().show(ctx, |ui| crate::project_agents::show(app, ui));
+        })
+    };
+    let card = |role: &'static str| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap();
+    let roles = ["orchestrator", "implementer", "reviewer", "merger", "memorizer", "supervisor", "engineer", "direct"];
+    for (width, columns) in [(360.0, 1), (500.0, 2), (760.0, 3)] {
+        let output = draw(&mut app, width, vec![]);
+        let rects = roles.map(card);
         for row in rects.chunks(columns) {
             assert!(row.iter().all(|rect| rect.top() == row[0].top() && rect.right() <= width));
             assert!(row.windows(2).all(|pair| pair[0].right() < pair[1].left()));
         }
         assert!(rects[columns].top() > rects[0].bottom());
+        let keyboards: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == egui_phosphor::regular::KEYBOARD =>
+                Some(text.pos + text.galley.mesh_bounds.center().to_vec2()),
+            _ => None,
+        }).collect();
+        assert_eq!(keyboards.len(), 3);
+        let inset = f32::from(design::FLOW_CARD_INSET);
+        for role in ["implementer", "engineer", "direct"] {
+            let rect = card(role);
+            let marker = keyboards.iter().find(|&&point| rect.contains(point)).expect(role);
+            assert!((rect.right() - marker.x - inset - 9.0).abs() < 1.0);
+            assert!((marker.y - rect.top() - inset - 12.0).abs() < 1.0);
+        }
     }
+    let _ = draw(&mut app, 760.0, click_events(card("direct").center()));
+    assert_eq!(app.page(), Page::Sessions);
+    assert_eq!(app.settings.project, project);
+    assert!(app.tabs.is_empty(), "the tile opens the list, not a new session");
 }
 
 #[test]
