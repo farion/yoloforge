@@ -1,6 +1,7 @@
 package dev.yoloforge.mobile;
 
 import android.content.Context;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.text.Html;
 import android.text.SpannableString;
@@ -9,9 +10,12 @@ import android.text.style.ForegroundColorSpan;
 import android.util.JsonReader;
 import android.util.JsonToken;
 import android.view.View;
+import android.view.ViewParent;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.core.view.OneShotPreDrawListener;
 import java.io.IOException;
 import java.io.StringReader;
 import java.util.ArrayList;
@@ -731,8 +735,22 @@ final class OpenCodeTranscript {
             activityButton(toggle,caption,!open,factory||group!=null,active);
             List<String> keys=group==null?List.of(key):group.stream().map(a->"activity/"+a.key()).collect(java.util.stream.Collectors.toList());
             if(open)expanded.removeAll(keys);else expanded.addAll(keys);
+            if(!open&&group!=null)revealActivityEnd(details);
         });
         return block;
+    }
+    private static void revealActivityEnd(View details){
+        ViewParent parent=details.getParent();
+        while(parent!=null&&!(parent instanceof ScrollView))parent=parent.getParent();
+        if(!(parent instanceof ScrollView scroll))return;
+        if(scroll instanceof ConversationViewport.TranscriptScroll transcript)transcript.pauseFollowing();
+        OneShotPreDrawListener.add(details,()->{
+            if(details.getVisibility()!=View.VISIBLE)return;
+            Rect end=new Rect(0,details.getHeight(),0,details.getHeight());
+            scroll.offsetDescendantRectToMyCoords(details,end);
+            int overflow=end.bottom-(scroll.getScrollY()+scroll.getHeight()-scroll.getPaddingBottom());
+            if(overflow>0)scroll.scrollBy(0,overflow);
+        });
     }
     private void activityButton(Button toggle,String caption,boolean open,boolean plusMinus,boolean active){
         toggle.setText(caption);toggle.setContentDescription(caption+(open?" · einklappen":" · ausklappen"));

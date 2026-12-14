@@ -12319,6 +12319,55 @@ fn opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside() {
 }
 
 #[test]
+fn opening_opencode_activity_reveals_its_end_without_jumping_to_the_latest_message() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let root = snapshot.commands[0].id;
+    snapshot.commands[0].state = CommandState::Succeeded;
+    app.open_session(app.settings.project.unwrap(), root);
+    app.tabs[0].archives.insert(root, [
+        json!({"id":"tool","type":"assistant","content":(1..=3).map(|i| json!({
+            "type":"tool","name":"bash","state":{"status":"completed","input":{"command":format!("check-{i}")},
+            "output":format!("{}End of tool output {i}", "Tool output line\n".repeat(15))},
+        })).collect::<Vec<_>>()}),
+        json!({"id":"later","type":"assistant","text":format!("{}Newest message", "Later text.\n\n".repeat(6))}),
+    ].into_iter().enumerate().map(|(i, message)| Arc::new(ArchivedMessage {
+        sequence: i as u64 + 1, sample_revision: 1, captured_unix_ms: i as u64, message,
+    })).collect());
+    let ctx = app.backend.context().clone();
+    let mut time = 0.0;
+    let mut render = |app: &mut App, events| {
+        time += 1.0 / 60.0;
+        ctx.run(egui::RawInput {
+            time: Some(time), events,
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 620.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx))
+    };
+    let text_rect = |output: &egui::FullOutput, suffix: &str| output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text().ends_with(suffix) => Some(text.galley.rect.translate(text.pos.to_vec2())),
+        _ => None,
+    });
+    render(&mut app, vec![]);
+    let collapsed = render(&mut app, vec![]);
+    let click = text_rect(&collapsed, "+ 3 Befehle").expect("collapsed activity group").center();
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+    };
+    render(&mut app, vec![egui::Event::PointerMoved(click)]);
+    render(&mut app, vec![press(click, true)]);
+    render(&mut app, vec![press(click, false)]);
+    render(&mut app, vec![]);
+    let expanded = render(&mut app, vec![]);
+    let (_, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+    let end = text_rect(&expanded, "End of tool output 3").expect("expanded tool output").bottom();
+    assert!(end <= pane.bottom() && end >= pane.bottom() - 40.0, "tool end at {end}, viewport {pane:?}");
+    assert!(text_rect(&expanded, "Newest message").is_none_or(|rect| rect.top() >= pane.bottom()));
+    assert!(!app.tabs[0].follow);
+}
+
+#[test]
 fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());

@@ -3588,6 +3588,8 @@ impl App {
         let selection_id = ui.make_persistent_id(("session-transcript-selection", root, selected, show_versions));
         let mut selection = conversation::TranscriptSelection::load(ui, selection_id);
         let selecting = selection.is_some() && ui.input(|i| i.pointer.primary_down());
+        let activity_layout_id = selection_id.with("activity-layout");
+        let activity_layout = ui.data_mut(|d| d.remove_temp::<bool>(activity_layout_id)).unwrap_or_default();
         let scroll = egui::ScrollArea::vertical()
             .id_salt(("session-archive", root, integrator))
             .scroll_source(egui::scroll_area::ScrollSource {
@@ -3596,7 +3598,7 @@ impl App {
             // egui applies the stored offset even on a disabled scroll axis.
             .horizontal_scroll_offset(0.0)
             .auto_shrink([false, false])
-            .animated(!history_prepended && !jump_to_end && !selecting)
+            .animated(!history_prepended && !jump_to_end && !selecting && !activity_layout)
             .stick_to_bottom(follow && !selecting);
         let display_rows = conversation::display_rows(&rows, show_versions);
         let anchor_id = ui.make_persistent_id(("session-history-anchor", root));
@@ -3736,8 +3738,9 @@ impl App {
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-scroll"), (scroll.id, scroll.inner_rect)));
         if toggled_activity {
-            // Keep the clicked group in view instead of following a new bottom.
+            // Let the expanded group reveal its own end instead of following the transcript tail.
             self.tabs[index].follow = false;
+            ui.data_mut(|d| d.insert_temp(activity_layout_id, true));
             list.list.reset();
         }
         if selection_delta != 0.0 && (scroll.state.offset.y - scroll.inner).abs() > 0.0 {
