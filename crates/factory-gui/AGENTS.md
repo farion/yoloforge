@@ -205,6 +205,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Aufeinanderfolgende Tool-Aktivität in standardmäßig eingeklappten Gruppen
   mit Zählern anzeigen (`+` geschlossen, `-` offen). Bei Hover oder Fokus
   wird nur die graue Gruppenbeschriftung weiß; kein zusätzlicher Hintergrund.
+  Beim Aufklappen bis zum Ende der geöffneten Gruppe scrollen, falls es nicht
+  bereits sichtbar ist. Nicht ans Ende des Verlaufs springen.
   In offenen Gruppen steht jeder Tool Call als eigener, nicht einzeln
   klappbarer Block. Vor dem
   Aufruf steht `$` statt eines Pfeils. Oben/unten jeweils eine hinterlegte

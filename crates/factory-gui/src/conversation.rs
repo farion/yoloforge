@@ -502,8 +502,12 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
     let response = response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(action);
+    let reveal_end = id.with("reveal-end");
     if response.clicked() {
-        ui.data_mut(|data| data.insert_temp(id, !open));
+        ui.data_mut(|data| {
+            data.insert_temp(id, !open);
+            data.insert_temp(reveal_end, !open);
+        });
         ui.ctx().request_repaint();
     }
     if open {
@@ -522,6 +526,13 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
                 });
             }
         });
+        // Wait for the expanded layout; invisible history measurements must not consume the jump.
+        if ui.is_visible() && ui.data_mut(|data| data.remove_temp::<bool>(reveal_end)).unwrap_or_default() {
+            let overflow = ui.next_widget_position().y - ui.clip_rect().bottom();
+            if overflow > 0.0 {
+                ui.scroll_with_delta_animation(egui::vec2(0.0, -overflow), egui::style::ScrollAnimation::none());
+            }
+        }
     }
     response
 }
