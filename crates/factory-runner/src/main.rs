@@ -1082,6 +1082,8 @@ fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
             && capability != factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY
             && capability != INTENT_STATE_CAPABILITY
             && capability != factory_protocol::WORKSPACE_HEALTH_CAPABILITY
+            && capability != factory_protocol::settings_values::CAPABILITY
+            && capability != factory_protocol::project_knowledge::CAPABILITY
     });
 }
 
@@ -1089,6 +1091,12 @@ fn fit_registration_to_v018(capabilities: &mut Vec<String>) -> bool {
     if capabilities.len() <= 18 {
         return false;
     }
+    // These tools did not exist in 0.1.18. Keep recovery capabilities instead
+    // of letting newer feature advertisements exhaust that server's limit.
+    capabilities.retain(|capability|
+        capability != factory_protocol::settings_values::CAPABILITY
+            && capability != factory_protocol::project_knowledge::CAPABILITY);
+    if capabilities.len() <= 18 { return true; }
     if let Some(index)=capabilities.iter().position(|capability|capability==factory_protocol::WORKSPACE_HEALTH_CAPABILITY) {
         capabilities.remove(index);
         if capabilities.len()<=18 {return true;}
@@ -1720,6 +1728,8 @@ mod startup_identity_tests {
             assert!(capabilities.iter().any(|cap| cap == factory_protocol::project_sync::REPAIR_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == TARGET_GIT_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == MERGER_CAPABILITY));
+            assert!(capabilities.iter().any(|cap| cap == factory_protocol::settings_values::CAPABILITY));
+            assert_eq!(capabilities.iter().any(|cap| cap == factory_protocol::project_knowledge::CAPABILITY), managed);
             assert!(!capabilities.iter().any(|cap| cap == RUNNER_RESTART_CAPABILITY));
             capabilities.push(AUTOMATIC_CHECKPOINT_CAPABILITY.into());
             legacy_registration_capabilities(&mut capabilities);
