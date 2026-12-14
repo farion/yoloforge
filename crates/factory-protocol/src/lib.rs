@@ -886,6 +886,26 @@ pub struct AnswerQuestion {
     pub legacy_revision: Option<Revision>,
     pub answer: serde_json::Value,
 }
+pub const QUESTION_ANSWER_IMAGES_CAPABILITY: &str = "question-answer-images-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerQuestionWithImages {
+    pub request_id: RequestId,
+    #[serde(default, rename = "expected_revision", skip_serializing_if = "Option::is_none")]
+    pub legacy_revision: Option<Revision>,
+    pub answer: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<PromptImage>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunnerQuestion {
+    #[serde(flatten)]
+    pub question: Question,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answer_images: Vec<PromptImage>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerDelivery {

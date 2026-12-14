@@ -123,7 +123,10 @@ public class OpenCodeQuestionTest {
         reply.active().own=true;
         reply.active().text="Own answer";
         reply.active().select("yes");
+        reply.images.add(new JSONObject().put("name","answer.png").put("mime","image/png").put("data","iVBORw0KGgo="));
         var restored=new OpenCodeQuestion.Reply(question(),reply.draft());
+        assertEquals("answer.png",restored.images.get(0).getString("name"));
+        assertFalse(restored.answer().has("images"));
         assertFalse(restored.active().editable());
         assertEquals("Yes",restored.active().editorText());
         restored.active().own=true;

@@ -21110,7 +21110,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/protocol.AnswerQuestion"
+                "$ref": "#/components/schemas/protocol.AnswerQuestionWithImages"
               }
             }
           }
@@ -21356,10 +21356,15 @@
         ],
         "responses": {
           "200": {
-            "description": "Handler-specific JSON value; consult linked implementation.",
+            "description": "Success",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/protocol.RunnerQuestion"
+                  }
+                }
               }
             }
           },
@@ -32059,7 +32064,7 @@
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
-      "protocol.AnswerQuestion": {
+      "protocol.AnswerQuestionWithImages": {
         "type": "object",
         "properties": {
           "request_id": {
@@ -32075,7 +32080,13 @@
               }
             ]
           },
-          "answer": {}
+          "answer": {},
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.images.PromptImage"
+            }
+          }
         },
         "required": [
           "request_id",
@@ -33918,6 +33929,25 @@
           "name"
         ],
         "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.RunnerQuestion": {
+        "allOf": [
+          {
+            "type": "object",
+            "properties": {
+              "answer_images": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/core.images.PromptImage"
+                }
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/core.Question"
+          }
+        ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
       "protocol.RunnerRestartHold": {

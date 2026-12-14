@@ -685,8 +685,9 @@ Vorrang. Details und festgelegte Quellversion: `vendor/sdl3-sys/YOLOFORGE-PATCH.
   auf OpenCode-Steering um: OpenCode kann ihn im laufenden Turn berücksichtigen,
   ohne den Turn abzubrechen. Andere Prompts bleiben normal eingereiht.
 - Automatische Verteilung oder eine konkrete bestehende Arbeitssession auswählen.
-- Bilder und Dateien über Dateiauswahl oder Drag-and-drop hinzufügen; Bilder auch
-  aus der Zwischenablage. Anhänge können vor dem Senden entfernt werden.
+- Bilder und Dateien über die Büroklammer neben „Senden“ oder per Drag-and-drop
+  hinzufügen; Bilder auch aus der Zwischenablage. Das gilt auch für Folgeprompts
+  in „Warten auf Abnahme“. Anhänge können vor dem Senden entfernt werden.
 - Grenzen: vier Bilder mit zusammen 4 MiB sowie 16 weitere Dateien mit zusammen
   4 MiB. Factory hat keine separate Längenbegrenzung für den Prompt und kürzt ihn
   nicht. Die Größenlimits für HTTP-Anfragen und das Kontextlimit des Modells gelten weiterhin.
@@ -721,6 +722,10 @@ Formularfelder, Auswahloptionen, Beschreibungen und Berechtigungen. Antworten
 werden vorab validiert und anschließend je Frage zugestellt. Das ist keine
 atomare externe Sammelantwort: Bestätigung, Fehler und Zustellung bleiben pro
 Teilfrage sichtbar. Bereits bestätigte Antworten werden nicht erneut abgeschickt.
+Für native OpenCode-Rückfragen lassen sich über die Büroklammer bis zu vier
+Bilder (insgesamt 4 MiB) auswählen und einzeln entfernen. Ein kompatibler Runner
+stellt sie zuerst als Nachricht in dieselbe Session ein und sendet anschließend
+die Antwort unverändert über das native Formular.
 
 Bei geänderter Frage lassen sich der aktuelle Stand und die erhaltenen eigenen
 Eingaben ausdrücklich prüfen. Frage- und Aufgabenentwürfe werden privat lokal

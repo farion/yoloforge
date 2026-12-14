@@ -126,6 +126,28 @@ async fn confirmed_form_answer(api: &OpenCodeClient, q: &Question) -> bool {
         && q.answer.as_ref() == state.get("answer")
 }
 
+const FORM_IMAGES_TEXT: &str = "Images accompanying the user's answer to an OpenCode form.";
+
+async fn admit_form_images(api: &OpenCodeClient, session: &str, id: &str, images: &[PromptImage]) -> Result<()> {
+    let inbox = api.session_items(session, "inbox").await?;
+    let pending = inbox.as_array().and_then(|items| items.iter().find(|item| item["id"] == id));
+    let message = if pending.is_none() { api.message(session, id).await? } else { None };
+    let payload = if let Some(item) = pending {
+        anyhow::ensure!(item["type"] == "user" && item["delivery"] == "steer", "Unexpected form image inbox item");
+        Some(&item["payload"])
+    } else if let Some(message) = &message {
+        anyhow::ensure!(message["type"] == "user", "Unexpected form image message");
+        Some(message)
+    } else { None };
+    if let Some(payload) = payload {
+        anyhow::ensure!(payload["text"] == FORM_IMAGES_TEXT
+            && payload["metadata"]["factory_images"] == image_digest(images), "OpenCode form image payload differs");
+    } else {
+        api.prompt_with_images(session, id, FORM_IMAGES_TEXT, images).await?;
+    }
+    Ok(())
+}
+
 pub async fn process(
     client: &FactoryClient,
     journal: &Journal,
@@ -170,8 +192,8 @@ pub async fn process(
     if selected.is_none() {
         selected = questions
             .iter()
-            .find(|q| q.state == QuestionState::AnswerQueued)
-            .and_then(|q| q.answer_request);
+            .find(|q| q.question.state == QuestionState::AnswerQueued)
+            .and_then(|q| q.question.answer_request);
     }
     if selected.is_none() {
         // An older, unconfirmable reply must not keep newer forms from being checked.
@@ -189,7 +211,7 @@ pub async fn process(
         if selected.is_none() {
             // A form can disappear from the pending snapshot before this runner
             // records the reply. Accept matching read-back evidence, never resend it.
-            for question in questions.iter().filter(|q| q.state == QuestionState::Unknown) {
+            for question in questions.iter().map(|q| &q.question).filter(|q| q.state == QuestionState::Unknown) {
                 let Some(id) = question.answer_request else { continue; };
                 if record.replies.contains_key(&id) || !confirmed_form_answer(&api, question).await {
                     continue;
@@ -215,13 +237,13 @@ pub async fn process(
         return Ok(());
     };
     if let std::collections::btree_map::Entry::Vacant(entry) = record.replies.entry(answer_id) {
-        let Some(question) = questions
+        let Some(delivery) = questions
             .iter()
-            .find(|q| q.answer_request == Some(answer_id))
-            .cloned()
+            .find(|q| q.question.answer_request == Some(answer_id))
         else {
             return Ok(());
         };
+        let question = &delivery.question;
         let Some(answer) = question.answer.as_ref() else {
             return Ok(());
         };
@@ -251,6 +273,12 @@ pub async fn process(
         let recover_form = !active && current.is_none() && question.external.kind == QuestionKind::Form
             && record.question_snapshot.as_ref().is_some_and(|known| known.contains(&question.external))
             && api.question_detail(&question.session_id, question.external.kind, &question.external.external_id).await?.is_none();
+        if valid && !delivery.answer_images.is_empty() {
+            // Steer schedules the images before the next model call, without
+            // interrupting the tool that is waiting for its native form reply.
+            let id = format!("{}_images", queued_prompt_message_id(answer_id));
+            admit_form_images(&api, &question.session_id, &id, &delivery.answer_images).await?;
+        }
         let mut receipt = Receipt {
             question: question.clone(),
             delivery_request: RequestId::new(),
@@ -258,7 +286,7 @@ pub async fn process(
             reported: false,
             answered_at_ms: None,
             reply_started_at_ms: (valid || recover_form).then(now_ms),
-            continuation_prompt: recover_form.then(|| continuation_prompt(&question)),
+            continuation_prompt: recover_form.then(|| continuation_prompt(question)),
         };
         if !valid && !recover_form {
             receipt.state = Some(QuestionState::Unknown);
@@ -284,7 +312,7 @@ pub async fn process(
             // reconciled read-only on later polls, never blindly re-posted.
             let admitted = if continuation_admitted(&api, receipt).await { true } else {
                 api.queue_prompt_with_files(&question.session_id, &id,
-                    receipt.continuation_prompt.as_ref().unwrap(), &[], &[]).await.is_ok()
+                    receipt.continuation_prompt.as_ref().unwrap(), &delivery.answer_images, &[]).await.is_ok()
             };
             record.replies.get_mut(&answer_id).unwrap().set_state(
                 if admitted { QuestionState::Answered } else { QuestionState::Unknown });
@@ -343,6 +371,7 @@ mod tests {
         posts: Arc<AtomicUsize>,
         lost_waiter: bool,
         inbox: Arc<Mutex<Option<serde_json::Value>>>,
+        images: Vec<PromptImage>,
     }
     async fn handler(State(fake): State<Fake>, request: Request) -> axum::response::Response {
         let path = request.uri().path().to_string();
@@ -357,25 +386,41 @@ mod tests {
         }
         let q = fake.question.lock().unwrap().clone();
         if path.ends_with("/questions") {
-            return Json(vec![q]).into_response();
+            return Json(vec![RunnerQuestion { question: q, answer_images: fake.images.clone() }]).into_response();
         }
         if path.ends_with("/reply") {
+            if !fake.images.is_empty() {
+                assert_eq!(path, format!("/api/session/{}/form/{}/reply", q.session_id, q.external.external_id));
+                assert!(fake.inbox.lock().unwrap().is_some(), "Images must be admitted before the form is released");
+                let bytes = axum::body::to_bytes(request.into_body(), 65536).await.unwrap();
+                assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(), json!({"answer":q.answer}));
+            }
             fake.posts.fetch_add(1, Ordering::SeqCst);
             // Simulate acceptance followed by an unconfirmed HTTP response.
             return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         if path.ends_with("/prompt") {
-            assert!(fake.lost_waiter);
+            assert_eq!(path, format!("/api/session/{}/prompt", q.session_id));
             fake.posts.fetch_add(1, Ordering::SeqCst);
             let bytes = axum::body::to_bytes(request.into_body(), 65536).await.unwrap();
             let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(payload["id"], queued_prompt_message_id(q.answer_request.unwrap()));
-            assert_eq!(payload["delivery"], "queue");
             let text = payload["text"].as_str().unwrap();
-            assert!(text.contains("known"));
-            assert!(text.contains("Question and user answer"));
+            let id = queued_prompt_message_id(q.answer_request.unwrap());
+            if fake.lost_waiter {
+                assert_eq!(payload["id"], id);
+                assert_eq!(payload["delivery"], "queue");
+                assert!(text.contains("known"));
+                assert!(text.contains("Question and user answer"));
+            } else {
+                assert_eq!(payload["id"], format!("{id}_images"));
+                assert_eq!(payload["delivery"], "steer");
+                assert_eq!(text, FORM_IMAGES_TEXT);
+            }
+            if let Some(image) = fake.images.first() {
+                assert_eq!(payload["files"], json!([{"uri":image.uri(), "name":image.name}]));
+            }
             *fake.inbox.lock().unwrap() = Some(json!({
-                "id": payload["id"], "type": "user", "payload": payload
+                "id": payload["id"], "type": "user", "delivery":payload["delivery"], "payload": payload
             }));
             return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
@@ -390,7 +435,7 @@ mod tests {
             if fake.lost_waiter { return Json(json!({"data":[]})).into_response(); }
             return Json(json!({"data":[q.external.payload]})).into_response();
         }
-        if fake.lost_waiter { return axum::http::StatusCode::NOT_FOUND.into_response(); }
+        if fake.lost_waiter || path.contains("/message/") { return axum::http::StatusCode::NOT_FOUND.into_response(); }
         let mut detail = q.external.payload;
         detail["state"] = json!({"status":"answered","answer":q.answer});
         Json(json!({"data":detail})).into_response()
@@ -398,25 +443,30 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn lost_reply_confirmation_is_reconciled_after_restart_without_a_second_post() {
-        reply_recovery(false, QuestionKind::Form, false).await;
+        reply_recovery(false, QuestionKind::Form, false, false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_matching_saved_form_answer_is_confirmed_without_a_local_receipt() {
-        reply_recovery(false, QuestionKind::Form, true).await;
+        reply_recovery(false, QuestionKind::Form, true, false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_form_lost_with_opencode_waits_for_the_user_and_resumes_once_in_the_same_session() {
-        reply_recovery(true, QuestionKind::Form, false).await;
+        reply_recovery(true, QuestionKind::Form, false, true).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_vanished_permission_never_turns_into_a_queued_user_grant() {
-        reply_recovery(true, QuestionKind::Permission, false).await;
+        reply_recovery(true, QuestionKind::Permission, false, false).await;
     }
 
-    async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: bool) {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn form_images_are_steered_once_before_sending_the_native_answer() {
+        reply_recovery(false, QuestionKind::Form, false, true).await;
+    }
+
+    async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: bool, with_images: bool) {
         let dir = tempfile::tempdir().unwrap();
         let runner = RunnerId::new();
         let command_id = CommandId::new();
@@ -443,6 +493,8 @@ mod tests {
             posts: Arc::new(AtomicUsize::new(0)),
             lost_waiter,
             inbox: Arc::new(Mutex::new(None)),
+            images: if with_images { vec![PromptImage::from_bytes("sample.png".into(), b"\x89PNG\r\n\x1a\n").unwrap()] }
+                else { Vec::new() },
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -533,6 +585,11 @@ mod tests {
             }
             *fake.question.lock().unwrap() = question;
         }
+        if with_images && !lost_waiter {
+            assert!(process(&client, &journal, &mut record, &args, registration).await.is_err());
+            assert_eq!(fake.posts.load(Ordering::SeqCst), 1);
+            assert!(record.replies.is_empty(), "Do not reply when admission is uncertain");
+        }
         process(&client, &journal, &mut record, &args, registration)
             .await
             .unwrap();
@@ -545,7 +602,8 @@ mod tests {
             return;
         }
         let boundary = last_form_reply_boundary(&record).unwrap();
-        assert_eq!(fake.posts.load(Ordering::SeqCst), 1);
+        let expected_posts = if with_images && !lost_waiter { 2 } else { 1 };
+        assert_eq!(fake.posts.load(Ordering::SeqCst), expected_posts);
         let earlier: RequestId = "00000000-0000-0000-0000-000000000001".parse().unwrap();
         let mut unconfirmable = record.replies[&answer_request].clone();
         unconfirmable.question.external.kind = QuestionKind::Permission;
@@ -566,7 +624,7 @@ mod tests {
         assert!(receipt.is_recently_answered(confirmed_at));
         assert_eq!(last_form_reply_boundary(&record), Some(boundary));
         assert!(!receipt.is_recently_answered(confirmed_at + 5_000));
-        assert_eq!(fake.posts.load(Ordering::SeqCst), 1);
+        assert_eq!(fake.posts.load(Ordering::SeqCst), expected_posts);
         server.abort();
     }
 }

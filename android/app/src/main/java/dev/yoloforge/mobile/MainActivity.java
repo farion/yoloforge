@@ -118,7 +118,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private record SentSessionPrompt(String command,String draftKey,JSONObject body){}
     private final Map<String,SentSessionPrompt> sentSessionPrompts=new LinkedHashMap<>(); // keyed by OpenCode message ID
     private final Map<String,JSONObject> preparingDirectPrompts=new HashMap<>(); // keyed by Direct ID
-    private java.util.function.Consumer<android.net.Uri> sessionAttachment;
+    private SessionEditor attachmentPickerEditor;
+    private java.util.function.Consumer<android.net.Uri> questionImagePicker;
     private static final String MANUAL_PROMPT="/manual-prompt";
     private static final String DISCUSSION_PROMPT="/discussion-prompt";
     private static final String IMPLEMENTATION_PROMPT="/implementation-prompt";
@@ -433,7 +434,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         connectionView=null;
         logView=null;logLoading=false;
         inlineDrafts.forEach(Runnable::run);inlineDrafts.clear();
-        sessionAttachment=null;
+        attachmentPickerEditor=null;
+        questionImagePicker=null;
         if(saveProjectDraft!=null){saveProjectDraft.run();saveProjectDraft=null;}
         try{saveDraft();}catch(Exception e){android.widget.Toast.makeText(this,"Entwurf konnte nicht gespeichert werden",android.widget.Toast.LENGTH_LONG).show();}
         composing=false;
@@ -3663,8 +3665,24 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         retry("Der Intent wird gerade übermittelt.");
     }catch(Exception e){android.util.Log.w("YoloForge","Intent submission failed",e);toast("Intent konnte nicht gespeichert werden.");}}
     @Override public void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);
+        if(request==15){
+            var target=questionImagePicker;questionImagePicker=null;
+            if(target!=null&&result==RESULT_OK&&data!=null&&data.getData()!=null)target.accept(data.getData());
+            return;
+        }
         if(request==12){if(result==RESULT_OK && data!=null && data.getData()!=null)exportArchiveFile(data.getData());else try{vault.put("archive-export",null);}catch(Exception e){message(e.getMessage());}return;}
-        if(request==14){if(result==RESULT_OK&&data!=null&&data.getData()!=null&&sessionAttachment!=null)sessionAttachment.accept(data.getData());return;}
+        if(request==14){
+            SessionEditor target=attachmentPickerEditor;
+            attachmentPickerEditor=null;
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null&&target!=null
+                &&liveConversation!=null&&liveConversation.editor==target&&target.canAttach()){
+                try{
+                    appendAttachment(data.getData(),target.images,target.files);
+                    target.update.run();target.persist.run();target.input.requestFocus();
+                }catch(Exception e){toast("Datei konnte nicht angehängt werden.");}
+            }
+            return;
+        }
         if(request!=11 || result!=RESULT_OK || data==null || data.getData()==null)return;
         if(!composing){pickedImage=data.getData();return;}addImage(data.getData());
     }
@@ -3677,6 +3695,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void pickAttachment(int request){
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),request);
+    }
+    private void pickQuestionImage(java.util.function.Consumer<android.net.Uri> target){
+        questionImagePicker=target;
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),15);
+    }
+    private boolean questionImagesSupported(JSONObject question){
+        String id=IntentFlow.field(question.optJSONObject("external"),"external_id");
+        return new IntentFlow(snapshot).supports("question-answer-images-v1")
+            &&!id.startsWith("intent-clarification-")&&!id.startsWith("routing-clarification-");
+    }
+    private void renderQuestionImages(LinearLayout view,List<JSONObject> images,boolean locked,Runnable save){
+        view.removeAllViews();
+        for(JSONObject image:images){
+            String name=image.optString("name","Bild");
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(label(this,name,13,MUTED),new LinearLayout.LayoutParams(0,-2,1));
+            if(!locked)iconButton(row,R.drawable.ic_x,"Bild entfernen: "+name,()->{
+                images.remove(image);save.run();renderQuestionImages(view,images,false,save);
+            });
+            view.addView(row);
+        }
+        view.setVisibility(images.isEmpty()?View.GONE:View.VISIBLE);
     }
     private void intentComposerMenu(LinearLayout header){
         Toolbar toolbar=new Toolbar(this);
@@ -3727,11 +3767,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         updateAttachmentLabel(imageLabel,images,promptFiles);
         removeIntentAttachments.setVisible(!images.isEmpty()||!promptFiles.isEmpty());
     }
-    private void addAttachmentActions(OverflowMenu menu,int request,List<JSONObject> pictures,List<JSONObject> files,Runnable removed){
-        menu.action("Anhang auswählen",()->pickAttachment(request));
-        if(!pictures.isEmpty()||!files.isEmpty())menu.action("Anhänge entfernen",()->{
-            pictures.clear();files.clear();removed.run();
-        });
+    private void pickSessionAttachment(SessionEditor editor){
+        if(!editor.canAttach())return;
+        attachmentPickerEditor=editor;
+        pickAttachment(14);
     }
     private void updateAttachmentLabel(TextView label,List<JSONObject> pictures,List<JSONObject> files){
         String summary=attachmentSummary(pictures,files);
@@ -3900,8 +3939,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             menu.action("MCPs ändern",0,optionsBlocked,()->openSessionOptions(live,false));
             menu.action("Aktualisieren",()->live.request(true));
             SessionEditor editor=live.editor;
-            if(editor!=null&&editor.answerAction==null&&editor.input.isEnabled()&&editor.container.getVisibility()==View.VISIBLE)
-                addAttachmentActions(menu,14,editor.images,editor.files,()->{editor.update.run();editor.persist.run();});
+            if(editor!=null&&editor.canAttach()){
+                menu.action("Anhang auswählen",()->pickSessionAttachment(editor));
+                if(!editor.images.isEmpty()||!editor.files.isEmpty())menu.action("Anhänge entfernen",()->{
+                    editor.images.clear();editor.files.clear();editor.update.run();editor.persist.run();
+                });
+            }
             if(live.ticket!=null&&!finishedIntent(live.ticket))
                 menu.action("Intent-Verlauf und Aktionen",()->{
                     intentDetails(live.ticket);
@@ -4857,6 +4900,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String blocked=replyLocked()?"Antwort wartet auf OpenCode.":navigation?null:questionBlocked();
             if(!navigation&&blocked==null&&!reply.ready())blocked="Ergänze die fehlenden oder ungültigen Antworten.";
             editor.action(label,blocked,true);
+            OpenCodeQuestion.Reply current=reply;
+            SessionEditor target=editor;
+            boolean locked=replyLocked();
+            renderQuestionImages(target.answerAttachments,current.images,locked,this::saveReplyDraft);
+            if(questionImagesSupported(current.question.row())){
+                target.attach.setVisibility(View.VISIBLE);
+                target.attach.setContentDescription("Bilder hinzufügen");
+                actionAvailability(target.attach,locked?"Antwort wartet auf OpenCode.":questionBlocked(),"Bilder hinzufügen");
+                target.attach.setOnClickListener(v->pickQuestionImage(uri->{
+                    if(liveConversation!=this||reply!=current||editor!=target||replyLocked())return;
+                    try{appendImage(uri,current.images);saveReplyDraft();updateReplyAction();}
+                    catch(Exception failure){toast(failure.getMessage());}
+                }));
+            }
         }
         private void submitReply(){
             OpenCodeQuestion.Reply current=reply;
@@ -4866,6 +4923,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject answer=current.answer();
                 if(!compatibleIntentSnapshot(true))return;
                 JSONObject body=answerRequest(current.question.row(),answer);
+                if(!current.images.isEmpty())body.put("images",new JSONArray(current.images));
                 saveReplyDraft();
                 new Outbox(vault).prepare(api(),"POST",answerPath(current.question),body);
                 submittedAnswers.put(current.question.version(),answer);
@@ -5188,9 +5246,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }catch(Exception e){android.util.Log.w("YoloForge","Session draft save failed",e);}
     }
     private final class SessionEditor {
-        final LinearLayout container,footer;
+        final LinearLayout container,footer,answerAttachments;
         final EditText input;
         final Button send;
+        final ImageButton attach;
         final TextView attachmentsLabel;
         final CharSequence normalHint,answerHint;
         final String key,draftPath;
@@ -5202,8 +5261,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         int suspendedStart,suspendedEnd;
         Runnable answerAction;
         java.util.function.Consumer<String> editAnswer;
-        SessionEditor(LinearLayout container,LinearLayout footer,EditText input,Button send,TextView attachmentsLabel,String key,String draftPath,String path,List<JSONObject> images,List<JSONObject> files,Runnable update){
-            this.container=container;this.footer=footer;this.input=input;this.send=send;this.attachmentsLabel=attachmentsLabel;
+        SessionEditor(LinearLayout container,LinearLayout footer,LinearLayout answerAttachments,EditText input,Button send,ImageButton attach,TextView attachmentsLabel,String key,String draftPath,String path,List<JSONObject> images,List<JSONObject> files,Runnable update){
+            this.container=container;this.footer=footer;this.input=input;this.send=send;this.attach=attach;this.attachmentsLabel=attachmentsLabel;
+            this.answerAttachments=answerAttachments;
             normalHint=input.getHint();
             var hint=new android.text.SpannableString("Antwort eingeben …");
             hint.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.ITALIC),0,hint.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -5211,6 +5271,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             this.key=key;this.draftPath=draftPath;this.path=path;this.images=images;this.files=files;this.update=update;
             this.persist=()->saveSessionDraft(key,normalText(),images,files);
         }
+        boolean canAttach(){return path!=null&&answerAction==null&&input.isEnabled()&&container.getVisibility()==View.VISIBLE;}
         String normalText(){return suspendedPrompt!=null?suspendedPrompt:input.getText().toString();}
         void answerMode(String text,boolean editable,Runnable action,java.util.function.Consumer<String> change){
             if(answerAction==null){
@@ -5237,7 +5298,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         void action(String label,String blocked,boolean answering){
             send.setText(answering?label:"Senden");send.setContentDescription(label);
+            attach.setVisibility(answering?View.GONE:View.VISIBLE);
+            actionAvailability(attach,blocked,"Bilder und Dateien hinzufügen");
             if(!answering){
+                answerAttachments.setVisibility(View.GONE);
+                attach.setContentDescription("Bilder und Dateien hinzufügen");
+                attach.setOnClickListener(v->pickSessionAttachment(this));
                 actionAvailability(input,blocked,null);
                 input.setAlpha(blocked==null?1f:0.6f);
                 if(blocked!=null)input.clearFocus();
@@ -5264,6 +5330,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             editor.setBackgroundColor(android.graphics.Color.BLACK);editor.setPadding(dp(10),dp(8),dp(10),dp(8));
             surface.addView(editor,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
             TextView count=label(this,"",13,MUTED);truncate(count);count.setPadding(0,0,0,dp(6));editor.addView(count);
+            LinearLayout answerAttachments=column();answerAttachments.setVisibility(View.GONE);editor.addView(answerAttachments);
             EditText input=openCodePrompt(this,"OpenCode-Prompt",IntentFlow.field(saved,"prompt"),1,5);
             input.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
             input.setMinimumHeight(dp(46));
@@ -5272,16 +5339,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             update.run();
             LinearLayout footer=new LinearLayout(this);footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
             editor.addView(footer,new LinearLayout.LayoutParams(-1,-2));
+            ImageButton attach=iconButton(footer,R.drawable.ic_paperclip,"Bilder und Dateien hinzufügen",null);
             Button send=FactoryStyle.button(this,"Senden",true);
             footer.addView(send,new LinearLayout.LayoutParams(-2,-2));
-            SessionEditor state=new SessionEditor(editor,footer,input,send,count,key,draftPath,path,attachments,files,update);
+            SessionEditor state=new SessionEditor(editor,footer,answerAttachments,input,send,attach,count,key,draftPath,path,attachments,files,update);
             state.selection=selection;
             state.action("Prompt senden",blocked==null?sessionWriteBlocker():blocked,false);
             inlineDrafts.add(state.persist);
-            sessionAttachment=uri->{
-                if(state.answerAction!=null||!input.isEnabled()||editor.getVisibility()!=View.VISIBLE)return;
-                try{appendAttachment(uri,attachments,files);update.run();state.persist.run();input.requestFocus();}catch(Exception e){toast("Datei konnte nicht angehängt werden.");}
-            };
+            attach.setOnClickListener(v->pickSessionAttachment(state));
             input.addTextChangedListener(new android.text.TextWatcher(){
                 @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 @Override public void onTextChanged(CharSequence s,int start,int before,int count){if(state.editAnswer!=null)state.editAnswer.accept(s.toString());}
@@ -5351,10 +5416,23 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONArray schema=payload.optJSONArray("fields");if(schema==null)return;
         try{
             String key=answerDraftKey(question);
-            FormEditor editor=new FormEditor(this,fields,schema,vault.get(key));
-            inlineDrafts.add(()->{try{vault.put(key,editor.draft());}catch(Exception e){android.util.Log.w("YoloForge","Question draft save failed",e);}});
-            Button submit=FactoryStyle.button(this,"Antwort senden",true);fields.addView(submit);
-            submit.setOnClickListener(v->{try{sendAnswer(question,editor.answer());}catch(Exception e){toast(e.getMessage());}});
+            JSONObject stored=vault.get(key);
+            boolean wrapped=stored!=null&&stored.optInt("version")==1&&stored.optJSONObject("fields")!=null;
+            List<JSONObject> pictures=records(wrapped?stored.optJSONArray("images"):null);
+            FormEditor editor=new FormEditor(this,fields,schema,wrapped?stored.optJSONObject("fields"):stored);
+            Runnable persist=()->{try{vault.put(key,new JSONObject().put("version",1).put("fields",editor.draft())
+                .put("images",new JSONArray(pictures)));}catch(Exception e){android.util.Log.w("YoloForge","Question draft save failed",e);}};
+            inlineDrafts.add(persist);
+            LinearLayout preview=column();fields.addView(preview);
+            LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);fields.addView(actions);
+            renderQuestionImages(preview,pictures,false,persist);
+            if(questionImagesSupported(question))iconButton(actions,R.drawable.ic_paperclip,"Bilder hinzufügen",()->pickQuestionImage(uri->{
+                if(!fields.isAttachedToWindow())return;
+                try{appendImage(uri,pictures);persist.run();renderQuestionImages(preview,pictures,false,persist);}
+                catch(Exception failure){toast(failure.getMessage());}
+            }));
+            Button submit=FactoryStyle.button(this,"Antwort senden",true);actions.addView(submit);
+            submit.setOnClickListener(v->{try{persist.run();sendAnswer(question,editor.answer(),pictures);}catch(Exception e){toast(e.getMessage());}});
         }catch(Exception e){android.util.Log.w("YoloForge","Inline question could not be opened",e);toast("Rückfrage konnte nicht geöffnet werden.");}
     }
     private void archive(String id,long after,Long revision) {
@@ -5579,12 +5657,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return newRequest().put("expected_revision",q.getLong("revision")).put("answer",answer);
     }
     private void sendAnswer(JSONObject q,JSONObject answer)throws Exception{
+        sendAnswer(q,answer,List.of());
+    }
+    private void sendAnswer(JSONObject q,JSONObject answer,List<JSONObject> pictures)throws Exception{
         IntentFlow flow=new IntentFlow(snapshot);
         JSONObject ticket=flow.sessionIntent(IntentFlow.root(flow.find("commands",q.optString("command_id"))));
         JSONObject clarification=flow.find("tickets",IntentFlow.field(IntentFlow.child(q.optJSONObject("external"),"payload"),"ticket_id"));
         if(IntentFlow.intentClarification(q,clarification))ticket=clarification;
         if(ticket!=null&&!IntentFlow.permits(ticket,"answer")){toast("Der Intent-Zustand erlaubt derzeit keine Antwort.");return;}
-        write("/v1/questions/"+q.getString("id")+"/answer",answerRequest(q,answer));
+        JSONObject body=answerRequest(q,answer);
+        if(!pictures.isEmpty())body.put("images",new JSONArray(pictures));
+        write("/v1/questions/"+q.getString("id")+"/answer",body);
         if(liveConversation!=null)liveConversation.renderMessages();
     }
     private void write(String path,JSONObject body)throws Exception {

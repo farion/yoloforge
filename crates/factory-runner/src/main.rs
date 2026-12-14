@@ -1092,6 +1092,7 @@ async fn run(mut args: Args) -> Result<()> {
             input.capabilities.push(INTENT_RECOVERY_CAPABILITY.into());
             input.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
             input.capabilities.push(factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY.into());
+            input.capabilities.push(factory_protocol::QUESTION_ANSWER_IMAGES_CAPABILITY.into());
             input.capabilities.push(factory_protocol::directs::SESSION_OPTIONS_CAPABILITY.into());
             input.capabilities.push(factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY.into());
             if args.containment.is_none() {
@@ -1108,7 +1109,8 @@ async fn run(mut args: Args) -> Result<()> {
             let mut result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 // Retry without the new capability before dropping existing features.
-                input.capabilities.retain(|c| c != checkout_verification);
+                input.capabilities.retain(|c| c != checkout_verification
+                    && c != factory_protocol::QUESTION_ANSWER_IMAGES_CAPABILITY);
                 result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {

@@ -51,7 +51,11 @@ lokale Intent- und Antwortentwürfe bleiben erhalten.
   Einträgen, solange man am Ende bleibt. Beim Hochscrollen erscheint über dem
   Promptfeld „Zum aktuellsten Eintrag“. Das Promptfeld wächst bis zu fünf Zeilen
   und scrollt danach.
-  Der Sendepfeil sitzt rechts am Feld, die Anhangsauswahl im Kopfmenü.
+  Bilder und Dateien lassen sich über die Büroklammer neben „Senden“ oder
+  über das Kopfmenü hinzufügen, auch bei Folgeprompts in „Warten auf Abnahme“.
+  Bei nativen OpenCode-Rückfragen wählt die Büroklammer neben der Antwort Bilder
+  aus. Die Factory übermittelt sie als Nachricht in derselben Session; die
+  Formularantwort bleibt unverändert. Dafür muss der Runner die Funktion unterstützen.
 - **Releases:** Release-Verlauf, Logs und Start mit den vom
   Runner gemeldeten Attributen stehen über die [Projekt-Release-API](project-releases.md)
   zur Verfügung. Ein Start muss bestätigt werden. Der Code läuft auf dem Runner,

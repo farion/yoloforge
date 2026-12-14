@@ -16,6 +16,7 @@ pub(super) fn collect_input_blobs(tx: &Transaction<'_>,digests: Vec<String>) -> 
         AND NOT EXISTS(SELECT 1 FROM command_attachments a WHERE a.blob_digest=b.digest)
         AND NOT EXISTS(SELECT 1 FROM direct_pending_attachments a WHERE a.blob_digest=b.digest)
         AND NOT EXISTS(SELECT 1 FROM session_prompt_queue_attachments a WHERE a.blob_digest=b.digest)
+        AND NOT EXISTS(SELECT 1 FROM question_answer_images a WHERE a.blob_digest=b.digest)
         AND NOT EXISTS(SELECT 1 FROM deferred_turn_attachments a WHERE a.blob_digest=b.digest)
         AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.logo_digest=b.digest)",[digests])?;
     Ok(())

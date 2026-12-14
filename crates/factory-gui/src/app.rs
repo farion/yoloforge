@@ -558,6 +558,7 @@ pub struct App {
     pub(crate) agents: crate::project_agents::View,
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
+    pub(crate) session_attachment_target: Option<(CommandId, RequestId)>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
     pub(crate) rejected_session_prompts: BTreeMap<(CommandId, u64), crate::conversation::SubmittedPrompt>,
     reported_session_failures: BTreeSet<CommandId>,
@@ -754,6 +755,7 @@ impl App {
             local_copy_picker: None,
             local_copy_generation:0,
             session_prompts: BTreeMap::new(),
+            session_attachment_target: None,
             queued_session_prompts: BTreeMap::new(),
             rejected_session_prompts: BTreeMap::new(),
             reported_session_failures: BTreeSet::new(),
@@ -3899,6 +3901,24 @@ impl App {
                             else { crate::tr!("OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut.") });
                     }
                 }
+                Event::QuestionImage(server, question, result) if server == self.server => {
+                    let pending = self.settings.pending.iter().any(|r| r.server == server
+                        && r.path == format!("/v1/questions/{question}/answer"));
+                    if !pending {
+                        match result {
+                            Ok(image) => if let Some(draft) = self.settings.question_drafts.iter_mut()
+                                .find(|draft| draft.server == server && draft.question == question) {
+                                draft.images.push(image);
+                                if let Err(error) = validate_images(&draft.images) {
+                                    draft.images.pop();
+                                    self.notice_error(error);
+                                } else { self.settings_dirty = true; }
+                            },
+                            Err(error) => self.notice_error(error),
+                        }
+                    }
+                }
+                Event::QuestionImage(..) => {},
                 Event::Attachment(target, result) => match result {
                     Ok(attachment) => {
                         let dialog_task = match &mut self.dialog {
@@ -4379,14 +4399,13 @@ impl App {
             Some(_) => None,
             None => self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index)),
         }?;
-        self.snapshot.as_ref().filter(|s|
-            !s.questions.iter().any(|q| question_blocks_prompt(q) && tab.has_question(s, q))
-                && (s.manual_sessions.contains(&tab.root)
-                    || (server_supports(s, SESSION_CHAT_CAPABILITY) && can_take_over_session(s, tab.project, tab.root))
-                    || tab.direct_id.is_some_and(|id|
-                    s.directs.iter().any(|d| d.id == id && d.state == directs::DirectState::Open))))?;
-        self.session_prompts.get(&tab.direct_id.unwrap_or(tab.root))
-            .filter(|composer| composer.request.is_none()).map(|composer| composer.id)
+        // The rendered composer already accounts for the current phase, questions,
+        // session capabilities, and completed Intent follow-ups.
+        let (root, target) = self.session_attachment_target?;
+        if !self.online || root != tab.direct_id.unwrap_or(tab.root) { return None; }
+        self.session_prompts.get(&root)
+            .filter(|composer| composer.id == target && composer.request.is_none())
+            .map(|composer| composer.id)
     }
 
     pub(crate) fn poll_language_save(&mut self) {

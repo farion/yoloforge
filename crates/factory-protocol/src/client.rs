@@ -1550,7 +1550,7 @@ impl FactoryClient {
         registration: RegistrationId,
         id: CommandId,
         body: &QuestionSnapshot,
-    ) -> Result<Vec<Question>, ClientError> {
+    ) -> Result<Vec<RunnerQuestion>, ClientError> {
         Self::decode(
             self.http
                 .post(format!(

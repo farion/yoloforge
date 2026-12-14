@@ -674,7 +674,11 @@ public final class AppFlowTest {
     @Test public void openCodeQuestionChoiceAppearsInReadOnlyPromptAndRequiresSubmit() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("server_capabilities").put("question-answer-images-v1");
             JSONObject question=questionToolFixture();
+            JSONObject image=new JSONObject().put("name","answer.png").put("mime","image/png").put("data","iVBORw0KGgo=");
+            vault.put("opencode-reply:"+factory.endpoint()+":tool-question",new JSONObject().put("version",1)
+                .put("fields",new JSONObject()).put("images",new org.json.JSONArray().put(image)));
             JSONObject run=sample.getJSONArray("commands").getJSONObject(0);
             run.put("state","accepted").put("agent_progress",new JSONObject().put("phase","waiting_input"));
             sample.put("questions",new org.json.JSONArray().put(question));
@@ -687,12 +691,14 @@ public final class AppFlowTest {
             View option=windowControl("Zeitnah umsetzen",false);
             EditText input=(EditText)windowControl("OpenCode-Prompt",true);
             View submit=windowControl("Antwort abgeben",false);
+            View attach=windowControl("Bilder hinzufügen",false);
             instrument.runOnMainSync(()->{
                 assertSame(activity.getWindow().getDecorView(),option.getRootView());
                 assertFalse(input.isEnabled());assertFalse(submit.isEnabled());
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet"));
                 ViewGroup composer=(ViewGroup)input.getParent();
                 View footer=(View)submit.getParent();
+                assertSame(footer,attach.getParent());assertTrue(attach.isEnabled());
                 assertSame(composer,footer.getParent());
                 assertEquals(composer.getPaddingLeft(),input.getLeft());
                 assertEquals(composer.getWidth()-composer.getPaddingRight(),input.getRight());
@@ -707,7 +713,9 @@ public final class AppFlowTest {
             assertEquals(0,factory.count("POST /v1/questions/tool-question/answer"));
             try(var answer=factory.hold("POST /v1/questions/tool-question/answer",200,"{}")){
                 click("Antwort abgeben");answer.await();
-                assertEquals("yes",new JSONObject(answer.body).getJSONObject("answer").getString("q0"));
+                JSONObject request=new JSONObject(answer.body);
+                assertEquals("yes",request.getJSONObject("answer").getString("q0"));
+                assertEquals("answer.png",request.getJSONArray("images").getJSONObject(0).getString("name"));
                 waitLabel("\nZeitnah umsetzen\n");
                 waitLabel("OpenCode arbeitet");
                 question.put("state","answered").put("revision",2).put("answer",new JSONObject().put("q0","yes"));
@@ -1336,12 +1344,14 @@ public final class AppFlowTest {
     @Test public void completedOverviewIntentShowsHistoryForEachRun()throws Exception{
         withDelayedFactory((factory,vault)->{
             var sample=new JSONObject(snapshot(false));
-            sample.getJSONArray("tickets").getJSONObject(0).put("status","done").put("execution_command","tail")
+            sample.getJSONArray("server_capabilities").put("intent-implementation-prompt-v1");
+            sample.getJSONArray("tickets").getJSONObject(0).put("status","waiting_acceptance").put("execution_command","tail")
                 .put("state_changed_unix_ms",System.currentTimeMillis()).put("updated_unix_ms",System.currentTimeMillis());
             sample.getJSONArray("streams").getJSONObject(0).put("ticket_ids",new org.json.JSONArray().put("intent"));
             var commands=sample.getJSONArray("commands");
             var root=commands.getJSONObject(0).put("created_unix_ms",1)
-                .put("agent_progress",new JSONObject().put("phase","succeeded"));
+                .put("agent_progress",new JSONObject().put("phase","succeeded"))
+                .put("agent_spec",new JSONObject().put("role","implementer"));
             commands.put(new JSONObject(root.toString()).put("id","tail").put("created_unix_ms",2)
                 .put("agent_spec",new JSONObject().put("continuation",new JSONObject().put("root_command_id","run"))));
             commands.put(new JSONObject(root.toString()).put("id","review").put("created_unix_ms",3)
@@ -1389,7 +1399,9 @@ public final class AppFlowTest {
             factory.reply(SNAPSHOT,200,sample.toString());
             assertFalse(controlExists("Ältere Einträge laden..."));
             assertTrue(windowControl("Implementer",false).isSelected());
-            assertFalse(controlExists("OpenCode-Prompt"));
+            View attach=windowControl("Bilder und Dateien hinzufügen",false);
+            assertTrue(attach.isEnabled());
+            assertSame(windowControl("Prompt senden",false).getParent(),attach.getParent());
             click("Orchestrator");waitLabel("Plan erstellt");
             click("Zurück");waitLabel("Implementierung abgeschlossen");
             try(var excerpt=factory.hold("GET /v1/commands/review/excerpt",200,
@@ -1400,6 +1412,7 @@ public final class AppFlowTest {
                     "Starte mit prompten ...")));
             }
             waitLabel("Review abgeschlossen");
+            assertFalse(controlExists("Bilder und Dateien hinzufügen"));
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Implementierung abgeschlossen")));
              click("Integrator");
              waitLabel("Merge abgeschlossen");

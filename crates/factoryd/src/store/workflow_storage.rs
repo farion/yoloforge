@@ -23,7 +23,7 @@ fn opt_id<T: std::str::FromStr>(row: &pg::Row, col: &str) -> pg::Result<Option<T
         .transpose()
 }
 
-fn store_blob(tx: &Transaction<'_>, data: &str) -> Result<String> {
+pub(super) fn store_blob(tx: &Transaction<'_>, data: &str) -> Result<String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|_| StoreError::Invalid("Invalid attachment base64"))?;
