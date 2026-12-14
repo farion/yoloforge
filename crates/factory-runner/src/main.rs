@@ -1370,7 +1370,14 @@ async fn run(mut args: Args) -> Result<()> {
                             eprintln!("Archive import deferred; Runner remains connected: {error:#}");
                             delay = Duration::from_secs(3);
                         }
-                        _ => return Err(error),
+                        _ => {
+                            // A command-local journal/adapter failure must not
+                            // terminate the independent heartbeat and every
+                            // other session on this runner. Keep its journal,
+                            // advertise the concrete failure and retry.
+                            eprintln!("Command processing failed; journal retained, automatic retry follows: {error:#}");
+                            delay = Duration::from_secs(3);
+                        }
                     }
                 } else {
                     delay = if matches!(command_result, Ok(true)) {
