@@ -111,6 +111,7 @@ bleiben aber getrennte Prozesse. Pro Stream schreibt nur ein Runner.
 - [Architektur und MVP](docs/architecture.md)
 - [Datenmodell und Runner-Protokoll](docs/protocol.md)
 - [Zugang, Verbindungen und Deployment](docs/access-and-deployment.md)
+- [Claude Agent mit dem eigenen Claude-Abo einrichten](docs/managed-opencode.md#claude-agent-einrichten)
 - [Umsetzungstickets und Abnahme](docs/backlog.md)
 - [Umsetzungsplan für die native Rust-/egui-GUI](docs/gui-plan.md)
 - [Repository klonen, registrieren und aktualisieren](docs/repositories.md)

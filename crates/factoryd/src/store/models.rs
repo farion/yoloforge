@@ -94,7 +94,6 @@ fn check_selection(catalog: &FactoryModelSettings, selection: &ModelSelection) -
 }
 
 fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels, previous: Option<&RoleModels>) -> Result<()> {
-    check_server_model(roles.merger.as_ref())?;
     for role in ["orchestrator", "implementer", "supervisor", "memorizer", MERGER_ROLE, "reviewer"] {
         let Some(model) = self::role(roles, role) else { continue; };
         // A catalog update must not force a change to an unrelated role setting.
@@ -106,15 +105,8 @@ fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels, previous: Opt
     Ok(())
 }
 
-fn check_server_model(model: Option<&ModelSelection>) -> Result<()> {
-    if model.is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS) {
-        return Err(StoreError::Invalid("Claude Agent ist nur für lokale Rollen verfügbar, nicht für das Factory-Standardmodell oder den Merger."));
-    }
-    Ok(())
-}
-
 #[test]
-fn claude_agent_is_a_role_choice_but_not_a_server_model() {
+fn claude_agent_serves_every_role_and_the_default() {
     let selected = ModelSelection { access_id: CLAUDE_AGENT_ACCESS.into(), model_id: "opus".into() };
     let roles = RoleModels {
         orchestrator: Some(selected.clone()), implementer: Some(selected.clone()),
@@ -130,8 +122,9 @@ fn claude_agent_is_a_role_choice_but_not_a_server_model() {
     for role in ["orchestrator", "orchestrator-question", "orchestrator-memory", "implementer", "reviewer", "supervisor", "memorizer"] {
         assert_eq!(resolve(&factory, &roles, role), Some(selected.clone()));
     }
-    assert!(check_server_model(Some(&selected)).is_err());
-    assert!(check_roles(&factory, &RoleModels { merger: Some(selected), ..roles.clone() }, None).is_err());
+    assert!(check_roles(&factory, &RoleModels { merger: Some(selected.clone()), ..roles.clone() }, None).is_ok());
+    let default = FactoryModelSettings { default_model: Some(selected.clone()), ..factory.clone() };
+    assert_eq!(resolve(&default, &RoleModels::default(), MERGER_ROLE), Some(selected));
     let mut changed_catalog = factory;
     changed_catalog.accesses[0].models.clear();
     assert!(check_roles(&changed_catalog, &roles, Some(&roles)).is_ok());
@@ -144,7 +137,39 @@ pub(super) fn local_runner(db: &Connection, runner: RunnerId) -> Result<bool> {
         params![runner.to_string(), super::super::unix_ms().saturating_sub(30_000)], |r| r.get(0))?)
 }
 
+static FACTORY_CLAUDE_AGENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set once at startup when factoryd runs its own OpenCode with a Claude Code login.
+pub fn enable_factory_claude_agent() {
+    FACTORY_CLAUDE_AGENT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Merger and the default model also run in the Factory's own OpenCode.
+fn check_factory_claude_agent(default: Option<&ModelSelection>, merger: Option<&ModelSelection>,
+    previous: (Option<&ModelSelection>, Option<&ModelSelection>), enabled: bool) -> Result<()> {
+    let added = |next: Option<&ModelSelection>, old: Option<&ModelSelection>|
+        next.is_some_and(|m| m.access_id == CLAUDE_AGENT_ACCESS) && next != old;
+    if !enabled && (added(default, previous.0) || added(merger, previous.1)) {
+        return Err(StoreError::Invalid(
+            "Claude Agent als Merger oder Standardmodell: factoryd lokal mit --claude-agent-config-dir starten"));
+    }
+    Ok(())
+}
+
+#[test]
+fn factory_claude_agent_requires_the_local_login_flag() {
+    let claude = ModelSelection { access_id: CLAUDE_AGENT_ACCESS.into(), model_id: "haiku".into() };
+    let other = ModelSelection { access_id: "factory-x".into(), model_id: "m".into() };
+    assert!(check_factory_claude_agent(Some(&claude), None, (None, None), false).is_err());
+    assert!(check_factory_claude_agent(None, Some(&claude), (None, None), false).is_err());
+    assert!(check_factory_claude_agent(Some(&claude), Some(&claude), (Some(&claude), Some(&claude)), false).is_ok());
+    assert!(check_factory_claude_agent(Some(&other), None, (None, None), false).is_ok());
+    assert!(check_factory_claude_agent(Some(&claude), Some(&claude), (None, None), true).is_ok());
+}
+
 pub(super) fn require_runner(db: &Connection, runner: RunnerId, provider: &str) -> Result<()> {
+    // The Factory's own Merger uses its OpenCode, not a Runner's catalog.
+    if runner == super::factory_merger::actor() { return Ok(()); }
     if provider == CLAUDE_AGENT_ACCESS && !claude_runner_ready(db, runner)? {
         return Err(StoreError::Invalid("Claude Agent benötigt den zugeordneten lokalen Runner mit erreichbarem OpenCode-Modellkatalog."));
     }
@@ -769,9 +794,12 @@ impl Store {
                     return Err(StoreError::Invalid("Ungültige oder doppelte Modell-ID"));
                 }
             }
-            check_server_model(next.default_model.as_ref())?;
             if let Some(model) = &next.default_model { check_selection(&next, model)?; }
             check_roles(&next, &next.roles, previous.as_ref().map(|s| &s.roles))?;
+            check_factory_claude_agent(next.default_model.as_ref(), next.roles.merger.as_ref(),
+                (previous.as_ref().and_then(|s| s.default_model.as_ref()),
+                    previous.as_ref().and_then(|s| s.roles.merger.as_ref())),
+                FACTORY_CLAUDE_AGENT.load(std::sync::atomic::Ordering::Relaxed))?;
             next.revision.0 = revision.0.checked_add(1).ok_or(StoreError::Internal)?;
             save_factory(tx, &next)?;
             // Unassigned legacy tasks used to be admitted without an explicit model.
@@ -812,6 +840,8 @@ impl Store {
                     "OpenCode zuerst in der Factory einrichten",
                 ))?;
                 check_roles(&factory, &next.roles, Some(&original.roles))?;
+                check_factory_claude_agent(None, next.roles.merger.as_ref(), (None, original.roles.merger.as_ref()),
+                    FACTORY_CLAUDE_AGENT.load(std::sync::atomic::Ordering::Relaxed))?;
                 next.revision.0 = original
                     .revision
                     .0

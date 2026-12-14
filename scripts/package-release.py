@@ -48,11 +48,15 @@ def main():
             contents = package / "YoloForge.app" / "Contents"
             binary_dir = contents / "MacOS"
             binary_dir.mkdir(parents=True)
+            (contents / "Resources").mkdir()
+            # The Android launcher image (yoloforge_logo.webp) on the macOS icon grid, built with iconutil.
+            shutil.copy2(ROOT / "deploy/yoloforge.icns", contents / "Resources/YoloForge.icns")
             with (contents / "Info.plist").open("wb") as file:
                 plistlib.dump({
                     "CFBundleExecutable": binary,
                     "CFBundleIdentifier": "de.yoloforge.desktop",
                     "CFBundleName": "YoloForge",
+                    "CFBundleIconFile": "YoloForge",
                     "CFBundleShortVersionString": version.split("-")[0],
                     "CFBundleVersion": version.split("-")[0],
                     "CFBundlePackageType": "APPL",

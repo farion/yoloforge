@@ -81,8 +81,16 @@ pub async fn binary(runtime_dir: &Path, explicit: Option<&Path>) -> Result<PathB
         "OpenCode-Prüfsumme stimmt nicht"
     );
 
-    // Extract one verified regular member without trusting archive-supplied paths.
-    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+    // Decompressing ~100 MB takes seconds; off the async thread the runner keeps
+    // answering its control channel, so the desktop does not take it for dead.
+    tokio::task::spawn_blocking(move || extract(&archive, &dir, &target).map(|()| target))
+        .await
+        .context("OpenCode-Entpacken abgebrochen")?
+}
+
+/// Extract one verified regular member without trusting archive-supplied paths.
+fn extract(archive: &tempfile::NamedTempFile, dir: &Path, target: &Path) -> Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
     let member = if cfg!(windows) { "package/bin/opencode.exe" } else { "package/bin/opencode" };
     let mut input = tar::Archive::new(flate2::read::GzDecoder::new(archive.reopen()?));
     let mut found = false;
@@ -98,9 +106,8 @@ pub async fn binary(runtime_dir: &Path, explicit: Option<&Path>) -> Result<PathB
     ensure!(found && file.as_file().metadata()?.len() > 0, "OpenCode-Binary fehlt im Archiv");
     factory_platform::set_private_executable(file.path())?;
     file.as_file().sync_all()?;
-    file.as_file().sync_all()?;
-    file.persist(&target)?;
-    Ok(target)
+    file.persist(target)?;
+    Ok(())
 }
 
 #[cfg(test)]

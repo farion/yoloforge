@@ -119,6 +119,15 @@ Modellkatalog von der Factory. Anbieter und Standardmodelle werden zentral in de
 eingerichtet. Die Factory muss den Modellzugang mit Runner-Zugang unterstützen
 (GUI, Runner und Factory zusammen aktualisieren).
 
+Ein lokaler Runner nutzt **Claude Agent (OpenCode)** mit dem Claude-Abo erst
+nach einer ausdrücklichen Freigabe (`claude_agent_config_dir` in seiner
+`managed-opencode.json`). Für einen Runner der GUI bietet der Dialog **Claude
+Agent (OpenCode) hinzufügen** dafür **Bestehende Claude-Code-Anmeldung für
+diesen Runner freigeben** an; der Button startet den Runner neu und trägt dabei
+nur den Ordner der bestehenden Claude-Code-Anmeldung ein. Nur freigeben, wenn
+ausschließlich du diesem Runner Aufträge gibst. Schritte:
+[Claude Agent einrichten](managed-opencode.md#claude-agent-einrichten).
+
 Die GUI speichert die Zuordnung unter
 `~/.config/yoloforge/local-runners.json` bzw. `$XDG_CONFIG_HOME/yoloforge/`.
 Private Zugangsdaten, Journal, OpenCode-Laufzeit und Log liegen unter

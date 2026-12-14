@@ -51,10 +51,18 @@ pub(super) const DDL: &str = concat!(
     include_str!("archive_native.sql")
 );
 
+pub(super) fn migrate_native_payload(tx:&Transaction<'_>)->Result<()> {
+    let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native')
+        WHERE name='native_payload_state')",[],|row|row.get(0))?;
+    if !present {tx.execute_batch(include_str!("archive_native_payload.sql"))?;}
+    Ok(())
+}
+
 pub(super) fn migrate_generic_storage(tx:&Transaction<'_>)->Result<()> {
     let legacy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native_content')
         WHERE name='state_state')",[],|row|row.get(0))?;
     if !legacy {return Ok(());}
+    migrate_native_payload(tx)?;
     tx.execute_batch(&include_str!("archive_native_legacy.sql")
         .replace("CREATE TABLE ","CREATE TABLE IF NOT EXISTS "))?;
     for table in LEGACY_TABLES {
@@ -102,6 +110,9 @@ pub(super) fn migrate_generic_storage(tx:&Transaction<'_>)->Result<()> {
         let columns=columns.iter().map(|name|format!("\"{name}\"")).collect::<Vec<_>>().join(",");
         let next=table.name.replacen("archive_native","archive_next",1);
         tx.execute_batch(&format!("INSERT INTO {next}({columns}) SELECT {columns} FROM {}",table.name))?;
+    }
+    for table in TABLES.iter().rev().filter(|table|!LEGACY_TABLES.iter().any(|old|old.name==table.name)) {
+        tx.execute_batch(&format!("DROP TABLE {}",table.name))?;
     }
     for table in LEGACY_TABLES.iter().rev() {
         tx.execute_batch(&format!("DROP TABLE {}",table.name))?;
@@ -1502,6 +1513,41 @@ mod tests {
             "files": [],
             "exit": "Infinity"
         })
+    }
+
+    #[test]
+    fn native_payload_upgrade_stores_claude_agent_native_attributes() {
+        let mut db=Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
+        let mut old_lines=vec![];
+        let mut skipping=false;
+        for line in DDL.lines() {
+            if line.starts_with("CREATE TABLE archive_native_native_payload ") {skipping=true;}
+            if skipping {
+                if line==");" {skipping=false;}
+            } else if !line.contains("native_payload") {old_lines.push(line);}
+        }
+        db.execute_batch(&old_lines.join("\n")).unwrap();
+        let tx=db.transaction().unwrap();
+        migrate_native_payload(&tx).unwrap();
+        migrate_native_payload(&tx).unwrap();
+        tx.commit().unwrap();
+        let id=CommandId::new();
+        insert_command(&db,id);
+        let mut original=record(id);
+        let message=json!({"id":"msg_claude","type":"assistant",
+            "native":{"rateLimit":{"status":"allowed","resetsAt":1,"isUsingOverage":false,
+                "unifiedWindows":{"five_hour":{"utilization":0.31,"status":"allowed"}}}},
+            "content":[{"type":"text","text":"ok","native":{"messageID":"msg_1"}}]});
+        original.archive.pending=Some(ArchiveBatch {session_id:"ses_claude".into(),revision:1,captured_unix_ms:1,
+            final_scan_complete:true,messages:vec![message.clone()]});
+        let tx=db.transaction().unwrap();
+        save(&tx,&original).unwrap();
+        tx.commit().unwrap();
+        let rows:i64=db.query_row("SELECT COUNT(*) FROM archive_native_native_payload WHERE command_id=?1",
+            [id.to_string()],|r|r.get(0)).unwrap();
+        assert!(rows>5);
+        assert!(factory_core::native_value_exact_eq(&load(&db,id).unwrap().pending.unwrap().messages[0],&message));
     }
 
     #[test]

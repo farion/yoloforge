@@ -780,7 +780,7 @@ impl Dialog {
                           if recovery_start {
                               ui.label(crate::tr!("Der Runner wird nur gestartet, wenn er lokal bereits beendet ist. Offene Aufträge bleiben zur Wiederaufnahme erhalten."));
                           } else if blocked {
-                              ui.label(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden."));
+                              ui.label(crate::tr!("Vor dem Neustart müssen die Aufträge dieses Runners abgeschlossen oder beendet werden."));
                           }
                           if !admin { ui.label(crate::tr!("Für den Runner-Neustart ist ein Admin-Zugang erforderlich.")); }
                        });
@@ -794,7 +794,7 @@ impl Dialog {
                             egui::Button::new(if recovery_start { crate::tr!("Runner starten") } else { crate::tr!("Runner neu starten") }),
                             design::offline(app.online).or(design::incompatible(incompatible))
                                 .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
-                                .or((blocked && !recovery_start).then_some(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")))
+                                .or((blocked && !recovery_start).then_some(crate::tr!("Vor dem Neustart müssen die Aufträge dieses Runners abgeschlossen oder beendet werden.")))
                                 .or(design::pending(app.local_runners_busy)));
                       #[cfg(test)]
                       ui.ctx().data_mut(|d| {
@@ -802,7 +802,7 @@ impl Dialog {
                           d.insert_temp(egui::Id::new("test-runner-restart-confirm-enabled"), confirm.enabled());
                       });
                        if confirm.clicked() {
-                          app.manage_local_runners(crate::local_runners::Action::Restart { id: *id, recovery_start });
+                          app.manage_local_runners(crate::local_runners::Action::Restart { id: *id, recovery_start, claude_login: None });
                           close = true;
                       }
                       if ui.button(crate::tr!("Abbrechen")).clicked() { close = true; }
@@ -900,7 +900,7 @@ impl Dialog {
                                  .or(design::incompatible(crate::infrastructure::runner_management_incompatible(app)))
                                  .or((!app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin))
                                      .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
-                                 .or(busy.then_some(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")))).clicked() {
+                                 .or(busy.then_some(crate::tr!("Vor dem Neustart müssen die Aufträge dieses Runners abgeschlossen oder beendet werden.")))).clicked() {
                             app.manage_local_runners(crate::local_runners::Action::Remove(*id));
                             close = true;
                         }

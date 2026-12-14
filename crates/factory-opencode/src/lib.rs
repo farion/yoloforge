@@ -53,6 +53,47 @@ fn claude_agent_model_ids(value: &serde_json::Value) -> Result<Vec<String>> {
     Ok(ids)
 }
 
+/// An unexpected response shape is an error, so a caller never adds a credential blindly.
+fn claude_agent_has_connection(value: &serde_json::Value) -> Result<bool> {
+    let integrations = value["data"].as_array().context("OpenCode-Integrationsliste ohne data")?;
+    Ok(integrations.iter().any(|integration| integration["id"] == "claude-agent"
+        && integration["connections"].as_array().is_some_and(|connections| !connections.is_empty())))
+}
+
+/// OpenCode stores the Claude Code login reference even when that login is missing and marks it
+/// `needs_auth`; its message names the `claude auth login` command for the configured directory.
+fn claude_agent_login_problem(value: &serde_json::Value) -> Result<Option<String>> {
+    let integrations = value["data"].as_array().context("OpenCode-Integrationsliste ohne data")?;
+    Ok(integrations.iter().filter(|integration| integration["id"] == "claude-agent")
+        .flat_map(|integration| integration["connections"].as_array().into_iter().flatten())
+        .find(|connection| connection["status"]["status"] == "needs_auth")
+        .map(|connection| connection["status"]["message"].as_str().unwrap_or("needs_auth").to_owned()))
+}
+
+#[test]
+fn claude_agent_login_problem_reports_only_unauthenticated_references() {
+    let missing = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c",
+        "status":{"status":"needs_auth","message":"Claude Code is not logged in."}}]}]});
+    assert_eq!(claude_agent_login_problem(&missing).unwrap().as_deref(), Some("Claude Code is not logged in."));
+    let healthy = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c","status":{"status":"connected"}}]}]});
+    assert_eq!(claude_agent_login_problem(&healthy).unwrap(), None);
+    let ready = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c"}]},
+        {"id":"openai","connections":[{"id":"o","status":{"status":"needs_auth","message":"x"}}]}]});
+    assert_eq!(claude_agent_login_problem(&ready).unwrap(), None);
+    assert!(claude_agent_login_problem(&serde_json::json!({})).is_err());
+}
+
+#[test]
+fn claude_agent_connection_is_detected_only_for_claude_agent() {
+    let connected = serde_json::json!({"data":[{"id":"openai","connections":[{"id":"a"}]},
+        {"id":"claude-agent","connections":[{"type":"credential","id":"cred_1","method":"external"}]}]});
+    assert!(claude_agent_has_connection(&connected).unwrap());
+    assert!(!claude_agent_has_connection(&serde_json::json!({"data":[{"id":"claude-agent","connections":[]},
+        {"id":"openai","connections":[{"id":"a"}]}]})).unwrap());
+    assert!(!claude_agent_has_connection(&serde_json::json!({"data":[]})).unwrap());
+    assert!(claude_agent_has_connection(&serde_json::json!({"items":[]})).is_err());
+}
+
 #[test]
 fn claude_catalog_uses_enabled_native_ids_not_provider_ids_or_variants() {
     let catalog = serde_json::json!({"data":[
@@ -80,7 +121,7 @@ async fn claude_catalog_uses_the_registered_opencode_server() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
     let client = OpenCodeClient::from_credentials(url, "catalog-test".into()).unwrap();
-    let result = client.claude_agent_models().await;
+    let result = client.claude_agent_models(None).await;
     server.abort();
     assert_eq!(result.unwrap(), ["runner-model"]);
 }
@@ -269,13 +310,47 @@ impl OpenCodeClient {
         );
         Ok(value["data"].clone())
     }
-    pub async fn claude_agent_models(&self) -> Result<Vec<String>> {
+    pub async fn claude_agent_models(&self, directory: Option<&str>) -> Result<Vec<String>> {
         let response = self.client
             .get(format!("{}/api/model", self.registration.url.trim_end_matches('/')))
+            .query(&directory.map(|directory| [("location[directory]", directory)]))
             .basic_auth("opencode", Some(&self.registration.password))
             .timeout(std::time::Duration::from_secs(3))
             .send().await?.error_for_status()?;
         claude_agent_model_ids(&response.json().await?)
+    }
+
+    /// Whether OpenCode already holds a Claude Agent credential; credentials are not per directory.
+    pub async fn claude_agent_connected(&self, directory: &str) -> Result<bool> {
+        claude_agent_has_connection(&self.integrations(directory).await?)
+    }
+
+    /// OpenCode's reason why the linked Claude Code login cannot be used, if any.
+    pub async fn claude_agent_login_problem(&self, directory: &str) -> Result<Option<String>> {
+        claude_agent_login_problem(&self.integrations(directory).await?)
+    }
+
+    async fn integrations(&self, directory: &str) -> Result<serde_json::Value> {
+        let response = self.client
+            .get(format!("{}/api/integration", self.registration.url.trim_end_matches('/')))
+            .query(&[("location[directory]", directory)])
+            .basic_auth("opencode", Some(&self.registration.password))
+            .timeout(std::time::Duration::from_secs(3))
+            .send().await?.error_for_status()?;
+        Ok(response.json().await?)
+    }
+
+    /// Connects Claude Agent for this project directory to the Claude Code login on this machine.
+    pub async fn connect_claude_agent(&self, directory: &str) -> Result<()> {
+        self.client
+            .post(format!("{}/api/integration/claude-agent/connect/external", self.registration.url.trim_end_matches('/')))
+            .query(&[("location[directory]", directory)])
+            .basic_auth("opencode", Some(&self.registration.password))
+            .json(&serde_json::json!({"methodID": "claude-login"}))
+            .timeout(std::time::Duration::from_secs(10))
+            .send().await?.error_for_status()
+            .context("OpenCode konnte Claude Agent nicht verbinden")?;
+        Ok(())
     }
 
     pub async fn default_model(&self, directory: &str) -> Result<(String, String)> {

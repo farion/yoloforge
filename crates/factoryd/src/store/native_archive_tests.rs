@@ -150,7 +150,7 @@ fn missing_adapter_rolls_back_migration_and_preserves_every_original() {
     let mut db=legacy_database();
     let tx=db.transaction().unwrap();
     let valid=json!({"id":"msg_ok","type":"user","text":"keep\u{0}界"});
-    let unknown=json!({"id":"msg_unknown","type":"assistant","native":{"unregistered_provider":{"retain":[1,2]}}});
+    let unknown=json!({"id":"msg_unknown","type":"assistant","metadata":{"unregistered_provider":{"retain":[1,2]}}});
     let first=original(&tx,&valid);
     let second=original(&tx,&unknown);
     tx.commit().unwrap();
@@ -158,7 +158,7 @@ fn missing_adapter_rolls_back_migration_and_preserves_every_original() {
         let tx=db.transaction().unwrap();
         let error=migrate(&tx).unwrap_err().to_string();
         assert!(error.contains("cmd_archive") && error.contains("msg_unknown")
-            && error.contains("missing adapter") && error.contains("native.unregistered_provider"),"{error}");
+            && error.contains("missing adapter") && error.contains("metadata.unregistered_provider"),"{error}");
     }
     let exists:bool=db.query_row("SELECT to_regclass('archive_native') IS NOT NULL",[],|r|r.get(0)).unwrap();
     assert!(!exists,"DDL and partial migration must roll back together");

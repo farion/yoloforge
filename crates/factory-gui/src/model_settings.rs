@@ -347,7 +347,6 @@ fn name_blocked(name: &str, duplicate: bool) -> Option<&'static str> {
 }
 
 fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut RoleModels, blocked: Option<&str>) {
-    let server_catalog: Vec<_> = catalog.iter().filter(|a| a.id != CLAUDE_AGENT_ACCESS).cloned().collect();
     for (name, selection) in [
         ("Orchestrator", &mut models.orchestrator),
         ("Implementer", &mut models.implementer),
@@ -357,7 +356,7 @@ fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut R
         ("Integrator", &mut models.merger),
     ] {
         design::settings_field(ui, name, |ui| {
-            choice(ui, (scope, name), if name == "Integrator" { &server_catalog } else { catalog }, selection, "Default", blocked);
+            choice(ui, (scope, name), catalog, selection, "Default", blocked);
         });
     }
 }
@@ -459,11 +458,56 @@ fn claude_runner_state(runner: &ClaudeRunner) -> &'static str {
     } else if !runner.catalog_ready {
         crate::tr!("OpenCode-Modellkatalog nicht erreichbar")
     } else if runner.models.is_empty() {
-        crate::tr!("Claude Agent in OpenCode verbinden")
+        crate::tr!("Keine Claude-Agent-Modelle auf diesem Runner.")
     } else {
         crate::tr!("Modelle aus OpenCode")
     }
 }
+
+/// Using the Claude Code login needs the user's explicit consent per runner. For a desktop runner the
+/// button records it in the runner settings during a restart; YoloForge never signs in and stores no token.
+fn claude_setup_hint(ui: &mut egui::Ui, app: &mut App, runner: RunnerId) {
+    let local = app.local_runners.iter().find(|local| local.id == runner).cloned();
+    let opted_in = local.as_ref().and_then(|local| local.root().ok())
+        .and_then(|root| std::fs::read(root.join("managed-opencode.json")).ok())
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|settings| settings["claude_agent_config_dir"].is_string());
+    let login = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).filter(|dir| dir.is_absolute())
+        .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".claude")));
+    match (local, login) {
+        (Some(_), _) if opted_in => {
+            ui.label(crate::tr!("Dieser Runner darf deine Claude-Code-Anmeldung verwenden, meldet aber noch keine Claude-Modelle. Nach dem Freigeben dauert das bis zu einer Minute. Ist Claude Code nicht angemeldet, im Terminal claude auth login ausführen und den Runner unter Infrastructure neu starten; den Grund nennt factory-runner.log."));
+        }
+        (Some(_), Some(login)) if login.is_dir() => {
+            ui.label(crate::tr!("Dieser Runner darf deine Claude-Code-Anmeldung noch nicht verwenden. Gib sie einmalig frei: YoloForge trägt dazu nur den Ordner {} in die Einstellungen des Runners ein und startet ihn neu. Es wird kein Token gespeichert. Gib sie nur frei, wenn ausschließlich du diesem Runner Aufträge gibst: Alle seine Claude-Aufträge laufen dann über dein Claude-Abo.", login.display()));
+            let blocked = app.snapshot.as_ref().is_none_or(|snapshot| crate::local_runners::restart_blocked(snapshot, runner));
+            let incompatible = app.snapshot.as_deref()
+                .is_some_and(|snapshot| !crate::model::server_supports(snapshot, factory_core::RUNNER_RESTART_CAPABILITY));
+            let admin = app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin);
+            ui.add_space(4.0);
+            let allow = design::accent_button(ui, egui::Button::new(crate::tr!("Bestehende Claude-Code-Anmeldung für diesen Runner freigeben")),
+                design::offline(app.online).or(design::incompatible(incompatible))
+                    .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
+                    .or(blocked.then_some(crate::tr!("Vor dem Neustart müssen die Aufträge dieses Runners abgeschlossen oder beendet werden.")))
+                    .or(design::pending(app.local_runners_busy)), crate::app::BLUE.gamma_multiply(0.7));
+            ui.add_space(4.0);
+            if allow.clicked() {
+                app.manage_local_runners(crate::local_runners::Action::Restart { id: runner, recovery_start: false, claude_login: Some(login) });
+            }
+        }
+        (Some(_), login) => {
+            let folder = login.map(|login| login.display().to_string()).unwrap_or_else(|| "~/.claude".into());
+            ui.label(crate::tr!("Der Ordner {} der Claude-Code-Anmeldung wurde nicht gefunden. Im Terminal claude auth login ausführen; danach kannst du den Runner hier freigeben.", folder));
+        }
+        (None, _) => {
+            ui.label(crate::tr!("Dieser Runner darf keine Claude-Code-Anmeldung verwenden. Wer ihn betreibt, muss das in seiner Einstellungsdatei erlauben (Eintrag claude_agent_config_dir mit dem Ordner der Claude-Code-Anmeldung, meist ~/.claude) und ihn neu starten."));
+        }
+    }
+    let link = ui.hyperlink_to(crate::tr!("Anleitung: Claude Agent einrichten"), CLAUDE_AGENT_GUIDE);
+    design::action_tooltip(ui, link, None);
+}
+
+const CLAUDE_AGENT_GUIDE: &str = "https://github.com/farion/yoloforge/blob/main/docs/managed-opencode.md#claude-agent-einrichten";
 
 #[test]
 fn claude_offline_runner_keeps_its_catalog_visible() {
@@ -778,6 +822,7 @@ impl FactoryPane {
                              } else if let Some(runner) = runners.iter().find(|r| Some(r.id) == self.claude_runner) {
                                  ui.colored_label(MUTED, claude_runner_state(runner));
                                  if !runner.models.is_empty() { ui.label(runner.models.join(", ")); }
+                                 else if runner.online && runner.catalog_ready { claude_setup_hint(ui, app, runner.id); }
                              }
                          });
                      } else {
@@ -1066,7 +1111,6 @@ impl FactoryPane {
             .filter(|a| matches!(state(a), Some("ready" | "local_only")))
             .cloned()
             .collect();
-        let server_ready: Vec<_> = ready.iter().filter(|a| a.id != CLAUDE_AGENT_ACCESS).cloned().collect();
         egui::ScrollArea::vertical()
             .id_salt("factory-default-models-fields")
             .max_height((bottom - ui.cursor().top()).max(0.0))
@@ -1084,7 +1128,7 @@ impl FactoryPane {
                     choice(
                         ui,
                         "factory-default",
-                        &server_ready,
+                        &ready,
                         &mut draft.default_model,
                         crate::tr!("Nicht eingerichtet"),
                         blocked,
