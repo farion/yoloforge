@@ -39378,6 +39378,48 @@
         },
         "x-rust-source": "crates/factory-protocol/src/project_agents.rs"
       },
+      "protocol.project_agents.DirectAssignment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/core.CommandId"
+          },
+          "root": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_agents.rs"
+      },
       "protocol.project_agents.ProjectAgents": {
         "type": "object",
         "properties": {
@@ -39404,6 +39446,19 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/protocol.project_agents.CleanupStatus"
             }
+          },
+          "working_directs": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/protocol.project_agents.DirectAssignment"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

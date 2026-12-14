@@ -4244,9 +4244,48 @@ fn agents_dashboard_wraps_into_fewer_columns_at_narrow_widths() {
         }
     }
     let _ = draw(&mut app, 760.0, click_events(card("direct").center()));
-    assert_eq!(app.page(), Page::Sessions);
+    assert_eq!(app.page(), Page::ProjectActivity);
     assert_eq!(app.settings.project, project);
-    assert!(app.tabs.is_empty(), "the tile opens the list, not a new session");
+    assert!(app.tabs.is_empty(), "the tile opens a picker, not a new session");
+}
+
+#[test]
+fn agents_dashboard_counts_working_directs_and_opens_the_selected_session() {
+    use factory_protocol::project_agents::{DirectAssignment, ProjectAgents};
+    let mut app = fixture();
+    let [first, second] = [CommandId::new(), CommandId::new()];
+    let root = CommandId::new();
+    crate::project_agents::set_test_data(&mut app, ProjectAgents {
+        working_directs: Some(vec![
+            DirectAssignment { id: first, root: None, reference: Some("YOLO-1".into()), title: None },
+            DirectAssignment { id: second, root: Some(root), reference: Some("YOLO-2".into()), title: Some("Fix the build".into()) },
+        ]), ..Default::default()
+    });
+    app.set_page(Page::ProjectActivity);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360., 900.))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let text = |output: egui::FullOutput| {
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+    draw(&mut app, vec![]);
+    assert!(text(draw(&mut app, vec![])).contains(&crate::tr!("{} in Arbeit", 2)));
+    let card = rect(egui::Id::new(("test-agent-card", "direct")));
+    draw(&mut app, click_events(card.left_center() + egui::vec2(6.0, 0.0)));
+    let labels = text(draw(&mut app, vec![]));
+    assert!(labels.contains(&format!("YOLO-1 · {}", crate::tr!("Manuelle Session"))));
+    assert!(labels.iter().any(|label| label == "YOLO-2 · Fix the build"));
+    assert!(app.tabs.is_empty());
+    assert!(app.snapshot.as_ref().unwrap().directs.is_empty(), "the Agents snapshot doesn't need the Directs list");
+    let row = rect(egui::Id::new(("test-working-direct", second)));
+    draw(&mut app, click_events(row.center()));
+    assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(second));
+    assert_eq!(app.tabs[app.active_tab - 1].root, root);
 }
 
 #[test]

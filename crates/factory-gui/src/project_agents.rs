@@ -1,7 +1,7 @@
-use crate::{app::{AMBER, App, BLUE, GREEN, MUTED, PURPLE, RED}, backend::Failure, conversation, design, model::Page};
+use crate::{app::{AMBER, App, BLUE, GREEN, MUTED, PURPLE, RED}, backend::Failure, conversation, design};
 use egui_phosphor::regular as icons;
 use factory_core::{CommandId, ProjectId, RequestId, TicketId};
-use factory_protocol::{project_agents::{AgentSession, DeleteSessions, ProjectAgents}, TaskHistoryPage};
+use factory_protocol::{project_agents::{AgentSession, DeleteSessions, DirectAssignment, ProjectAgents}, TaskHistoryPage};
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
 type Role = (&'static str, &'static str, &'static str, fn() -> &'static str);
@@ -13,7 +13,7 @@ const ROLES: &[Role] = &[
     ("memorizer", "Memorizer", icons::TRAY, || crate::tr!("Speichert wiederverwendbare Erkenntnisse.")),
     ("supervisor", "Supervisor", icons::PULSE, || crate::tr!("Prüft laufende Arbeit auf Blockaden.")),
     ("engineer", "Engineer", icons::GEAR, || crate::tr!("Betreut Projektprüfungen und Releases.")),
-    ("direct", "Direct", icons::TERMINAL_WINDOW, || crate::tr!("Zeigt die Directs dieses Projekts.")),
+    ("direct", "Direct", icons::TERMINAL_WINDOW, || crate::tr!("Zeigt die arbeitenden Directs dieses Projekts.")),
 ];
 
 #[derive(Default)]
@@ -113,6 +113,23 @@ fn loading_status(view: &View, online: bool) -> &'static str {
     else { crate::tr!("Wird geladen …") }
 }
 
+fn direct_status(view: &View, online: bool) -> (String, egui::Color32, bool) {
+    if !online { return (crate::tr!("Offline").into(), MUTED, false); }
+    if view.error.is_some() { return (loading_status(view, online).into(), RED, false); }
+    match &view.data {
+        Some(data) => match &data.working_directs {
+            Some(directs) => (crate::tr!("{} in Arbeit", directs.len()), if directs.is_empty() { MUTED } else { BLUE }, !directs.is_empty()),
+            None => (crate::tr!("Direct-Aktivität nicht verfügbar.").into(), MUTED, false),
+        },
+        None => (loading_status(view, online).into(), MUTED, false),
+    }
+}
+
+fn direct_title(direct: &DirectAssignment) -> String {
+    let title = direct.title.as_deref().unwrap_or_else(|| crate::tr!("Manuelle Session"));
+    direct.reference.as_ref().map_or_else(|| title.to_owned(), |reference| format!("{reference} · {title}"))
+}
+
 #[test]
 fn agents_dashboard_distinguishes_loading_from_a_failed_request() {
     let mut view = View::default();
@@ -131,8 +148,7 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
         _ => None,
     });
     let (state, color, working) = match &view.data {
-        _ if key == "direct" => if online { (crate::tr!("Bereit").into(), GREEN, false) }
-            else { (crate::tr!("Offline").into(), MUTED, false) },
+        _ if key == "direct" => direct_status(view, online),
         Some(data) => {
             if let Some(assignments) = assignments {
                 let count = assignments.len();
@@ -149,7 +165,9 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
     };
     let description = description();
     let cleanup = view.data.as_ref().and_then(|data| data.cleanup.get(key));
-    let border = if assignments.is_some_and(|assignments| assignments.is_empty()) { design::IDLE_AGENT_BORDER }
+    let direct_idle = key == "direct" && online && view.error.is_none()
+        && view.data.as_ref().and_then(|d| d.working_directs.as_ref()).is_some_and(Vec::is_empty);
+    let border = if direct_idle || assignments.is_some_and(|assignments| assignments.is_empty()) { design::IDLE_AGENT_BORDER }
         else if color == MUTED { design::SEPARATOR_COLOR }
         else { color };
     let response = ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -191,7 +209,8 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
             }
         })
     }).inner;
-    let label = if steerable { format!("{name} · {}", crate::tr!("Direkt steuerbar")) } else { name.into() };
+    let mut label = if steerable { format!("{name} · {}", crate::tr!("Direkt steuerbar")) } else { name.into() };
+    if key == "direct" { label.push_str(&format!(" · {state}")); }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label.as_str()));
     response
 }
@@ -320,7 +339,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     if open == Some("direct") {
-        app.set_page(Page::Sessions);
+        app.agents.dialog = open;
     } else if let Some(role) = open {
         let session = app.agents.data.as_ref().and_then(|d| d.sessions.iter().find(|s| s.role == role)).cloned();
         if let Some(session) = session { open_session(app, project, role, &session); }
@@ -328,7 +347,9 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         else if role == "engineer" { crate::releases::open_engineer(app, project); }
         else { app.agents.dialog = Some(role); }
     }
-    if let Some(role) = app.agents.dialog {
+    if app.agents.dialog == Some("direct") {
+        show_direct_assignments(app, ui.ctx(), project);
+    } else if let Some(role) = app.agents.dialog {
         let mut selected = None;
         let modal = egui::Modal::new(egui::Id::new("project-agent-assignments")).show(ui.ctx(), |ui| {
             ui.heading(ROLES.iter().find(|r| r.0 == role).unwrap().1);
@@ -353,6 +374,35 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         if modal.should_close() || selected.is_some() { app.agents.dialog = None; }
         if let Some(id) = selected { app.view_intent(id); }
     }
+}
+
+fn show_direct_assignments(app: &mut App, ctx: &egui::Context, project: ProjectId) {
+    let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
+    let mut selected = None;
+    let modal = egui::Modal::new(egui::Id::new("project-agent-directs")).frame(frame).show(ctx, |ui| {
+        let size = design::dialog_content_size(ctx.content_rect().size());
+        ui.set_width(size.x.min(440.0));
+        let close = design::dialog_header(ui, "Direct").clicked();
+        let directs = app.agents.data.as_ref().and_then(|data| data.working_directs.as_deref());
+        match directs.filter(|_| app.online && app.agents.error.is_none()) {
+            Some([]) => { ui.label(crate::tr!("Keine Directs in Arbeit.")); }
+            Some(list) => {
+                egui::ScrollArea::vertical().max_height((size.y - ui.min_rect().height()).max(24.0).min(380.0)).show(ui, |ui| {
+                    for direct in list {
+                        let label = direct_title(direct);
+                        let row = ui.push_id(direct.id, |ui| design::picker_row(ui, &label, false)).inner;
+                        #[cfg(test)]
+                        ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-working-direct", direct.id)), row.rect));
+                        if row.clicked() { selected = Some((direct.id, direct.root, label)); }
+                    }
+                });
+            }
+            None => { ui.label(direct_status(&app.agents, app.online).0); }
+        }
+        close
+    });
+    if modal.should_close() || modal.inner || selected.is_some() { app.agents.dialog = None; }
+    if let Some((id, root, title)) = selected { app.open_direct_tab(project, id, root, title); }
 }
 
 fn open_session(app: &mut App, project: ProjectId, role: &'static str, session: &AgentSession) {

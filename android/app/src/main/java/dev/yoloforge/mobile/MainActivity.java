@@ -2187,20 +2187,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         section=Section.ACTIVITY;
         sectionScreen("Agenten");
         LinearLayout cards=column();page.addView(cards);
-        ProjectAgent direct=new ProjectAgent("direct","Direct",R.drawable.ic_terminal_window,getString(R.string.project_agent_direct_description));
-        ProjectAgentStatus status=new ProjectAgentStatus(getString(online?R.string.project_agent_ready:R.string.project_agent_offline),online?GREEN:MUTED);
-        addAgentCard(page,direct,status,online?GREEN:LINE,false,null,this::sessionList);
+        LinearLayout directCard=column();page.addView(directCard);
         String project=projectId;
         int started=generation;
-        renderProjectAgents(project,started,cards,null);
+        renderDirectAgent(directCard,project,null,R.string.project_agent_loading);
+        if(online)renderProjectAgents(project,started,cards,directCard,null);
     }
-    private void renderProjectAgents(String project,int started,LinearLayout cards,String previous){
+    private void renderProjectAgents(String project,int started,LinearLayout cards,LinearLayout directCard,String previous){
         readProjectAgents(project,started,data->{
-            String current=data.toString();
+            String current=online+":"+data;
             connectionHandler.postDelayed(()->{
-                if(generation==started&&!isDestroyed())renderProjectAgents(project,started,cards,current);
+                if(generation==started&&!isDestroyed())renderProjectAgents(project,started,cards,directCard,current);
             },5000);
             if(current.equals(previous))return;
+            renderDirectAgent(directCard,project,data.optJSONArray("working_directs"),R.string.project_agent_direct_unavailable);
             cards.removeAllViews();
             List<JSONObject> all=records(data.optJSONArray("sessions"));
             for(ProjectAgent role:PROJECT_AGENTS){
@@ -2224,7 +2224,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     else new AlertDialog.Builder(this).setTitle(role.name()).setMessage(status.label()).setPositiveButton("Schließen",null).show();
                 });
             }
-        });
+        },()->renderDirectAgent(directCard,project,null,R.string.project_agent_load_failed));
+    }
+    private void renderDirectAgent(LinearLayout card,String project,JSONArray assignments,int missingStatus){
+        card.removeAllViews();
+        var role=new ProjectAgent("direct","Direct",R.drawable.ic_terminal_window,getString(R.string.project_agent_direct_description));
+        List<JSONObject> directs=records(assignments);
+        boolean available=online&&assignments!=null, working=available&&!directs.isEmpty();
+        String label=available?getString(R.string.project_agent_direct_working,directs.size())
+            :getString(online?missingStatus:R.string.project_agent_offline);
+        int color=working?BLUE:online&&missingStatus==R.string.project_agent_load_failed?RED:MUTED;
+        addAgentCard(card,role,new ProjectAgentStatus(label,color),available&&!working?IDLE_AGENT_BORDER:color==MUTED?LINE:color,
+            working,null,()->{
+                var dialog=new AlertDialog.Builder(this).setTitle(role.name()).setNegativeButton(android.R.string.cancel,null);
+                if(!available)dialog.setMessage(label);
+                else if(directs.isEmpty())dialog.setMessage(R.string.project_agent_direct_empty);
+                else dialog.setItems(directs.stream().map(direct->{
+                    String title=IntentFlow.field(direct,"title"),reference=IntentFlow.field(direct,"reference");
+                    if(title.isEmpty())title=getString(R.string.project_agent_direct_fallback_title);
+                    return reference.isEmpty()?title:reference+" · "+title;
+                }).toArray(String[]::new),(d,index)->loadDirectSession(directs.get(index).optString("id"),project,null));
+                dialog.show();
+            });
     }
     private static ProjectAgentStatus projectAgentStatus(boolean scoped,int count,JSONObject latest){
         if(scoped)return new ProjectAgentStatus(count+" aktiv · im Rahmen eines Intents",count==0?MUTED:BLUE);
@@ -2286,12 +2307,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         for(int i=0;i<card.getChildCount();i++)card.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         addClickableIntentCard(list,card,open);
     }
-    private void readProjectAgents(String project,int started,java.util.function.Consumer<JSONObject> render){
+    private void readProjectAgents(String project,int started,java.util.function.Consumer<JSONObject> render,Runnable onFailure){
         background(()->{
             try{
                 JSONObject data=api().request("GET","/v1/projects/"+project+"/agents",null);
                 ui(()->{if(generation==started)render.accept(data);});
             }catch(Exception failure){ui(()->{if(generation==started){
+                onFailure.run();
                 reportReadFailure(failure,"Agenten konnten nicht geladen werden.");
                 button("Erneut versuchen",this::projectAgents);
             }});}
@@ -3601,17 +3623,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String id=direct.optString("id");boolean agent=direct.optBoolean("release_agent");
         JSONObject loaded=snapshot==null?null:snapshot.optJSONObject("_query");
         if(loaded==null||!id.equals(loaded.optString("direct"))){
-            try{
-                JSONObject query=new JSONObject().put("view","intent").put("direct",id).put("project",direct.getString("project_id"));
-                viewQuery=query;viewKey="";
-                screen("Direct laden",this::showSection,null);int started=generation;
-                background(()->{try{
-                    JSONObject fresh=api().view(query);
-                    ui(()->{if(generation!=started)return;JSONObject previous=snapshot;setSnapshot(fresh);
-                        updateSnapshotEvents(fresh,previous);directSession(find("directs",id),agentActions);});
-                }catch(Exception failure){ui(()->{if(generation==started){
-                    toast("Direct konnte nicht geladen werden.");button("Erneut versuchen",()->directSession(direct,agentActions));}});}});
-            }catch(Exception failure){toast("Direct konnte nicht geladen werden.");}
+            loadDirectSession(id,direct.optString("project_id"),agentActions);
             return;
         }
         IntentFlow flow=new IntentFlow(snapshot);
@@ -3638,6 +3650,23 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         liveConversation=live;live.update(flow,run,null,direct);live.requestSnapshot();
         if(!online||!IntentFlow.directOpen(direct)||!direct.isNull("selection"))return;
         directRunnerPicker(live,direct);
+    }
+    private void loadDirectSession(String id,String project,java.util.function.Consumer<LinearLayout> agentActions){
+        try{
+            JSONObject query=new JSONObject().put("view","intent").put("direct",id).put("project",project);
+            viewQuery=query;viewKey="";
+            screen("Direct laden",this::showSection,null);int started=generation;
+            background(()->{try{
+                JSONObject fresh=api().view(query);
+                ui(()->{if(generation!=started)return;JSONObject previous=snapshot;setSnapshot(fresh);
+                    updateSnapshotEvents(fresh,previous);
+                    JSONObject direct=find("directs",id);
+                    if(direct!=null)directSession(direct,agentActions);
+                    else {showSection();toast(getString(R.string.project_agent_direct_gone));}
+                });
+            }catch(Exception failure){ui(()->{if(generation==started){
+                toast("Direct konnte nicht geladen werden.");button("Erneut versuchen",()->loadDirectSession(id,project,agentActions));}});}});
+        }catch(Exception failure){toast("Direct konnte nicht geladen werden.");}
     }
     private static JSONObject directConversationRun(IntentFlow flow,JSONObject direct){
         JSONObject current=flow.find("commands",IntentFlow.field(direct,"current_command_id"));
