@@ -413,7 +413,7 @@ pub(crate) fn common_dir(repository: &Path) -> Result<PathBuf> {
 fn save(journal: &Journal, stream: impl ToString, plan: &Plan) -> Result<()> {
     journal.save_workspace_plan(&stream.to_string(), plan)
 }
-fn key(command: &RunnerCommand) -> String {
+pub(crate) fn key(command: &RunnerCommand) -> String {
     if command.ownership_epoch == 1 {
         command.stream_id.to_string()
     } else {

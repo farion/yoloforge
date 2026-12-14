@@ -439,6 +439,10 @@ steht **Überlege …** mit laufender Animation. Antwortfragmente, Zwischentexte
 und Tool-Aufrufe erscheinen bereits während der Bearbeitung, auf Desktop und
 Android. Danach steht **Eingabe nötig** in Gelb.
 
+Nach der Workspace-Vorbereitung legt der Runner für einen neuen Direct die
+OpenCode-Session an und stellt den ersten Prompt im selben Durchlauf zu, sofern
+kein Stopp, keine Pause und keine Startprüfung die Zustellung verhindert.
+
 Das Tab-X schließt nur die Ansicht. Das Direct bleibt für weitere Prompts
 verfügbar, bis du es ausdrücklich löschst. Bereits archivierte Directs aus
 älteren Versionen bleiben als Verlauf lesbar.

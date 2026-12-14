@@ -300,6 +300,65 @@ async fn commands(
     health: &health::Health,
     live_output: &mut std::collections::HashMap<CommandId, factory_opencode::LiveOutput>,
 ) -> Result<bool> {
+    let pending = client.pending_wait(args.id, registration, 10).await?;
+    live_output.retain(|id, _| pending.iter().any(|command| command.id == *id));
+    let mut deferred_archive = None;
+    let mut dispatch = Ok(false);
+    if !pending.is_empty() {
+        let index = *next_command % pending.len();
+        *next_command = next_command.wrapping_add(1);
+        let primary = &pending[index];
+        let secondary = parallel_peer(journal, &pending, index);
+        let mut secondary_output = std::collections::HashMap::new();
+        if let Some(peer) = secondary {
+            if let Some(output) = live_output.remove(&peer.id) {
+                secondary_output.insert(peer.id, output);
+            }
+        }
+        let archive = match archive::backfill_candidate(journal) {
+            Ok(Some(record)) if [Some(primary), secondary].into_iter().flatten()
+                .any(|active| !independent_sessions(&record.command, active)) => {
+                deferred_archive = Some(record.command.id);
+                Ok(None)
+            }
+            other => other,
+        };
+        let (first, second, archive) = tokio::join!(
+            Box::pin(process_command(client, journal, args, registration, health, live_output, primary.clone())),
+            async {
+                match secondary {
+                    Some(peer) => Box::pin(process_command(client, journal, args, registration, health,
+                        &mut secondary_output, peer.clone())).await,
+                    None => Ok(false),
+                }
+            },
+            run_archive_backfill(client, journal, args, registration, archive),
+        );
+        live_output.extend(secondary_output);
+        // All lanes finish even if one fails. A lease error from either lane
+        // must still reach the outer loop, rather than being hidden by a peer.
+        dispatch = command_batch_result(first, second);
+        health.deferred("Session archive import", archive)?;
+    } else {
+        health.deferred("Session archive import",
+            archive::backfill(client, journal, args, registration).await)?;
+    }
+    if let Some(id) = deferred_archive {
+        let record = tokio::task::block_in_place(|| journal.record(id));
+        health.deferred("Session archive import",
+            run_archive_backfill(client, journal, args, registration, record).await)?;
+    }
+    // These jobs can change the same worktree or journal record. Keep them
+    // ordered, but do not put their network calls ahead of command pickup.
+    let maintenance = command_maintenance(client, journal, args, registration, next_cleanup,
+        next_delivery, health).await;
+    command_batch_result(dispatch, maintenance.map(|()| false))
+}
+
+async fn command_maintenance(client: &FactoryClient, journal: &Journal, args: &Args,
+    registration: RegistrationId, next_cleanup: &mut usize, next_delivery: &mut usize,
+    health: &health::Health,
+) -> Result<()> {
     let cleanups = client
         .terminal_cleanup_commands(args.id, registration)
         .await?;
@@ -326,22 +385,126 @@ async fn commands(
                 report(client, journal, registration, record, args).await)?;
         }
     }
-    // Run before dispatch: active agents and several other command paths
-    // return early and must not starve completed discussions' final scans.
-    health.deferred("Session archive import", archive::backfill(client, journal, args, registration).await)?;
     health.deferred("Direct cleanup", direct_cleanup::step(client, journal, args, registration).await)?;
     health.deferred("Input file cleanup", input_files::collect(client, journal, args, registration).await)?;
-    // Process one command per poll in round-robin order.
-    let pending = client.pending_wait(args.id, registration, 10).await?;
-    live_output.retain(|id, _| pending.iter().any(|command| command.id == *id));
-    let selected = if pending.is_empty() {
-        None
-    } else {
-        let index = *next_command % pending.len();
-        *next_command = next_command.wrapping_add(1);
-        Some(pending[index].clone())
-    };
-    if let Some(command) = selected {
+    Ok(())
+}
+
+async fn run_archive_backfill(client: &FactoryClient, journal: &Journal, args: &Args,
+    registration: RegistrationId, candidate: Result<Option<journal::Record>>) -> Result<()> {
+    if let Some(record) = candidate? {
+        archive::backfill_record(client, journal, args, registration, record).await?;
+    }
+    Ok(())
+}
+
+fn independent_sessions(left: &RunnerCommand, right: &RunnerCommand) -> bool {
+    left.stream_id != right.stream_id && left.session_root() != right.session_root()
+}
+
+fn parallel_peer<'a>(journal: &Journal, pending: &'a [RunnerCommand], index: usize) -> Option<&'a RunnerCommand> {
+    // Only ordinary Directs and read-only agents on prepared, isolated
+    // repositories are opt-in. Git publishing and integration stay ordered.
+    // An unknown binding or a shared Git common directory stays on one lane.
+    fn binding(journal: &Journal, command: &RunnerCommand) -> Option<(ProjectId, workspace::Plan)> {
+        let spec = command.workspace_spec.as_ref()?;
+        let agent = command.agent_spec.as_ref()?;
+        if command.kind != CommandKind::RunAgent || command.requires_target_git()
+            || !(agent.role == factory_protocol::directs::ROLE || agent.read_only && matches!(agent.role.as_str(),
+                "orchestrator" | "orchestrator-question" | "orchestrator-memory" | "supervisor" | "memorizer"))
+        { return None; }
+        let plan = journal.workspace_plan(&workspace::key(command)).ok()??;
+        plan.ready.then_some((spec.project_id, plan))
+    }
+    let primary = &pending[index];
+    let (project, plan) = binding(journal, primary)?;
+    (1..pending.len()).map(|offset| &pending[(index + offset) % pending.len()])
+        .filter(|candidate| independent_sessions(primary, candidate))
+        .find(|candidate| binding(journal, candidate).is_some_and(|(other_project, other)|
+            project != other_project && [&plan.path, &plan.common_dir].into_iter().all(|left|
+                [&other.path, &other.common_dir].into_iter().all(|right| !paths_overlap(left, right)))))
+}
+
+fn paths_overlap(left: &std::path::Path, right: &std::path::Path) -> bool {
+    left.starts_with(right) || right.starts_with(left)
+}
+
+fn command_batch_result(first: Result<bool>, second: Result<bool>) -> Result<bool> {
+    if second.as_ref().is_err_and(|error| error.downcast_ref().is_some_and(heartbeat::registration_lost)) {
+        return second;
+    }
+    Ok(first? | second?)
+}
+
+fn continue_direct_start(command: &RunnerCommand, progress: &AgentProgress, already_continued: bool) -> bool {
+    !already_continued && progress.phase == AgentPhase::Starting
+        && progress.summary == agent::SESSION_CREATED_WITHOUT_PROMPT
+        && command.agent_spec.as_ref().is_some_and(|spec|
+            spec.role == factory_protocol::directs::ROLE && spec.continuation.is_none())
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    fn direct() -> RunnerCommand {
+        serde_json::from_value(serde_json::json!({
+            "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": RunnerId::new(),
+            "ownership_epoch": 1, "kind": "run_agent", "state": "pending", "created_unix_ms": 1,
+            "agent_spec": {"role": factory_protocol::directs::ROLE, "prompt": "Hello",
+                "profile": ExecutionProfile::default()}
+        })).unwrap()
+    }
+
+    #[test]
+    fn only_a_new_direct_session_continues_immediately_and_only_once() {
+        let mut command = direct();
+        let mut progress = AgentProgress {
+            session_id: command.session_id(), message_id: agent_message_id(command.id),
+            phase: AgentPhase::Starting, summary: agent::SESSION_CREATED_WITHOUT_PROMPT.into(),
+        };
+        assert!(continue_direct_start(&command, &progress, false));
+        assert!(!continue_direct_start(&command, &progress, true));
+        progress.summary = "Wartet auf MCP".into();
+        assert!(!continue_direct_start(&command, &progress, false));
+        progress.summary = agent::SESSION_CREATED_WITHOUT_PROMPT.into();
+        command.agent_spec.as_mut().unwrap().role = "orchestrator".into();
+        assert!(!continue_direct_start(&command, &progress, false));
+    }
+
+    #[test]
+    fn overlapping_sessions_and_nested_workspace_paths_stay_ordered() {
+        use std::path::Path;
+        let first = direct();
+        let mut second = direct();
+        assert!(independent_sessions(&first, &second));
+        second.stream_id = first.stream_id;
+        assert!(!independent_sessions(&first, &second));
+        second.stream_id = StreamId::new();
+        second.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: first.id, previous_command_id: first.id,
+        });
+        assert!(!independent_sessions(&first, &second));
+        assert!(paths_overlap(Path::new("repo"), Path::new("repo/worktree")));
+        assert!(!paths_overlap(Path::new("repo/first"), Path::new("repo/second")));
+    }
+
+    #[test]
+    fn registration_loss_is_not_hidden_by_another_lane_error() {
+        let lost = ClientError::Http {
+            status: reqwest::StatusCode::NOT_FOUND, code: None, current_revision: None,
+        };
+        let result = command_batch_result(Err(anyhow::anyhow!("Unrelated command failure")), Err(lost.into()));
+        assert!(result.unwrap_err().downcast_ref().is_some_and(heartbeat::registration_lost));
+        assert!(command_batch_result(Ok(false), Ok(true)).unwrap());
+    }
+}
+
+async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
+    registration: RegistrationId, health: &health::Health,
+    live_output: &mut std::collections::HashMap<CommandId, factory_opencode::LiveOutput>,
+    command: RunnerCommand,
+) -> Result<bool> {
         let operation = format!("Command {}", command.id);
         let outcome = async {
         anyhow::ensure!(
@@ -491,31 +654,40 @@ async fn commands(
                     live_output.insert(record.command.id, native.observe_live_output(&record.command.session_id()).await);
                 }
             }
-            let mut progress = match agent::step(journal, &mut record, args, Some((client, registration))).await {
-                Ok(progress) => progress,
-                Err(error) if error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some() => {
-                    // Retry this same journal/session on the next round-robin poll.
-                    // No synthetic progress, command result, prompt replay or
-                    // process restart: the managed native turn keeps running.
-                    eprintln!("OpenCode observation deferred for {}: {error:#}", record.command.id);
-                    if let Some(progress)=record.command.agent_progress.clone() {
-                        client.observe_agent_report(args.id,registration,record.command.id,&ObserveAgentReport {
-                            ownership_epoch:record.command.ownership_epoch,progress,
-                            recovery:Some(AgentRecoveryAction::ReconnectOpenCode),
-                        }).await?;
+            let mut continued_start = false;
+            let mut progress = loop {
+                let progress = match agent::step(journal, &mut record, args, Some((client, registration))).await {
+                    Ok(progress) => progress,
+                    Err(error) if error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some() => {
+                        // Retry this same journal/session on the next round-robin poll.
+                        // No synthetic progress, command result, prompt replay or
+                        // process restart: the managed native turn keeps running.
+                        eprintln!("OpenCode observation deferred for {}: {error:#}", record.command.id);
+                        if let Some(progress) = record.command.agent_progress.clone() {
+                            client.observe_agent_report(args.id, registration, record.command.id, &ObserveAgentReport {
+                                ownership_epoch: record.command.ownership_epoch, progress,
+                                recovery: Some(AgentRecoveryAction::ReconnectOpenCode),
+                            }).await?;
+                        }
+                        return Ok(true);
                     }
+                    Err(error) => return Err(error),
+                };
+                // Recheck controls before sending after session creation, or
+                // before processing answers and publication after observation.
+                if termination::process(client, journal, &mut record, args, registration).await?
+                    || client.runner_control(args.id, registration, record.command.id, record.command.ownership_epoch)
+                        .await?.is_some_and(|control| control.state != PauseState::Released)
+                {
                     return Ok(true);
                 }
-                Err(error) => return Err(error),
+                if continue_direct_start(&record.command, &progress, continued_start) {
+                    // The next step still runs all identity, MCP and durable prompt checks.
+                    continued_start = true;
+                    continue;
+                }
+                break progress;
             };
-            // A stop can be requested while observing OpenCode. Process it
-            // before delivering answers or starting a new Git publication.
-            if termination::process(client, journal, &mut record, args, registration).await?
-                || client.runner_control(args.id, registration, record.command.id, record.command.ownership_epoch)
-                    .await?.is_some_and(|control| control.state != PauseState::Released)
-            {
-                return Ok(true);
-            }
             // Show delivery of a manual turn before compaction, questions,
             // transcript sampling or archive transfers can delay the update.
             let reported_running = progress.phase == AgentPhase::Running
@@ -810,9 +982,7 @@ async fn commands(
         Ok(true)
         }.await;
         health.command(&operation, &outcome);
-        return outcome;
-    }
-    Ok(false)
+        outcome
 }
 async fn opencode_status(path: &Option<PathBuf>) -> OpenCodeStatus {
     let Some(path) = path else {
@@ -1235,6 +1405,19 @@ async fn run(mut args: Args) -> Result<()> {
                     release_listener.start(&client, args.id, current.registration_id,
                         args.workspace_root.as_deref().expect("resolved runner workspace"));
                 }
+                let command_result = commands(
+                    &client,
+                    &journal,
+                    &args,
+                    current.registration_id,
+                    &mut next_command,
+                    &mut next_cleanup,
+                    &mut next_delivery,
+                    &health,
+                    &mut live_output,
+                )
+                .await;
+                health.command("Command polling and maintenance", &command_result);
                  if std::time::Instant::now() >= next_presence {
                      if args.managed_opencode.is_some() && mcp_probe.as_ref().is_none_or(|task| task.is_finished()) {
                          let client = client.clone();
@@ -1303,19 +1486,6 @@ async fn run(mut args: Args) -> Result<()> {
                         }
                     }
                 }
-                let command_result = commands(
-                    &client,
-                    &journal,
-                    &args,
-                    current.registration_id,
-                    &mut next_command,
-                    &mut next_cleanup,
-                    &mut next_delivery,
-                    &health,
-                    &mut live_output,
-                )
-                .await;
-                health.command("Command polling and maintenance", &command_result);
                 if command_result.is_ok() && check_publication {
                     if matches!(command_result, Ok(false)) && args.managed_opencode.is_some() {
                         if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(8),

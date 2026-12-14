@@ -276,6 +276,8 @@ fn validate_projected_prompt(message: &serde_json::Value, text: &str, spec: &Age
     Ok(())
 }
 
+pub(crate) const SESSION_CREATED_WITHOUT_PROMPT: &str = "Session created; prompt not submitted yet";
+
 pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>) -> Result<AgentProgress> {
     ensure!(!record.inputs_purged, "Ein gelöschter Auftrag darf nicht erneut ausgeführt werden");
     // Keep the last confirmed question snapshot across polls and restarts.
@@ -763,7 +765,7 @@ async fn advance(
         return Ok(progress(
             &command,
             AgentPhase::Starting,
-            "Session created; prompt not submitted yet",
+            SESSION_CREATED_WITHOUT_PROMPT,
         ));
     };
     let model_matches = session["model"]["providerID"] == *provider && session["model"]["id"] == *model;

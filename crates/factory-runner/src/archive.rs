@@ -38,19 +38,19 @@ pub struct Cursor {
 }
 /// Repair historical, already reported executions.
 /// Existing final archives remain immutable; the normal outbox handles uncertain uploads.
-pub async fn backfill(
-    factory: &FactoryClient,
-    journal: &Journal,
-    args: &Args,
-    registration: RegistrationId,
-) -> Result<()> {
+pub(crate) fn backfill_candidate(journal: &Journal) -> Result<Option<Record>> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as u64;
-    let Some(record) = tokio::task::block_in_place(|| journal.archive_backfill(now))? else {
-        return Ok(());
-    };
-    backfill_record(factory, journal, args, registration, record).await
+    tokio::task::block_in_place(|| journal.archive_backfill(now))
+}
+
+pub(crate) async fn backfill(factory: &FactoryClient, journal: &Journal, args: &Args,
+    registration: RegistrationId) -> Result<()> {
+    if let Some(record) = backfill_candidate(journal)? {
+        backfill_record(factory, journal, args, registration, record).await?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn backfill_record(
