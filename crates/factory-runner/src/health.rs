@@ -7,6 +7,17 @@ use factory_protocol::RunnerIssue;
 pub(crate) struct Health(Arc<Mutex<BTreeMap<String, String>>>);
 
 impl Health {
+    pub(crate) fn command<T>(&self, operation: &str, result: &anyhow::Result<T>) {
+        // Contention for a session slot is normal scheduling, not a fault.
+        if matches!(result, Err(error) if matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
+            Some(factory_protocol::client::ClientError::Http {
+                code: Some(factory_protocol::ErrorCode::WorkConflict), ..
+            }))) {
+            return;
+        }
+        self.record(operation, result);
+    }
+
     pub(crate) fn retain_deliveries(&self, pending: &[factory_core::CommandId]) {
         self.0.lock().unwrap().retain(|operation, _| {
             operation.strip_prefix("Result delivery ").is_none_or(|id|
@@ -30,6 +41,9 @@ impl Health {
             issues.insert(operation.to_owned(), message[..end].to_owned());
         } else {
             issues.remove(operation);
+            if let Some(id) = operation.strip_prefix("Result delivery ") {
+                issues.remove(&format!("Command {id}"));
+            }
         }
     }
 

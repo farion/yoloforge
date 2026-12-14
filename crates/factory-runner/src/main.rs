@@ -333,8 +333,9 @@ async fn commands(
         *next_command = next_command.wrapping_add(1);
         Some(pending[index].clone())
     };
-    let had_command = selected.is_some();
     if let Some(command) = selected {
+        let operation = format!("Command {}", command.id);
+        let outcome = async {
         anyhow::ensure!(
             command.runner_id == args.id,
             "server returned a different runner's command"
@@ -785,8 +786,12 @@ async fn commands(
             tokio::task::block_in_place(|| journal.save(&record))?;
         }
         report(client, journal, registration, record, args).await?;
+        Ok(true)
+        }.await;
+        health.command(&operation, &outcome);
+        return outcome;
     }
-    Ok(had_command)
+    Ok(false)
 }
 async fn opencode_status(path: &Option<PathBuf>) -> OpenCodeStatus {
     let Some(path) = path else {
@@ -1283,12 +1288,7 @@ async fn run(mut args: Args) -> Result<()> {
                     &health,
                 )
                 .await;
-                // Slot contention is an expected scheduling response, not an
-                // operational runner failure. It must not clear an older error.
-                if !matches!(&command_result, Err(error) if matches!(error.downcast_ref::<ClientError>(),
-                    Some(ClientError::Http { code: Some(ErrorCode::WorkConflict), .. }))) {
-                    health.record("Command processing", &command_result);
-                }
+                health.command("Command polling and maintenance", &command_result);
                 if command_result.is_ok() && check_publication {
                     if matches!(command_result, Ok(false)) && args.managed_opencode.is_some() {
                         if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(8),
