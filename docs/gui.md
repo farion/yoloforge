@@ -457,6 +457,8 @@ OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns
 steht **Überlege …** mit laufender Animation. Antwortfragmente, Zwischentexte
 und Tool-Aufrufe erscheinen bereits während der Bearbeitung, auf Desktop und
 Android. Danach steht **Eingabe nötig** in Gelb.
+Auch im Implementer-Tab erscheinen zugestellte Folgeprompts, Antwortfragmente
+und laufende Tool-Aufrufe schon während des Turns, auf Desktop und Android.
 
 Nach der Workspace-Vorbereitung legt der Runner für einen neuen Chat die
 OpenCode-Session an und stellt den ersten Prompt im selben Durchlauf zu, sofern

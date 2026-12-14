@@ -152,6 +152,13 @@ pub async fn archive_decision(journal: &Journal, record: &mut Record, args: &Arg
     tokio::task::block_in_place(|| journal.save(record))?;
     Ok(())
 }
+/// Interactive sessions need the latest prompt and response even when the
+/// session already has a long history (including follow-ups during an Intent).
+pub(crate) fn streams_live_output(command: &RunnerCommand) -> bool {
+    is_implementer(command) || command.agent_spec.as_ref()
+        .is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
+}
+
 /// One bounded page per step. A terminal result is held until the final traversal has been uploaded.
 pub async fn step(
     factory: &FactoryClient,
@@ -249,9 +256,8 @@ pub(crate) async fn step_with_live_output(
                 .all(|b| b.offset == b.file.bytes));
     }
     let final_result = record.result.is_some();
-    let live_manual = !final_result && record.command.agent_spec.as_ref()
-        .is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role));
-    if !live_manual && !crate::archive_blobs::step(factory, journal, record, registration).await? {
+    let live_sample = !final_result && streams_live_output(&record.command);
+    if !live_sample && !crate::archive_blobs::step(factory, journal, record, registration).await? {
         return Ok(false);
     }
     if final_result && !record.archive.final_scan {
@@ -294,10 +300,9 @@ pub(crate) async fn step_with_live_output(
             && execution.matches_session_directory(&record.command, &session),
         "Archive session identity changed"
     );
-    let (mut messages, next) = if live_manual {
-        // A Direct or Project Engineer reuses its native session. Sample the
-        // newest messages and tool states now; only the final scan walks from
-        // the beginning, without ephemeral event overlays.
+    let (mut messages, next) = if live_sample {
+        // Sample the newest messages and tool states now. The final scan
+        // walks from the beginning without ephemeral event overlays.
         let messages = if let Some(live) = live { live.page(&client, &session_id).await? }
             else { client.live_archive_page(&session_id).await? };
         (messages, None)
@@ -320,7 +325,7 @@ pub(crate) async fn step_with_live_output(
         .as_millis() as u64;
     // Supplemental attachment transfers must not hold up text and tools.
     // Every attachment is still captured by the full final scan.
-    if !live_manual {
+    if !live_sample {
         tokio::task::block_in_place(|| {
             crate::archive_blobs::capture(record, args, &messages, revision)
         })?;
@@ -605,6 +610,89 @@ mod tests {
             final_scan_complete: body.batch.final_scan_complete,
         })
         .into_response()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn implementer_archives_latest_prompt_and_partial_reply_before_turn_finishes() {
+        use axum::{extract::Query, routing::get};
+        use clap::Parser;
+        use serde_json::json;
+        use std::collections::BTreeMap;
+
+        let runner = RunnerId::new();
+        let id = CommandId::new();
+        let prompt_id = factory_protocol::queued_prompt_message_id(RequestId::new());
+        let old = json!({"id":"msg_old","type":"user","text":"Old prompt"});
+        let prompt = json!({"id":prompt_id,"type":"user","text":"Follow-up"});
+        let partial = json!({"id":"msg_reply","type":"assistant","content":[{"type":"text","text":"Partial"}]});
+        let complete = json!({"id":"msg_reply","type":"assistant","content":[{"type":"text","text":"Partial and final"}]});
+        let native_messages = (old.clone(), prompt.clone(), partial.clone(), complete.clone());
+        let seen = Arc::new(Mutex::new(Vec::<ReportArchive>::new()));
+        let router = Router::new()
+            .route("/api/session", get(|| async { Json(json!({"data":[],"cursor":{"next":null}})) }))
+            .route("/api/session/{sid}", get(move |axum::extract::Path(sid): axum::extract::Path<String>| async move {
+                Json(json!({"data":{"id":sid,"metadata":{"factory_command":id},"location":{"directory":"/work"}}}))
+            }))
+            .route("/api/session/{sid}/message", get(move |Query(query): Query<BTreeMap<String,String>>| {
+                let (old, prompt, partial, complete) = native_messages.clone();
+                async move {
+                    match (query.get("order").map(String::as_str), query.get("cursor").map(String::as_str)) {
+                        (Some("desc"), None) => Json(json!({"data":[partial,prompt],"cursor":{"next":"older"}})),
+                        (Some("asc"), None) => Json(json!({"data":[old],"cursor":{"next":"newer"}})),
+                        (None, Some("newer")) => Json(json!({"data":[prompt,complete],"cursor":{"next":null}})),
+                        _ => panic!("Unexpected archive query: {query:?}"),
+                    }
+                }
+            }))
+            .route("/v1/runners/{runner}/commands/{id}/archive", put(
+                |State(seen): State<Arc<Mutex<Vec<ReportArchive>>>>, Json(body): Json<ReportArchive>| async move {
+                    let batch = &body.batch;
+                    let receipt = ArchiveStatus { session_id: batch.session_id.clone(), revision: batch.revision,
+                        captured_unix_ms: batch.captured_unix_ms, final_scan_complete: batch.final_scan_complete };
+                    seen.lock().unwrap().push(body);
+                    Json(receipt)
+                },
+            ))
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = FactoryClient::new(&endpoint, "test-archive-token-0123456789abcdef").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let service = dir.path().join("service.json");
+        std::fs::write(&service, json!({"url":endpoint,"password":"test"}).to_string()).unwrap();
+        let args = Args::try_parse_from(["factory-runner", "--id", &runner.to_string(), "--name", "test",
+            "--opencode-registration", service.to_str().unwrap()]).unwrap();
+        let journal = Journal::open(&dir.path().join("journal"), &endpoint, runner).unwrap();
+        let mut record = journal.receive(serde_json::from_value(json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
+            "kind":"run_agent","state":"accepted","created_unix_ms":1,
+            "agent_spec":{"prompt":"Implement the Intent","profile":ExecutionProfile::default(),"role":"implementer"}
+        })).unwrap()).unwrap();
+        record.agent = Some(serde_json::from_value(json!({
+            "workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},
+            "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
+        })).unwrap());
+        record.archive.next = Some("stale-live-cursor".into());
+        let registration = RegistrationId::new();
+        assert!(step(&client, &journal, &mut record, &args, registration).await.unwrap());
+        assert!(!record.archive.finished);
+        assert!(record.archive.next.is_none());
+        assert_eq!(seen.lock().unwrap()[0].batch.messages, vec![prompt.clone(), partial]);
+
+        record.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            session_id: record.command.session_id(), message_id: agent_message_id(id),
+            phase: AgentPhase::Succeeded, summary: "Done".into(),
+        }});
+        assert!(!step(&client, &journal, &mut record, &args, registration).await.unwrap());
+        assert!(step(&client, &journal, &mut record, &args, registration).await.unwrap());
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(!seen[0].batch.final_scan_complete);
+        assert_eq!(seen[1].batch.messages, vec![old]);
+        assert_eq!(seen[2].batch.messages, vec![prompt, complete]);
+        assert!(seen[2].batch.final_scan_complete);
+        server.abort();
     }
 
     #[tokio::test(flavor = "multi_thread")]
