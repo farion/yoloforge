@@ -18,6 +18,7 @@ pub(crate) struct State {
     output: Option<(ProjectId, RequestId)>,
     drafts: BTreeMap<ProjectId, Draft>,
     modal: Option<ProjectId>,
+    opening_from_direct: Option<(factory_core::CommandId, ProjectId)>,
     cancelling: Option<(ProjectId, RequestId)>,
     next: Option<(ProjectId, bool, Instant)>,
     pending: BTreeMap<u64, Operation>,
@@ -103,9 +104,25 @@ fn allowed(app: &App) -> bool {
     blocked(app).is_none()
 }
 
-fn blocked(app: &App) -> Option<&'static str> {
+pub(crate) fn blocked(app: &App) -> Option<&'static str> {
     design::offline(app.online).or(design::incompatible(!app.snapshot.as_ref()
         .is_some_and(|s| server_supports(s, CAPABILITY))))
+}
+
+pub(crate) fn open_new_from_direct(app: &mut App, direct: &factory_protocol::directs::Direct) {
+    if !allowed(app) || !crate::directs::accepts_actions(direct) { return; }
+    let project = direct.project_id;
+    app.releases.opening_from_direct = Some((direct.id, project));
+    request(app, Operation::Overview(project), "GET", start_path(project), Value::Null);
+}
+
+fn open_new(app: &mut App, project: ProjectId, definition: Definition) {
+    let draft = app.releases.drafts.entry(project).or_insert_with(|| Draft::new(definition.clone()));
+    if draft.definition != definition {
+        *draft = Draft::new(definition);
+    }
+    app.releases.modal = Some(project);
+    app.releases.next = None;
 }
 
 fn request(app: &mut App, op: Operation, method: &str, path: String, body: Value) {
@@ -139,7 +156,7 @@ fn foreground_project(app: &App) -> Option<ProjectId> {
         Some(crate::dialogs::Dialog::Form(form)) => form.deleting_project(),
         _ => None,
     };
-    open_release_project(app).or(deleting).or(active_agent)
+    app.releases.modal.or_else(|| open_release_project(app)).or(deleting).or(active_agent)
 }
 
 pub(crate) fn poll(app: &mut App) {
@@ -224,6 +241,21 @@ pub(crate) fn response(
                     if app.action_errors.len() > 50 { app.action_errors.remove(0); }
                 }
                 Err(_) => {}
+            }
+            if let Some((direct, owner)) = app.releases.opening_from_direct.filter(|(_, owner)| *owner == project) {
+                app.releases.opening_from_direct = None;
+                if app.dialog.is_none() && app.active_tab.checked_sub(1).and_then(|i| app.tabs.get(i)).and_then(|tab| tab.direct_id) == Some(direct) {
+                    let overview = app.releases.overviews.get(&owner);
+                    let issue = blocked(app).or(overview_error(app, owner)).or_else(|| {
+                        overview.filter(|o| o.busy).map(|_| crate::tr!("Ein Auftrag läuft bereits oder das Projekt ist pausiert."))
+                    });
+                    let definition = overview.and_then(|o| preferred(app, owner, &o.runners)).cloned();
+                    match (issue, definition) {
+                        (None, Some(definition)) => open_new(app, owner, definition),
+                        (issue, _) => app.project_notice(ToastKind::Error, Some(owner), issue.unwrap_or(
+                            crate::tr!("Kein erreichbarer Runner meldet eine gültige Release-Konfiguration."))),
+                    }
+                }
             }
             return true;
         }
@@ -425,15 +457,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
         if let Some(definition) = def.filter(|_| button.clicked()) {
-            let draft = app
-                .releases
-                .drafts
-                .entry(project)
-                .or_insert_with(|| Draft::new(definition.clone()));
-            if draft.definition != definition {
-                *draft = Draft::new(definition);
-            }
-            app.releases.modal = Some(project);
+            open_new(app, project, definition);
         }
     });
     let Some(o) = app.releases.overviews.get(&project) else {
@@ -1057,6 +1081,37 @@ mod tests {
         release.status = Status::Succeeded;
         refresh(&mut app, vec![release], false);
         assert_eq!(draw(&mut app, 1.4).1, None);
+    }
+
+    #[test]
+    fn a_direct_release_action_loads_the_form_without_starting_a_release() {
+        use factory_protocol::directs::{Direct, DirectState};
+        let mut app = crate::tests::fixture();
+        app.online = true;
+        let project = app.settings.project.unwrap();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(CAPABILITY.into());
+        let direct = Direct { id: factory_core::CommandId::new(), project_id: project, reference: None,
+            state: DirectState::Open, created_unix_ms: 0, release_agent: false, stream_id: None,
+            root_command_id: None, current_command_id: None, selection: None, preparation_failed: false };
+        snapshot.directs.push(direct.clone());
+        let runner = snapshot.runners[0].id;
+        app.open_direct(&direct);
+        let request = app.next_request;
+        open_new_from_direct(&mut app, &direct);
+        assert!(app.releases.pending.get(&request) == Some(&Operation::Overview(project)));
+        assert!(app.releases.modal.is_none());
+        let definition = Definition { script: "test-script".into(), manifest_blob: None, manifest: Manifest::default() };
+        let overview = Overview { runners: vec![AvailableRunner {
+            checks: Default::default(), id: runner, name: "Runner".into(), agent_ready: true,
+            checkout: Checkout { project, branch: "main".into(), path: "/checkout".into() },
+            configuration: Configuration::Ready(definition.clone()),
+        }], history: vec![], busy: false, validations: vec![], handoffs: vec![] };
+        assert!(response(&mut app, request, &Ok(json!(overview))));
+        assert_eq!(app.releases.modal, Some(project));
+        assert_eq!(app.releases.drafts[&project].definition, definition);
+        assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(direct.id));
+        assert!(app.settings.pending.is_empty());
     }
 
     #[test]

@@ -116,22 +116,98 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     }
 }
 
-pub(crate) fn follow_up_menu(ui: &mut egui::Ui, app: &mut App, direct: &Direct) {
-    if direct.release_agent || direct.state == DirectState::Archived { return; }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Action { FollowUp, Release }
+
+impl Action {
+    fn label(self) -> &'static str {
+        match self {
+            Self::FollowUp => crate::tr!("Folge-Intent erstellen …"),
+            Self::Release => crate::tr!("Release anlegen"),
+        }
+    }
+}
+
+pub(crate) fn accepts_actions(direct: &Direct) -> bool {
+    !direct.release_agent && direct.state != DirectState::Archived
+}
+
+pub(crate) fn suggestion(text: &str) -> Option<(Action, &str)> {
+    let text = text.trim_end();
+    let (body, line) = text.rsplit_once('\n')?;
+    let action = match line {
+        "[Folge-Intent erstellen](yoloforge://direct/follow-up)" => Action::FollowUp,
+        "[Release anlegen](yoloforge://direct/release)" => Action::Release,
+        _ => return None,
+    };
+    let (brief, blank) = body.rsplit_once('\n')?;
+    if !blank.trim().is_empty() || brief.trim().is_empty() { return None; }
+    // A quoted example or an unfinished code fence is not a UI action.
+    let destination = match action {
+        Action::FollowUp => "yoloforge://direct/follow-up",
+        Action::Release => "yoloforge://direct/release",
+    };
+    use pulldown_cmark::{Event, Parser, Tag};
+    Parser::new(text).into_offset_iter().any(|(event, range)| {
+        range.start == body.len() + 1 && matches!(event,
+            Event::Start(Tag::Link { dest_url, .. }) if dest_url.as_ref() == destination)
+    }).then_some((action, brief.trim_end()))
+}
+
+pub(crate) fn action_link(ui: &mut egui::Ui, app: &mut App, direct: &Direct, action: Action, brief: &str) {
+    let blocked = match action {
+        Action::FollowUp => design::offline(app.online),
+        Action::Release => crate::releases::blocked(app),
+    };
+    let link = ui.add_enabled(blocked.is_none(), egui::Link::new(action.label()));
+    if design::disabled_tooltip(link, blocked).clicked() {
+        match action {
+            Action::FollowUp => open_follow_up(app, direct.id, direct.project_id, None, brief.to_owned()),
+            Action::Release => crate::releases::open_new_from_direct(app, direct),
+        }
+    }
+}
+
+fn open_follow_up(app: &mut App, direct: CommandId, project: ProjectId, source: Option<CommandId>, prompt: String) {
+    let mut dialog = Dialog::task(app.server.clone(), project, None);
+    if let Dialog::Task(task) = &mut dialog {
+        task.direct_conversion = Some((direct, source, false));
+        task.draft.prompt = prompt;
+        task.draft.include_project_knowledge = app.settings.task_include_project_knowledge;
+    }
+    app.dialog = Some(dialog);
+}
+
+pub(crate) fn follow_up_menu(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct) {
+    if !accepts_actions(direct) { return; }
+    let brief = app.tabs[index].archives.values().flatten()
+        .filter_map(|entry| crate::conversation::direct_action(&entry.message).map(|(_, action, brief)| (entry, action, brief)))
+        .filter(|(_, action, _)| *action == Action::FollowUp)
+        .max_by_key(|(entry, _, _)| (entry.captured_unix_ms, entry.sequence))
+        .map(|(_, _, brief)| brief.to_owned());
     let path = format!("/v1/directs/{}/follow-up",direct.id);
     let supported = app.snapshot.as_ref().is_some_and(|s|server_supports(s,GENERATE_FOLLOW_UP_CAPABILITY));
-    let blocked = design::offline(app.online)
-        .or(design::incompatible(!supported))
+    let blocked = design::offline(app.online).or_else(|| if brief.is_some() { None } else {
+        design::incompatible(!supported)
         .or_else(|| app.snapshot.as_ref().is_some_and(|s|busy(s, direct))
             .then_some(crate::tr!("Warte, bis der laufende OpenCode-Turn beendet ist.")))
-        .or_else(|| direct.root_command_id.is_none().then_some(crate::tr!("Sende zuerst einen Prompt in dieser Session.")));
-    let label = crate::tr!("Folge-Intent erstellen …");
+        .or_else(|| direct.root_command_id.is_none().then_some(crate::tr!("Sende zuerst einen Prompt in dieser Session.")))
+    });
+    let label = Action::FollowUp.label();
     if design::button(ui,egui::Button::new(label),blocked).clicked() {
-        let request = follow_up_request(app, "POST", path, json!(GenerateDirectFollowUp { request_id: RequestId::new() }));
-        app.dialog = Some(Dialog::DirectFollowUp(FollowUp {
-            direct: direct.id, project: direct.project_id, request: Some(request), command: None,
-            next_poll: std::time::Instant::now(), deadline: std::time::Instant::now() + std::time::Duration::from_secs(180),
-        }));
+        if let Some(brief) = brief {
+            open_follow_up(app, direct.id, direct.project_id, None, brief);
+        } else {
+            let request = follow_up_request(app, "POST", path, json!(GenerateDirectFollowUp { request_id: RequestId::new() }));
+            app.dialog = Some(Dialog::DirectFollowUp(FollowUp {
+                direct: direct.id, project: direct.project_id, request: Some(request), command: None,
+                next_poll: std::time::Instant::now(), deadline: std::time::Instant::now() + std::time::Duration::from_secs(180),
+            }));
+        }
+        ui.close();
+    }
+    if design::button(ui, egui::Button::new(Action::Release.label()), crate::releases::blocked(app)).clicked() {
+        crate::releases::open_new_from_direct(app, direct);
         ui.close();
     }
 }
@@ -172,13 +248,7 @@ impl FollowUp {
                 match serde_json::from_value::<DirectFollowUpStatus>(value) {
                     Ok(DirectFollowUpStatus::Waiting) => { self.next_poll = Instant::now() + Duration::from_secs(2); None }
                     Ok(DirectFollowUpStatus::Ready { title, prompt }) => {
-                        let mut dialog = Dialog::task(app.server.clone(), self.project, None);
-                        if let Dialog::Task(task) = &mut dialog {
-                            task.direct_conversion = Some((self.direct, self.command, false));
-                            task.draft.prompt = format!("{title}\n\n{prompt}");
-                            task.draft.include_project_knowledge = app.settings.task_include_project_knowledge;
-                        }
-                        app.dialog = Some(dialog);
+                        open_follow_up(app, self.direct, self.project, self.command, format!("{title}\n\n{prompt}"));
                         return true;
                     }
                     Ok(DirectFollowUpStatus::NoProposal) => Some(crate::tr!("Der Agent hat keinen Intent-Vorschlag geliefert. Du kannst es erneut versuchen.")),
@@ -496,6 +566,33 @@ pub(crate) fn intent_approval(ui: &mut egui::Ui, app: &mut App, question: &Quest
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_completed_direct_answer_can_open_an_editable_follow_up_without_a_request() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let direct = CommandId::new();
+        let brief = "Suche verbessern\n\nErgebnisliste nach Datum sortieren.";
+        let link = "[Folge-Intent erstellen](yoloforge://direct/follow-up)";
+        let reply = |role: &str, finish: &str, body: &str| json!({
+            "type":role, "finish":finish, "content":[{"type":"text", "text":body}]
+        });
+        let text = format!("{brief}\n\n{link}");
+        let value = reply("assistant", "stop", &text);
+        let (_, action, prefill) = crate::conversation::direct_action(&value).unwrap();
+        assert_eq!(action, Action::FollowUp);
+        assert_eq!(prefill, brief);
+        assert!(crate::conversation::direct_action(&reply("user", "stop", &text)).is_none());
+        assert!(crate::conversation::direct_action(&reply("assistant", "tool-calls", &text)).is_none());
+        assert!(suggestion(&format!("```md\n{brief}\n\n{link}")).is_none());
+        assert!(suggestion(&format!("{brief}\n{link}")).is_none());
+        assert_eq!(suggestion("Bereit.\n\n[Release anlegen](yoloforge://direct/release)"), Some((Action::Release, "Bereit.")));
+        open_follow_up(&mut app, direct, project, None, prefill.into());
+        assert!(matches!(app.dialog, Some(Dialog::Task(ref task)) if task.draft.prompt == brief
+            && task.draft.project == project && task.direct_conversion == Some((direct, None, false))));
+        assert!(app.in_flight.is_empty());
+        assert!(app.settings.pending.is_empty());
+    }
 
     #[test]
     fn legacy_directs_indicator_prioritizes_input_in_the_selected_project() {

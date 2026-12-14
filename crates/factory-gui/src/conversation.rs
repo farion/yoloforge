@@ -1292,6 +1292,19 @@ pub fn parts(message: &Value) -> Vec<Part<'_>> {
     out
 }
 
+pub(crate) fn direct_action(message: &Value) -> Option<(usize, crate::directs::Action, &str)> {
+    if message["type"].as_str().or(message["role"].as_str()) != Some("assistant")
+        || !message["error"].is_null()
+        || !(message["finish"] == "stop" || message["finish"].is_null() && message["time"]["completed"].is_number())
+    { return None; }
+    let (index, text) = parts(message).into_iter().enumerate().rev().find_map(|(i, part)| match part {
+        Part::Text(text) if !text.trim().is_empty() => Some((i, text)),
+        _ => None,
+    })?;
+    let (action, brief) = crate::directs::suggestion(text)?;
+    Some((index, action, brief))
+}
+
 pub fn tool_name(part: &Value) -> &str {
     part["name"]
         .as_str()
@@ -2082,6 +2095,14 @@ fn message_content(
         .or(value["role"].as_str())
         .unwrap_or("unknown");
     let user = role == "user";
+    let direct_suggestion = (!preview && !versions).then(|| {
+        let action = direct_action(value)?;
+        let tab = app.active_tab.checked_sub(1).and_then(|i| app.tabs.get(i))?;
+        if !tab.archives.contains_key(&command) { return None; }
+        let direct = app.snapshot.as_ref()?.directs.iter().find(|d| Some(d.id) == tab.direct_id)?;
+        if !crate::directs::accepts_actions(direct) { return None; }
+        Some((direct.clone(), action))
+    }).flatten();
     let can_show_decision = !versions && role == "assistant" && value["error"].is_null()
         && value["finish"].as_str().is_none_or(|finish| finish == "stop");
     let mut snapshot = if user || can_show_decision { app.snapshot.clone() } else { None };
@@ -2187,7 +2208,9 @@ fn message_content(
                                     // Render the original bytes, including key order and escapes.
                                     code_block(ui, text, Some("json"));
                                 } else {
-                                    markdown(ui, app, text);
+                                    let body = direct_suggestion.as_ref().filter(|(_, (i, _, _))| *i == index)
+                                        .map_or(*text, |(_, (_, _, brief))| *brief);
+                                    markdown(ui, app, body);
                                 }
                             });
                         }
@@ -2245,6 +2268,9 @@ fn message_content(
                                     .truncate()).on_hover_text(footer);
                             });
                         });
+                    }
+                    if let Some((direct, (_, action, brief))) = &direct_suggestion {
+                        log_line(ui, LOG_INSET, |ui| crate::directs::action_link(ui, app, direct, *action, brief));
                     }
                 }
             }

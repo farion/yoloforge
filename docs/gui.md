@@ -428,10 +428,16 @@ Projektzuordnung und eine aktualisierte, verwaltete OpenCode-Installation.
 
 Ein Direct benutzt einen eigenen Arbeitsbereich und erzeugt für seine Prompts
 keine Intents. Berechtigungen werden direkt im Tab entschieden.
-**Folge-Intent erstellen …** im Session-Menü lässt den Agenten aus dem bisherigen
-Verlauf einen Auftragsentwurf formulieren und öffnet ihn im normalen Intent-Formular.
-Dort lässt er sich bearbeiten, als Entwurf speichern oder einreihen. Es werden
-keine Git-Änderungen übernommen. Das Direct und sein Arbeitsstand bleiben dabei
+Bei größerem Umsetzungsbedarf bietet der Agent **Folge-Intent erstellen …** unter
+seiner Antwort an. Der Link öffnet das normale Intent-Formular mit dem Briefing
+aus dieser Antwort. Dieselbe Aktion im Session-Menü verwendet den letzten
+verfügbaren Vorschlag oder lässt einen neuen aus dem Verlauf formulieren.
+Dort lässt er sich bearbeiten, als Entwurf speichern oder einreihen. **Release
+anlegen** öffnet das Release-Formular des Projekts mit dessen Standardwerten;
+erst die Bestätigung startet das Release. Kleinere Konfigurationsänderungen,
+Dokumentation und Spezifikationen bleiben im Direct möglich. Größere
+Implementierungen und Releases führt der Direct-Agent nicht selbst aus.
+Es werden keine Git-Änderungen zum Folge-Intent übernommen. Das Direct und sein Arbeitsstand bleiben dabei
 erhalten. Orchestrator und Supervisor werten das Direct selbst nicht aus.
 Directs und der Projekt-Engineer belegen keine Factory-Scheduler-Slots. Sobald
 OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns

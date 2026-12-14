@@ -3283,7 +3283,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     private void releaseEditor(String project,JSONObject definition,List<JSONObject> runners){
-        screen("Neues Release",this::releases);
+        releaseEditor(project,definition,runners,this::releases);
+    }
+    private void releaseEditor(String project,JSONObject definition,List<JSONObject> runners,Runnable back){
+        screen("Neues Release",back);
         text("Das bestätigte Skript startet sofort auf dem Runner. Es gibt keine Warteschlange.");
         text("Skriptversion: "+IntentFlow.field(definition,"script"));
         JSONObject manifest=definition.optJSONObject("manifest");
@@ -4126,13 +4129,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 menu.action("Umsetzung einreihen",0,live.controls.discussionBlocked(),()->discussion(live.controls.discussion(),"implement"));
             }
             if(live.ticket!=null)intentActionMenu(menu,new IntentFlow(snapshot),live.ticket,false);
-            if(live.direct!=null&&!live.direct.optBoolean("release_agent")&&!"archived".equals(live.direct.optString("state"))){
+            if(manualDirectActions(live.direct)){
                 IntentFlow flow=new IntentFlow(snapshot);
                 JSONObject turn=find("commands",IntentFlow.field(live.direct,"current_command_id"));
-                String blocked=!online?"Keine Verbindung zur Factory.":!flow.supports("direct-generate-follow-up-v1")?"Factory aktualisieren.":
+                String brief=live.followUpBrief();
+                String blocked=!online?"Keine Verbindung zur Factory.":brief!=null?null:!flow.supports("direct-generate-follow-up-v1")?"Factory aktualisieren.":
                     IntentFlow.live(turn)?"Warte, bis der laufende OpenCode-Turn beendet ist.":
                     live.direct.isNull("root_command_id")?"Sende zuerst einen Prompt in dieser Session.":null;
-                menu.action("Folge-Intent erstellen …",0,blocked,()->directFollowUp(live.direct));
+                menu.action("Folge-Intent erstellen …",0,blocked,()->{
+                    if(brief==null)directFollowUp(live.direct);
+                    else openDirectFollowUp(live.direct,"none",brief);
+                });
+                menu.action("Release anlegen",0,directReleaseBlocked(),()->directRelease(live.direct));
             }
             if(live.direct!=null&&"archived".equals(live.direct.optString("state"))){
                 JSONObject direct=live.direct;
@@ -5184,6 +5192,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             extraAction.setVisibility(View.VISIBLE);extraAction.setText(title);
             extraAction.setOnClickListener(v->action.run());actionAvailability(extraAction,blocked,null);
         }
+        private String followUpBrief(){
+            return lastMessages.stream().filter(row->{
+                DirectAction action=DirectAction.fromMessage(row.value());
+                return action!=null&&action.kind()==DirectAction.Kind.FOLLOW_UP;
+            }).max(Comparator.comparingLong(ConversationHistory.Message::capturedMs).thenComparingLong(ConversationHistory.Message::sequence))
+                .map(row->DirectAction.fromMessage(row.value()).brief()).orElse(null);
+        }
         void renderMessages(){
             List<JSONObject> provisional=new ArrayList<>();
             Map<JSONObject,Integer> promptMarkers=new java.util.IdentityHashMap<>();
@@ -5263,7 +5278,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     sending||awaitingRun||reopeningPrompt!=null||follow&&"pending".equals(IntentFlow.field(deferred,"state"))),composerVisible);
             }
             String key=provisional+"\n"+provisional.stream().map(promptMarkers::get).collect(java.util.stream.Collectors.toList()),
-                questionState=toolQuestions+"\n"+submittedAnswers;
+                questionState=toolQuestions+"\n"+submittedAnswers+"\n"+manualDirectActions(direct);
             boolean newDirect=IntentFlow.directOpen(direct)&&direct.isNull("selection");
             boolean showEmpty=!hasOlder&&!finishedIntent(ticket)&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)
                 &&(direct==null||IntentFlow.directOpen(direct)));
@@ -5307,7 +5322,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 List<OpenCodeQuestion> anchored=questionsAfter.getOrDefault(i,List.of());
                 renderQuestions(renderer,questionsBefore.get(i));
                 String messageId=row.value().optString("id");
-                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),anchored,displayedPrompts.get(messageId));
+                DirectAction action=manualDirectActions(direct)?DirectAction.fromMessage(row.value()):null;
+                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),anchored,displayedPrompts.get(messageId),action,()->{
+                    if(!manualDirectActions(direct)||action==null)return;
+                    if(action.kind()==DirectAction.Kind.RELEASE)directRelease(direct);
+                    else if(online)openDirectFollowUp(direct,"none",action.brief());
+                    else toast("Keine Verbindung zur Factory.");
+                });
                 renderQuestions(renderer,anchored);
             }
             if(renderer!=null)renderer.finish(provisional.isEmpty()&&!questionsAfter.containsKey(-1)&&!factoryRows.remaining());
@@ -5366,6 +5387,32 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }).setOnCancelListener(dialog->{if(childSelected)main.run();}).show();
     }
 
+    private static boolean manualDirectActions(JSONObject direct){
+        return IntentFlow.directOpen(direct)&&!direct.optBoolean("release_agent");
+    }
+
+    private String directReleaseBlocked(){
+        return !online?"Keine Verbindung zur Factory.":!new IntentFlow(snapshot).supports("project-releases-v1")?"Factory aktualisieren.":null;
+    }
+
+    private void directRelease(JSONObject direct){
+        String blocked=directReleaseBlocked();
+        if(blocked!=null){toast(blocked);return;}
+        String project=direct.optString("project_id");
+        readRelease(releasesPath(project),data->{
+            if(data.optBoolean("busy")){toast("Ein Auftrag läuft bereits oder das Projekt ist pausiert.");return;}
+            List<JSONObject> runners=records(data.optJSONArray("runners"));
+            JSONObject definition=runners.stream().map(ProjectRelease::definition).filter(Objects::nonNull).findFirst().orElse(null);
+            if(definition==null){toast("Kein erreichbarer Runner meldet eine gültige Release-Konfiguration.");return;}
+            releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition),()->directSession(direct));
+        },ignored->message("Release-Daten konnten nicht geladen werden."));
+    }
+
+    private void openDirectFollowUp(JSONObject direct,String command,String brief){
+        selectProject(direct.optString("project_id"));
+        compose(null,null,direct,command+"/without-changes",brief);
+    }
+
     private void directFollowUp(JSONObject direct){
         String path="/v1/directs/"+direct.optString("id")+"/follow-up";
         int started=generation;
@@ -5392,8 +5439,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     case "waiting" -> connectionHandler.postDelayed(()->pollDirectFollowUp(direct,path,command,started,overlay,deadline),2000);
                     case "ready" -> {
                         loading(false);
-                        selectProject(direct.optString("project_id"));
-                        compose(null,null,direct,command+"/without-changes",status.optString("title")+"\n\n"+status.optString("prompt"));
+                        openDirectFollowUp(direct,command,status.optString("title")+"\n\n"+status.optString("prompt"));
                     }
                     case "no_proposal" -> message("Der Agent hat keinen Intent-Vorschlag geliefert. Du kannst es erneut versuchen.");
                     case "failed" -> message("Der Vorschlagslauf ist fehlgeschlagen. Details stehen in der Session.");
