@@ -516,7 +516,10 @@ impl Store {
             }) {previous=None;}
         }
         if let Some(command)=&previous {
-            if super::sessions::closed(tx,command.session_root())? {previous=None;}
+            // Conflict jobs have a distinct Intent/branch scope. Never carry
+            // their native history to the next project-wide Merger turn.
+            if personal_merger(command).is_some() || body.prompt.as_deref().is_some_and(|p| p.starts_with(PERSONAL_MERGER_PREFIX))
+                || super::sessions::closed(tx,command.session_root())? {previous=None;}
         }
         Self::enqueue_with_result_origin(tx, owner.id, body, previous.map(|c|c.id), MERGER_ROLE, Some(model),
             Some((&Default::default(), &McpProfile::default())), None, None, false, false, false, Some(workspace), false, None)
@@ -831,11 +834,6 @@ impl Store {
                 line(&project.profile.provider_id, 120)?;
                 line(&project.profile.model_id, 200)?;
             }
-            let knowledge = match owner.ticket_ids.as_slice() {
-                [ticket] if !supervised && previous.is_none() && !direct && !publication =>
-                    super::intent_knowledge::context(tx, *ticket)?.unwrap_or_default(),
-                _ => String::new(),
-            };
             let continuation = if let Some(previous) = previous {
                 let parent=super::command_storage::select(tx,"SELECT c.id FROM commands c
                     LEFT JOIN command_agents a ON a.command_id=c.id LEFT JOIN command_results r ON r.command_id=c.id
@@ -915,7 +913,7 @@ impl Store {
                 } else {
                     embedded_prompt!("shared/read-only-purpose.md")
                 };
-                embedded_prompt!("shared/read-only-context.md", prompt = prompt, knowledge = knowledge, purpose = purpose)
+                embedded_prompt!("shared/read-only-context.md", prompt = prompt, purpose = purpose)
             } else {
                 let git = if workspace_spec.as_ref().is_some_and(|s| s.target_git.is_some()) {
                     embedded_prompt!("implementer/target-git-handoff.md")
@@ -925,7 +923,7 @@ impl Store {
                 let mut prompt = embedded_prompt!("implementer/worktree.md",
                     prompt = prompt, toolchain = project.profile.toolchain,
                     start_command = project.profile.start_command, test_command = project.profile.test_command,
-                    knowledge = knowledge, git = git);
+                    git = git);
                 if role.is_empty() && previous.is_none() {
                     if let [ticket] = owner.ticket_ids.as_slice() {
                         if super::tasks::interview_enabled(tx, *ticket)? {
@@ -939,7 +937,8 @@ impl Store {
                 let saved = super::checkpoints::load(tx, import.command_id)?
                     .ok_or(StoreError::WorkConflict)?;
                 embedded_prompt!("shared/checkpoint-context.md", prompt = prompt,
-                    command_id = import.command_id, commit = import.commit, context = saved.context)
+                    command_id = import.command_id, commit = import.commit,
+                    context = super::checkpoints::prompt_metadata(&saved.context)?)
             } else {
                 prompt
             };

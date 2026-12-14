@@ -334,7 +334,7 @@ fn cannot_continue(command: &RunnerCommand) -> bool {
 }
 
 pub(super) fn route(
-    tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket,
+    tx: &Transaction<'_>, t: &mut Ticket,
 ) -> Result<Route> {
     let restart: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
         WHERE e.aggregate_id=$1 AND e.kind='task.workspace_requeued'
@@ -344,7 +344,6 @@ pub(super) fn route(
     if restart { return Ok(Route::New); }
     let explicit = super::manual_sessions::pending_discussion_action(tx, t.id)?;
     if explicit.as_deref() == Some("implementation.restart") {
-        if !super::intent_knowledge::prepare(tx, p, t)? { return Ok(Route::Pending); }
         t.status = TicketState::ImplementationQueued;
         return Ok(Route::New);
     }
@@ -354,7 +353,6 @@ pub(super) fn route(
         return Ok(Route::Discussion);
     }
     if explicit.as_deref() == Some("discussion.implement") {
-        if !super::intent_knowledge::prepare(tx, p, t)? { return Ok(Route::Pending); }
         t.status=TicketState::ImplementationQueued;
         note(tx, t, IMPLEMENT_DISCUSSION)?;
         return Ok(Route::New);
@@ -362,7 +360,7 @@ pub(super) fn route(
     if let Some(root) = t.requested_session.filter(|_| t.session_prompt_request.is_some()) {
         return Ok(Route::Session(root));
     }
-    if super::intent_knowledge::prepare(tx, p, t)? { Ok(Route::New) } else { Ok(Route::Pending) }
+    Ok(Route::New)
 }
 
 /// Submitted prompts use the generated title, not the raw input preview.
@@ -488,19 +486,6 @@ fn evaluate(
         {
             continue;
         }
-        let knowledge = Store::select_knowledge(
-            tx,
-            t.project_id,
-            &owner.ticket_ids,
-            Some(&owner.branch),
-            4096,
-        )?;
-        let knowledge = knowledge
-            .notes
-            .iter()
-            .take(2)
-            .map(|n| serde_json::json!({"note_id":n.id,"content_prefix":clip(&n.content,350)}))
-            .collect::<Vec<_>>();
         let summary = c
             .agent_progress
             .as_ref()
@@ -510,7 +495,7 @@ fn evaluate(
                 _ => None,
             })
             .unwrap_or("");
-        catalog.push(serde_json::json!({"session_id":c.session_root(),"state":c.state,"goal":clip(&owner.goal,180),"summary":clip(summary,300),"scoped_knowledge":knowledge}));
+        catalog.push(serde_json::json!({"session_id":c.session_root(),"state":c.state,"goal":clip(&owner.goal,180),"summary":clip(summary,300)}));
         if serde_json::to_vec(&catalog)?.len() > 6000 {
             catalog.pop();
             break;

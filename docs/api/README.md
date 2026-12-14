@@ -44,6 +44,8 @@ OpenCode verwenden dieselbe HTTP-API; kein zweites Duplikat nötig.
   kein Protokollheader. Ein Operator-/Admin-Verwaltungstoken ist kein Modellschlüssel.
 - `/mcp-runtime/…`: auf Runner, Command und Registrierung begrenzter MCP-Lease-
   Bearer aus dem Lease-Endpunkt, nicht der Factory-Verwaltungstoken.
+- `/project-knowledge-runtime/…`: auf den aktiven Auftrag begrenzte
+  Leseberechtigung für das verwaltete Projektwissen-Tool; kein Protokollheader.
 - OpenCode verwendet eigene Zugangsdaten (bei verwalteten Instanzen HTTP Basic,
   Benutzer `opencode`). Keine persönlichen Tokens in diese Dateien schreiben.
 

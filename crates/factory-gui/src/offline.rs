@@ -268,7 +268,7 @@ impl App {
                 json!(factory_protocol::models::SubmitTaskWithModel {
                     submission: SubmitTask {
                         runner_selection: item.draft.requested_runner.map(|id| factory_protocol::IntentRunnerSelection { runner_id: Some(id) }),
-                        include_project_knowledge: item.draft.include_project_knowledge,
+                        include_project_knowledge: Some(item.draft.include_project_knowledge),
                         grill_me: item.draft.grill_me.filter(|_| supports_interview),
                         edit_token: None,
                         draft: true,

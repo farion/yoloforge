@@ -40,25 +40,30 @@ werden; bei konkurrierenden Korrekturen gewinnt genau eine. `supersedes` und
 `superseded_by` verknüpfen beide unverändert erhaltenen Inhalte. Automatische
 semantische Widerspruchserkennung und -auflösung fehlen noch.
 
-Neue `run_agent`-Aufträge übernehmen automatisch aktive Projekt-Notizen und die
-Notizen ihrer zugewiesenen Tickets, jeweils nur projektweit gültige oder exakt
-zum Workstream-Branch passende Notizen. Ohne `--branch` enthält die Vorschau
-keine branchgebundenen Notizen. Es gibt weder Wildcards noch automatische
-Vererbung vom Basisbranch: `main` und `factory/STREAM-UUID` sind verschiedene
-Gültigkeitsbereiche. Die Auswahl erfolgt nach Priorität (0–9,
-höher zuerst), dann neueste zuerst. Höchstens 256 passende Kandidaten werden
-geprüft; vollständige Notizen inklusive Kennung, Revision und Quellenangabe werden
-bis zur Grenze von 8192 UTF-8-Bytes aufgenommen. Nicht passende Notizen werden
-übersprungen, Kürzungen innerhalb einer Notiz gibt es nicht. Die Zahl ausgelassener
-passender Notizen wird angezeigt. Die Kontext-API erlaubt 0–16384 Bytes.
+## Projektwissen in Agentensitzungen
 
-Dies ist eine harte **Bytegrenze für den Wissensblock**, noch kein genauer
-modellspezifischer Tokenzähler. Prompt, Profil, Tools und bestehende Sessionhistorie
-brauchen zusätzlich Kontext. Der Supervisor übernimmt inzwischen ausdrücklich
-unbestätigte Modellbeobachtungen mit Quellreferenz, immer auf den Zielbranch
-beschränkt. Seine Bewertung erhält bis zu 4096 Bytes Wissen für den Zielbranch
-und dessen Tickets, nicht für den eigenen Supervisor-Worktree. Semantische Suche,
-genaues Tokenbudget und umfassende Gesamtkontextplanung sind noch offen.
+Neue Intents erlauben standardmäßig den Zugriff auf Projektwissen. In Desktop
+und Android lässt er sich über **Projektwissen hinzufügen** ausschalten; per API
+mit `include_project_knowledge: false`. Beim Bearbeiten lässt ein fehlendes Feld
+die bisherige Einstellung unverändert. Bestehende Intents behalten ihre Einstellung.
+
+Agenten und ihre Subagenten rufen Wissen bei Bedarf mit dem schreibgeschützten
+Tool `factory_project_knowledge` ab. Es gibt keinen Auswahlauftrag und keine
+automatische Übernahme von Notizen in neue Prompts. Das Tool akzeptiert entweder
+`{"query":"Teststrategie"}` (Teilstringsuche in Titel und Inhalt) oder
+`{"id":"NOTIZ-UUID"}`. Es liefert höchstens sechs aktive Notizen mit ID, Titel,
+Inhalt und Quelle in insgesamt höchstens 8192 UTF-8-Bytes. Gekürzte Inhalte sind
+gekennzeichnet. Keine Treffer und technische Fehler werden getrennt gemeldet.
+
+Die Factory bestimmt Projekt, Intent und Branch aus dem laufenden Auftrag.
+Bewertungsrollen verwenden den autorisierten Ziel-Workstream statt ihres eigenen
+Checkouts. Agenten können den Gültigkeitsbereich nicht selbst angeben. Tickets und
+Branches müssen exakt passen; es gibt keine Wildcards und keine Vererbung vom
+Basisbranch. Ohne eindeutige Intent-Zuordnung gibt es keine ticketgebundenen
+Notizen. Für deaktivierte Intents ist das Tool nicht verfügbar.
+
+Die CLI-Kontextvorschau bleibt unabhängig davon verfügbar. Ohne `--branch`
+enthält sie keine branchgebundenen Notizen. Die Kontext-API erlaubt 0–16384 Bytes.
 
 `list` zeigt die neuesten 200 Notizen einschließlich stillgelegter Notizen.
 `show` liest eine bestimmte Notiz per ID auch außerhalb dieses Listenfensters;
@@ -82,5 +87,5 @@ API:
 - `GET /v1/projects/{id}/knowledge`: begrenzte Liste.
 - `GET /v1/projects/{id}/context?ticket=UUID&branch=BRANCH&budget_bytes=8192`: Auswahlvorschau.
 
-Admin-/Operator-Credentials dürfen diese Endpunkte verwenden; Runner-Credentials
-erhalten den erfassten Kontext ausschließlich über ihre zugeordneten Aufträge.
+Admin-/Operator-Credentials dürfen diese Endpunkte verwenden. Das Sitzungstool
+verwendet stattdessen eine auf den aktiven Auftrag begrenzte Leseberechtigung.

@@ -1814,7 +1814,7 @@ impl App {
                             files: submitted.files,
                             requested_session: submitted.task.requested_session,
                             requested_runner: submitted.runner_selection.and_then(|selection| selection.runner_id),
-                            include_project_knowledge: submitted.include_project_knowledge,
+                            include_project_knowledge: submitted.include_project_knowledge.unwrap_or(false),
                             grill_me: submitted.grill_me,
                             implementer,
                             local_mcps,

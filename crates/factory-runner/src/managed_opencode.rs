@@ -420,10 +420,12 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str, loc
     }
     configure_claude_agent(&mut content, settings.claude_agent_config_dir.as_deref(), local)?;
     let plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-direct-intents"))?;
+    owned_dir(&plugin.join("knowledge-grants"))?;
     let script = direct_intent_plugin();
     for (name, bytes) in [
         ("package.json", br#"{"name":"yoloforge-direct-intents","type":"module","exports":"./index.js"}"#.as_slice()),
         ("index.js", script.as_bytes()),
+        ("project-knowledge.js", factory_opencode::PROJECT_KNOWLEDGE_PLUGIN),
     ] {
         let file = plugin.join(name);
         if !fs::read(&file).is_ok_and(|content| content == bytes) {
@@ -480,6 +482,37 @@ fn direct_intent_plugin() -> String {
     let handoff_action = serde_json::json!(factory_core::FACTORY_HANDOFF_ACTION);
     let source = include_str!("direct_intent_tool.js");
     format!("const FACTORY_INTENT_BRIEF_DESCRIPTION = {brief}\nconst FACTORY_HANDOFF_DESCRIPTION = {handoff}\nconst FACTORY_HANDOFF_ACTION = {handoff_action}\n\n{source}")
+}
+
+pub(crate) async fn sync_project_knowledge(
+    args: &crate::Args, factory: &factory_protocol::client::FactoryClient,
+    registration: factory_core::RegistrationId, command: &factory_core::RunnerCommand,
+) -> Result<()> {
+    let registration_path = args.opencode_registration.as_deref().context("Missing managed OpenCode registration")?;
+    let dir = registration_path.parent().context("Missing managed runtime directory")?
+        .join("config/opencode/yoloforge-direct-intents/knowledge-grants");
+    let file = dir.join(format!("{}.json", command.session_id()));
+    let command_id = command.id.to_string();
+    let registration_id = registration.to_string();
+    let current = fs::read(&file).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    if current.is_some_and(|v| v["command"] == command_id && v["registration"] == registration_id) {
+        return Ok(());
+    }
+    let grant = match factory.project_knowledge_grant(command.runner_id, registration, command.id).await {
+        Ok(grant) => grant,
+        // Mixed-version Runner/Factory: an old Factory has no grant endpoint.
+        Err(factory_protocol::client::ClientError::Http { status, .. }) if status == reqwest::StatusCode::NOT_FOUND => None,
+        Err(error) => return Err(error.into()),
+    };
+    let value = match grant {
+        Some(grant) => {
+            ensure!(grant.session_root == command.session_root(), "Factory knowledge grant has the wrong session root");
+            serde_json::json!({"command":command_id,"registration":registration_id,"token":grant.token,
+                "endpoint":format!("{}/project-knowledge-runtime/{}/{}", factory.base_url(), command.runner_id, command.id)})
+        }
+        None => serde_json::json!({"command":command_id,"registration":registration_id}),
+    };
+    replace_private(&file, &serde_json::to_vec(&value)?)
 }
 
 async fn add_gateway_config(factory_url: &str, key_file: &Path, config: &mut Value) -> Result<()> {

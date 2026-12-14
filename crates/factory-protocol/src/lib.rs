@@ -1136,8 +1136,9 @@ pub struct SubmitTask {
     /// Omit to keep the current assignment; an explicit null runner selects Auto.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner_selection: Option<IntentRunnerSelection>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub include_project_knowledge: bool,
+    /// Omit to keep the saved setting, or enable access for a new Intent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_project_knowledge: Option<bool>,
     /// Omit to keep the current interview preference (off for new Intents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grill_me: Option<bool>,
@@ -1151,6 +1152,8 @@ pub struct SubmitTask {
 
 pub const INTENT_RUNNER_CAPABILITY: &str = "intent-runner-selection-v1";
 pub const INTENT_GRILL_ME_CAPABILITY: &str = "intent-grill-me-v1";
+
+pub mod project_knowledge;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentRunnerSelection {

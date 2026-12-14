@@ -70,7 +70,7 @@ mod tests {
         let ticket = store
             .submit_task(SubmitTask {
                 runner_selection: None,
-                include_project_knowledge: false,
+                include_project_knowledge: Some(false),
                 grill_me: None,
                 edit_token: None,
                 draft: false,

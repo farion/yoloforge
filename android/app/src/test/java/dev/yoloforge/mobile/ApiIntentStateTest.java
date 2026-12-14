@@ -7,6 +7,20 @@ import static org.junit.Assert.*;
 
 /** Admission validation runs before a delivery may be acknowledged or rendered. */
 public final class ApiIntentStateTest {
+    @Test public void intentOutboxPreservesExplicitAndLegacyKnowledgeOptOut() throws Exception {
+        String path="/v1/tasks/submit";
+        JSONObject legacy=new JSONObject().put("task",new JSONObject());
+        JSONObject upgraded=Outbox.preservePendingKnowledge(path,legacy);
+        assertFalse(legacy.has("include_project_knowledge"));
+        assertTrue(upgraded.has("include_project_knowledge"));
+        assertFalse(upgraded.getBoolean("include_project_knowledge"));
+        for(boolean setting:new boolean[]{false,true}){
+            JSONObject body=new JSONObject().put("submission",new JSONObject().put("include_project_knowledge",setting));
+            assertEquals(setting,Outbox.preservePendingKnowledge("/v1/tasks/submit-with-model",body)
+                .getJSONObject("submission").getBoolean("include_project_knowledge"));
+        }
+    }
+
     @Test public void missingIntentSettingsRouteIsNotTheSameAsAMissingIntent(){
         assertTrue(Api.missingIntentSettingsRoute("{\"code\":\"not_found\",\"message\":\"Route not found\"}"));
         assertFalse(Api.missingIntentSettingsRoute("{\"code\":\"not_found\",\"message\":\"Requested aggregate not found\"}"));

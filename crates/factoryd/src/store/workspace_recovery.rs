@@ -467,14 +467,13 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         let prompt = if agent {
             let recent=super::excerpts::recovery_texts(tx,failed.id)?.iter()
                 .map(|text|text.chars().take(750).collect::<String>()).collect::<Vec<_>>();
-            let knowledge = Store::select_knowledge(tx, t.project_id, &[t.id], Some(&owner.branch), 3000)?;
             let evidence = serde_json::json!({
                 "intent": t.prompt.as_deref().unwrap_or(&t.description).chars().take(3000).collect::<String>(),
                 "summary": match &failed.result {
                     Some(CommandOutput::Agent { agent }) => agent.summary.chars().take(2000).collect::<String>(),
                     _ => String::new(),
                 },
-                "recent_session_excerpt_newest_first": recent, "project_knowledge": knowledge.text,
+                "recent_session_excerpt_newest_first": recent,
                 "runner": owner.runner_id, "command": failed.id,
             });
             embedded_prompt!("orchestrator/recover-failed-intent.md", evidence = evidence)

@@ -119,6 +119,7 @@
   "Auf anderem Runner neu starten …": ["Auf anderem Runner neu starten …", "Restart on another runner …"],
   "Intent neu starten": ["Intent neu starten", "Restart Intent"],
   "Projektwissen hinzufügen": ["Projektwissen hinzufügen", "Add project knowledge"],
+  "Agenten können Projektwissen bei Bedarf per Tool abrufen.": ["Agenten können Projektwissen bei Bedarf per Tool abrufen.", "Agents can look up project knowledge with a tool when needed."],
   "Die Suche darf höchstens 512 Bytes enthalten.": ["Die Suche darf höchstens 512 Bytes enthalten.", "Search must not exceed 512 bytes."],
   "Nur dieses Projekt": ["Nur dieses Projekt", "This project only"],
   "Fehler": ["Fehler", "Error"],

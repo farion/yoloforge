@@ -435,7 +435,7 @@ impl Dialog {
                 files: ticket.map_or_else(Vec::new, |t| t.files.clone()),
                 requested_session: ticket.and_then(|t| t.requested_session),
                 requested_runner: ticket.and_then(|t| t.requested_runner),
-                include_project_knowledge: false,
+                include_project_knowledge: ticket.is_none(),
                 grill_me: None,
                 local_mcps: None,
                 implementer: None,
@@ -2075,7 +2075,7 @@ impl TaskDialog {
         let body = SubmitTask {
             runner_selection: (supports_runner && (self.draft.ticket.is_some() || self.draft.requested_runner.is_some()))
                 .then_some(IntentRunnerSelection { runner_id: self.draft.requested_runner }),
-            include_project_knowledge: self.draft.include_project_knowledge,
+            include_project_knowledge: Some(self.draft.include_project_knowledge),
             grill_me: self.draft.grill_me.filter(|_| supports_interview),
             edit_token: self.draft.edit_token,
             task: SaveTask {
@@ -2254,12 +2254,13 @@ impl TaskDialog {
             }
             ui.horizontal(|ui| {
                 let knowledge = design::action_widget(ui, egui::Checkbox::new(&mut self.draft.include_project_knowledge,
-                    crate::tr!("Projektwissen hinzufügen")), design::pending(!editable));
+                    crate::tr!("Projektwissen hinzufügen")), design::pending(!editable))
+                    .on_hover_text(crate::tr!("Agenten können Projektwissen bei Bedarf per Tool abrufen."));
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-knowledge", self.id)), knowledge.rect));
                 if knowledge.changed() {
                     self.dirty = true;
-                    app.settings.task_include_project_knowledge = self.draft.include_project_knowledge;
+                    app.settings.task_include_project_knowledge = Some(self.draft.include_project_knowledge);
                     app.settings_dirty = true;
                 }
                 let attachments = design::icon_button(ui, egui_phosphor::regular::PAPERCLIP,

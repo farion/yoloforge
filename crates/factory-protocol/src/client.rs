@@ -269,6 +269,12 @@ impl FactoryClient {
         Ok(bundle)
     }
 
+    pub async fn project_knowledge_grant(&self, runner: RunnerId, registration: RegistrationId,
+        command: CommandId) -> Result<Option<project_knowledge::Grant>, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/commands/{command}/project-knowledge-grant",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+    }
+
     pub async fn take_local_mcp_probe(
         &self, runner: RunnerId, registration: RegistrationId,
     ) -> Result<Option<mcp::LocalMcpProbe>, ClientError> {

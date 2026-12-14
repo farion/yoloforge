@@ -29,6 +29,7 @@ mod compaction_routes;
 mod direct_routes;
 mod desktop;
 mod knowledge_routes;
+mod project_knowledge_tool;
 mod live;
 mod mcp_probe;
 mod mcp_routes;
@@ -565,6 +566,9 @@ pub fn router_with_shutdown(
         .route("/v1/streams/{id}/commands", post(enqueue))
         .route("/v1/runners/{runner}/commands/{id}/prompt-queue", post(work_routes::poll_session_prompt_queue))
         .route("/v1/runners/{runner}/commands/{id}/prompt-steering", post(work_routes::poll_session_prompt_steering))
+        .route("/v1/runners/{runner}/commands/{command}/project-knowledge-grant", post(project_knowledge_tool::issue))
+        .route("/project-knowledge-runtime/{runner}/{command}", post(project_knowledge_tool::lookup)
+            .layer(axum::extract::DefaultBodyLimit::max(4096)))
         .route("/v1/runners/{id}/commands", get(pending_commands))
         .route("/v1/runners/{id}/draft-reset", get(work_routes::pending_draft_reset))
         .route("/v1/runners/{runner}/draft-reset/{request}", post(work_routes::confirm_draft_reset))
@@ -652,6 +656,7 @@ async fn authenticate(State(app): State<App>, mut request: Request, next: Next) 
         request.uri().path(),
         "/healthz" | "/mcp-oauth/callback" | "/mcp-oauth/client.json"
     ) || request.uri().path().starts_with("/mcp-runtime/")
+        || request.uri().path().starts_with("/project-knowledge-runtime/")
     {
         return next.run(request).await;
     }

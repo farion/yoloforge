@@ -6376,8 +6376,8 @@ fn task_composer_has_attachments_above_prompt_and_fixed_footer_actions() {
     }
     let _ = draw(&mut app, &mut dialog, vec![]);
     let Dialog::Task(task) = &dialog else { unreachable!() };
-    assert!(task.draft.include_project_knowledge);
-    assert!(app.settings.task_include_project_knowledge);
+    assert!(!task.draft.include_project_knowledge);
+    assert_eq!(app.settings.task_include_project_knowledge, Some(false));
     assert!(app.settings.pending.is_empty());
 }
 
@@ -9154,7 +9154,7 @@ fn reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_ed
     let file = PromptFile::from_bytes("original.txt".into(), "Originalinhalt".as_bytes()).unwrap();
     let body = SubmitTask {
         runner_selection: None,
-        include_project_knowledge: false,
+        include_project_knowledge: Some(false),
         grill_me: None,
         edit_token: Some(RequestId::new()),
         task: SaveTask {

@@ -3,7 +3,7 @@
 Project execution profile:
 Toolchain: {toolchain}
 Start command: {start_command}
-Test command: {test_command}{knowledge}
+Test command: {test_command}
 
 Work only in the assigned worktree. Preserve existing user changes. Do not push or merge. {git}
 

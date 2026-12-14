@@ -129,20 +129,45 @@ fn model_configuration(profile: &ExecutionProfile, api: &str) -> Result<serde_js
     }))
 }
 
-fn configure(execution: &Execution, api: &str) -> Result<()> {
+fn configure(store: &Store, execution: &Execution, api: &str) -> Result<()> {
     let spec=execution.command.agent_spec.as_ref().context("Merger agent missing")?;
-    let config=model_configuration(&spec.profile,api)?;
+    let mut config=model_configuration(&spec.profile,api)?;
     let parent=execution.directory.parent().context("Merger config directory missing")?;
     factory_platform::private_dir(parent)?;
-    let path=parent.join("opencode.json");
-    let bytes=serde_json::to_vec(&config)?;
-    if !std::fs::read(&path).is_ok_and(|previous|previous==bytes) {
-        let mut file=tempfile::NamedTempFile::new_in(parent)?;
-        factory_platform::private_file(file.path())?;
-        use std::io::Write;
-        file.write_all(&bytes)?;file.as_file().sync_all()?;file.persist(path)?;
-        factory_platform::sync_dir(parent)?;
+    let plugin=parent.join("yoloforge-project-knowledge");
+    let grants=plugin.join("knowledge-grants");
+    factory_platform::private_dir(&plugin)?;
+    factory_platform::private_dir(&grants)?;
+    write_config_file(&plugin.join("package.json"), br#"{"name":"yoloforge-project-knowledge","type":"module","exports":"./index.js"}"#)?;
+    write_config_file(&plugin.join("index.js"), b"import { Plugin } from '@opencode/plugin';\nimport { registerProjectKnowledge } from './project-knowledge.js';\nexport default Plugin.define({id:'yoloforge.project-knowledge',setup:ctx=>registerProjectKnowledge(ctx)});\n")?;
+    write_config_file(&plugin.join("project-knowledge.js"), factory_opencode::PROJECT_KNOWLEDGE_PLUGIN)?;
+    let command=&execution.command;
+    let file=grants.join(format!("{}.json",command.session_id()));
+    let key=command.id.to_string();
+    let current=std::fs::read(&file).ok().and_then(|bytes|serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    if !current.is_some_and(|value|value["command"]==key) {
+        let value=match store.factory_merger_knowledge_grant(command.id).map_err(store_error)? {
+            Some(grant)=>{
+                ensure!(grant.session_root==command.session_root(),"Merger knowledge session differs");
+                serde_json::json!({"command":key,"token":grant.token,
+                    "endpoint":format!("{api}/project-knowledge-runtime/{}/{}",command.runner_id,command.id)})
+            },
+            None=>serde_json::json!({"command":key}),
+        };
+        write_config_file(&file,&serde_json::to_vec(&value)?)?;
     }
+    config["plugins"]=serde_json::json!([plugin]);
+    write_config_file(&parent.join("opencode.json"), &serde_json::to_vec(&config)?)
+}
+
+fn write_config_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    if std::fs::read(path).is_ok_and(|previous|previous==bytes) {return Ok(());}
+    let parent=path.parent().context("Missing configuration directory")?;
+    let mut file=tempfile::NamedTempFile::new_in(parent)?;
+    factory_platform::private_file(file.path())?;
+    use std::io::Write;
+    file.write_all(bytes)?;file.as_file().sync_all()?;file.persist(path)?;
+    factory_platform::sync_dir(parent)?;
     Ok(())
 }
 
@@ -164,13 +189,13 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         store.factory_merger_finished(command.id,CommandOutput::Workspace {workspace},None).map_err(store_error)?;
         return Ok(());
     }
-    configure(execution,api)?;
+    configure(store,execution,api)?;
     let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
     let session=command.session_id();
     let message=agent_message_id(command.id);
     let observed = client.session(&session).await?;
     if observed.is_none() {
-        client.create_session(&session,path,&command.id.to_string(),&agent.profile.provider_id,&agent.profile.model_id,
+        client.create_session(&session,path,&command.session_root().to_string(),&agent.profile.provider_id,&agent.profile.model_id,
             Some(serde_json::json!([{"action":"*","resource":"*","effect":"allow"},
                 {"action":"shell","resource":"git push *","effect":"deny"}])),false).await?;
     }
