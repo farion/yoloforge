@@ -94,4 +94,6 @@
     <string name="phase_blocked">Integration blocked</string>
     <string name="phase_idle">Idle</string>
     <string name="intent_blocked_without_error_details">The Factory reports a blocker without error details. Check the history of this Intent’s Factory phases.</string>
+    <string name="overview_more_intents">%1$d more Intents</string>
+    <string name="overview_show_less">Show less</string>
 </resources>

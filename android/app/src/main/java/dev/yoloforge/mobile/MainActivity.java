@@ -99,6 +99,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final int[] OVERVIEW_ICONS={R.drawable.ic_robot,R.drawable.ic_robot,R.drawable.ic_shield_check,R.drawable.ic_check_circle};
     private int overviewStage;
     private int[] overviewScrollY=new int[OVERVIEW_STAGES.length];
+    private boolean[] overviewExpanded=new boolean[OVERVIEW_STAGES.length];
     private ScrollView[] overviewScrolls;
     private final java.util.concurrent.ExecutorService previewWorker=Executors.newFixedThreadPool(2);
     private final Map<String,List<OpenCodeTranscript.PreviewLine>> overviewText=new HashMap<>();
@@ -189,6 +190,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             state.putBoolean("overviewSession",overviewSession);
             state.putInt("overviewStage",overviewStage);
             rememberOverviewScroll();state.putIntArray("overviewScrollY",overviewScrollY);
+            state.putBooleanArray("overviewExpanded",overviewExpanded);
             state.putBoolean("compose",composing || restoreCompose);
             state.putString("editIntent",editTicket==null?restoreEdit:editTicket.optString("id"));
             state.putString("archive",archiveCommand);
@@ -213,6 +215,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             overviewSession=saved.getBoolean("overviewSession");overviewStage=saved.getInt("overviewStage");
             int[] scrollY=saved.getIntArray("overviewScrollY");
             if(scrollY!=null&&scrollY.length==OVERVIEW_STAGES.length)overviewScrollY=scrollY;
+            boolean[] expanded=saved.getBooleanArray("overviewExpanded");
+            if(expanded!=null&&expanded.length==OVERVIEW_STAGES.length)overviewExpanded=expanded;
         }
         if(saved!=null){openDirect=saved.getString("openDirect");releaseDetail=saved.getString("releaseDetail");}
         if(saved==null&&opensOverview(getIntent()))resetToOverview();
@@ -1610,6 +1614,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!Objects.equals(projectId,project)){
             overviewScrolls=null;
             Arrays.fill(overviewScrollY,0);
+            Arrays.fill(overviewExpanded,false);
             overviewStage=0;
         }
         projectId=project;
@@ -2731,13 +2736,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject project=find("projects",projectId);
         int implementationLimit=project==null?0:project.optInt("max_sessions");
         for(int i=0;i<OVERVIEW_STAGES.length;i++){
+            int stage=i;
             List<JSONObject> lane=lanes.get(i);
             flow.sortOverviewLane(i,lane);
-            columns[i].setCount(lane.size(),
+            OverviewLane column=columns[i];
+            column.setCount(lane.size(),
                 i==IntentFlow.EXECUTION?implementationLimit:0);
-            LinearLayout cards=columns[i].cards;
-            cards.removeAllViews();
-            for(JSONObject ticket:lane)intentCard(cards,flow,ticket,overviewPreview);
+            column.setCards(lane.size(),overviewExpanded[i],
+                index->intentCard(column.cards,flow,lane.get(index),overviewPreview),()->{
+                    overviewExpanded[stage]=!overviewExpanded[stage];
+                    renderStages(columns);
+                });
         }
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){

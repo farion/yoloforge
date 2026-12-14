@@ -2716,7 +2716,7 @@ mod tests {
         let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
         snapshot.projects.iter_mut().find(|p| p.id == project).unwrap().max_sessions = 8;
         let template = snapshot.tickets[0].clone();
-        snapshot.tickets = (0..5).map(|i| Ticket {
+        snapshot.tickets = (0..20).map(|i| Ticket {
             id: TicketId::new(), project_id: project, status: TicketState::WaitingAcceptance,
             created_unix_ms: i, ..template.clone()
         }).collect();
@@ -2725,20 +2725,30 @@ mod tests {
             id: TicketId::new(), project_id: project, status: TicketState::InProgress, ..template
         });
         app.snapshot = Some(snapshot.into());
-        let size = egui::vec2(1680.0, 1200.0);
+        let size = egui::vec2(1680.0, 5000.0);
         let text_rect = |output: &egui::FullOutput, text: &str| output.shapes.iter().find_map(|entry| match &entry.shape {
             egui::Shape::Text(t) if t.galley.job.text == text => Some(t.visual_bounding_rect()),
             _ => None,
         });
-        let rendered = |app: &App| app.backend.context().data(|d|
-            d.get_temp::<Rect>(egui::Id::new(("test-flow-task", oldest))).is_some());
+        let rendered = |app: &App| app.backend.context().data_mut(|d|
+            d.remove_temp::<Rect>(egui::Id::new(("test-flow-task", oldest))).is_some());
         let output = frame(&mut app, size, vec![]);
-        assert!(text_rect(&output, "Warten auf Abnahme (5)").is_some());
+        assert!(text_rect(&output, "Warten auf Abnahme (20)").is_some());
+        assert!(rendered(&app));
+        assert!(text_rect(&output, "1 weitere Intents").is_none());
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let template = snapshot.tickets[0].clone();
+        snapshot.tickets.push(Ticket {
+            id: TicketId::new(), created_unix_ms: 20, ..template
+        });
+        let output = frame(&mut app, size, vec![]);
+        assert!(text_rect(&output, "Warten auf Abnahme (21)").is_some());
         assert!(text_rect(&output, "Implementer (1/8)").is_some());
         assert!(text_rect(&output, "Nächste Seite").is_none());
         assert!(text_rect(&output, "Erste Seite").is_none());
         assert!(!rendered(&app));
-        click(&mut app, size, text_rect(&output, "2 weitere Intents").unwrap());
+        click(&mut app, size, text_rect(&output, "1 weitere Intents").unwrap());
         let expanded = frame(&mut app, size, vec![]);
         assert!(rendered(&app));
         assert!(text_rect(&expanded, "Weniger anzeigen").is_some());
@@ -3073,7 +3083,7 @@ mod tests {
         app.settings.page = Page::Overview;
         app.factory_flow.motion = false;
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        for _ in 0..5 {
+        for _ in 0..design::FLOW_VISIBLE_CARDS {
             let mut t = s.tickets[0].clone();
             t.id = TicketId::new();
             s.streams[0].ticket_ids.push(t.id);
@@ -3081,7 +3091,7 @@ mod tests {
         }
         let key = "implementation".to_owned();
         let original = s.tickets.clone();
-        let size = egui::vec2(1800.0, 1600.0);
+        let size = egui::vec2(1800.0, 5000.0);
         for _ in 0..4 {
             frame(&mut app, size, vec![]);
         }
