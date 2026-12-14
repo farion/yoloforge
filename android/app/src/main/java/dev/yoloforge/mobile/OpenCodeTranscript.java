@@ -209,13 +209,18 @@ final class OpenCodeTranscript {
         }
         if(message.optBoolean("truncated")&&!text.endsWith("…"))text+="…";
         String finish=string(message,"finish");
-        boolean orchestratorReply="assistant".equals(role)&&message.isNull("error")
-            &&(finish.isEmpty()||"stop".equals(finish))&&spec!=null&&!spec.optBoolean("manual_turn")
+        boolean decisionReply="assistant".equals(role)&&message.isNull("error")
+            &&(finish.isEmpty()||"stop".equals(finish))&&spec!=null;
+        boolean orchestratorReply=decisionReply&&!spec.optBoolean("manual_turn")
             &&IntentFlow.orchestratorRole(string(spec,"role"));
-        boolean answered=!text.trim().isEmpty();
-        if(answered)replyText(text,orchestratorReply);
         String content=string(message,"content");
-        if(!content.trim().isEmpty()&&!content.equals(text)){replyText(content,orchestratorReply);answered=true;}
+        var review=decisionReply&&"reviewer".equals(string(spec,"role"))&&!message.optBoolean("truncated")
+            ? reviewerDecision(text,content,parts) : null;
+        boolean answered=!text.trim().isEmpty();
+        if(answered)renderReply(text,orchestratorReply,review,false);
+        if(!content.trim().isEmpty()&&!content.equals(text)){
+            renderReply(content,orchestratorReply,review,answered);answered=true;
+        }
         boolean onlyEmptyText=true;
         if(parts!=null)for(int i=0;i<parts.length();i++){
             JSONObject part=parts.optJSONObject(i);
@@ -232,7 +237,9 @@ final class OpenCodeTranscript {
                 }
                 case "text" -> {
                     String body=string(part,"text");
-                    if(!body.trim().isEmpty()&&!body.equals(text)){replyText(body,orchestratorReply);answered=true;}
+                    if(!body.trim().isEmpty()&&!body.equals(text)){
+                        renderReply(body,orchestratorReply,review,answered);answered=true;
+                    }
                     else if(body.isEmpty()){flushTools();addLogBlock(mono(part.toString(),MUTED));}
                 }
                 case "reasoning" -> {
@@ -464,7 +471,62 @@ final class OpenCodeTranscript {
         addBlock(block);
     }
 
-    private void replyText(String body,boolean orchestratorReply){
+    private record ReviewerDecision(int status,int color,String reason,String problem,String evidence,String followup){}
+
+    private static ReviewerDecision reviewerDecision(String text,String content,JSONArray parts){
+        List<String> texts=new ArrayList<>();
+        if(!text.trim().isEmpty())texts.add(text);
+        if(!content.trim().isEmpty()&&!content.equals(text))texts.add(content);
+        if(parts!=null)for(int i=0;i<parts.length();i++){
+            JSONObject part=parts.optJSONObject(i);
+            if(!"text".equals(string(part,"type")))continue;
+            String body=string(part,"text");
+            if(!body.trim().isEmpty()&&!body.equals(text))texts.add(body);
+        }
+        if(texts.isEmpty())return null;
+        // Match the shared Rust decision schema; unknown data stays in the transcript.
+        try(JsonReader reader=new JsonReader(new StringReader(String.join("\n",texts)))){
+            var fields=new java.util.HashMap<String,String>();
+            reader.beginObject();
+            while(reader.hasNext()){
+                String key=reader.nextName();
+                if(fields.containsKey(key))return null;
+                switch(reader.peek()){
+                    case STRING -> fields.put(key,reader.nextString());
+                    case NULL -> {reader.nextNull();fields.put(key,null);}
+                    default -> {return null;}
+                }
+            }
+            reader.endObject();
+            if(reader.peek()!=JsonToken.END_DOCUMENT||fields.get("action")==null)return null;
+            String reason=fields.get("no_change_reason"),followup=fields.get("followup");
+            return switch(fields.get("action")){
+                case "approve" -> java.util.Set.of("action","no_change_reason").containsAll(fields.keySet())
+                    ? new ReviewerDecision(R.string.phase_approved,GREEN,reason,null,null,null) : null;
+                case "approve_decision" -> reason!=null&&fields.size()==2
+                    ? new ReviewerDecision(R.string.open_code_review_decision_approved,GREEN,reason,null,null,null) : null;
+                case "rework" -> followup!=null&&java.util.Set.of("action","problem","evidence","followup").containsAll(fields.keySet())
+                    ? new ReviewerDecision(R.string.open_code_review_rework,AMBER,null,fields.get("problem"),fields.get("evidence"),followup) : null;
+                default -> null;
+            };
+        }catch(IOException|IllegalStateException invalid){return null;}
+    }
+
+    private void renderReply(String body,boolean orchestratorReply,ReviewerDecision review,boolean answered){
+        if(review!=null){
+            if(answered)return;
+            flushTools();
+            LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
+            line(block,context.getString(review.status()),review.color());
+            if(review.reason()!=null&&!review.reason().isBlank())line(block,review.reason(),TEXT);
+            if(review.problem()!=null&&!review.problem().isBlank())line(block,review.problem(),TEXT);
+            if(review.evidence()!=null&&!review.evidence().isBlank())
+                line(block,context.getString(R.string.open_code_review_evidence,review.evidence()),TEXT);
+            if(review.followup()!=null&&!review.followup().isBlank())
+                line(block,context.getString(R.string.open_code_review_followup,review.followup()),TEXT);
+            addLogBlock(block);
+            return;
+        }
         flushTools();
         if(!orchestratorReply||!isJsonDocument(body)){markdown(body);return;}
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
