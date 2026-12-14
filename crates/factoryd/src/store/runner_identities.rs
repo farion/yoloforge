@@ -77,7 +77,7 @@ impl Store {
     pub(crate) fn runner_details(&self, id: RunnerId) -> Result<RunnerDetails> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         db.query_row("SELECT name,workspace_path FROM runner_identities WHERE id=$1 AND NOT removed",
-            [id.to_string()], |r| Ok(RunnerDetails { name: r.get(0)?, workspace_path: r.get(1)? }))
+            [id.to_string()], |r| Ok(RunnerDetails { issues: Vec::new(), name: r.get(0)?, workspace_path: r.get(1)? }))
             .optional()?.ok_or(StoreError::NotFound)
     }
 

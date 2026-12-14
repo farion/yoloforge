@@ -1,0 +1,66 @@
+use std::{collections::BTreeMap, sync::{Arc, Mutex}};
+use factory_protocol::RunnerIssue;
+
+/// Shared by the work loop and its independent heartbeat. Success clears only
+/// the same operation: unrelated successful work cannot hide a failed upload.
+#[derive(Clone, Default)]
+pub(crate) struct Health(Arc<Mutex<BTreeMap<String, String>>>);
+
+impl Health {
+    pub(crate) fn issues(&self) -> Vec<RunnerIssue> {
+        self.0.lock().unwrap().iter().take(64).map(|(operation, message)| RunnerIssue {
+            operation: operation.clone(), message: message.clone(),
+        }).collect()
+    }
+
+    pub(crate) fn record<T>(&self, operation: &str, result: &anyhow::Result<T>) {
+        let mut issues = self.0.lock().unwrap();
+        if let Err(error) = result {
+            // Bound UTF-8 bytes, not characters, to match the protocol limit.
+            let message = format!("{error:#}");
+            let mut end = message.len().min(4096);
+            while !message.is_char_boundary(end) { end -= 1; }
+            issues.insert(operation.to_owned(), message[..end].to_owned());
+        } else {
+            issues.remove(operation);
+        }
+    }
+
+    /// Keep a failed old delivery retryable without starving new commands.
+    /// A lost registration still requires lease renewal by the outer loop.
+    pub(crate) fn deferred(&self, operation: &str, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        self.record(operation, &result);
+        if let Err(error) = result {
+            if error.downcast_ref().is_some_and(super::heartbeat::registration_lost) {
+                return Err(error);
+            }
+            eprintln!("{operation}; automatic retry follows, other commands continue: {error:#}");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_delivery_does_not_block_dispatch_or_disappear_after_other_success() {
+        let health = Health::default();
+        health.deferred("Result upload 123", Err(anyhow::anyhow!("Factory HTTP 500: database constraint"))).unwrap();
+        health.record("Command processing", &Ok::<_, anyhow::Error>(()));
+        assert_eq!(health.issues()[0].message, "Factory HTTP 500: database constraint");
+        health.deferred("Result upload 123", Ok(())).unwrap();
+        assert!(health.issues().is_empty());
+    }
+
+    #[test]
+    fn registration_loss_is_not_swallowed() {
+        let health = Health::default();
+        let error = factory_protocol::client::ClientError::Http {
+            status: reqwest::StatusCode::NOT_FOUND,
+            code: Some(factory_protocol::ErrorCode::NotFound), current_revision: None,
+        };
+        assert!(health.deferred("Result upload", Err(error.into())).is_err());
+    }
+}

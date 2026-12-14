@@ -15,7 +15,11 @@ pub(super) async fn enroll_runner(
 }
 
 pub(super) async fn runner_details(State(app): State<App>, Path(id): Path<RunnerId>) -> Response {
-    db_call(RequestId::new(), move || app.store.runner_details(id)).await
+    let issues = app.registry.read().await.entries.get(&id).map(|entry| entry.issues.clone()).unwrap_or_default();
+    db_call(RequestId::new(), move || app.store.runner_details(id).map(|mut details| {
+        details.issues = issues;
+        details
+    })).await
 }
 
 pub(super) async fn rename_runner(

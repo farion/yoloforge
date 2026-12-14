@@ -50,6 +50,7 @@ use live::*;
 use work_routes::*;
 
 struct Entry {
+    issues: Vec<RunnerIssue>,
     resources: Option<factory_core::resources::ResourceUsage>,
     ip: Option<std::net::IpAddr>,
     ping_ms: Option<u64>,
@@ -74,6 +75,7 @@ impl Entry {
                     id == project && oid == head && seen.elapsed() < SYNC_ACTIVITY_LEASE))
         });
         RunnerView {
+            issues: self.issues.clone(),
             release_running: false,
             resources: self.resources.as_ref().filter(|usage|
                 connection == ConnectionState::Online && unix_ms().saturating_sub(usage.captured_unix_ms) < 30_000).cloned(),
@@ -730,6 +732,7 @@ fn unix_ms() -> u64 {
 }
 fn registration(app: &App, id: RegistrationId) -> Json<Registration> {
     Json(Registration {
+        runner_health: true,
         resource_telemetry: true,
         claude_catalog: true,
         registration_id: id,
@@ -927,6 +930,7 @@ async fn register(
     registry.entries.insert(
         body.id,
         Entry {
+            issues: Vec::new(),
             ip: addresses.for_runner(body.location),
             ping_ms: None,
             input: body,
@@ -965,6 +969,9 @@ async fn heartbeat(
             "Invalid heartbeat JSON",
         );
     };
+    if body.issues.as_ref().is_some_and(|issues| issues.len() > 64 || issues.iter().any(|issue| !issue.valid())) {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid runner health report");
+    }
     let mut registry = app.registry.write().await;
     let Some(entry) = registry.entries.get_mut(&id) else {
         return error(
@@ -985,6 +992,7 @@ async fn heartbeat(
     entry.ip = addresses.for_runner(entry.input.location);
     entry.ping_ms = reported_ping(&headers);
     entry.input.opencode = body.opencode;
+    if let Some(issues) = body.issues { entry.issues = issues; }
     if let Some(mut resources) = body.resources.filter(|usage| usage.valid()) {
         // Use the server clock: runner clocks do not define telemetry freshness.
         resources.captured_unix_ms = entry.unix_ms;

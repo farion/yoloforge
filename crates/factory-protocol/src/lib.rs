@@ -187,6 +187,8 @@ pub const RUNNER_WORKSPACE_HEADER: &str = "x-factory-runner-workspace";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunnerDetails {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<RunnerIssue>,
     pub name: String,
     pub workspace_path: Option<String>,
 }
@@ -221,6 +223,8 @@ pub mod skills;
 #[serde(deny_unknown_fields)]
 pub struct Heartbeat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issues: Option<Vec<RunnerIssue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_catalog: Option<models::ClaudeCatalog>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<factory_core::resources::ResourceUsage>,
@@ -230,6 +234,8 @@ pub struct Heartbeat {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Registration {
+    #[serde(default)]
+    pub runner_health: bool,
     #[serde(default)]
     pub claude_catalog: bool,
     /// Omit resource telemetry when speaking to an older, strict server.
@@ -242,6 +248,8 @@ pub struct Registration {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunnerView {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<RunnerIssue>,
     /// Set in desktop presence while this runner has an active release.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub release_running: bool,
@@ -266,6 +274,21 @@ pub struct RunnerView {
     pub connection: ConnectionState,
     pub last_seen_unix_ms: u64,
     pub opencode: OpenCodeStatus,
+}
+
+/// Active operational failures, independent of the heartbeat connection state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerIssue {
+    pub operation: String,
+    pub message: String,
+}
+
+impl RunnerIssue {
+    pub fn valid(&self) -> bool {
+        !self.operation.trim().is_empty() && self.operation.len() <= 160
+            && !self.message.trim().is_empty() && self.message.len() <= 4096
+    }
 }
 
 pub const DESKTOP_PRESENCE_CAPABILITY: &str = "desktop-presence-v1";
