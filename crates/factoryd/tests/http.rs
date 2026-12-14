@@ -918,7 +918,7 @@ async fn only_the_departing_instance_frees_its_runner_for_a_replacement() {
             resources: None,
             registration_id: registration.registration_id,
             opencode: OpenCodeStatus::Unavailable,
-            issues: Vec::new(),
+            issues: None,
         })
         .send().await.unwrap();
     assert_eq!(stale.json::<ApiError>().await.unwrap().code, ErrorCode::RegistrationExpired);
