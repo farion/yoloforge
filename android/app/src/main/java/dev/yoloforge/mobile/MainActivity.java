@@ -5549,7 +5549,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(state.answerAction!=null){state.answerAction.run();return;}
                 if(state.path==null)return;
                 String value=input.getText().toString();
-                if(value.trim().isEmpty()&&attachments.isEmpty()&&files.isEmpty()){input.setError("Text oder Anhang erforderlich");return;}
+                if(value.trim().isEmpty()&&attachments.isEmpty()&&files.isEmpty()){toast("Text oder Anhang erforderlich");return;}
                 try{
                     if(vault.get("pending")!=null){deliveryNotice();return;}
                     state.persist.run();

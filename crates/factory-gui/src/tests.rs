@@ -2754,12 +2754,27 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
         navigation_project: Some(direct.project_id), overview_project: Some(direct.project_id), ..Default::default()
     }));
 
+    let enabled_id = egui::Id::new(("test-session-prompt-enabled", direct.id));
+    let button = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
+    assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(true));
+
+    let notices = app.notices.len();
+    let submit = button();
+    let output = draw(&mut app, click_events(submit.center()));
+    let error = crate::tr!("Bitte Text oder Anhänge angeben.");
+    assert!(app.settings.pending.is_empty(), "An empty prompt must not be sent");
+    let [notice] = &app.notices[notices..] else { panic!("Expected one validation toast"); };
+    assert_eq!(notice.0, error);
+    assert_eq!(notice.2, crate::app::ToastKind::Error);
+    assert!(output.shapes.iter().all(|shape| text_rect(&shape.shape, error).is_none()));
+    draw(&mut app, vec![]);
+    assert_eq!(app.notices.len(), notices + 1, "Redrawing must not repeat the toast");
+    assert_eq!(button(), submit, "Validation must not move the prompt footer");
+
     let prompt = "Erster Prompt im Direct";
     let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
     ctx.memory_mut(|mem| mem.request_focus(editor));
     draw(&mut app, vec![egui::Event::Text(prompt.into())]);
-    let enabled_id = egui::Id::new(("test-session-prompt-enabled", direct.id));
-    let button = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
     assert_eq!(ctx.data(|d| d.get_temp::<bool>(enabled_id)), Some(true));
     assert_eq!(app.clipboard_image_target(), Some(app.session_prompts[&direct.id].id));
 

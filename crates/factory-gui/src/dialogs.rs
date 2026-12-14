@@ -1393,12 +1393,14 @@ impl TaskDialog {
         }
         let mut submitted = None;
         if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
-            if !self.has_prompt_content() {
-                self.error = Some(crate::tr!("Bitte Text oder Anhänge angeben.").into());
-            } else if let Err(error) = validate_images(&self.draft.images).and_then(|()| validate_files(&self.draft.files)) {
-                self.error = Some(error.into());
+            let validation = if !self.has_prompt_content() {
+                Err(crate::tr!("Bitte Text oder Anhänge angeben."))
             } else {
-                self.error = None;
+                validate_images(&self.draft.images).and_then(|()| validate_files(&self.draft.files))
+            };
+            if let Err(error) = validation {
+                app.project_notice(ToastKind::Error, Some(self.draft.project), error);
+            } else {
                 self.persist(app);
                 let body = if let Some((_, selection)) = direct.as_ref().filter(|_| !native_queue) {
                     json!(factory_protocol::directs::PromptDirect {
@@ -1418,9 +1420,6 @@ impl TaskDialog {
                 }
                 self.dirty = true;
             }
-        }
-        if let Some(error) = &self.error {
-            ui.colored_label(RED, error);
         }
         if self.dirty {
             self.persist(app);
