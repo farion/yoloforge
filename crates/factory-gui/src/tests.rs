@@ -6858,6 +6858,66 @@ fn task_buckets_open_the_intent_view_or_draft_editor() {
 }
 
 #[test]
+fn intent_details_show_clickable_images_above_the_prompt_and_icons_in_settings() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let ticket = &mut snapshot.tickets[0];
+    let (id, revision) = (ticket.id, ticket.revision);
+    ticket.status = TicketState::Backlog;
+    ticket.execution_command = None;
+    ticket.prompt = Some("Prompt mit Bild und Datei".into());
+    ticket.images.push(PromptImage { name: "screenshot.png".into(), mime: "image/png".into(), data: "AA==".into() });
+    ticket.files.push(factory_core::PromptFile::from_bytes("notes.txt".into(), b"notes").unwrap());
+    app.task_payloads.insert(id, Arc::new(ticket.clone()));
+    app.view_intent(id);
+    app.tabs[0].phase_log = Some("intent");
+    app.tabs[0].intent_settings.value = Some(Some(factory_protocol::IntentSettings {
+        revision, include_project_knowledge: true, grill_me: false,
+        local_mcps: vec![], models: None,
+    }));
+
+    let ctx = app.backend.context().clone();
+    let key = format!("intent/{id}/{}/0", revision.0);
+    let texture = ctx.load_texture("test-intent-thumbnail",
+        egui::ColorImage::filled([80, 60], egui::Color32::BLUE), Default::default());
+    app.previews.insert(key.clone(), Some(Ok(texture)));
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+        events, ..Default::default()
+    }, |ctx| {
+        app.draw_shell(ctx);
+        app.draw_dialog(ctx);
+    });
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+    let output = draw(&mut app, vec![]);
+    let thumb: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-image-surface", &key)))).unwrap();
+    fn text_rect(shape: &egui::epaint::Shape, prefix: &str) -> Option<egui::Rect> {
+        match shape {
+            egui::epaint::Shape::Text(text) if text.galley.job.text == prefix ||
+                (prefix == "Runner:" && text.galley.job.text.starts_with(prefix)) =>
+                Some(text.galley.rect.translate(text.pos.to_vec2())),
+            egui::epaint::Shape::Vec(shapes) => shapes.iter().find_map(|s| text_rect(s, prefix)),
+            _ => None,
+        }
+    }
+    let text = |prefix| output.shapes.iter().find_map(|s| text_rect(&s.shape, prefix)).unwrap();
+    let line_height = ctx.fonts_mut(|f| f.row_height(&egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE)));
+    assert!(thumb.top() - text("Prompt").bottom() >= line_height - 1.0);
+    assert!(thumb.bottom() < text("Prompt mit Bild und Datei").top());
+    assert!(text("Runner:").top() - text("Settings").bottom() >= line_height - 1.0);
+    let mut lines = vec![];
+    for shape in &output.shapes { shape_text(&shape.shape, &mut lines); }
+    for icon in [egui_phosphor::regular::CHECK_CIRCLE, egui_phosphor::regular::X] {
+        assert!(lines.iter().any(|line| line == icon));
+    }
+    assert!(lines.iter().any(|line| line.contains("notes.txt")));
+    assert!(!lines.iter().any(|line| line.contains("screenshot.png")));
+    let _ = draw(&mut app, click_events(thumb.center()));
+    assert!(app.image_preview.is_some(), "The thumbnail opens the shared image dialog");
+}
+
+#[test]
 fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());

@@ -2191,6 +2191,59 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         OpenCodeTranscript.insetLog(row);
         addControl(target,row,true);
     }
+    private void intentDetailBlankLine(LinearLayout target){
+        int height=OpenCodeTranscript.mono(this," ",TEXT).getLineHeight();
+        target.addView(new android.widget.Space(this),new LinearLayout.LayoutParams(-1,height));
+    }
+    private void intentDetailToggle(LinearLayout target,String name,boolean enabled){
+        TextView row=OpenCodeTranscript.mono(this,name+": \ufffc",MUTED);
+        var symbol=getDrawable(enabled?R.drawable.ic_check_circle:R.drawable.ic_x).mutate();
+        symbol.setTint(enabled?GREEN:MUTED);
+        symbol.setBounds(0,0,row.getLineHeight(),row.getLineHeight());
+        var caption=new android.text.SpannableString(row.getText());
+        caption.setSpan(new android.text.style.ImageSpan(symbol,android.text.style.ImageSpan.ALIGN_BOTTOM),
+            caption.length()-1,caption.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        row.setText(caption);
+        row.setTextIsSelectable(false);
+        row.setContentDescription(name+": "+(enabled?"Aktiviert":"Deaktiviert"));
+        OpenCodeTranscript.insetLog(row);
+        addControl(target,row,true);
+    }
+    private void intentDetailImages(LinearLayout target,List<JSONObject> images){
+        if(images.isEmpty())return;
+        var strip=new HorizontalScrollView(this);
+        OpenCodeTranscript.insetLog(strip);
+        var tiles=new LinearLayout(this);
+        strip.addView(tiles);
+        int size=dp(80);
+        for(JSONObject image:images){
+            String name=image.optString("name","Bild");
+            ImageView tile=new ImageView(this);
+            tile.setBackground(interactive(this,CELL,4));
+            tile.setPadding(dp(4),dp(4),dp(4),dp(4));
+            tile.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            tile.setImageResource(R.drawable.ic_paperclip);
+            tile.setTooltipText(name);
+            tile.setContentDescription("Bild vergrößern: "+name);
+            tile.setFocusable(true);
+            tile.setOnClickListener(v->previewImage(image,true));
+            var params=new LinearLayout.LayoutParams(size,size);
+            params.setMarginEnd(dp(8));
+            tiles.addView(tile,params);
+            previewWorker.execute(()->{
+                try{
+                    var thumbnail=decodePreviewBitmap(null,promptImageBytes(image),size);
+                    ui(()->{
+                        if(tile.isAttachedToWindow()){
+                            tile.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                            tile.setImageBitmap(thumbnail);
+                        }else thumbnail.recycle();
+                    });
+                }catch(Exception ignored){/* Keep the named attachment available in the preview dialog. */}
+            });
+        }
+        addControl(target,strip,true);
+    }
     private static String sessionRoot(JSONObject command){
         JSONObject spec=command.optJSONObject("agent_spec");
         JSONObject continuation=spec==null?null:spec.optJSONObject("continuation");
@@ -4645,23 +4698,27 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(!blockerDetail.isEmpty())intentIntegrationLabel(messages,blockerDetail,RED);
                 if(recovery!=null)renderIntentRecovery(messages,recovery,ticket);
                 intentIntegrationLabel(messages,"Prompt",TEXT);
+                intentDetailBlankLine(messages);
                 if(intentPayload!=null&&intentPayload.optLong("revision")>=ticket.optLong("revision")){
+                    intentDetailImages(messages,records(intentPayload.optJSONArray("images")));
                     List<String> names=new ArrayList<>();
-                    for(String type:List.of("images","files"))for(JSONObject file:records(intentPayload.optJSONArray(type)))
+                    for(JSONObject file:records(intentPayload.optJSONArray("files")))
                         names.add(file.optString("name"));
                     String prompt=intentPrompt(intentPayload);
                     String attachments=String.join("\n",names);
                     new OpenCodeTranscript(messages).submittedPrompt(prompt+(prompt.isEmpty()||attachments.isEmpty()?"":"\n")+attachments,BLUE);
                 }else if(intentReadError.isEmpty())intentIntegrationLabel(messages,online?"Prompt wird geladen …":"Offline",MUTED);
+                intentDetailBlankLine(messages);
                 intentIntegrationLabel(messages,"Settings",TEXT);
+                intentDetailBlankLine(messages);
                 intentIntegrationLabel(messages,"Runner: "+intentRunnerLabel(IntentFlow.field(ticket,"requested_runner")),MUTED);
                 if(intentSettings!=null&&intentSettings.optLong("revision")>=ticket.optLong("revision")){
                     JSONObject models=IntentFlow.child(intentSettings,"models");
                     String override=intentModel(IntentFlow.child(models,"implementer_override"),"access_id");
                     String resolved=intentModel(IntentFlow.child(models,"implementer"),"access_id");
                     intentIntegrationLabel(messages,"Modell: "+(!override.isEmpty()?override:resolved.isEmpty()?"Default":"Default ("+resolved+")"),MUTED);
-                    intentIntegrationLabel(messages,"Grill me: "+(intentSettings.optBoolean("grill_me")?"Aktiviert":"Deaktiviert"),MUTED);
-                    intentIntegrationLabel(messages,"Projektwissen: "+(intentSettings.optBoolean("include_project_knowledge")?"Aktiviert":"Deaktiviert"),MUTED);
+                    intentDetailToggle(messages,"Grill me",intentSettings.optBoolean("grill_me"));
+                    intentDetailToggle(messages,"Projektwissen",intentSettings.optBoolean("include_project_knowledge"));
                     List<String> mcps=new ArrayList<>();
                     JSONArray saved=intentSettings.optJSONArray("local_mcps");
                     if(saved!=null)for(int i=0;i<saved.length();i++)mcps.add(saved.optString(i));
@@ -5522,6 +5579,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return List.of("image/png","image/jpeg","image/gif","image/webp").contains(file.optString("mime"));
     }
     private void previewArchiveImage(JSONObject descriptor){
+        previewImage(descriptor,false);
+    }
+    private void previewImage(JSONObject descriptor,boolean promptAttachment){
         if(archiveImageDialog!=null)return;
         int started=generation;
         Dialog dialog=new Dialog(this);
@@ -5558,28 +5618,42 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             java.io.File file=null;
             try{
                 byte[] inline=null;
-                if("stored_blob".equals(descriptor.optString("status"))){
+                if(promptAttachment)inline=promptImageBytes(descriptor);
+                else if("stored_blob".equals(descriptor.optString("status"))){
                     if(descriptor.getJSONObject("blob").getLong("bytes")>16L*1024*1024)throw new java.io.IOException("Image exceeds preview limit");
                     file=ArchiveBlobs.download(api(),descriptor,getCacheDir());
                 }else inline=ArchiveContent.bytes(descriptor);
-                var options=new android.graphics.BitmapFactory.Options();options.inJustDecodeBounds=true;
-                decodeArchiveBitmap(file,inline,options);
-                if(options.outWidth<=0||options.outHeight<=0||options.outWidth>8192||options.outHeight>8192)
-                    throw new java.io.IOException("Invalid image dimensions");
-                options.inJustDecodeBounds=false;options.inSampleSize=1;
-                while(Math.max(options.outWidth,options.outHeight)/options.inSampleSize>2048)options.inSampleSize*=2;
-                var bitmap=decodeArchiveBitmap(file,inline,options);
-                if(bitmap==null)throw new java.io.IOException("Invalid image data");
+                var bitmap=decodePreviewBitmap(file,inline,2048);
                 ui(()->{
                     if(archiveImageDialog!=dialog||generation!=started){bitmap.recycle();return;}
                     loading.setVisibility(View.GONE);image.setImageBitmap(bitmap);image.setVisibility(View.VISIBLE);
                 });
             }catch(Exception e){
-                ui(()->{if(archiveImageDialog==dialog){dialog.dismiss();toast("Bildvorschau nicht verfügbar. Der Anhang kann im Archiv gespeichert werden.");}});
+                ui(()->{if(archiveImageDialog==dialog){dialog.dismiss();toast(promptAttachment?"Bildvorschau nicht verfügbar.":
+                    "Bildvorschau nicht verfügbar. Der Anhang kann im Archiv gespeichert werden.");}});
             }finally{if(file!=null)file.delete();}
         });
     }
-    private static android.graphics.Bitmap decodeArchiveBitmap(java.io.File file,byte[] inline,android.graphics.BitmapFactory.Options options){
+    private static byte[] promptImageBytes(JSONObject image) throws Exception {
+        String encoded=image.getString("data");
+        int limit=4*1024*1024;
+        if(encoded.length()>limit*4/3+4)throw new java.io.IOException("Image exceeds preview limit");
+        byte[] bytes=Base64.decode(encoded,Base64.DEFAULT);
+        if(bytes.length>limit)throw new java.io.IOException("Image exceeds preview limit");
+        return bytes;
+    }
+    private static android.graphics.Bitmap decodePreviewBitmap(java.io.File file,byte[] inline,int maxSide) throws java.io.IOException {
+        var options=new android.graphics.BitmapFactory.Options();options.inJustDecodeBounds=true;
+        decodeBitmap(file,inline,options);
+        if(options.outWidth<=0||options.outHeight<=0||options.outWidth>8192||options.outHeight>8192)
+            throw new java.io.IOException("Invalid image dimensions");
+        options.inJustDecodeBounds=false;options.inSampleSize=1;
+        while(Math.max(options.outWidth,options.outHeight)/options.inSampleSize>maxSide)options.inSampleSize*=2;
+        var bitmap=decodeBitmap(file,inline,options);
+        if(bitmap==null)throw new java.io.IOException("Invalid image data");
+        return bitmap;
+    }
+    private static android.graphics.Bitmap decodeBitmap(java.io.File file,byte[] inline,android.graphics.BitmapFactory.Options options){
         return file==null?android.graphics.BitmapFactory.decodeByteArray(inline,0,inline.length,options):
             android.graphics.BitmapFactory.decodeFile(file.getPath(),options);
     }
