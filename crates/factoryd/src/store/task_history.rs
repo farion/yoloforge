@@ -330,7 +330,8 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
             // Runner acceptance alone says nothing about what the Orchestrator checked.
             if matches!(row.agent_role.as_deref(), Some("orchestrator" | "orchestrator-question")) {
                 return match row.entity_state.as_deref()? {
-                    "pending" => line("Orchestrator eingereiht", Info),
+                    // Routing can update a pending command without enqueueing it again.
+                    "pending" if row.kind == "command.created" => line("Orchestrator eingereiht", Info),
                     "succeeded" => line("Orchestrator-Lauf abgeschlossen", Success),
                     "failed" => match row.reason.as_deref() {
                         Some(reason) => line(&format!("Orchestrator-Lauf fehlgeschlagen: {reason}"), Error),
@@ -414,6 +415,25 @@ mod tests {
             log: None,
             title_runner: None,
             title_routing_reason: None,
+        }
+    }
+
+    #[test]
+    fn stateless_orchestrator_history_reports_each_enqueue_once() {
+        for role in ["orchestrator", "orchestrator-question"] {
+            let mut row = history_row();
+            row.agent_role = Some(role.into());
+            row.entity_state = Some("pending".into());
+            row.kind = "command.created".into();
+            assert_eq!(summarize(&row), Some(("Orchestrator eingereiht".into(), TaskHistoryLevel::Info)));
+
+            row.kind = "command.updated".into();
+            assert!(summarize(&row).is_none());
+
+            row.entity_state = Some("succeeded".into());
+            assert_eq!(summarize(&row), Some(("Orchestrator-Lauf abgeschlossen".into(), TaskHistoryLevel::Success)));
+            row.entity_state = Some("failed".into());
+            assert_eq!(summarize(&row), Some(("Orchestrator-Lauf fehlgeschlagen".into(), TaskHistoryLevel::Error)));
         }
     }
 
