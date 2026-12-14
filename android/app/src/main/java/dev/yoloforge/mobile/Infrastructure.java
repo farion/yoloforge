@@ -177,7 +177,7 @@ final class Infrastructure {
                 case "supervisor" -> "Supervisor";
                 case "reviewer" -> "Reviewer";
                 case "implementer" -> "Implementierung";
-                case "direct" -> "Direct";
+                case "direct" -> "Chat";
                 case "release-agent" -> "Projekt-Engineer";
                 default -> "OpenCode";
             };

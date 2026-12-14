@@ -937,7 +937,7 @@ impl Dialog {
                         Some(Ok(value)) => {
                             if let Some(ticket)=value["ticket_id"].as_str().and_then(|id|id.parse().ok()) {
                                 if ui.button(crate::tr!("Verknüpften Intent öffnen")).clicked() { app.view_intent(ticket);close=true; }
-                            } else { ui.label(crate::tr!("Kein Intent aus diesem Direct erstellt.")); }
+                            } else { ui.label(crate::tr!("Kein Intent aus diesem Chat erstellt.")); }
                         }
                         Some(Err(_)) => { app.notice(crate::tr!("Verknüpfter Intent konnte nicht geladen werden."));close=true; }
                     }
@@ -2346,7 +2346,7 @@ impl TaskDialog {
                 (false, false, false) => crate::tr!("Einreihen"),
                 (false, false, true) => crate::tr!("Einreihen & neu"),
             }};
-            let submit = design::accent_button(ui, egui::Button::new(label).min_size(egui::vec2(200.0, 36.0)), blocked, BLUE.gamma_multiply(0.7));
+            let submit = design::accent_button(ui, egui::Button::new(label).min_size(egui::vec2(200.0, 36.0)), blocked, design::primary_action_fill());
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-action", self.id, false)), submit.rect));
             if submit.clicked() || (submit.enabled() && submit_from_prompt) {
@@ -3764,7 +3764,7 @@ impl FormDialog {
             match snapshot.directs.iter().find(|direct| direct.id == id) {
                 Some(direct) if archive.is_some() => crate::directs::archive_blocker(app, snapshot, direct),
                 Some(direct) => crate::directs::delete_blocker(app, snapshot, direct),
-                None => Some(crate::tr!("Dieser Direct ist nicht mehr verfügbar.")),
+                None => Some(crate::tr!("Dieser Chat ist nicht mehr verfügbar.")),
             }
         });
         design::dialog_footer(ui, |ui| {

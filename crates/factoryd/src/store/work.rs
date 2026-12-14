@@ -147,7 +147,7 @@ impl Store {
         let command = command(&tx, id, runner, epoch)?;
         let direct: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM directs WHERE stream_id=$1)",
             [command.stream_id.to_string()], |row| row.get(0))?;
-        if direct { return Err(StoreError::Invalid("Runner does not support Directs")); }
+        if direct { return Err(StoreError::Invalid("Runner does not support chats")); }
         Ok(())
     }
     pub fn require_context_planning_support(

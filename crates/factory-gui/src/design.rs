@@ -1972,8 +1972,13 @@ pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&
     icon_button_impl(ui, icon, label, blocked, false)
 }
 
+pub(crate) fn primary_action_fill() -> Color32 {
+    crate::app::BLUE.gamma_multiply(0.7)
+}
+
 pub(crate) fn navigation_icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
     ui.scope(|ui| {
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = primary_action_fill();
         ui.visuals_mut().widgets.hovered.weak_bg_fill = NESTED_ACTION_HOVER_FILL;
         icon_button(ui, icon, label, blocked)
     }).inner
@@ -2321,7 +2326,7 @@ mod tests {
         let rect = std::cell::Cell::new(egui::Rect::NOTHING);
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                rect.set(super::icon_button(ui, icon, "New Direct", None).rect);
+                rect.set(super::icon_button(ui, icon, "New chat", None).rect);
             });
         });
         let glyph = output.shapes.iter().find_map(|shape| match &shape.shape {

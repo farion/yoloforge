@@ -605,9 +605,14 @@ public final class AppFlowTest {
                 .put("direct_counts",new JSONObject().put("active",5).put("archive",8));
             factory.reply(SNAPSHOT,200,reply.toString());
 
-            selectDemo();click("Navigation öffnen");click("Directs");
+            selectDemo();click("Navigation öffnen");
+            int chatsY=center(windowControl("Chats",false))[1];
+            int intentsY=center(windowControl("Intents",false))[1];
+            int overviewY=center(windowControl("Overview",false))[1];
+            assertTrue(chatsY<intentsY&&intentsY<overviewY);
+            click("Chats");
             assertFilterTabs(0,"Offen (5)","Archiviert (8)");
-            assertIntentPill("Manuelle Session","DEMO-D1: Bereit für Prompt",FactoryStyle.BLUE);
+            assertIntentPill("Chat","DEMO-D1: Bereit für Prompt",FactoryStyle.BLUE);
             sample.getJSONArray("directs").getJSONObject(0).put("state","archived").put("root_command_id","direct-run");
             sample.put("session_titles",new JSONObject().put("ses_factory_directrun","Suche verbessern"));
             factory.reply(SNAPSHOT,200,reply.toString());

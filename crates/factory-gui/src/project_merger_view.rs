@@ -911,6 +911,7 @@ mod tests {
     fn intent_git_history_row_expands_and_opens_unabridged_log() {
         let ctx = egui::Context::default();
         crate::app::configure_style(&ctx);
+        ctx.style_mut(|style| style.animation_time = 0.0);
         let log = "Git output\n".repeat(21) + "End of recorded output";
         let step = TimelineStep::IntentLog(factory_protocol::TaskHistoryEntry {
             sequence: 17, created_unix_ms: 5, message: "Git Merge abgeschlossen".into(),
@@ -924,6 +925,11 @@ mod tests {
                 crate::conversation::show_transcript_dialog(ctx);
             })
         };
+        let text = |output: egui::FullOutput| {
+            let mut labels = Vec::new();
+            for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut labels); }
+            labels
+        };
         let click = |widget| {
             let pos = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(widget))).unwrap().center();
             for pressed in [true, false] {
@@ -935,11 +941,17 @@ mod tests {
         draw(vec![]);
         assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-factory-full-log-link"))).is_none());
         click("test-factory-step-header");
-        for _ in 0..3 { draw(vec![]); }
+        let preview = text(draw(vec![]));
+        assert!(preview.iter().any(|label| label.starts_with("Git output")));
+        assert!(!preview.iter().any(|label| label.contains("End of recorded output")));
+        assert!(!preview.iter().any(|label| label == crate::tr!("Factory-Log")));
         click("test-factory-full-log-link");
-        let (title, displayed) = ctx.data(|d|d.get_temp::<(String,String)>(egui::Id::new("factory-step-full-log"))).unwrap();
-        assert!(title.ends_with("Git Merge abgeschlossen"));
-        assert_eq!(displayed, log);
+        let dialog = text(draw(vec![]));
+        let header = dialog.iter().position(|label| label == crate::tr!("Factory-Log"))
+            .unwrap_or_else(|| panic!("Missing Factory log dialog: {dialog:?}"));
+        let title = format!("{} · Git Merge abgeschlossen", crate::model::timestamp(5));
+        assert!(dialog[header + 1..].iter().any(|label| label == &title));
+        assert!(dialog[header + 1..].iter().any(|label| label == &log), "The dialog must render the complete log: {dialog:?}");
     }
 
     #[test]

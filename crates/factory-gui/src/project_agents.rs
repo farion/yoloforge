@@ -13,7 +13,7 @@ const ROLES: &[Role] = &[
     ("memorizer", "Memorizer", icons::TRAY, || crate::tr!("Speichert wiederverwendbare Erkenntnisse.")),
     ("supervisor", "Supervisor", icons::PULSE, || crate::tr!("Prüft laufende Arbeit auf Blockaden.")),
     ("engineer", "Engineer", icons::GEAR, || crate::tr!("Betreut Projektprüfungen und Releases.")),
-    ("direct", "Direct", icons::TERMINAL_WINDOW, || crate::tr!("Zeigt die arbeitenden Directs dieses Projekts.")),
+    ("direct", "Chats", icons::TERMINAL_WINDOW, || crate::tr!("Zeigt die arbeitenden Chats dieses Projekts.")),
 ];
 
 #[derive(Default)]
@@ -119,14 +119,14 @@ fn direct_status(view: &View, online: bool) -> (String, egui::Color32, bool) {
     match &view.data {
         Some(data) => match &data.working_directs {
             Some(directs) => (crate::tr!("{} in Arbeit", directs.len()), if directs.is_empty() { MUTED } else { BLUE }, !directs.is_empty()),
-            None => (crate::tr!("Direct-Aktivität nicht verfügbar.").into(), MUTED, false),
+            None => (crate::tr!("Chat-Aktivität nicht verfügbar.").into(), MUTED, false),
         },
         None => (loading_status(view, online).into(), MUTED, false),
     }
 }
 
 fn direct_title(direct: &DirectAssignment) -> String {
-    let title = direct.title.as_deref().unwrap_or_else(|| crate::tr!("Manuelle Session"));
+    let title = direct.title.as_deref().unwrap_or_else(|| crate::tr!("Chat"));
     direct.reference.as_ref().map_or_else(|| title.to_owned(), |reference| format!("{reference} · {title}"))
 }
 
@@ -382,10 +382,10 @@ fn show_direct_assignments(app: &mut App, ctx: &egui::Context, project: ProjectI
     let modal = egui::Modal::new(egui::Id::new("project-agent-directs")).frame(frame).show(ctx, |ui| {
         let size = design::dialog_content_size(ctx.content_rect().size());
         ui.set_width(size.x.min(440.0));
-        let close = design::dialog_header(ui, "Direct").clicked();
+        let close = design::dialog_header(ui, crate::tr!("Chats")).clicked();
         let directs = app.agents.data.as_ref().and_then(|data| data.working_directs.as_deref());
         match directs.filter(|_| app.online && app.agents.error.is_none()) {
-            Some([]) => { ui.label(crate::tr!("Keine Directs in Arbeit.")); }
+            Some([]) => { ui.label(crate::tr!("Keine Chats in Arbeit.")); }
             Some(list) => {
                 egui::ScrollArea::vertical().max_height((size.y - ui.min_rect().height()).max(24.0).min(380.0)).show(ui, |ui| {
                     for direct in list {

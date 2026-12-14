@@ -1,13 +1,13 @@
 <resources>
     <string name="project_agent_steerable">Accepts direct prompts</string>
-    <string name="project_agent_direct_description">Shows this project’s working Directs.</string>
+    <string name="project_agent_direct_description">Shows this project’s working chats.</string>
     <string name="project_agent_loading">Loading …</string>
     <string name="project_agent_load_failed">Could not load agents.</string>
     <string name="project_agent_direct_working">%1$d working</string>
-    <string name="project_agent_direct_empty">No Directs are working.</string>
-    <string name="project_agent_direct_unavailable">Direct activity is unavailable.</string>
-    <string name="project_agent_direct_fallback_title">Manual session</string>
-    <string name="project_agent_direct_gone">This Direct is no longer available.</string>
+    <string name="project_agent_direct_empty">No chats are working.</string>
+    <string name="project_agent_direct_unavailable">Chat activity is unavailable.</string>
+    <string name="project_agent_direct_fallback_title">Chat</string>
+    <string name="project_agent_direct_gone">This chat is no longer available.</string>
     <string name="project_agent_offline">Offline</string>
     <string name="milestone_queued">Queued</string>
     <string name="milestone_implemented">Implemented</string>

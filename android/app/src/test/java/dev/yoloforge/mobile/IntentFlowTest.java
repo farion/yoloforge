@@ -254,10 +254,10 @@ public final class IntentFlowTest {
         JSONObject titles=new JSONObject();
         IntentFlow flow=new IntentFlow(new JSONObject().put("session_titles",titles));
         JSONObject direct=new JSONObject().put("current_command_id","later-turn");
-        assertEquals("Manuelle Session",flow.directTitle(direct));
+        assertEquals("Chat",flow.directTitle(direct));
         direct.put("root_command_id","first-turn");
         titles.put("ses_factory_firstturn","Factory first-turn").put("ses_factory_laterturn","Anderer Titel");
-        assertEquals("Manuelle Session",flow.directTitle(direct));
+        assertEquals("Chat",flow.directTitle(direct));
         titles.put("ses_factory_firstturn","Suche verbessern");
         assertEquals("Suche verbessern",flow.directTitle(direct));
         direct.put("state","archived");

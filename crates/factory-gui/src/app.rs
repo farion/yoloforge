@@ -1393,7 +1393,7 @@ impl App {
     }
     pub(crate) fn open_direct(&mut self, direct: &directs::Direct) {
         let title = self.snapshot.as_ref().map(|s| crate::directs::title(s, direct))
-            .unwrap_or_else(|| crate::tr!("Manuelle Session").into());
+            .unwrap_or_else(|| crate::tr!("Chat").into());
         self.open_direct_tab(direct.project_id, direct.id, direct.root_command_id, title);
     }
     pub(crate) fn open_direct_tab(&mut self, project: ProjectId, id: CommandId, root: Option<CommandId>, title: String) {
@@ -2785,7 +2785,7 @@ impl App {
                     self.settings_dirty |= self.settings.question_drafts.len() != before;
                     self.snapshot = Some(std::sync::Arc::new(s));
                     if direct_preparation_failed {
-                        self.notice_error(crate::tr!("Manuelle Session konnte nicht gestartet werden. Details stehen im Log."));
+                        self.notice_error(crate::tr!("Chat konnte nicht gestartet werden. Details stehen im Log."));
                     }
                     self.updated = Some(Instant::now());
                     self.online = true;
@@ -3535,7 +3535,7 @@ impl App {
                                          self.open_direct(&direct);
                                      } else if request.path == format!("/v1/directs/{}/archive", direct.id)
                                          && direct.state == directs::DirectState::Archived {
-                                         task_notice = Some(crate::tr!("Direct archiviert.").into());
+                                         task_notice = Some(crate::tr!("Chat archiviert.").into());
                                      } else if request.path.ends_with("/prompt") {
                                         if request.server == self.server {
                                              if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
@@ -3559,7 +3559,7 @@ impl App {
                             }
                             Err(error) if session_prompt_target(&request).is_none() => {
                                 self.notice(if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
-                                    else { crate::tr!("Die Aktion für die manuelle Session wurde abgelehnt.") });
+                                    else { crate::tr!("Die Chat-Aktion wurde abgelehnt.") });
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                             }
                             Err(_) => {}
