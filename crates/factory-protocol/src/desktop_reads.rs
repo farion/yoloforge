@@ -224,7 +224,7 @@ pub enum ReviewOutcome {
 }
 
 /// A bounded summary of the integration belonging to the selected Intent.
-/// Full operational logs stay in the project Integrator.
+/// Full validation output is fetched separately when a preview is truncated.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntentIntegration {
     pub progress: super::project_sync::MergerIntegrationProgress,
@@ -234,6 +234,11 @@ pub struct IntentIntegration {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntentIntegrationStep {
     pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<String>,
+    /// Fetch this exact run's log when the server could only include a preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation_log_run: Option<factory_core::RequestId>,
     #[serde(flatten)]
     pub event: IntentIntegrationEvent,
 }

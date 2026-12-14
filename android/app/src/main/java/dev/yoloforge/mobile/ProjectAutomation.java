@@ -308,6 +308,12 @@ final class ProjectAutomation {
             default -> step.toString();
         };
     }
+    static String intentLog(JSONObject row,String fallback){
+        String log=IntentFlow.field(row,"log");
+        if(!log.isBlank())return log;
+        String commit=IntentFlow.field(row,"commit");
+        return commit.isEmpty()?fallback:commit;
+    }
     static String intentIntegrationStatus(JSONObject integration){
         JSONObject progress=integration.optJSONObject("progress");
         if(progress==null)return "";

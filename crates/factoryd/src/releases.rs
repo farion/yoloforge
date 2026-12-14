@@ -264,8 +264,14 @@ async fn dispatch_engineer_release(app: &App,runner: RunnerId) {
     }
 }
 
-pub(super) async fn validation_runs(State(app): State<App>,Path(project): Path<ProjectId>) -> Response {
-    db_call(RequestId::new(),move ||app.store.project_check_runs(project)).await
+#[derive(serde::Deserialize)]
+pub(super) struct ValidationRunQuery {
+    run: Option<RequestId>,
+}
+
+pub(super) async fn validation_runs(State(app): State<App>,Path(project): Path<ProjectId>,
+    Query(query): Query<ValidationRunQuery>) -> Response {
+    db_call(RequestId::new(),move ||app.store.project_check_runs(project,query.run)).await
 }
 
 pub(super) async fn runner_validation_runs(State(app): State<App>,

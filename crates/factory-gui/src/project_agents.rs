@@ -533,7 +533,7 @@ fn phase_logs_use_the_transcript_surface_and_center_only_initial_loading() {
         let message = "Git: erster Schritt\nDetails bleiben sichtbar.";
         log.page = Some(TaskHistoryPage { entries: vec![TaskHistoryEntry {
             sequence: 1, created_unix_ms: 0, message: message.into(), level: TaskHistoryLevel::Info,
-            command_id: None, factory_order: None,
+            command_id: None, factory_order: None, log: None,
         }], next_before: Some(1) });
         // A refresh is still pending, but it must not replace the visible log.
         let (output, bounds) = render(&log);

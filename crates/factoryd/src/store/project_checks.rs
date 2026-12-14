@@ -73,14 +73,18 @@ pub(super) fn succeeded(db: &Connection, integration: u64, commit: &str) -> Resu
 }
 
 pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>> {
+    runs_matching(db,project,None)
+}
+
+fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>) -> Result<Vec<wire::Run>> {
     let rows=db.prepare("SELECT v.id,v.integration,v.commit_oid,v.state,v.runner_id,v.started_ms,
         v.finished_ms,v.exit_code,v.log_utf8,d.direct_id,v.repair_command,v.engineer_command,
         (i.status='integrated' OR EXISTS(SELECT 1 FROM project_validation_runs newer
             WHERE newer.integration=v.integration AND newer.sequence>v.sequence)),v.queued_ms
         FROM project_validation_runs v JOIN project_integrations i ON i.sequence=v.integration
         LEFT JOIN release_agents d ON d.project_id=i.project_id AND v.engineer_command IS NOT NULL
-        WHERE i.project_id=$1 ORDER BY v.sequence DESC LIMIT 32")?
-        .query_map([project.to_string()],|r| {
+         WHERE i.project_id=$1 AND ($2::text IS NULL OR v.id=$2) ORDER BY v.sequence DESC LIMIT 32")?
+         .query_map(params![project.to_string(),run.map(|id|id.to_string())],|r| {
             let state:String=r.get(3)?;
             let engineer:Option<String>=r.get(9)?;
             let repair:Option<String>=r.get(10)?;
@@ -275,10 +279,10 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn project_check_runs(&self, project: ProjectId) -> Result<Vec<wire::Run>> {
+    pub(crate) fn project_check_runs(&self, project: ProjectId, run: Option<RequestId>) -> Result<Vec<wire::Run>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         super::relational::load_project(&db,project)?;
-        runs(&db,project)
+        runs_matching(&db,project,run)
     }
 
     pub(crate) fn runner_project_check_runs(&self, runner: RunnerId, id: CommandId) -> Result<Vec<wire::Run>> {

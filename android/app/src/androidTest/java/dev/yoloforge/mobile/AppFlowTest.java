@@ -1381,8 +1381,10 @@ public final class AppFlowTest {
              factory.reply("GET /v1/commands/git/archive/window?conversation=true",200,
                  new JSONObject().put("next_after",1).put("status",new JSONObject().put("final_scan_complete",true))
                      .put("entries",new org.json.JSONArray().put(conversationEntry("git-result",1,3,"Git-Ausgabe"))).toString());
-             factory.reply("GET /v1/tasks/intent/agent-log/integrator",200,
-                 "{\"entries\":[{\"sequence\":1,\"message\":\"Git Merge eingereiht\",\"created_unix_ms\":1}]}");
+              String mergeLog=String.join("\n",java.util.Collections.nCopies(21,"Git output"))+"\nEnd of recorded output";
+              factory.reply("GET /v1/tasks/intent/agent-log/integrator",200,new JSONObject().put("entries",new org.json.JSONArray()
+                  .put(new JSONObject().put("sequence",1).put("message","Git Merge eingereiht")
+                      .put("created_unix_ms",1).put("log",mergeLog))).toString());
             factory.reply("GET /v1/tasks/intent/agent-log/orchestrator",200,
                 "{\"entries\":[{\"message\":\"Plan erstellt\",\"created_unix_ms\":1}]}");
 
@@ -1417,7 +1419,13 @@ public final class AppFlowTest {
              click("Integrator");
              waitLabel("Merge abgeschlossen");
              waitLabel("Git-Ausgabe");
-             waitLabel("Git Merge eingereiht");
+              View mergeHeading=waitLogLine("Git Merge eingereiht");
+              assertFalse(controlExists("… Vollständiges Log anzeigen"));
+              instrument.runOnMainSync(()->((View)mergeHeading.getParent()).performClick());
+              click("… Vollständiges Log anzeigen");
+              View closeLog=windowControl("Log schließen",false);
+              instrument.runOnMainSync(()->assertNotNull(findLabel(closeLog.getRootView(),mergeLog)));
+              instrument.runOnMainSync(closeLog::performClick);
              assertTrue(windowControl("Integrator",false).isSelected());
              assertFalse(controlExists("Git Merge"));
              assertFalse(controlExists("Integrator · Versuche"));

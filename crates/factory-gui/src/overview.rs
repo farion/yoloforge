@@ -2414,6 +2414,7 @@ mod tests {
                 },
                 steps: vec![IntentIntegrationStep {
                     at_ms: 1_786_000_000_000,
+                    log: None, validation_log_run: None,
                     event: IntentIntegrationEvent::Integrated { commit: "a".repeat(40) },
                 }],
             }),

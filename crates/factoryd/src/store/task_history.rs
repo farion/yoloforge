@@ -65,8 +65,12 @@ impl Store {
                        END,
                        CASE WHEN kind='command.created' AND command_kind='run_agent'
                             THEN (SELECT {AGENT_WITHOUT_USER_INPUT} FROM command_agents WHERE command_agents.command_id=e.command_id)
-                       END
-               FROM events e
+                        END,
+                        CASE WHEN $3='integrator' THEN COALESCE(
+                            NULLIF(hc.result_agent_summary_value,''::bytea),
+                            NULLIF(hc.agent_progress_summary_value,''::bytea)) END
+                FROM events e
+                LEFT JOIN history_runner_command hc ON hc.event_sequence=e.sequence AND $3='integrator'
                WHERE sequence<$2
                  AND sequence>=COALESCE((SELECT MAX(sequence) FROM events
                     WHERE aggregate_id=$1 AND kind='intent.returned_to_draft'),0)
@@ -116,6 +120,8 @@ impl Store {
                 bool_flag: row.get(13)?,
                 manual_turn: row.get(14)?,
                 without_user_input: row.get(15)?,
+                log: row.get::<_,Option<Vec<u8>>>(16)?
+                    .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
             }),
         )?.collect::<std::result::Result<Vec<_>, _>>()?;
         let next_before = (rows.len() > 100).then(|| rows[99].sequence);
@@ -123,7 +129,8 @@ impl Store {
         // repetitions on the same aggregate while preserving distinct questions.
         let mut entries = Vec::new();
         let mut previous = None;
-        for row in rows.into_iter().take(100) {
+        for mut row in rows.into_iter().take(100) {
+            let log = if role == "integrator" { integration_event_log(&mut row) } else { None };
             if let Some((message, level)) = summarize(&row) {
                 let command_id = match row.kind.as_str() {
                     "command.created" | "command.updated" |
@@ -133,13 +140,15 @@ impl Store {
                       "publication.retry_queued" | "publication.recovery_failed" => row.command_id.as_deref(),
                     _ => None,
                 }.and_then(|id| id.parse().ok());
-                let dedup = command_id.map(|id| (id, message.clone(), level));
-                if dedup.is_some() && dedup == previous && row.kind == "command.updated" {
+                let dedup = command_id.map(|id| (id, message.clone(), level, log.clone()));
+                if dedup.is_some() && dedup == previous && (row.kind == "command.updated"
+                    || role == "integrator" && row.kind == "command.created") {
                     continue;
                 }
                 previous = dedup;
                 entries.push(TaskHistoryEntry { sequence: row.sequence, created_unix_ms: row.created_unix_ms,
-                    message, level, command_id: if role.is_empty() {command_id} else {None},
+                    message, level, log,
+                    command_id: if role.is_empty() {command_id} else {None},
                     factory_order: factory_order(&row) });
             }
         }
@@ -164,6 +173,21 @@ struct HistoryRow {
     bool_flag: Option<bool>,
     manual_turn: Option<bool>,
     without_user_input: Option<bool>,
+    log: Option<String>,
+}
+
+fn integration_event_log(row: &mut HistoryRow) -> Option<String> {
+    let log = row.log.take().filter(|log| !log.trim().is_empty());
+    if matches!(row.kind.as_str(), "command.created" | "command.updated") {
+        // Keep historical failure output out of the collapsed headline. The
+        // structured reason may contain information not in the agent summary.
+        let reason = row.reason.take().filter(|reason| !reason.trim().is_empty());
+        return match (reason, log) {
+            (Some(reason), Some(log)) if reason != log => Some(format!("{reason}\n\n{log}")),
+            (reason, log) => log.or(reason),
+        };
+    }
+    log.or_else(|| row.reason.clone().filter(|reason| !reason.trim().is_empty()))
 }
 
 fn factory_order(row: &HistoryRow) -> Option<FactoryOrderKind> {
@@ -333,7 +357,17 @@ mod tests {
             bool_flag: None,
             manual_turn: None,
             without_user_input: None,
+            log: None,
         }
+    }
+
+    #[test]
+    fn stateless_integrator_command_keeps_failure_detail_and_output_out_of_the_heading() {
+        let mut row = history_row();
+        row.reason = Some("Git exited with code 1".into());
+        row.log = Some("First line\nLast line".into());
+        assert_eq!(integration_event_log(&mut row).as_deref(), Some("Git exited with code 1\n\nFirst line\nLast line"));
+        assert_eq!(summarize(&row).unwrap(), ("Git Merge fehlgeschlagen".into(), TaskHistoryLevel::Error));
     }
 
     #[test]

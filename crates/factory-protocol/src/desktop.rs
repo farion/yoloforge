@@ -83,6 +83,9 @@ pub struct TaskHistoryEntry {
     pub created_unix_ms: u64,
     pub message: String,
     pub level: TaskHistoryLevel,
+    /// Recorded detail for the Integrator timeline, separate from the event headline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_id: Option<CommandId>,
     /// Marks the dispatch, independently of subsequent execution results.

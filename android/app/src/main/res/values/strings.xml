@@ -16,6 +16,11 @@
     <string name="open_code_details">OpenCode-Details</string>
     <string name="open_code_empty_assistant">Modellantwort ohne Text · %1$s</string>
     <string name="open_code_full_tool">… Vollständigen Toolcall anzeigen</string>
+    <string name="factory_full_log">… Vollständiges Log anzeigen</string>
+    <string name="factory_log_title">Factory-Log</string>
+    <string name="factory_close_log">Log schließen</string>
+    <string name="validation_log_read_failed">Validierungslog konnte nicht geladen werden.</string>
+    <string name="validation_log_offline">Keine Verbindung zur Factory.</string>
     <string name="open_code_tool_title">Toolcall</string>
     <string name="open_code_close_tool">Toolcall schließen</string>
     <string name="open_code_tool_truncated">Die erfasste Toolausgabe ist gekürzt.</string>

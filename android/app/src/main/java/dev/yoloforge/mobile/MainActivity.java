@@ -2855,22 +2855,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     automationBlock(target,"integration/"+row.optLong("sequence"),title,String.join("\n",details),PURPLE,expanded);
                 }
                 case "intent_step" -> {
-                    String title=date(entry.time)+" · "+ProjectAutomation.intentIntegrationStep(row);
-                    String commit=IntentFlow.field(row,"commit");
-                    if(commit.isEmpty()){
-                        LinearLayout block=factoryOrderRow(target);block.setTag("intent-integration/"+entry.key);
-                        block.addView(label(MainActivity.this,title,14,TEXT));
-                    }else automationBlock(target,"intent-integration/"+entry.key,title,commit,PURPLE,expanded);
+                    String message=ProjectAutomation.intentIntegrationStep(row);
+                    String run=IntentFlow.field(row,"validation_log_run");
+                    automationBlock(target,"intent-integration/"+entry.key,date(entry.time)+" · "+message,
+                        ProjectAutomation.intentLog(row,message),PURPLE,expanded,false,
+                        run.isEmpty()?null:()->loadValidationLog(project,run));
                 }
                 case "intent_log" -> {
-                    LinearLayout block=column();OpenCodeTranscript.insetLog(block);
-                    block.setTag("intent-log/"+row.optLong("sequence"));target.addView(block);
-                    block.addView(OpenCodeTranscript.mono(MainActivity.this,date(entry.time),MUTED));
-                    int color=switch(row.optString("level")){
-                        case "success" -> GREEN;case "warning" -> AMBER;case "error" -> RED;default -> TEXT;
-                    };
-                    block.addView(OpenCodeTranscript.mono(MainActivity.this,row.optString("message"),color));
-                    block.addView(OpenCodeTranscript.mono(MainActivity.this," ",TEXT));
+                    String message=row.optString("message");
+                    automationBlock(target,"intent-log/"+row.optLong("sequence"),date(entry.time)+" · "+message,
+                        ProjectAutomation.intentLog(row,message),PURPLE,expanded,false,null);
                 }
             }
         }
@@ -3041,35 +3035,69 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return row;
     }
     private View automationBlock(LinearLayout target,String key,String title,String details,int statusColor,Set<String> expanded){
+        return automationBlock(target,key,title,details,statusColor,expanded,true,null);
+    }
+    private View automationBlock(LinearLayout target,String key,String title,String details,int statusColor,Set<String> expanded,
+                                 boolean statusBadge,Runnable fetchFull){
         LinearLayout block=new LinearLayout(this);block.setOrientation(LinearLayout.VERTICAL);
         block.setTag(key);
         markFactoryOrder(block);block.setPadding(dp(12),dp(6),dp(12),dp(6));
-        int separator=title.lastIndexOf(" · ");
+        int separator=statusBadge?title.lastIndexOf(" · "):-1;
         String heading=separator>0?title.substring(0,separator):title;
         LinearLayout headingRow=new LinearLayout(this);headingRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView header=label(this,heading,14,PURPLE);header.setTypeface(android.graphics.Typeface.MONOSPACE);
         headingRow.addView(header,new LinearLayout.LayoutParams(0,-2,1));
         if(separator>0)headingRow.addView(statusPill(this,title.substring(separator+3),statusColor));
         block.addView(headingRow);
-        ScrollView output=new ScrollView(this){
-            @Override protected void onMeasure(int width,int height){
-                int cap=dp(320);
-                if(MeasureSpec.getMode(height)!=MeasureSpec.UNSPECIFIED)cap=Math.min(cap,MeasureSpec.getSize(height));
-                super.onMeasure(width,MeasureSpec.makeMeasureSpec(cap,MeasureSpec.AT_MOST));
-            }
-            @Override public boolean dispatchTouchEvent(MotionEvent event){
-                if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&(canScrollVertically(1)||canScrollVertically(-1)))
-                    getParent().requestDisallowInterceptTouchEvent(true);
-                return super.dispatchTouchEvent(event);
-            }
-        };
-        TextView log=label(this,details,14,TEXT);log.setTypeface(android.graphics.Typeface.MONOSPACE);log.setTextIsSelectable(true);
-        output.addView(log);output.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);block.addView(output);
+        LinearLayout output=column();
+        ToolPreview preview=new ToolPreview(true);
+        TextView log=OpenCodeTranscript.mono(this,preview.take(details),TEXT);log.setTextIsSelectable(true);
+        output.addView(log);
+        if(preview.cut||fetchFull!=null)button(output,getString(R.string.factory_full_log),
+            fetchFull!=null?fetchFull:()->showAutomationLog(title,details));
+        output.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);block.addView(output);
         header.setContentDescription(title);
-        headingRow.setOnClickListener(v->{if(expanded.contains(key))expanded.remove(key);else expanded.add(key);
-            output.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);});
+        Runnable sync=()->{
+            boolean open=expanded.contains(key);
+            var caret=getDrawable(open?R.drawable.ic_minus:R.drawable.ic_plus);
+            if(caret!=null){caret=caret.mutate();caret.setTint(PURPLE);caret.setBounds(0,0,dp(16),dp(16));}
+            header.setCompoundDrawables(caret,null,null,null);header.setCompoundDrawablePadding(dp(6));
+            output.setVisibility(open?View.VISIBLE:View.GONE);
+        };
+        sync.run();
+        headingRow.setOnClickListener(v->{if(!expanded.remove(key))expanded.add(key);sync.run();});
         target.addView(block,new LinearLayout.LayoutParams(-1,-2));
         return block;
+    }
+    private void loadValidationLog(String project,String run){
+        if(!online){toast(getString(R.string.validation_log_offline));return;}
+        int started=generation;
+        try{
+            Api client=api();
+            background(()->{
+                try{
+                    for(JSONObject result:records(client.array("/v1/projects/"+project+"/validations?run="+run))){
+                        if(!run.equals(result.optString("id")))continue;
+                        ui(()->{if(generation==started)openValidation(result);});return;
+                    }
+                    ui(()->{if(generation==started)toast(getString(R.string.validation_log_read_failed));});
+                }catch(Exception failure){
+                    android.util.Log.w("YoloForge","Validation log read failed",failure);
+                    ui(()->{if(generation==started)toast(getString(R.string.validation_log_read_failed));});
+                }
+            });
+        }catch(Exception failure){toast(getString(R.string.validation_log_read_failed));}
+    }
+    private void showAutomationLog(String title,String details){
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(24),dp(12),dp(8),0);
+        header.addView(label(this,getString(R.string.factory_log_title),20,TEXT),new LinearLayout.LayoutParams(0,-2,1));
+        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(android.graphics.Color.BLACK);
+        LinearLayout body=column();body.setPadding(dp(24),dp(8),dp(24),dp(24));scroll.addView(body);
+        body.addView(OpenCodeTranscript.mono(this,title,PURPLE));
+        TextView log=OpenCodeTranscript.mono(this,details,TEXT);log.setTextIsSelectable(true);body.addView(log);
+        AlertDialog dialog=new AlertDialog.Builder(this).setCustomTitle(header).setView(scroll).create();
+        iconButton(header,R.drawable.ic_x,getString(R.string.factory_close_log),dialog::dismiss);
+        dialog.setOnShowListener(d->sizeOutputDialog(dialog));dialog.show();
     }
     private void releases(){
         section=Section.RELEASES;sectionScreen("Releases");
@@ -5100,7 +5128,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             var nativeRows=engineer||integrator?ProjectAutomation.chronological(lastMessages):lastMessages;
             List<ProjectAutomation.TimelineEntry> timeline=engineer?ProjectAutomation.withNativeScripts(automation,nativeRows):automation;
             if(nativeScriptOutput!=null)nativeScriptOutput.refresh(timeline);
-            AutomationRows factoryRows=new AutomationRows(timeline,messages,expandedTranscriptBlocks,IntentFlow.field(direct,"project_id"));
+            AutomationRows factoryRows=new AutomationRows(timeline,messages,expandedTranscriptBlocks,
+                IntentFlow.field(integrator?ticket:direct,"project_id"));
             Map<Integer,List<OpenCodeQuestion>> questionsBefore=new HashMap<>(), questionsAfter=new HashMap<>();
             List<OpenCodeQuestion> orderedQuestions=new ArrayList<>(toolQuestions);
             orderedQuestions.sort(Comparator.comparingLong(q->q.row().optLong("observed_unix_ms",Long.MAX_VALUE)));

@@ -248,7 +248,7 @@ pub(crate) fn intent_steps(integration: &factory_protocol::desktop_reads::Intent
         TimelineStep::IntentStep(integration.progress.integration, index, step))
 }
 
-fn show_intent_step(ui: &mut egui::Ui, step: &factory_protocol::desktop_reads::IntentIntegrationStep, key: impl std::hash::Hash) {
+fn show_intent_step(ui: &mut egui::Ui, step: &factory_protocol::desktop_reads::IntentIntegrationStep, key: impl std::hash::Hash) -> bool {
     use factory_protocol::desktop_reads::IntentIntegrationEvent::*;
         let (label,details)=match &step.event {
             Git {operation,exit_code,spawn_failed}=>{
@@ -266,12 +266,11 @@ fn show_intent_step(ui: &mut egui::Ui, step: &factory_protocol::desktop_reads::I
             Validation {state,commit}=>(format!("{} · {}",crate::tr!("Integrationsvalidierung"),validation_status(state)),Some(commit)),
             Integrated {commit}=>(crate::tr!("Im Factory-Stand übernommen").into(),Some(commit)),
         };
-        let label=format!("{} · {label}",crate::model::timestamp(step.at_ms));
-        if let Some(commit)=details {
-            crate::conversation::factory_step(ui,key,&label,commit);
-        } else {
-            crate::conversation::factory_order_block(ui,|ui|ui.label(label));
-        }
+        let title=format!("{} · {label}",crate::model::timestamp(step.at_ms));
+        crate::conversation::factory_step_log(ui,key,&title,
+            step.log.as_deref().or_else(||details.map(String::as_str)).unwrap_or(&label),
+            step.validation_log_run.map(|run| move |ui: &egui::Ui| ui.data_mut(|d|
+                d.insert_temp(egui::Id::new("intent-validation-log-selected"),run))))
 }
 
 pub(crate) fn show_intent_progress(ui:&mut egui::Ui, integration:&factory_protocol::desktop_reads::IntentIntegration) {
@@ -399,13 +398,10 @@ impl TimelineStep {
 
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> bool {
         let (title,status,details)=match self {
-            Self::IntentStep(_, _, step) => { show_intent_step(ui, step, self.key()); return false; },
+            Self::IntentStep(_, _, step) => return show_intent_step(ui, step, self.key()),
             Self::IntentLog(entry) => {
-                crate::conversation::transcript_text(ui, |ui| {
-                    ui.colored_label(crate::app::MUTED, crate::model::timestamp(entry.created_unix_ms));
-                    ui.colored_label(design::history_color(entry.level, crate::conversation::TEXT), &entry.message);
-                });
-                return false;
+                let title = format!("{} · {}", crate::model::timestamp(entry.created_unix_ms), entry.message);
+                return crate::conversation::factory_step(ui, self.key(), &title, entry.log.as_deref().unwrap_or(&entry.message));
             },
             Self::Validation(run)=>{
                 if crate::conversation::factory_order_block(ui,|ui|crate::conversation::activity_prefix(ui,run.state=="running",|ui|
@@ -514,6 +510,36 @@ fn handoff_label(reason:factory_protocol::project_checks::HandoffReason) -> &'st
 
 fn script_dialog_id()->egui::Id {egui::Id::new("project-validation-output")}
 fn native_dialog_id()->egui::Id {egui::Id::new("project-native-script-output")}
+
+pub(crate) fn load_intent_validation_log(ctx:&egui::Context,app:&mut App) {
+    let selected=egui::Id::new("intent-validation-log-selected");
+    let pending=egui::Id::new("intent-validation-log-pending");
+    if let Some(run)=ctx.data_mut(|d|d.remove_temp::<RequestId>(selected)) {
+        if let Some(tab)=app.active_tab.checked_sub(1).and_then(|i|app.tabs.get(i)) {
+            if app.online {
+                let id=app.next_request;
+                app.next_request+=1;
+                app.backend.request(id,"GET".into(),format!("/v1/projects/{}/validations?run={run}",tab.project),serde_json::Value::Null);
+                ctx.data_mut(|d|d.insert_temp(pending,(id,run,app.server.clone())));
+            } else {
+                app.notice_error(crate::tr!("Keine Verbindung zur Factory."));
+            }
+        }
+    }
+    let Some((id,run,server))=ctx.data(|d|d.get_temp::<(u64,RequestId,String)>(pending)) else {return;};
+    let Some(response)=app.responses.remove(&id) else {return;};
+    ctx.data_mut(|d|d.remove::<(u64,RequestId,String)>(pending));
+    if server!=app.server {return;}
+    let result=response.map_err(|error|error.message).and_then(|value| {
+        serde_json::from_value::<Vec<factory_protocol::project_checks::Run>>(value)
+            .map_err(|error|error.to_string())?.into_iter().find(|row|row.id==run)
+            .ok_or_else(||crate::tr!("Validierungslauf nicht gefunden.").into())
+    });
+    match result {
+        Ok(run)=>ctx.data_mut(|d|d.insert_temp(script_dialog_id(),run)),
+        Err(error)=>app.notice_error(crate::tr!("Validierungslog konnte nicht geladen werden: {}",error)),
+    }
+}
 
 pub(crate) fn show_script_dialog(ctx:&egui::Context,app:&App) {
     show_native_dialog(ctx,app);
@@ -809,6 +835,41 @@ mod tests {
             }
             assert!(frame(vec![]).contains("/work/main"));
         }
+    }
+
+    #[test]
+    fn intent_git_history_row_expands_and_opens_unabridged_log() {
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let log = "Git output\n".repeat(21) + "End of recorded output";
+        let step = TimelineStep::IntentLog(factory_protocol::TaskHistoryEntry {
+            sequence: 17, created_unix_ms: 5, message: "Git Merge abgeschlossen".into(),
+            level: factory_protocol::TaskHistoryLevel::Success, command_id: None, factory_order: None,
+            log: Some(log.clone()),
+        });
+        let draw = |events| {
+            ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
+                egui::vec2(520.0, 800.0))), events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { step.show(ui); });
+                crate::conversation::show_factory_log_dialog(ctx);
+            })
+        };
+        let click = |widget| {
+            let pos = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(widget))).unwrap().center();
+            for pressed in [true, false] {
+                draw(vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
+                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+        };
+        draw(vec![]);
+        assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-factory-full-log-link"))).is_none());
+        click("test-factory-step-header");
+        for _ in 0..3 { draw(vec![]); }
+        click("test-factory-full-log-link");
+        let (title, displayed) = ctx.data(|d|d.get_temp::<(String,String)>(egui::Id::new("factory-step-full-log"))).unwrap();
+        assert!(title.ends_with("Git Merge abgeschlossen"));
+        assert_eq!(displayed, log);
     }
 
     #[test]
