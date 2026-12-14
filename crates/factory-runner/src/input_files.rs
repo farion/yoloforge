@@ -129,6 +129,7 @@ pub async fn collect(
 ) -> Result<()> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
     let Some(mut record) = journal.input_cleanup_candidate(now)? else { return Ok(()); };
+    let Some(_claim) = journal.claim_command(&record.command) else { return Ok(()); };
     let effective = crate::setup::effective(args, &record.command)?;
     let args = &effective;
     record.agent.as_mut().unwrap().input_cleanup_after_ms = now.saturating_add(60_000);

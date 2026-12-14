@@ -27171,6 +27171,14 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "known",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

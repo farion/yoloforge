@@ -297,8 +297,7 @@ async fn commands(
     args: &Args,
     registration: RegistrationId,
     next_command: &mut usize,
-    next_cleanup: &mut usize,
-    next_delivery: &mut usize,
+    known: &mut Vec<CommandId>,
     health: &health::Health,
     startup_readiness: &startup::Readiness,
     live_output: &mut std::collections::HashMap<CommandId, factory_opencode::LiveOutput>,
@@ -306,13 +305,14 @@ async fn commands(
 ) -> Result<(bool, Option<StreamId>)> {
     // The Factory can queue the first agent in the workspace result transaction.
     // Check once without waiting; if admission is blocked, resume normal polling.
-    let pending = client.pending_wait(args.id, registration, if startup_followup.is_some() { 0 } else { 10 }).await?;
+    let wait = if startup_followup.is_some() { 0 } else if known.is_empty() { 10 } else { 1 };
+    let pending = client.pending_channel(args.id, registration, wait, known).await?;
+    let new = pending.iter().position(|c| c.state == CommandState::Pending && !known.contains(&c.id));
+    *known = pending.iter().map(|command| command.id).collect();
     startup_readiness.retain(&pending);
     live_output.retain(|id, _| pending.iter().any(|command| command.id == *id));
-    let mut deferred_archive = None;
-    let mut dispatch = Ok(false);
     if !pending.is_empty() {
-        let index = startup_followup.and_then(|stream| startup_followup_index(&pending, stream)).unwrap_or_else(|| {
+        let index = startup_followup.and_then(|stream| startup_followup_index(&pending, stream)).or(new).unwrap_or_else(|| {
             let index = *next_command % pending.len();
             *next_command = next_command.wrapping_add(1);
             index
@@ -327,21 +327,7 @@ async fn commands(
                 secondary_output.insert(peer.id, output);
             }
         }
-        let archive = if preparing_startup {
-            // Even an unrelated archive upload can keep the join open after Git
-            // has finished and the agent is already queued.
-            Ok(None)
-        } else {
-            match archive::backfill_candidate(journal) {
-                Ok(Some(record)) if [Some(primary), secondary].into_iter().flatten()
-                    .any(|active| !independent_sessions(&record.command, active)) => {
-                    deferred_archive = Some(record.command.id);
-                    Ok(None)
-                }
-                other => other,
-            }
-        };
-        let (first, second, archive) = tokio::join!(
+        let (first, second) = tokio::join!(
             Box::pin(process_command(client, journal, args, registration, health, startup_readiness, live_output, primary.clone())),
             async {
                 match secondary {
@@ -350,36 +336,21 @@ async fn commands(
                     None => Ok(false),
                 }
             },
-            run_archive_backfill(client, journal, args, registration, archive),
         );
         live_output.extend(secondary_output);
         // All lanes finish even if one fails. A lease error from either lane
         // must still reach the outer loop, rather than being hidden by a peer.
-        dispatch = command_batch_result(first, second);
-        health.deferred("Session archive import", archive)?;
+        let dispatch = command_batch_result(first, second)?;
         if preparing_startup {
-            if matches!(dispatch, Ok(true)) && tokio::task::block_in_place(|| journal.record(primary.id))?
+            if dispatch && tokio::task::block_in_place(|| journal.record(primary.id))?
                 .is_some_and(|record| record.reported && matches!(record.result, Some(CommandOutput::Workspace { .. })))
             {
                 return Ok((true, Some(primary.stream_id)));
             }
-            health.deferred("Session archive import",
-                archive::backfill(client, journal, args, registration).await)?;
         }
-    } else {
-        health.deferred("Session archive import",
-            archive::backfill(client, journal, args, registration).await)?;
+        return Ok((dispatch, None));
     }
-    if let Some(id) = deferred_archive {
-        let record = tokio::task::block_in_place(|| journal.record(id));
-        health.deferred("Session archive import",
-            run_archive_backfill(client, journal, args, registration, record).await)?;
-    }
-    // These jobs can change the same worktree or journal record. Keep them
-    // ordered, but do not put their network calls ahead of command pickup.
-    let maintenance = command_maintenance(client, journal, args, registration, next_cleanup,
-        next_delivery, health).await;
-    command_batch_result(dispatch, maintenance.map(|()| false)).map(|worked| (worked, None))
+    Ok((false, None))
 }
 
 fn startup_followup_index(pending: &[RunnerCommand], stream: StreamId) -> Option<usize> {
@@ -398,9 +369,11 @@ async fn command_maintenance(client: &FactoryClient, journal: &Journal, args: &A
     if !cleanups.is_empty() {
         let c = cleanups[*next_cleanup % cleanups.len()].clone();
         *next_cleanup = next_cleanup.wrapping_add(1);
-        let mut record = tokio::task::block_in_place(|| journal.receive(c))?;
-        if !record.recovery_required {
-            termination::process(client, journal, &mut record, args, registration).await?;
+        if let Some(_claim) = journal.claim_command(&c) {
+            let mut record = tokio::task::block_in_place(|| journal.receive(c))?;
+            if !record.recovery_required {
+                termination::process(client, journal, &mut record, args, registration).await?;
+            }
         }
     }
     health.deferred("Original input cleanup", input_purges::step(client, journal, args, registration).await)?;
@@ -413,21 +386,15 @@ async fn command_maintenance(client: &FactoryClient, journal: &Journal, args: &A
     if !outbox.is_empty() {
         let id = outbox[*next_delivery % outbox.len()];
         *next_delivery = next_delivery.wrapping_add(1);
-        if let Some(record)=tokio::task::block_in_place(||journal.record(id))? {
+        if let Some(_claim) = journal.claim_record(id)? {
+          if let Some(record) = tokio::task::block_in_place(|| journal.record(id))?.filter(|record| !record.reported) {
             health.deferred(&format!("Result delivery {id}"),
                 report(client, journal, registration, record, args).await)?;
+          }
         }
     }
     health.deferred("Direct cleanup", direct_cleanup::step(client, journal, args, registration).await)?;
     health.deferred("Input file cleanup", input_files::collect(client, journal, args, registration).await)?;
-    Ok(())
-}
-
-async fn run_archive_backfill(client: &FactoryClient, journal: &Journal, args: &Args,
-    registration: RegistrationId, candidate: Result<Option<journal::Record>>) -> Result<()> {
-    if let Some(record) = candidate? {
-        archive::backfill_record(client, journal, args, registration, record).await?;
-    }
     Ok(())
 }
 
@@ -479,6 +446,32 @@ fn continue_direct_start(command: &RunnerCommand, progress: &AgentProgress, alre
 #[cfg(test)]
 mod dispatch_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn receives_workspace_and_agent_while_maintenance_is_blocked() {
+        let (entered, waiting) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let maintenance = spawn_maintenance(move || {
+            tokio::runtime::Handle::current().block_on(async move {
+                tokio::task::block_in_place(|| {
+                    entered.send(()).unwrap();
+                    blocked.recv().unwrap();
+                });
+            });
+        });
+        waiting.await.unwrap();
+        let (factory, mut inbox) = tokio::sync::mpsc::channel(1);
+        for kind in [CommandKind::PrepareWorkspace, CommandKind::RunAgent] {
+            let committed = tokio::time::Instant::now();
+            factory.try_send(kind).unwrap();
+            let received = tokio::time::timeout_at(committed + Duration::from_millis(50), inbox.recv()).await;
+            assert_eq!(received.unwrap(), Some(kind));
+            assert!(committed.elapsed() < Duration::from_millis(50));
+        }
+        assert!(!maintenance.is_finished());
+        release.send(()).unwrap();
+        maintenance.await.unwrap();
+    }
 
     fn direct() -> RunnerCommand {
         serde_json::from_value(serde_json::json!({
@@ -557,6 +550,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
     live_output: &mut std::collections::HashMap<CommandId, factory_opencode::LiveOutput>,
     command: RunnerCommand,
 ) -> Result<bool> {
+    let Some(_claim) = journal.claim_command(&command) else { return Ok(false); };
     let pickup_ms = startup::unix_ms();
     let pass_started = std::time::Instant::now();
         let operation = format!("Command {}", command.id);
@@ -567,6 +561,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
         );
         anyhow::ensure!(command.agent_spec.as_ref().is_none_or(|spec| spec.role != APPROVED_PUBLICATION_ROLE),
             "Separate publication commands were removed; use the Merger");
+        let fresh_progress = (command.state == CommandState::Accepted).then(|| command.agent_progress.clone());
         let mut record = tokio::task::block_in_place(|| journal.receive(command))?;
         let effective = setup::effective(args, &record.command)?;
         let args = &effective;
@@ -604,6 +599,8 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
             return Ok(true);
         }
         record.command = ack;
+        // An idempotent ACK replay can contain older progress than the inbox.
+        if let Some(progress) = fresh_progress { record.command.agent_progress = progress; }
         let startup = startup::Updates::new(client, registration, &record.command);
         if startup.enabled() && record.agent.as_ref().is_none_or(|a| !a.prompt_attempted) && record.result.is_none() {
             eprintln!("direct_start event=pickup stream={} command={} kind={:?} queued_ms={} pickup_ms={} ack_ms={}",
@@ -1367,35 +1364,13 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
     let mut registration: Option<heartbeat::Lease> = None;
     let health = health::Health::default();
     let startup_readiness = startup::Readiness::default();
-    let mut next_delivery = 0;
     let mut live_output = std::collections::HashMap::new();
     let mut waiting_for_registration = false;
     let mut next_command = 0;
-    let mut startup_followup = None;
-    let mut next_cleanup = 0;
-    let mut next_publication_recovery = 0usize;
-    let mut next_publication_check = std::time::Instant::now();
-    let mut next_presence = std::time::Instant::now();
-    let mut mcp_probe: Option<tokio::task::JoinHandle<()>> = None;
-    let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
     let mut release_listener = releases::Listener::default();
-    let mut project_sync_job: Option<tokio::task::JoinHandle<()>> = None;
-    let mut checkout_verification_job: Option<tokio::task::JoinHandle<()>> = None;
-    let mut next_checkout_verification = std::time::Instant::now();
-    let mut external_sync_job: Option<tokio::task::JoinHandle<()>> = None;
-    let mut next_project_sync = std::time::Instant::now();
-    let mut next_external_sync = std::time::Instant::now();
     loop {
         if let Some(child) = &mut managed_child {
             anyhow::ensure!(child.try_wait()?.is_none(), "Verwaltetes OpenCode wurde beendet");
-            if startup_followup.is_none() && std::time::Instant::now() >= next_model_catalog {
-                let settings = args.managed_opencode.as_deref().expect("managed settings");
-                let registration = args.opencode_registration.as_deref().expect("managed registration");
-                if managed_opencode::refresh(settings, registration, &args.server, args.allows_local_models()).await.is_err() {
-                    eprintln!("Factory-Modellkatalog nicht aktualisiert; kein lokaler Modell-Fallback");
-                }
-                next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
-            }
         }
         let result = if let Some(lease) = &mut registration {
             lease.ready().await
@@ -1495,219 +1470,72 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     lease.start_file_previews(client.clone(), args.id, current.registration_id, journal.path().to_owned());
                     registration = Some(lease);
                 }
-                if std::time::Instant::now() >= next_project_sync && project_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
-                    let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
-                    let journal_path = journal.path().to_owned();
-                    project_sync_job = Some(tokio::spawn(async move {
-                        // Factory integration is authoritative. Personal copies
-                        // use their own synchronization and explicit submission;
-                        // they never receive Intent-completion delivery jobs.
-                        let _ = project_sync::step(&client, &args, reg, &journal_path).await;
-                    }));
-                    next_project_sync = std::time::Instant::now() + Duration::from_secs(2);
-                }
-                if std::time::Instant::now() >= next_checkout_verification && checkout_verification_job.as_ref().is_none_or(|job| job.is_finished()) {
-                    let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
-                    checkout_verification_job = Some(tokio::spawn(async move {
-                        project_sync::check_personal_path(&client, &args, reg).await;
-                    }));
-                    next_checkout_verification = std::time::Instant::now() + Duration::from_secs(2);
-                }
-                if std::time::Instant::now() >= next_external_sync && external_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
-                    let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
-                    external_sync_job = Some(tokio::spawn(async move {
-                        let _ = project_sync::step_external(&client, &args, reg).await;
-                    }));
-                    next_external_sync = std::time::Instant::now() + Duration::from_secs(5);
-                }
                 waiting_for_registration = false;
                 if args.containment.is_none() {
                     release_listener.start(&client, args.id, current.registration_id,
                         args.workspace_root.as_deref().expect("resolved runner workspace"));
                 }
-                let command_result = commands(
-                    &client,
-                    &journal,
-                    &args,
-                    current.registration_id,
-                    &mut next_command,
-                    &mut next_cleanup,
-                    &mut next_delivery,
-                    &health,
-                    &startup_readiness,
-                    &mut live_output,
-                    startup_followup.take(),
-                )
-                .await;
-                health.command("Command polling and maintenance", &command_result);
-                if let Ok((_, Some(stream))) = command_result {
-                    startup_followup = Some(stream);
-                    continue;
-                }
-                 if std::time::Instant::now() >= next_presence {
-                     if args.managed_opencode.is_some() && mcp_probe.as_ref().is_none_or(|task| task.is_finished()) {
-                         let client = client.clone();
-                         let registration = current.registration_id;
-                         let probe_args = args.clone();
-                         mcp_probe = Some(tokio::spawn(async move {
-                             local_mcp::test_next(&client, &probe_args, registration).await;
-                         }));
-                     }
-                    // Observation must not block command processing indefinitely or turn a
-                    // missing optional endpoint on an older server into a runner failure.
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(8),
-                        presence::sync(&client, &journal, &args, current.registration_id),
-                    )
-                    .await;
-                    next_presence = std::time::Instant::now() + Duration::from_secs(10);
-                }
-                let check_publication = std::time::Instant::now() >= next_publication_check;
-                if check_publication {
-                    next_publication_check = std::time::Instant::now() + Duration::from_secs(30);
-                    let registration = current.registration_id;
-                    let pending = tokio::time::timeout(Duration::from_secs(8),
-                        client.pending_review_snapshot_recoveries(args.id, registration)).await;
-                    let candidates = match pending {
-                        Ok(Ok(ids)) => ids,
-                        // Rolling upgrades may temporarily run this runner against an older server.
-                        Ok(Err(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, .. })) =>
-                            tokio::task::block_in_place(|| publication::review_snapshot_candidate(&journal, next_publication_recovery))?
-                                .into_iter().collect(),
-                        Ok(Err(error)) => {
-                            eprintln!("Review snapshot queue unavailable: {error}");
-                            Vec::new()
-                        }
-                        Err(_) => {
-                            eprintln!("Review snapshot queue timed out");
-                            Vec::new()
+                let command_result = {
+                    let (stop, cancelled) = tokio::sync::oneshot::channel::<()>();
+                    let registration_id = current.registration_id;
+                    let maintenance = {
+                        let (client, args, health) = (client.clone(), args.clone(), health.clone());
+                        let journal = journal.maintenance_lane()?;
+                        spawn_maintenance(move || {
+                            tokio::runtime::Handle::current().block_on(async move {
+                                tokio::select! {
+                                    biased;
+                                    _ = cancelled => Ok(()),
+                                    result = maintain(&client, &journal, &args, &health, registration_id) => result,
+                                }
+                            })
+                        })
+                    };
+                    let dispatch = async {
+                        let mut known = Vec::new();
+                        let mut startup_followup = None;
+                        loop {
+                            if let Some(child) = &mut managed_child {
+                                anyhow::ensure!(child.try_wait()?.is_none(), "Verwaltetes OpenCode wurde beendet");
+                            }
+                            registration.as_mut().expect("active lease").ready().await?;
+                            let result = commands(&client, &journal, &args, registration_id,
+                                &mut next_command, &mut known, &health, &startup_readiness,
+                                &mut live_output, startup_followup.take()).await;
+                            health.command("Command receive", &result);
+                            match result {
+                                Ok((_, followup)) => startup_followup = followup,
+                                Err(error) if matches!(error.downcast_ref::<ClientError>(), Some(ClientError::Http {
+                                    code: Some(ErrorCode::WorkConflict), ..
+                                })) => (),
+                                Err(error) => return Err::<(), _>(error),
+                            }
                         }
                     };
-                    for candidate in candidates {
-                        let grant = RequestId::new();
-                        let recovery = async {
-                            if !client.review_snapshot_recovery(args.id, registration, candidate, grant).await? {
-                                return Ok::<_, anyhow::Error>(false);
-                            }
-                            let proof = tokio::task::block_in_place(||
-                                publication::recover_review_snapshot(&journal, candidate, grant, &args))?;
-                            client.report_recovered_review_snapshot(args.id, registration, candidate, &proof).await?;
-                            tokio::task::block_in_place(|| publication::acknowledge_recovery(&journal, candidate))?;
-                            Ok(true)
-                        };
-                        match tokio::time::timeout(Duration::from_secs(12), recovery).await {
-                            Ok(Ok(true)) => eprintln!("Review snapshot recovery confirmed for {candidate}"),
-                            Ok(Ok(false)) => {}
-                            outcome => {
-                                let error = match outcome {
-                                    Ok(Err(error)) => format!("Review-Snapshot fehlgeschlagen; automatischer Wiederholungsversuch folgt: {error:#}"),
-                                    Err(_) => "Review-Snapshot: Wiederherstellung hat das Zeitlimit überschritten; automatischer Wiederholungsversuch folgt".into(),
-                                    _ => unreachable!(),
-                                };
-                                eprintln!("Review snapshot recovery deferred for {candidate}: {error}");
-                                let _ = tokio::time::timeout(Duration::from_secs(4),
-                                    client.release_failed_publication_recovery(args.id, registration, candidate, grant,
-                                        Some(error.chars().take(2048).collect()))).await;
-                            }
-                        }
-                    }
-                }
-                if command_result.is_ok() && check_publication {
-                    if matches!(command_result, Ok((false, _))) && args.managed_opencode.is_some() {
-                        if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(8),
-                            draft_reset::step(&client, &journal, &args, current.registration_id)).await
-                        {
-                            eprintln!("Draft reset deferred: {error}");
-                        }
-                    }
-                    let position = next_publication_recovery;
-                    next_publication_recovery = next_publication_recovery.wrapping_add(1);
-                    let registration = current.registration_id;
-                    let pending = tokio::time::timeout(Duration::from_secs(8),
-                        client.pending_publication_recoveries(args.id, registration)).await;
-                    let candidates = match pending {
-                        Ok(Ok(ids)) => ids,
-                        Ok(Err(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, .. })) =>
-                            tokio::task::block_in_place(|| publication::recovery_candidate(&journal, position))?
-                                .into_iter().collect(),
-                        Ok(Err(error)) => {
-                            eprintln!("Publication recovery queue unavailable: {error}");
-                            Vec::new()
-                        }
-                        Err(_) => Vec::new(),
+                    let result = tokio::select! {
+                        result = dispatch => result,
+                        result = maintenance => result?,
                     };
-                    for candidate in candidates {
-                        let grant = RequestId::new();
-                        let recovery = async {
-                            if !client.publication_recovery(args.id, registration, candidate, grant).await? {
-                                return Ok::<_, anyhow::Error>(true);
-                            }
-                            if let Some(proof) = tokio::task::block_in_place(|| publication::recover_prepared(&journal, candidate, grant))? {
-                                client.report_recovered_publication(args.id, registration, candidate, &proof).await?;
-                                tokio::task::block_in_place(|| publication::acknowledge_recovery(&journal, candidate))?;
-                                return Ok(true);
-                            }
-                            Ok(false)
-                        };
-                        let outcome = tokio::time::timeout(Duration::from_secs(8), recovery).await;
-                        if !matches!(outcome, Ok(Ok(true))) {
-                            if let Ok(Err(error)) = outcome {
-                                eprintln!("Publication recovery deferred for {candidate}: {error:#}");
-                            }
-                            let _ = tokio::time::timeout(Duration::from_secs(4),
-                                client.release_publication_recovery(args.id, registration, candidate, grant)).await;
-                        }
-                    }
-                }
+                    drop(stop);
+                    result
+                };
                 if let Err(error) = command_result {
                     match error.downcast_ref::<ClientError>() {
                         Some(client_error) if heartbeat::registration_lost(client_error) => {
-                            // Dispatch can discover an expired lease before the
-                            // independent heartbeat does. Keep the journal and
-                            // reacquire the lease before polling the same work.
                             eprintln!("Factory command registration expired or returned 404; renewing runner registration, journal retained: {error:#}");
                             registration = None;
-                            delay = Duration::from_secs(3);
                         }
-                        Some(ClientError::Http {
-                            code: Some(ErrorCode::WorkConflict),
-                            ..
-                        }) => {
-                            delay = Duration::from_secs(3);
-                        }
-                        Some(ClientError::Transport) => {
-                            delay = Duration::from_secs(3);
-                        }
-                        Some(ClientError::Http { status, .. }) if status.is_server_error() => {
-                            delay = Duration::from_secs(3);
-                        }
-                        None if retryable_opencode_read(&error) => {
-                            // Reads in question delivery, compaction, pause handling
-                            // and archive preparation can fail outside agent::step.
-                            // Keep the heartbeat and native OpenCode process alive;
-                            // poll the existing journal/session again without replay.
-                            eprintln!("OpenCode read deferred; Runner remains connected and retries automatically: {error:#}");
-                            delay = Duration::from_secs(3);
-                        }
-                        None if archive::adapter_failure(&error) => {
-                            eprintln!("Archive import deferred; Runner remains connected: {error:#}");
-                            delay = Duration::from_secs(3);
-                        }
-                        _ => {
-                            // A command-local journal/adapter failure must not
-                            // terminate the independent heartbeat and every
-                            // other session on this runner. Keep its journal,
-                            // advertise the concrete failure and retry.
-                            eprintln!("Command processing failed; journal retained, automatic retry follows: {error:#}");
-                            delay = Duration::from_secs(3);
-                        }
+                        Some(ClientError::Transport) => {}
+                        Some(ClientError::Http { status, .. }) if status.is_server_error() => {}
+                        None if retryable_opencode_read(&error) =>
+                            eprintln!("OpenCode read deferred; retrying the journaled session: {error:#}"),
+                        None if archive::adapter_failure(&error) =>
+                            eprintln!("Archive import deferred; automatic retry follows: {error:#}"),
+                        _ => eprintln!("Command processing failed; journal retained, automatic retry follows: {error:#}"),
                     }
+                    delay = Duration::from_secs(3);
                 } else {
-                    delay = if matches!(command_result, Ok((true, _))) {
-                        Duration::from_secs(1)
-                    } else {
-                        Duration::ZERO // Idle long-poll.
-                    };
+                    delay = Duration::ZERO;
                 }
             }
             Err(ClientError::Http {
@@ -1746,6 +1574,188 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
         tokio::time::sleep(delay).await;
     }
 }
+
+fn spawn_maintenance<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> tokio::task::JoinHandle<T> {
+    // A separate thread also isolates synchronous Git, filesystem and SQLite work.
+    tokio::task::spawn_blocking(job)
+}
+
+async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health: &health::Health,
+    registration: RegistrationId,
+) -> Result<()> {
+    let mut next_delivery = 0;
+    let mut next_cleanup = 0;
+    let mut next_publication_recovery = 0usize;
+    let mut next_publication_check = std::time::Instant::now();
+    let mut next_presence = std::time::Instant::now();
+    let mut mcp_probe: Option<tokio::task::JoinHandle<()>> = None;
+    let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
+    let mut project_sync_job: Option<tokio::task::JoinHandle<()>> = None;
+    let mut checkout_verification_job: Option<tokio::task::JoinHandle<()>> = None;
+    let mut next_checkout_verification = std::time::Instant::now();
+    let mut external_sync_job: Option<tokio::task::JoinHandle<()>> = None;
+    let mut next_project_sync = std::time::Instant::now();
+    let mut next_external_sync = std::time::Instant::now();
+                      loop {
+                        if let Err(error) = health.deferred("Session archive import",
+                            archive::backfill(client, journal, args, registration).await) {
+                            return Err(error);
+                        }
+                        let result = command_maintenance(client, journal, args, registration,
+                            &mut next_cleanup, &mut next_delivery, health).await;
+                        health.deferred("Runner maintenance", result)?;
+                if std::time::Instant::now() >= next_project_sync && project_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
+                    let (client, args, reg) = (client.clone(), args.clone(), registration);
+                    let journal_path = journal.path().to_owned();
+                    project_sync_job = Some(tokio::spawn(async move {
+                        // Factory integration is authoritative. Personal copies
+                        // use their own synchronization and explicit submission;
+                        // they never receive Intent-completion delivery jobs.
+                        let _ = project_sync::step(&client, &args, reg, &journal_path).await;
+                    }));
+                    next_project_sync = std::time::Instant::now() + Duration::from_secs(2);
+                }
+                if std::time::Instant::now() >= next_checkout_verification && checkout_verification_job.as_ref().is_none_or(|job| job.is_finished()) {
+                    let (client, args, reg) = (client.clone(), args.clone(), registration);
+                    checkout_verification_job = Some(tokio::spawn(async move {
+                        project_sync::check_personal_path(&client, &args, reg).await;
+                    }));
+                    next_checkout_verification = std::time::Instant::now() + Duration::from_secs(2);
+                }
+                if std::time::Instant::now() >= next_external_sync && external_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
+                    let (client, args, reg) = (client.clone(), args.clone(), registration);
+                    external_sync_job = Some(tokio::spawn(async move {
+                        let _ = project_sync::step_external(&client, &args, reg).await;
+                    }));
+                    next_external_sync = std::time::Instant::now() + Duration::from_secs(5);
+                }
+                 if std::time::Instant::now() >= next_presence {
+                     if args.managed_opencode.is_some() && mcp_probe.as_ref().is_none_or(|task| task.is_finished()) {
+                         let client = client.clone();
+                         let probe_args = args.clone();
+                         mcp_probe = Some(tokio::spawn(async move {
+                             local_mcp::test_next(&client, &probe_args, registration).await;
+                         }));
+                     }
+                    // Observation must not block command processing indefinitely or turn a
+                    // missing optional endpoint on an older server into a runner failure.
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(8),
+                        presence::sync(client, journal, args, registration),
+                    )
+                    .await;
+                    next_presence = std::time::Instant::now() + Duration::from_secs(10);
+                }
+                let check_publication = std::time::Instant::now() >= next_publication_check;
+                if check_publication {
+                    next_publication_check = std::time::Instant::now() + Duration::from_secs(30);
+                    let pending = tokio::time::timeout(Duration::from_secs(8),
+                        client.pending_review_snapshot_recoveries(args.id, registration)).await;
+                    let candidates = match pending {
+                        Ok(Ok(ids)) => ids,
+                        // Rolling upgrades may temporarily run this runner against an older server.
+                        Ok(Err(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, .. })) =>
+                            tokio::task::block_in_place(|| publication::review_snapshot_candidate(&journal, next_publication_recovery))?
+                                .into_iter().collect(),
+                        Ok(Err(error)) => {
+                            eprintln!("Review snapshot queue unavailable: {error}");
+                            Vec::new()
+                        }
+                        Err(_) => {
+                            eprintln!("Review snapshot queue timed out");
+                            Vec::new()
+                        }
+                    };
+                    for candidate in candidates {
+                        let Some(_claim) = journal.claim_record(candidate)? else { continue; };
+                        let grant = RequestId::new();
+                        let recovery = async {
+                            if !client.review_snapshot_recovery(args.id, registration, candidate, grant).await? {
+                                return Ok::<_, anyhow::Error>(false);
+                            }
+                            let proof = tokio::task::block_in_place(||
+                                publication::recover_review_snapshot(&journal, candidate, grant, &args))?;
+                            client.report_recovered_review_snapshot(args.id, registration, candidate, &proof).await?;
+                            tokio::task::block_in_place(|| publication::acknowledge_recovery(&journal, candidate))?;
+                            Ok(true)
+                        };
+                        match tokio::time::timeout(Duration::from_secs(12), recovery).await {
+                            Ok(Ok(true)) => eprintln!("Review snapshot recovery confirmed for {candidate}"),
+                            Ok(Ok(false)) => {}
+                            outcome => {
+                                let error = match outcome {
+                                    Ok(Err(error)) => format!("Review-Snapshot fehlgeschlagen; automatischer Wiederholungsversuch folgt: {error:#}"),
+                                    Err(_) => "Review-Snapshot: Wiederherstellung hat das Zeitlimit überschritten; automatischer Wiederholungsversuch folgt".into(),
+                                    _ => unreachable!(),
+                                };
+                                eprintln!("Review snapshot recovery deferred for {candidate}: {error}");
+                                let _ = tokio::time::timeout(Duration::from_secs(4),
+                                    client.release_failed_publication_recovery(args.id, registration, candidate, grant,
+                                        Some(error.chars().take(2048).collect()))).await;
+                            }
+                        }
+                    }
+                }
+                if check_publication {
+                    if args.managed_opencode.is_some() {
+                        if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(8),
+                            draft_reset::step(client, journal, args, registration)).await
+                        {
+                            eprintln!("Draft reset deferred: {error}");
+                        }
+                    }
+                    let position = next_publication_recovery;
+                    next_publication_recovery = next_publication_recovery.wrapping_add(1);
+                    let pending = tokio::time::timeout(Duration::from_secs(8),
+                        client.pending_publication_recoveries(args.id, registration)).await;
+                    let candidates = match pending {
+                        Ok(Ok(ids)) => ids,
+                        Ok(Err(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, .. })) =>
+                            tokio::task::block_in_place(|| publication::recovery_candidate(&journal, position))?
+                                .into_iter().collect(),
+                        Ok(Err(error)) => {
+                            eprintln!("Publication recovery queue unavailable: {error}");
+                            Vec::new()
+                        }
+                        Err(_) => Vec::new(),
+                    };
+                    for candidate in candidates {
+                        let Some(_claim) = journal.claim_record(candidate)? else { continue; };
+                        let grant = RequestId::new();
+                        let recovery = async {
+                            if !client.publication_recovery(args.id, registration, candidate, grant).await? {
+                                return Ok::<_, anyhow::Error>(true);
+                            }
+                            if let Some(proof) = tokio::task::block_in_place(|| publication::recover_prepared(&journal, candidate, grant))? {
+                                client.report_recovered_publication(args.id, registration, candidate, &proof).await?;
+                                tokio::task::block_in_place(|| publication::acknowledge_recovery(&journal, candidate))?;
+                                return Ok(true);
+                            }
+                            Ok(false)
+                        };
+                        let outcome = tokio::time::timeout(Duration::from_secs(8), recovery).await;
+                        if !matches!(outcome, Ok(Ok(true))) {
+                            if let Ok(Err(error)) = outcome {
+                                eprintln!("Publication recovery deferred for {candidate}: {error:#}");
+                            }
+                            let _ = tokio::time::timeout(Duration::from_secs(4),
+                                client.release_publication_recovery(args.id, registration, candidate, grant)).await;
+                        }
+                    }
+                }
+                        if std::time::Instant::now() >= next_model_catalog {
+                            if let Some(settings) = args.managed_opencode.as_deref() {
+                                let path = args.opencode_registration.as_deref().expect("managed registration");
+                                if managed_opencode::refresh(settings, path, &args.server, args.allows_local_models()).await.is_err() {
+                                    eprintln!("Factory-Modellkatalog nicht aktualisiert; kein lokaler Modell-Fallback");
+                                }
+                            }
+                            next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
+                        }
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 fn retryable_opencode_read(error: &anyhow::Error) -> bool {
     error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some()
 }

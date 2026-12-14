@@ -1688,16 +1688,30 @@ impl FactoryClient {
         registration: RegistrationId,
         seconds: u8,
     ) -> Result<Vec<RunnerCommand>, ClientError> {
-        Self::decode(
-            self.http
+        self.pending_channel(runner, registration, seconds, &[]).await
+    }
+
+    /// Keep a receive request open even when there are known active commands.
+    /// Its deadline also schedules the next observation of those commands.
+    pub async fn pending_channel(
+        &self, runner: RunnerId, registration: RegistrationId, seconds: u8,
+        known: &[CommandId],
+    ) -> Result<Vec<RunnerCommand>, ClientError> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds.into());
+        let ids = known.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+        let response = self.http
                 .get(format!("{}/v1/runners/{runner}/commands", self.base))
                 .header(RUNNER_HEADER, registration.to_string())
                 .query(&[("wait_seconds", seconds)])
+                .query(&[("known", ids)])
                 .timeout(Duration::from_secs(u64::from(seconds) + 5))
-                .send()
-                .await,
-        )
-        .await
+                .send().await;
+        let legacy = response.as_ref().is_ok_and(|r| !r.headers().contains_key("x-factory-command-wakeup"));
+        let commands: Vec<RunnerCommand> = Self::decode(response).await?;
+        if legacy && !known.is_empty() && commands.iter().all(|c| known.contains(&c.id)) {
+            tokio::time::sleep_until(deadline).await;
+        }
+        Ok(commands)
     }
     pub async fn acknowledge(
         &self,

@@ -121,6 +121,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final List<Runnable> inlineDrafts=new ArrayList<>();
     private record SentSessionPrompt(String command,String draftKey,JSONObject body){}
     private final Map<String,SentSessionPrompt> sentSessionPrompts=new LinkedHashMap<>(); // keyed by OpenCode message ID
+    // UI thread only; keep across Activity recreation as well as transcript rebuilds.
+    private static final Set<String> LOGGED_BLUE_PROMPT_COMMANDS=new HashSet<>();
     private final Map<String,JSONObject> preparingDirectPrompts=new HashMap<>(); // keyed by Direct ID
     private SessionEditor attachmentPickerEditor;
     private java.util.function.Consumer<android.net.Uri> questionImagePicker;
@@ -271,7 +273,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void markSnapshotDirty(){
         snapshotDirty=true;
-        scheduleEventRefresh(250);
+        scheduleEventRefresh(liveConversation==null?250:0);
     }
     private void scheduleEventRefresh(long delay){
         if(eventRefreshScheduled)return;
@@ -1630,16 +1632,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         syncStatus.select(projectId,IntentFlow.field(snapshot,"boot_id"));
     }
     private void setSnapshot(JSONObject fresh){
-        if(snapshot!=null&&fresh!=null){
-            IntentFlow before=new IntentFlow(snapshot),after=new IntentFlow(fresh);
-            for(JSONObject direct:records(fresh.optJSONArray("directs"))){
-                String id=IntentFlow.field(direct,"current_command_id");
-                JSONObject command=after.find("commands",id);
-                if("run_agent".equals(IntentFlow.field(command,"kind"))&&IntentFlow.directPromptReceived(command)
-                    &&!IntentFlow.directPromptReceived(before.find("commands",id)))
-                    android.util.Log.i("YoloForge","direct_start event=visible client=android command="+id+" at_ms="+System.currentTimeMillis());
-            }
-        }
         snapshot=fresh;
         syncStatus.select(projectId,IntentFlow.field(snapshot,"boot_id"));
     }
@@ -5674,6 +5666,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         void renderMessages(){
             List<JSONObject> provisional=new ArrayList<>();
             Map<JSONObject,Integer> promptMarkers=new java.util.IdentityHashMap<>();
+            Map<JSONObject,String> bluePromptCommands=new java.util.IdentityHashMap<>();
             Set<String> archived=new HashSet<>();
             for(var row:lastMessages){String id=row.value().optString("id");if(!id.isEmpty())archived.add(id);}
             sentSessionPrompts.keySet().removeAll(archived);
@@ -5692,8 +5685,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(sources.contains(sent.command())||awaitingSnapshot){
                     provisional.add(sent.body());
                     JSONObject command=flow.find("commands",sent.command());
-                    if(direct!=null)promptMarkers.put(sent.body(),"failed".equals(IntentFlow.field(command,"state"))?RED:
-                        !entry.getKey().startsWith("msg_factory_queue_")&&IntentFlow.directPromptReceived(command)?BLUE:MUTED);
+                    if(direct!=null){
+                        int marker="failed".equals(IntentFlow.field(command,"state"))?RED:
+                            !entry.getKey().startsWith("msg_factory_queue_")&&IntentFlow.directPromptReceived(command)?BLUE:MUTED;
+                        promptMarkers.put(sent.body(),marker);
+                        if(marker==BLUE)bluePromptCommands.put(sent.body(),sent.command());
+                    }
                 }
             }
             if(follow&&"pending".equals(IntentFlow.field(deferred,"state"))){
@@ -5713,7 +5710,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     preparingDirectPrompts.remove(directId);
                     if(!archived.contains(TranscriptPrompt.messageId(root))){
                         rememberSentPrompt(root,null,preparing,false);provisional.add(preparing);
-                        promptMarkers.put(preparing,IntentFlow.directPromptReceived(flow.find("commands",root))?BLUE:MUTED);
+                        int marker=IntentFlow.directPromptReceived(flow.find("commands",root))?BLUE:MUTED;
+                        promptMarkers.put(preparing,marker);
+                        if(marker==BLUE)bluePromptCommands.put(preparing,root);
                     }
                 }
             }
@@ -5797,6 +5796,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 List<OpenCodeQuestion> anchored=questionsAfter.getOrDefault(i,List.of());
                 renderQuestions(renderer,questionsBefore.get(i));
                 String messageId=row.value().optString("id");
+                String promptCommand=direct!=null&&messageId.equals(TranscriptPrompt.messageId(row.source()))?row.source():null;
+                renderer.onBluePromptRendered(bluePromptLog(promptCommand));
                 DirectAction action=manualDirectActions(direct)?DirectAction.fromMessage(row.value()):null;
                 renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),anchored,displayedPrompts.get(messageId),action,()->{
                     if(!manualDirectActions(direct)||action==null)return;
@@ -5820,7 +5821,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
             }
             for(JSONObject body:provisional){
-                showSentPrompt(messages,body,direct==null?BLUE:promptMarkers.getOrDefault(body,MUTED));
+                showSentPrompt(messages,body,direct==null?BLUE:promptMarkers.getOrDefault(body,MUTED),
+                    bluePromptLog(bluePromptCommands.get(body)));
             }
             if(integrationResult!=0)intentIntegrationLabel(messages,getString(integrationResult),
                 integrationResult==R.string.integration_result_cancelled?AMBER:GREEN);
@@ -6106,8 +6108,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return state;
         }catch(Exception e){android.util.Log.w("YoloForge","Could not open session composer",e);toast("Prompt-Entwurf konnte nicht geöffnet werden.");return null;}
     }
-    private void showSentPrompt(LinearLayout transcript,JSONObject body,int marker){
+    private Runnable bluePromptLog(String command){
+        if(command==null||command.isEmpty())return null;
+        return ()->{
+            if(LOGGED_BLUE_PROMPT_COMMANDS.add(command))
+                android.util.Log.i("YoloForge","direct_start event=marker_blue client=android command="+command+" at_ms="+System.currentTimeMillis());
+        };
+    }
+    private void showSentPrompt(LinearLayout transcript,JSONObject body,int marker,Runnable onBlue){
         OpenCodeTranscript renderer=new OpenCodeTranscript(transcript);
+        renderer.onBluePromptRendered(onBlue);
         List<JSONObject> images=new ArrayList<>();
         List<String> names=new ArrayList<>();
         for(JSONObject image:records(body.optJSONArray("images"))){

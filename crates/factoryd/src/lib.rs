@@ -125,6 +125,8 @@ struct App {
     file_previews: Arc<file_preview::Broker>,
 }
 
+mod work_wakeup;
+
 pub fn router(token: &str, store: Store) -> Router {
     router_with_shutdown(
         token,

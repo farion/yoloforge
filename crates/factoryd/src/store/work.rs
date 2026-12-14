@@ -1045,6 +1045,10 @@ impl Store {
         self.pending_with_direct_support(runner, true)
     }
 
+    pub(crate) fn command_wakeup(&self, runner: RunnerId) -> std::sync::Arc<tokio::sync::Notify> {
+        self.0.work_wakeups.channel(runner)
+    }
+
     pub(crate) fn pending_with_direct_support(&self, runner: RunnerId, directs: bool) -> Result<Vec<RunnerCommand>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         super::command_storage::select(&db,"SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id

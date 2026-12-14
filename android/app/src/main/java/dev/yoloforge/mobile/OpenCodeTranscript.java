@@ -82,6 +82,9 @@ final class OpenCodeTranscript {
         }
     }
     private final List<Activity> activities=new ArrayList<>();
+    private Runnable bluePromptRendered;
+
+    void onBluePromptRendered(Runnable callback){bluePromptRendered=callback;}
     private static final Pattern SHELL_RESULT=Pattern.compile("(?s)^<background-result\\s+([^>]*?\\bkind=(?:\"shell\"|'shell'))\\s+[^>]*?\\bcommand=([\"'])(.*?)\\2>\\s*(.*?)\\s*</background-result>$");
 
     OpenCodeTranscript(LinearLayout rows){this(rows,null);}
@@ -162,6 +165,7 @@ final class OpenCodeTranscript {
     void append(JSONObject message,String key,List<OpenCodeQuestion> forms,TranscriptPrompt.Metadata prompt,
                 DirectAction action,Runnable openAction){
         appendMessage(message,key,forms,prompt,action);
+        bluePromptRendered=null;
         if(action!=null){
             flushTools();
             String title=action.kind()==DirectAction.Kind.FOLLOW_UP?"Folge-Intent erstellen …":"Release anlegen";
@@ -547,6 +551,8 @@ final class OpenCodeTranscript {
         user(text,instructions,factoryOrder,color,null);
     }
     private void user(String text,String instructions,boolean factoryOrder,int color,java.util.function.Consumer<LinearLayout> attachments){
+        Runnable rendered=bluePromptRendered;
+        bluePromptRendered=null;
         if(text.isEmpty()&&instructions.isEmpty()&&attachments==null)return;
         LinearLayout block=new LinearLayout(context);block.setBackgroundColor(factoryOrder?FACTORY_BACKGROUND:CELL);
         block.setBaselineAligned(false);
@@ -568,6 +574,7 @@ final class OpenCodeTranscript {
         }else if(attachments!=null)line(content," ",TEXT);
         if(attachments!=null){attachments.accept(content);line(content," ",TEXT);}
         addBlock(block);
+        if(color==BLUE&&rendered!=null)rendered.run();
     }
 
     static boolean isPromptMarkdown(String text){
