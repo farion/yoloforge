@@ -1109,6 +1109,25 @@ mod tests {
     }
 
     #[test]
+    fn runner_details_render_the_full_operational_error() {
+        let mut app = live_fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let id = snapshot.runners[0].id;
+        snapshot.runners[0].issues = vec![factory_protocol::RunnerIssue {
+            operation: "Result delivery 123".into(),
+            message: "Snapshot upload failed: HTTP 500".into(),
+        }];
+        crate::dialogs::RunnerEditor::open(&mut app, id, "Laptop".into(), "Online".into());
+        let ctx = app.backend.context().clone();
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1360.0, 900.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.galley.job.text == "Snapshot upload failed: HTTP 500")));
+    }
+
+    #[test]
     fn runner_operational_failure_is_red_and_preserves_the_reason() {
         let mut app = live_fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
