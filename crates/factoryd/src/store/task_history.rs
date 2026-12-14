@@ -325,7 +325,14 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         },
         "command.created" | "command.updated" => {
             let labels = match row.agent_role.as_deref() {
-                Some("orchestrator" | "orchestrator-question") => Some(("Orchestrator eingereiht", "Orchestrator prüft", "Orchestrator-Lauf abgeschlossen", "Orchestrator-Lauf fehlgeschlagen")),
+                Some("orchestrator" | "orchestrator-question") => {
+                    // Routing saves the enriched command while it is still pending.
+                    // Only creation represents enqueueing, even on a different history page.
+                    if row.kind == "command.updated" && row.entity_state.as_deref() == Some("pending") {
+                        return None;
+                    }
+                    Some(("Orchestrator eingereiht", "Orchestrator prüft", "Orchestrator-Lauf abgeschlossen", "Orchestrator-Lauf fehlgeschlagen"))
+                }
                 Some("reviewer") => Some(("Reviewer eingereiht", "Reviewer prüft", "Reviewer-Lauf abgeschlossen", "Reviewer-Lauf fehlgeschlagen")),
                 Some(APPROVED_PUBLICATION_ROLE) => Some(git_merge_labels()),
                 Some(MERGER_ROLE) if row.direct_merge == Some(true) => Some(git_merge_labels()),
@@ -400,6 +407,27 @@ mod tests {
             log: None,
             title_runner: None,
             title_routing_reason: None,
+        }
+    }
+
+    #[test]
+    fn stateless_orchestrator_history_reports_each_enqueue_once() {
+        for role in ["orchestrator", "orchestrator-question"] {
+            let mut row = history_row();
+            row.agent_role = Some(role.into());
+            row.entity_state = Some("pending".into());
+            row.kind = "command.created".into();
+            assert_eq!(summarize(&row), Some(("Orchestrator eingereiht".into(), TaskHistoryLevel::Info)));
+
+            row.kind = "command.updated".into();
+            assert!(summarize(&row).is_none());
+
+            row.entity_state = Some("accepted".into());
+            assert_eq!(summarize(&row), Some(("Orchestrator prüft".into(), TaskHistoryLevel::Info)));
+            row.entity_state = Some("succeeded".into());
+            assert_eq!(summarize(&row), Some(("Orchestrator-Lauf abgeschlossen".into(), TaskHistoryLevel::Success)));
+            row.entity_state = Some("failed".into());
+            assert_eq!(summarize(&row), Some(("Orchestrator-Lauf fehlgeschlagen".into(), TaskHistoryLevel::Error)));
         }
     }
 
