@@ -1,4 +1,8 @@
 <resources>
+    <string name="project_agent_steerable">Accepts direct prompts</string>
+    <string name="project_agent_direct_description">Shows this project’s Directs.</string>
+    <string name="project_agent_ready">Ready</string>
+    <string name="project_agent_offline">Offline</string>
     <string name="milestone_queued">Queued</string>
     <string name="milestone_implemented">Implemented</string>
     <string name="milestone_reviewed">Reviewed</string>

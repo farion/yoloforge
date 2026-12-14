@@ -1,4 +1,4 @@
-use crate::{app::{AMBER, App, BLUE, GREEN, MUTED, PURPLE, RED}, backend::Failure, conversation, design};
+use crate::{app::{AMBER, App, BLUE, GREEN, MUTED, PURPLE, RED}, backend::Failure, conversation, design, model::Page};
 use egui_phosphor::regular as icons;
 use factory_core::{CommandId, ProjectId, RequestId, TicketId};
 use factory_protocol::{project_agents::{AgentSession, DeleteSessions, ProjectAgents}, TaskHistoryPage};
@@ -13,6 +13,7 @@ const ROLES: &[Role] = &[
     ("memorizer", "Memorizer", icons::TRAY, || crate::tr!("Speichert wiederverwendbare Erkenntnisse.")),
     ("supervisor", "Supervisor", icons::PULSE, || crate::tr!("Prüft laufende Arbeit auf Blockaden.")),
     ("engineer", "Engineer", icons::GEAR, || crate::tr!("Betreut Projektprüfungen und Releases.")),
+    ("direct", "Direct", icons::TERMINAL_WINDOW, || crate::tr!("Zeigt die Directs dieses Projekts.")),
 ];
 
 #[derive(Default)]
@@ -123,12 +124,15 @@ fn agents_dashboard_distinguishes_loading_from_a_failed_request() {
 
 fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: bool) -> egui::Response {
     let (key, name, icon, description) = role;
+    let steerable = factory_core::factory_agent_name(key).is_none();
     let assignments = view.data.as_ref().and_then(|data| match key {
         "implementer" => Some(&data.implementer),
         "reviewer" => Some(&data.reviewer),
         _ => None,
     });
     let (state, color, working) = match &view.data {
+        _ if key == "direct" => if online { (crate::tr!("Bereit").into(), GREEN, false) }
+            else { (crate::tr!("Offline").into(), MUTED, false) },
         Some(data) => {
             if let Some(assignments) = assignments {
                 let count = assignments.len();
@@ -160,8 +164,19 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
                 } else { text_color };
                 let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(18.0), icon_color);
                 ui.painter().galley(rect.center() - glyph.mesh_bounds.center().to_vec2(), glyph, icon_color);
-                ui.add(egui::Label::new(egui::RichText::new(name).size(design::LIST_CARD_TITLE_SIZE + 2.0).strong())
+                let title = |ui: &mut egui::Ui| ui.add(egui::Label::new(egui::RichText::new(name).size(design::LIST_CARD_TITLE_SIZE + 2.0).strong())
                     .truncate().selectable(false).show_tooltip_when_elided(false)).on_hover_text(name);
+                if steerable {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (rect, marker) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                        let glyph = ui.painter().layout_no_wrap(icons::KEYBOARD.into(), egui::FontId::proportional(18.0), text_color);
+                        ui.painter().galley(rect.center() - glyph.mesh_bounds.center().to_vec2(), glyph, text_color);
+                        marker.on_hover_text(crate::tr!("Direkt steuerbar"));
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), title);
+                    });
+                } else {
+                    title(ui);
+                }
             });
             design::IntentCardPill::status(ui, "", &state, color, None, ui.available_width()).show(ui);
             ui.add(egui::Label::new(egui::RichText::new(description).size(design::LIST_CARD_DETAIL_SIZE).color(MUTED))
@@ -176,7 +191,8 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
             }
         })
     }).inner;
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), name));
+    let label = if steerable { format!("{name} · {}", crate::tr!("Direkt steuerbar")) } else { name.into() };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
     response
 }
 
@@ -294,7 +310,9 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(8.0);
         }
     });
-    if let Some(role) = open {
+    if open == Some("direct") {
+        app.set_page(Page::Sessions);
+    } else if let Some(role) = open {
         let session = app.agents.data.as_ref().and_then(|d| d.sessions.iter().find(|s| s.role == role)).cloned();
         if let Some(session) = session { open_session(app, project, role, &session); }
         else if role == "merger" { crate::project_merger_view::open(app, project); }
