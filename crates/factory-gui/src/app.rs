@@ -2644,7 +2644,7 @@ impl App {
                             if let Some(command) = s.commands.iter().find(|c| Some(c.id) == direct.current_command_id
                                 && c.kind == CommandKind::RunAgent && crate::directs::prompt_received(c)) {
                                 if !old.commands.iter().any(|c| c.id == command.id && crate::directs::prompt_received(c)) {
-                                    eprintln!("direct_start event=visible client=desktop command={} at_ms={}", command.id, crate::overview::now_ms());
+                                    eprintln!("direct_start event=marker_blue client=desktop command={} at_ms={}", command.id, crate::overview::now_ms());
                                 }
                             }
                         }

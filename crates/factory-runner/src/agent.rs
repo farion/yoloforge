@@ -1102,7 +1102,7 @@ async fn advance(
             // message now, so a running turn needn't wait for another Runner poll.
             if let Some(message) = client.message(&session_id, &message_id).await? {
                 validate_projected_prompt(&message, &prompt, spec)?;
-                crate::startup::log_delivery(&command, &message);
+                crate::startup::report_delivery(&mut record.command, &message, factory).await?;
                 return Ok(progress(&command, AgentPhase::Running, "OpenCode received the prompt"));
             }
             return Ok(progress(&command, AgentPhase::Starting, factory_protocol::directs::PROMPT_DELIVERY_WAIT));
@@ -1123,7 +1123,7 @@ async fn advance(
     let mut prompt_queued = false;
     let admitted = if let Some(message) = &message {
         validate_projected_prompt(message, execution.input_prompt.as_deref().unwrap_or(&spec.prompt), spec)?;
-        crate::startup::log_delivery(&command, message);
+        crate::startup::report_delivery(&mut record.command, message, factory).await?;
         true
     } else {
         let inbox = client.session_items(&session_id, "inbox").await?;

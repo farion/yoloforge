@@ -6,6 +6,7 @@ use factory_protocol::{client::FactoryClient, directs::{DirectWorktreeDiscard, R
 
 pub(crate) async fn step(client: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<()> {
     let Some(job) = client.pending_direct_discard(args.id, registration).await? else { return Ok(()); };
+    let Some(_claim) = journal.claim_record(job.prepare_id)? else { return Ok(()); };
     let outcome=discard(client,journal,args,registration,&job).await;
     ensure!(client.report_direct_discard(args.id,registration,job.request_id,outcome.is_ok()).await?, "Missing Direct discard receipt");
     outcome
