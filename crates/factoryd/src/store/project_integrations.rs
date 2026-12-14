@@ -679,6 +679,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stateless_failed_candidate_keeps_submission_identity_even_if_already_submitted() {
+        let original = "a".repeat(40);
+        let failed = "b".repeat(40);
+        let mut row: wire::Integration = serde_json::from_value(serde_json::json!({
+            "sequence": 698, "source": "desktop/client", "oid": original,
+            "status": "proposed", "base": "c".repeat(40), "resolution": failed
+        })).unwrap();
+        let receipts = std::collections::BTreeSet::from([
+            (row.source.clone(), original.clone()), (row.source.clone(), failed.clone())
+        ]);
+        for state in [Status::Conflict, Status::Queued, Status::Proposed] {
+            row.status = state;
+            assert_eq!(repair_source(&row), failed);
+            assert_eq!(row.oid, original);
+            assert!(receipts.contains(&(row.source.clone(), row.oid.clone())));
+        }
+        row.resolution = None;
+        assert_eq!(repair_source(&row), original);
+        // Both failure paths use the same assignments. Neither can overwrite
+        // the immutable receipt nor discard the exact failed candidate.
+        assert!(!REPAIR_CONFLICT_SET.contains("oid"));
+        let migration = include_str!("../../postgres/118_integration_candidate_identity.sql");
+        assert!(migration.contains("status <> 'proposed' OR resolution_oid IS NOT NULL"));
+        assert!(migration.contains("status <> 'integrated' OR resolution_oid IS NULL"));
+        assert!(!migration.contains("UNIQUE"));
+    }
+
+    #[test]
     fn stateless_queue_combines_real_git_branches_without_advancing_main() {
         let directory=tempfile::tempdir().unwrap();
         let repo=directory.path();
