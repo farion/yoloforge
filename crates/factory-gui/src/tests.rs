@@ -4223,7 +4223,7 @@ fn agent_session_actions_are_in_the_top_right_header() {
     let _ = draw(&mut app, 1100.0, vec![]);
     let _ = draw(&mut app, 1100.0, click_events(delete().0.center()));
     assert!(text(draw(&mut app, 1100.0, vec![])).iter().any(|label| {
-        label == crate::tr!("Beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Laufende Arbeit und Intent-Logs bleiben erhalten.")
+        label == crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.")
     }));
 }
 

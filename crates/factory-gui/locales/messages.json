@@ -647,7 +647,7 @@
   "Sessions auswählen": ["Sessions auswählen", "Choose a session"],
   "Alte Sessions löschen": ["Alte Sessions löschen", "Delete old sessions"],
   "{} Sessions warten auf Löschung": ["{} Sessions warten auf Löschung", "{} sessions awaiting deletion"],
-  "Beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Laufende Arbeit und Intent-Logs bleiben erhalten.": ["Beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Laufende Arbeit und Intent-Logs bleiben erhalten.", "Finished OpenCode sessions for this role will be permanently deleted. Active work and intent logs are kept."],
+  "Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.": ["Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.", "Older finished OpenCode sessions for this role will be permanently deleted. The current session, active work and Intent logs are kept."],
   "Alle Rollen": ["Alle Rollen", "All roles"],
   "Keine passende Projektaktivität": ["Keine passende Projektaktivität", "No matching project activity"],
   "Laufdetails …": ["Laufdetails …", "Run details …"],

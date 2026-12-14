@@ -467,7 +467,7 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
     if app.agents.confirm_cleanup {
         let modal = egui::Modal::new(egui::Id::new("project-agent-session-cleanup")).show(ui.ctx(), |ui| {
             ui.heading(crate::tr!("Alte Sessions löschen"));
-            ui.label(crate::tr!("Beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Laufende Arbeit und Intent-Logs bleiben erhalten."));
+            ui.label(crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."));
             ui.horizontal(|ui| (ui.button(crate::tr!("Abbrechen")).clicked(), ui.button(crate::tr!("Löschen")).clicked())).inner
         });
         if modal.should_close() || modal.inner.0 || modal.inner.1 { app.agents.confirm_cleanup = false; }

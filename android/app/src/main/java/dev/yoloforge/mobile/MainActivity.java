@@ -2409,7 +2409,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 (dialog,index)->{dialog.dismiss();openAgentSession(project,role,name,sessions.get(index),sessions);})
             .setNegativeButton("Schließen",null).show());
         ImageButton delete=iconButton(header,R.drawable.ic_trash,"Alte Sessions löschen",()->new AlertDialog.Builder(this).setTitle("Alte Sessions löschen")
-            .setMessage("Beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Laufende Arbeit und Intent-Logs bleiben erhalten.")
+            .setMessage("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",(dialog,which)->{
                 try{write("/v1/projects/"+project+"/agents/"+role+"/cleanup",newRequest());}
                 catch(Exception failure){toast("Löschauftrag konnte nicht gespeichert werden.");}
@@ -2417,6 +2417,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         boolean enabled=online&&sessions.size()>1&&List.of("succeeded","failed").contains(sessions.get(0).optString("state"));
         delete.setEnabled(enabled);
         delete.setAlpha(enabled?1f:.5f);
+    }
+    private void loadEngineerSessionActions(LinearLayout header,String project,String root){
+        if(!online||root.isEmpty())return;
+        int started=generation;
+        background(()->{
+            try{
+                JSONObject data=api().request("GET","/v1/projects/"+project+"/agents",null);
+                List<JSONObject> sessions=records(data.optJSONArray("sessions")).stream()
+                    .filter(s->"engineer".equals(s.optString("role"))).collect(java.util.stream.Collectors.toList());
+                JSONObject current=sessions.stream().filter(s->root.equals(s.optString("root"))).findFirst().orElse(null);
+                ui(()->{if(generation==started&&current!=null)addAgentSessionActions(header,project,"engineer","Engineer",current,sessions);});
+            }catch(Exception failure){ui(()->{if(generation==started)reportReadFailure(failure,"Engineer-Sessions konnten nicht geladen werden.");});}
+        });
     }
     private void openIntentIntegration(JSONObject ticket,Runnable back){
         IntentFlow.PhaseTab phase=new IntentFlow(snapshot).integrationTab(ticket);
@@ -3685,6 +3698,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LiveConversation live=new LiveConversation(null,id,this::showSection,transcript,true);
         bindSessionMenu(header,live);
         if(agentActions!=null)agentActions.accept(header);
+        else if(agent)loadEngineerSessionActions(header,direct.optString("project_id"),IntentFlow.field(direct,"root_command_id"));
         if(!agent)live.directTrash=iconButton(header,R.drawable.ic_trash,"Direct löschen",()->{
             if(live.direct!=null)compactConfirmation("Direct löschen",
                 "Diesen Direct löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten.","Löschen",()->{
