@@ -1,5 +1,6 @@
 use crate::{app::{App, AMBER, BLUE, MUTED, PURPLE, RED}, design, dialogs::{Dialog,TaskDialog}, model::*};
 use factory_core::*;
+use factory_protocol::desktop_reads::{self, DirectsAttention, NavigationCounts};
 use factory_protocol::{directs::*, models::ModelSelection, AnswerQuestion, Snapshot};
 use serde_json::json;
 
@@ -42,6 +43,28 @@ pub(crate) fn card_title<'a>(s: &'a Snapshot, direct: &Direct) -> &'a str {
 
 pub(crate) fn activity(label: &'static str, color: egui::Color32, working: bool) -> design::SessionTabStatus {
     design::SessionTabStatus { label: Some(label), glyph: design::labeled_status_icon(label, color), color, working }
+}
+
+pub(crate) fn navigation_indicator(s: &Snapshot, project: ProjectId, online: bool,
+    counts: Option<&NavigationCounts>) -> Option<design::RowIndicator> {
+    if !online { return None; }
+    let attention = if server_supports(s, desktop_reads::CAPABILITY) {
+        counts.filter(|n| n.project_id == project)?.directs_attention?
+    } else {
+        DirectsAttention::summarize(s.directs.iter()
+            .filter(|d| d.project_id == project && !d.release_agent && d.state != DirectState::Archived)
+            .map(|d| {
+                let status = status(s, d, true, false, false);
+                if status.working { DirectsAttention::Working }
+                else if status.label == Some(crate::tr!("Eingabe nötig")) { DirectsAttention::NeedsInput }
+                else { DirectsAttention::Idle }
+            }))
+    };
+    match attention {
+        DirectsAttention::NeedsInput => Some(design::RowIndicator::Status(egui_phosphor::regular::QUESTION, AMBER, crate::tr!("Eingabe nötig"))),
+        DirectsAttention::Working => Some(design::RowIndicator::Activity(BLUE, crate::tr!("Arbeitende Sessions"))),
+        DirectsAttention::Idle => None,
+    }
 }
 
 pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
@@ -391,7 +414,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sessions_badge_counts_working_manual_sessions_only_in_their_project() {
+    fn legacy_directs_indicator_prioritizes_input_in_the_selected_project() {
         let mut app = crate::tests::fixture();
         let project = app.settings.project.unwrap();
         let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -408,13 +431,18 @@ mod tests {
         };
         s.directs.extend([
             manual.clone(),
-            Direct { id: CommandId::new(), state: DirectState::Archived, ..manual.clone() },
-            Direct { id: CommandId::new(), project_id: ProjectId::new(), ..manual },
+            Direct { id: CommandId::new(), state: DirectState::Archived, current_command_id: None, ..manual.clone() },
+            Direct { id: CommandId::new(), project_id: ProjectId::new(), current_command_id: None, ..manual.clone() },
+            Direct { id: CommandId::new(), release_agent: true, current_command_id: None, ..manual.clone() },
         ]);
-        let badges = |s: &Snapshot| crate::views::project_navigation_badges(s, project, Page::Sessions).0;
-        assert_eq!(badges(s), [(1, crate::app::BLUE)]);
+        let indicator = |s: &Snapshot| navigation_indicator(s, project, true, None);
+        assert!(matches!(indicator(s), Some(design::RowIndicator::Activity(BLUE, _))));
+        s.directs.push(Direct { id: CommandId::new(), current_command_id: None, ..manual });
+        assert!(matches!(indicator(s), Some(design::RowIndicator::Status(_, AMBER, _))));
+        s.directs.pop();
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
-        assert!(badges(s).is_empty());
+        assert!(matches!(indicator(s), Some(design::RowIndicator::Status(_, AMBER, _))));
+        assert!(navigation_indicator(s, project, false, None).is_none());
     }
 
     #[test]

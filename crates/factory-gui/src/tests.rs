@@ -3805,6 +3805,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
 #[test]
 fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
     use crate::app::{BLUE,MUTED};
+    use factory_protocol::desktop_reads::DirectsAttention;
     for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
         let mut app=fixture();
         let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3815,25 +3816,38 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             overview_waiting_acceptance: false,
             project_id:project,intents:123,drafts:4,
             sync_attention:true,working_sessions:9,activity_working:2,activity_open:1,working_agents:Some(5),
+            directs_attention:Some(DirectsAttention::NeedsInput),
         });
         let ctx=app.backend.context().clone();
         for (page,search) in [(Page::Overview,""),(Page::Tasks,"unmatched"),
             (Page::Sessions,""),(Page::ProjectActivity,"")] {
             app.set_page(page);
             app.query=search.into();
+            let working = page == Page::Sessions;
+            app.navigation_counts.as_mut().unwrap().directs_attention = Some(
+                if working { DirectsAttention::Working } else { DirectsAttention::NeedsInput });
             let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
             // Deliberately unrelated list pages, including an empty search.
             if page!=Page::Overview {s.tickets.clear();s.commands.clear();s.questions.clear();}
-            for _ in 0..3 {
-                let _=ctx.run(egui::RawInput {
+            let draw = |app: &mut App| ctx.run(egui::RawInput {
                     screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                    time: Some(0.7),
                     ..Default::default()
                 },|ctx|app.draw_shell(ctx));
-            }
+            for _ in 0..2 { let _ = draw(&mut app); }
+            let output = draw(&mut app);
             let badges=|page|ctx.data(|d|d.get_temp::<Vec<(usize,egui::Color32)>>(
                 egui::Id::new(("test-project-navigation-badges",page)))).unwrap();
             assert_eq!(badges(Page::Tasks),vec![(123,BLUE),(4,MUTED)]);
-            assert_eq!(badges(Page::Sessions),vec![(9,BLUE)]);
+            let (row, plus) = ctx.data(|d| (
+                d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap(),
+                d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neue manuelle Session")))).unwrap(),
+            ));
+            let glyph = if working { egui_phosphor::regular::GEAR_SIX } else { egui_phosphor::regular::QUESTION };
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.job.text == glyph && (text.angle != 0.0) == working
+                    && row.contains_rect(text.visual_bounding_rect())
+                    && text.visual_bounding_rect().right() < plus.left())));
             assert_eq!(badges(Page::ProjectActivity),vec![(5,BLUE)]);
             assert_eq!(ctx.data(|d| d.get_temp::<Option<crate::overview::FactoryAttention>>(
                 egui::Id::new("test-overview-navigation-attention"))).flatten(),

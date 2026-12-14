@@ -1184,8 +1184,11 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
     let gate = app.snapshot_work.clone();
     match gate.run(move || {
         let mut query=query;
+        let online = app.registry.blocking_read().entries.iter()
+            .filter(|(_, entry)| ConnectionState::from_age(entry.seen.elapsed()) == ConnectionState::Online)
+            .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
         loop {
-        let read = match app.store.desktop_view(&query) {
+        let read = match app.store.desktop_view_with_online(&query, &online) {
             Ok(value) => value, Err(error) => return db_error(error,RequestId::new()),
         };
         let mut snapshot = snapshot_value(&app,read.snapshot,true);

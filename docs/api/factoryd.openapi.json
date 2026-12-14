@@ -35461,6 +35461,15 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },
+      "protocol.desktop_reads.DirectsAttention": {
+        "type": "string",
+        "enum": [
+          "idle",
+          "working",
+          "needs_input"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
       "protocol.desktop_reads.IntentContext": {
         "type": "object",
         "properties": {
@@ -35918,6 +35927,16 @@
               {
                 "type": "integer",
                 "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "directs_attention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.desktop_reads.DirectsAttention"
               },
               {
                 "type": "null"

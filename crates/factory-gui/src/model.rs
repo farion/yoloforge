@@ -636,16 +636,6 @@ fn session_status_with_answer_hint(s: &Snapshot, c: &RunnerCommand, use_phase_hi
     command_status(c)
 }
 
-pub fn working_session_command(s: &Snapshot, root: CommandId, selected: Option<CommandId>) -> Option<CommandId> {
-    let latest = s.commands.iter().rev().find(|c| c.kind == CommandKind::RunAgent
-        && c.session_root() == root && selected.is_none_or(|id| id == c.id));
-    latest.filter(|c| {
-        c.state == CommandState::Accepted
-            && c.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing))
-            && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung"), crate::tr!("Wird abgeschlossen")].contains(&session_status(s, c))
-    }).map(|c| c.id)
-}
-
 #[cfg(test)]
 pub fn question_groups(
     s: &Snapshot,

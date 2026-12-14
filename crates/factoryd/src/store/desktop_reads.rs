@@ -123,7 +123,12 @@ pub struct DesktopRead {
 }
 
 impl Store {
-    pub fn desktop_view(&self, query: &ViewQuery) -> Result<DesktopRead> {
+    #[cfg(test)]
+    fn desktop_view(&self, query: &ViewQuery) -> Result<DesktopRead> {
+        self.desktop_view_with_online(query, &[])
+    }
+
+    pub fn desktop_view_with_online(&self, query: &ViewQuery, online: &[String]) -> Result<DesktopRead> {
         let mut timing = DbTiming::new("desktop_view");
         if query.q.chars().count()>1024 || query.q.contains('\0')
             || query.page_size.is_some_and(|size|size==0 || size>PAGE_SIZE)
@@ -181,7 +186,7 @@ impl Store {
                 }).collect::<pg::Result<Vec<_>>>()?;
             navigation=query.navigation_project.or(query.project)
                 .map(|project| navigation_counts(&db,project,query.overview_project,
-                    query.overview_project.and_then(|id| project_picker.get(&id)))).transpose()?;
+                     query.overview_project.and_then(|id| project_picker.get(&id)), online)).transpose()?;
         }
         let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"infrastructure"))
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
@@ -596,7 +601,7 @@ impl Store {
 }
 
 fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Option<ProjectId>,
-    picker_entry: Option<&ProjectPickerEntry>) -> Result<NavigationCounts> {
+    picker_entry: Option<&ProjectPickerEntry>, online: &[String]) -> Result<NavigationCounts> {
     let (intents,drafts)=db.query_row(&format!(
         "SELECT count(*) FILTER(WHERE bucket='active'),count(*) FILTER(WHERE bucket='draft')
          FROM (SELECT {BUCKET_SQL} AS bucket FROM tickets t
@@ -627,6 +632,7 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
     result.activity_working=activity_working;
     result.activity_open=activity_open;
     result.working_agents=Some(super::project_agents::working_count(db, project)?);
+    result.directs_attention=Some(directs_attention(db, project, online)?);
     if let Some(entry) = picker_entry {
         result.overview_attention = entry.overview_attention;
         result.overview_waiting_acceptance = entry.overview_waiting_acceptance;
@@ -641,6 +647,88 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
         [overview_project.map(|id| id.to_string())], |r| r.get(0))?;
     (result.overview_attention, result.overview_waiting_acceptance) = overview_attention_from_rank(rank);
     Ok(result)
+}
+
+fn directs_attention(db: &Connection, project: ProjectId, online: &[String]) -> Result<DirectsAttention> {
+    // Read only the current turn of each open manual Direct. Historical turns,
+    // releases and the current list page cannot affect project navigation.
+    let mut stmt = db.prepare("SELECT c.state, progress.phase, d.current_command_id IS NULL,
+        d.root_command_id IS NULL,
+        d.preparation_failed OR (c.state='pending' AND p.paused) IS TRUE
+            OR EXISTS (SELECT 1 FROM session_closures sc WHERE sc.root_command_id=d.root_command_id)
+            OR EXISTS (SELECT 1 FROM runtime_terminations rt WHERE rt.command_id=c.id)
+            OR EXISTS (SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id
+                AND control.state<>'released') AS blocked,
+        COALESCE(c.runner_id=$3 OR c.runner_id=ANY($2::text[]),false) AS online,
+        EXISTS (SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
+            AND NOT (q.state='pending' AND q.orchestration_note=$4)
+            AND NOT EXISTS (SELECT 1 FROM question_native n WHERE n.question_id=q.id
+                AND n.permission_action=convert_to($5,'UTF8'))) AS needs_input,
+        EXISTS (SELECT 1 FROM questions q WHERE q.command_id=c.id) AS has_questions
+        FROM directs d JOIN active_projects p ON p.id=d.project_id
+        LEFT JOIN commands c ON c.id=d.current_command_id
+        LEFT JOIN command_progress progress ON progress.command_id=c.id
+        WHERE d.project_id=$1 AND NOT d.deleted AND NOT d.release_agent AND d.state<>'archived'")?;
+    let statuses = stmt.query_map(params![project.to_string(), online.to_vec(), FACTORY_EXECUTOR_ID,
+        QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION], |row| {
+        Ok(DirectTurn {
+            state: row.get(0)?, phase: row.get(1)?, no_turn: row.get(2)?, preparing: row.get(3)?,
+            blocked: row.get(4)?, online: row.get(5)?, needs_input: row.get(6)?, has_questions: row.get(7)?,
+        }.attention())
+    })?.collect::<pg::Result<Vec<_>>>()?;
+    Ok(DirectsAttention::summarize(statuses))
+}
+
+#[derive(Default)]
+struct DirectTurn {
+    state: Option<String>,
+    phase: Option<String>,
+    no_turn: bool,
+    preparing: bool,
+    blocked: bool,
+    online: bool,
+    needs_input: bool,
+    has_questions: bool,
+}
+
+impl DirectTurn {
+    fn attention(&self) -> DirectsAttention {
+        use DirectsAttention::*;
+        let state = self.state.as_deref();
+        let phase = self.phase.as_deref();
+        if self.blocked || state == Some("failed") || matches!(phase, Some("failed" | "interrupted")) {
+            return Idle;
+        }
+        if self.no_turn || self.needs_input && phase != Some("finalizing")
+            || !self.preparing && (state == Some("succeeded") || phase == Some("succeeded"))
+            || state == Some("accepted") && phase == Some("waiting_input") && !self.has_questions {
+            return NeedsInput;
+        }
+        if self.online && (state == Some("pending") || self.preparing && state == Some("succeeded")
+            || state == Some("accepted") && matches!(phase, None | Some("starting" | "running" | "finalizing"))) {
+            Working
+        } else {
+            Idle
+        }
+    }
+}
+
+#[test]
+fn stateless_directs_navigation_attention() {
+    use DirectsAttention::*;
+    let running = DirectTurn { state: Some("accepted".into()), phase: Some("running".into()), online: true, ..Default::default() };
+    let question = DirectTurn { needs_input: true, ..Default::default() };
+    let empty = DirectTurn { no_turn: true, ..Default::default() };
+    let finished = DirectTurn { state: Some("succeeded".into()), ..Default::default() };
+    assert_eq!(DirectsAttention::summarize([]), Idle);
+    assert_eq!(DirectsAttention::summarize([running.attention()]), Working);
+    for turn in [question, empty, finished, DirectTurn { phase: Some("waiting_input".into()), ..running }] {
+        assert_eq!(DirectsAttention::summarize([Working, turn.attention()]), NeedsInput);
+    }
+    assert_eq!(DirectTurn { phase: Some("waiting_input".into()), has_questions: true, ..Default::default() }.attention(), Idle);
+    assert_eq!(DirectsAttention::summarize([Working, Idle]), Idle);
+    assert_eq!(DirectTurn { state: Some("accepted".into()), ..Default::default() }.attention(), Idle);
+    assert_eq!(DirectTurn { no_turn: true, blocked: true, ..Default::default() }.attention(), Idle);
 }
 
 const OVERVIEW_ACCEPTANCE_RANK: i32 = 3;
@@ -1078,7 +1166,7 @@ mod tests {
                 requested_session:None,prompt:"Unsent draft".into(),images:vec![],
             },
         }).unwrap();
-        let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,working_agents:Some(0),
+        let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,working_agents:Some(0),directs_attention:Some(DirectsAttention::Idle),
             overview_attention:Some(OverviewAttention::Waiting),..Default::default()};
         for (view,filter,search,bucket) in [
             ("overview",None,"",Bucket::Active),
