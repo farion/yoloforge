@@ -64,8 +64,8 @@ fn claude_agent_login_problem(value: &serde_json::Value) -> Result<Option<String
     let integrations = value["data"].as_array().context("OpenCode-Integrationsliste ohne data")?;
     Ok(integrations.iter().filter(|integration| integration["id"] == "claude-agent")
         .flat_map(|integration| integration["connections"].as_array().into_iter().flatten())
-        .find_map(|connection| connection["status"]["status"].as_str()
-            .map(|status| connection["status"]["message"].as_str().unwrap_or(status).to_owned())))
+        .find(|connection| connection["status"]["status"] == "needs_auth")
+        .map(|connection| connection["status"]["message"].as_str().unwrap_or("needs_auth").to_owned()))
 }
 
 #[test]
@@ -73,6 +73,8 @@ fn claude_agent_login_problem_reports_only_unauthenticated_references() {
     let missing = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c",
         "status":{"status":"needs_auth","message":"Claude Code is not logged in."}}]}]});
     assert_eq!(claude_agent_login_problem(&missing).unwrap().as_deref(), Some("Claude Code is not logged in."));
+    let healthy = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c","status":{"status":"connected"}}]}]});
+    assert_eq!(claude_agent_login_problem(&healthy).unwrap(), None);
     let ready = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c"}]},
         {"id":"openai","connections":[{"id":"o","status":{"status":"needs_auth","message":"x"}}]}]});
     assert_eq!(claude_agent_login_problem(&ready).unwrap(), None);

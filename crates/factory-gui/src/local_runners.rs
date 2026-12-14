@@ -51,7 +51,9 @@ pub enum Action {
     Restore,
     Remove(RunnerId),
     RemoveRemote(RunnerId),
-    Restart { id: RunnerId, recovery_start: bool },
+    /// `claude_login` carries the user's consent to use that Claude Code login; it is recorded only
+    /// once the old process is gone, so a rejected restart leaves the settings untouched.
+    Restart { id: RunnerId, recovery_start: bool, claude_login: Option<PathBuf> },
 }
 pub struct Report {
     pub runners: Option<Vec<LocalRunner>>,
@@ -137,12 +139,6 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     factory_platform::sync_dir(dir)?;
     Ok(())
 }
-/// Records the user's explicit consent that this desktop runner may use their existing Claude Code
-/// login. Only the login folder is written; the runner reads it after its next start.
-pub fn allow_claude_agent(runner: &LocalRunner, login: &Path) -> Result<()> {
-    allow_claude_agent_in(&runner.root()?.join("managed-opencode.json"), login)
-}
-
 fn allow_claude_agent_in(settings: &Path, login: &Path) -> Result<()> {
     ensure!(login.is_absolute(), crate::tr!("Der Ordner der Claude-Anmeldung muss absolut sein."));
     let mut value: serde_json::Value = serde_json::from_slice(&fs::read(settings)?)?;
@@ -638,7 +634,7 @@ async fn wait_for_journal_release(root: &Path) -> Result<()> {
     bail!("{}", crate::tr!("Runner-Journal ist noch belegt; kein zweiter Runner gestartet"))
 }
 
-async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: bool) -> Result<()> {
+async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: bool, claude_login: Option<&Path>) -> Result<()> {
     ensure!(!runner.removing, crate::tr!("Dieser Runner wird gerade entfernt"));
     let root = runner.root()?;
     // Validate all local prerequisites before stopping an existing process.
@@ -659,6 +655,9 @@ async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: b
         let request = runner.restarting.context(crate::tr!("Neustartauftrag fehlt"))?;
         client.hold_runner_restart(runner.id, request).await?;
         stop(runner).await?;
+    }
+    if let Some(login) = claude_login {
+        allow_claude_agent_in(&root.join("managed-opencode.json"), login)?;
     }
     if root.join("runner.lock").exists() { wait_for_journal_release(&root).await?; }
     let instance = InstanceId::new();
@@ -846,14 +845,14 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                 )
             }
             Action::RemoveRemote(_) => unreachable!(),
-            Action::Restart { id, recovery_start } => {
+            Action::Restart { id, recovery_start, claude_login } => {
                 let index = runners.iter().position(|r| r.id == id && r.visible(server))
                     .context(crate::tr!("Dieser Runner wird nicht von der GUI verwaltet"))?;
                 if !recovery_start && runners[index].restarting.is_none() {
                     runners[index].restarting = Some(RequestId::new());
                     atomic_json(&catalog, &runners)?;
                 }
-                restart(client, &runners[index], recovery_start).await?;
+                restart(client, &runners[index], recovery_start, claude_login.as_deref()).await?;
                 runners[index].restarting = None;
                 atomic_json(&catalog, &runners)?;
                 Some(crate::tr!("Lokaler Runner neu gestartet und bestätigt.").into())
@@ -869,7 +868,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                         if runners[index].removing {
                             remove(client, &mut runners, index, &catalog).await
                         } else if runners[index].restarting.is_some() {
-                            restart(client, &runners[index], false).await?;
+                            restart(client, &runners[index], false, None).await?;
                             runners[index].restarting = None;
                             atomic_json(&catalog, &runners)
                         } else {
@@ -1003,7 +1002,7 @@ pub async fn ensure_builtin(client: &FactoryClient, server: &str, root: &Path) -
         crate::tr!("Entfernen des lokalen Runners zuerst abschließen")
     );
     if runners[index].restarting.is_some() {
-        restart(client, &runners[index], false).await?;
+        restart(client, &runners[index], false, None).await?;
         runners[index].restarting = None;
         atomic_json(&dir.join("local-runners.json"), &runners)?;
         return Ok(());
