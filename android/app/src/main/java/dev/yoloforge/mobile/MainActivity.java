@@ -37,7 +37,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final Runnable eventRefresh=this::refreshFromEvents;
     private LinearLayout releasesMenuRow;
     private TextView agentsMenuBadge;
-    private TextView currentIntentsMenuBadge,draftIntentsMenuBadge;
+    private TextView draftIntentsMenuBadge;
     private ImageView directsMenuIndicator;
     private boolean releaseMenuRunning;
     private SignInAttempt signInAttempt;
@@ -612,12 +612,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         directsMenuIndicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         directsRow.addView(directsMenuIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
         renderDirectsMenu(snapshot.optJSONObject("_navigation"));
-        navigationAddButton(directsRow,"Neuer Chat",!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,this::createDirect);
+        navigationAddButton(directsRow,"+ Chat",!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,this::createDirect);
         LinearLayout intentsRow=navigationRow(rows,R.drawable.ic_list_checks,"Intents",selectedSection==Section.INTENTS,0,BLUE,this::project);
-        currentIntentsMenuBadge=addIntentMenuBadge(intentsRow,BLUE);
-        draftIntentsMenuBadge=addIntentMenuBadge(intentsRow,MUTED);
+        draftIntentsMenuBadge=pill(this,"",MUTED);
+        draftIntentsMenuBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams badgeParams=new LinearLayout.LayoutParams(-2,-2);
+        badgeParams.setMarginEnd(dp(6));intentsRow.addView(draftIntentsMenuBadge,badgeParams);
         renderIntentsMenu(snapshot.optJSONObject("_navigation"));
-        navigationAddButton(intentsRow,"Neuer Intent",project==null?"Wähle zuerst ein Projekt aus.":null,this::compose);
+        navigationAddButton(intentsRow,"+ Intent",project==null?"Wähle zuerst ein Projekt aus.":null,this::compose);
         LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",selectedSection==Section.OVERVIEW,0,AMBER,this::overview);
         actionAvailability(overviewRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Overview");
         overviewIndicator(flow,overviewRow);
@@ -657,29 +659,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         addConnectionMenuRow(rows);
     }
     private void navigationAddButton(LinearLayout row,String label,String blocked,Runnable action){
-        ImageButton button=iconButton(row,R.drawable.ic_plus,label,()->{closeFlyout();action.run();});
+        Button button=FactoryStyle.button(this,label,true);
         button.setBackground(FactoryStyle.navigationActionBackground(this));
+        button.setPaddingRelative(dp(4),0,dp(4),0);
+        truncate(button);
+        button.setOnClickListener(v->{closeFlyout();action.run();});
+        row.addView(button,new LinearLayout.LayoutParams(dp(88),dp(44)));
         actionAvailability(button,blocked,label);
     }
-    private TextView addIntentMenuBadge(LinearLayout row,int color){
-        TextView badge=pill(this,"",color);
-        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
-        params.setMarginEnd(dp(6));row.addView(badge,params);
-        return badge;
-    }
     private void renderIntentsMenu(JSONObject navigation){
-        if(currentIntentsMenuBadge==null)return;
-        var counts=new IntentFlow(snapshot).intentMenuCounts(projectId,online,navigation);
-        renderIntentMenuBadge(currentIntentsMenuBadge,counts.current());
-        renderIntentMenuBadge(draftIntentsMenuBadge,counts.drafts());
+        if(draftIntentsMenuBadge==null)return;
+        int drafts=new IntentFlow(snapshot).intentMenuDraftCount(projectId,online,navigation);
+        draftIntentsMenuBadge.setVisibility(drafts>0?View.VISIBLE:View.GONE);
+        if(drafts>0)draftIntentsMenuBadge.setText(Integer.toString(drafts));
         if(android.os.Build.VERSION.SDK_INT>=30)
-            ((View)currentIntentsMenuBadge.getParent()).setStateDescription(counts.current()==0&&counts.drafts()==0?null:
-                counts.current()+" aktuelle Intents · "+counts.drafts()+" Entwürfe");
-    }
-    private void renderIntentMenuBadge(TextView badge,int count){
-        badge.setVisibility(count>0?View.VISIBLE:View.GONE);
-        if(count>0)badge.setText(Integer.toString(count));
+            ((View)draftIntentsMenuBadge.getParent()).setStateDescription(drafts==0?null:drafts==1?"1 Entwurf":drafts+" Entwürfe");
     }
     private void renderAgentsMenu(TextView badge,String project,JSONObject navigation){
         int count=online&&navigation!=null&&Objects.equals(project,navigation.optString("project_id"))
@@ -1183,7 +1177,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(flyout==null)return;
         flyout.animate().cancel();
         flyout.getChildAt(0).animate().cancel();
-        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;agentsMenuBadge=null;currentIntentsMenuBadge=null;draftIntentsMenuBadge=null;directsMenuIndicator=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;agentsMenuBadge=null;draftIntentsMenuBadge=null;directsMenuIndicator=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     private void sectionLabel(LinearLayout rows,String title){
         TextView label=label(this,title,12,MUTED);label.setPaddingRelative(0,dp(9),0,dp(6));rows.addView(label);

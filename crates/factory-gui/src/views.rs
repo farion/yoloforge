@@ -441,14 +441,9 @@ impl App {
                                ] {
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
-                                  let (badges, hint) = if matches!(page, Page::Overview | Page::Sessions) {
-                                      (Vec::new(), String::new())
-                                  } else if page == Page::Tasks && !self.online {
-                                     let queue = self.settings.offline_tasks.iter().filter(|t|
-                                         t.draft.server == self.server && Some(t.draft.project) == self.settings.project).count();
-                                      (vec![(queue, BLUE)], crate::tr!("{queue} lokal vorbereitet", queue = queue))
-                                    } else if page == Page::ProjectActivity && !self.online {
-                                      (Vec::new(), String::new())
+                                   let (badges, hint) = if matches!(page, Page::Overview | Page::Sessions)
+                                       || !self.online && matches!(page, Page::Tasks | Page::ProjectActivity) {
+                                       (Vec::new(), String::new())
                                   } else {
                                      snapshot.as_deref().zip(self.settings.project).map_or_else(
                                          || (Vec::new(), String::new()),
@@ -476,12 +471,12 @@ impl App {
                                             crate::overview::navigation(ui, selected, attention, self.factory_flow.animations_enabled())
                                         } else if matches!(page, Page::Tasks | Page::Sessions) {
                                              let (indicator, label, action_blocked) = if page == Page::Tasks {
-                                                 (None, crate::tr!("Neue Aufgabe"), None)
+                                                  (None, crate::tr!("+ Intent"), None)
                                              } else {
                                                  let indicator = snapshot.as_deref().zip(self.settings.project)
                                                      .and_then(|(s, project)| crate::directs::navigation_indicator(
                                                          s, project, self.online, self.navigation_counts.as_ref()));
-                                                 (indicator, crate::tr!("Neuer Chat"),
+                                                  (indicator, crate::tr!("+ Chat"),
                                                      snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s)))
                                              };
                                              let (row, rect) = design::navigation_row_with_trailing_action(
@@ -490,7 +485,7 @@ impl App {
                                              let reason = blocked.or(action_blocked)
                                                  .or(design::no_project(self.settings.project.is_none()));
                                              let add = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui|
-                                                 design::navigation_icon_button(ui, egui_phosphor::regular::PLUS, label, reason)).inner;
+                                                  design::navigation_action_button(ui, label, reason)).inner;
                                              if add.clicked() {
                                                  if page == Page::Tasks {
                                                      self.new_task();
@@ -4106,7 +4101,7 @@ fn indexed_navigation_badges(n: &factory_protocol::desktop_reads::NavigationCoun
     -> (Vec<(usize, egui::Color32)>, String)
 {
     let rows=match page {
-        Page::Tasks=>vec![(n.intents,BLUE,TaskBucket::Current.title()),(n.drafts,MUTED,TaskBucket::Draft.title())],
+        Page::Tasks=>vec![(n.drafts,MUTED,TaskBucket::Draft.title())],
         Page::ProjectActivity=>vec![(n.working_agents.unwrap_or(n.activity_working),BLUE,crate::tr!("Arbeitende Agenten"))],
         _=>vec![],
     };
@@ -4147,11 +4142,8 @@ fn project_navigation_badges_with_archive(
     match page {
         Page::Tasks => s.tickets.iter()
             .filter(|t| t.project_id == project && !archived_intents.contains(&t.id))
-            .filter_map(|t| match task_bucket(s, t) {
-                bucket @ TaskBucket::Current => Some((bucket.title(), BLUE)),
-                bucket @ TaskBucket::Draft => Some((bucket.title(), MUTED)),
-                TaskBucket::Archive => None,
-            }).for_each(&mut count),
+            .filter(|t| task_bucket(s, t) == TaskBucket::Draft)
+            .for_each(|_| count((TaskBucket::Draft.title(), MUTED))),
          Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
             sessions_for_page(s, project, page).iter()
                 .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived))

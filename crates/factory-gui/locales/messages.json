@@ -632,6 +632,8 @@
   "Chat": ["Chat", "Chat"],
   "Chats": ["Chats", "Chats"],
   "Neuer Chat": ["Neuer Chat", "New chat"],
+  "+ Chat": ["+ Chat", "+ Chat"],
+  "+ Intent": ["+ Intent", "+ Intent"],
   "OpenCode · Manuelle Session": ["OpenCode · Manuelle Session", "OpenCode · Manual session"],
   "Session archivieren": ["Session archivieren", "Archive session"],
   "Session reaktivieren": ["Session reaktivieren", "Restore session"],

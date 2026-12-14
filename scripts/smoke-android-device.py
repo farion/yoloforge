@@ -78,7 +78,7 @@ try:
     except AssertionError: desktop_navigation=False
     if desktop_navigation:
         project_label=f"{project['key']} · {project['name']}" if project.get('key') else project['name']
-        tap('Navigation öffnen');tap('Projekt auswählen');tap(project_label);tap('Neuer Intent')
+        tap('Navigation öffnen');tap('Projekt auswählen');tap(project_label);tap('+ Intent')
     else:
         tap('Device acceptance');tap('Neuer Prompt')
     enter('Was soll bearbeitet werden?','Device image acceptance')

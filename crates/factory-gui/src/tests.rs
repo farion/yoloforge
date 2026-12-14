@@ -3929,10 +3929,10 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             let output = draw(&mut app);
             let badges=|page|ctx.data(|d|d.get_temp::<Vec<(usize,egui::Color32)>>(
                 egui::Id::new(("test-project-navigation-badges",page)))).unwrap();
-            assert_eq!(badges(Page::Tasks),vec![(123,BLUE),(4,MUTED)]);
+            assert_eq!(badges(Page::Tasks),vec![(4,MUTED)]);
             let (row, plus) = ctx.data(|d| (
                 d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap(),
-                d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neuer Chat")))).unwrap(),
+                d.get_temp::<egui::Rect>(egui::Id::new(("test-navigation-action", crate::tr!("+ Chat")))).unwrap(),
             ));
             let glyph = if working { egui_phosphor::regular::GEAR_SIX } else { egui_phosphor::regular::QUESTION };
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
@@ -3978,7 +3978,7 @@ fn overview_attention_uses_the_requested_project_even_on_an_empty_indexed_page()
 }
 
 #[test]
-fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
+fn sidebar_shows_only_intent_drafts_and_working_agents() {
     use crate::app::{BLUE, MUTED};
 
     let mut app = fixture();
@@ -4061,7 +4061,7 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
     let output = output.unwrap();
     let mut width = None;
     for (page, expected) in [
-        (Page::Tasks, &[(4, BLUE), (1, MUTED)][..]),
+        (Page::Tasks, &[(1, MUTED)][..]),
         (Page::Sessions, &[][..]),
         (Page::ProjectActivity, &[(3, BLUE)][..]),
     ] {
@@ -4075,11 +4075,15 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
         badges.sort_by(|(x, _), (other, _)| x.total_cmp(other));
         if page == Page::Tasks {
             let action = |label| ctx.data(|d| d.get_temp::<egui::Rect>(
-                egui::Id::new(("test-icon-button", label)),
+                egui::Id::new(("test-navigation-action", label)),
             )).unwrap();
-            let plus = action(crate::tr!("Neue Aufgabe"));
+            let plus = action(crate::tr!("+ Intent"));
             assert!(rect.contains_rect(plus));
-            assert_eq!(plus.x_range(), action(crate::tr!("Neuer Chat")).x_range());
+            assert_eq!(plus.x_range(), action(crate::tr!("+ Chat")).x_range());
+            for label in ["+ Intent", "+ Chat"] {
+                assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+                    if text.galley.text() == label && action(label).contains_rect(text.visual_bounding_rect()))));
+            }
             for shape in &output.shapes {
                 if let egui::Shape::Text(text) = &shape.shape {
                     if rect.contains(text.pos) && text.galley.text().parse::<usize>().is_ok() {
@@ -10315,8 +10319,7 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
     assert_eq!(task_status(&s, &ticket), TicketState::WaitingRunner.label_de());
     assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::GREEN);
     s.tickets[0] = ticket.clone();
-    assert_eq!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0,
-        [(1, crate::app::BLUE)]);
+    assert!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0.is_empty());
     assert_eq!(task_runner_blocker(&s, &ticket),
         Some(crate::tr!("Kein zugeordneter Runner ist online. Prüfe die Runner-Zuordnung im Projekt.")));
     s.scheduler_policies[0].runner_ids = vec![s.runners[0].id];
