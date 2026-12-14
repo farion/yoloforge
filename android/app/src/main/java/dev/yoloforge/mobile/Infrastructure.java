@@ -81,6 +81,10 @@ final class Infrastructure {
         if("unreachable".equals(field(runner,"connection"))||age>=60)return List.of("Runner nicht erreichbar");
         if(!"online".equals(field(runner,"connection"))||age>=30)return List.of("Wartet auf Runner-Rückmeldung");
         List<String> lines=new ArrayList<>();
+        for(JSONObject issue:records(runner.optJSONArray("issues"))){
+            lines.add("Fehlerhaft · "+field(issue,"operation")+": "+field(issue,"message")
+                +"\nAutomatischer Wiederholungsversuch folgt.");
+        }
         if(runner.optBoolean("release_running"))lines.add("Release läuft");
         JSONObject sync=runner.optJSONObject("project_sync"),projects=runner.optJSONObject("project_sync_status");
         boolean syncing=sync!=null&&sync.optBoolean("syncing");

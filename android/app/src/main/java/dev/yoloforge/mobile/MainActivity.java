@@ -3427,7 +3427,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         displayedRunnerWork=lines;
         runnerWorkView.removeAllViews();
         for(String line:lines){
-            TextView view=label(this,line,15,TEXT);
+            TextView view=label(this,line,15,line.startsWith("Fehlerhaft · ")?RED:TEXT);
             view.setTextIsSelectable(true);view.setPadding(0,dp(5),0,dp(5));runnerWorkView.addView(view);
         }
     }
