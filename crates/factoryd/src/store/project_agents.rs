@@ -62,14 +62,20 @@ const DELETE_SCOPE: &str = "WITH turns AS ({turns})
           AND NOT ticket.draft AND factory_intent_lifecycle(ticket.status) NOT IN ('done','cancelled'))
     ON CONFLICT(root_id) DO NOTHING";
 
+// For Engineer sessions the latest continuation can be the failed attempt at
+// a new checkout that triggered reopening. Use the original execution's
+// identity, including for previously queued jobs, without changing their owner.
 const NEXT_DELETION: &str = "SELECT j.root_id,c.id,c.ownership_epoch::text AS ownership_epoch,
         EXISTS(SELECT 1 FROM commands k LEFT JOIN command_agents ka ON ka.command_id=k.id
             WHERE COALESCE(ka.continuation_root,k.id)=j.root_id AND
                 (EXISTS(SELECT 1 FROM archive_status ar WHERE ar.command_id=k.id)
                  OR EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=k.id AND e.entity_state='accepted')))
-    FROM project_agent_session_deletions j JOIN commands c ON c.id=j.execution_id
-    WHERE c.runner_id=$1 AND NOT j.complete AND j.retry_after_ms<=$2
-    ORDER BY j.retry_after_ms,c.rowid LIMIT 1";
+    FROM project_agent_session_deletions j JOIN commands queued ON queued.id=j.execution_id
+    JOIN command_agents root_agent ON root_agent.command_id=j.root_id
+    JOIN commands c ON c.id=CASE WHEN root_agent.role='release-agent' THEN j.root_id ELSE j.execution_id END
+        AND c.runner_id=queued.runner_id
+    WHERE queued.runner_id=$1 AND NOT j.complete AND j.retry_after_ms<=$2
+    ORDER BY j.retry_after_ms,queued.rowid LIMIT 1";
 
 pub(super) fn deleting(tx: &Connection, root: CommandId) -> Result<bool> {
     Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM project_agent_session_deletions WHERE root_id=$1)",
@@ -189,4 +195,13 @@ fn stateless_agent_session_queries_project_unsigned_command_values_as_text() {
     // Returning text lets the shared command decoder retain the full u64 range.
     assert!(SESSIONS.contains("created_ms::text AS created_ms"));
     assert!(NEXT_DELETION.contains("c.ownership_epoch::text AS ownership_epoch"));
+}
+
+#[test]
+fn stateless_engineer_cleanup_uses_original_checkout_receipt_for_existing_jobs() {
+    assert!(NEXT_DELETION.contains("queued.id=j.execution_id"));
+    assert!(NEXT_DELETION.contains("root_agent.command_id=j.root_id"));
+    assert!(NEXT_DELETION.contains("c.id=CASE WHEN root_agent.role='release-agent' THEN j.root_id ELSE j.execution_id END"));
+    assert!(NEXT_DELETION.contains("c.runner_id=queued.runner_id"));
+    assert!(NEXT_DELETION.starts_with("SELECT j.root_id,c.id,c.ownership_epoch::text"));
 }
