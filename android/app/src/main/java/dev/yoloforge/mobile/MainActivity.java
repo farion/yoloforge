@@ -1630,6 +1630,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         syncStatus.select(projectId,IntentFlow.field(snapshot,"boot_id"));
     }
     private void setSnapshot(JSONObject fresh){
+        if(snapshot!=null&&fresh!=null){
+            IntentFlow before=new IntentFlow(snapshot),after=new IntentFlow(fresh);
+            for(JSONObject direct:records(fresh.optJSONArray("directs"))){
+                String id=IntentFlow.field(direct,"current_command_id");
+                JSONObject command=after.find("commands",id);
+                if("run_agent".equals(IntentFlow.field(command,"kind"))&&IntentFlow.directPromptReceived(command)
+                    &&!IntentFlow.directPromptReceived(before.find("commands",id)))
+                    android.util.Log.i("YoloForge","direct_start event=visible client=android command="+id+" at_ms="+System.currentTimeMillis());
+            }
+        }
         snapshot=fresh;
         syncStatus.select(projectId,IntentFlow.field(snapshot,"boot_id"));
     }
@@ -5671,8 +5681,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 var status=flow.directActivity(direct,run,online,sending,ended);
                 if(online&&!sending&&IntentFlow.directOpen(direct)){
                     // The write receipt precedes the scoped snapshot. Don't flash idle between the two.
-                    if(preparing!=null&&direct.isNull("current_command_id"))status=new IntentFlow.DirectActivity("Wird vorbereitet",true);
-                    else if(awaitingRun)status=new IntentFlow.DirectActivity("Wird gestartet",true);
+                    if((preparing!=null&&direct.isNull("current_command_id"))||awaitingRun&&run==null)
+                        status=new IntentFlow.DirectActivity("Lade Startstatus …",true);
                 }
                 activityStatus.setText(status.label());
                 activityStatus.setTextColor(status.color());
@@ -6369,6 +6379,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void write(String method,String path,JSONObject body,String draftPath)throws Exception {
         if(!compatibleIntentSnapshot(false)){toast(new IntentFlow.IncompatibleServer().getMessage());return;}
         if(vault.get("pending")!=null){deliveryNotice();return;}
+        if("POST".equals(method)&&path.startsWith("/v1/directs/")&&path.endsWith("/prompt"))
+            android.util.Log.i("YoloForge","direct_start event=sent client=android command="+body.getString("request_id")+" at_ms="+System.currentTimeMillis());
         new Outbox(vault).prepare(api(),method,path,body,draftPath);
         if(path.equals("/v1/projects")||path.startsWith("/v1/projects/")){
             String reason=path.equals("/v1/projects")?"Das Projekt wird gerade angelegt."

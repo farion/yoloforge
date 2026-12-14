@@ -1470,6 +1470,12 @@ impl App {
         }
     }
     pub fn write(&mut self, label: &str, method: &str, path: String, body: Value) -> u64 {
+        if method == "POST" && path.starts_with("/v1/directs/") && path.ends_with("/prompt") {
+            if let Some(id) = body["request_id"].as_str().and_then(|id| id.parse::<RequestId>().ok()) {
+                eprintln!("direct_start event=sent client=desktop command={} at_ms={}",
+                    directs::prompt_command_id(id), crate::overview::now_ms());
+            }
+        }
         let saved_body = if crate::backend::oauth_completion_path(method, &path) {
             serde_json::json!({"attempt_id":body["attempt_id"]})
         } else { body.clone() };
@@ -2671,6 +2677,16 @@ impl App {
                             && old.directs.iter().any(|previous|
                             previous.id == direct.id && !previous.preparation_failed))
                     );
+                    if let Some(old) = &self.snapshot {
+                        for direct in &s.directs {
+                            if let Some(command) = s.commands.iter().find(|c| Some(c.id) == direct.current_command_id
+                                && c.kind == CommandKind::RunAgent && crate::directs::prompt_received(c)) {
+                                if !old.commands.iter().any(|c| c.id == command.id && crate::directs::prompt_received(c)) {
+                                    eprintln!("direct_start event=visible client=desktop command={} at_ms={}", command.id, crate::overview::now_ms());
+                                }
+                            }
+                        }
+                    }
                     // Acceptance of a prompt is not confirmation that OpenCode received it.
                     // Report later Runner failures too, once, without replaying historical errors.
                     let failed_prompts: Vec<_> = s.commands.iter().chain(&s.deferred_manual_turns)

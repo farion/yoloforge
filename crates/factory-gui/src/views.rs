@@ -974,15 +974,15 @@ impl App {
         let label = task_display_status(snapshot, ticket);
         let color = intent_pill_color(ticket.status);
         if ticket.status.pill_status() != "working" {
-            return design::SessionTabStatus { label: Some(label), glyph: design::labeled_status_icon(label, color), color, working: false };
+            return design::SessionTabStatus { label: Some(label.into()), glyph: design::labeled_status_icon(label, color), color, working: false };
         }
         use factory_protocol::desktop_reads::TabSessionStatus;
         if !self.online { return crate::tab_activity::session_status(TabSessionStatus::Working, false); }
         let phase = run.map_or(Idle, |run| self.run_tab_status(snapshot, ticket, run, &[run]));
         match phase {
-            Working(color) => design::SessionTabStatus { label: Some(label), glyph: design::status_icon(color), color, working: true },
-            Glyph(glyph, color, label) => design::SessionTabStatus { label: Some(label), glyph, color, working: false },
-            Promptable | Idle => design::SessionTabStatus { label: Some(phase.label()),
+            Working(color) => design::SessionTabStatus { label: Some(label.into()), glyph: design::status_icon(color), color, working: true },
+            Glyph(glyph, color, label) => design::SessionTabStatus { label: Some(label.into()), glyph, color, working: false },
+            Promptable | Idle => design::SessionTabStatus { label: Some(phase.label().into()),
                 glyph: egui_phosphor::regular::MOON_STARS, color: MUTED, working: false },
         }
     }
@@ -995,11 +995,11 @@ impl App {
         use crate::directs::activity;
         let tab = &self.tabs[index];
         if !self.online { return activity(crate::tr!("Keine Verbindung zur Factory."), MUTED, false); }
-        if self.tab_prompt_pending(index) { return activity(crate::tr!("Wird gesendet …"), BLUE, true); }
+        if self.tab_prompt_pending(index) { return activity(crate::tr!("Prüfe Startvoraussetzungen"), BLUE, true); }
         let Some((s, direct)) = self.snapshot.as_deref().and_then(|s|
             Some((s, s.directs.iter().find(|d| Some(d.id) == tab.direct_id)?))) else {
             return match crate::tab_activity::session(self, index) {
-                Some(Queued) => activity(crate::tr!("Wird gestartet"), BLUE, true),
+                Some(Queued) => activity(crate::tr!("Warte auf Runner"), BLUE, true),
                 Some(Working) => activity(crate::tr!("Überlege …"), BLUE, true),
                 Some(Idle | Done | NeedsAnswer) => activity(crate::tr!("Eingabe nötig"), AMBER, false),
                 Some(other) => crate::tab_activity::session_status(other, self.online),
@@ -1029,7 +1029,7 @@ impl App {
         let execution = viewed_execution(s, tab.root, tab.selected_execution);
         let execution_status = execution.map(|command| session_status(s, command));
         let label = tab.title_intent(s).map(|ticket| task_display_status(s, ticket)).or(execution_status);
-        status.label = label;
+        status.label = label.map(Into::into);
         status.color = tab.title_intent(s).map_or_else(
             || label.map_or(MUTED, pill_status_color), |ticket| intent_pill_color(ticket.status));
         status.working = self.online && execution.is_some_and(|command| crate::overview::agent_running(s, command))
@@ -1043,7 +1043,7 @@ impl App {
         status.glyph = if !status.working && (label.is_some_and(|s| question.contains(&s))
             || execution_status.is_some_and(|s| question.contains(&s))) {
             if !label.is_some_and(|s| question.contains(&s)) {
-                status.label = execution_status;
+                status.label = execution_status.map(Into::into);
             }
             status.color = AMBER;
             QUESTION
@@ -2173,7 +2173,7 @@ impl App {
         ui.push_id(("manual-session", direct.id), |ui| {
             let index = self.tabs.iter().position(|tab| tab.direct_id == Some(direct.id));
             let status = self.direct_current_activity(s, direct, index);
-            let (label, color) = (status.label.unwrap_or_default(), status.color);
+            let (label, color) = (status.label.as_deref().unwrap_or_default(), status.color);
             let reference = direct.reference.as_deref().unwrap_or_default();
             let card = design::intent_list_card(ui, color.gamma_multiply(0.8), true, |ui| {
                 let (_title, _) = design::intent_list_header(ui, crate::directs::card_title(s, direct),
@@ -3567,6 +3567,15 @@ impl App {
             rows=conversation::interleave_factory_steps(rows,steps);
         }
         let mut submitted = if integrator.is_none() { self.submitted_session_prompts(index) } else { Default::default() };
+        // A newly assigned Intent phase can initially contain just the queued
+        // follow-up. Start at its text, not at the bottom of its attachments.
+        // Resume normal end-following as soon as the phase has transcript rows.
+        let show_followup_start = rows.is_empty() && active_questions.is_empty() && new_prompt.is_none()
+            && self.tabs[index].intent.is_some_and(|intent| submitted.keys().any(|id|
+                self.queued_session_prompts.get(&(root, *id)).is_some_and(|(ticket, execution, _)|
+                    *ticket == Some(intent) && execution.is_some())));
+        let follow = follow && !show_followup_start;
+        let jump_to_end = jump_to_end && !show_followup_start;
         if self.tabs[index].merger {submitted.extend(crate::project_merger_view::pending_entries(self,index));}
         let restored = if submitted.is_empty() && integrator.is_none() {
             self.queued_session_entries(index)

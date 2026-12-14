@@ -15,6 +15,73 @@ pub const ARCHIVE_CAPABILITY: &str = "direct-archive-v1";
 /// Its Direct response still describes the current turn, not the queued one.
 pub const PROMPT_QUEUE_CAPABILITY: &str = "direct-prompt-queue-v1";
 
+/// Presentation-only observations in the command stream. They never grant a start.
+pub const STARTUP_PREFIX: &str = "direct-start:";
+pub const SESSION_CREATED_WITHOUT_PROMPT: &str = "Session created; prompt not submitted yet";
+pub const PROMPT_DELIVERY_WAIT: &str = "Prompt wartet auf Zustellung durch OpenCode";
+pub const PROMPT_QUEUED_WAIT: &str = "Prompt wartet in der OpenCode-Warteschlange";
+pub const PROMPT_HISTORY_WAIT: &str = "Wartet auf den Prompt im OpenCode-Verlauf";
+pub fn startup_step(progress: Option<&AgentProgress>) -> Option<(&str, &str)> {
+    let progress = progress.filter(|p| p.phase == AgentPhase::Starting)?;
+    let step = progress.summary.strip_prefix(STARTUP_PREFIX)?;
+    Some(step.split_once(':').unwrap_or((step, "")))
+}
+
+pub fn startup_progress(command: &RunnerCommand, step: &str, detail: &str) -> AgentProgress {
+    AgentProgress {
+        session_id: command.session_id(), message_id: agent_message_id(command.id),
+        phase: AgentPhase::Starting,
+        summary: format!("{STARTUP_PREFIX}{step}:{detail}"),
+    }
+}
+
+/// Late cosmetic updates cannot replace a delivered prompt, an error, or a terminal result.
+pub fn accepts_startup_step(command: &RunnerCommand, step: &str) -> bool {
+    if command.state != CommandState::Accepted { return false; }
+    let current = command.agent_progress.as_ref();
+    match command.kind {
+        CommandKind::PrepareWorkspace => startup_step(current).is_some()
+            && matches!(step, "clone" | "fetch" | "init_repository" | "worktree" | "harness"),
+        CommandKind::RunAgent => command.agent_spec.as_ref().is_some_and(|s| is_manual_role(&s.role))
+            && current.is_none_or(|p| startup_step(Some(p)).is_some()
+                || p.phase == AgentPhase::Starting && matches!(p.summary.as_str(),
+                    AGENT_START_GRANT | SESSION_CREATED_WITHOUT_PROMPT))
+            && matches!(step, "opencode" | "opencode_retry" | "session" | "mcp" | "mcp_wait" | "send"),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn late_startup_updates_do_not_replace_command_outcomes_or_regular_waits() {
+        let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+            "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": RunnerId::new(),
+            "ownership_epoch": 1, "kind": "run_agent", "state": "accepted", "created_unix_ms": 1,
+            "agent_spec": {"role": ROLE, "prompt": "", "profile": ExecutionProfile::default()}
+        })).unwrap();
+        assert!(accepts_startup_step(&command, "opencode"));
+        assert!(!accepts_startup_step(&command, "clone"));
+        let mut progress = startup_progress(&command, "session", "");
+        progress.summary = AGENT_START_GRANT.into();
+        command.agent_progress = Some(progress.clone());
+        assert!(accepts_startup_step(&command, "session"));
+        for summary in [PROMPT_DELIVERY_WAIT, PROMPT_QUEUED_WAIT, PROMPT_HISTORY_WAIT, "Wartet auf MCP: GitHub"] {
+            progress.summary = summary.into();
+            command.agent_progress = Some(progress.clone());
+            assert!(!accepts_startup_step(&command, "send"));
+        }
+        progress.phase = AgentPhase::Running;
+        command.agent_progress = Some(progress);
+        assert!(!accepts_startup_step(&command, "opencode_retry"));
+        command.agent_progress = None;
+        command.state = CommandState::Failed;
+        assert!(!accepts_startup_step(&command, "send"));
+    }
+}
+
 /// A Direct prompt keeps the same execution identity while preparing, queued,
 /// and running. The mutation request ID is unique across submissions.
 pub fn prompt_command_id(request: RequestId) -> CommandId {

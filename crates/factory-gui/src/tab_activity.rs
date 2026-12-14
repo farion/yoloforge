@@ -118,13 +118,13 @@ pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
         } else { crate::model::intent_status_label(intent) };
         if intent.pill_status() == "working" {
             let mut activity = session_status(if pending { Working } else { session }, app.online);
-            if activity.working { activity.label = Some(label); }
+            if activity.working { activity.label = Some(label.into()); }
             return Some(activity);
         }
-        return Some(SessionTabStatus { label: Some(label), glyph: crate::design::labeled_status_icon(label, color), color, working: false });
+        return Some(SessionTabStatus { label: Some(label.into()), glyph: crate::design::labeled_status_icon(label, color), color, working: false });
     }
     if pending {
-        return Some(SessionTabStatus { label: Some(crate::tr!("In Bearbeitung")),
+        return Some(SessionTabStatus { label: Some(crate::tr!("In Bearbeitung").into()),
             glyph: egui_phosphor::regular::TERMINAL_WINDOW, color: BLUE, working: true });
     }
     summary.map(|_| session_status(session, app.online))
@@ -147,7 +147,7 @@ pub(crate) fn session_status(session: TabSessionStatus, online: bool) -> Session
         Done => (Some(crate::tr!("Abgeschlossen")), CHECK, GREEN),
         Failed => (Some(crate::tr!("Fehlgeschlagen")), WARNING, RED),
     };
-    SessionTabStatus { label, glyph, color, working: online && session == Working }
+    SessionTabStatus { label: label.map(Into::into), glyph, color, working: online && session == Working }
 }
 
 #[cfg(test)]
@@ -163,9 +163,9 @@ mod tests {
         app.tab_activity.request
     }
 
-    fn icon(app: &App, index: usize) -> (&'static str, egui::Color32, bool, Option<&'static str>) {
+    fn icon(app: &App, index: usize) -> (&'static str, egui::Color32, bool, Option<String>) {
         let status = app.top_tab_status(index);
-        (status.glyph, status.color, status.working, status.label)
+        (status.glyph, status.color, status.working, status.label.map(|label| label.into_owned()))
     }
 
     #[test]
@@ -310,7 +310,7 @@ mod tests {
             awaiting_title: false, session: TabSessionStatus::Working })]);
 
         let ctx = app.backend.context().clone();
-        let check = |app: &mut App, label, working| {
+        let check = |app: &mut App, label: &str, working| {
             let output = ctx.run(egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
                 ..Default::default()
@@ -321,24 +321,29 @@ mod tests {
             let dots = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-opencode-working"))).unwrap();
             assert_eq!(dots.1, working);
             assert_eq!(icon(app, 0).2, working);
-            assert_eq!(icon(app, 0).3, Some(label));
+            assert_eq!(icon(app, 0).3.as_deref(), Some(label));
             assert_eq!(icon(app, 0).1, if working { BLUE } else { AMBER });
         };
         app.queued_session_prompts.insert((direct.id, 1), (None, Some(root),
             crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Pending;
         let sending = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, true, false);
-        assert_eq!((sending.label, sending.color, sending.working), (Some(crate::tr!("Wird gesendet …")), BLUE, true));
+        assert_eq!((sending.label.as_deref(), sending.color, sending.working), (Some(crate::tr!("Prüfe Startvoraussetzungen")), BLUE, true));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].root_command_id = None;
-        check(&mut app, crate::tr!("Wird vorbereitet"), true);
+        check(&mut app, crate::tr!("Warte auf Runner"), true);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].root_command_id = Some(root);
-        check(&mut app, crate::tr!("Wird gestartet"), true);
+        check(&mut app, crate::tr!("Warte auf Runner"), true);
         assert_eq!(app.submitted_session_prompts(0)[&1].1, crate::conversation::PENDING_PROMPT_MARKER);
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Accepted;
+        let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+        command.state = CommandState::Accepted;
+        let running = command.agent_progress.take();
+        command.agent_progress = Some(factory_protocol::directs::startup_progress(command, "mcp_wait", "GitHub"));
+        check(&mut app, &crate::tr!("Warte auf MCP: {}", "GitHub"), true);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress = running;
         check(&mut app, crate::tr!("Überlege …"), true);
         assert_eq!(app.submitted_session_prompts(0)[&1].1, BLUE);
         let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
-        assert_eq!((list.label, list.color, list.working), (Some(crate::tr!("Überlege …")), BLUE, true));
+        assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Überlege …")), BLUE, true));
         let message = |sequence, message| Arc::new(factory_core::ArchivedMessage {
             sequence, message, captured_unix_ms: sequence, sample_revision: 1,
         });
@@ -357,6 +362,6 @@ mod tests {
         assert_eq!(app.submitted_session_prompts(0)[&2].1, BLUE);
         check(&mut app, crate::tr!("Eingabe nötig"), false);
         let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
-        assert_eq!((list.label, list.color, list.working), (Some(crate::tr!("Eingabe nötig")), AMBER, false));
+        assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Eingabe nötig")), AMBER, false));
     }
 }

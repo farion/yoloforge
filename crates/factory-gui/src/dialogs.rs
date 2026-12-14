@@ -2570,7 +2570,7 @@ impl QuestionAnswer {
 #[derive(Default)]
 pub(crate) struct SessionPromptFooter {
     pub(crate) details: String,
-    pub(crate) status: Option<(&'static str, egui::Color32)>,
+    pub(crate) status: Option<(std::borrow::Cow<'static, str>, egui::Color32)>,
     pub(crate) discussion: Option<(CommandId, Option<&'static str>)>,
     pub(crate) discussion_action: Option<DiscussionAction>,
     offer_attachments: bool,
@@ -2610,10 +2610,10 @@ impl SessionPromptFooter {
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui));
-                if let Some((label, color)) = self.status {
+                if let Some((label, color)) = self.status.as_ref() {
                     let mut details = egui::text::LayoutJob::default();
                     let font_id = egui::TextStyle::Monospace.resolve(ui.style());
-                    details.append(label, 0., egui::TextFormat { font_id: font_id.clone(), color, ..Default::default() });
+                    details.append(label, 0., egui::TextFormat { font_id: font_id.clone(), color: *color, ..Default::default() });
                     if !self.details.is_empty() {
                         details.append(&format!(" · {}", self.details), 0., egui::TextFormat { font_id, color: MUTED, ..Default::default() });
                     }

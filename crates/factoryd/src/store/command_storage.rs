@@ -196,7 +196,7 @@ fn children(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     progress(tx,value)
 }
 
-fn progress(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
+pub(super) fn progress(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     if let Some(progress)=&value.agent_progress {
         tx.execute("INSERT INTO command_progress(command_id,session_id,message_id,phase,summary_utf8) VALUES($1,$2,$3,$4,$5)
             ON CONFLICT(command_id) DO UPDATE SET session_id=EXCLUDED.session_id,message_id=EXCLUDED.message_id,

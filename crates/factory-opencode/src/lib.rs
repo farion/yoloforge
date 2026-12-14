@@ -31,7 +31,7 @@ mod admission;
 mod live_output;
 pub use live_output::LiveOutput;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct ServiceRegistration {
     url: String,
     password: String,
@@ -1064,6 +1064,11 @@ impl OpenCodeClient {
     pub fn from_registration(path: &Path) -> Result<Self> {
         let registration: ServiceRegistration = serde_json::from_slice(&fs::read(path)?)?;
         Self::with_credentials(registration.url,registration.password,Duration::from_secs(3))
+    }
+
+    pub fn matches_registration(&self, path: &Path) -> bool {
+        fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<ServiceRegistration>(&bytes).ok())
+            .is_some_and(|registration| registration == self.registration)
     }
 
     /// Reuse a host-owned native service without writing another registration.

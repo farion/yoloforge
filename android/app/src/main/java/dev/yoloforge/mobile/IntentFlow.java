@@ -651,8 +651,9 @@ final class IntentFlow {
             &&!root(run).equals(root(command(ticket))))return null;
         return ticket;
     }
-    record DirectActivity(String label,boolean working) {
-        int color(){return working?BLUE:switch(label){
+    record DirectActivity(String label,boolean working,boolean failed) {
+        DirectActivity(String label,boolean working){this(label,working,false);}
+        int color(){return failed?RED:working?BLUE:switch(label){
             case "Eingabe nötig" -> AMBER;
             case "Keine Verbindung zur Factory." -> MUTED;
             default -> pillColor(label);
@@ -694,28 +695,61 @@ final class IntentFlow {
     DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){
         if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
-        if(sending)return new DirectActivity("Wird gesendet …",true);
-        if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
+        if(sending)return new DirectActivity("Prüfe Startvoraussetzungen",true);
         if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Eingabe nötig",false);
         String state=field(run,"state");
         JSONObject project=find("projects",field(direct,"project_id"));
         if("pending".equals(state)&&project!=null&&project.optBoolean("paused"))return new DirectActivity("Projekt pausiert",false);
         if(run==null){
+            if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
             JSONObject runner=find("runners",field(child(direct,"selection"),"runner_id"));
             if("unreachable".equals(field(runner,"connection")))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
-            return new DirectActivity(field(direct,"root_command_id").isEmpty()?"Wird vorbereitet":"Session wird geladen …",true);
+            return new DirectActivity("Lade Startstatus …",true);
         }
+        String failure=field(child(run,"result"),"workspace_error");
+        if(failure.isBlank()&&"failed".equals(field(result(run),"phase")))failure=field(result(run),"summary");
+        if(!failure.isBlank())return new DirectActivity(failure,false,true);
+        if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
         if(runnerOffline(run))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
         String status=sessionStatus(run);
         if("Braucht Antwort".equals(status))return new DirectActivity("Eingabe nötig",false);
         if("Fehlgeschlagen".equals(status))return new DirectActivity(status,false);
         if(!List.of("Wartet auf Start","Fertig","Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen").contains(status))
             return new DirectActivity(status,false);
-        if(field(direct,"root_command_id").isEmpty())return new DirectActivity("Wird vorbereitet",true);
-        if("pending".equals(state))return new DirectActivity("Wird gestartet",true);
+        if("pending".equals(state))return new DirectActivity("Warte auf Runner",true);
+        if("prepare_workspace".equals(field(run,"kind"))&&"succeeded".equals(state))
+            return new DirectActivity("Prüfe Startvoraussetzungen",true);
         if("succeeded".equals(state)||ended||"waiting_input".equals(phase(run))&&questions(run).isEmpty())
             return new DirectActivity("Eingabe nötig",false);
-        return new DirectActivity(directPromptReceived(run)?"Überlege …":"Wird gestartet",true);
+        String step="accepted".equals(state)&&"starting".equals(phase(run))?directStartupLabel(field(child(run,"agent_progress"),"summary")):null;
+        return new DirectActivity(step!=null?step:directPromptReceived(run)?"Überlege …":"Lade Startstatus …",true);
+    }
+
+    private static String directStartupLabel(String summary){
+        if(!summary.startsWith("direct-start:")){
+            if(summary.startsWith("Wartet auf MCP: "))return "Warte auf MCP: "+summary.substring("Wartet auf MCP: ".length());
+            return summary.startsWith("MCP-Verbindung wird erneut versucht:")||summary.startsWith("Wartet auf Factory-MCP-Freigabe:")
+                ||summary.startsWith("Wartet auf Factory-Skill")
+                ||List.of("Prompt wartet auf Zustellung durch OpenCode","Prompt wartet in der OpenCode-Warteschlange",
+                    "Wartet auf den Prompt im OpenCode-Verlauf").contains(summary)?summary:null;
+        }
+        String[] parts=summary.substring("direct-start:".length()).split(":",2);
+        String detail=parts.length==2?parts[1]:"";
+        return switch(parts[0]){
+            case "clone" -> "Klone Repository";
+            case "fetch" -> "Aktualisiere Git-Stand";
+            case "init_repository" -> "Initialisiere Repository";
+            case "worktree" -> "Lege Worktree an";
+            case "harness" -> "Richte OpenCode-Konfiguration ein";
+            case "runner" -> "Warte auf Runner";
+            case "opencode" -> "Prüfe OpenCode";
+            case "opencode_retry" -> "OpenCode nicht erreichbar – erneuter Versuch";
+            case "session" -> "Erstelle Session";
+            case "mcp" -> "Verbinde MCP: "+detail;
+            case "mcp_wait" -> "Warte auf MCP: "+detail;
+            case "send" -> "Sende Prompt an OpenCode";
+            default -> null;
+        };
     }
 
     static boolean directPromptReceived(JSONObject command){

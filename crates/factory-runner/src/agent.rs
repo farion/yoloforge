@@ -272,9 +272,15 @@ fn validate_projected_prompt(message: &serde_json::Value, text: &str, spec: &Age
     Ok(())
 }
 
-pub(crate) const SESSION_CREATED_WITHOUT_PROMPT: &str = "Session created; prompt not submitted yet";
+pub(crate) use factory_protocol::directs::SESSION_CREATED_WITHOUT_PROMPT;
 
-pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>) -> Result<AgentProgress> {
+#[cfg(test)]
+async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>) -> Result<AgentProgress> {
+    step_with_startup(journal, record, args, factory, &Default::default(), &mut None).await
+}
+
+pub async fn step_with_startup(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>,
+    startup: &crate::startup::Updates, checked: &mut Option<OpenCodeClient>) -> Result<AgentProgress> {
     ensure!(!record.inputs_purged, "Ein gelöschter Auftrag darf nicht erneut ausgeführt werden");
     // Keep the last confirmed question snapshot across polls and restarts.
     // An empty native projection is not evidence that the user answered.
@@ -293,17 +299,27 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             "OpenCode registration not configured",
         ));
     };
-    let client = OpenCodeClient::from_registration(path)
-        .map_err(|error| factory_opencode::ObservationReadFailed(format!("OpenCode-Registrierung nicht lesbar ({error}); letzter bestätigter Ausführungszustand bleibt erhalten")))?;
-    // Transport/health observations are not native execution outcomes. Returning
-    // an error here keeps the existing business state and retries the same read;
-    // it must not publish a fabricated AgentProgress or replay a prompt.
-    match client.status().await {
-        OpenCodeStatus::Ready {..}=>{},
-        OpenCodeStatus::Unavailable=>return Err(factory_opencode::ObservationReadFailed(
-            "OpenCode-Erreichbarkeitstest fehlgeschlagen; Beobachtung wird erneut versucht, letzter bestätigter Ausführungszustand bleibt erhalten".into()).into()),
-        status=>return Err(factory_opencode::ObservationReadFailed(format!("OpenCode-Service derzeit nicht nutzbar ({status:?}); letzter bestätigter Ausführungszustand bleibt erhalten")).into()),
+    if checked.as_ref().is_some_and(|client| !client.matches_registration(path)) {
+        *checked = None;
     }
+    if checked.is_none() {
+        let client = OpenCodeClient::from_registration(path)
+            .map_err(|error| factory_opencode::ObservationReadFailed(format!("OpenCode-Registrierung nicht lesbar ({error}); letzter bestätigter Ausführungszustand bleibt erhalten")))?;
+        // A failed observation is not a native execution outcome and does not
+        // authorize replaying a prompt.
+        if record.agent.as_ref().is_none_or(|a| !a.prompt_attempted) {
+            startup.show("opencode", "");
+        }
+        match client.status().await {
+            OpenCodeStatus::Ready { .. } => *checked = Some(client),
+            OpenCodeStatus::Unavailable => return Err(factory_opencode::ObservationReadFailed(
+                "OpenCode-Erreichbarkeitstest fehlgeschlagen; Beobachtung wird erneut versucht, letzter bestätigter Ausführungszustand bleibt erhalten".into()).into()),
+            OpenCodeStatus::Unsupported { version } if startup.enabled() && record.agent.as_ref().is_none_or(|a| !a.prompt_attempted) =>
+                return Ok(progress(&command, AgentPhase::Failed, format!("OpenCode {version} wird nicht unterstützt; benötigt wird OpenCode V2 ab 2.0.27"))),
+            status => return Err(factory_opencode::ObservationReadFailed(format!("OpenCode-Service derzeit nicht nutzbar ({status:?}); letzter bestätigter Ausführungszustand bleibt erhalten")).into()),
+        }
+    }
+    let client = checked.as_ref().expect("OpenCode checked for this start pass");
     if record.agent.is_none() {
         if let Some(base) = reviewed_integration_base(&command) {
             let (client, registration) = factory.context("Factory connection required for integration")?;
@@ -439,7 +455,9 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             }).await?;
         }
     }
-    match advance(&client, journal, record, args, factory).await {
+    let result = advance(client, journal, record, args, factory, startup).await;
+    if result.is_err() { *checked = None; }
+    match result {
         Ok(value) => Ok(value),
         Err(error) if error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some() =>
             Err(error.context("OpenCode-Beobachtung wird erneut versucht; letzter bestätigter Ausführungszustand bleibt erhalten")),
@@ -635,6 +653,7 @@ async fn advance(
     record: &mut Record,
     args: &Args,
     factory: Option<(&FactoryClient, RegistrationId)>,
+    startup: &crate::startup::Updates,
 ) -> Result<AgentProgress> {
     let command = record.command.clone();
     crate::containment::ready(record, args).await?;
@@ -754,6 +773,7 @@ async fn advance(
         record.agent.as_mut().unwrap().session_attempted = true;
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::RestoreSession);
         tokio::task::block_in_place(|| journal.save(record))?;
+        startup.show("session", "");
         client
             .create_session(
                 &session_id,
@@ -872,12 +892,13 @@ async fn advance(
             }
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
             let retry = now >= execution.mcp_retry_after_ms;
-            let state = crate::local_mcp::prepare(client, &execution.workspace.path, &spec.local_mcps, &mcp_names, retry).await;
+            let mut statuses = crate::local_mcp::Statuses::new(client, &execution.workspace.path, &mcp_names);
+            let state = crate::local_mcp::prepare(&mut statuses, &spec.local_mcps, &mcp_names, retry, startup).await;
             let state = if matches!(state, Ok(None)) && !remote_names.is_empty() {
                 let (factory, registration) = factory.context("Factory MCP registration missing")?;
                 let force = execution.remote_mcp_registration != Some(registration);
-                let result = crate::local_mcp::prepare_remote(client, factory, registration, &command,
-                    &execution.workspace.path, &remote_names, retry, force).await;
+                let result = crate::local_mcp::prepare_remote(&mut statuses, factory, registration, &command,
+                    &remote_names, retry, force, startup).await;
                 if matches!(result, Ok(None)) && force {
                     record.agent.as_mut().unwrap().remote_mcp_registration = Some(registration);
                     tokio::task::block_in_place(|| journal.save(record))?;
@@ -895,7 +916,12 @@ async fn advance(
                     tokio::task::block_in_place(|| journal.save(record))?;
                 }
                 let message = match state {
-                    Ok(Some(name)) => format!("Wartet auf MCP: {name}"),
+                    Ok(Some(name)) => {
+                        startup.show("mcp_wait", &name);
+                        format!("Wartet auf MCP: {name}")
+                    }
+                    Err(error) if error.is::<factory_protocol::client::ClientError>() =>
+                        format!("Wartet auf Factory-MCP-Freigabe: {error}"),
                     _ => format!("MCP-Verbindung wird erneut versucht: {}", spec.local_mcps.iter()
                         .map(|mcp| mcp.name.as_str()).chain(spec.remote_mcps.iter().map(|mcp| mcp.name.as_str()))
                         .collect::<Vec<_>>().join(", ")).chars().take(240).collect(),
@@ -1059,6 +1085,7 @@ async fn advance(
         record.agent.as_mut().unwrap().prompt_attempted = true;
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
         tokio::task::block_in_place(|| journal.save(record))?;
+        startup.show("send", "");
         client
             .prompt_with_materialized_files(
                 &session_id,
@@ -1075,9 +1102,10 @@ async fn advance(
             // message now, so a running turn needn't wait for another Runner poll.
             if let Some(message) = client.message(&session_id, &message_id).await? {
                 validate_projected_prompt(&message, &prompt, spec)?;
+                crate::startup::log_delivery(&command, &message);
                 return Ok(progress(&command, AgentPhase::Running, "OpenCode received the prompt"));
             }
-            return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet auf Zustellung durch OpenCode"));
+            return Ok(progress(&command, AgentPhase::Starting, factory_protocol::directs::PROMPT_DELIVERY_WAIT));
         }
         return Ok(progress(
             &command,
@@ -1095,6 +1123,7 @@ async fn advance(
     let mut prompt_queued = false;
     let admitted = if let Some(message) = &message {
         validate_projected_prompt(message, execution.input_prompt.as_deref().unwrap_or(&spec.prompt), spec)?;
+        crate::startup::log_delivery(&command, message);
         true
     } else {
         let inbox = client.session_items(&session_id, "inbox").await?;
@@ -1165,12 +1194,12 @@ async fn advance(
     }
     if manual_session && prompt_queued {
         record_idle_observation(journal, record, false)?;
-        return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet in der OpenCode-Warteschlange"));
+        return Ok(progress(&command, AgentPhase::Starting, factory_protocol::directs::PROMPT_QUEUED_WAIT));
     }
     if waiting > 0 {
         record_idle_observation(journal, record, false)?;
         if manual_session && !admitted {
-            return Ok(progress(&command, AgentPhase::Starting, "Wartet auf den Prompt im OpenCode-Verlauf"));
+            return Ok(progress(&command, AgentPhase::Starting, factory_protocol::directs::PROMPT_HISTORY_WAIT));
         }
         return Ok(progress(
             &command,
@@ -1181,7 +1210,7 @@ async fn advance(
     if client.active(&session_id).await? {
         record_idle_observation(journal, record, false)?;
         if manual_session && !admitted {
-            return Ok(progress(&command, AgentPhase::Starting, "Wartet auf den Prompt im OpenCode-Verlauf"));
+            return Ok(progress(&command, AgentPhase::Starting, factory_protocol::directs::PROMPT_HISTORY_WAIT));
         }
         return Ok(progress(
             &command,
@@ -1191,7 +1220,7 @@ async fn advance(
     }
     if prompt_queued {
         record_idle_observation(journal, record, false)?;
-        return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet in der OpenCode-Warteschlange"));
+        return Ok(progress(&command, AgentPhase::Starting, factory_protocol::directs::PROMPT_QUEUED_WAIT));
     }
     if !admitted && restartable_controller(spec) {
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::WaitForPromptReceipt);
@@ -1751,10 +1780,15 @@ mod tests {
         command: RunnerCommand,
         mode: Arc<AtomicUsize>,
         posts: Arc<AtomicUsize>,
+        info_reads: Arc<AtomicUsize>,
     }
     async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Response {
         if request.method() != axum::http::Method::GET {
             fake.posts.fetch_add(1, Ordering::SeqCst);
+            if fake.mode.load(Ordering::SeqCst) == 27 && request.uri().path() == "/api/session" {
+                fake.mode.store(28, Ordering::SeqCst);
+                return Json(json!({"data":{"id":fake.command.session_id()}})).into_response();
+            }
             if fake.mode.load(Ordering::SeqCst) == 22 {
                 let body=axum::body::to_bytes(request.into_body(), 16_384).await.unwrap();
                 let body: serde_json::Value=serde_json::from_slice(&body).unwrap();
@@ -1770,6 +1804,7 @@ mod tests {
         let spec = fake.command.agent_spec.as_ref().unwrap();
         let mode = fake.mode.load(Ordering::SeqCst);
         let value = if path == "/api/info" {
+            fake.info_reads.fetch_add(1, Ordering::SeqCst);
             if mode==11 {return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();}
             if mode==12 {return Json(json!({"version":"9.0.0"})).into_response();}
             if mode==13 {return Json(json!({"broken":"response"})).into_response();}
@@ -1784,13 +1819,13 @@ mod tests {
             }
         } else if path == format!("/api/session/{id}") {
             if mode==14 {return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();}
-            if mode == 0 {
+            if matches!(mode, 0 | 27) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
             json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.id},"location":{"directory":"/prepared"},
                 "cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},
                 "permissions":if spec.read_only {json!([{"action":"*","resource":"*","effect":"deny"}])}else{json!(null)},
-                "model":{"providerID":spec.profile.provider_id,"id":spec.profile.model_id},"outcome":if matches!(mode,4|6|7|8) {"interrupted"} else {"succeeded"}}})
+                "model":{"providerID":spec.profile.provider_id,"id":if mode==28 {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8) {"interrupted"} else {"succeeded"}}})
         } else if path.ends_with("/form") && mode == 9 {
             json!({"data":[{"id":"frm_waiting","sessionID":id,"fields":[{"key":"q0","type":"string","title":"Your decision"}]}]})
         } else if path.ends_with("/form/frm_waiting") && mode == 10 {
@@ -1921,12 +1956,14 @@ mod tests {
             spec.read_only=reviewer;
         }
         let posts = Arc::new(AtomicUsize::new(0));
+        let info_reads = Arc::new(AtomicUsize::new(0));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let app = Router::new().fallback(api).with_state(Fake {
             command: command.clone(),
             mode: mode.clone(),
             posts: posts.clone(),
+            info_reads: info_reads.clone(),
         });
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let registration = dir.path().join("registration.json");
@@ -1958,8 +1995,8 @@ mod tests {
                 base_commit: "a".repeat(40),
             },
             endpoint,
-            session_attempted: true,
-            prompt_attempted: true,
+            session_attempted: !manual,
+            prompt_attempted: !manual,
             interrupt_attempted: false,
             queued_prompt: None,
             queued_input_prompt: None,
@@ -2002,10 +2039,23 @@ mod tests {
         record.command.agent_progress=Some(progress(&record.command,AgentPhase::Running,"Native execution confirmed"));
         journal.save(&record).unwrap();
         if manual {
+            let mut checked = None;
+            let startup = crate::startup::Updates::default();
+            mode.store(27, Ordering::SeqCst);
+            let created = step_with_startup(&journal, &mut record, &args, None, &startup, &mut checked).await.unwrap();
+            assert_eq!(created.summary, SESSION_CREATED_WITHOUT_PROMPT);
+            let mismatched = step_with_startup(&journal, &mut record, &args, None, &startup, &mut checked).await.unwrap();
+            assert!(mismatched.summary.contains("Session identity changed"));
+            assert_eq!(info_reads.load(Ordering::SeqCst), 1, "session creation and re-validation share one reachability probe");
+            assert_eq!(posts.swap(0, Ordering::SeqCst), 1, "only session creation was sent");
+            assert!(!record.agent.as_ref().unwrap().prompt_attempted);
+            assert!(checked.is_none(), "a failed native pass invalidates readiness");
+            record.agent.as_mut().unwrap().prompt_attempted = true;
             for (native_mode, phase) in [(24, AgentPhase::Starting), (17, AgentPhase::Starting), (15, AgentPhase::Running)] {
                 mode.store(native_mode, Ordering::SeqCst);
                 assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, phase);
             }
+            assert_eq!(info_reads.load(Ordering::SeqCst), 4, "after a failed pass the next attempt checks OpenCode again");
             assert_eq!(posts.load(Ordering::SeqCst), 0);
             server.abort();
             return;
