@@ -1191,8 +1191,12 @@ struct PromptHistoryCursor {
 /// OpenCode-like composer. The editor grows with its content; the surrounding
 /// dialog owns scrolling, so this never creates a second scroll area.
 pub fn task_prompt_with_history(ui: &mut egui::Ui, text: &mut String, rows: usize, history: &[&str]) -> (egui::Response, bool) {
+    let response = task_prompt_buffer(ui, text, rows, peon_prompt_hint(ui), egui::Modifiers::SHIFT, Some(history));
+    prompt_submit(ui, response)
+}
+
+fn prompt_history_keys(ui: &egui::Ui, id: egui::Id, text: &mut dyn egui::TextBuffer, history: &[&str]) -> bool {
     use egui::{text::{CCursor, CCursorRange}, Event, Key};
-    let id = ui.make_persistent_id("task-prompt-editor");
     let history_id = id.with("prompt-history");
     let mut changed = false;
     if ui.is_enabled() && ui.memory(|m| m.has_focus(id) && m.allows_interaction(ui.layer_id()))
@@ -1201,21 +1205,30 @@ pub fn task_prompt_with_history(ui: &mut egui::Ui, text: &mut String, rows: usiz
     {
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
         let has_selection = state.cursor.char_range().is_some_and(|range| !range.is_empty());
-        let mut cursor = state.cursor.char_range().map_or(text.chars().count(), |r| r.primary.index);
+        let mut cursor = state.cursor.char_range().map_or_else(|| CCursor::new(text.as_str().chars().count()), |r| r.primary);
         let mut recall = ui.data(|d| d.get_temp::<PromptHistoryCursor>(history_id))
-            .filter(|r| r.recalled == *text && r.index < history.len());
+            .filter(|r| r.recalled == text.as_str() && r.index < history.len());
         let mut moved = false;
         let mut cleared = false;
-        ui.input_mut(|input| input.events.retain(|event| {
+        // Use the same width, font and layout as the TextEdit below, including soft wraps.
+        let wrap_width = (ui.available_width() - INPUT_MARGIN.sum().x).max(24.0);
+        let mut editor_has_input = false;
+        let mut events = ui.input_mut(|input| std::mem::take(&mut input.events));
+        events.retain(|event| {
             if cleared && matches!(event, Event::Copy) { return false; }
+            // Once egui needs to process an event, its cursor/text may differ from ours.
+            if editor_has_input { return true; }
+            editor_has_input = matches!(event, Event::Text(_) | Event::Paste(_) | Event::Cut
+                | Event::PointerButton { pressed: true, .. } | Event::Key { pressed: true, .. });
             let Event::Key { key, pressed: true, modifiers, .. } = event else { return true; };
-            let byte = text.char_indices().nth(cursor).map_or(text.len(), |(i, _)| i);
             if modifiers.ctrl && !modifiers.shift && !modifiers.alt && !modifiers.mac_cmd {
+                let value = text.as_str();
+                let byte = value.char_indices().nth(cursor.index).map_or(value.len(), |(i, _)| i);
                 let target = match key {
-                    Key::A => text[..byte].rfind('\n').map_or(0, |i| i + 1),
-                    Key::E => text[byte..].find('\n').map_or(text.len(), |i| byte + i),
+                    Key::A => value[..byte].rfind('\n').map_or(0, |i| i + 1),
+                    Key::E => value[byte..].find('\n').map_or(value.len(), |i| byte + i),
                     Key::C if !has_selection => {
-                        changed |= !text.is_empty();
+                        changed |= !value.is_empty();
                         text.clear();
                         recall = None;
                         cleared = true;
@@ -1223,36 +1236,47 @@ pub fn task_prompt_with_history(ui: &mut egui::Ui, text: &mut String, rows: usiz
                     }
                     _ => return true,
                 };
-                cursor = text[..target].chars().count();
-            } else if *modifiers == egui::Modifiers::NONE && !history.is_empty() {
+                cursor = CCursor::new(text.as_str()[..target].chars().count());
+            } else if *modifiers == egui::Modifiers::NONE && !history.is_empty() && !has_selection
+                && (matches!(key, Key::ArrowUp) || matches!(key, Key::ArrowDown) && recall.is_some())
+            {
+                let job = egui::text::LayoutJob::simple(
+                    text.as_str().to_owned(), prompt_font(),
+                    ui.visuals().override_text_color.unwrap_or_else(|| ui.visuals().widgets.inactive.text_color()),
+                    wrap_width,
+                );
+                let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                let row = galley.layout_from_cursor(cursor).row;
                 match key {
-                    Key::ArrowUp => {
+                    Key::ArrowUp if row == 0 => {
                         let index = recall.as_ref().map_or(history.len(), |r| r.index).saturating_sub(1);
-                        let draft = recall.take().map_or_else(|| text.clone(), |r| r.draft);
-                        *text = history[index].to_owned();
-                        recall = Some(PromptHistoryCursor { index, draft, recalled: text.clone() });
+                        let draft = recall.take().map_or_else(|| text.as_str().to_owned(), |r| r.draft);
+                        text.replace_with(history[index]);
+                        recall = Some(PromptHistoryCursor { index, draft, recalled: history[index].to_owned() });
                     }
-                    Key::ArrowDown if recall.is_some() => {
+                    Key::ArrowDown if row + 1 >= galley.rows.len() => {
                         let mut r = recall.take().unwrap();
                         r.index += 1;
                         if let Some(next) = history.get(r.index) {
-                            *text = (*next).to_owned();
-                            r.recalled = text.clone();
+                            text.replace_with(next);
+                            r.recalled = (*next).to_owned();
                             recall = Some(r);
                         } else {
-                            *text = r.draft;
+                            text.replace_with(&r.draft);
                         }
                     }
                     _ => return true,
                 }
-                cursor = text.chars().count();
+                cursor = CCursor::new(text.as_str().chars().count());
                 changed = true;
             } else { return true; }
             moved = true;
+            editor_has_input = false;
             false
-        }));
+        });
+        ui.input_mut(|input| input.events = events);
         if moved {
-            state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(cursor))));
+            state.cursor.set_char_range(Some(CCursorRange::one(cursor)));
             state.store(ui.ctx(), id);
             ui.data_mut(|d| {
                 if let Some(recall) = recall { d.insert_temp(history_id, recall); }
@@ -1260,9 +1284,7 @@ pub fn task_prompt_with_history(ui: &mut egui::Ui, text: &mut String, rows: usiz
             });
         }
     }
-    let mut response = task_prompt_buffer(ui, text, rows, peon_prompt_hint(ui), egui::Modifiers::SHIFT);
-    if changed { response.mark_changed(); }
-    prompt_submit(ui, response)
+    changed
 }
 
 pub fn question_answer_editor(ui: &mut egui::Ui, text: &mut String, blocked: Option<&'static str>) -> (egui::Response, bool) {
@@ -1272,7 +1294,7 @@ pub fn question_answer_editor(ui: &mut egui::Ui, text: &mut String, blocked: Opt
 pub(crate) fn answer_prompt(ui: &mut egui::Ui, text: &mut String, rows: usize, blocked: Option<&'static str>) -> (egui::Response, bool) {
     action_scope(ui, blocked, |ui| {
         let hint = if blocked.is_none() { crate::tr!("Antwort eingeben …") } else { "" };
-        let response = task_prompt_buffer(ui, text, rows, hint, egui::Modifiers::SHIFT);
+        let response = task_prompt_buffer(ui, text, rows, hint, egui::Modifiers::SHIFT, None);
         let response = action_tooltip(ui, response, None);
         prompt_submit(ui, response)
     }).inner
@@ -1318,7 +1340,7 @@ fn prompt_submit(ui: &mut egui::Ui, response: egui::Response) -> (egui::Response
 
 pub fn task_prompt_read_only(ui: &mut egui::Ui, text: &str, rows: usize) -> egui::Response {
     let mut buffer = text;
-    task_prompt_buffer(ui, &mut buffer, rows, peon_prompt_hint(ui), egui::Modifiers::NONE)
+    task_prompt_buffer(ui, &mut buffer, rows, peon_prompt_hint(ui), egui::Modifiers::NONE, None)
 }
 
 fn prompt_background(rect: egui::Rect) -> egui::Shape {
@@ -1353,12 +1375,17 @@ pub fn task_prompt_preview(ui: &mut egui::Ui, text: &str, rows: usize) {
     ui.painter().set(background, prompt_background(panel.response.rect));
 }
 
+fn prompt_font() -> egui::FontId {
+    egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE)
+}
+
 fn task_prompt_buffer(
     ui: &mut egui::Ui,
     text: &mut dyn egui::TextBuffer,
     rows: usize,
     hint: &str,
     newline_modifiers: egui::Modifiers,
+    history: Option<&[&str]>,
 ) -> egui::Response {
     let background = ui.painter().add(egui::epaint::Shape::Noop);
     let mut editor = None;
@@ -1373,20 +1400,20 @@ fn task_prompt_buffer(
             ui.set_min_width((width - 24.0).max(1.0));
             let height = crate::conversation::line_height(ui);
             ui.add_space((height - INPUT_MARGIN.top as f32).max(0.0));
-            editor = Some(
-                multiline(text)
-                    .id(editor_id)
-                    .interactive(ui.is_enabled())
-                    .return_key(egui::KeyboardShortcut::new(newline_modifiers, egui::Key::Enter))
-                    .font(egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE))
-                    .frame(false)
-                    .hint_text(input_hint(hint))
-                    .desired_rows(rows)
-                     .desired_width(f32::INFINITY)
-                     .return_key(egui::KeyboardShortcut::new(newline_modifiers, egui::Key::Enter))
-                    .show(ui)
-                    .response,
-            );
+            let changed = history.is_some_and(|history| prompt_history_keys(ui, editor_id, text, history));
+            let mut response = multiline(text)
+                .id(editor_id)
+                .interactive(ui.is_enabled())
+                .font(prompt_font())
+                .frame(false)
+                .hint_text(input_hint(hint))
+                .desired_rows(rows)
+                .desired_width(f32::INFINITY)
+                .return_key(egui::KeyboardShortcut::new(newline_modifiers, egui::Key::Enter))
+                .show(ui)
+                .response;
+            if changed { response.mark_changed(); }
+            editor = Some(response);
             ui.add_space(height);
         });
     ui.painter().set(background, prompt_background(panel.response.rect));
@@ -2913,9 +2940,10 @@ mod tests {
     }
 
     #[test]
-    fn prompt_arrows_recall_multiline_history_and_restore_the_draft() {
+    fn prompt_arrows_move_between_rows_before_recalling_history_or_restoring_the_draft() {
         let ctx = egui::Context::default();
-        let mut text = "draft\nsecond line".to_owned();
+        let draft = "Entwürfe\nzweite Zeile";
+        let mut text = draft.to_owned();
         let mut draw = |key: Option<egui::Key>| {
             let events = key.into_iter().map(|key| egui::Event::Key {
                 key, physical_key: None, pressed: true, repeat: false,
@@ -2932,11 +2960,43 @@ mod tests {
             text.clone()
         };
         draw(None::<egui::Key>);
+        assert_eq!(draw(Some(egui::Key::ArrowUp)), draft);
+        assert_eq!(draw(Some(egui::Key::ArrowUp)), "new\nprompt");
         assert_eq!(draw(Some(egui::Key::ArrowUp)), "new\nprompt");
         assert_eq!(draw(Some(egui::Key::ArrowUp)), "old prompt");
         assert_eq!(draw(Some(egui::Key::ArrowDown)), "new\nprompt");
-        assert_eq!(draw(Some(egui::Key::ArrowDown)), "draft\nsecond line");
+        assert_eq!(draw(Some(egui::Key::ArrowUp)), "new\nprompt");
+        assert_eq!(draw(Some(egui::Key::ArrowDown)), "new\nprompt");
+        assert_eq!(draw(Some(egui::Key::ArrowDown)), draft);
         assert_eq!(draw(Some(egui::Key::C)), "");
+    }
+
+    #[test]
+    fn prompt_up_moves_through_soft_wrapped_rows_before_recalling_history() {
+        let ctx = egui::Context::default();
+        let draft = "word word word word word word";
+        let mut text = draft.to_owned();
+        let mut draw = |up| {
+            let events = if up { vec![egui::Event::Key {
+                key: egui::Key::ArrowUp, physical_key: None, pressed: true, repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }] } else { Vec::new() };
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 400.0))),
+                events, ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (response, submit) = task_prompt_with_history(ui, &mut text, 3, &["older"]);
+                    response.request_focus();
+                    assert!(!submit);
+                    assert_eq!(response.changed(), text != draft);
+                });
+            });
+            text.clone()
+        };
+        assert_eq!(draw(false), draft);
+        assert_eq!(draw(true), draft);
+        assert_eq!(draw(true), "older");
     }
 
     #[test]
