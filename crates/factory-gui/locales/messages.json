@@ -1016,18 +1016,13 @@
     "Fehler: {}",
     "Error: {}"
   ],
-  " · Fehler": [
-    " · Fehler",
-    " · error"
-  ],
-  " · läuft": [
-    " · läuft",
-    " · running"
-  ],
-  " · Status unbekannt": [
-    " · Status unbekannt",
-    " · status unknown"
-  ],
+  "Tool-Aufruf ohne Namen": ["Tool-Aufruf ohne Namen", "Unnamed tool call"],
+  "Befehl wird geschrieben …": ["Befehl wird geschrieben …", "Writing command…"],
+  "Eingabe wird geschrieben …": ["Eingabe wird geschrieben …", "Writing input…"],
+  "läuft – kein Befehl übermittelt": ["läuft – kein Befehl übermittelt", "running – no command provided"],
+  "läuft": ["läuft", "running"],
+  "abgeschlossen": ["abgeschlossen", "completed"],
+  "Kein Status übermittelt": ["Kein Status übermittelt", "No status provided"],
   "Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln.": [
     "Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln.",
     "The captured tool output is truncated; do not treat it as complete."

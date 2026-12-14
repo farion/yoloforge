@@ -1385,16 +1385,13 @@ pub(crate) fn direct_action(message: &Value) -> Option<(usize, crate::directs::A
 }
 
 pub fn tool_name(part: &Value) -> &str {
-    part["name"]
-        .as_str()
-        .or(part["tool"].as_str())
-        .unwrap_or("Tool")
+    [&part["name"], &part["tool"]].into_iter().find_map(nonblank_string).unwrap_or("")
 }
 pub fn tool_status(part: &Value) -> &str {
-    part["state"]["status"]
-        .as_str()
-        .or(part["status"].as_str())
-        .unwrap_or("unknown")
+    [&part["state"]["status"], &part["status"]].into_iter().find_map(nonblank_string).unwrap_or("")
+}
+fn nonblank_string(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| !text.trim().is_empty())
 }
 pub(crate) fn tool_running(part: &Value) -> bool {
     matches!(tool_status(part), "running" | "streaming")
@@ -2735,47 +2732,53 @@ fn archived_tool_row(ui: &mut egui::Ui, part: &Value, command: CommandId, entry:
     render_tool_row(ui, part, Some(ToolSelection::new(command, entry, index, part, revision)), TOOL_BACKGROUND);
 }
 
+fn tool_heading(name: &str, status: &str, argument: &str) -> String {
+    let shell = matches!(name, "shell" | "bash");
+    let label = if shell { "Shell" } else if name.is_empty() { crate::tr!("Tool-Aufruf ohne Namen") } else { name };
+    let state = match status {
+        "pending" => crate::tr!("Noch nicht gestartet"),
+        "streaming" if shell => crate::tr!("Befehl wird geschrieben …"),
+        "streaming" => crate::tr!("Eingabe wird geschrieben …"),
+        "running" if shell && argument.is_empty() => crate::tr!("läuft – kein Befehl übermittelt"),
+        "running" => crate::tr!("läuft"),
+        "error" | "failed" => crate::tr!("Fehler"),
+        "completed" | "success" if name.is_empty() || (shell && argument.is_empty()) => crate::tr!("abgeschlossen"),
+        "completed" | "success" => "",
+        "" => crate::tr!("Kein Status übermittelt"),
+        other => other,
+    };
+    let mut title = format!("$ {label}");
+    if !argument.is_empty() {
+        if shell { title.push_str(" · "); } else { title.push(' '); }
+        title.push_str(argument);
+    }
+    if !state.is_empty() {
+        title.push_str(" · ");
+        title.push_str(state);
+    }
+    title
+}
+
 fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection>, fill: Color32) {
     if native_blocks::question(ui,part) {return;}
-    let status = tool_status(part);
-    let state = if status == "pending" {
-        format!(" · {}", crate::tr!("Noch nicht gestartet"))
-    } else {
-        match status {
-            "completed" | "success" => "",
-            "error" | "failed" => crate::tr!(" · Fehler"),
-            "running" | "streaming" => crate::tr!(" · läuft"),
-            _ => crate::tr!(" · Status unbekannt"),
-        }.into()
-    };
     let input = tool_input(part);
     let patches = patch_view::patches(part);
-    let summary = [
-        "command",
-        "filePath",
-        "path",
-        "pattern",
-        "description",
-        "query",
-    ]
-    .iter()
-    .find_map(|key| input[*key].as_str())
-    .or(input.as_str())
-    .or_else(|| patches.first().map(|patch| patch.path))
-    .unwrap_or("");
     let name = tool_name(part);
-    let prefix = if matches!(name, "shell" | "bash") {
-        ""
+    let shell = matches!(name, "shell" | "bash");
+    let keys: &[&str] = if shell { &["command"] } else if name.is_empty() { &[] }
+        else { &["command", "filePath", "path", "pattern", "description", "query"] };
+    let field_summary = keys.iter().find_map(|&key| nonblank_string(&input[key]).map(|text| (key, text)));
+    let (summary_key, summary) = if let Some((key, text)) = field_summary {
+        (Some(key), text)
+    } else if shell || name.is_empty() {
+        (None, "")
     } else {
-        name
+        (None, nonblank_string(input).or_else(|| patches.first().map(|patch| patch.path)).unwrap_or(""))
     };
-    let title = |summary: &str| if prefix.is_empty() {
-        format!("$ {summary}{state}")
-    } else {
-        format!("$ {prefix} {summary}{state}")
-    };
+    // Streaming input can be a raw JSON fragment, not a command.
+    let extra_input = !input.is_object() && !input.is_null() && (!input.is_string() || shell || name.is_empty());
     let fields = || input.as_object().into_iter().flatten().filter_map(|(key, value)| {
-        if (!patches.is_empty() && key == "patchText") || value.as_str() == Some(summary) { return None; }
+        if (!patches.is_empty() && key == "patchText") || Some(key.as_str()) == summary_key { return None; }
         let text = value.as_str().map(str::to_string).unwrap_or_else(|| {
             serde_json::to_string_pretty(value).unwrap_or_default()
         });
@@ -2786,12 +2789,12 @@ fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection
     let truncated = (part["state"]["metadata"]["truncated"] == true)
         .then(|| crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
     let mut budget = ToolPreview::new(source.is_some());
-    let heading = title(summary);
+    let heading = tool_heading(name, tool_status(part), summary);
     let block = activity_block(ui, budget.take(&heading).unwrap_or(""), tool_running(part), fill, |ui| {
         if input.is_null() && output.is_empty() && error.is_none() {
             budget.text(ui, &pretty_tool_value(part));
         }
-        if !input.is_object() && !input.is_string() && !input.is_null() {
+        if extra_input {
             budget.text(ui, &pretty_tool_value(input));
         }
         for field in fields() {
@@ -2818,7 +2821,7 @@ fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection
                 .or(input["path"].as_str()).or(input["file_path"].as_str())).flatten();
             let show_output = |ui: &mut egui::Ui| {
                 if visible.len() != output.len() || !native_blocks::source(ui, visible, source) {
-                    read_activity_output(ui, visible, matches!(name, "shell" | "bash"));
+                    read_activity_output(ui, visible, shell);
                 }
             };
             if patches.is_empty() && native_blocks::file_read(name, visible) {
@@ -2834,11 +2837,11 @@ fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection
     });
     tool_details_link(ui, budget.cut, source);
     copy_block(ui, &block, || {
-        let mut text = title(summary);
+        let mut text = heading.clone();
         if input.is_null() && output.is_empty() && error.is_none() {
             text.push('\n');
             text.push_str(&pretty_tool_value(part));
-        } else if !input.is_object() && !input.is_string() && !input.is_null() {
+        } else if extra_input {
             text.push('\n');
             text.push_str(&pretty_tool_value(input));
         }
@@ -3744,7 +3747,7 @@ mod tests {
         };
         draw(vec![press(true)]);
         let frame = draw(vec![press(false)]);
-        assert!(frame.platform_output.commands.contains(&egui::OutputCommand::CopyText(format!("$ {command}\n\n{output}"))));
+        assert!(frame.platform_output.commands.contains(&egui::OutputCommand::CopyText(format!("$ Shell · {command}\n\n{output}"))));
     }
     use super::*;
     use serde_json::json;
@@ -3927,7 +3930,7 @@ mod tests {
         assert!(
             texts
                 .iter()
-                .any(|(t, c)| t.contains("$ cargo build") && *c == TOOL_CALL),
+                .any(|(t, c)| t.contains("$ Shell · cargo build") && *c == TOOL_CALL),
             "{texts:?}"
         );
         fn background(shape: &egui::epaint::Shape) -> Option<egui::Rect> {
@@ -4893,8 +4896,8 @@ mod tests {
         render(&rows, vec![click(false)]);
         let (_, texts, blocks, _) = render(&rows, vec![]);
         assert!(texts.iter().any(|text| text == "- 3 Befehle, 1 Anweisung"));
-        assert!(texts.iter().any(|text| text == "$ check-first"));
-        assert!(texts.iter().any(|text| text == "$ check-second"));
+        assert!(texts.iter().any(|text| text == "$ Shell · check-first"));
+        assert!(texts.iter().any(|text| text == "$ Shell · check-second"));
         assert!(texts.iter().any(|text| text.contains("Repository rules")));
         assert!(texts.iter().any(|text| text == "$ check > report\ncd \"$PWD\""));
         assert!(texts.iter().any(|text| text == "  Compiling example"));
@@ -4906,8 +4909,8 @@ mod tests {
         ]})));
         let (_, texts, blocks, _) = render(&updated, vec![]);
         assert!(texts.iter().any(|text| text == "- 4 Befehle, 1 Anweisung"));
-        assert!(texts.iter().position(|text| text == "$ check-first").unwrap()
-            < texts.iter().position(|text| text == "$ live-update").unwrap());
+        assert!(texts.iter().position(|text| text == "$ Shell · check-first").unwrap()
+            < texts.iter().position(|text| text == "$ Shell · live-update").unwrap());
         assert_eq!(blocks, 5);
 
         updated.insert(0, row(0, json!({"id":"older","type":"shell","command":"older-tool"})));
@@ -4924,6 +4927,44 @@ mod tests {
         assert!(texts.iter().any(|text| text == "+ 3 Befehle, 1 Anweisung"));
         assert!(!texts.iter().any(|text| text.contains("Repository rules")));
         assert_eq!(blocks, 0);
+    }
+
+    #[test]
+    fn shell_tool_line_follows_reported_input_and_status() {
+        let ctx = egui::Context::default();
+        let render = |tool: &Value| {
+            let frame = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| tool_row(ui, tool));
+            });
+            frame.shapes.into_iter().filter_map(|shape| match shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        for alias in ["shell", "bash"] {
+            let mut tool = json!({"type":"tool","id":"call","name":alias,
+                "state":{"status":"streaming","input":"{\"command\":\"cargo"}});
+            let texts = render(&tool);
+            assert!(texts.iter().any(|text| text == "$ Shell · Befehl wird geschrieben …"), "{texts:?}");
+            assert!(texts.iter().any(|text| text == "{\"command\":\"cargo"), "{texts:?}");
+
+            tool["state"] = json!({"status":"running","input":{"description":"Check build","command":" "}});
+            let texts = render(&tool);
+            assert!(texts.iter().any(|text| text == "$ Shell · läuft – kein Befehl übermittelt"), "{texts:?}");
+            assert!(texts.iter().any(|text| text == "description: Check build"), "{texts:?}");
+            assert!(!texts.iter().any(|text| text == "$ · läuft"));
+
+            tool["state"]["input"]["command"] = json!("cargo check");
+            let texts = render(&tool);
+            assert!(texts.iter().any(|text| text == "$ Shell · cargo check · läuft"), "{texts:?}");
+            assert!(!texts.iter().any(|text| text.contains("kein Befehl") || text.contains("wird geschrieben")));
+        }
+        for (status, label) in [("running", "läuft"), ("completed", "abgeschlossen"), ("paused", "paused")] {
+            let tool = json!({"type":"tool","name":" ","state":{"status":status,"input":{"command":"cargo check"}}});
+            let texts = render(&tool);
+            let expected = format!("$ Tool-Aufruf ohne Namen · {label}");
+            assert!(texts.contains(&expected), "{texts:?}");
+        }
     }
 
     #[test]

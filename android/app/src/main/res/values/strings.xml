@@ -51,6 +51,15 @@
     <string name="git_output_truncated">Git-Ausgabe gekürzt (maximal 64 KiB pro Ausgabestrom).</string>
     <string name="validation_log_offline">Keine Verbindung zur Factory.</string>
     <string name="open_code_tool_title">Toolcall</string>
+    <string name="open_code_tool_unnamed">Tool-Aufruf ohne Namen</string>
+    <string name="open_code_tool_writing_command">Befehl wird geschrieben …</string>
+    <string name="open_code_tool_writing_input">Eingabe wird geschrieben …</string>
+    <string name="open_code_tool_missing_command">läuft – kein Befehl übermittelt</string>
+    <string name="open_code_tool_running">läuft</string>
+    <string name="open_code_tool_pending">Noch nicht gestartet</string>
+    <string name="open_code_tool_completed">abgeschlossen</string>
+    <string name="open_code_tool_error">Fehler</string>
+    <string name="open_code_tool_missing_status">Kein Status übermittelt</string>
     <string name="open_code_close_tool">Toolcall schließen</string>
     <string name="open_code_tool_truncated">Die erfasste Toolausgabe ist gekürzt.</string>
     <string name="factory_order_prompt">Factory-Auftrag · Prompt</string>

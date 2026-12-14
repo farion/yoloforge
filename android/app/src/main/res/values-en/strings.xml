@@ -61,6 +61,15 @@
     <string name="git_output_truncated">Git output truncated (up to 64 KiB per stream).</string>
     <string name="validation_log_offline">No connection to Factory.</string>
     <string name="open_code_tool_title">Tool call</string>
+    <string name="open_code_tool_unnamed">Unnamed tool call</string>
+    <string name="open_code_tool_writing_command">Writing command…</string>
+    <string name="open_code_tool_writing_input">Writing input…</string>
+    <string name="open_code_tool_missing_command">running – no command provided</string>
+    <string name="open_code_tool_running">running</string>
+    <string name="open_code_tool_pending">Not started yet</string>
+    <string name="open_code_tool_completed">completed</string>
+    <string name="open_code_tool_error">Error</string>
+    <string name="open_code_tool_missing_status">No status provided</string>
     <string name="open_code_close_tool">Close tool call</string>
     <string name="open_code_tool_truncated">The captured tool output is truncated.</string>
     <string name="factory_order_prompt">Factory order · Prompt</string>
