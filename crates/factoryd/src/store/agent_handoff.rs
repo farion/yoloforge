@@ -58,6 +58,7 @@ pub(super) fn supersede(tx: &Transaction<'_>, root: CommandId) -> Result<()> {
 }
 
 pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
+    resume_recovered_snapshots(tx)?;
     let rows = tx.prepare("SELECT root_id,review_source FROM manual_sessions WHERE held=1 AND review_source IS NOT NULL")?
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
@@ -96,15 +97,7 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
             || tx.query_row("SELECT paused
                 FROM active_projects WHERE id=$1", [owner.project_id.to_string()], |r| r.get::<_, bool>(0))?
         { continue; }
-        let receipt: Option<String> = tx.query_row("SELECT q.state FROM questions q
-            JOIN question_native n ON n.question_id=q.id
-            JOIN question_answer_values a ON a.question_id=q.id AND a.field_key_utf8=convert_to('decision','UTF8')
-            WHERE q.command_id=$1 AND q.kind='permission'
-              AND n.permission_action=convert_to($2,'UTF8')
-              AND a.kind='text' AND a.text_utf8=convert_to('once','UTF8')
-            ORDER BY q.rowid DESC NULLS LAST LIMIT 1",
-            params![command.id.to_string(), FACTORY_HANDOFF_ACTION], |r| r.get(0)).optional()?;
-        if receipt.as_deref() != Some("answered") {
+        if !handoff_answered(tx, command.id)? {
             tx.execute("UPDATE manual_sessions SET review_source=NULL WHERE root_id=$1", [root.to_string()])?;
             ticket.status = TicketState::HandoffBlocked;
             ticket.routing_note = "Übergabe nicht bestätigt: Tool-Antwort wurde nicht zugestellt. Session fortsetzen und factory_handoff erneut ausführen.".into();
@@ -124,4 +117,68 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
         event(tx, "session.manual", root.to_string(), &false)?;
     }
     Ok(())
+}
+
+fn handoff_answered(tx: &Transaction<'_>, command: CommandId) -> Result<bool> {
+    let receipt: Option<String> = tx.query_row("SELECT q.state FROM questions q
+            JOIN question_native n ON n.question_id=q.id
+            JOIN question_answer_values a ON a.question_id=q.id AND a.field_key_utf8=convert_to('decision','UTF8')
+            WHERE q.command_id=$1 AND q.kind='permission'
+              AND n.permission_action=convert_to($2,'UTF8')
+              AND a.kind='text' AND a.text_utf8=convert_to('once','UTF8')
+            ORDER BY q.rowid DESC NULLS LAST LIMIT 1",
+            params![command.to_string(), FACTORY_HANDOFF_ACTION], |r| r.get(0)).optional()?;
+    Ok(receipt.as_deref() == Some("answered"))
+}
+
+// Missing snapshots clear the pending handoff source but retain manual ownership.
+// Recovery later queues Review; restore the original acknowledged handoff so the
+// normal archive/control checks can release that ownership before publication.
+// This also repairs snapshots recovered before this fix was installed.
+fn resume_recovered_snapshots(tx: &Transaction<'_>) -> Result<()> {
+    let roots = tx.prepare("SELECT m.root_id FROM manual_sessions m
+        JOIN tickets t ON t.id=m.ticket_id
+        JOIN commands c ON c.id=t.execution_command AND c.stream_id=m.stream_id
+        WHERE m.held=1 AND m.review_source IS NULL
+          AND factory_intent_lifecycle(t.status)='validating' AND c.state='succeeded'
+          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+          AND EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=c.id AND e.kind='validation.snapshot_recovered')")?
+        .query_map([], |r| r.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+    for root in roots {
+        let root = root.parse().map_err(|_| StoreError::Internal)?;
+        let (command, _, ticket) = match super::manual_sessions::context(tx, root) {
+            Ok(context) => context,
+            Err(StoreError::NotFound | StoreError::WorkConflict) => continue,
+            Err(error) => return Err(error),
+        };
+        let snapshot = matches!(&command.result, Some(CommandOutput::Agent { agent })
+            if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX));
+        if recovered_handoff_ready(ticket.status, command.state, snapshot,
+            agent_can_handoff(&command) && handoff_answered(tx, command.id)?)
+        {
+            tx.execute("UPDATE manual_sessions SET review_source=$1
+                WHERE root_id=$2 AND held=1 AND review_source IS NULL",
+                params![command.id.to_string(), root.to_string()])?;
+        }
+    }
+    Ok(())
+}
+
+fn recovered_handoff_ready(status: TicketState, state: CommandState, snapshot: bool, authorized: bool) -> bool {
+    status.lifecycle() == TicketState::Validating && state == CommandState::Succeeded && snapshot && authorized
+}
+
+#[test]
+fn stateless_recovered_snapshot_resumes_only_the_acknowledged_review_handoff() {
+    for status in [TicketState::ValidationQueued, TicketState::ValidationFinalizing] {
+        assert!(recovered_handoff_ready(status, CommandState::Succeeded, true, true));
+    }
+    for status in [TicketState::ManualHeld, TicketState::InProgress, TicketState::Done, TicketState::Cancelled] {
+        assert!(!recovered_handoff_ready(status, CommandState::Succeeded, true, true));
+    }
+    for state in [CommandState::Pending, CommandState::Accepted, CommandState::Failed, CommandState::Cancelled] {
+        assert!(!recovered_handoff_ready(TicketState::ValidationFinalizing, state, true, true));
+    }
+    assert!(!recovered_handoff_ready(TicketState::ValidationFinalizing, CommandState::Succeeded, false, true));
+    assert!(!recovered_handoff_ready(TicketState::ValidationFinalizing, CommandState::Succeeded, true, false));
 }
