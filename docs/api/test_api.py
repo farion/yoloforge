@@ -103,6 +103,10 @@ class ApiTests(unittest.TestCase):
         request = factory["/v1/runners/register"]["post"]["requestBody"]
         self.assertEqual(request["content"]["application/json"]["schema"]["$ref"],
                          "#/components/schemas/protocol.RegisterRunner")
+        departure = factory["/v1/runners/{id}/registrations/{registration}"]["delete"]["responses"]
+        self.assertNotIn("200", departure)
+        self.assertNotIn("content", departure["204"])
+        self.assertIn("400", departure)
         query = factory["/v1/events/stream"]["get"]
         self.assertIn("text/event-stream", query["responses"]["200"]["content"])
         self.assertIn("after", [p["name"] for p in query["parameters"]])

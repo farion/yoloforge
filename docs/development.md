@@ -34,10 +34,12 @@ Siehe [verwaltetes OpenCode](managed-opencode.md).
 Bei direktem `cargo run --bin factory` werden Server und Token nicht automatisch
 angelegt. Dafür den manuellen Startablauf weiter unten verwenden.
 
-Nach schnellem Runner-Neustart kann die vorherige Registrierung noch bis zu
-60 Sekunden nach ihrem letzten Heartbeat belegt sein. Der Runner wartet bei
-`RunnerConflict` und versucht die Anmeldung automatisch alle drei Sekunden
-erneut. Solange die Registrierung fehlt, startet er keine Aufträge.
+Beim Beenden (Ctrl-C, SIGTERM, Stop über die GUI) gibt der Runner seine
+Registrierung frei, sodass eine neue Instanz sofort übernehmen kann. Wurde er
+hart beendet oder war die Factory nicht erreichbar, bleibt die vorherige
+Registrierung bis zu 60 Sekunden nach ihrem letzten Heartbeat belegt. Der Runner
+wartet bei `RunnerConflict` und versucht die Anmeldung automatisch alle drei
+Sekunden erneut. Solange die Registrierung fehlt, startet er keine Aufträge.
 
 ## Auftragsdetails und Factory-Verlauf
 

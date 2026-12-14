@@ -66,7 +66,7 @@ pub async fn listen(args: &Args) -> Result<Option<Control>> {
     }))
 }
 
-pub async fn serve(control: Option<Control>) -> Result<()> {
+pub async fn serve(control: &Option<Control>) -> Result<()> {
     let Some(control) = control else {
         return std::future::pending().await;
     };
@@ -125,7 +125,7 @@ mod tests {
         let control = listen(&args).await.unwrap();
         assert!(listen(&args).await.is_err());
         let mut endpoint: Endpoint = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let task = tokio::spawn(serve(control));
+        let task = tokio::spawn(async move { serve(&control).await });
         let endpoint = tokio::task::spawn_blocking(move || {
             endpoint.request("ping").unwrap();
             let real = endpoint.secret.clone();

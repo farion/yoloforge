@@ -420,6 +420,9 @@ def document(gateway=False):
         }
         if handler in known_responses:
             op["responses"]["200"] = response(schema(known_responses[handler], file))
+        if handler == "depart" and method == "delete" and path == "/v1/runners/{id}/registrations/{registration}":
+            op["responses"] = {"204": {"description": "No content"}}
+            op["responses"]["400"] = response(schema("ApiError", file), "Invalid runner or registration ID")
         if handler == "project_knowledge_tool::issue":
             op["responses"]["200"] = response(schema("Option<factory_protocol::project_knowledge::Grant>", file), "Command-scoped read grant, or null when unavailable")
         if knowledge_runtime:

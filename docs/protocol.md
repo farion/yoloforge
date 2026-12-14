@@ -312,6 +312,8 @@ und wichtige Statusänderungen müssen rekonstruierbar sein.
 
 1. `POST /runners/register`: authentifiziertes Gerät meldet Version und Fähigkeiten.
 2. `POST /runners/{id}/heartbeat`: Zustand, aktive Commands, Sessions und Workspaces.
+   `DELETE /runners/{id}/registrations/{registration}` gibt die Registrierung beim
+   Beenden frei; nur wer die aktuelle Registrierungs-ID kennt, kann das.
 3. `GET /runners/{id}/commands?wait=...`: wartende Befehle per Long-Poll beziehen.
 4. `POST /commands/{id}/ack`: lokale dauerhafte Annahme bestätigen.
 5. `POST /commands/{id}/result`: Ergebnis oder unklaren Ausgang melden.
