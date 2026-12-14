@@ -122,7 +122,9 @@ pub(super) fn turn_icon(ui: &mut egui::Ui,value: &Value) -> bool {
 
 pub(super) fn idle(ui: &mut egui::Ui,value: &Value) -> bool {
     if !turn_icon(ui,value) {return false;}
-    if !value["error"].is_null() {json_read(ui,&value["error"]);}
+    if !value["error"].is_null() {
+        failure(ui, &value["error"], "idle-error", crate::tr!("Turn fehlgeschlagen"));
+    }
     true
 }
 
@@ -134,14 +136,45 @@ pub(super) fn retry_info(value: &Value) -> Option<(u64, &str)> {
 }
 
 pub(super) fn retry(ui: &mut egui::Ui, value: &Value, attempt: u64, detail: &str) {
+    let heading = crate::tr!("Modellanfrage: Wiederholung geplant (Versuch {})", attempt);
+    let retry = &value["retry"];
     transcript_block(ui, TOOL_BACKGROUND, |ui| {
-        ui.label(RichText::new(crate::tr!("Modellanfrage: Wiederholung geplant (Versuch {})", attempt))
-            .monospace().color(AMBER));
+        ui.label(RichText::new(&heading).monospace().color(AMBER));
         read_text(ui, detail, true);
-        egui::CollapsingHeader::new(RichText::new(crate::tr!("OpenCode-Details")).monospace().color(MUTED))
-            .id_salt("native-retry-details")
-            .show(ui, |ui| json_read(ui, value));
+        diagnostics(ui, "native-retry-details", &heading, &retry["error"], retry["at"].as_u64(), value);
     });
+}
+
+pub(super) fn failure(ui: &mut egui::Ui, error: &Value, id: &str, heading: &str) {
+    transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
+        ui.label(RichText::new(heading).monospace().color(RED));
+        read_text(ui, &design_error_line(error), true);
+        diagnostics(ui, id, heading, error, None, error);
+    });
+}
+
+fn diagnostics(ui: &mut egui::Ui, id: &str, heading: &str, error: &Value, retry_at: Option<u64>, payload: &Value) {
+    egui::CollapsingHeader::new(RichText::new(crate::tr!("OpenCode-Details")).monospace().color(MUTED))
+        .id_salt(id)
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.visuals_mut().override_text_color = Some(MUTED);
+            if let Some(at) = retry_at {
+                read_text(ui, &crate::tr!("Geplant für: {}", timestamp(at)), true);
+            }
+            if let Some(kind) = error["type"].as_str().or_else(|| error["name"].as_str()) {
+                read_text(ui, &crate::tr!("Fehlertyp: {}", kind), true);
+            }
+            if let Some(status) = error["status"].as_u64().or_else(|| error["data"]["statusCode"].as_u64()) {
+                read_text(ui, &crate::tr!("HTTP-Status: {}", status), true);
+            }
+            let header = crate::tr!("Technische Details");
+            if ui.button(crate::tr!("Technische Details öffnen")).clicked() {
+                let mut text = String::new();
+                payload_fields(&mut text, "OpenCode", payload, 0, true);
+                open_transcript_dialog(ui.ctx(), header, heading.to_owned(), text);
+            }
+        });
 }
 
 fn questions(part: &Value) -> Option<&[Value]> {
@@ -281,6 +314,7 @@ pub(super) fn source(ui: &mut egui::Ui,output: &str,path: Option<&str>) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::collections::BTreeSet;
 
     #[test]
@@ -303,6 +337,68 @@ mod tests {
             assert_eq!(text.iter().any(|t| t.galley.text() == detail), styled);
             assert_eq!(text.iter().any(|t| t.galley.text().contains("msg_retry")), !styled);
             assert_eq!(text.iter().any(|t| t.galley.text() == crate::tr!("OpenCode-Details")), styled);
+        }
+    }
+
+    #[test]
+    fn model_diagnostics_expand_as_fields_and_open_the_full_payload_in_a_dialog() {
+        let error = json!({"message":"Provider unavailable", "type":"provider.internal", "status":200,
+            "response":{"body":"{\"error\":{\"code\":\"server_error\",\"param\":null}}"},
+            "extra":["provider extension"]});
+        let retry = json!({"type":"assistant", "id":"retry-id", "content":[],
+            "retry":{"attempt":3, "at":1796677127832u64, "error":error.clone()}});
+        let failure = json!({"type":"assistant", "id":"failure-id", "content":[], "error":error});
+        for (value, color, heading) in [
+            (retry, AMBER, crate::tr!("Modellanfrage: Wiederholung geplant (Versuch {})", 3)),
+            (failure, RED, crate::tr!("Modellanfrage fehlgeschlagen").to_owned()),
+        ] {
+            let ctx = egui::Context::default();
+            let mut app = crate::tests::fixture();
+            let command = CommandId::new();
+            let entry = ArchivedMessage { sequence:1, sample_revision:1, captured_unix_ms:1, message:value };
+            let mut time = 0.0;
+            let mut draw = |events| {
+                time += 0.25;
+                ctx.run(egui::RawInput { events, time:Some(time),
+                    screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0,720.0))),
+                    ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| { message(ui, &mut app, command, &entry, false); });
+                    show_transcript_dialog(ctx);
+                })
+            };
+            let text = |output: &egui::FullOutput| {
+                let mut lines = Vec::new();
+                for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut lines); }
+                lines.join("\n")
+            };
+            let position = |output: &egui::FullOutput, label: &str| output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            }).unwrap_or_else(|| panic!("missing {label}"));
+            let click = |pos, pressed| egui::Event::PointerButton {
+                pos, pressed, button:egui::PointerButton::Primary, modifiers:egui::Modifiers::NONE,
+            };
+            let closed = draw(vec![]);
+            assert!(closed.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.text() == heading && t.galley.job.sections.iter().all(|s| s.format.color == color))));
+            assert!(text(&closed).contains("Provider unavailable"));
+            assert!(!text(&closed).contains("provider.internal"));
+            let toggle = position(&closed, crate::tr!("OpenCode-Details"));
+            draw(vec![egui::Event::PointerMoved(toggle), click(toggle, true)]);
+            draw(vec![click(toggle, false)]);
+            let expanded = draw(vec![]);
+            assert!(text(&expanded).contains(&crate::tr!("Fehlertyp: {}", "provider.internal")));
+            assert!(text(&expanded).contains(&crate::tr!("HTTP-Status: {}", 200)));
+            assert!(!text(&expanded).contains("server_error"));
+            let open = position(&expanded, crate::tr!("Technische Details öffnen"));
+            draw(vec![egui::Event::PointerMoved(open), click(open, true)]);
+            draw(vec![click(open, false)]);
+            let dialog = text(&draw(vec![]));
+            assert!(dialog.contains(crate::tr!("Technische Details")));
+            assert!(dialog.contains("code: server_error"));
+            assert!(dialog.contains("1: provider extension"));
+            assert!(!dialog.contains("\"error\":"));
         }
     }
 

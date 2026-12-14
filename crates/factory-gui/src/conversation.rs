@@ -786,6 +786,18 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
 }
 
 fn handoff_fields(text: &mut String, label: &str, value: &Value, depth: usize) {
+    payload_fields(text, label, value, depth, false);
+}
+
+fn payload_fields(text: &mut String, label: &str, value: &Value, depth: usize, decode_body: bool) {
+    if decode_body && matches!(label, "body" | "responseBody") {
+        if let Some(body) = value.as_str().and_then(|body| serde_json::from_str::<Value>(body).ok())
+            .filter(|body| body.is_object() || body.is_array())
+        {
+            payload_fields(text, label, &body, depth, decode_body);
+            return;
+        }
+    }
     use std::fmt::Write as _;
     if !text.is_empty() {
         text.push('\n');
@@ -795,13 +807,13 @@ fn handoff_fields(text: &mut String, label: &str, value: &Value, depth: usize) {
         Value::Object(fields) if !fields.is_empty() => {
             text.push(':');
             for (key, value) in fields {
-                handoff_fields(text, key, value, depth + 1);
+                payload_fields(text, key, value, depth + 1, decode_body);
             }
         }
         Value::Array(values) if !values.is_empty() => {
             text.push(':');
             for (index, value) in values.iter().enumerate() {
-                handoff_fields(text, &(index + 1).to_string(), value, depth + 1);
+                payload_fields(text, &(index + 1).to_string(), value, depth + 1, decode_body);
             }
         }
         Value::String(value) => { let _ = write!(text, ": {value}"); }
@@ -1259,6 +1271,7 @@ fn empty_user(message: &Value) -> bool {
 fn error_message(error: &Value) -> &str {
     let message = error["message"]
         .as_str()
+        .or_else(|| error["data"]["message"].as_str())
         .or_else(|| error.as_str())
         .filter(|msg| !msg.is_empty());
     match message {
@@ -2216,7 +2229,8 @@ fn message_content(
             let content = parts(value);
             let log_inset = if user { 0 } else { LOG_INSET };
             let retry = (role == "assistant").then(|| native_blocks::retry_info(value)).flatten();
-            let literal_fallback = content.is_empty() && value["error"].is_null()
+            let turn_error = &value["_factory_turn_marker"]["error"];
+            let literal_fallback = content.is_empty() && value["error"].is_null() && turn_error.is_null()
                 && archive_inline_files(value).is_empty()
                 && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty);
             if literal_fallback && retry.is_none() {
@@ -2279,15 +2293,11 @@ fn message_content(
                 } else if role == "assistant" && !literal_fallback && !value["retry"].is_null() {
                     log_line(ui, log_inset, |ui| json_read(ui, &value["retry"]));
                 }
-                let turn_error=&value["_factory_turn_marker"]["error"];
-                if !turn_error.is_null() && value["error"]!=*turn_error {json_read(ui,turn_error);}
+                if !turn_error.is_null() && value["error"]!=*turn_error {
+                    native_blocks::failure(ui, turn_error, "turn-error", crate::tr!("Turn fehlgeschlagen"));
+                }
                 if let Some(error) = value.get("error").filter(|v| !v.is_null()) {
-                    let message = design_error_line(error);
-                    transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
-                        ui.label(RichText::new(crate::tr!("Modellanfrage fehlgeschlagen")).monospace().color(RED));
-                        ui.add(egui::Label::new(RichText::new(message).monospace()).wrap());
-                        json_read(ui,error);
-                    });
+                    native_blocks::failure(ui, error, "model-error", crate::tr!("Modellanfrage fehlgeschlagen"));
                 }
                 attachments(ui, app, command, entry, preview, log_inset);
                 if !versions {
@@ -2542,7 +2552,7 @@ pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, tit
                          ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-full-log-link"),link.rect));
                          if link.clicked() {
                              if let Some(fetch) = fetch_full { fetch(ui); }
-                             else { ui.data_mut(|d| d.insert_temp(factory_log_dialog_id(), (title.to_owned(), details.to_owned()))); }
+                              else { open_factory_log_dialog(ui.ctx(), title.to_owned(), details.to_owned()); }
                          }
                      }
                 })
@@ -2553,22 +2563,26 @@ pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, tit
     block.inner.header_response.clicked()
 }
 
-fn factory_log_dialog_id() -> egui::Id { egui::Id::new("factory-step-full-log") }
+fn transcript_dialog_id() -> egui::Id { egui::Id::new("transcript-details") }
 
 pub(crate) fn open_factory_log_dialog(ctx: &egui::Context, title: String, log: String) {
-    ctx.data_mut(|d| d.insert_temp(factory_log_dialog_id(), (title, log)));
+    open_transcript_dialog(ctx, crate::tr!("Factory-Log"), title, log);
 }
 
-pub(crate) fn show_factory_log_dialog(ctx: &egui::Context) {
-    let id = factory_log_dialog_id();
-    let Some((title, log)) = ctx.data(|d| d.get_temp::<(String, String)>(id)) else { return; };
+fn open_transcript_dialog(ctx: &egui::Context, header: &'static str, title: String, text: String) {
+    ctx.data_mut(|d| d.insert_temp(transcript_dialog_id(), (header, title, text)));
+}
+
+pub(crate) fn show_transcript_dialog(ctx: &egui::Context) {
+    let id = transcript_dialog_id();
+    let Some((header, title, log)) = ctx.data(|d| d.get_temp::<(&'static str, String, String)>(id)) else { return; };
     let size = design::wide_dialog_content_size(ctx.content_rect().size());
     let modal = egui::Modal::new(id)
         .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
         .show(ctx, |ui| {
             ui.set_width(size.x);
             ui.set_max_height(size.y);
-            let close = design::dialog_header(ui, crate::tr!("Factory-Log")).clicked();
+            let close = design::dialog_header(ui, header).clicked();
             ui.separator();
             let scroll = egui::ScrollArea::vertical().max_height(ui.available_height()).auto_shrink([false, false]).show(ui, |ui| {
                 transcript_style(ui);
@@ -2578,7 +2592,7 @@ pub(crate) fn show_factory_log_dialog(ctx: &egui::Context) {
             (close, scroll.id)
         });
     if modal.inner.0 || modal.should_close() {
-        ctx.data_mut(|d| d.remove::<(String, String)>(id));
+        ctx.data_mut(|d| d.remove::<(&'static str, String, String)>(id));
         egui::scroll_area::State::default().store(ctx, modal.inner.1);
     }
 }
