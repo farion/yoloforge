@@ -157,25 +157,6 @@ pub(super) fn save_knowledge(tx: &Transaction<'_>, n: &KnowledgeNote) -> Result<
 }
 
 // ---- Notifications ----
-pub(super) fn insert_notification(tx: &Transaction<'_>, dedup: &str, n: &Notification) -> Result<()> {
-    tx.execute(
-        "INSERT INTO notifications(id,dedup,project_id,command_id,question_id,ticket_id,title,kind,created_ms)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING",
-        params![
-            n.id,
-            dedup,
-            n.project_id.map(|v| v.to_string()),
-            n.command_id.map(|v| v.to_string()),
-            n.question_id.map(|v| v.to_string()),
-            n.ticket_id.map(|v| v.to_string()),
-            n.title,
-            n.kind,
-            n.created_unix_ms,
-        ],
-    )?;
-    Ok(())
-}
-
 pub(super) fn notifications_filtered(db: &Connection, owner: &str, ceiling: u64, unread_only: bool) -> Result<Vec<Notification>> {
     let mut stmt = db.prepare(
         "SELECT n.id,n.project_id,n.command_id,n.question_id,n.ticket_id,n.title,n.kind,
