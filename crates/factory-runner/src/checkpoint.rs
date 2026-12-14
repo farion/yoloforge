@@ -25,6 +25,16 @@ pub struct Plan {
     pub(crate) commit: String,
     pub(crate) artifact: Option<GitCheckpoint>,
 }
+
+fn save_plan(journal: &Journal, record: &mut Record, plan: &Plan) -> Result<()> {
+    let previous = record.checkpoint.replace(plan.clone());
+    if let Err(error) = journal.save(record) {
+        // A failed transaction must not poison subsequent saves of this command.
+        record.checkpoint = previous;
+        return Err(error);
+    }
+    Ok(())
+}
 pub async fn execute(
     journal: &Journal,
     record: &mut Record,
@@ -300,8 +310,7 @@ fn capture_snapshot(
             commit,
             artifact: None,
         };
-        record.checkpoint = Some(plan.clone());
-        journal.save(record)?;
+        save_plan(journal, record, &plan)?;
         plan
     };
     let reference = if pinned_snapshot.is_some() { direct_snapshot_ref(record.command.id) }
@@ -369,8 +378,7 @@ fn capture_snapshot(
             );
         }
         plan.artifact = Some(artifact);
-        record.checkpoint = Some(plan.clone());
-        journal.save(record)?;
+        save_plan(journal, record, &plan)?;
         // FlushFileBuffers on Windows requires a handle with write access.
         fs::OpenOptions::new()
             .write(true)
@@ -393,8 +401,21 @@ fn capture_snapshot(
 pub(crate) fn capture_direct(journal: &Journal, record: &mut Record, args: &Args) -> Result<()> {
     let id = record.command.id;
     let snapshot = crate::publication::prepared_snapshot(journal, id)?;
+    let workspace = record.command.workspace_spec.as_ref().context("Direct workspace missing")?;
+    let agent = record.command.agent_spec.as_ref().context("Direct agent missing")?;
+    let context = CheckpointContext {
+        project_id: workspace.project_id,
+        stream_id: record.command.stream_id,
+        goal: agent.user_prompt.as_ref().unwrap_or(&agent.prompt).clone(),
+        ticket_ids: vec![],
+        branch: workspace.branch.clone(),
+        predecessor_checkpoint: workspace.checkpoint.clone(),
+        profile: agent.profile.clone(),
+        knowledge: String::new(),
+        archives_may_be_incomplete: true,
+    };
     let spec = CheckpointSpec { command_id: id, source_commands: vec![id], stopped_runtimes: vec![],
-        context: String::new(), committed_only: true, project_result: None };
+        context: serde_json::to_value(context)?.to_string(), committed_only: true, project_result: None };
     capture_snapshot(journal, record, args, &spec, Some(&snapshot))?;
     Ok(())
 }
