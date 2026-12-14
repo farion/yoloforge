@@ -437,6 +437,10 @@ fn role_sessions<'a>(app: &'a App, role: &'static str) -> impl Iterator<Item = &
     app.agents.data.iter().flat_map(|data| &data.sessions).filter(move |s| s.role == role)
 }
 
+pub(crate) fn refresh_sessions_after_cleanup(app: &mut App) {
+    app.agents.refresh = None;
+}
+
 pub(crate) fn session_actions(app: &mut App, ui: &egui::Ui, index: usize) -> Option<&'static str> {
     let role = session_role(app, index)?;
     refresh(app, ui, app.tabs[index].project);
@@ -480,7 +484,7 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
         if modal.inner.1 {
             app.write(crate::tr!("Alte Sessions löschen"), "POST", format!("/v1/projects/{project}/agents/{role}/cleanup"),
                 serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
-            app.agents.refresh = None;
+            if role != "engineer" { app.agents.refresh = None; }
         }
     }
     if let Some(session) = selected { open_session(app, project, role, &session); }

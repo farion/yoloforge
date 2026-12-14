@@ -22,6 +22,8 @@ const ROLE: &str = "CASE a.role
         WHEN 'orchestrator-memory' THEN 'memorizer'
         WHEN 'release-agent' THEN 'engineer'
         ELSE a.role END";
+// Past Engineer turns still belong to the project when the Direct no longer
+// points at their stream. The reserved role distinguishes them from user chats.
 const TURNS: &str = "SELECT {role} AS role,
         COALESCE(a.continuation_root,c.id) AS root,c.id,c.state,c.created_ms,c.rowid,p.phase,
         ROW_NUMBER() OVER (PARTITION BY COALESCE(a.continuation_root,c.id) ORDER BY c.rowid DESC) AS turn
@@ -30,10 +32,10 @@ const TURNS: &str = "SELECT {role} AS role,
     WHERE s.project_id=$1 AND c.kind='run_agent' AND (
         a.role IN ('orchestrator','orchestrator-question','memorizer','orchestrator-memory','supervisor')
         OR (a.role='merger' AND c.runner_id=$2 AND NOT a.direct_merge_prompt)
-        OR (a.role='release-agent' AND EXISTS(SELECT 1 FROM release_agents ra JOIN directs d ON d.id=ra.direct_id WHERE d.stream_id=s.id)))";
+        OR a.role='release-agent')";
 
 const SESSION_HEADS: &str = "SELECT * FROM ({turns}) turns
-    WHERE turn=1 AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions d WHERE d.root_id=turns.root)";
+    WHERE turn=1 AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions d WHERE d.root_id=turns.root AND d.complete)";
 const SESSIONS: &str = "WITH roots AS (
     SELECT *, ROW_NUMBER() OVER (PARTITION BY role ORDER BY (state IN ('accepted','pending')) DESC,rowid DESC) AS rank
     FROM ({heads}) heads
@@ -43,13 +45,15 @@ SELECT role,root,id,CASE WHEN state='accepted' AND phase='waiting_input' THEN 'w
     ELSE state END,created_ms::text AS created_ms FROM roots ORDER BY role,rank";
 
 // Every turn on the candidate root must be terminal, of the same role and
-// project, and have no pending input. Keep the newest session and any live
-// references; activity on a different root does not block cleanup.
+// project, and have no pending input. The Engineer's current root is the one
+// held by its Direct, not necessarily the newest command in project history.
 const DELETE_SCOPE: &str = "WITH turns AS ({turns})
     INSERT INTO project_agent_session_deletions(root_id,execution_id)
     SELECT t.root,t.id FROM turns t WHERE t.turn=1 AND t.role=$3
-      AND EXISTS(SELECT 1 FROM turns newer WHERE newer.turn=1 AND newer.role=t.role AND newer.rowid>t.rowid
-          AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions j WHERE j.root_id=newer.root))
+      AND ($3='engineer' OR EXISTS(SELECT 1 FROM turns newer WHERE newer.turn=1 AND newer.role=t.role AND newer.rowid>t.rowid
+          AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions j WHERE j.root_id=newer.root)))
+      AND NOT EXISTS(SELECT 1 FROM release_agents ra JOIN directs d ON d.id=ra.direct_id
+          WHERE ra.project_id=$1 AND d.root_command_id=t.root)
       AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.root_command_id=t.root AND d.state='open')
       AND NOT EXISTS(SELECT 1 FROM project_mergers m JOIN command_agents a ON a.command_id=m.command_id
           WHERE COALESCE(a.continuation_root,m.command_id)=t.root)
@@ -58,7 +62,8 @@ const DELETE_SCOPE: &str = "WITH turns AS ({turns})
           WHERE COALESCE(a.continuation_root,c.id)=t.root AND (
               c.state NOT IN ('succeeded','failed') OR s.project_id<>$1 OR ({role})<>$3 OR a.direct_merge_prompt
               OR a.provider_id=$4 OR c.runner_id<>(SELECT runner_id FROM commands WHERE id=t.id)
-              OR EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','answer_queued'))))
+              OR EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','answer_queued','rejected'))
+              OR EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.command_id=c.id)))
       AND NOT EXISTS(SELECT 1 FROM tickets ticket WHERE ticket.project_id=$1 AND ticket.requested_session=t.root
           AND NOT ticket.draft AND factory_intent_lifecycle(ticket.status) NOT IN ('done','cancelled'))
     ON CONFLICT(root_id) DO NOTHING";
@@ -143,14 +148,13 @@ impl Store {
             super::relational::load_project(tx, project)?;
             let queued = tx.execute(&DELETE_SCOPE.replace("{turns}", TURNS).replace("{role}", ROLE),
                 params![project.to_string(), FACTORY_EXECUTOR_ID, role, factory_protocol::models::CLAUDE_AGENT_ACCESS])?;
-            if role == "engineer" {
-                // The Engineer also shows project-wide Factory steps. Clear that
-                // projection even when there are no old native sessions to delete.
-                tx.execute("INSERT INTO project_engineer_timeline_cleanup(project_id,through_ms) VALUES($1,$2)
-                    ON CONFLICT(project_id) DO UPDATE SET through_ms=GREATEST(project_engineer_timeline_cleanup.through_ms,EXCLUDED.through_ms)",
-                    params![project.to_string(), crate::unix_ms()])?;
-            } else if queued == 0 {
-                return Err(StoreError::Invalid("Keine älteren Sessions zum Löschen verfügbar."));
+            let cleared_timeline = role == "engineer" && super::releases::clear_engineer_timeline(tx, project)?;
+            if queued == 0 && !cleared_timeline {
+                return Err(StoreError::Invalid(if role == "engineer" {
+                    "Keine weiteren älteren Engineer-Sessions oder Factory-Schritte zum Löschen verfügbar."
+                } else {
+                    "Keine älteren Sessions zum Löschen verfügbar."
+                }));
             }
             Ok(())
         })
@@ -210,4 +214,14 @@ fn stateless_engineer_cleanup_uses_original_checkout_receipt_for_existing_jobs()
     assert!(NEXT_DELETION.contains("c.id=CASE WHEN root_agent.role='release-agent' THEN j.root_id ELSE j.execution_id END"));
     assert!(NEXT_DELETION.contains("c.runner_id=queued.runner_id"));
     assert!(NEXT_DELETION.starts_with("SELECT j.root_id,c.id,c.ownership_epoch::text"));
+}
+
+#[test]
+fn stateless_engineer_cleanup_does_not_depend_on_the_current_stream_or_hide_pending_jobs() {
+    assert!(TURNS.contains("OR a.role='release-agent'"));
+    assert!(!TURNS.contains("d.stream_id=s.id"));
+    assert!(DELETE_SCOPE.contains("ra.project_id=$1 AND d.root_command_id=t.root"));
+    assert!(DELETE_SCOPE.contains("$3='engineer' OR EXISTS"));
+    assert!(DELETE_SCOPE.contains("session_prompt_queue q WHERE q.command_id=c.id"));
+    assert!(SESSION_HEADS.contains("d.root_id=turns.root AND d.complete"));
 }

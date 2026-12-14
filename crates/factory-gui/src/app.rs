@@ -2974,6 +2974,7 @@ impl App {
                     if result.is_ok() && self.settings.pending.iter().any(|r| r.id == id && r.server == self.server
                         && r.path.starts_with("/v1/projects/") && r.path.ends_with("/agents/engineer/cleanup")) {
                         crate::releases::refresh_engineer_timeline(self);
+                        crate::project_agents::refresh_sessions_after_cleanup(self);
                     }
                     if result.is_ok() && self.settings.pending.iter().any(|r| r.id==id && r.server==self.server
                         && matches!(r.path.as_str(),"/v1/notifications/read"|"/v1/notifications/read-all")) {
