@@ -8,6 +8,7 @@ use factory_core::*;
 use factory_protocol::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 pub(crate) const ABOUT_GITHUB: &str = "https://github.com/farion/yoloforge";
 
@@ -23,6 +24,9 @@ pub struct RunnerEditor {
     saving: Option<u64>,
     registered: bool,
     confirm_remove: bool,
+    work_lookup: Option<tokio::sync::oneshot::Receiver<Result<Vec<RunnerWork>, String>>>,
+    work_result: Option<Result<Vec<RunnerWork>, String>>,
+    work_refresh: Instant,
 }
 
 impl RunnerEditor {
@@ -38,7 +42,8 @@ impl RunnerEditor {
         let lookup = (app.online && registered && !crate::infrastructure::runner_management_incompatible(app))
             .then(|| Self::request(app, id, "GET", Value::Null));
         Self { id, name: edited.unwrap_or_else(|| name.clone()), original: name, metadata,
-            workspace: None, issues: Vec::new(), draft, lookup, saving: None, registered, confirm_remove: false }
+            workspace: None, issues: Vec::new(), draft, lookup, saving: None, registered, confirm_remove: false,
+            work_lookup: None, work_result: None, work_refresh: Instant::now() }
     }
 
     fn request(app: &mut App, id: RunnerId, method: &str, body: Value) -> u64 {
@@ -48,7 +53,37 @@ impl RunnerEditor {
         request
     }
 
+    fn refresh_work(&mut self, app: &App, ctx: &egui::Context) {
+        let now = Instant::now();
+        if !crate::connection_info::needs_runner_work_fallback(app, self.id) {
+            self.work_lookup = None;
+            self.work_result = None;
+            self.work_refresh = now;
+            return;
+        }
+        if let Some(lookup) = &mut self.work_lookup {
+            use tokio::sync::oneshot::error::TryRecvError;
+            self.work_result = Some(match lookup.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Closed) => Err(crate::tr!("Verbindung zur Factory unterbrochen.").into()),
+            });
+            self.work_lookup = None;
+            self.work_refresh = now + Duration::from_secs(5);
+        }
+        if now >= self.work_refresh {
+            self.work_lookup = app.backend.legacy_runner_work(self.id);
+            if self.work_lookup.is_none() {
+                self.work_refresh = now + Duration::from_secs(5);
+            }
+        }
+        if self.work_lookup.is_none() {
+            ctx.request_repaint_after(self.work_refresh.saturating_duration_since(now));
+        }
+    }
+
     fn show(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32, modal: egui::Id) -> bool {
+        self.refresh_work(app, ui.ctx());
         if let Some(result) = self.lookup.and_then(|id| app.responses.remove(&id)) {
             self.lookup = None;
             match result.map(|value| serde_json::from_value::<RunnerDetails>(value)) {
@@ -131,7 +166,7 @@ impl RunnerEditor {
                 }
                 ui.separator();
                 ui.label(egui::RichText::new(crate::tr!("Laufende Tätigkeiten")).strong());
-                for line in crate::connection_info::runner_work_lines(app, self.id) {
+                for line in crate::connection_info::runner_work_lines(app, self.id, self.work_result.as_ref()) {
                     ui.add(egui::Label::new(&line).truncate()).on_hover_text(line);
                 }
             });

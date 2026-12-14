@@ -50,7 +50,29 @@ public final class RunnerWorkTest {
         presence.remove("runner_work");
         presence.put("runner_activity",new JSONObject("{\"hetzner\":{\"running\":1}}"));
         observations.update("https://factory.example",Infrastructure.withPresence(live,presence),null);
-        assertEquals(List.of("1 aktiv","Factory liefert keine einzelnen Tätigkeiten."),
+        assertEquals(List.of("Laufende Agentenaufträge werden geladen …"),
+            observations.runnerWork("hetzner",true,100100));
+        var fallback=Infrastructure.readLegacyWork("hetzner",query->{
+            assertEquals("infrastructure",query.getString("view"));
+            if(!query.has("before_sequence"))return new JSONObject("""
+                {"next_sequence":12,"snapshot":{"boot_id":"factory","commands":[
+                    {"id":"other","runner_id":"laptop","kind":"run_agent","state":"accepted"},
+                    {"id":"waiting","runner_id":"hetzner","kind":"run_agent","state":"accepted",
+                     "agent_progress":{"phase":"waiting_input"}}]}}
+                """);
+            assertEquals(12,query.getLong("before_sequence"));
+            return new JSONObject("""
+                {"snapshot":{"boot_id":"factory","commands":[
+                    {"id":"job","runner_id":"hetzner","kind":"run_agent","state":"accepted",
+                     "intent_key":"OTHER-42","stream_id":"stream","agent_spec":{"role":"reviewer"}}],
+                    "streams":[{"id":"stream","project_id":"other"}],"projects":[{"id":"other","name":"Other project"}]}}
+                """);
+        });
+        var legacy=Infrastructure.withPresence(navigation,presence).put("_legacy_runner_work",fallback);
+        observations.update("https://factory.example",legacy,null);
+        assertEquals(List.of("Reviewer · Other project · OTHER-42"),observations.runnerWork("hetzner",true,100100));
+        observations.update("https://factory.example",legacy.put("_legacy_runner_work",new org.json.JSONArray()),null);
+        assertEquals(List.of("Für die vollständige Auftragsliste ist ein Factory-Server-Update erforderlich."),
             observations.runnerWork("hetzner",true,100100));
     }
 }

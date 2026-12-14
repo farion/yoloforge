@@ -7,8 +7,8 @@ use crate::{
 };
 use egui::{Color32, FontId, Galley};
 use egui_phosphor::regular as icons;
-use factory_core::{ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId, RunnerLocation};
-use factory_protocol::{project_sync, RunnerActivity, RunnerView, RunnerWork};
+use factory_core::{AgentPhase, CommandId, CommandKind, CommandState, ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId, RunnerLocation};
+use factory_protocol::{project_sync, RunnerActivity, RunnerView, RunnerWork, Snapshot};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 pub(crate) use factory_protocol::network::public_peer;
@@ -51,13 +51,39 @@ fn runner_work_label(work: &RunnerWork) -> String {
         "target_git" => crate::tr!("Zielbranch wird abgeglichen"),
         other => other,
     };
-    let mut parts = vec![task, &work.project];
+    let mut parts = vec![task];
+    parts.extend(Some(work.project.as_str()).filter(|s| !s.is_empty()));
     parts.extend(work.intent_key.as_deref().filter(|s| !s.is_empty()));
     parts.extend(work.title.as_deref().filter(|s| !s.is_empty()));
     design::single_line_title(&parts.join(" · "))
 }
 
-pub(crate) fn runner_work_lines(app: &App, id: RunnerId) -> Vec<String> {
+pub(crate) fn needs_runner_work_fallback(app: &App, id: RunnerId) -> bool {
+    let presence = app.header_presence.as_ref();
+    if presence.is_some_and(|p| p.work.is_some()) { return false; }
+    app.online && runners(app, None).any(|details| details.runner.id == id && details.online()
+        && (details.activity.running > 0 || presence.and_then(|p| p.activity.as_ref()).is_none()))
+}
+
+/// Older Presence responses only contain counters. The Infrastructure read
+/// lists global agent commands, not every kind of work counted by Presence.
+pub(crate) fn legacy_agent_work(snapshot: &Snapshot, runner: RunnerId) -> impl Iterator<Item = (CommandId, RunnerWork)> + '_ {
+    snapshot.commands.iter().filter(move |c| {
+        c.runner_id == runner && c.kind == CommandKind::RunAgent && c.state == CommandState::Accepted
+            && c.agent_progress.as_ref().is_none_or(|p| matches!(p.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing))
+            && !crate::model::command_waits_for_answer(snapshot, c)
+            && !crate::model::session_closed(snapshot, c)
+            && !snapshot.runtime_terminations.iter().any(|entry| entry.command_id == c.id)
+    }).map(|c| {
+        let project_id = crate::model::command_project(snapshot, c);
+        let project = project_id.and_then(|id| snapshot.projects.iter().find(|p| p.id == id))
+            .map(|p| p.name.clone()).or_else(|| project_id.map(|id| id.to_string())).unwrap_or_default();
+        (c.id, RunnerWork { kind: "run_agent".into(), role: c.agent_spec.as_ref().map(|spec| spec.role.clone()),
+            project, intent_key: c.intent_key.clone(), title: None })
+    })
+}
+
+pub(crate) fn runner_work_lines(app: &App, id: RunnerId, fallback: Option<&Result<Vec<RunnerWork>, String>>) -> Vec<String> {
     if !app.online { return vec![crate::tr!("Keine Verbindung zur Factory.").into()]; }
     let Some(details) = runners(app, None).find(|details| details.runner.id == id) else {
         return vec![crate::tr!("Der Runner ist noch nicht verbunden.").into()];
@@ -77,11 +103,17 @@ pub(crate) fn runner_work_lines(app: &App, id: RunnerId) -> Vec<String> {
     let presence = app.header_presence.as_ref();
     if let Some(work) = presence.and_then(|presence| presence.work.as_ref()) {
         lines.extend(work.get(&id).into_iter().flatten().map(runner_work_label));
-    } else if details.activity.running > 0 {
-        lines.push(crate::tr!("{} aktiv", details.activity.running));
-        lines.push(crate::tr!("Factory liefert keine einzelnen Tätigkeiten.").into());
-    } else if presence.and_then(|presence| presence.activity.as_ref()).is_none() {
-        lines.push(crate::tr!("Factory liefert keine Aktivitätsdaten.").into());
+    } else if needs_runner_work_fallback(app, id) {
+        match fallback {
+            None => lines.push(crate::tr!("Laufende Agentenaufträge werden geladen …").into()),
+            Some(Err(error)) => lines.push(crate::tr!("Agentenaufträge konnten nicht geladen werden: {}", error)),
+            Some(Ok(work)) => {
+                lines.extend(work.iter().map(runner_work_label));
+                if work.len() < details.activity.running || (work.is_empty() && presence.and_then(|p| p.activity.as_ref()).is_none()) {
+                    lines.push(crate::tr!("Für die vollständige Auftragsliste ist ein Factory-Server-Update erforderlich.").into());
+                }
+            }
+        }
     }
     if lines.is_empty() { lines.push(crate::tr!("Keine laufenden Tätigkeiten.").into()); }
     lines
@@ -356,7 +388,6 @@ pub(crate) fn header_personal(ui: &egui::Ui, app: &App, project: &Project, width
 mod tests {
     use super::*;
     use crate::{backend::Event, persistence::LocalCopy};
-    use factory_core::{AgentPhase, CommandState};
     use factory_protocol::DesktopPresence;
 
     #[test]
@@ -386,7 +417,7 @@ mod tests {
             let details = runners(&app, app.settings.project).next().unwrap();
             assert!(details.working());
             assert_eq!(details.activity.running, 1);
-            assert_eq!(runner_work_lines(&app, runner), ["Reviewer · Other project · OTHER-42 · Read me"]);
+            assert_eq!(runner_work_lines(&app, runner, None), ["Reviewer · Other project · OTHER-42 · Read me"]);
         }
 
         // An authoritative empty map stops the pulse even if the Overview is still stale.
@@ -395,7 +426,41 @@ mod tests {
         app.backend.emit_for_test(Event::Presence(presence));
         app.receive();
         assert!(!runners(&app, app.settings.project).next().unwrap().working());
-        assert_eq!(runner_work_lines(&app, runner), [crate::tr!("Keine laufenden Tätigkeiten.")]);
+        assert_eq!(runner_work_lines(&app, runner, None), [crate::tr!("Keine laufenden Tätigkeiten.")]);
+    }
+
+    #[test]
+    fn counts_only_presence_shows_the_selected_runners_running_agents_from_infrastructure() {
+        let mut app = crate::tests::fixture();
+        let mut infrastructure = (**app.snapshot.as_ref().unwrap()).clone();
+        let runner = infrastructure.runners[0].id;
+        infrastructure.questions.clear();
+        let command = &mut infrastructure.commands[0];
+        command.runner_id = runner;
+        command.kind = CommandKind::RunAgent;
+        command.state = CommandState::Accepted;
+        command.intent_key = Some("OTHER-42".into());
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let mut other = command.clone();
+        other.runner_id = RunnerId::new();
+        let mut waiting = command.clone();
+        waiting.agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
+        infrastructure.commands = vec![other, waiting, command.clone()];
+        app.header_presence = Some(HeaderPresence {
+            runners: infrastructure.runners.clone(), projects: None, work: None,
+            activity: Some([(runner, RunnerActivity { running: 1, ..Default::default() })].into()),
+        });
+        app.snapshot = None; // A Synchronization view need not have command context.
+        assert!(needs_runner_work_fallback(&app, runner));
+        assert_eq!(runner_work_lines(&app, runner, None), [crate::tr!("Laufende Agentenaufträge werden geladen …")]);
+        let work: Vec<_> = legacy_agent_work(&infrastructure, runner).map(|(_, work)| work).collect();
+        assert_eq!(work.len(), 1);
+        assert_eq!(work[0].intent_key.as_deref(), Some("OTHER-42"));
+        assert!(runner_work_lines(&app, runner, Some(&Ok(work)))[0].contains("OTHER-42"));
+        assert_eq!(runner_work_lines(&app, runner, Some(&Ok(vec![]))),
+            [crate::tr!("Für die vollständige Auftragsliste ist ein Factory-Server-Update erforderlich.")]);
+        app.header_presence.as_mut().unwrap().work = Some(BTreeMap::new());
+        assert!(!needs_runner_work_fallback(&app, runner));
     }
 
     #[test]
@@ -473,11 +538,11 @@ mod tests {
             });
         };
         check(&app, true);
-        assert!(runner_work_lines(&app, assigned).iter().any(|line| line == crate::tr!("Release läuft")));
-        assert!(!runner_work_lines(&app, idle).iter().any(|line| line == crate::tr!("Release läuft")));
+        assert!(runner_work_lines(&app, assigned, None).iter().any(|line| line == crate::tr!("Release läuft")));
+        assert!(!runner_work_lines(&app, idle, None).iter().any(|line| line == crate::tr!("Release läuft")));
         app.online = false;
         check(&app, false);
-        assert_eq!(runner_work_lines(&app, assigned), [crate::tr!("Keine Verbindung zur Factory.")]);
+        assert_eq!(runner_work_lines(&app, assigned, None), [crate::tr!("Keine Verbindung zur Factory.")]);
         app.online = true;
 
         let mut finished = release;

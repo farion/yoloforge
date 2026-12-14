@@ -302,6 +302,9 @@ Ein Klick auf den Runner zeigt unter **Laufende Tätigkeiten** die aktuellen
 Aufträge mit Projekt und, wo vorhanden, Intent-Referenz und Titel. Auch aktive
 Releases und Synchronisierungen erscheinen dort. Die Liste aktualisiert sich
 bei geöffnetem Fenster und ist nicht auf das ausgewählte Projekt beschränkt.
+Falls die Factory nur Aktivitätszahlen meldet, lädt das Runner-Fenster laufende
+Agentenaufträge aus der globalen Infrastruktur-API nach. Andere Auftragstypen
+liefert die vollständige Liste einer aktuellen Factory.
 Auf Android ist dieselbe Liste über den Runner in **Infrastructure** erreichbar.
 Ein Klick auf die GUI-Version links unten öffnet den **About**-Dialog.
 

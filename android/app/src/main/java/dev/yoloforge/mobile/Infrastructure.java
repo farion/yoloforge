@@ -1,6 +1,7 @@
 package dev.yoloforge.mobile;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -64,12 +65,76 @@ final class Infrastructure {
     static JSONObject withPresence(JSONObject snapshot,JSONObject presence)throws org.json.JSONException{
         JSONObject merged=new JSONObject();
         for(var keys=snapshot.keys();keys.hasNext();){String key=keys.next();
-            if(!"runner_activity".equals(key)&&!"runner_work".equals(key))merged.put(key,snapshot.get(key));}
+            if(!"runner_activity".equals(key)&&!"runner_work".equals(key)&&!key.startsWith("_legacy_runner_"))
+                merged.put(key,snapshot.get(key));}
         JSONObject activity=presence.optJSONObject("runner_activity");
         if(activity!=null)merged.put("runner_activity",activity);
         JSONObject work=presence.optJSONObject("runner_work");
         if(work!=null)merged.put("runner_work",work);
         return merged.put("runners",presence.getJSONArray("runners"));
+    }
+
+    static JSONObject observePresence(Api client,JSONObject snapshot,JSONObject presence,String runnerId)throws Exception{
+        if(presence==null&&(runnerId==null||snapshot==null||snapshot.optJSONArray("runners")==null))return null;
+        JSONObject merged=withPresence(snapshot,presence==null?snapshot:presence);
+        if(runnerId!=null&&needsLegacyWork(merged,runnerId,System.currentTimeMillis())){
+            try{
+                merged.put("_legacy_runner_work",readLegacyWork(runnerId,query->client.request("POST",Api.VIEW_PATH,query)));
+            }catch(InterruptedException cancelled){throw cancelled;}
+            catch(Exception failure){merged.put("_legacy_runner_error",failure.toString());}
+        }
+        return merged;
+    }
+
+    private static int running(JSONObject snapshot,String id){
+        JSONObject activity=snapshot.optJSONObject("runner_activity");
+        JSONObject counts=activity==null?null:activity.optJSONObject(id);
+        return counts==null?0:counts.optInt("running");
+    }
+
+    private static boolean needsLegacyWork(JSONObject snapshot,String id,long now){
+        return snapshot.optJSONObject("runner_work")==null
+            &&(running(snapshot,id)>0||snapshot.optJSONObject("runner_activity")==null)
+            &&records(snapshot.optJSONArray("runners")).stream().anyMatch(r->id.equals(field(r,"id"))
+                &&"online".equals(field(r,"connection"))&&age(now,r.optLong("last_seen_unix_ms"))<30);
+    }
+
+    static JSONArray readLegacyWork(String runner,Api.ViewReader reader)throws Exception{
+        JSONObject query=new JSONObject().put("view","infrastructure").put("independent_sync_status",true);
+        JSONArray work=new JSONArray();
+        var seen=new java.util.HashSet<String>();
+        String boot=null;
+        long before=Long.MAX_VALUE;
+        while(true){
+            if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+            JSONObject view=reader.read(query),page=view.getJSONObject("snapshot");
+            String pageBoot=page.getString("boot_id");
+            if(boot!=null&&!boot.equals(pageBoot))throw new java.io.IOException("Factory wurde neu gestartet.");
+            boot=pageBoot;
+            for(JSONObject command:records(page.optJSONArray("commands"))){
+                if(!runner.equals(field(command,"runner_id"))||!"run_agent".equals(field(command,"kind"))
+                    ||!"accepted".equals(field(command,"state")))continue;
+                String phase=IntentFlow.phase(command),id=command.getString("id"),root=IntentFlow.root(command);
+                if(!List.of("","starting","running","finalizing").contains(phase)
+                    ||records(page.optJSONArray("session_closures")).stream().anyMatch(c->root.equals(field(c,"root_command_id")))
+                    ||records(page.optJSONArray("runtime_terminations")).stream().anyMatch(t->id.equals(field(t,"command_id")))
+                    ||!"finalizing".equals(phase)&&records(page.optJSONArray("questions")).stream()
+                        .anyMatch(q->id.equals(field(q,"command_id"))&&MainActivity.questionOpen(q))
+                    ||!seen.add(id))continue;
+                String projectId=records(page.optJSONArray("streams")).stream()
+                    .filter(s->field(command,"stream_id").equals(field(s,"id")))
+                    .map(s->field(s,"project_id")).findFirst().orElse("");
+                String project=records(page.optJSONArray("projects")).stream().filter(p->projectId.equals(field(p,"id")))
+                    .map(p->field(p,"name")).findFirst().orElse(projectId);
+                work.put(new JSONObject().put("kind","run_agent").put("role",IntentFlow.role(command))
+                    .put("project",project).put("intent_key",field(command,"intent_key")));
+            }
+            if(view.isNull("next_sequence"))return work;
+            long next=view.getLong("next_sequence");
+            if(next<=0||next>=before)throw new java.io.IOException("Ungültiger Seitenzeiger der Factory.");
+            before=next;
+            query.put("before_sequence",next);
+        }
     }
 
     static List<String> runnerWork(JSONObject snapshot,String id,boolean online,long now){
@@ -93,16 +158,18 @@ final class Infrastructure {
             syncing|=state!=null&&state.optBoolean("syncing");
         }
         if(syncing)lines.add("Sync läuft");
-        JSONObject work=snapshot.optJSONObject("runner_work"),activity=snapshot.optJSONObject("runner_activity");
+        JSONObject work=snapshot.optJSONObject("runner_work");
         if(work!=null){
             for(JSONObject row:records(work.optJSONArray(id)))lines.add(workLabel(row));
-        }else if(activity!=null){
-            JSONObject counts=activity.optJSONObject(id);
-            if(counts!=null&&counts.optInt("running")>0){
-                lines.add(counts.optInt("running")+" aktiv");
-                lines.add("Factory liefert keine einzelnen Tätigkeiten.");
-            }
-        }else lines.add("Factory liefert keine Aktivitätsdaten.");
+        }else if(needsLegacyWork(snapshot,id,now)){
+            JSONArray fallback=snapshot.optJSONArray("_legacy_runner_work");
+            if(fallback!=null){
+                for(JSONObject row:records(fallback))lines.add(workLabel(row));
+                if(fallback.length()<running(snapshot,id)||(fallback.length()==0&&snapshot.optJSONObject("runner_activity")==null))
+                    lines.add("Für die vollständige Auftragsliste ist ein Factory-Server-Update erforderlich.");
+            }else if(snapshot.has("_legacy_runner_error"))lines.add("Agentenaufträge konnten nicht geladen werden: "+field(snapshot,"_legacy_runner_error"));
+            else lines.add("Laufende Agentenaufträge werden geladen …");
+        }
         return lines.isEmpty()?List.of("Keine laufenden Tätigkeiten."):lines;
     }
 
