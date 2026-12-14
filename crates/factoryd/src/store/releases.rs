@@ -685,7 +685,8 @@ mod tests {
         let spec = first.agent_spec.as_ref().unwrap();
         assert_eq!(spec.role, AGENT_ROLE);
         assert!(!spec.read_only);
-        assert_eq!(spec.prompt, format!("{AGENT_INSTRUCTIONS}\n\nConfigure releases"));
+        assert!(spec.prompt.starts_with(AGENT_INSTRUCTIONS));
+        assert!(spec.prompt.ends_with("\n\nUser request:\nConfigure releases"));
         assert_eq!(spec.user_prompt.as_deref(), Some("Configure releases"));
         ack(&first);
         // A first turn rejected before workspace/session creation has no archive
@@ -701,8 +702,7 @@ mod tests {
         } });
         let replacement = next();
         assert_ne!(replacement.session_id(), first.session_id());
-        assert_eq!(replacement.agent_spec.as_ref().unwrap().prompt,
-            format!("{AGENT_INSTRUCTIONS}\n\nConfigure releases"));
+        assert!(replacement.agent_spec.as_ref().unwrap().prompt.ends_with("\n\nUser request:\nConfigure releases"));
         let first = replacement;
         ack(&first);
         store
@@ -722,12 +722,19 @@ mod tests {
             )
             .unwrap();
         complete(&first, agent_result(&first, AgentPhase::Succeeded, "Done"));
-        for failure in [CONTINUATION_NOT_SENT, WORKSPACE_IDENTITY_FAILURE, WORKSPACE_SCRATCH_WRITE_FAILURE, AGENT_CHECKOUT_UNAVAILABLE] {
-            prompt(None, "Refine the script");
+        let queued = prompt(None, "Refine the script");
+        assert_eq!(queued.current_command_id, Some(first.id));
+        // The real Runner captures the live checkout before the next turn.
+        store.mutate(RequestId::new(), "fixture.published_engineer", &first.id, |tx| {
+            tx.execute("INSERT INTO project_engineer_publications(command_id,commit_oid) VALUES($1,$2)",
+                params![first.id.to_string(), "a".repeat(40)])?;
+            super::directs::advance_queued(tx)
+        }).unwrap();
+        for (index, failure) in [CONTINUATION_NOT_SENT, WORKSPACE_IDENTITY_FAILURE, WORKSPACE_SCRATCH_WRITE_FAILURE, AGENT_CHECKOUT_UNAVAILABLE].into_iter().enumerate() {
+            if index != 0 { prompt(None, "Refine the script"); }
             let continuation = next();
             assert_eq!(continuation.session_id(), first.session_id());
-            assert_eq!(continuation.agent_spec.as_ref().unwrap().prompt,
-                format!("{AGENT_INSTRUCTIONS}\n\nRefine the script"));
+            assert!(continuation.agent_spec.as_ref().unwrap().prompt.ends_with("\n\nUser request:\nRefine the script"));
             assert_eq!(continuation.agent_spec.as_ref().unwrap().user_prompt.as_deref(),Some("Refine the script"));
             assert_eq!(continuation.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
             ack(&continuation);
@@ -763,7 +770,7 @@ mod tests {
         assert_ne!(replacement.session_id(), first.session_id());
         assert_eq!(path(&replacement), path(&continuation));
         let spec = replacement.agent_spec.as_ref().unwrap();
-        assert_eq!(spec.prompt, format!("{AGENT_INSTRUCTIONS}\n\nRefine the script"));
+        assert!(spec.prompt.ends_with("\n\nUser request:\nRefine the script"));
         assert_eq!(spec.user_prompt.as_deref(), Some("Refine the script"));
         assert_eq!(
             store.release_agent(project.id, vec![]).unwrap().id,
@@ -774,9 +781,6 @@ mod tests {
         // its archive, another prompt must remain fenced rather than replayed.
         ack(&replacement);
         complete(&replacement, agent_result(&replacement, AgentPhase::Failed, "Prompt delivery uncertain"));
-        assert!(matches!(store.prompt_direct(direct.id, PromptDirect {
-            request_id: RequestId::new(), prompt: "Do not blindly replay".into(),
-            selection: None, images: vec![], files: vec![],
-        }), Err(StoreError::WorkConflict)));
+        assert_eq!(prompt(None, "Do not blindly replay").current_command_id, Some(replacement.id));
     }
 }

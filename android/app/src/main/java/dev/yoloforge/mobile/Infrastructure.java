@@ -178,7 +178,7 @@ final class Infrastructure {
                 case "reviewer" -> "Reviewer";
                 case "implementer" -> "Implementierung";
                 case "direct" -> "Direct";
-                case "release-agent" -> "Release Agent";
+                case "release-agent" -> "Projekt-Engineer";
                 default -> "OpenCode";
             };
             case "prepare_workspace" -> "Workspace wird vorbereitet";

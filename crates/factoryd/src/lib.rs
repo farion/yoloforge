@@ -1301,6 +1301,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::directs::ARCHIVE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::SESSION_OPTIONS_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::PROMPT_QUEUE_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::releases::ENGINEER_PROMPT_QUEUE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::desktop_reads::TAB_STATUS_CAPABILITY.into());
     snapshot
 }

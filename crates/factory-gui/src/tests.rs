@@ -2795,6 +2795,47 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
 }
 
 #[test]
+fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
+    use factory_protocol::{directs::{Direct, DirectSelection, DirectState}, releases};
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    snapshot.server_capabilities.push(factory_protocol::directs::CAPABILITY.into());
+    snapshot.server_capabilities.push(releases::ENGINEER_PROMPT_QUEUE_CAPABILITY.into());
+    let command = &mut snapshot.commands[0];
+    command.state = CommandState::Accepted;
+    command.agent_spec.as_mut().unwrap().role = releases::AGENT_ROLE.into();
+    let root = command.session_root();
+    let project = snapshot.projects[0].id;
+    snapshot.session_titles.insert(agent_session_id(root), "Release Agent".into());
+    let direct = Direct {
+        id: CommandId::new(), project_id: project, reference: None, release_agent: true,
+        state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),
+        selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+        root_command_id: Some(root), current_command_id: Some(command.id), preparation_failed: false,
+    };
+    app.open_session(project, root);
+    assert_eq!(app.tabs[0].title, crate::tr!("Projekt-Engineer"));
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
+    app.open_direct(&direct);
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].direct_id, Some(direct.id));
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let _ = render(&mut app, vec![]);
+    app.session_prompts.get_mut(&direct.id).unwrap().draft.prompt = "Bitte später weiter prüfen.".into();
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
+    assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", direct.id)))), Some(true));
+    let _ = render(&mut app, click_events(button.center()));
+    let [request] = app.settings.pending.as_slice() else { panic!("Expected one Engineer prompt"); };
+    assert_eq!(request.path, format!("/v1/directs/{}/prompt", direct.id));
+}
+
+#[test]
 fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     use crate::backend::{ArchiveRead, Event};
     use factory_protocol::{directs::{Direct, DirectSelection, DirectState, CAPABILITY}, releases};

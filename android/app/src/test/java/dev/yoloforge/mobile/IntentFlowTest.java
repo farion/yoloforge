@@ -60,6 +60,18 @@ public final class IntentFlowTest {
         assertTrue(ConversationQuestions.metadata(selected));
     }
 
+    @Test public void engineerUsesItsOwnQueueCapabilityAndKeepsItsName() throws Exception {
+        JSONObject direct=new JSONObject().put("state","open").put("release_agent",true);
+        JSONObject snapshot=new JSONObject();
+        IntentFlow flow=new IntentFlow(snapshot);
+        snapshot.put("server_capabilities",new JSONArray().put("direct-prompt-queue-v1"));
+        assertFalse(flow.directPromptQueue(direct));
+        snapshot.getJSONArray("server_capabilities").put("engineer-prompt-queue-v1");
+        assertTrue(new IntentFlow(snapshot).directPromptQueue(direct));
+        assertEquals("Projekt-Engineer",flow.directTitle(direct));
+        assertFalse(new IntentFlow(snapshot).directPromptQueue(direct.put("state","archived")));
+    }
+
     @Test public void intentPhaseTabsRestoreArchivedRolesWithoutBorrowingOtherIntents() throws Exception {
         JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"done\",\"execution_command\":\"work\"}");
         JSONObject context=new JSONObject("""

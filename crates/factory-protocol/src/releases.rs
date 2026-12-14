@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const CAPABILITY: &str = "project-releases-v1";
+pub const ENGINEER_PROMPT_QUEUE_CAPABILITY: &str = "engineer-prompt-queue-v1";
 pub const AGENT_ROLE: &str = "release-agent";
 pub const AGENT_WORKSPACE: &str = "factory:release-agent";
 pub const AGENT_SESSION_MISSING: &str = "Release Agent session no longer exists; reopening it.";

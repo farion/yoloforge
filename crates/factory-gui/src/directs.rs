@@ -229,7 +229,9 @@ pub(crate) fn busy(s: &Snapshot, direct: &Direct) -> bool {
 }
 
 pub(crate) fn durable_prompt_queue(s: &Snapshot, direct: &Direct) -> bool {
-    !direct.release_agent && direct.state != DirectState::Archived && server_supports(s, PROMPT_QUEUE_CAPABILITY)
+    direct.state != DirectState::Archived && server_supports(s, if direct.release_agent {
+        factory_protocol::releases::ENGINEER_PROMPT_QUEUE_CAPABILITY
+    } else { PROMPT_QUEUE_CAPABILITY })
 }
 
 fn lifecycle_pending(app: &App, direct: &Direct) -> bool {

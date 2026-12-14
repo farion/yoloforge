@@ -630,7 +630,8 @@ final class IntentFlow {
     }
 
     static boolean directOpen(JSONObject direct){return direct!=null&&!"archived".equals(field(direct,"state"));}
-    boolean directPromptQueue(JSONObject direct){return directOpen(direct)&&!direct.optBoolean("release_agent")&&supports("direct-prompt-queue-v1");}
+    boolean directPromptQueue(JSONObject direct){return directOpen(direct)&&supports(direct.optBoolean("release_agent")
+        ?"engineer-prompt-queue-v1":"direct-prompt-queue-v1");}
 
     enum DirectsAttention {
         IDLE(0,MUTED,""), WORKING(R.drawable.ic_gear_six,BLUE,"Arbeitende Sessions"),

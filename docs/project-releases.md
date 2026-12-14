@@ -5,6 +5,10 @@ Project Engineer link on Releases. This replaces the Release Agent while
 retaining its conversation, configuration and history. Desktop and Android
 use the same project session and server-owned execution records.
 
+You can send the Engineer a prompt just like a Direct, including while it is
+working. Follow-up prompts wait in order without interrupting the active turn
+and continue in the same conversation.
+
 The Engineer discovers the actual project's languages, build system, tests and
 CI. It automatically creates missing `.factory/release.sh` and
 `.factory/validate.sh` entry points and repairs technical script/tooling failures.

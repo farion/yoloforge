@@ -2286,6 +2286,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return continuation==null?command.optString("id"):continuation.optString("root_command_id",command.optString("id"));
     }
     private String sessionTitle(JSONObject command){
+        if("release-agent".equals(IntentFlow.role(command)))return IntentFlow.runRole(command);
         JSONObject progress=command.optJSONObject("agent_progress"), titles=snapshot.optJSONObject("session_titles");
         if(titles!=null){
             String id=progress==null?"":progress.optString("session_id");
@@ -3971,6 +3972,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String selectedRun=latest==null?null:latest.optString("id");
         if(ticket==null&&selectedRun!=null&&!selectedContext(null,IntentFlow.root(latest),
             ()->session(find("commands",selectedRun),selectedTicket==null?null:find("tickets",selectedTicket),back,implementationRevision)))return;
+        if(ticket==null&&"release-agent".equals(IntentFlow.role(latest))){
+            JSONObject engineer=records(array("directs")).stream().filter(d->d.optBoolean("release_agent")
+                &&IntentFlow.root(latest).equals(IntentFlow.field(d,"root_command_id"))).findFirst().orElse(null);
+            if(engineer!=null){directSession(engineer);return;}
+        }
         if(ticket!=null)try{
             viewQuery=intentSessionQuery(selectedTicket,latest==null?null:IntentFlow.root(latest));viewKey="";
         }catch(JSONException failure){throw new IllegalStateException(failure);}

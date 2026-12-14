@@ -640,7 +640,7 @@ impl Store {
         )?;
         // A new manual Direct can retain its first prompt while paused. The
         // pending workspace command cannot be claimed until the project resumes.
-        if paused && !(role == factory_protocol::directs::ROLE && body.kind == CommandKind::PrepareWorkspace) {
+        if paused && !(direct && body.kind == CommandKind::PrepareWorkspace) {
             return Err(StoreError::WorkConflict);
         }
         if super::termination::active(tx, id)? {
@@ -992,7 +992,7 @@ impl Store {
             None
         };
         let value = RunnerCommand {
-            id: if role == factory_protocol::directs::ROLE && body.kind == CommandKind::RunAgent {
+            id: if direct && body.kind == CommandKind::RunAgent {
                 factory_protocol::directs::prompt_command_id(body.request_id)
             } else { CommandId::new() },
             intent_key: intent_key.filter(|key| !key.is_empty()).map(str::to_owned),

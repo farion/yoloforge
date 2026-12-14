@@ -332,6 +332,14 @@ impl Store {
                 }
             }
             if let Some(root) = selected_root {
+                // Session links (for example from a question or agent history)
+                // must retain the composer of the Direct that owns this root.
+                if query.session == Some(root) && query.direct.is_none() {
+                    let ids = tx.query_row("SELECT d.id FROM directs d JOIN active_projects p ON p.id=d.project_id
+                        WHERE d.root_command_id=$1 AND NOT d.deleted", [root.to_string()], |r| r.get::<_, String>(0))
+                        .optional()?.into_iter().collect();
+                    snapshot.directs = super::workflow_storage::directs_for_ids(&tx, ids)?;
+                }
                 for command in super::command_storage::list_select(&tx,&format!("SELECT c.id FROM commands c
                     LEFT JOIN command_agents a ON a.command_id=c.id WHERE COALESCE(a.continuation_root,c.id)=$1
                     ORDER BY c.rowid DESC LIMIT {limit}"),[root.to_string()])? {

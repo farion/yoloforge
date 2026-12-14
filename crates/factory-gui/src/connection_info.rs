@@ -44,7 +44,7 @@ fn runner_work_label(work: &RunnerWork) -> String {
             match work.role.as_deref() {
                 Some("implementer") => crate::tr!("Implementierung"),
                 Some("direct") => "Direct",
-                Some("release-agent") => "Release Agent",
+                Some(factory_protocol::releases::AGENT_ROLE) => crate::tr!("Projekt-Engineer"),
                 _ => "OpenCode",
             }),
         "prepare_workspace" => crate::tr!("Workspace wird vorbereitet"),

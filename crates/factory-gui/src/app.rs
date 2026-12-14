@@ -1383,6 +1383,11 @@ impl App {
     pub(crate) fn open_direct(&mut self, direct: &directs::Direct) {
         if let Some(index) = self.tabs.iter().position(|tab| tab.direct_id == Some(direct.id)) {
             self.active_tab = index + 1;
+        } else if let Some(index) = self.tabs.iter().position(|tab| tab.direct_id.is_none()
+            && tab.intent.is_none() && !tab.merger && tab.project == direct.project_id
+            && direct.root_command_id == Some(tab.root)) {
+            self.tabs[index].direct_id = Some(direct.id);
+            self.active_tab = index + 1;
         } else {
             let title = self.snapshot.as_ref().map(|s| crate::directs::title(s, direct))
                 .unwrap_or_else(|| crate::tr!("Manuelle Session").into());
@@ -4487,9 +4492,13 @@ impl App {
                 if let Some(caption) = tab.intent_title(snapshot) {
                     tab.intent_caption = Some(caption);
                 }
-                if let Some(direct) = tab.direct_id.and_then(|id|
-                    snapshot.directs.iter().find(|direct| direct.id == id))
+                if let Some(direct) = snapshot.directs.iter().find(|direct| match tab.direct_id {
+                    Some(id) => direct.id == id,
+                    None => tab.intent.is_none() && tab.project == direct.project_id
+                        && direct.root_command_id == Some(tab.root),
+                })
                 {
+                    tab.direct_id = Some(direct.id);
                     if let Some(root) = direct.root_command_id {
                         tab.root = root;
                     }

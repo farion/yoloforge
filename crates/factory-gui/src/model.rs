@@ -1047,6 +1047,9 @@ pub fn session_requires_new_worktree(s: &Snapshot, root: CommandId) -> bool {
 }
 
 pub fn session_title(s: &Snapshot, c: &RunnerCommand) -> String {
+    if c.agent_spec.as_ref().is_some_and(|spec| spec.role == factory_protocol::releases::AGENT_ROLE) {
+        return crate::tr!("Projekt-Engineer").into();
+    }
     if let Some(ticket) = merger_ticket(s, c) {
         return task_summary(s, ticket);
     }
