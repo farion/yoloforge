@@ -276,6 +276,14 @@ pub struct RunnerView {
     pub opencode: OpenCodeStatus,
 }
 
+impl RunnerView {
+    /// Synchronization can run on a project other than the one the client is showing.
+    pub fn syncing(&self) -> bool {
+        self.project_sync.is_some_and(|sync| sync.syncing)
+            || self.project_sync_status.values().any(|sync| sync.syncing)
+    }
+}
+
 /// Active operational failures, independent of the heartbeat connection state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

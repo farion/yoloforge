@@ -51,7 +51,7 @@ public final class InfrastructureTest {
              "commands":[{"id":"a","runner_id":"r","state":"accepted"},
                          {"id":"b","runner_id":"r","state":"accepted"},
                          {"id":"c","runner_id":"r","state":"pending"},
-                         {"id":"orphan","runner_id":"r","state":"accepted"},
+                         {"id":"checkpoint","kind":"checkpoint","runner_id":"r","state":"accepted"},
                          {"id":"check","kind":"check_open_code","runner_id":"r","state":"accepted"}],
              "manual_sessions":["a","b","c","check"],
              "questions":[{"command_id":"b","state":"pending"}]}
@@ -66,7 +66,7 @@ public final class InfrastructureTest {
         String url="https://factory.example";
         var nodes=Infrastructure.nodes(snapshot,clients,url,"Online",GREEN,true,true,100100);
         assertEquals("Factory-Server",nodes.get(0).title());
-        assertEquals(List.of(url,"v1.2.3 · Protokoll 1","Protokoll kompatibel","1 aktiv · 1 wartet auf Antwort · 1 eingereiht"),nodes.get(0).facts());
+        assertEquals(List.of(url,"v1.2.3 · Protokoll 1","Protokoll kompatibel","2 aktiv · 1 wartet auf Antwort · 1 eingereiht"),nodes.get(0).facts());
         assertEquals(4,nodes.size()); // The current device is enriched, not added twice.
         assertTrue(nodes.get(1).facts().contains("198.51.100.3 · Ping 27 ms"));
         assertTrue(nodes.get(1).facts().contains("Über Internet verbunden"));
@@ -75,7 +75,7 @@ public final class InfrastructureTest {
         assertEquals(R.drawable.ic_desktop,nodes.get(2).icon());
         assertEquals(RED,nodes.get(2).linkColor());
         assertEquals(List.of("192.0.2.4 · Ping 13 ms","Auf dem Factory-Server","v1.2.1","OpenCode: bereit · 1.0.0",
-            "1 aktiv · 1 wartet auf Antwort · 1 eingereiht"),nodes.get(3).facts());
+            "2 aktiv · 1 wartet auf Antwort · 1 eingereiht"),nodes.get(3).facts());
         assertTrue(nodes.get(3).working());
 
         var stale=Infrastructure.nodes(snapshot,clients,url,"Online",GREEN,true,false,131000);
@@ -91,6 +91,7 @@ public final class InfrastructureTest {
         assertFalse(offline.get(3).working());
 
         snapshot.getJSONArray("commands").getJSONObject(0).put("state","succeeded");
+        snapshot.getJSONArray("commands").getJSONObject(3).put("state","succeeded");
         var waiting=Infrastructure.nodes(snapshot,clients,url,"Online",GREEN,true,true,100100);
         assertFalse(waiting.get(3).working()); // An open question and a queued command are not work.
     }

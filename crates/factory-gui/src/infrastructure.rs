@@ -136,27 +136,10 @@ pub(crate) struct Activity {
     pub(crate) queued: usize,
 }
 impl Activity {
-    fn current(snapshot: &Snapshot, command: &RunnerCommand) -> bool {
-        if command.kind == CommandKind::CheckOpenCode
-            || crate::model::session_closed(snapshot, command)
-            || snapshot.runtime_terminations.iter().any(|entry| entry.command_id == command.id)
-        {
-            return false;
-        }
-        let current_intent = snapshot.tickets.iter().any(|ticket| {
-            ticket.status != TicketState::Draft && !matches!(ticket.status.lifecycle(), TicketState::Done | TicketState::Cancelled)
-                && (ticket.execution_command == Some(command.id)
-                    || snapshot.intent_routing_commands.get(&ticket.id) == Some(&command.id)
-                    || command.agent_spec.as_ref().is_some_and(|spec|
-                        spec.review_of == Some(ticket.id)
-                            && spec.review_source.is_some()
-                            && spec.review_source == ticket.execution_command))
-        });
-        current_intent
-            || snapshot.directs.iter().any(|direct|
-                 direct.state != factory_protocol::directs::DirectState::Archived
-                    && direct.current_command_id == Some(command.id))
-            || snapshot.manual_sessions.contains(&command.session_root())
+    fn trackable(snapshot: &Snapshot, command: &RunnerCommand) -> bool {
+        command.kind != CommandKind::CheckOpenCode
+            && !crate::model::session_closed(snapshot, command)
+            && !snapshot.runtime_terminations.iter().any(|entry| entry.command_id == command.id)
     }
 
     pub(crate) fn from_commands<'a>(
@@ -165,7 +148,7 @@ impl Activity {
     ) -> Self {
         let mut result = Self::default();
         for c in commands {
-            if !Self::current(snapshot, c) {
+            if !Self::trackable(snapshot, c) {
                 continue;
             }
             match c.state {
@@ -231,7 +214,7 @@ fn activity_details(snapshot: &Snapshot, commands: &[&RunnerCommand]) -> String 
     for command in commands
         .iter()
         .filter(|c| matches!(c.state, CommandState::Accepted | CommandState::Pending)
-            && Activity::current(snapshot, c))
+            && Activity::trackable(snapshot, c))
         .take(8)
     {
         let project = command_project(snapshot, command)

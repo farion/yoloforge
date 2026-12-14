@@ -380,6 +380,7 @@ impl Backend {
             let mut snapshots = SnapshotStatus::default();
             let mut online = false;
             let (dirty_tx, mut dirty_rx) = tokio::sync::watch::channel(0_u64);
+            let (presence_tx, presence_rx) = tokio::sync::watch::channel(0_u64);
             let mut first = true;
             let mut project_details=std::collections::BTreeMap::<ProjectId,Project>::new();
             let mut window=crate::scroll_window::Window::default();
@@ -485,15 +486,17 @@ impl Backend {
                                 let client = client.clone();
                                 let sender = sender.clone();
                                 let dirty = dirty_tx.clone();
+                                let mut presence_changed = presence_rx.clone();
                                 presence = Some(AbortTask(tokio::spawn(async move {
                                     loop {
                                         let seconds = match client.desktop_presence().await {
                                             Ok(state) => {
                                                 let sync = state.runners.iter().any(|runner| runner.connection == ConnectionState::Online
                                                     && runner.project_sync.is_some_and(|sync| sync.projects > 0));
-                                                let working = state.runner_activity.as_ref().is_some_and(|activity|
-                                                    state.runners.iter().any(|runner| runner.connection == ConnectionState::Online
-                                                        && activity.get(&runner.id).is_some_and(|counts| counts.running > 0)));
+                                                 let working = state.runners.iter().any(|runner| runner.connection == ConnectionState::Online
+                                                     && (runner.release_running || runner.syncing()
+                                                         || state.runner_activity.as_ref().and_then(|activity| activity.get(&runner.id))
+                                                             .is_some_and(|counts| counts.running > 0 || counts.queued > 0)));
                                                 sender.send(Event::Presence(state));
                                                 if sync || working { 2 } else { 10 }
                                             }
@@ -504,7 +507,7 @@ impl Backend {
                                                 10
                                             }
                                         };
-                                        tokio::time::sleep(Duration::from_secs(seconds)).await;
+                                        wait_for_snapshot(&mut presence_changed, Duration::from_secs(seconds), Duration::from_millis(250)).await;
                                     }
                                 })));
                             }
@@ -518,6 +521,7 @@ impl Backend {
                         cursor = Some(snapshot.event_cursor);
                         if feed.as_ref().is_none_or(|t| t.0.is_finished()) {
                             let client = client.clone(); let dirty = dirty_tx.clone(); let mut after = snapshot.event_cursor;
+                            let presence_changed = presence_tx.clone();
                             let selection=scope.clone();
                             feed = Some(AbortTask(tokio::spawn(async move {
                                 let mut reconnecting = false;
@@ -528,6 +532,9 @@ impl Backend {
                                         if reconnecting { dirty.send_modify(|v| *v = v.wrapping_add(1)); }
                                         while let Ok(Some(e)) = stream.next().await {
                                             after = e.sequence;
+                                            if e.kind == "command.updated" {
+                                                presence_changed.send_modify(|v| *v = v.wrapping_add(1));
+                                            }
                                             if desktop_event_relevant(&selection.borrow(),&e) {
                                                 dirty.send_modify(|v| *v = v.wrapping_add(1));
                                             }

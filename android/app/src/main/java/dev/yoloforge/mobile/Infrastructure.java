@@ -151,13 +151,7 @@ final class Infrastructure {
                 +"\nAutomatischer Wiederholungsversuch folgt.");
         }
         if(runner.optBoolean("release_running"))lines.add("Release läuft");
-        JSONObject sync=runner.optJSONObject("project_sync"),projects=runner.optJSONObject("project_sync_status");
-        boolean syncing=sync!=null&&sync.optBoolean("syncing");
-        if(projects!=null)for(var keys=projects.keys();keys.hasNext();){
-            JSONObject state=projects.optJSONObject(keys.next());
-            syncing|=state!=null&&state.optBoolean("syncing");
-        }
-        if(syncing)lines.add("Sync läuft");
+        if(syncing(runner))lines.add("Sync läuft");
         JSONObject work=snapshot.optJSONObject("runner_work");
         if(work!=null){
             for(JSONObject row:records(work.optJSONArray(id)))lines.add(workLabel(row));
@@ -200,18 +194,11 @@ final class Infrastructure {
         return String.join(" · ",parts);
     }
 
-    private static boolean current(IntentFlow flow,JSONObject command){
+    private static boolean trackable(IntentFlow flow,JSONObject command){
         String id=field(command,"id"), root=IntentFlow.root(command);
-        if("check_open_code".equals(field(command,"kind"))||
-            flow.list("session_closures").stream().anyMatch(c->root.equals(field(c,"root_command_id")))||
-            flow.list("runtime_terminations").stream().anyMatch(t->id.equals(field(t,"command_id"))))return false;
-        if(flow.manual(root))return true;
-        if(flow.list("directs").stream().anyMatch(d->"open".equals(field(d,"state"))&&id.equals(field(d,"current_command_id"))))return true;
-        JSONObject spec=IntentFlow.spec(command);
-        return flow.list("tickets").stream().anyMatch(t->flow.bucket(t)==IntentFlow.CURRENT&&
-            (id.equals(field(t,"execution_command"))||id.equals(field(flow.routing(t),"id"))||
-                field(t,"id").equals(field(spec,"review_of"))&&!field(spec,"review_source").isEmpty()&&
-                    field(spec,"review_source").equals(field(t,"execution_command"))));
+        return !"check_open_code".equals(field(command,"kind"))&&
+            flow.list("session_closures").stream().noneMatch(c->root.equals(field(c,"root_command_id")))&&
+            flow.list("runtime_terminations").stream().noneMatch(t->id.equals(field(t,"command_id")));
     }
 
     static List<Node> nodes(JSONObject snapshot,List<JSONObject> clients,String base,String connection,
@@ -238,7 +225,7 @@ final class Infrastructure {
             for(JSONObject command:records(snapshot.optJSONArray("commands"))){
                 String state=field(command,"state");
                 if(!"pending".equals(state)&&!"accepted".equals(state))continue;
-                if(!current(flow,command))continue;
+                if(!trackable(flow,command))continue;
                 String phase=IntentFlow.phase(command);
                 boolean waiting="accepted".equals(state)&&!"finalizing".equals(phase)
                     &&(questions.getOrDefault(field(command,"id"),false)||"waiting_input".equals(phase));
@@ -288,6 +275,16 @@ final class Infrastructure {
 
     static Node runner(JSONObject runner,boolean online,long now){return runner(runner,null,online,now);}
 
+    private static boolean syncing(JSONObject runner){
+        JSONObject aggregate=runner.optJSONObject("project_sync"),projects=runner.optJSONObject("project_sync_status");
+        if(aggregate!=null&&aggregate.optBoolean("syncing"))return true;
+        if(projects!=null)for(var keys=projects.keys();keys.hasNext();){
+            JSONObject state=projects.optJSONObject(keys.next());
+            if(state!=null&&state.optBoolean("syncing"))return true;
+        }
+        return false;
+    }
+
     private static Node runner(JSONObject runner,Activity activity,boolean online,long now){
         long observed=runner.optLong("last_seen_unix_ms");
         long age=age(now,observed);
@@ -313,15 +310,17 @@ final class Infrastructure {
             case "local" -> "Externer Runner";
             default -> "";
         };
-        boolean releasing=runner.optBoolean("release_running");
-        String work=activity==null?"Leerlauf":activity.text();
-        if(releasing)work=(fresh?"Release läuft":"Release läuft (letzter Stand)")
-            +(activity==null?"":" · "+work);
+        boolean releasing=runner.optBoolean("release_running"),syncing=syncing(runner);
+        List<String> work=new ArrayList<>();
+        if(releasing)work.add("Release läuft");
+        if(syncing)work.add("Sync läuft");
+        if(work.isEmpty()||activity!=null&&activity.hasCommands())work.add(activity==null?"Leerlauf":activity.text());
+        String workText=String.join(" · ",work)+(fresh?"":" (letzter Stand)");
         return new Node(Kind.RUNNER,runner.optString("name","Runner"),R.drawable.ic_cpu,status,color,
              fresh&&!faulty&&!storageBlocked&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
             List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
                 storageBlocked?workspaceError:"OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
-                    work),observed,fresh&&!faulty&&(releasing||activity!=null&&activity.active>0),field(runner,"id"));
+                     workText),observed,fresh&&(releasing||syncing||activity!=null&&activity.active>0),field(runner,"id"));
     }
 
     private static long age(long now,long observed){return observed<=0?Long.MAX_VALUE:Math.max(0,now-observed)/1000;}
@@ -340,6 +339,7 @@ final class Infrastructure {
 
     private static final class Activity {
         private int active,waiting,queued;
+        boolean hasCommands(){return active>0||waiting>0||queued>0;}
         void add(String state,boolean waits){if("pending".equals(state))queued++;else if(waits)waiting++;else active++;}
         String text(){
             List<String> parts=new ArrayList<>();

@@ -5568,14 +5568,14 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         assert!(!output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
             if slot.contains(t.pos) && [ARROWS_CLOCKWISE, CLOCK, GEAR_SIX, WARNING].contains(&t.galley.job.text.as_str()))));
     };
-    assert_icon(&output, local, DESKTOP, BLUE);
+    assert_icon(&output, local, DESKTOP, crate::connection_info::pulse_color(&ctx, BLUE));
     assert_icon(&output, cloud, CLOUD, MUTED);
     for label in ["Cloud Build", "v0.2.12"] {
         assert_eq!(text(&output, cloud, |s| s == label).galley.job.sections[0].format.color, MUTED);
     }
     let mut time = 0.1;
     assert_hover_tooltip(&ctx, local.center(), &format!(
-        "{full_name}\nv0.2.11 · Online\nSync: Sync läuft\nAktivität: 1 wartet auf Antwort"
+        "{full_name}\nv0.2.11 · Online\nSync: Sync läuft\nAktivität: Sync läuft · 1 wartet auf Antwort"
     ), |events| { time += 0.1; draw(&mut app, wide, time, events) });
     let bar = |output: &egui::FullOutput, slot: egui::Rect| output.shapes.iter().find_map(|s| match &s.shape {
         egui::Shape::Rect(r) if slot.contains_rect(r.rect) && r.rect.size() == egui::vec2(16.0, 4.0) => Some(r.fill),
@@ -5602,8 +5602,10 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     for (connection, service, command, color) in [
         (ConnectionState::Online, ready.clone(), CommandState::Accepted, BLUE),
         (ConnectionState::Online, ready.clone(), CommandState::Failed, GREEN),
-        (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Accepted, RED),
-        (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "old".into() }, CommandState::Accepted, RED),
+        (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Accepted, BLUE),
+        (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "old".into() }, CommandState::Accepted, BLUE),
+        (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Failed, RED),
+        (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "old".into() }, CommandState::Failed, RED),
         (ConnectionState::Online, OpenCodeStatus::NotConfigured, CommandState::Failed, AMBER),
         (ConnectionState::Suspect, ready, CommandState::Accepted, AMBER),
         (ConnectionState::Unreachable, OpenCodeStatus::Unavailable, CommandState::Accepted, MUTED),

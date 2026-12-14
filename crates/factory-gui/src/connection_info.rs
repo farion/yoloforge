@@ -96,8 +96,7 @@ pub(crate) fn runner_work_lines(app: &App, id: RunnerId, fallback: Option<&Resul
     }
     let mut lines = Vec::new();
     if details.runner.release_running { lines.push(crate::tr!("Release läuft").into()); }
-    if details.runner.project_sync.is_some_and(|sync| sync.syncing)
-        || details.runner.project_sync_status.values().any(|sync| sync.syncing) {
+    if details.runner.syncing() {
         lines.push(crate::tr!("Sync läuft").into());
     }
     let presence = app.header_presence.as_ref();
@@ -191,7 +190,7 @@ impl RunnerDetails<'_> {
     }
 
     fn working(&self) -> bool {
-        self.online() && self.runner.issues.is_empty() && (self.runner.release_running || self.activity.running > 0)
+        self.online() && (self.runner.release_running || self.runner.syncing() || self.activity.running > 0)
     }
 
     fn icon(&self) -> &'static str {
@@ -231,16 +230,13 @@ impl RunnerDetails<'_> {
             _ if self.online() => crate::tr!("Abgleich ausstehend"),
             _ => crate::tr!("Offline"),
         };
-        let activity = if self.runner.release_running {
-            let release = crate::tr!("Release läuft");
-            if self.activity.running + self.activity.waiting + self.activity.queued > 0 {
-                format!("{release} · {}", self.activity.text())
-            } else {
-                release.into()
-            }
-        } else {
-            self.activity.text()
-        };
+        let mut activity = Vec::new();
+        if self.runner.release_running { activity.push(crate::tr!("Release läuft").into()); }
+        if self.runner.syncing() { activity.push(crate::tr!("Sync läuft").into()); }
+        if activity.is_empty() || self.activity.running + self.activity.waiting + self.activity.queued > 0 {
+            activity.push(self.activity.text());
+        }
+        let activity = activity.join(" · ");
         let activity = if self.online() { activity } else {
             crate::tr!("{activity} (letzter Stand)", activity = activity)
         };
@@ -268,14 +264,12 @@ impl RunnerDetails<'_> {
         }
         if !self.runner.issues.is_empty() {
             RED
-        } else if self.runner.release_running {
+        } else if self.working() {
             BLUE
         } else if self.sync == Some(RunnerSync::Blocked) || matches!(self.runner.opencode,
             OpenCodeStatus::Unavailable | OpenCodeStatus::Unsupported { .. })
         {
             RED
-        } else if self.activity.running > 0 || self.sync == Some(RunnerSync::Syncing) {
-            BLUE
         } else if self.sync == Some(RunnerSync::Pending) || self.runner.opencode == OpenCodeStatus::NotConfigured {
             AMBER
         } else {
@@ -550,6 +544,43 @@ mod tests {
         app.backend.emit_for_test(Event::Presence(finished));
         app.receive();
         check(&app, false);
+    }
+
+    #[test]
+    fn runner_header_marks_a_checkpoint_and_sync_in_another_project() {
+        let mut app = crate::tests::fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.tickets.clear();
+        snapshot.questions.clear();
+        let command = &mut snapshot.commands[0];
+        command.kind = factory_core::CommandKind::Checkpoint;
+        command.agent_progress = None;
+        let id = snapshot.runners[0].id;
+        snapshot.runners[0].opencode = OpenCodeStatus::Unavailable;
+
+        let read = |app: &App| {
+            let details = runners(app, app.settings.project).next().unwrap();
+            (details.working(), details.icon_color(), details.tooltip())
+        };
+        let (working, color, _) = read(&app);
+        assert!(working);
+        assert_eq!(color, BLUE);
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.commands[0].state = CommandState::Succeeded;
+        assert!(!read(&app).0);
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.runners[0].project_sync_status.insert(ProjectId::new(), project_sync::ProjectStatus {
+            syncing: true, ..Default::default()
+        });
+        let (working, color, tooltip) = read(&app);
+        assert!(working);
+        assert_eq!(color, BLUE);
+        assert!(tooltip.contains(crate::tr!("Sync läuft")));
+        assert!(runner_work_lines(&app, id, None).iter().any(|line| line == crate::tr!("Sync läuft")));
+        app.online = false;
+        assert!(!read(&app).0);
     }
 
     #[test]
