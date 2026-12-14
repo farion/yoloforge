@@ -166,10 +166,10 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    bestehen; dann den Runner unter Infrastructure starten. Sonst nach dem
    Eintrag den Runner neu starten.
    Dieser Eintrag ist die ausdrückliche Zustimmung, dass der Runner die
-   Claude-Anmeldung dieses Benutzers verwenden darf.
+   Claude-Code-Anmeldung dieses Benutzers verwenden darf.
    Der Runner startet mit `--location local`; der verwaltete OpenCode-Dienst
    übernimmt keine persönlichen OpenCode-Logins.
-   Unter macOS liegt die Claude-Anmeldung im Anmelde-Schlüsselbund. Solange
+   Unter macOS liegt die Claude-Code-Anmeldung im Anmelde-Schlüsselbund. Solange
    Claude Agent aktiv ist, verlinkt der Runner deshalb `~/Library/Keychains` in
    das isolierte `HOME` des verwalteten OpenCode und reicht `USER` durch. Damit
    ist der Anmelde-Schlüsselbund für alle Prozesse dieses OpenCode der

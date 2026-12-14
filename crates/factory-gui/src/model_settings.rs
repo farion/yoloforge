@@ -500,7 +500,7 @@ fn claude_setup_hint(ui: &mut egui::Ui, app: &mut App, runner: RunnerId) {
             ui.label(crate::tr!("Der Ordner {} der Claude-Code-Anmeldung wurde nicht gefunden. Im Terminal claude auth login ausführen; danach kannst du den Runner hier freigeben.", folder));
         }
         (None, _) => {
-            ui.label(crate::tr!("Dieser Runner darf keine Claude-Anmeldung verwenden. Wer ihn betreibt, muss das in seiner Einstellungsdatei erlauben (Eintrag claude_agent_config_dir mit dem Ordner der Claude-Code-Anmeldung, meist ~/.claude) und ihn neu starten."));
+            ui.label(crate::tr!("Dieser Runner darf keine Claude-Code-Anmeldung verwenden. Wer ihn betreibt, muss das in seiner Einstellungsdatei erlauben (Eintrag claude_agent_config_dir mit dem Ordner der Claude-Code-Anmeldung, meist ~/.claude) und ihn neu starten."));
         }
     }
     let link = ui.hyperlink_to(crate::tr!("Anleitung: Claude Agent einrichten"), CLAUDE_AGENT_GUIDE);

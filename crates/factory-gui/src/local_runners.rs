@@ -141,7 +141,7 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 fn claude_agent_consent(settings: &Path, login: &Path) -> Result<serde_json::Value> {
-    ensure!(login.is_absolute(), crate::tr!("Der Ordner der Claude-Anmeldung muss absolut sein."));
+    ensure!(login.is_absolute(), crate::tr!("Der Ordner der Claude-Code-Anmeldung muss absolut sein."));
     let mut value: serde_json::Value = serde_json::from_slice(&fs::read(settings)?)?;
     value.as_object_mut().context(crate::tr!("Die Runner-Einstellungen sind ungültig."))?
         .insert("claude_agent_config_dir".into(), serde_json::to_value(login)?);
@@ -637,14 +637,16 @@ async fn wait_for_journal_release(root: &Path) -> Result<()> {
     bail!("{}", crate::tr!("Runner-Journal ist noch belegt; kein zweiter Runner gestartet"))
 }
 
-async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: bool, claude_login: Option<&Path>) -> Result<()> {
+/// A consent that could not be written after the stop is returned, not raised, so the caller can
+/// still record the finished restart.
+async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: bool, claude_login: Option<&Path>) -> Result<Option<anyhow::Error>> {
     ensure!(!runner.removing, crate::tr!("Dieser Runner wird gerade entfernt"));
     let root = runner.root()?;
     // Validate all local prerequisites before stopping an existing process.
     runner_executable()?;
     ensure!(root.join("runner.token").is_file(), crate::tr!("Gespeicherter Runner-Zugang fehlt"));
     let settings = root.join("managed-opencode.json");
-    let consent = claude_login.map(|login| claude_agent_consent(&settings, login)).transpose()?;
+    if let Some(login) = claude_login { claude_agent_consent(&settings, login)?; }
     // A persisted restart request can outlive the process, including when the
     // server rejected the original hold. Recover the stopped process instead
     // of repeatedly requesting permission to interrupt work that is not running.
@@ -661,8 +663,9 @@ async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: b
         client.hold_runner_restart(runner.id, request).await?;
         stop(runner).await?;
     }
-    // A failed write must not leave the stopped runner down; report it after the start.
-    let consent_error = consent.and_then(|value| atomic_json(&settings, &value).err());
+    // Re-read after the stop so a manual edit meanwhile is kept; a failed write must not leave the runner down.
+    let consent_error = claude_login.and_then(|login| claude_agent_consent(&settings, login)
+        .and_then(|value| atomic_json(&settings, &value)).err());
     if root.join("runner.lock").exists() { wait_for_journal_release(&root).await?; }
     let instance = InstanceId::new();
     start_instance(runner, Some(instance))?;
@@ -670,7 +673,7 @@ async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: b
     if let Some(request) = runner.restarting {
         client.release_runner_restart(runner.id, request).await?;
     }
-    consent_error.map_or(Ok(()), Err)
+    Ok(consent_error.map(|error| anyhow::anyhow!("{}", crate::tr!("Runner neu gestartet, die Freigabe konnte aber nicht gespeichert werden: {error:#}", error = error))))
 }
 
 fn restart_confirmed(status: &RunnerRestartStatus, expected: InstanceId) -> bool {
@@ -856,9 +859,10 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                     runners[index].restarting = Some(RequestId::new());
                     atomic_json(&catalog, &runners)?;
                 }
-                restart(client, &runners[index], recovery_start, claude_login.as_deref()).await?;
+                let consent_error = restart(client, &runners[index], recovery_start, claude_login.as_deref()).await?;
                 runners[index].restarting = None;
                 atomic_json(&catalog, &runners)?;
+                if let Some(error) = consent_error { return Err(error); }
                 Some(crate::tr!("Lokaler Runner neu gestartet und bestätigt.").into())
             }
             Action::Restore => {
