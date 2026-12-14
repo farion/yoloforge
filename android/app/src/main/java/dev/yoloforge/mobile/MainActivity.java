@@ -2861,11 +2861,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         ProjectAutomation.intentLog(row,message),PURPLE,expanded,false,
                         run.isEmpty()?null:()->loadValidationLog(project,run));
                 }
-                case "intent_log" -> {
-                    String message=row.optString("message");
-                    automationBlock(target,"intent-log/"+row.optLong("sequence"),date(entry.time)+" · "+message,
-                        ProjectAutomation.intentLog(row,message),PURPLE,expanded,false,null);
-                }
+                case "intent_log" -> intentLogRow(target,row,expanded);
             }
         }
     }
@@ -3033,6 +3029,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         markFactoryOrder(row);row.setPadding(dp(12),dp(4),dp(12),dp(4));
         target.addView(row,new LinearLayout.LayoutParams(-1,-2));
         return row;
+    }
+    private void intentLogRow(LinearLayout target,JSONObject row,Set<String> expanded){
+        String message=row.optString("message");
+        automationBlock(target,"intent-log/"+row.optLong("sequence"),date(row.optLong("created_unix_ms"))+" · "+message,
+            ProjectAutomation.intentLog(row,message),PURPLE,expanded,false,null);
     }
     private View automationBlock(LinearLayout target,String key,String title,String details,int statusColor,Set<String> expanded){
         return automationBlock(target,key,title,details,statusColor,expanded,true,null);
@@ -4670,16 +4671,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         online?"Settings werden geladen …":"Offline",MUTED);
                 }
             }else{
-                integrationLog.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry->{
-                    JSONObject row=entry.getValue();
-                    LinearLayout block=column();block.setTag(entry.getKey());
-                    intentIntegrationLabel(block,date(row.optLong("created_unix_ms")),MUTED);
-                    int color=switch(row.optString("level")){
-                        case "success" -> GREEN;case "warning" -> AMBER;case "error" -> RED;default -> TEXT;
-                    };
-                    intentIntegrationLabel(block,row.optString("message"),color);
-                    messages.addView(block);
-                });
+                integrationLog.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                    .forEach(entry->intentLogRow(messages,entry.getValue(),expandedTranscriptBlocks));
                 if(integrationLog.isEmpty()&&intentReadError.isEmpty())intentIntegrationLabel(messages,
                     !online?"Offline":integrationLogReadAt==0?"Orchestrator-Verlauf wird geladen …":"Noch keine Einträge.",MUTED);
             }

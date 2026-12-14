@@ -483,10 +483,7 @@ fn show_log(ui: &mut egui::Ui, log: &Log, online: bool) -> Option<u64> {
                             conversation::transcript_text(ui, |ui| ui.colored_label(MUTED, crate::tr!("Noch keine Einträge.")));
                         }
                         for entry in page.entries.iter().rev() {
-                            conversation::transcript_text(ui, |ui| {
-                                ui.colored_label(MUTED, crate::model::timestamp(entry.created_unix_ms));
-                                ui.colored_label(design::history_color(entry.level, conversation::TEXT), &entry.message);
-                            });
+                            conversation::intent_log_step(ui, entry);
                             let height = conversation::line_height(ui);
                             ui.add_space(height);
                         }
@@ -500,19 +497,22 @@ fn show_log(ui: &mut egui::Ui, log: &Log, online: bool) -> Option<u64> {
 }
 
 #[test]
-fn phase_logs_use_the_transcript_surface_and_center_only_initial_loading() {
+fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loading() {
     use factory_protocol::{TaskHistoryEntry, TaskHistoryLevel};
 
-    for (role, width) in [("orchestrator", 360.0), ("orchestrator", 840.0)] {
+    for width in [360.0, 840.0] {
         let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        ctx.style_mut(|style| style.animation_time = 0.0);
         let spinner = egui::Id::new("test-transcript-spinner");
-        let mut log = Log { ticket: TicketId::new(), role, page: None, pending: Some(1),
+        let mut log = Log { ticket: TicketId::new(), role: "orchestrator", page: None, pending: Some(1),
             error: None, refresh: Instant::now() };
-        let render = |log: &Log| {
+        let render = |log: &Log, events| {
             let mut bounds = egui::Rect::NOTHING;
             ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner));
             let output = ctx.run(egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 420.0))),
+                events,
                 ..Default::default()
             }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
@@ -525,25 +525,46 @@ fn phase_logs_use_the_transcript_surface_and_center_only_initial_loading() {
                 egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK && rect.rect == bounds)));
             (output, bounds)
         };
-        let (_, bounds) = render(&log);
+        let (_, bounds) = render(&log, vec![]);
         let (visible, indicator) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).unwrap();
         assert_eq!(visible, bounds);
         assert_eq!(indicator.center(), bounds.center());
 
-        let message = "Git: erster Schritt\nDetails bleiben sichtbar.";
+        let message = "Orchestrator prüft";
+        let details = "Erste Zeile\nZweite Zeile";
         log.page = Some(TaskHistoryPage { entries: vec![TaskHistoryEntry {
             sequence: 1, created_unix_ms: 0, message: message.into(), level: TaskHistoryLevel::Info,
-            command_id: None, factory_order: None, log: None,
+            command_id: None, factory_order: None, log: Some(details.into()),
         }], next_before: Some(1) });
         // A refresh is still pending, but it must not replace the visible log.
-        let (output, bounds) = render(&log);
+        let (output, bounds) = render(&log, vec![]);
         assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_none());
+        let title = format!("{} · {message}", crate::model::timestamp(0));
         let text = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == message => Some(text),
+            egui::Shape::Text(text) if text.galley.text() == title => Some(text),
             _ => None,
-        }).expect("original multiline log entry must be visible");
+        }).expect("collapsed row shows timestamp and message inline");
         assert!(text.pos.x >= bounds.left() + f32::from(conversation::SURFACE_INSET.left));
         assert!(text.galley.job.sections.iter().all(|section|
             section.format.font_id == egui::FontId::monospace(conversation::CLI_FONT_SIZE)));
+        assert!(output.shapes.iter().any(|shape| match &shape.shape {
+            egui::Shape::Vec(shapes) => matches!(shapes.as_slice(),
+                [egui::Shape::Rect(background), egui::Shape::Rect(marker)] if marker.fill == PURPLE
+                    && marker.rect.width() == 6.0 && marker.rect.height() == background.rect.height()
+                    && background.rect.width() >= bounds.width() - 24.0),
+            _ => false,
+        }));
+        let shows_details = |output: &egui::FullOutput| output.shapes.iter().any(|shape|
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == details));
+        assert!(!shows_details(&output));
+        let pos = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-factory-step-header"))).unwrap().center();
+        for expected in [true, false] {
+            for pressed in [true, false] {
+                render(&log, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
+                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            assert_eq!(shows_details(&render(&log, vec![]).0), expected);
+        }
     }
 }

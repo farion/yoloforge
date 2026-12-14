@@ -1385,8 +1385,9 @@ public final class AppFlowTest {
               factory.reply("GET /v1/tasks/intent/agent-log/integrator",200,new JSONObject().put("entries",new org.json.JSONArray()
                   .put(new JSONObject().put("sequence",1).put("message","Git Merge eingereiht")
                       .put("created_unix_ms",1).put("log",mergeLog))).toString());
-            factory.reply("GET /v1/tasks/intent/agent-log/orchestrator",200,
-                "{\"entries\":[{\"message\":\"Plan erstellt\",\"created_unix_ms\":1}]}");
+             factory.reply("GET /v1/tasks/intent/agent-log/orchestrator",200,
+                 "{\"entries\":[{\"sequence\":2,\"message\":\"Plan erstellt\",\"created_unix_ms\":2,\"log\":\"Runner ausgewählt\"},"
+                     +"{\"sequence\":1,\"message\":\"Orchestrator eingereiht\",\"created_unix_ms\":1}]}");
 
             vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
             click("Anmelden");
@@ -1404,7 +1405,23 @@ public final class AppFlowTest {
             View attach=windowControl("Bilder und Dateien hinzufügen",false);
             assertTrue(attach.isEnabled());
             assertSame(windowControl("Prompt senden",false).getParent(),attach.getParent());
-            click("Orchestrator");waitLabel("Plan erstellt");
+             click("Orchestrator");
+             TextView planHeading=waitLogLine(" · Plan erstellt");
+             TextView queuedHeading=waitLogLine(" · Orchestrator eingereiht");
+             instrument.runOnMainSync(()->{
+                 View decor=activity.getWindow().getDecorView();
+                 assertEquals(FactoryStyle.PURPLE,planHeading.getCurrentTextColor());
+                 assertEquals(FactoryStyle.PURPLE,queuedHeading.getCurrentTextColor());
+                 assertFalse(hasLabel(decor,"Runner ausgewählt"));
+                 View headingRow=(View)planHeading.getParent();
+                 assertTrue(headingRow.performClick());
+                 assertTrue(hasLabel(decor,"Runner ausgewählt"));
+                 assertFalse(hasLabel(decor,"Orchestrator eingereiht"));
+                 assertTrue(headingRow.performClick());
+                 assertFalse(hasLabel(decor,"Runner ausgewählt"));
+                 assertTrue(((View)queuedHeading.getParent()).performClick());
+                 assertTrue(hasLabel(decor,"Orchestrator eingereiht"));
+             });
             click("Zurück");waitLabel("Implementierung abgeschlossen");
             try(var excerpt=factory.hold("GET /v1/commands/review/excerpt",200,
                 "{\"messages\":[{\"id\":\"review-msg\",\"kind\":\"assistant\",\"text\":\"Review abgeschlossen\"}]}")){
