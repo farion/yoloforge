@@ -1107,7 +1107,7 @@ impl App {
             .find(|p| Some(p.id) == self.settings.project)
     }
     pub fn page(&self) -> Page {
-        if self.settings.page == Page::Overview && !self.online && !self.connecting {
+        if self.settings.page == Page::Overview && !self.online && (!self.connecting || self.error.is_some()) {
             Page::Tasks
         } else {
             self.settings.page
@@ -1676,18 +1676,24 @@ impl App {
     fn connection_lost(&mut self, error: String) {
         if self.online {
             self.record_gui_log(Severity::Warn, format!("Factory connection lost: {error}"));
-        } else if self.connecting || self.error.as_deref() != Some(&error) {
+        } else if self.error.as_deref() != Some(&error) {
             self.record_gui_log(Severity::Error, format!("Factory connection attempt failed: {error}"));
         }
-        egui::Popup::close_all(self.backend.context());
         if self.online {
+            egui::Popup::close_all(self.backend.context());
             self.project_notice(ToastKind::Warning, None, crate::tr!("Verbindung zur Factory unterbrochen."));
-        } else if self.error.is_none() {
+        } else if self.error.is_none() || (!self.backend.is_connected() && self.connecting) {
             self.notice_error(crate::tr!("Verbindung zur Factory fehlgeschlagen."));
         }
         self.online = false;
-        self.connecting = false;
         self.error = Some(error);
+        // The backend keeps retrying between snapshot requests. Only an ended
+        // connection (for example rejected credentials) should show Offline.
+        if self.backend.is_connected() {
+            self.begin_connection_attempt();
+        } else {
+            self.connecting = false;
+        }
         self.enter_offline_mode();
     }
     fn record_gui_log(&mut self, severity: Severity, message: String) {
@@ -2553,9 +2559,8 @@ impl App {
                     Event::Snapshot(Ok(view.snapshot))
                 }
                 Event::SnapshotAuthRejected(error) => {
-                    if !self.online && self.pending_credential.take().is_some() {
-                        self.backend.disconnect();
-                    }
+                    self.pending_credential = None;
+                    self.backend.disconnect();
                     if (self.online || self.error.is_none()) && self.settings.pending.iter().any(|r| r.server == self.server) {
                         self.notice_error(crate::tr!("Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an."));
                     }
@@ -2565,7 +2570,6 @@ impl App {
             };
             match event {
                 Event::DesktopView(..) | Event::SnapshotAuthRejected(_) => continue, // normalized above
-                Event::ConnectionAttemptStarted => self.begin_connection_attempt(),
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
                     if self.snapshot.as_ref().is_some_and(|old| old.boot_id != s.boot_id) {
@@ -4934,9 +4938,8 @@ mod remembered_connection_tests {
         let mut app=crate::tests::fixture();
         app.online=false;
         app.backend.use_manual_snapshots_for_test();
-        app.backend.connect("https://remote.example",&"x".repeat(32)).unwrap();
-        app.pending_credential=Some(ConnectionCredential::Existing("rejected.token".into()));
-        app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+        app.connect_with_credential("https://remote.example".into(), "x".repeat(32), Some("rejected.token".into())).unwrap();
+        assert!(app.connecting);
         app.backend.emit_for_test(Event::SnapshotAuthRejected("HTTP 401".into()));
         app.receive();
         assert!(!app.connection_active());
@@ -4954,13 +4957,11 @@ mod remembered_connection_tests {
         app.backend.use_manual_snapshots_for_test();
         let token = "sensitive-test-token-not-for-the-log";
         app.connect_with_credential("https://factory.example".into(), token.into(), Some("test.token".into())).unwrap();
-        app.backend.emit_for_test(Event::ConnectionAttemptStarted);
         app.backend.emit_for_test(Event::Snapshot(Err("timeout".into())));
-        app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+        app.backend.emit_for_test(Event::Snapshot(Err("timeout".into())));
         app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
         app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
         app.backend.emit_for_test(Event::Snapshot(Err("network down".into())));
-        app.backend.emit_for_test(Event::ConnectionAttemptStarted);
         app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
         app.receive();
         app.disconnect();
@@ -4970,7 +4971,6 @@ mod remembered_connection_tests {
             (Severity::Info, "Connecting to the Factory…"),
             (Severity::Error, "Factory connection attempt failed: timeout"),
             (Severity::Error, crate::tr!("Verbindung zur Factory fehlgeschlagen.")),
-            (Severity::Info, "Connecting to the Factory…"),
             (Severity::Info, "Factory connection established."),
             (Severity::Warn, "Factory connection lost: network down"),
             (Severity::Warn, crate::tr!("Verbindung zur Factory unterbrochen.")),

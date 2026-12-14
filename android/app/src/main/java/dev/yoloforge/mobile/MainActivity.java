@@ -341,7 +341,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     infrastructureObservations.update(endpoint,notificationSnapshot,observedClients);
                 boolean changed=result!=online;
                 boolean restored=result&&wasConnected;
-                internetRoute=viaInternet;setOnline(result,reason);
+                internetRoute=viaInternet;setOnline(result,!result,reason);
                 if(result)refreshProjectSync();
                 if(changed){
                     String notice=result?(restored?"Wieder mit Factory verbunden.":"Verbindung zur Factory hergestellt.")
@@ -386,6 +386,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     private boolean wasConnected;
+    private String lastConnectionFailure;
     private void beginConnectionAttempt(){
         if(online||connecting)return;
         connecting=true;
@@ -397,17 +398,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(failure instanceof IntentFlow.IncompatibleServer)return failure.getMessage();
         return failure.getClass().getSimpleName();
     }
-    private void setOnline(boolean connected){setOnline(connected,null);}
-    private void setOnline(boolean connected,String reason){
+    private void setOnline(boolean connected){setOnline(connected,false,null);}
+    private void setOnline(boolean connected,boolean retrying,String reason){
         String entry=null;
         if(connected&&!online){
             entry=wasConnected?"Factory-Verbindung wiederhergestellt.":"Verbindung zur Factory hergestellt.";
             wasConnected=true;
-        }else if(!connected&&(online||connecting)){
+        }else if(!connected&&(online||!Objects.equals(lastConnectionFailure,reason))){
             entry=(online?"Factory-Verbindung unterbrochen":"Factory-Verbindungsaufbau fehlgeschlagen")
                     +(reason==null?".":": "+reason);
         }
-        online=connected;connecting=false;renderConnectionState();
+        lastConnectionFailure=connected?null:reason;
+        // A scheduled retry is still part of the same connection attempt.
+        online=connected;connecting=retrying;renderConnectionState();
         renderSyncIndicator();
         if(entry!=null)recordGuiLog(componentLog,entry);
     }
@@ -1284,7 +1287,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(foreground)connectionHandler.postDelayed(connectionProbe,10000);
         infrastructureObservations.clear();
         componentLog=new ComponentLog(componentLog);
-        wasConnected=false;
+        online=false;connecting=false;wasConnected=false;lastConnectionFailure=null;
         pendingLogExport=null;
         screen("Anmeldung");
         EditText endpoint=input("Factory-Adresse (HTTPS)",previousEndpoint,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
@@ -1393,12 +1396,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(fromEvent)eventRefreshRunning=false;
                     if(generation!=started)return;
                     if(failure instanceof IntentFlow.IncompatibleServer){
-                        if(connecting)setOnline(false,connectionFailureReason(failure));
+                        if(connecting)setOnline(false,true,connectionFailureReason(failure));
                         loading(false);intentStateIncompatible=true;toast(failure.getMessage());return;
                     }
                     if(fromEvent){snapshotDirty=true;return;} // The health check owns connection transitions.
-                    setOnline(false,connectionFailureReason(failure));
-                    if(failure instanceof Api.HttpFailure e && (e.status==401||e.status==403)){
+                    boolean rejected=failure instanceof Api.HttpFailure e&&(e.status==401||e.status==403);
+                    setOnline(false,!rejected,connectionFailureReason(failure));
+                    if(rejected){
                         login(activeApiBase==null?"":activeApiBase);toast("Zugang abgelehnt. Prüfe den Zugangsschlüssel.");return;
                     }
                     if(connectionView!=null){loading(false);return;}
