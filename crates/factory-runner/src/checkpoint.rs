@@ -572,6 +572,10 @@ mod tests {
         let mut direct = cmd.clone();
         direct.id = CommandId::new();
         direct.kind = CommandKind::RunAgent;
+        direct.workspace_spec.as_mut().unwrap().setup = Some(ProjectSetup {
+            runner_id: runner, repository_source: repo.display().to_string(),
+            repository_path: String::new(), service_registration: String::new(), harness: None,
+        });
         direct.agent_spec = Some(serde_json::from_value(serde_json::json!({
             "role": factory_protocol::directs::ROLE,
             "prompt": "Factory instructions",
