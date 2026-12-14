@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { registerProjectKnowledge } from "./project-knowledge.js"
+import { registerProjectKnowledge, registerFactoryValues } from "./project-knowledge.js"
 
 const toolName = "factory_propose_follow_up_intent"
 const approval = "factory_direct_propose_finish"
@@ -8,6 +8,7 @@ export default Plugin.define({
   id: "yoloforge.direct-intents",
   async setup(ctx) {
     await registerProjectKnowledge(ctx)
+    await registerFactoryValues(ctx)
     const isDirect = async (sessionID) => {
       const session = await ctx.session.get({ sessionID })
       return session.metadata?.factory_direct === true && !session.parentID

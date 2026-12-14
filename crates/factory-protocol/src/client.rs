@@ -253,8 +253,9 @@ impl FactoryClient {
     }
 
     pub async fn update_release(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, update: &releases::Update) -> Result<releases::Directive, ClientError> {
+        let timeout = if update.finish == Some(releases::Status::Succeeded) { 25 } else { 2 };
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/releases/{id}", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(2)).json(update).send().await).await
+            .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(timeout)).json(update).send().await).await
     }
     pub async fn factory_skill_bundle(
         &self, runner: RunnerId, registration: RegistrationId, command: CommandId, skill: &FactorySkillRef,
@@ -272,6 +273,12 @@ impl FactoryClient {
     pub async fn project_knowledge_grant(&self, runner: RunnerId, registration: RegistrationId,
         command: CommandId) -> Result<Option<project_knowledge::Grant>, ClientError> {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/commands/{command}/project-knowledge-grant",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+    }
+
+    pub async fn values_grant(&self, runner: RunnerId, registration: RegistrationId, command: CommandId)
+        -> Result<Option<settings_values::RunGrant>, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/commands/{command}/values-grant",self.base))
             .header(RUNNER_HEADER,registration.to_string()).send().await).await
     }
 

@@ -14519,10 +14519,12 @@
         ],
         "responses": {
           "200": {
-            "description": "Handler-specific JSON value; consult linked implementation.",
+            "description": "Success",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.releases.Directive"
+                }
               }
             }
           },
@@ -28844,6 +28846,970 @@
           }
         }
       }
+    },
+    "/v1/factory/values": {
+      "get": {
+        "operationId": "get_v1_factory_values",
+        "tags": [
+          "settings_values"
+        ],
+        "summary": "Factory list",
+        "description": "Implemented by `settings_values::factory_list` in `crates/factoryd/src/settings_values.rs`.",
+        "x-rust-handler": "settings_values::factory_list",
+        "x-rust-source": "crates/factoryd/src/settings_values.rs",
+        "parameters": [
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.settings_values.Catalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_v1_factory_values",
+        "tags": [
+          "settings_values"
+        ],
+        "summary": "Factory create",
+        "description": "Implemented by `settings_values::factory_create` in `crates/factoryd/src/settings_values.rs`.",
+        "x-rust-handler": "settings_values::factory_create",
+        "x-rust-source": "crates/factoryd/src/settings_values.rs",
+        "parameters": [
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.settings_values.Save"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/factory/values/{key}": {
+      "put": {
+        "operationId": "put_v1_factory_values_key",
+        "tags": [
+          "settings_values"
+        ],
+        "summary": "Factory edit",
+        "description": "Implemented by `settings_values::factory_edit` in `crates/factoryd/src/settings_values.rs`.",
+        "x-rust-handler": "settings_values::factory_edit",
+        "x-rust-source": "crates/factoryd/src/settings_values.rs",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.settings_values.Save"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_v1_factory_values_key",
+        "tags": [
+          "settings_values"
+        ],
+        "summary": "Factory delete",
+        "description": "Implemented by `settings_values::factory_delete` in `crates/factoryd/src/settings_values.rs`.",
+        "x-rust-handler": "settings_values::factory_delete",
+        "x-rust-source": "crates/factoryd/src/settings_values.rs",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/values": {
+      "get": {
+        "operationId": "get_v1_projects_id_values",
+        "tags": [
+          "settings_values"
+        ],
+        "summary": "Project list",
+        "description": "Implemented by `settings_values::project_list` in `crates/factoryd/src/settings_values.rs`.",
+        "x-rust-handler": "settings_values::project_list",
+        "x-rust-source": "crates/factoryd/src/settings_values.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.settings_values.Catalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_v1_projects_id_values",
+        "tags": [
+          "settings_values"
+        ],
+        "summary": "Project create",
+        "description": "Implemented by `settings_values::project_create` in `crates/factoryd/src/settings_values.rs`.",
+        "x-rust-handler": "settings_values::project_create",
+        "x-rust-source": "crates/factoryd/src/settings_values.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.settings_values.Save"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/values/{key}": {
+      "put": {
+        "operationId": "put_v1_projects_id_values_key",
+        "tags": [
+          "settings_values"
+        ],
+        "summary": "Project edit",
+        "description": "Implemented by `settings_values::project_edit` in `crates/factoryd/src/settings_values.rs`.",
+        "x-rust-handler": "settings_values::project_edit",
+        "x-rust-source": "crates/factoryd/src/settings_values.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.settings_values.Save"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_v1_projects_id_values_key",
+        "tags": [
+          "settings_values"
+        ],
+        "summary": "Project delete",
+        "description": "Implemented by `settings_values::project_delete` in `crates/factoryd/src/settings_values.rs`.",
+        "x-rust-handler": "settings_values::project_delete",
+        "x-rust-source": "crates/factoryd/src/settings_values.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{runner}/commands/{command}/values-grant": {
+      "post": {
+        "operationId": "post_v1_runners_runner_commands_command_values_grant",
+        "tags": [
+          "settings_values"
+        ],
+        "summary": "Issue",
+        "description": "Implemented by `settings_values::issue` in `crates/factoryd/src/settings_values.rs`.",
+        "x-rust-handler": "settings_values::issue",
+        "x-rust-source": "crates/factoryd/src/settings_values.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "command",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/protocol.settings_values.RunGrant"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/values-runtime/{runner}/{command}": {
+      "post": {
+        "operationId": "post_values_runtime_runner_command",
+        "tags": [
+          "settings_values"
+        ],
+        "summary": "Agent",
+        "description": "Implemented by `settings_values::agent` in `crates/factoryd/src/settings_values.rs`.",
+        "x-rust-handler": "settings_values::agent",
+        "x-rust-source": "crates/factoryd/src/settings_values.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "command",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SettingsValuesRunGrant": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.settings_values.Tool"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -28862,6 +29828,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Read-only grant bound to the current Factory command and Runner registration"
+      },
+      "SettingsValuesRunGrant": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Grant bound to the active Factory command, role, project and Runner registration"
       }
     },
     "schemas": {
@@ -40373,6 +41344,15 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/releases.rs"
       },
+      "protocol.releases.Directive": {
+        "type": "string",
+        "enum": [
+          "continue",
+          "cancel",
+          "stop"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/releases.rs"
+      },
       "protocol.releases.FailureNotice": {
         "type": "object",
         "properties": {
@@ -40390,6 +41370,23 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/releases.rs"
       },
+      "protocol.releases.GithubStep": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "$ref": "#/components/schemas/protocol.settings_values.Input"
+          },
+          "tag": {
+            "$ref": "#/components/schemas/protocol.settings_values.Input"
+          }
+        },
+        "required": [
+          "token",
+          "tag"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/releases.rs"
+      },
       "protocol.releases.Manifest": {
         "type": "object",
         "properties": {
@@ -40401,6 +41398,22 @@
             "items": {
               "$ref": "#/components/schemas/protocol.releases.Attribute"
             }
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.settings_values.Input"
+            }
+          },
+          "github_publish": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.releases.GithubStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -40521,6 +41534,265 @@
       "protocol.releases.Values": {
         "type": "object",
         "additionalProperties": {}
+      },
+      "protocol.settings_values.Catalog": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.settings_values.Entry"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.settings_values.ProjectChoice"
+            }
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "workflows": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "entries",
+          "projects",
+          "agents",
+          "workflows"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/settings_values.rs"
+      },
+      "protocol.settings_values.Entry": {
+        "allOf": [
+          {
+            "type": "object",
+            "properties": {
+              "grants": {
+                "$ref": "#/components/schemas/protocol.settings_values.Grants"
+              },
+              "shadows_factory": {
+                "type": "boolean"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "grants",
+              "shadows_factory"
+            ]
+          },
+          {
+            "$ref": "#/components/schemas/protocol.settings_values.Metadata"
+          }
+        ],
+        "x-rust-source": "crates/factory-protocol/src/settings_values.rs"
+      },
+      "protocol.settings_values.Grants": {
+        "type": "object",
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "workflows": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/settings_values.rs"
+      },
+      "protocol.settings_values.Input": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/protocol.settings_values.Kind"
+          }
+        },
+        "required": [
+          "key",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/settings_values.rs"
+      },
+      "protocol.settings_values.Kind": {
+        "type": "string",
+        "enum": [
+          "value",
+          "secret"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/settings_values.rs"
+      },
+      "protocol.settings_values.Metadata": {
+        "allOf": [
+          {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "description"
+            ]
+          },
+          {
+            "$ref": "#/components/schemas/protocol.settings_values.Input"
+          }
+        ],
+        "x-rust-source": "crates/factory-protocol/src/settings_values.rs"
+      },
+      "protocol.settings_values.ProjectChoice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/core.ProjectId"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/settings_values.rs"
+      },
+      "protocol.settings_values.RunGrant": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "session_root": {
+            "$ref": "#/components/schemas/core.CommandId"
+          },
+          "publish": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "token",
+          "session_root",
+          "publish"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/settings_values.rs"
+      },
+      "protocol.settings_values.Save": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/protocol.settings_values.Kind"
+          },
+          "description": {
+            "type": "string"
+          },
+          "grants": {
+            "$ref": "#/components/schemas/protocol.settings_values.Grants"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "description",
+          "grants"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/settings_values.rs"
+      },
+      "protocol.settings_values.Tool": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "list"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "read"
+              },
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "key"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "publish_github_release"
+              },
+              "key": {
+                "type": "string"
+              },
+              "tag": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "key",
+              "tag"
+            ]
+          }
+        ],
+        "x-rust-source": "crates/factory-protocol/src/settings_values.rs"
       },
       "protocol.skills.FactorySkillSummary": {
         "type": "object",

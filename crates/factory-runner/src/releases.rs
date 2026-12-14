@@ -325,6 +325,9 @@ where
         "Checkout changed before script launch; start a new release"
     );
     let mut command = Command::from(factory_platform::background_command("bash"));
+    ensure!(job.script_inputs.len() == job.definition.manifest.inputs.len()
+        && job.definition.manifest.inputs.iter().all(|input| job.script_inputs.contains_key(&input.key)),
+        "Release inputs are missing; refresh the configuration and start a new release");
     command
         .arg("--")
         .arg(git_path(file.path())?.as_ref())
@@ -335,7 +338,7 @@ where
         .kill_on_drop(true);
     for (key, _) in std::env::vars_os() {
         let name = key.to_string_lossy().to_ascii_uppercase();
-        if name.starts_with("FACTORY_RELEASE_")
+        if name.starts_with("FACTORY_RELEASE_") || name.starts_with("FACTORY_INPUT_")
             || matches!(
                 name.as_str(),
                 "FACTORY_TOKEN" | "FACTORY_TOKEN_FILE" | "BASH_ENV" | "ENV"
@@ -357,6 +360,7 @@ where
                 .unwrap_or_else(|| value.to_string()),
         );
     }
+    for (key, value) in &job.script_inputs { command.env(format!("FACTORY_INPUT_{key}"), value); }
     #[cfg(unix)]
     command.process_group(0);
     let child = command
@@ -463,19 +467,19 @@ mod tests {
     use std::sync::Mutex;
 
     #[tokio::test]
-    async fn releases_run_committed_script_with_literal_attributes_in_dirty_checkout() {
+    async fn releases_run_committed_script_with_literal_attributes_and_inputs_in_dirty_checkout() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
         git(path, &["init", "-b", "main"]).unwrap();
         std::fs::create_dir(path.join(".factory")).unwrap();
         std::fs::write(
             path.join(SCRIPT),
-            "printf '%s\\n' \"$FACTORY_RELEASE_NOTE\"\nprintf '%s\\n' stderr >&2\n",
+            "printf '%s\\n' \"$FACTORY_RELEASE_NOTE\" \"$FACTORY_INPUT_CHANNEL\"\nprintf '%s\\n' stderr >&2\n",
         )
         .unwrap();
         std::fs::write(
             path.join(MANIFEST),
-            r#"{"attributes":[{"key":"NOTE","label":"Note","kind":"text","required":true}]}"#,
+            r#"{"attributes":[{"key":"NOTE","label":"Note","kind":"text","required":true}],"inputs":[{"key":"CHANNEL","kind":"value"}]}"#,
         )
         .unwrap();
         git(path, &["add", ".factory"]).unwrap();
@@ -528,6 +532,7 @@ mod tests {
             run,
             checkout,
             definition,
+            script_inputs: [("CHANNEL".into(), "$(touch also-not-executed)".into())].into(),
         };
         let updates = Mutex::new(Vec::<Update>::new());
         execute_inner(&job, |update| {
@@ -541,7 +546,9 @@ mod tests {
         assert_eq!(updates.last().unwrap().finish, Some(Status::Succeeded));
         let log: String = updates.iter().map(|u| u.log.as_str()).collect();
         assert!(log.contains(literal) && log.contains("stderr"));
+        assert!(log.contains("$(touch also-not-executed)"));
         assert!(!path.join("not-executed").exists());
+        assert!(!path.join("also-not-executed").exists());
         assert_eq!(
             std::fs::read_to_string(path.join(SCRIPT)).unwrap(),
             "exit 99\n"

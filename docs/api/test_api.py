@@ -89,6 +89,9 @@ class ApiTests(unittest.TestCase):
                 elif path.startswith("/project-knowledge-runtime/"):
                     self.assertEqual(op["security"], [{"ProjectKnowledgeGrant": []}])
                     self.assertNotIn("x-factory-protocol", [p["name"] for p in op["parameters"]])
+                elif path.startswith("/values-runtime/"):
+                    self.assertEqual(op["security"], [{"SettingsValuesRunGrant": []}])
+                    self.assertNotIn("x-factory-protocol", [p["name"] for p in op["parameters"]])
                 elif op.get("security") != []:
                     self.assertIn("x-factory-protocol", [p["name"] for p in op["parameters"]])
         gateway = self.docs["model-gateway"]

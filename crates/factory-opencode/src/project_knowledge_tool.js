@@ -71,3 +71,67 @@ export async function registerProjectKnowledge(ctx, { grantFor = loadGrant, requ
     if (name in event.tools && !await grant(event.sessionID)) delete event.tools[name]
   })
 }
+
+async function loadValuesGrant(session) {
+  return JSON.parse(await readFile(new URL(`./values-grants/${session}.json`, import.meta.url), "utf8"))
+}
+
+export async function registerFactoryValues(ctx, { grantFor = loadValuesGrant, request = fetch } = {}) {
+  const key = { type: "string", pattern: "^[A-Z][A-Z0-9_]{0,63}$" }
+  const tools = [
+    ["factory_list_values", "List currently granted Factory keys, their types and descriptions (no contents).", "list", {}],
+    ["factory_read_value", "Read a granted normal value by key. This tool cannot read secrets.", "read", { key }],
+    ["factory_publish_github_release", "Publish an existing GitHub draft release for a pushed vX.Y.Z tag in this project's repository using a granted secret key. The token is never returned.",
+      "publish_github_release", { key, tag: { type: "string", maxLength: 64 } }],
+  ]
+  async function grant(sessionID) {
+    try {
+      // Subagents do not have a persisted Factory role of their own.
+      if (!sessionID || await rootSession(ctx, sessionID) !== sessionID) return
+      const record = await grantFor(sessionID)
+      if (record?.token && record.endpoint) return record
+    } catch { /* No active Factory grant. */ }
+  }
+  const unavailable = { content: "Not available for this Factory run or key. Check Values and Secrets grants." }
+  await ctx.tool.transform(editor => {
+    for (const [name, description, action, properties] of tools) editor.add({
+      name, description, options: { codemode: false },
+      input: { type: "object", properties, required: Object.keys(properties), additionalProperties: false },
+      execute: async (input, context) => {
+        const record = await grant(context.sessionID)
+        if (!record || (action === "publish_github_release" && !record.publish)) return unavailable
+        try {
+          const signal = AbortSignal.timeout(20000)
+          const response = await request(record.endpoint, {
+            method: "POST", redirect: "error",
+            headers: { authorization: `Bearer ${record.token}`, "content-type": "application/json" },
+            body: JSON.stringify({ ...Object.fromEntries(Object.keys(properties).map(k => [k, input[k]])), action }),
+            signal: context.signal ? AbortSignal.any([signal, context.signal]) : signal,
+          })
+          if (response.status === 401 || response.status === 403 || response.status === 404) return unavailable
+          if (!response.ok) {
+            if (action === "publish_github_release" && [400, 502].includes(response.status)) {
+              const { message } = await response.json()
+              if (typeof message === "string" && message.length <= 512) return { content: message }
+            }
+            throw new Error("Factory values request failed")
+          }
+          // Publishing is status-only: never echo a response body.
+          if (action === "publish_github_release") return { content: "GitHub release published." }
+          const result = await response.json()
+          if (action === "read" && typeof result.value === "string") return { content: JSON.stringify({ value: result.value }) }
+          if (action === "list" && Array.isArray(result.entries)) {
+            return { content: JSON.stringify(result.entries.map(({ key, kind, description }) => ({ key, kind, description }))) }
+          }
+          throw new Error("Invalid response")
+        } catch { return { content: "Factory values request failed. Check the Factory connection and retry." } }
+      },
+    })
+  })
+  await ctx.session.hook("context", async event => {
+    const record = await grant(event.sessionID)
+    for (const [name, , action] of tools) {
+      if (!record || (action === "publish_github_release" && !record.publish)) delete event.tools[name]
+    }
+  })
+}

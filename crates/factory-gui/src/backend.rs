@@ -703,6 +703,18 @@ impl Backend {
             ));
         });
     }
+    // Values and Secrets writes are deliberately never queued on disk or retried.
+    pub(crate) fn values_request(&self, method: &'static str, path: String, body: Value)
+        -> Option<tokio::sync::oneshot::Receiver<Result<Value, Failure>>> {
+        let client = self.client.clone()?;
+        let ctx = self.ctx.clone();
+        let (tx,rx) = tokio::sync::oneshot::channel();
+        self.runtime.spawn(async move {
+            let _ = tx.send(perform_request(&client,method,&path,&body).await);
+            ctx.request_repaint();
+        });
+        Some(rx)
+    }
     pub(crate) fn legacy_runner_work(&self, runner: RunnerId)
         -> Option<tokio::sync::oneshot::Receiver<Result<Vec<RunnerWork>, String>>>
     {

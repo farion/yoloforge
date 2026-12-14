@@ -1012,6 +1012,7 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
         factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY,
         INTENT_STATE_CAPABILITY,
         factory_protocol::WORKSPACE_HEALTH_CAPABILITY,
+        factory_protocol::settings_values::CAPABILITY,
     ]
     .into_iter()
     .chain(managed.then_some([

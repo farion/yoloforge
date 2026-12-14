@@ -3,6 +3,7 @@ use factory_core::*;
 pub mod directs;
 pub mod subagents;
 pub mod releases;
+pub mod settings_values;
 
 pub const DELETE_TASK_CAPABILITY: &str = "delete-intent-v2";
 

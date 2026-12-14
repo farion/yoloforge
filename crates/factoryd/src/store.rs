@@ -10,6 +10,7 @@ mod termination_storage;
 mod checkpoint_storage;
 mod intent_knowledge;
 mod controller_lifecycle;
+pub(crate) mod settings_values;
 use std::{
     path::Path,
     sync::Arc,
@@ -18,6 +19,7 @@ use std::{
 #[derive(Debug)]
 pub enum StoreError {
     Invalid(&'static str),
+    ValueInput(String),
     NotFound,
     RequestConflict,
     RevisionConflict(Revision),
@@ -25,7 +27,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 122;
+pub const SCHEMA_VERSION: u32 = 123;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -42,7 +44,7 @@ impl From<serde_json::Error> for StoreError {
 }
 
 #[derive(Clone)]
-pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>);
+pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Option<Arc<settings_values::Vault>>);
 
 #[derive(Default)]
 pub struct DurableSnapshot {
@@ -476,6 +478,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=122")?;
             version=122;
         }
+        if version == 122 {
+            tx.execute_batch(include_str!("../postgres/123_settings_values.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=123")?;
+            version=123;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
@@ -505,6 +512,10 @@ impl Store {
         anyhow::ensure!(legacy_doc_columns == 0, "Database schema contains {legacy_doc_columns} legacy document column(s); zero JSON is permitted.");
         releases::fail_active(&tx, None)
             .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;
+        let has_secrets = tx.query_row("SELECT EXISTS(SELECT 1 FROM settings_values WHERE ciphertext IS NOT NULL)", [], |row| row.get::<_, bool>(0))?;
+        let mut key_path = path.as_os_str().to_os_string();
+        key_path.push(".values-key");
+        let vault = settings_values::Vault::open(std::path::Path::new(&key_path), has_secrets)?;
         tx.commit()?;
         let pool = pg::Pool::new(db)?;
         let mut retired_push_path = path.as_os_str().to_os_string();
@@ -516,7 +527,7 @@ impl Store {
         }
         let mut sync_path = path.as_os_str().to_os_string();
         sync_path.push(".project-sync");
-        Ok(Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(sync_path.into())))
+        Ok(Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(sync_path.into()), Some(Arc::new(vault))))
     }
 
     fn mutate<T: Serialize + DeserializeOwned>(

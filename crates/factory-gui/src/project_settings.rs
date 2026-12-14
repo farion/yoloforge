@@ -20,26 +20,29 @@ pub enum ProjectSection {
     DefaultModels,
     Skills,
     Mcps,
+    Values,
     Limits,
     Supervisor,
     Devices,
     Language,
 }
 impl ProjectSection {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Runner,
         Self::Models,
         Self::Skills,
         Self::Mcps,
+        Self::Values,
         Self::Limits,
         Self::Supervisor,
     ];
-    pub const FACTORY: [Self; 6] = [
+    pub const FACTORY: [Self; 7] = [
         Self::Models,
         Self::DefaultModels,
         Self::Skills,
         Self::Mcps,
+        Self::Values,
         Self::Devices,
         Self::Language,
     ];
@@ -53,6 +56,7 @@ impl ProjectSection {
             Self::DefaultModels => crate::tr!("Default-Modelle"),
             Self::Skills => "Skills",
             Self::Mcps => "MCPs",
+            Self::Values => crate::tr!("Werte und Secrets"),
             Self::Limits => "Limits",
             Self::Supervisor => "Supervisor",
             Self::Devices => crate::tr!("Geräte und Zugänge"),
@@ -68,6 +72,7 @@ pub struct ProjectSettings {
     batch: Option<SaveBatch>,
     confirm_close: bool,
     language_draft: Option<crate::i18n::Language>,
+    values: crate::values_settings::View,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -133,6 +138,7 @@ impl ProjectSettings {
             batch: None,
             confirm_close: false,
             language_draft: None,
+            values: Default::default(),
         }
     }
     pub fn factory() -> Self {
@@ -143,6 +149,7 @@ impl ProjectSettings {
             batch: None,
             confirm_close: false,
             language_draft: None,
+            values: Default::default(),
         }
     }
     pub fn persist(&self, app: &mut App) {
@@ -576,6 +583,10 @@ impl ProjectSettings {
                       return;
                  }
                   match (self.selected, self.project) {
+                     (ProjectSection::Values, project) => {
+                         self.values.show(ui, app, project, pane_bottom);
+                         return;
+                     }
                       (ProjectSection::Language, None) => {
                           self.show_language(ui, app, pane_bottom);
                           return;

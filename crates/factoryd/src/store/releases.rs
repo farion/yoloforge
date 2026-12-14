@@ -159,22 +159,67 @@ impl Store {
                     params![runner.to_string(), crate::unix_ms()], |r| r.get(0))?;
                 if held { continue; }
                 definition.manifest.validate().map_err(StoreError::Invalid)?;
-                let run = Release { id: body.request_id, project: id, runner, status: Status::Running, cancel_requested: false,
+                let mut run = Release { id: body.request_id, project: id, runner, status: Status::Running, cancel_requested: false,
                     started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: observed_commit,
                      checkout_dirty: None, tag: None, attributes: definition.manifest.values(body.attributes.clone()).map_err(StoreError::Invalid)? };
-                super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + LEASE_MS, &run)?;
-                if tx.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_release_requests q
+                let engineer_request = tx.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_release_requests q
                      JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id
-                     WHERE q.command_id=$1 AND s.project_id=$2)",params![run.id.to_string(),id.to_string()],|r|r.get::<_,bool>(0))? {
+                     WHERE q.command_id=$1 AND s.project_id=$2)",params![run.id.to_string(),id.to_string()],|r|r.get::<_,bool>(0))?;
+                let script_inputs = self.release_script_inputs(tx,id,&definition.manifest.inputs).and_then(|values| {
+                    if let Some(step) = &definition.manifest.github_publish { self.release_github_inputs(tx,&p,step)?; }
+                    Ok(values)
+                });
+                let script_inputs = match script_inputs {
+                    // This admission did not have an interactive API caller. Make the
+                    // settings error visible in release history without sending a repair agent.
+                    Err(StoreError::ValueInput(message)) if engineer_request => {
+                        super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + LEASE_MS, &run)?;
+                        run.status = Status::Failed;
+                        save(tx,&run,&format!("{message}\n"))?;
+                        return Ok(run);
+                    }
+                    other => other?,
+                };
+                super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + LEASE_MS, &run)?;
+                if let Some(step) = &definition.manifest.github_publish {
+                    tx.execute("INSERT INTO release_github_steps(release_id,token_key,tag_key) VALUES($1,$2,$3)",
+                        params![run.id.to_string(),&step.token.key,&step.tag.key])?;
+                }
+                if engineer_request {
                     super::project_checks::record_handoff(tx,id,"engineer_release",Some(run.id),None)?;
                 }
                 event(tx, "release.started", run.id.to_string(), &run)?;
-                dispatch = Some((registration, Job { run: run.clone(), checkout, definition }));
+                dispatch = Some((registration, Job { run: run.clone(), checkout, definition, script_inputs }));
                 return Ok(run);
             }
             Err(StoreError::Invalid("No available runner has this release version; refresh the configuration or connect a runner"))
         })?;
         Ok((release, dispatch))
+    }
+
+    pub(crate) fn claim_release_github(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, submitted_checkout: Option<&str>) -> Result<GithubClaim> {
+        use factory_protocol::settings_values::{Input, Kind};
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row = tx.query_row("SELECT r.project_id,g.token_key,g.tag_key,g.started,(r.cancelled<>0),r.checkout_commit,r.checkout_dirty IS NOT NULL
+            FROM release_github_steps g JOIN project_releases r ON r.id=g.release_id
+            WHERE r.id=$1 AND r.runner_id=$2 AND r.registration=$3 AND r.active=1 AND r.lease_until>$4",
+            params![id.to_string(),runner.to_string(),registration.to_string(),crate::unix_ms()],
+            |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?,r.get::<_,bool>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,bool>(6)?))).optional()?;
+        let Some((project_id,token,tag,started,cancelled,checkout,verified)) = row else { return Ok(GithubClaim::None); };
+        if started { return Ok(GithubClaim::InProgress); }
+        if cancelled { return Ok(GithubClaim::Cancelled); }
+        if !verified || checkout.is_none() || submitted_checkout.is_some_and(|c| checkout.as_deref() != Some(c)) {
+            return Err(StoreError::WorkConflict);
+        }
+        let project_id = project_id.parse().map_err(|_| StoreError::Internal)?;
+        let project = project(&tx,project_id)?;
+        let step = GithubStep { token: Input { key: token, kind: Kind::Secret }, tag: Input { key: tag, kind: Kind::Value } };
+        let input = self.release_github_inputs(&tx,&project,&step);
+        tx.execute("UPDATE release_github_steps SET started=true WHERE release_id=$1", [id.to_string()])?;
+        tx.execute("UPDATE project_releases SET lease_until=$2 WHERE id=$1", params![id.to_string(),crate::unix_ms()+45_000])?;
+        tx.commit()?;
+        Ok(GithubClaim::Claimed(input))
     }
 
     pub(crate) fn cancel_release(&self, project_id: ProjectId, id: RequestId) -> Result<()> {
@@ -259,6 +304,13 @@ impl Store {
         }
         Ok(())
     }
+}
+
+pub(crate) enum GithubClaim {
+    None,
+    Cancelled,
+    InProgress,
+    Claimed(Result<super::settings_values::GithubPublish>),
 }
 
 pub(super) fn fail_active(tx: &Transaction<'_>, expired_at: Option<u64>) -> Result<bool> {

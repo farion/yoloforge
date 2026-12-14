@@ -30,6 +30,7 @@ mod direct_routes;
 mod desktop;
 mod knowledge_routes;
 mod project_knowledge_tool;
+mod settings_values;
 mod live;
 mod mcp_probe;
 mod mcp_routes;
@@ -617,6 +618,13 @@ pub fn router_with_shutdown(
                 "Route not found",
             )
         })
+        .route("/v1/factory/values", get(settings_values::factory_list).post(settings_values::factory_create))
+        .route("/v1/factory/values/{key}", axum::routing::put(settings_values::factory_edit).delete(settings_values::factory_delete))
+        .route("/v1/projects/{id}/values", get(settings_values::project_list).post(settings_values::project_create))
+        .route("/v1/projects/{id}/values/{key}", axum::routing::put(settings_values::project_edit).delete(settings_values::project_delete))
+        .route("/v1/runners/{runner}/commands/{command}/values-grant", post(settings_values::issue))
+        .route("/values-runtime/{runner}/{command}", post(settings_values::agent)
+            .layer(axum::extract::DefaultBodyLimit::max(4096)))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate))
         .with_state(state)
 }
@@ -657,6 +665,7 @@ async fn authenticate(State(app): State<App>, mut request: Request, next: Next) 
         "/healthz" | "/mcp-oauth/callback" | "/mcp-oauth/client.json"
     ) || request.uri().path().starts_with("/mcp-runtime/")
         || request.uri().path().starts_with("/project-knowledge-runtime/")
+        || request.uri().path().starts_with("/values-runtime/")
     {
         return next.run(request).await;
     }
@@ -1315,7 +1324,12 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
 }
 
 fn db_error(error: StoreError, request_id: RequestId) -> Response {
+    let value_error;
     let (status, code, message, revision) = match error {
+        StoreError::ValueInput(message) => {
+            value_error = message;
+            (StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, value_error.as_str(), None)
+        }
         StoreError::Invalid(message) => (
             StatusCode::BAD_REQUEST,
             ErrorCode::InvalidRequest,
