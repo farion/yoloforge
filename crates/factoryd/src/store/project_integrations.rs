@@ -5,6 +5,8 @@ use std::path::Path;
 
 const FIELDS: &str = "sequence,source,command_id,oid,status,base_oid,resolution_oid,result_oid";
 pub(super) const FACTORY_INTEGRATED_SQL: &str = "i.status='integrated' AND i.result_oid IS NOT NULL";
+pub(super) const REPAIR_CONFLICT_SET: &str =
+    "status='conflict',merger_command=NULL,merger_prepare=NULL,retry_after_ms=0";
 
 fn decode(row: &pg::Row) -> pg::Result<wire::Integration> {
     Ok(wire::Integration {
@@ -580,11 +582,10 @@ impl Store {
         let now = super::super::unix_ms();
         // Keep the failed candidate as the required source parent. A repair
         // must pass the same deterministic gate before it can advance main.
-        db.execute("UPDATE project_integrations i SET status='conflict',
-            merger_command=NULL,merger_prepare=NULL,retry_after_ms=0
+        db.execute(&format!("UPDATE project_integrations i SET {REPAIR_CONFLICT_SET}
             FROM active_projects p WHERE p.id=i.project_id AND NOT p.paused AND i.status='proposed'
             AND (SELECT v.state FROM project_validation_runs v WHERE v.integration=i.sequence
-                AND v.commit_oid=i.resolution_oid ORDER BY v.sequence DESC LIMIT 1) IN ('failed','script_error')",[])?;
+                AND v.commit_oid=i.resolution_oid ORDER BY v.sequence DESC LIMIT 1) IN ('failed','script_error')"),[])?;
         db.execute("UPDATE project_integrations i SET merger_command=NULL,merger_prepare=NULL,retry_after_ms=$1
             WHERE i.status='conflict' AND EXISTS(SELECT 1 FROM commands c WHERE c.id=i.merger_command AND c.state='failed')
              AND EXISTS(SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.commit_oid=COALESCE(i.resolution_oid,i.oid)
