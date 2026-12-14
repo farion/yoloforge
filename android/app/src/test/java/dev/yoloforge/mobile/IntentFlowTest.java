@@ -318,20 +318,21 @@ public final class IntentFlowTest {
         assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("demo",true,null));
     }
 
-    @Test public void intentMenuUsesProjectTotalsAndDoesNotCountAPagedSnapshot() throws Exception {
+    @Test public void intentMenuCountsOnlyProjectDraftsAndDoesNotCountAPagedSnapshot() throws Exception {
         JSONArray tickets=new JSONArray()
             .put(new JSONObject().put("project_id","demo").put("status","draft"))
+            .put(new JSONObject().put("project_id","demo").put("status","backlog"))
             .put(new JSONObject().put("project_id","other").put("status","draft"));
         JSONObject snapshot=new JSONObject().put("tickets",tickets);
-        var empty=new IntentFlow.IntentMenuCounts(0,0);
-        assertEquals(new IntentFlow.IntentMenuCounts(0,1),new IntentFlow(snapshot).intentMenuCounts("demo",true,null));
+        assertEquals(1,new IntentFlow(snapshot).intentMenuDraftCount("demo",true,null));
         snapshot.put("server_capabilities",new JSONArray().put("indexed-desktop-reads-v1"));
         var flow=new IntentFlow(snapshot);
         var navigation=new JSONObject().put("project_id","demo").put("intents",15).put("drafts",6);
-        assertEquals(new IntentFlow.IntentMenuCounts(15,6),flow.intentMenuCounts("demo",true,navigation));
-        assertEquals(empty,flow.intentMenuCounts("other",true,navigation));
-        assertEquals(empty,flow.intentMenuCounts("demo",true,null));
-        assertEquals(empty,flow.intentMenuCounts("demo",false,navigation));
+        assertEquals(6,flow.intentMenuDraftCount("demo",true,navigation));
+        assertEquals(0,flow.intentMenuDraftCount("other",true,navigation));
+        assertEquals(0,flow.intentMenuDraftCount("demo",true,null));
+        assertEquals(0,flow.intentMenuDraftCount("demo",false,navigation));
+        assertEquals(0,flow.intentMenuDraftCount("demo",true,navigation.put("drafts",0)));
     }
 
     @Test public void legacyDirectClosePreparationDoesNotOverrideSessionStatus() throws Exception {

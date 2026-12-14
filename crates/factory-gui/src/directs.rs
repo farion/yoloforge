@@ -749,7 +749,7 @@ mod tests {
         // Match each output against the geometry recorded while drawing it.
         let geometry = || ctx.data(|d| (
             d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap(),
-            d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neuer Chat")))).unwrap(),
+            d.get_temp::<egui::Rect>(egui::Id::new(("test-navigation-action", crate::tr!("+ Chat")))).unwrap(),
         ));
         let has_fill = |output: &egui::FullOutput, rect: egui::Rect, fill| {
             output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
@@ -757,7 +757,7 @@ mod tests {
         };
 
         let (row, plus) = geometry();
-        let intent_plus = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", crate::tr!("Neue Aufgabe"))))).unwrap();
+        let intent_plus = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-navigation-action", crate::tr!("+ Intent"))))).unwrap();
         assert!(row.contains_rect(plus));
         assert!(has_fill(&idle, plus, primary_action_fill()));
         assert!(has_fill(&idle, intent_plus, primary_action_fill()));

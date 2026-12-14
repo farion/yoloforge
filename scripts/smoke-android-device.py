@@ -78,7 +78,7 @@ try:
     except AssertionError: desktop_navigation=False
     if desktop_navigation:
         project_label=f"{project['key']} · {project['name']}" if project.get('key') else project['name']
-        tap('Navigation öffnen');tap('Projekt auswählen');tap(project_label);tap('Neuer Intent')
+        tap('Navigation öffnen');tap('Projekt auswählen');tap(project_label);tap('+ Intent')
     else:
         tap('Device acceptance');tap('Neuer Prompt')
     enter('Was soll bearbeitet werden?','Device image acceptance')
@@ -93,7 +93,7 @@ try:
     assert len(task['images'])==1 and base64.b64decode(task['images'][0]['data'])==png
     print('PASS real Android image picker -> encrypted draft -> authenticated Rust task upload',flush=True)
     if desktop_navigation:
-        tap('Navigation öffnen');tap('Sessions')
+        tap('Navigation öffnen');tap('Chats')
         session_label='Device archive'
     else:
         session_label=next(n.get('text') for n in hierarchy().iter('node') if n.get('text','').casefold().startswith('session: device archive'))

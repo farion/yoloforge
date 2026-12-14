@@ -1736,6 +1736,8 @@ pub fn navigation_row_with_status_icon(
     .on_hover_text(status_label)
 }
 
+const NAVIGATION_ACTION_SIZE: egui::Vec2 = egui::vec2(88.0, ICON_BUTTON_SIZE);
+
 pub(crate) fn navigation_row_with_trailing_action(
     ui: &mut egui::Ui, icon: &str, title: &str, selected: bool,
     counts: &[(usize, Color32)], indicator: Option<RowIndicator>, animate: bool,
@@ -1746,10 +1748,10 @@ pub(crate) fn navigation_row_with_trailing_action(
         None => (None, None, None),
     };
     let row = navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, counts,
-        activity, status, LIST_ROW_HEIGHT, ICON_BUTTON_SIZE);
+        activity, status, LIST_ROW_HEIGHT, NAVIGATION_ACTION_SIZE.x);
     let action = egui::Rect::from_center_size(
-        egui::pos2(row.rect.right() - 5.0 - ICON_BUTTON_SIZE / 2.0, row.rect.center().y),
-        egui::Vec2::splat(ICON_BUTTON_SIZE));
+        egui::pos2(row.rect.right() - 5.0 - NAVIGATION_ACTION_SIZE.x / 2.0, row.rect.center().y),
+        NAVIGATION_ACTION_SIZE);
     (if let Some(hint) = hint { row.on_hover_text(hint) } else { row }, action)
 }
 
@@ -1976,11 +1978,16 @@ pub(crate) fn primary_action_fill() -> Color32 {
     crate::app::BLUE.gamma_multiply(0.7)
 }
 
-pub(crate) fn navigation_icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
+pub(crate) fn navigation_action_button(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> egui::Response {
     ui.scope(|ui| {
         ui.visuals_mut().widgets.inactive.weak_bg_fill = primary_action_fill();
         ui.visuals_mut().widgets.hovered.weak_bg_fill = NESTED_ACTION_HOVER_FILL;
-        icon_button(ui, icon, label, blocked)
+        let response = action_widget(ui, egui::Button::new(label).min_size(NAVIGATION_ACTION_SIZE), blocked);
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(egui::Id::new(("test-navigation-action", label)), response.rect)
+        });
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
     }).inner
 }
 
