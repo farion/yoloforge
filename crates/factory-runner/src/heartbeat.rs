@@ -18,6 +18,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(3);
 pub(crate) struct Lease {
     ready: watch::Receiver<Option<Registration>>,
     task: JoinHandle<ClientError>,
+    file_previews: Option<JoinHandle<()>>,
 }
 
 impl Lease {
@@ -119,7 +120,11 @@ impl Lease {
                 }
             }
         });
-        Self { ready, task }
+        Self { ready, task, file_previews: None }
+    }
+
+    pub(crate) fn start_file_previews(&mut self, client: FactoryClient, runner: RunnerId, registration: factory_core::RegistrationId, journal: PathBuf) {
+        self.file_previews = Some(tokio::spawn(super::file_preview::listen(client, runner, registration, journal)));
     }
 
     /// Called only at work-loop boundaries, so losing a lease does not cancel
@@ -138,6 +143,7 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
+        if let Some(task) = &self.file_previews { task.abort(); }
         self.task.abort();
     }
 }

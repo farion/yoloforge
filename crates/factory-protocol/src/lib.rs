@@ -1290,6 +1290,7 @@ pub struct ApiError {
 #[cfg(feature = "client")]
 pub mod client;
 pub mod project_sync;
+pub mod file_preview;
 #[cfg(test)]
 mod intent_state_contract_tests;
 pub mod project_checks;

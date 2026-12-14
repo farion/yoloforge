@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use factory_core::{files_digest, validate_files, CommandId, PromptFile};
 use std::{fs, io::Write, path::Path};
 
-const ROOT: &str = ".factory-inputs";
+pub(crate) const ROOT: &str = ".factory-inputs";
 const MARKER: &str = "Factory runner input cache v1\n";
 
 pub fn verify_untracked(workspace: &Path) -> Result<()> {

@@ -81,6 +81,20 @@ impl From<ClientError> for RequestFailure {
 }
 
 impl FactoryClient {
+    pub async fn file_preview(&self, command: CommandId, request: &file_preview::Request) -> Result<file_preview::Preview, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/commands/{command}/file-preview", self.base))
+            .timeout(Duration::from_secs(12)).json(request).send().await).await
+    }
+
+    pub async fn poll_file_preview(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<file_preview::Job>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/file-preview", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(25)).send().await).await
+    }
+
+    pub async fn report_file_preview(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, preview: &file_preview::Preview) -> Result<bool, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/file-preview/{id}", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(preview).send().await).await
+    }
     pub async fn pending_direct_discard(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<crate::directs::DirectWorktreeDiscard>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/direct-discard",self.base))
             .header(RUNNER_HEADER,registration.to_string()).send().await).await

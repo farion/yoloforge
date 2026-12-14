@@ -42,7 +42,7 @@ final class OpenCodeTranscript {
     private static final Pattern HEADING=Pattern.compile("^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$");
     private static final Pattern BULLET=Pattern.compile("^( {0,3})[-*+][ \t]+(?=\\S)");
     private static final Pattern ORDERED=Pattern.compile("^ {0,3}[0-9]{1,9}[.)][ \t]+\\S");
-    private static final Pattern INLINE=Pattern.compile("(\\\\[`*_])|`([^`]+)`|\\*\\*([^*]+)\\*\\*|(?<!\\w)__([^_]+)__(?!\\w)|(?<!\\*)\\*([^*\\s](?:[^*]*?[^*\\s])?)\\*(?!\\*)|(?<!\\w)_([^_\\s](?:[^_]*?[^_\\s])?)_(?!\\w)");
+    private static final Pattern INLINE=Pattern.compile("(\\\\[`*_\\[])|`([^`]+)`|\\*\\*([^*]+)\\*\\*|(?<!\\w)__([^_]+)__(?!\\w)|(?<!\\*)\\*([^*\\s](?:[^*]*?[^*\\s])?)\\*(?!\\*)|(?<!\\w)_([^_\\s](?:[^_]*?[^_\\s])?)_(?!\\w)|(!?)\\[([^\\]]+)\\]\\((?:<([^<>]+)>|([^\\s()]+))\\)");
     private static final Pattern HUNK=Pattern.compile("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@.*$");
     private static final Pattern FILE_READ=Pattern.compile("Read file .+, (?:0 lines|lines [0-9]+-[0-9]+)");
     private static final int FAILURE_BACKGROUND=0xff1d181d;
@@ -53,6 +53,7 @@ final class OpenCodeTranscript {
     private final java.util.function.Consumer<JSONObject> preview;
     private final boolean projectedScripts;
     private final java.util.function.BiConsumer<ToolKey,Activity> toolDialog;
+    private final java.util.function.Consumer<String> fileDialog;
     private String messageKey="";
     private int blockOrdinal;
     private TextView answerFooter;
@@ -93,8 +94,13 @@ final class OpenCodeTranscript {
     }
     OpenCodeTranscript(LinearLayout rows,JSONObject spec,java.util.Set<String> expanded,java.util.function.Consumer<JSONObject> preview,boolean projectedScripts,
                        java.util.function.BiConsumer<ToolKey,Activity> toolDialog){
+        this(rows,spec,expanded,preview,projectedScripts,toolDialog,null);
+    }
+    OpenCodeTranscript(LinearLayout rows,JSONObject spec,java.util.Set<String> expanded,java.util.function.Consumer<JSONObject> preview,boolean projectedScripts,
+                       java.util.function.BiConsumer<ToolKey,Activity> toolDialog,java.util.function.Consumer<String> fileDialog){
         this.rows=rows;context=rows.getContext();this.spec=spec;this.expanded=expanded;this.preview=preview;this.projectedScripts=projectedScripts;
         this.toolDialog=toolDialog;
+        this.fileDialog=fileDialog;
     }
 
     private static Activity commandActivity(JSONObject message,String key){
@@ -682,7 +688,7 @@ final class OpenCodeTranscript {
                     row.setPadding(dp(8),dp(4),dp(8),dp(4));
                     for(int col=0;col<Math.max(values.size(),headings.size());col++){
                         String heading=col<headings.size()?headings.get(col):"", value=col<values.size()?values.get(col):"";
-                        TextView cell=line(row,"",TEXT);cell.setText(Html.fromHtml("<b>"+markdownHtml(heading)+"</b>: "+markdownHtml(value),Html.FROM_HTML_MODE_LEGACY));
+                        setProseHtml(line(row,"",TEXT),"<b>"+markdownHtml(heading)+"</b>: "+markdownHtml(value));
                     }
                     parent.addView(row);line(parent," ",MUTED);
                 }
@@ -692,7 +698,35 @@ final class OpenCodeTranscript {
         proseText(parent,payload(paragraph));
     }
     private void proseText(LinearLayout target,String text){
-        if(!text.trim().isEmpty())line(target,"",TEXT).setText(Html.fromHtml(markdownHtml(text),Html.FROM_HTML_MODE_LEGACY));
+        if(!text.trim().isEmpty())setProseHtml(line(target,"",TEXT),markdownHtml(text));
+    }
+
+    private void setProseHtml(TextView view,String html){
+        SpannableString styled=new SpannableString(Html.fromHtml(html,Html.FROM_HTML_MODE_LEGACY));
+        boolean clickable=false;
+        for(var link:styled.getSpans(0,styled.length(),android.text.style.URLSpan.class)){
+            int start=styled.getSpanStart(link),end=styled.getSpanEnd(link),flags=styled.getSpanFlags(link);
+            styled.removeSpan(link);
+            String target=link.getURL();
+            if(fileDialog==null||!localFileTarget(target))continue;
+            styled.setSpan(new android.text.style.ClickableSpan(){
+                @Override public void onClick(View widget){fileDialog.accept(target);}
+            },start,end,flags);
+            clickable=true;
+        }
+        view.setText(styled);
+        if(clickable){
+            view.setLinkTextColor(BLUE);
+            view.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        }
+    }
+
+    static boolean localFileTarget(String target){
+        if(target.isEmpty()||target.length()>4096||target.codePoints().anyMatch(Character::isISOControl)
+            ||target.startsWith("#")||target.startsWith("?")||target.startsWith("//")||target.startsWith("\\\\"))return false;
+        if(target.regionMatches(true,0,"file:",0,5))return true;
+        String first=target.split("[/\\\\#?]",-1)[0];
+        return !first.contains(":")||target.matches("[A-Za-z]:[/\\\\].*");
     }
     private static boolean tableHeader(String heading,String separator){
         List<String> headings=cells(heading),delimiters=cells(separator);
@@ -743,7 +777,14 @@ final class OpenCodeTranscript {
             else if(inline.group(2)!=null)html.append("<tt>").append(escape(inline.group(2))).append("</tt>");
             else if(inline.group(3)!=null||inline.group(4)!=null)
                 html.append("<b>").append(escape(inline.group(3)!=null?inline.group(3):inline.group(4))).append("</b>");
-            else html.append("<i>").append(escape(inline.group(5)!=null?inline.group(5):inline.group(6))).append("</i>");
+            else if(inline.group(7)!=null){
+                String target=inline.group(9)!=null?inline.group(9):inline.group(10);
+                if(inline.group(7).isEmpty()&&localFileTarget(target)){
+                    String label=inline.group(8);
+                    if(label.length()>2&&label.startsWith("`")&&label.endsWith("`"))label=label.substring(1,label.length()-1);
+                    html.append("<a href=\"").append(escape(target)).append("\">").append(escape(label)).append("</a>");
+                }else html.append(escape(inline.group()));
+            }else html.append("<i>").append(escape(inline.group(5)!=null?inline.group(5):inline.group(6))).append("</i>");
             start=inline.end();
         }
         html.append(escape(line.substring(start)));

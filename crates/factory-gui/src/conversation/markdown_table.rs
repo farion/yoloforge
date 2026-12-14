@@ -98,7 +98,7 @@ impl<'a> Cell<'a> {
         Self { job, links }
     }
 
-    fn show(mut self, ui: &mut Ui, width: f32, align: Align) {
+    fn show(mut self, ui: &mut Ui, width: f32, align: Align, local: &mut impl FnMut(&str)) {
         self.job.wrap.max_width = width;
         self.job.halign = align;
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(self.job));
@@ -111,7 +111,8 @@ impl<'a> Cell<'a> {
             let index = galley.cursor_from_pos(pointer - origin).index;
             if let Some((_, url)) = self.links.iter().find(|(range, _)| range.contains(&index)) {
                 if response.clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(*url));
+                    if factory_protocol::file_preview::is_local(url) { local(url); }
+                    else { ui.ctx().open_url(egui::OpenUrl::new_tab(*url)); }
                 }
                 response
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -143,7 +144,7 @@ fn column_widths(preferred: &[f32], available: f32, minimum: f32) -> Vec<f32> {
 }
 
 impl Table<'_> {
-    pub(super) fn show(&self, ui: &mut Ui) {
+    pub(super) fn show(&self, ui: &mut Ui, local: &mut impl FnMut(&str)) {
         let inset = Margin::symmetric(10, 4);
         let code_bg = ui.visuals().code_bg_color;
         let body_bg = ui.visuals().extreme_bg_color;
@@ -198,7 +199,7 @@ impl Table<'_> {
                                     Layout::top_down(align),
                                     |ui| {
                                         ui.set_width(width);
-                                        cell.show(ui, width, align);
+                                         cell.show(ui, width, align, local);
                                     },
                                 );
                             });

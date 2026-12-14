@@ -1153,6 +1153,7 @@ dependencies = [
  "factoryd",
  "fs2",
  "libc",
+ "percent-encoding",
  "reqwest",
  "rusqlite",
  "serde",

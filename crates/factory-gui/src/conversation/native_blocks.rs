@@ -29,8 +29,8 @@ pub(super) fn empty_assistant_model(value: &Value) -> Option<&str> {
     value["model"]["id"].as_str().filter(|id| !id.is_empty())
 }
 
-pub(super) fn prompt(ui: &mut egui::Ui,cache: &mut CommonMarkCache,text: &str,spec: Option<&AgentSpec>,native: bool) {
-    let Some(spec)=spec.filter(|_|native) else {prompt_text(ui,cache,text);return;};
+pub(super) fn prompt(ui: &mut egui::Ui,cache: &mut CommonMarkCache,text: &str,spec: Option<&AgentSpec>,native: bool,local: &mut impl FnMut(&str)) {
+    let Some(spec)=spec.filter(|_|native) else {prompt_text_with_links(ui,cache,text,local);return;};
     let mut before="";
     let mut after="";
     let mut user=text;
@@ -95,7 +95,7 @@ pub(super) fn prompt(ui: &mut egui::Ui,cache: &mut CommonMarkCache,text: &str,sp
         ui.data_mut(|data|data.insert_temp(egui::Id::new("test-native-factory-prompt"),panel.header_response.rect));
         let _=panel;
     }
-    if !user.is_empty() {prompt_text(ui,cache,user);}
+    if !user.is_empty() {prompt_text_with_links(ui,cache,user,local);}
 }
 
 pub(super) fn turn_outcome(value: &Value) -> Option<&str> {
@@ -442,11 +442,11 @@ mod tests {
         let user="okay dann ist das gesamtkonzept klar und kann umgesetzt werden?";
         let text=format!("{}\n\n{user}",embedded_prompt!("discussion/input.md"));
         for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
-            let shown=painted(|ui|prompt(ui,&mut CommonMarkCache::default(),&text,Some(&spec),true),size);
+            let shown=painted(|ui|prompt(ui,&mut CommonMarkCache::default(),&text,Some(&spec),true,&mut |_| {}),size);
             assert!(shown.iter().any(|text|text.galley.job.text==user));
             assert!(shown.iter().any(|text|text.galley.job.text==crate::tr!("Factory Prompt")));
             assert!(!shown.iter().any(|text|text.galley.job.text.contains("For an interview")));
-            let ordinary=painted(|ui|prompt(ui,&mut CommonMarkCache::default(),&text,Some(&spec),false),size);
+            let ordinary=painted(|ui|prompt(ui,&mut CommonMarkCache::default(),&text,Some(&spec),false,&mut |_| {}),size);
             assert!(ordinary.iter().any(|value|value.galley.job.text.contains("For an interview")),
                 "A user quotation without native Factory provenance must not be collapsed");
         }

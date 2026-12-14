@@ -268,6 +268,15 @@ impl Journal {
         storage::load_record_by_str(db, &id.to_string())
     }
 
+    pub(crate) fn preview_workspace(path: &Path, id: CommandId, runner: RunnerId) -> Result<String> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(db.query_row(
+            "SELECT e.workspace_path FROM agent_executions e JOIN commands c ON c.id=e.command_id
+             WHERE c.id=?1 AND c.runner_id=?2",
+            params![id.to_string(), runner.to_string()], |row| row.get(0),
+        )?)
+    }
+
     pub fn save(&self, record: &Record) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         storage::save_record_in(&tx, record, true)?;

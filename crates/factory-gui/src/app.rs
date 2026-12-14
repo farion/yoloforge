@@ -4598,6 +4598,7 @@ impl App {
             crate::project_merger_view::load_git_log(ctx,self);
             crate::project_merger_view::show_script_dialog(ctx,self);
             crate::conversation::show_transcript_dialog(ctx);
+            crate::conversation::show_file_preview(ctx, self);
         }
         crate::design::file_drop_overlay(
             ctx,

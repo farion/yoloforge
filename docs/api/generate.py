@@ -417,6 +417,9 @@ def document(gateway=False):
             "settings_values::factory_list": "factory_protocol::settings_values::Catalog",
             "settings_values::project_list": "factory_protocol::settings_values::Catalog",
             "settings_values::issue": "Option<factory_protocol::settings_values::RunGrant>",
+            "file_preview::read": "factory_protocol::file_preview::Preview",
+            "file_preview::poll": "Option<factory_protocol::file_preview::Job>",
+            "file_preview::report": "bool",
         }
         if handler in known_responses:
             op["responses"]["200"] = response(schema(known_responses[handler], file))

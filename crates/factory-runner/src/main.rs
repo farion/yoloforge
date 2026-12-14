@@ -30,6 +30,7 @@ mod local_mcp;
 mod repo_skills;
 mod factory_skills;
 mod heartbeat;
+mod file_preview;
 mod health;
 mod presence;
 mod publication;
@@ -1443,14 +1444,16 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                         tokio::spawn(async move { let _ = client.report_sync_storage(id, reg, &storage).await; });
                     }
                     *departure.lock().unwrap() = Some((client.clone(), args.id, current.registration_id));
-                    registration = Some(heartbeat::Lease::start(
+                    let mut lease = heartbeat::Lease::start(
                         client.clone(),
                         args.id,
                         args.opencode_registration.clone(),
                         matches!(args.location, Location::Local),
                         current.clone(),
                         health.clone(),
-                    ));
+                    );
+                    lease.start_file_previews(client.clone(), args.id, current.registration_id, journal.path().to_owned());
+                    registration = Some(lease);
                 }
                 if std::time::Instant::now() >= next_project_sync && project_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
                     let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
