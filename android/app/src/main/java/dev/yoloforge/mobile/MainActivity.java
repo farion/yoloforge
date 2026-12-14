@@ -848,8 +848,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         showSection();frame.post(this::openFlyout);
     }
     private EditText projectField(String caption,String hint,String value){
-        TextView title=label(this,caption,14,TEXT);page.addView(title);
-        EditText edit=input(hint,value,InputType.TYPE_CLASS_TEXT);edit.setSingleLine(true);
+        return projectField(page,caption,hint,value);
+    }
+    private EditText projectField(LinearLayout content,String caption,String hint,String value){
+        TextView title=label(this,caption,14,TEXT);content.addView(title);
+        EditText edit=input(content,hint,value,InputType.TYPE_CLASS_TEXT);edit.setSingleLine(true);
         edit.setId(View.generateViewId());title.setLabelFor(edit.getId());
         ((LinearLayout.LayoutParams)edit.getLayoutParams()).bottomMargin=dp(14);
         return edit;
@@ -915,8 +918,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         valueTableRow(name,"secret".equals(kind)?"Gespeichert (verdeckt)":entry.optString("value"),entry.optString("description"),false);
                         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END);page.addView(actions);
                         button(actions,"Bearbeiten",()->valueEditor(project,data,entry,kind));
-                        button(actions,"Löschen",()->compactConfirmation("Eintrag wirklich löschen?",key,"Löschen",()->
-                            valueMutation(project,"DELETE",path+"/"+key,null,opened,null)));
+                         button(actions,"Löschen",()->valueDelete(project,path,key));
                         divider(page);
                     }
                     button("Hinzufügen",()->valueEditor(project,data,null,kind));
@@ -941,16 +943,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private void valueEditor(JSONObject project,JSONObject data,JSONObject entry,String kind){
         boolean secret="secret".equals(kind), create=entry==null;
-        screen(create?"Eintrag hinzufügen":"Eintrag bearbeiten",()->projectValues(project),project);
         final int opened=generation;
+        LinearLayout content=valueDialogContent();
         String old=create?"":entry.optString("key");
-        EditText key=projectField("Key","DEPLOY_URL",old);
-        EditText description=projectField("Beschreibung","Verwendungszweck",create?"":entry.optString("description"));
+        EditText key=projectField(content,"Key","DEPLOY_URL",old);
+        EditText description=projectField(content,"Beschreibung","Verwendungszweck",create?"":entry.optString("description"));
         CheckBox replace=new CheckBox(this);
-        if(secret&&!create){replace.setText("Secret ersetzen");page.addView(replace);}
-        TextView caption=label(this,secret?"Secret":"Wert",14,TEXT);page.addView(caption);
+        if(secret&&!create){replace.setText("Secret ersetzen");content.addView(replace);}
+        TextView caption=label(this,secret?"Secret":"Wert",14,TEXT);content.addView(caption);
         // Keep this field out of saved instance state and the Android autofill system.
-        EditText value=input("",secret||create?"":entry.optString("value"),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        EditText value=input(content,"",secret||create?"":entry.optString("value"),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE
             |(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS:0));
         value.setId(View.generateViewId());caption.setLabelFor(value.getId());value.setSaveEnabled(false);
         value.setMinLines(2);
@@ -959,7 +961,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             value.setImeOptions(value.getImeOptions()|android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
             if(android.os.Build.VERSION.SDK_INT>=26)value.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         }
-        page.addView(value);
         if(secret&&!create){
             value.setVisibility(View.GONE);caption.setVisibility(View.GONE);
             replace.setOnCheckedChangeListener((box,checked)->{
@@ -968,11 +969,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
         }
         JSONObject grants=entry==null?null:entry.optJSONObject("grants");
-        List<CheckBox> agents=valueGrants("Agenten",data.optJSONArray("agents"),grants==null?null:grants.optJSONArray("agents"));
-        List<CheckBox> workflows=valueGrants("Workflows",data.optJSONArray("workflows"),grants==null?null:grants.optJSONArray("workflows"));
-        LinearLayout footer=new LinearLayout(this);footer.setGravity(Gravity.END);footer.setPadding(dp(14),dp(12),dp(14),dp(8));
-        surface.addView(footer,surface.indexOfChild(pageBody)+1);
-        Button save=FactoryStyle.button(this,"Speichern",true);footer.addView(save);
+        List<CheckBox> agents=valueGrants(content,"Agenten",data.optJSONArray("agents"),grants==null?null:grants.optJSONArray("agents"));
+        List<CheckBox> workflows=valueGrants(content,"Workflows",data.optJSONArray("workflows"),grants==null?null:grants.optJSONArray("workflows"));
+        AlertDialog dialog=showValueDialog((secret?"Secret":"Wert")+(create?" hinzufügen":" bearbeiten"),"Speichern",content);
+        Button save=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         save.setOnClickListener(v->{
             String name=key.getText().toString();
             if(!name.matches("[A-Z][A-Z0-9_]{0,63}")){key.setError("Mit A–Z beginnen; nur Großbuchstaben, Ziffern und _ (max. 64 Zeichen).");return;}
@@ -983,22 +983,46 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject body=new JSONObject().put("key",name).put("kind",kind).put("description",description.getText().toString())
                     .put("grants",new JSONObject().put("agents",checkedValueGrants(agents)).put("workflows",checkedValueGrants(workflows)));
                 if(send)body.put("value",value.getText().toString());
-                if(secret)value.setText("");
-                save.setEnabled(false);
-                valueMutation(project,create?"POST":"PUT",projectPath(project)+"/values"+(create?"":"/"+old),body,opened,save);
+                 valueMutation(project,create?"POST":"PUT",projectPath(project)+"/values"+(create?"":"/"+old),body,opened,dialog,content);
             }catch(JSONException failure){toast("Eintrag konnte nicht gespeichert werden.");}
         });
     }
 
-    private List<CheckBox> valueGrants(String title,JSONArray options,JSONArray active){
-        sectionLabel(page,title);
+    private LinearLayout valueDialogContent(){
+        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(24),dp(8),dp(24),dp(8));
+        return content;
+    }
+
+    private AlertDialog showValueDialog(String title,String action,LinearLayout content){
+        ScrollView scroll=new ScrollView(this);scroll.addView(content);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(title).setView(scroll)
+            .setNegativeButton("Abbrechen",null).setPositiveButton(action,null).setCancelable(false).create();
+        dialog.show();
+        if(dialog.getWindow()!=null){
+            dialog.getWindow().setLayout(Math.min(dp(560),getResources().getDisplayMetrics().widthPixels-dp(32)),-2);
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        return dialog;
+    }
+
+    private void valueDelete(JSONObject project,String path,String key){
+        final int opened=generation;
+        LinearLayout content=valueDialogContent();content.addView(label(this,key,15,TEXT));
+        AlertDialog dialog=showValueDialog("Eintrag wirklich löschen?","Löschen",content);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->
+            valueMutation(project,"DELETE",path+"/"+key,null,opened,dialog,content));
+    }
+
+    private List<CheckBox> valueGrants(LinearLayout content,String title,JSONArray options,JSONArray active){
+        sectionLabel(content,title);
         Set<String> selected=new HashSet<>();
         if(active!=null)for(int i=0;i<active.length();i++)selected.add(active.optString(i));
         List<CheckBox> boxes=new ArrayList<>();
         if(options!=null)for(int i=0;i<options.length();i++){
             String option=options.optString(i);
             CheckBox box=new CheckBox(this);box.setText(option);box.setChecked(selected.contains(option));
-            page.addView(box);boxes.add(box);
+             content.addView(box);boxes.add(box);
         }
         return boxes;
     }
@@ -1009,20 +1033,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return out;
     }
 
-    private void valueMutation(JSONObject project,String method,String path,JSONObject body,int opened,Button save){
+    private void valueMutation(JSONObject project,String method,String path,JSONObject body,int opened,AlertDialog dialog,LinearLayout content){
         final Api client;
-        try{client=api();}catch(Exception failure){if(save!=null)save.setEnabled(true);toast("Keine Verbindung zur Factory.");return;}
+        try{client=api();}catch(Exception failure){if(body!=null)body.remove("value");toast("Keine Verbindung zur Factory.");return;}
+        Button action=dialog.getButton(AlertDialog.BUTTON_POSITIVE), cancel=dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        action.setEnabled(false);cancel.setEnabled(false);
+        for(int i=0;i<content.getChildCount();i++)content.getChildAt(i).setEnabled(false);
         // Direct request: do not send secret-bearing bodies through write()/Vault.
         background(()->{try{
             client.request(method,path,body);
-            ui(()->{if(generation==opened)projectValues(project);});
-        }catch(Api.HttpFailure failure){ui(()->{if(generation==opened){
-            if(save!=null)save.setEnabled(true);
-            toast(failure.getMessage());
-        }});}catch(Exception failure){ui(()->{if(generation==opened){
-            toast("Verbindung beim Speichern unterbrochen. Liste neu laden und Eintrag prüfen.");
-            projectValues(project);
-        }});}finally{if(body!=null)body.remove("value");}});
+             ui(()->{dialog.dismiss();if(generation==opened)projectValues(project);});
+         }catch(Api.HttpFailure failure){ui(()->{
+             action.setEnabled(true);cancel.setEnabled(true);
+             for(int i=0;i<content.getChildCount();i++)content.getChildAt(i).setEnabled(true);
+             if(generation==opened)toast(failure.getMessage());
+         });}catch(Exception failure){ui(()->{
+             cancel.setText("Liste neu laden");cancel.setEnabled(true);
+             cancel.setOnClickListener(v->{dialog.dismiss();if(generation==opened)projectValues(project);});
+             content.addView(label(this,"Verbindung beim Speichern unterbrochen. Liste neu laden und Eintrag prüfen.",14,TEXT),0);
+         });}finally{if(body!=null)body.remove("value");}});
     }
     android.app.Dialog confirmProjectDeletion(JSONObject project){
         String name=project.optString("name");
@@ -1162,8 +1191,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(running)OpenCodeRowActivity.set(button,true);
     }
     private EditText input(String hint,String value,int type){
+        return input(page,hint,value,type);
+    }
+    private EditText input(LinearLayout target,String hint,String value,int type){
         EditText edit=new EditText(this);edit.setContentDescription(hint);edit.setInputType(type);edit.setText(value);
-        FactoryStyle.input(edit,hint);addControl(page,edit,true);return edit;
+        FactoryStyle.input(edit,hint);addControl(target,edit,true);return edit;
     }
     private void loading(boolean active){
         if(loading!=null){frame.removeView(loading);loading=null;}

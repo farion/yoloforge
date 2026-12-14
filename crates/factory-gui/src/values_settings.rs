@@ -10,8 +10,14 @@ pub(crate) struct View {
     catalog: Option<Catalog>,
     pending: Option<(bool, Pending)>,
     error: Option<String>,
-    edit: Option<Form>,
-    delete: Option<String>,
+    dialog: Option<Dialog>,
+    discard: bool,
+    interrupted: bool,
+}
+
+enum Dialog {
+    Edit(Form),
+    Delete(String),
 }
 
 struct Form {
@@ -42,22 +48,41 @@ impl Form {
                 kind: entry.metadata.input.kind,
                 description: entry.metadata.description.clone(),
                 grants: entry.grants.clone(),
-                value: entry.value.clone(),
+                value: (entry.metadata.input.kind == Kind::Value)
+                    .then(|| entry.value.clone().unwrap_or_default()),
             },
         }
     }
 
-    fn ready(&self) -> bool {
-        valid_key(&self.input.key)
-            && !self.input.description.trim().is_empty()
-            && !(self.input.kind == Kind::Secret
-                && self.input.value.as_ref().is_some_and(String::is_empty))
+    fn validation_error(&self) -> Option<&'static str> {
+        if !valid_key(&self.input.key) {
+            Some(crate::tr!("Der Key muss mit A–Z beginnen und darf höchstens 64 Zeichen enthalten: A–Z, 0–9 und _."))
+        } else if self.input.description.trim().is_empty() {
+            Some(crate::tr!("Beschreibung fehlt."))
+        } else if self.input.kind == Kind::Secret
+            && self.input.value.as_ref().is_some_and(String::is_empty)
+        {
+            Some(crate::tr!("Secret fehlt."))
+        } else {
+            None
+        }
+    }
+
+    fn title(&self) -> &'static str {
+        match (self.input.kind, self.old.is_some()) {
+            (Kind::Value, false) => crate::tr!("Wert hinzufügen"),
+            (Kind::Value, true) => crate::tr!("Wert bearbeiten"),
+            (Kind::Secret, false) => crate::tr!("Secret hinzufügen"),
+            (Kind::Secret, true) => crate::tr!("Secret bearbeiten"),
+        }
     }
 
     fn show(&mut self, ui: &mut egui::Ui, catalog: &Catalog, factory: bool) {
         let mut key = |ui: &mut egui::Ui| {
             design::settings_field(ui, crate::tr!("Key"), |ui| {
-                ui.add(design::singleline(&mut self.input.key).desired_width(f32::INFINITY))
+                ui.add(design::singleline(&mut self.input.key)
+                    .hint_text(design::input_hint("DEPLOY_URL"))
+                    .desired_width(f32::INFINITY))
             })
         };
         let mut description = |ui: &mut egui::Ui| {
@@ -87,12 +112,20 @@ impl Form {
                 ui,
                 if secret { "Secret" } else { crate::tr!("Wert") },
                 |ui| {
-                    ui.add(
+                    let response = ui.add(
                         design::multiline(value)
                             .desired_width(f32::INFINITY)
                             .desired_rows(1)
                             .password(secret),
-                    )
+                    );
+                    if secret {
+                        // Keep the secret only in the live form, not in egui's undo history.
+                        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), response.id) {
+                            state.clear_undoer();
+                            state.store(ui.ctx(), response.id);
+                        }
+                    }
+                    response
                 },
             )
         });
@@ -143,10 +176,21 @@ fn base_path(project: Option<ProjectId>) -> String {
 
 impl View {
     #[cfg(test)]
-    pub(crate) fn test_editor(project: ProjectId) -> Self {
+    pub(crate) fn test_catalog(project: ProjectId) -> Self {
         Self {
             catalog: Some(Catalog {
-                entries: vec![],
+                entries: vec![Entry {
+                    metadata: factory_protocol::settings_values::Metadata {
+                        input: factory_protocol::settings_values::Input {
+                            key: "EXISTING".into(),
+                            kind: Kind::Value,
+                        },
+                        description: "Fixture value".into(),
+                    },
+                    grants: Grants::default(),
+                    shadows_factory: false,
+                    value: Some("fixture".into()),
+                }],
                 projects: vec![factory_protocol::settings_values::ProjectChoice {
                     id: project,
                     name: "Fixture Project".into(),
@@ -163,9 +207,12 @@ impl View {
                 .to_vec(),
                 workflows: ["implementation", "release"].map(str::to_owned).to_vec(),
             }),
-            edit: Some(Form::new(Kind::Value)),
             ..Self::default()
         }
+    }
+
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.dialog.is_some()
     }
 
     fn request(&mut self, app: &App, method: &'static str, path: String, body: Value) {
@@ -213,12 +260,12 @@ impl View {
                         }
                     },
                     Ok(_) => {
-                        self.edit = None;
-                        self.delete = None;
+                        self.dialog = None;
                         self.request(app, "GET", base.clone(), Value::Null);
                     }
                     Err(error) => {
-                        self.error = Some(if !read && error.uncertain {
+                        self.interrupted = !read && error.uncertain;
+                        self.error = Some(if self.interrupted {
                             crate::tr!("Verbindung beim Speichern unterbrochen. Liste neu laden und Eintrag prüfen.").into()
                         } else {
                             error.message
@@ -228,42 +275,24 @@ impl View {
             }
         }
         design::section_heading(ui, crate::tr!("Werte und Secrets"));
-        if let Some(error) = &self.error {
-            ui.label(error);
-        }
-        if self.pending.is_some() {
-            ui.spinner();
-            return;
-        }
-        if self.error.is_some() && ui.button(crate::tr!("Neu laden")).clicked() {
-            self.edit = None;
-            self.delete = None;
-            self.request(app, "GET", base.clone(), Value::Null);
-            return;
+        if !self.dialog_open() {
+            if self.pending.is_some() {
+                ui.spinner();
+                return;
+            }
+            if let Some(error) = &self.error {
+                ui.colored_label(crate::app::RED, error);
+                if ui.button(crate::tr!("Neu laden")).clicked() {
+                    self.request(app, "GET", base, Value::Null);
+                }
+                return;
+            }
         }
         let Some(catalog) = &self.catalog else {
             return;
         };
-        if let Some(key) = &self.delete {
-            ui.label(crate::tr!("Eintrag wirklich löschen?"));
-            ui.monospace(key);
-        } else if let Some(edit) = &mut self.edit {
-            let _body = egui::ScrollArea::vertical()
-                .id_salt((project, "values-edit"))
-                .max_height((bottom - ui.cursor().top()).max(0.0))
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    edit.show(ui, catalog, project.is_none());
-                });
-            #[cfg(test)]
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(
-                    egui::Id::new("test-values-scroll"),
-                    (_body.inner_rect, _body.content_size),
-                )
-            });
-        } else {
+        let open = self.dialog_open();
+        ui.add_enabled_ui(!open, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt((project, "values-list"))
                 .max_height((bottom - ui.cursor().top()).max(0.0))
@@ -274,8 +303,13 @@ impl View {
                     ] {
                         ui.horizontal(|ui| {
                             ui.heading(title);
-                            if ui.button(crate::tr!("Hinzufügen")).clicked() {
-                                self.edit = Some(Form::new(kind));
+                            let add = ui.button(crate::tr!("Hinzufügen"));
+                            #[cfg(test)]
+                            if kind == Kind::Value {
+                                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-values-add"), add.rect));
+                            }
+                            if add.clicked() {
+                                self.dialog = Some(Dialog::Edit(Form::new(kind)));
                             }
                         });
                         egui::Grid::new((project, title, "entries"))
@@ -299,18 +333,23 @@ impl View {
                                         }
                                     });
                                     ui.label(
-                                        entry
-                                            .value
-                                            .as_deref()
-                                            .unwrap_or(crate::tr!("Gespeichert (verdeckt)")),
+                                        if kind == Kind::Secret { crate::tr!("Gespeichert (verdeckt)") }
+                                        else { entry.value.as_deref().unwrap_or_default() },
                                     );
                                     ui.label(&entry.metadata.description);
                                     ui.vertical(|ui| {
-                                        if ui.button(crate::tr!("Bearbeiten")).clicked() {
-                                            self.edit = Some(Form::edit(entry));
+                                        let edit = ui.button(crate::tr!("Bearbeiten"));
+                                        let delete = ui.button(crate::tr!("Löschen"));
+                                        #[cfg(test)]
+                                        ui.ctx().data_mut(|data| {
+                                            data.insert_temp(egui::Id::new("test-values-edit"), edit.rect);
+                                            data.insert_temp(egui::Id::new("test-values-delete"), delete.rect);
+                                        });
+                                        if edit.clicked() {
+                                            self.dialog = Some(Dialog::Edit(Form::edit(entry)));
                                         }
-                                        if ui.button(crate::tr!("Löschen")).clicked() {
-                                            self.delete = Some(entry.metadata.input.key.clone());
+                                        if delete.clicked() {
+                                            self.dialog = Some(Dialog::Delete(entry.metadata.input.key.clone()));
                                         }
                                     });
                                     ui.end_row();
@@ -319,73 +358,122 @@ impl View {
                         ui.separator();
                     }
                 });
+        });
+    }
+
+    pub(crate) fn overlay(
+        &mut self,
+        ctx: &egui::Context,
+        app: &App,
+        project: Option<ProjectId>,
+    ) {
+        let (Some(dialog), Some(catalog)) = (&mut self.dialog, &self.catalog) else { return };
+        let saving = design::saving(self.pending.is_some());
+        let blocked = saving.or(design::offline(app.online)).or(self.interrupted
+            .then_some(crate::tr!("Liste neu laden")));
+        let size = design::dialog_content_size(ctx.content_rect().size());
+        let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
+        let id = egui::Id::new((project, "values-dialog", self.discard));
+        let viewport = ctx.content_rect().shrink(design::DIALOG_OUTER_GAP);
+        let modal = egui::Modal::new(id).frame(frame)
+            .area(egui::Modal::default_area(id).constrain_to(viewport).default_size(viewport.size()));
+        if self.discard {
+            let response = modal.show(ctx, |ui| {
+                ui.set_width(size.x.min(440.0));
+                let back = design::dialog_header(ui, crate::tr!("Änderungen verwerfen?")).clicked();
+                ui.separator();
+                design::dialog_footer(ui, |ui| {
+                    let discard = ui.button(crate::tr!("Verwerfen")).clicked();
+                    let stay = ui.button(crate::tr!("Weiter bearbeiten")).clicked();
+                    (discard, stay || back)
+                })
+            });
+            if response.inner.0 {
+                self.dismiss(app, project);
+            } else if response.inner.1 || response.should_close() {
+                self.discard = false;
+            }
+            return;
+        }
+        let response = modal.show(ctx, |ui| {
+            let (title, width) = match dialog {
+                Dialog::Edit(form) => (form.title(), 620.0),
+                Dialog::Delete(_) => (crate::tr!("Eintrag wirklich löschen?"), 440.0),
+            };
+            ui.set_width(size.x.min(width));
+            ui.set_max_height(size.y);
+            // Leave room for the divider and widget spacing around the compact footer.
+            let bottom = ui.cursor().top() + size.y - 24.0;
+            let close = design::dialog_header(ui, title).clicked();
+            ui.separator();
+            let validation = match dialog {
+                Dialog::Edit(form) => form.validation_error(),
+                Dialog::Delete(_) => None,
+            };
+            let _body = egui::ScrollArea::vertical()
+                .id_salt((project, "values-dialog-body"))
+                .max_height(design::settings_body_height(ui, bottom))
+                .min_scrolled_height(0.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    if let Some(message) = self.error.as_deref().or(validation) {
+                        ui.colored_label(crate::app::RED, message);
+                    }
+                    ui.add_enabled_ui(saving.is_none(), |ui| match dialog {
+                        Dialog::Edit(form) => form.show(ui, catalog, project.is_none()),
+                        Dialog::Delete(key) => { ui.label(egui::RichText::new(key.as_str()).monospace()); }
+                    });
+                });
+            #[cfg(test)]
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-values-scroll"),
+                (_body.inner_rect, _body.content_size)));
+            ui.separator();
+            design::dialog_footer(ui, |ui| {
+                let base = base_path(project);
+                let request = match dialog {
+                    Dialog::Delete(key) => design::button(ui, egui::Button::new(crate::tr!("Löschen")), blocked)
+                        .clicked().then(|| ("DELETE", format!("{base}/{key}"), Value::Null)),
+                    Dialog::Edit(form) => design::settings_save_button(ui, blocked.or(form.validation_error()))
+                        .clicked().then(|| {
+                            let (method, path) = match &form.old {
+                                Some(key) => ("PUT", format!("{base}/{key}")),
+                                None => ("POST", base),
+                            };
+                            (method, path, json!(&form.input))
+                        }),
+                };
+                let cancel_label = if self.interrupted { crate::tr!("Liste neu laden") } else { crate::tr!("Abbrechen") };
+                let cancel = design::button(ui, egui::Button::new(cancel_label), saving);
+                #[cfg(test)]
+                ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-values-cancel"), cancel.rect));
+                if saving.is_some() {
+                    ui.spinner();
+                }
+                (request, cancel.clicked(), close && saving.is_none())
+            })
+        });
+        if response.response.rect.bottom() > viewport.bottom() + 1.0 {
+            ctx.request_discard("Values dialog grew past its viewport margin");
+        }
+        #[cfg(test)]
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-values-dialog"), response.response.rect));
+        let (request, cancel, close) = response.inner;
+        if let Some((method, path, body)) = request {
+            self.request(app, method, path, body);
+        } else if cancel || (close && matches!(dialog, Dialog::Delete(_))) {
+            self.dismiss(app, project);
+        } else if close {
+            self.discard = true;
         }
     }
 
-    /// Use the enclosing settings footer instead of adding a second action row in the pane.
-    pub(crate) fn show_footer(
-        &mut self,
-        ui: &mut egui::Ui,
-        app: &App,
-        project: Option<ProjectId>,
-        bottom: f32,
-        blocked: Option<&str>,
-    ) -> bool {
-        let blocked = blocked.or(design::saving(
-            self.pending.as_ref().is_some_and(|(read, _)| !read),
-        ));
-        let write_blocked = blocked.or(design::offline(app.online));
-        design::settings_footer(ui, bottom, |ui| {
-            let request = if let Some(key) = &self.delete {
-                design::button(ui, egui::Button::new(crate::tr!("Löschen")), write_blocked)
-                    .clicked()
-                    .then(|| {
-                        (
-                            "DELETE",
-                            format!("{}/{key}", base_path(project)),
-                            Value::Null,
-                        )
-                    })
-            } else if let Some(edit) = &mut self.edit {
-                let disabled = write_blocked.or_else(|| {
-                    (!edit.ready()).then_some(crate::tr!(
-                        "Key und Beschreibung sowie ggf. ein neues Secret eingeben."
-                    ))
-                });
-                design::settings_save_button(ui, disabled)
-                    .clicked()
-                    .then(|| {
-                        let base = base_path(project);
-                        let (method, path) = match &edit.old {
-                            Some(key) => ("PUT", format!("{base}/{key}")),
-                            None => ("POST", base),
-                        };
-                        let body = json!(&edit.input);
-                        if edit.input.kind == Kind::Secret {
-                            if let Some(value) = &mut edit.input.value {
-                                value.clear();
-                            }
-                        }
-                        (method, path, body)
-                    })
-            } else {
-                return design::button(ui, egui::Button::new(crate::tr!("Schließen")), blocked)
-                    .clicked();
-            };
-            let cancel = design::button(ui, egui::Button::new(crate::tr!("Abbrechen")), blocked);
-            #[cfg(test)]
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(egui::Id::new("test-values-cancel"), cancel.rect)
-            });
-            if let Some((method, path, body)) = request {
-                self.request(app, method, path, body);
-            } else if cancel.clicked() {
-                self.edit = None;
-                self.delete = None;
-                self.error = None;
-            }
-            false
-        })
+    fn dismiss(&mut self, app: &App, project: Option<ProjectId>) {
+        self.dialog = None;
+        self.discard = false;
+        self.error = None;
+        if std::mem::take(&mut self.interrupted) {
+            self.request(app, "GET", base_path(project), Value::Null);
+        }
     }
 }
 
@@ -425,4 +513,56 @@ fn grant_group<'a, T: Ord>(
             choices(ui);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_write_failure_keeps_the_form_and_success_accepts_a_fresh_list() {
+        let mut app = crate::tests::fixture();
+        let project = app.project().unwrap().id;
+        let mut view = View::test_catalog(project);
+        let mut edit = Form::new(Kind::Secret);
+        edit.input.key = "TOKEN".into();
+        edit.input.description = "Test secret".into();
+        assert!(edit.validation_error().is_some());
+        edit.input.value = Some("fixture-secret".into());
+        assert!(edit.validation_error().is_none());
+        view.dialog = Some(Dialog::Edit(edit));
+
+        let ctx = app.backend.context().clone();
+        let mut reply = |view: &mut View, read, result| {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            view.error = None;
+            view.pending = Some((read, receive));
+            send.send(result).unwrap();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let bottom = ui.max_rect().bottom();
+                    view.show(ui, &mut app, Some(project), bottom);
+                });
+            });
+        };
+
+        reply(&mut view, false, Err(Failure { message: "Key already exists".into(), uncertain: false }));
+        let Some(Dialog::Edit(edit)) = &view.dialog else { panic!("Draft was closed") };
+        assert_eq!(edit.input.value.as_deref(), Some("fixture-secret"));
+        assert_eq!(view.error.as_deref(), Some("Key already exists"));
+
+        reply(&mut view, false, Ok(json!({})));
+        assert!(!view.dialog_open());
+        let fresh = json!({
+            "entries": [{"key": "TOKEN", "kind": "secret", "description": "Test secret",
+                "grants": {}, "shadows_factory": false}],
+            "projects": [], "agents": [], "workflows": []
+        });
+        reply(&mut view, true, Ok(fresh));
+        let entry = &view.catalog.unwrap().entries[0];
+        let edit = Form::edit(entry);
+        assert_eq!(edit.old.as_deref(), Some("TOKEN"));
+        assert!(edit.input.value.is_none());
+        assert!(edit.validation_error().is_none());
+    }
 }
