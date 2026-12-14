@@ -35,6 +35,7 @@ final class FactoryStyle {
     private static final int NESTED_ACTION_HOVER=0xff465161;
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54, PURPLE=0xffb48feb;
+    private static final int PRIMARY_HOVER=0xff3077bf;
     static final int FACTORY_BACKGROUND=0xff231930;
 
     static void markFactoryOrder(View view){
@@ -148,14 +149,14 @@ final class FactoryStyle {
     static Drawable navigationActionBackground(Context context) {
         StateListDrawable background=new StateListDrawable();
         background.addState(new int[]{-android.R.attr.state_enabled},fill(context,0x00000000,4));
-        background.addState(new int[]{},nestedActionBackground(context,PRIMARY,4));
+        background.addState(new int[]{},hoverBackground(context,PRIMARY,PRIMARY_HOVER,4));
         return background;
     }
 
-    private static Drawable nestedActionBackground(Context context,int color,int radius) {
+    private static Drawable hoverBackground(Context context,int color,int hoverColor,int radius) {
         StateListDrawable background=new StateListDrawable();
         background.addState(new int[]{android.R.attr.state_enabled,android.R.attr.state_hovered,-android.R.attr.state_pressed},
-            fill(context,NESTED_ACTION_HOVER,radius));
+            fill(context,hoverColor,radius));
         background.addState(new int[]{},interactive(context,color,radius));
         return background;
     }
@@ -212,7 +213,8 @@ final class FactoryStyle {
         button.setMinWidth(0);button.setMinimumWidth(0);
         // Keep the touch area taller than the visible button.
         int verticalInset=dp(context,6);
-        button.setBackground(new InsetDrawable(interactive(context,color,4),0,verticalInset,0,verticalInset));
+        Drawable background=color==PRIMARY?hoverBackground(context,color,PRIMARY_HOVER,4):interactive(context,color,4);
+        button.setBackground(new InsetDrawable(background,0,verticalInset,0,verticalInset));
         int verticalPadding=verticalInset+dp(context,6);
         button.setPaddingRelative(dp(context,14),verticalPadding,dp(context,14),verticalPadding);
         return button;
@@ -437,7 +439,7 @@ final class FactoryStyle {
         button.setContentDescription(label);button.setTooltipText(label);
         // Draw a compact pill inside a separate, finger-sized touch target.
         int insetX=dp(context,6),insetY=dp(context,10);
-        button.setBackground(new InsetDrawable(nestedActionBackground(context,pillFill(MUTED),6),insetX,insetY,insetX,insetY));
+        button.setBackground(new InsetDrawable(hoverBackground(context,pillFill(MUTED),NESTED_ACTION_HOVER,6),insetX,insetY,insetX,insetY));
         button.setPadding(dp(context,14),dp(context,14),dp(context,14),dp(context,14));
         button.setScaleType(ImageView.ScaleType.FIT_CENTER);
         button.setLayoutParams(new LinearLayout.LayoutParams(dp(context,44),dp(context,44)));

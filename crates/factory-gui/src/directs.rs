@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn navigation_plus_buttons_use_primary_fill_and_hover_above_the_row() {
-        use crate::design::{primary_action_fill, HOVER_FILL, NESTED_ACTION_HOVER_FILL};
+        use crate::design::{primary_action_fill, primary_action_hover_fill, HOVER_FILL};
 
         let mut app = crate::tests::fixture();
         app.online = true;
@@ -760,18 +760,18 @@ mod tests {
         assert!(has_fill(&idle, plus, primary_action_fill()));
         assert!(has_fill(&idle, intent_plus, primary_action_fill()));
         assert!(!has_fill(&idle, row, HOVER_FILL));
-        assert!(!has_fill(&idle, plus, NESTED_ACTION_HOVER_FILL));
+        assert!(!has_fill(&idle, plus, primary_action_hover_fill()));
         let row_hover = draw(&mut app, vec![egui::Event::PointerMoved(row.center())]);
         let (row, plus) = geometry();
         assert!(has_fill(&row_hover, row, HOVER_FILL));
-        assert!(!has_fill(&row_hover, plus, NESTED_ACTION_HOVER_FILL));
+        assert!(has_fill(&row_hover, plus, primary_action_fill()));
         let plus_hover = draw(&mut app, vec![egui::Event::PointerMoved(plus.center())]);
         let (row, plus) = geometry();
         assert!(has_fill(&plus_hover, row, HOVER_FILL));
-        assert!(has_fill(&plus_hover, plus, NESTED_ACTION_HOVER_FILL));
-        assert!(NESTED_ACTION_HOVER_FILL.r() > HOVER_FILL.r()
-            && NESTED_ACTION_HOVER_FILL.g() > HOVER_FILL.g()
-            && NESTED_ACTION_HOVER_FILL.b() > HOVER_FILL.b());
+        let hover = primary_action_hover_fill();
+        let idle = primary_action_fill();
+        assert!(has_fill(&plus_hover, plus, hover));
+        assert!(hover.r() > idle.r() && hover.g() > idle.g() && hover.b() > idle.b());
     }
 
     #[test]

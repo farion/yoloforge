@@ -429,8 +429,13 @@ pub fn accent_button(
     idle_fill: Color32,
 ) -> egui::Response {
     ui.scope(|ui| {
-        ui.visuals_mut().widgets.inactive.bg_fill = idle_fill;
-        ui.visuals_mut().widgets.inactive.weak_bg_fill = idle_fill;
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.bg_fill = idle_fill;
+        widgets.inactive.weak_bg_fill = idle_fill;
+        if idle_fill == primary_action_fill() {
+            widgets.hovered.bg_fill = primary_action_hover_fill();
+            widgets.hovered.weak_bg_fill = primary_action_hover_fill();
+        }
         self::button(ui, button, blocked)
     }).inner
 }
@@ -1978,17 +1983,17 @@ pub(crate) fn primary_action_fill() -> Color32 {
     crate::app::BLUE.gamma_multiply(0.7)
 }
 
+pub(crate) fn primary_action_hover_fill() -> Color32 {
+    crate::app::BLUE.gamma_multiply(0.8)
+}
+
 pub(crate) fn navigation_action_button(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> egui::Response {
-    ui.scope(|ui| {
-        ui.visuals_mut().widgets.inactive.weak_bg_fill = primary_action_fill();
-        ui.visuals_mut().widgets.hovered.weak_bg_fill = NESTED_ACTION_HOVER_FILL;
-        let response = action_widget(ui, egui::Button::new(label).min_size(NAVIGATION_ACTION_SIZE), blocked);
-        #[cfg(test)]
-        ui.ctx().data_mut(|data| {
-            data.insert_temp(egui::Id::new(("test-navigation-action", label)), response.rect)
-        });
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    }).inner
+    let response = accent_button(ui, egui::Button::new(label).min_size(NAVIGATION_ACTION_SIZE), blocked, primary_action_fill());
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::new(("test-navigation-action", label)), response.rect)
+    });
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn flat_icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
@@ -2477,7 +2482,7 @@ mod tests {
     }
 
     #[test]
-    fn normal_and_accent_buttons_share_tab_hover_without_borders() {
+    fn primary_buttons_hover_blue_while_other_controls_keep_neutral_hover() {
         let app=crate::tests::fixture();
         let ctx=app.backend.context().clone();
         let draw=|events| {
@@ -2488,11 +2493,12 @@ mod tests {
             },|ctx| {
                 egui::CentralPanel::default().show(ctx,|ui| {
                     rects.push(ui.button("Anzeigen").rect);
-                    rects.push(super::accent_button(ui,egui::Button::new("Einreihen"),None,crate::app::BLUE).rect);
+                    rects.push(super::accent_button(ui,egui::Button::new("Einreihen"),None,super::primary_action_fill()).rect);
                     rects.push(ui.add_enabled(false,egui::Button::new("Deaktiviert")).rect);
                     rects.push(egui::ComboBox::from_id_salt("cursor-dropdown")
                         .selected_text("Auswahl").show_ui(ui,|ui|{ui.label("Option");}).response
                         .on_hover_cursor(egui::CursorIcon::PointingHand).rect);
+                    rects.push(super::accent_button(ui,egui::Button::new("Löschen"),None,crate::app::RED.gamma_multiply(0.7)).rect);
                     ui.separator();
                     ui.horizontal(|ui| {ui.label("Links");ui.separator();ui.label("Rechts");});
                 });
@@ -2500,7 +2506,7 @@ mod tests {
             (output,rects)
         };
         let (_,rects)=draw(vec![]);
-        for index in [0,1,3] {
+        for index in [0,1,3,4] {
             let _=draw(vec![egui::Event::PointerMoved(rects[index].center())]);
             let (output,_)=draw(vec![]);
             assert_eq!(output.platform_output.cursor_icon,egui::CursorIcon::PointingHand,"Control {index}");
@@ -2510,7 +2516,11 @@ mod tests {
                     _=>None,
                 }).unwrap();
                 assert_eq!(painted.stroke.width,0.0,"Buttons must not have a border");
-                if button_index==index {assert_eq!(painted.fill,super::HOVER_FILL);}
+                if button_index==1 {
+                    assert_eq!(painted.fill, if index==1 {super::primary_action_hover_fill()} else {super::primary_action_fill()});
+                } else if button_index==index {
+                    assert_eq!(painted.fill,super::HOVER_FILL);
+                }
             }
             let lines:Vec<_>=output.shapes.iter().filter_map(|shape|match &shape.shape {
                 egui::epaint::Shape::LineSegment{stroke,..}=>Some(stroke.color),
