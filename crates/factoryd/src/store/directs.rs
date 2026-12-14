@@ -2,6 +2,8 @@ use super::*;
 use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
 
+const FOLLOW_UP_PROMPT: &str = embedded_prompt!("shared/direct-follow-up.md");
+
 // Project a title from the root turn, not from the latest prompt. The same
 // projection feeds list search and both list/detail reads without storing a copy.
 pub(super) const TITLE_JOIN: &str = "LEFT JOIN LATERAL (
@@ -200,12 +202,90 @@ impl Store {
         finish_preview(&tx, &load(&tx,id)?)
     }
 
+    pub fn generate_direct_follow_up(&self, id: CommandId, body: GenerateDirectFollowUp, online: &[RunnerId]) -> Result<DirectFollowUpRun> {
+        let result = self.mutate(body.request_id, &format!("direct.follow-up/{id}"), &body, |tx| {
+            let mut direct = load(tx, id)?;
+            if direct.release_agent || direct.state == DirectState::Archived { return Err(StoreError::WorkConflict); }
+            let selection = direct.selection.as_ref().filter(|_| direct.root_command_id.is_some())
+                .ok_or(StoreError::Invalid("Sende zuerst einen Prompt in dieser Session."))?;
+            if busy(tx, &direct)? {
+                return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
+            }
+            if !online.contains(&selection.runner_id) {
+                return Err(StoreError::Invalid("Der Runner dieser Session ist offline."));
+            }
+            if project(tx, direct.project_id)?.paused {
+                return Err(StoreError::Invalid("Das Projekt ist pausiert."));
+            }
+            direct.state = DirectState::Open;
+            let current = direct.current_command_id.ok_or(StoreError::Internal)?;
+            let command_id = prompt_command_id(body.request_id);
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
+                [command_id.to_string()], |r| r.get::<_, bool>(0))? {
+                return Err(StoreError::RequestConflict);
+            }
+            let input = PromptSession { request_id: body.request_id, prompt: FOLLOW_UP_PROMPT.into(), images: vec![], files: vec![] };
+            super::workflow_storage::insert_queued_prompt(tx, current, &input, Some(id))?;
+            advance(tx, &mut direct)?;
+            save(tx, &direct)?;
+            event(tx, "direct.prompted", id.to_string(), &direct)?;
+            Ok(DirectFollowUpRun { command_id })
+        });
+        if result.is_ok() { self.wake_scheduler(); }
+        result
+    }
+
+    pub fn direct_follow_up_status(&self, id: CommandId, command_id: CommandId) -> Result<DirectFollowUpStatus> {
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let direct = load(&tx, id)?;
+        let command = match super::command_storage::load(&tx, command_id) {
+            Ok(command) => command,
+            Err(StoreError::NotFound) if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE deferred_direct_id=$1 AND request_id=$2 AND prompt_utf8=$3)",
+                params![id.to_string(), command_id.to_string(), FOLLOW_UP_PROMPT.as_bytes()], |row| row.get::<_, bool>(0))? => {
+                return Ok(DirectFollowUpStatus::Waiting);
+            }
+            Err(error) => return Err(error),
+        };
+        if direct.stream_id != Some(command.stream_id) || command.agent_spec.as_ref()
+            .is_none_or(|spec| spec.role != ROLE || spec.prompt != FOLLOW_UP_PROMPT) {
+            return Err(StoreError::NotFound);
+        }
+        let proposal = if command.state == CommandState::Succeeded {
+            use super::structured_storage::{query_questions, QUESTION_HEADER_COLS};
+            let questions = query_questions(&tx, &format!("SELECT {QUESTION_HEADER_COLS} FROM questions q WHERE q.command_id=$1 ORDER BY q.rowid DESC"),
+                [command_id.to_string()])?;
+            questions.iter().find_map(generated_proposal)
+        } else { None };
+        Ok(follow_up_status(command.state, proposal))
+    }
+
     pub fn finish_direct(&self, id: CommandId, body: FinishDirect) -> Result<Direct> {
         // Keep replaying existing receipts without accepting any new close actions.
         self.mutate(body.request_id, &format!("direct.finish/{id}"), &body, |tx| {
             load(tx, id)?;
             Err(StoreError::Invalid("Nutze die Archivieren- oder Löschen-Aktion des Directs."))
         })
+    }
+}
+
+fn generated_proposal(question: &Question) -> Option<DirectIntent> {
+    if question.external.kind != QuestionKind::Permission || question.external.payload["action"] != PROPOSE_FINISH
+        || question.answer.as_ref()?["decision"] != "once" {
+        return None;
+    }
+    let intent = serde_json::from_value(question.external.payload["metadata"]["direct_intent"].clone()).ok()?;
+    validate_intent(&intent).ok()?;
+    Some(intent)
+}
+
+fn follow_up_status(state: CommandState, proposal: Option<DirectIntent>) -> DirectFollowUpStatus {
+    match (state, proposal) {
+        (CommandState::Pending | CommandState::Accepted, _) => DirectFollowUpStatus::Waiting,
+        (CommandState::Failed, _) => DirectFollowUpStatus::Failed,
+        (CommandState::Succeeded, None) => DirectFollowUpStatus::NoProposal,
+        (CommandState::Succeeded, Some(intent)) => DirectFollowUpStatus::Ready { title: intent.title, prompt: intent.prompt },
     }
 }
 
@@ -684,4 +764,25 @@ fn stateless_direct_queue_only_admits_after_the_current_turn() {
     assert_eq!(next_prompt(RunAgent, Succeeded, false, true), Wait);
     assert_eq!(next_prompt(RunAgent, Succeeded, false, false), StartFollowup);
     assert_eq!(next_prompt(RunAgent, Failed, false, false), StartFollowup);
+}
+
+#[test]
+fn stateless_follow_up_only_returns_an_approved_proposal_from_a_finished_turn() {
+    let mut question = Question {
+        id: QuestionId::new(), command_id: CommandId::new(), session_id: String::new(),
+        observed_unix_ms: None, update_seq: Revision(1), state: QuestionState::AnswerQueued,
+        external: ExternalQuestion {
+            kind: QuestionKind::Permission, external_id: "proposal".into(),
+            payload: serde_json::json!({"action": PROPOSE_FINISH, "metadata": {"direct_intent": {
+                "title": "Runner-Ausfall anzeigen", "prompt": "## Ziel\nDen nächsten Schritt anzeigen.", "enqueue": false
+            }}}),
+        },
+        answer: Some(serde_json::json!({"decision":"once"})), answer_request: None, orchestration_note: String::new(),
+    };
+    assert!(matches!(follow_up_status(CommandState::Accepted, generated_proposal(&question)), DirectFollowUpStatus::Waiting));
+    assert!(matches!(follow_up_status(CommandState::Failed, generated_proposal(&question)), DirectFollowUpStatus::Failed));
+    assert!(matches!(follow_up_status(CommandState::Succeeded, generated_proposal(&question)),
+        DirectFollowUpStatus::Ready { title, prompt } if title == "Runner-Ausfall anzeigen" && prompt.contains("nächsten Schritt")));
+    question.answer = Some(serde_json::json!({"decision":"reject"}));
+    assert!(matches!(follow_up_status(CommandState::Succeeded, generated_proposal(&question)), DirectFollowUpStatus::NoProposal));
 }

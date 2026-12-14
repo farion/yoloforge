@@ -118,14 +118,91 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
 
 pub(crate) fn follow_up_menu(ui: &mut egui::Ui, app: &mut App, direct: &Direct) {
     if direct.release_agent || direct.state == DirectState::Archived { return; }
-    let path = format!("/v1/directs/{}",direct.id);
-    let supported = app.snapshot.as_ref().is_some_and(|s|server_supports(s,FOLLOW_UP_CAPABILITY));
+    let path = format!("/v1/directs/{}/follow-up",direct.id);
+    let supported = app.snapshot.as_ref().is_some_and(|s|server_supports(s,GENERATE_FOLLOW_UP_CAPABILITY));
     let blocked = design::offline(app.online)
-        .or(design::incompatible(!supported));
+        .or(design::incompatible(!supported))
+        .or_else(|| app.snapshot.as_ref().is_some_and(|s|busy(s, direct))
+            .then_some(crate::tr!("Warte, bis der laufende OpenCode-Turn beendet ist.")))
+        .or_else(|| direct.root_command_id.is_none().then_some(crate::tr!("Sende zuerst einen Prompt in dieser Session.")));
     let label = crate::tr!("Folge-Intent erstellen …");
     if design::button(ui,egui::Button::new(label),blocked).clicked() {
-        app.read(label,format!("{path}/finish"));
+        let request = follow_up_request(app, "POST", path, json!(GenerateDirectFollowUp { request_id: RequestId::new() }));
+        app.dialog = Some(Dialog::DirectFollowUp(FollowUp {
+            direct: direct.id, project: direct.project_id, request: Some(request), command: None,
+            next_poll: std::time::Instant::now(), deadline: std::time::Instant::now() + std::time::Duration::from_secs(180),
+        }));
         ui.close();
+    }
+}
+
+fn follow_up_request(app: &mut App, method: &str, path: String, body: serde_json::Value) -> u64 {
+    let id = app.next_request;
+    app.next_request += 1;
+    app.in_flight.insert(id);
+    app.backend.request(id, method.into(), path, body);
+    id
+}
+
+pub(crate) struct FollowUp {
+    direct: CommandId,
+    project: ProjectId,
+    request: Option<u64>,
+    command: Option<CommandId>,
+    next_poll: std::time::Instant,
+    deadline: std::time::Instant,
+}
+
+impl FollowUp {
+    pub(crate) fn show(&mut self, ctx: &egui::Context, app: &mut App) -> bool {
+        use std::time::{Duration, Instant};
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { return true; }
+        if let Some(response) = self.request.and_then(|id| app.responses.remove(&id)) {
+            self.request = None;
+            let value = match response {
+                Ok(value) => value,
+                Err(error) => { app.notice_error(error.message); return true; }
+            };
+            let message = if self.command.is_none() {
+                match serde_json::from_value::<DirectFollowUpRun>(value) {
+                    Ok(run) => { self.command = Some(run.command_id); None }
+                    Err(_) => Some(crate::tr!("Die Factory hat keinen Vorschlagslauf zurückgegeben.")),
+                }
+            } else {
+                match serde_json::from_value::<DirectFollowUpStatus>(value) {
+                    Ok(DirectFollowUpStatus::Waiting) => { self.next_poll = Instant::now() + Duration::from_secs(2); None }
+                    Ok(DirectFollowUpStatus::Ready { title, prompt }) => {
+                        let mut dialog = Dialog::task(app.server.clone(), self.project, None);
+                        if let Dialog::Task(task) = &mut dialog {
+                            task.direct_conversion = Some((self.direct, self.command, false));
+                            task.draft.prompt = format!("{title}\n\n{prompt}");
+                            task.draft.include_project_knowledge = app.settings.task_include_project_knowledge;
+                        }
+                        app.dialog = Some(dialog);
+                        return true;
+                    }
+                    Ok(DirectFollowUpStatus::NoProposal) => Some(crate::tr!("Der Agent hat keinen Intent-Vorschlag geliefert. Du kannst es erneut versuchen.")),
+                    Ok(DirectFollowUpStatus::Failed) => Some(crate::tr!("Der Vorschlagslauf ist fehlgeschlagen. Details stehen in der Session.")),
+                    Err(_) => Some(crate::tr!("Die Factory hat keinen gültigen Vorschlagsstatus zurückgegeben.")),
+                }
+            };
+            if let Some(message) = message { app.notice_error(message); return true; }
+        }
+        let now = Instant::now();
+        if now >= self.deadline {
+            app.notice(crate::tr!("Der Vorschlagslauf dauert länger als erwartet. Du kannst seinen Verlauf in der Session sehen."));
+            return true;
+        }
+        if let Some(command) = self.command.filter(|_| self.request.is_none()) {
+            if now >= self.next_poll {
+                self.request = Some(follow_up_request(app, "GET", format!("/v1/directs/{}/follow-up/{command}", self.direct), serde_json::Value::Null));
+            } else {
+                ctx.request_repaint_after(self.next_poll - now);
+            }
+        }
+        design::window_loading_overlay(ctx, egui::Id::new(("direct-follow-up", self.direct)),
+            crate::tr!("Ein Intent-Vorschlag wird aus der Session erstellt."));
+        false
     }
 }
 

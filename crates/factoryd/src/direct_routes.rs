@@ -57,6 +57,17 @@ pub(super) async fn preview(State(app): State<App>, Path(id): Path<CommandId>) -
     db_call(RequestId::new(), move || app.store.direct_finish_preview(id)).await
 }
 
+pub(super) async fn generate_follow_up(State(app): State<App>, Path(id): Path<CommandId>, Json(body): Json<GenerateDirectFollowUp>) -> Response {
+    let online: Vec<_> = app.registry.read().await.entries.iter()
+        .filter(|(_, runner)| ConnectionState::from_age(runner.seen.elapsed()) == ConnectionState::Online)
+        .map(|(id, _)| *id).collect();
+    db_call(body.request_id, move || app.store.generate_direct_follow_up(id, body, &online)).await
+}
+
+pub(super) async fn follow_up_status(State(app): State<App>, Path((id, command)): Path<(CommandId, CommandId)>) -> Response {
+    db_call(RequestId::new(), move || app.store.direct_follow_up_status(id, command)).await
+}
+
 pub(super) async fn finish(State(app): State<App>, Path(id): Path<CommandId>, Json(body): Json<FinishDirect>) -> Response {
     db_call(body.request_id, move || app.store.finish_direct(id, body)).await
 }

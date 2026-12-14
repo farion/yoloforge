@@ -282,6 +282,7 @@ pub enum Dialog {
     },
     Form(FormDialog),
     SessionOptions(crate::directs::OptionsDialog),
+    DirectFollowUp(crate::directs::FollowUp),
     ProjectSettings(Box<crate::project_settings::ProjectSettings>),
     LocalCopy { project: ProjectId, confirm_remove: bool },
     FactorySettings,
@@ -491,6 +492,9 @@ impl Dialog {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, app: &mut App) -> bool {
+        if let Self::DirectFollowUp(follow_up) = self {
+            return follow_up.show(ctx, app);
+        }
         if matches!(self, Self::About) {
             return show_about(ctx);
         }
@@ -592,7 +596,7 @@ impl Dialog {
                 crate::tr!("Neue Aufgabe")
             }
             .into(),
-            Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!("Task admission uses a window overlay"),
+            Self::TaskEditing { .. } | Self::TaskQueue(_) | Self::DirectFollowUp(_) => unreachable!("Task admission uses a window overlay"),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
             Self::SessionOptions(options) => options.kind.title().into(),
@@ -924,53 +928,9 @@ impl Dialog {
                  Self::FactorySettings=>{},
                  Self::ModelSetupRequired=>{},
                  Self::ModelDefaultsConfigured { .. }=>{},
-                  Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!(),
+                  Self::TaskEditing { .. } | Self::TaskQueue(_) | Self::DirectFollowUp(_) => unreachable!(),
                 Self::Form(form) => close = form.show(ui, app, if form.is_project_editor() { body_height } else { height }),
                 Self::SessionOptions(_) => unreachable!("Session settings use a fixed footer"),
-                Self::Read { request, path, .. } if path.starts_with("/v1/directs/") && path.ends_with("/finish") => {
-                    use factory_protocol::directs::DirectFinishPreview;
-                    match app.responses.get(request).map(|result|result.as_ref().ok()
-                        .and_then(|v|serde_json::from_value::<DirectFinishPreview>(v.clone()).ok())) {
-                        None => { ui.spinner(); }
-                        Some(None) => {
-                            app.notice(crate::tr!("Änderungsvorschau konnte nicht geladen werden."));
-                            close = true;
-                        }
-                        Some(Some(preview)) => {
-                            if let Some(proposal)=&preview.proposal { ui.label(&proposal.title); }
-                            let text = if !preview.ready { crate::tr!("Der laufende Turn wird noch abgeschlossen.") }
-                                else if preview.changes.as_deref() == Some(NO_GIT_CHANGES_MARKER) { crate::tr!("Keine Git-Änderungen.") }
-                                else { preview.changes.as_deref().unwrap_or(crate::tr!("Keine gesicherte Änderungsvorschau verfügbar.")) };
-                            egui::ScrollArea::vertical().max_height((body_height - 90.0).max(0.0)).show(ui, |ui| { ui.monospace(text); });
-                            let blocked = design::offline(app.online);
-                            ui.horizontal_wrapped(|ui| {
-                                if ui.button(crate::tr!("Aktualisieren")).clicked() { app.read(crate::tr!("Folge-Intent erstellen …"),path.clone()); close=true; }
-                                for (with_changes,label) in [(true,crate::tr!("Intent mit Änderungen erstellen")),
-                                    (false,crate::tr!("Intent ohne Änderungen erstellen"))] {
-                                let conversion_blocked=blocked.or((with_changes && !preview.can_convert_with_changes)
-                                    .then_some(crate::tr!("Kein übertragbarer Git-Stand verfügbar.")));
-                                if design::button(ui,egui::Button::new(label),conversion_blocked).clicked() {
-                                    if let Some(direct) = path.split('/').nth(3).and_then(|id|id.parse::<CommandId>().ok())
-                                        .and_then(|id|app.snapshot.as_ref()?.directs.iter().find(|d|d.id==id)) {
-                                        let mut composer=Dialog::task(app.server.clone(),direct.project_id,None);
-                                        if let Dialog::Task(task)=&mut composer {
-                                            task.direct_conversion=Some((direct.id,preview.source,with_changes));
-                                            task.draft.prompt=preview.proposal.as_ref().map(|p|format!("{}\n\n{}",p.title,p.summary))
-                                                .unwrap_or_else(||crate::tr!("Folge-Intent aus {}",direct.reference.as_deref().unwrap_or("Direct")));
-                                            task.draft.include_project_knowledge=app.settings.task_include_project_knowledge;
-                                            if let Some(saved)=app.settings.direct_intent_drafts.iter().find(|saved|
-                                                saved.direct==direct.id && saved.draft.server==app.server && saved.draft.project==direct.project_id) {
-                                                task.draft=saved.draft.clone();
-                                            }
-                                        }
-                                        app.dialog=Some(composer);close=true;
-                                    }
-                                }
-                                }
-                            });
-                        }
-                    }
-                }
                 Self::Read { request, path, .. } if path.starts_with("/v1/directs/") && path.ends_with("/result-intent") => {
                     match app.responses.get(request) {
                         None => { ui.spinner(); }

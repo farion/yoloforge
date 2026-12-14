@@ -3727,7 +3727,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         convertingDirect=direct==null?null:direct.optString("id");convertingSource=source;
         if(ticket!=null)bindIntentTitle(screenHeading,ticket,true);
         editTicket=ticket;editToken=token;editFiles=ticket==null?null:ticket.optJSONArray("files");
-        JSONObject draft=null;try{draft=vault.get(draftKey());}catch(Exception e){toast("Gespeicherter Entwurf nicht lesbar");}
+        JSONObject draft=null;try{if(direct==null||summary==null)draft=vault.get(draftKey());}catch(Exception e){toast("Gespeicherter Entwurf nicht lesbar");}
         if(draft==null)draft=ticket;
         promptFiles.addAll(records(draft!=null&&draft.has("files")?draft.optJSONArray("files"):editFiles));
         if(draft!=null && draft.optJSONArray("images")!=null){JSONArray saved=draft.optJSONArray("images");for(int i=0;i<saved.length();i++)images.add(saved.optJSONObject(i));}
@@ -4128,7 +4128,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(live.ticket!=null)intentActionMenu(menu,new IntentFlow(snapshot),live.ticket,false);
             if(live.direct!=null&&!live.direct.optBoolean("release_agent")&&!"archived".equals(live.direct.optString("state"))){
                 IntentFlow flow=new IntentFlow(snapshot);
-                String blocked=!online?"Keine Verbindung zur Factory.":!flow.supports("direct-follow-up-intent-v1")?"Factory aktualisieren.":null;
+                JSONObject turn=find("commands",IntentFlow.field(live.direct,"current_command_id"));
+                String blocked=!online?"Keine Verbindung zur Factory.":!flow.supports("direct-generate-follow-up-v1")?"Factory aktualisieren.":
+                    IntentFlow.live(turn)?"Warte, bis der laufende OpenCode-Turn beendet ist.":
+                    live.direct.isNull("root_command_id")?"Sende zuerst einen Prompt in dieser Session.":null;
                 menu.action("Folge-Intent erstellen …",0,blocked,()->directFollowUp(live.direct));
             }
             if(live.direct!=null&&"archived".equals(live.direct.optString("state"))){
@@ -5364,30 +5367,42 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void directFollowUp(JSONObject direct){
-        String path="/v1/directs/"+direct.optString("id");
+        String path="/v1/directs/"+direct.optString("id")+"/follow-up";
         int started=generation;
+        long deadline=android.os.SystemClock.elapsedRealtime()+180_000;
+        loading("Ein Intent-Vorschlag wird aus der Session erstellt.");
+        FrameLayout overlay=loading;
         background(()->{try{
-            JSONObject preview=api().request("GET",path+"/finish",null);
-            ui(()->{if(generation!=started)return;
-                String diff=preview.isNull("changes")?"Keine gesicherte Änderungsvorschau verfügbar.":preview.optString("changes");
-                String message="[yoloforge:no-git-changes]".equals(diff)?"Keine Git-Änderungen.":diff;
-                String[] labels={"Intent mit Änderungen erstellen","Intent ohne Änderungen erstellen"};
-                JSONObject proposal=preview.optJSONObject("proposal");
-                String title=proposal==null?"Folge-Intent erstellen":"Vorschlag: "+proposal.optString("title");
-                new AlertDialog.Builder(this).setTitle(title).setItems(labels,(dialog,index)->{
-                    if(index==0&&!preview.optBoolean("can_convert_with_changes")){toast("Kein übertragbarer Git-Stand verfügbar.");return;}
-                    Runnable edit=()->{
+            String command=api().request("POST",path,newRequest()).getString("command_id");
+            ui(()->pollDirectFollowUp(direct,path,command,started,overlay,deadline));
+        }catch(Exception failure){ui(()->{
+            if(generation==started&&loading==overlay)message(failure.getMessage());
+        });}});
+    }
+
+    private void pollDirectFollowUp(JSONObject direct,String path,String command,int started,FrameLayout overlay,long deadline){
+        if(generation!=started||loading!=overlay)return;
+        if(android.os.SystemClock.elapsedRealtime()>=deadline){
+            message("Der Vorschlagslauf dauert länger als erwartet. Du kannst seinen Verlauf in der Session sehen.");return;
+        }
+        background(()->{try{
+            JSONObject status=api().request("GET",path+"/"+command,null);
+            ui(()->{if(generation!=started||loading!=overlay)return;
+                switch(status.optString("state")){
+                    case "waiting" -> connectionHandler.postDelayed(()->pollDirectFollowUp(direct,path,command,started,overlay,deadline),2000);
+                    case "ready" -> {
+                        loading(false);
                         selectProject(direct.optString("project_id"));
-                        String source=preview.isNull("source")?"none":preview.optString("source");
-                        compose(null,null,direct,source+(index==0?"/with-changes":"/without-changes"),
-                            proposal==null?"Folge-Intent aus "+direct.optString("reference","Direct"):
-                                proposal.optString("title")+"\n\n"+proposal.optString("summary"));
-                    };
-                    if(index==0)compactConfirmation(labels[index],message,"Intent bearbeiten",edit);
-                    else edit.run();
-                }).setNegativeButton("Abbrechen",null).show();
+                        compose(null,null,direct,command+"/without-changes",status.optString("title")+"\n\n"+status.optString("prompt"));
+                    }
+                    case "no_proposal" -> message("Der Agent hat keinen Intent-Vorschlag geliefert. Du kannst es erneut versuchen.");
+                    case "failed" -> message("Der Vorschlagslauf ist fehlgeschlagen. Details stehen in der Session.");
+                    default -> message("Die Factory hat keinen gültigen Vorschlagsstatus zurückgegeben.");
+                }
             });
-        }catch(Exception failure){ui(()->{if(generation==started)reportReadFailure(failure,"Änderungsvorschau konnte nicht geladen werden.");});}});
+        }catch(Exception failure){ui(()->{
+            if(generation==started&&loading==overlay)message(failure.getMessage());
+        });}});
     }
 
     private void subagentHistory(String command,String child,String title,JSONObject list,Runnable main){

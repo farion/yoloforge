@@ -70,7 +70,7 @@ export default Plugin.define({
             save: [],
             metadata: { direct_intent: { title, prompt, enqueue: false } },
           })
-          return { content: "The proposal was recorded. No Intent has been created yet. The user can open ‘Folge-Intent erstellen …’ (Create follow-up Intent…) in the session menu to review and submit it. The Direct stays open and can receive more prompts." }
+          return { content: "The proposal was recorded for user review. No Intent has been created yet. The Direct stays open and can receive more prompts." }
         },
       })
     })
