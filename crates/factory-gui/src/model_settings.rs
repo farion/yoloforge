@@ -458,29 +458,47 @@ fn claude_runner_state(runner: &ClaudeRunner) -> &'static str {
     } else if !runner.catalog_ready {
         crate::tr!("OpenCode-Modellkatalog nicht erreichbar")
     } else if runner.models.is_empty() {
-        crate::tr!("Claude Agent ist auf diesem Runner nicht eingerichtet.")
+        crate::tr!("Keine Claude-Agent-Modelle auf diesem Runner.")
     } else {
         crate::tr!("Modelle aus OpenCode")
     }
 }
 
-/// The runner's own JSON is the user's consent to use their Claude Code login, so the GUI only explains it.
-fn claude_setup_hint(ui: &mut egui::Ui, app: &App, runner: RunnerId) {
-    let file = app.local_runners.iter().find(|local| local.id == runner)
-        .and_then(|local| local.root().ok()).map(|root| root.join("managed-opencode.json"));
-    let opted_in = file.as_ref().and_then(|file| std::fs::read(file).ok())
+/// Using the Claude Code login needs the user's explicit consent per runner. For a desktop runner the
+/// button records it in the runner settings; YoloForge never signs in and stores no token.
+fn claude_setup_hint(ui: &mut egui::Ui, app: &mut App, runner: RunnerId) {
+    let local = app.local_runners.iter().find(|local| local.id == runner).cloned();
+    let opted_in = local.as_ref().and_then(|local| local.root().ok())
+        .and_then(|root| std::fs::read(root.join("managed-opencode.json")).ok())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .is_some_and(|settings| settings["claude_agent_config_dir"].is_string());
-    // JSON encoding keeps Windows backslashes valid when the line is copied into the file.
-    let login = directories::BaseDirs::new()
-        .and_then(|dirs| serde_json::to_string(&dirs.home_dir().join(".claude")).ok());
-    match (file, login) {
-        (Some(_), _) if opted_in => ui.label(crate::tr!("Claude Agent ist für diesen Runner freigegeben, aber OpenCode meldet keine Modelle. Ist Claude Code dort nicht angemeldet, im Terminal claude auth login ausführen und den Runner neu starten; den Grund nennt factory-runner.log.")),
-        (Some(file), Some(login)) => ui.label(crate::tr!(
-            "In {} \"claude_agent_config_dir\": {} eintragen und den Runner neu starten. Ist Claude Code auf diesem Rechner nicht angemeldet, vorher im Terminal claude auth login ausführen.",
-            file.display(), login)),
-        _ => ui.label(crate::tr!("In der Runner-JSON (--managed-opencode) \"claude_agent_config_dir\" auf den absoluten Ordner der Claude-Code-Anmeldung setzen und den Runner neu starten.")),
-    };
+    let login = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).filter(|dir| dir.is_absolute())
+        .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".claude")));
+    match (local, login) {
+        (Some(_), _) if opted_in => {
+            ui.label(crate::tr!("Dieser Runner darf deine Claude-Anmeldung verwenden, meldet aber noch keine Claude-Modelle. Nach dem Freigeben dauert das bis zu einer Minute. Ist Claude Code nicht angemeldet, im Terminal claude auth login ausführen und den Runner unter Infrastructure neu starten; den Grund nennt factory-runner.log."));
+        }
+        (Some(local), Some(login)) if login.is_dir() => {
+            ui.label(crate::tr!("Dieser Runner darf deine Claude-Anmeldung noch nicht verwenden. Erlaube es einmalig: YoloForge trägt dazu nur den Ordner {} in die Einstellungen des Runners ein und startet ihn neu. Es wird kein Token gespeichert.", login.display()));
+            let blocked = app.snapshot.as_ref().is_none_or(|snapshot| crate::local_runners::restart_blocked(snapshot, runner));
+            let allow = design::button(ui, egui::Button::new(crate::tr!("Claude-Anmeldung für diesen Runner erlauben")),
+                design::offline(app.online)
+                    .or(blocked.then_some(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")))
+                    .or(design::pending(app.local_runners_busy)));
+            if allow.clicked() {
+                match crate::local_runners::allow_claude_agent(&local, &login) {
+                    Ok(()) => app.manage_local_runners(crate::local_runners::Action::Restart { id: runner, recovery_start: false }),
+                    Err(error) => app.notice_error(crate::tr!("Die Freigabe konnte nicht gespeichert werden: {error:#}", error = error)),
+                }
+            }
+        }
+        (Some(_), _) => {
+            ui.label(crate::tr!("Claude Code ist auf diesem Rechner nicht angemeldet. Im Terminal claude auth login ausführen; danach kannst du den Runner hier freigeben."));
+        }
+        (None, _) => {
+            ui.label(crate::tr!("Dieser Runner darf keine Claude-Anmeldung verwenden. Wer ihn betreibt, muss das in seiner Einstellungsdatei erlauben (Eintrag claude_agent_config_dir mit dem Ordner der Claude-Code-Anmeldung, meist ~/.claude) und ihn neu starten."));
+        }
+    }
     let link = ui.hyperlink_to(crate::tr!("Anleitung: Claude Agent einrichten"), CLAUDE_AGENT_GUIDE);
     design::action_tooltip(ui, link, None);
 }

@@ -155,11 +155,12 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    Anmeldung explizit in der Runner-JSON (`--managed-opencode`) angeben,
    z. B. `"claude_agent_config_dir": "/home/operator/.claude"`. Das Verzeichnis
    muss dasselbe sein wie bei `claude auth login` (ggf. `CLAUDE_CONFIG_DIR` setzen).
-   Bei einem Runner, den der Desktop angelegt hat, ist das die Datei
-   `managed-opencode.json` im Ordner dieses Runners; der Dialog in Schritt 3 zeigt
-   ihren genauen Pfad, solange auf dem Runner keine Claude-Agent-Modelle gemeldet
-   sind. Danach den Runner neu starten, z. B. über **Lokalen Runner neu starten**
-   unter **Infrastructure**.
+   Bei einem Runner, den der Desktop angelegt hat, geht das ohne Datei: Der
+   Dialog in Schritt 3 bietet dann **Claude-Anmeldung für diesen Runner
+   erlauben** an. Der Button trägt nur `claude_agent_config_dir` (Ordner aus
+   `CLAUDE_CONFIG_DIR` oder `~/.claude`) in die `managed-opencode.json` dieses
+   Runners ein und startet ihn neu; er meldet niemanden an und speichert kein
+   Token. Sonst nach dem Eintrag den Runner neu starten.
    Dieser Eintrag ist die ausdrückliche Zustimmung, dass der Runner die
    Claude-Anmeldung dieses Benutzers verwenden darf.
    Der Runner startet mit `--location local`; der verwaltete OpenCode-Dienst

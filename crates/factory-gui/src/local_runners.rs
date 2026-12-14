@@ -137,6 +137,32 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     factory_platform::sync_dir(dir)?;
     Ok(())
 }
+/// Records the user's explicit consent that this desktop runner may use their existing Claude Code
+/// login. Only the login folder is written; the runner reads it after its next start.
+pub fn allow_claude_agent(runner: &LocalRunner, login: &Path) -> Result<()> {
+    allow_claude_agent_in(&runner.root()?.join("managed-opencode.json"), login)
+}
+
+fn allow_claude_agent_in(settings: &Path, login: &Path) -> Result<()> {
+    ensure!(login.is_absolute(), crate::tr!("Der Ordner der Claude-Anmeldung muss absolut sein."));
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(settings)?)?;
+    value.as_object_mut().context(crate::tr!("Die Runner-Einstellungen sind ungültig."))?
+        .insert("claude_agent_config_dir".into(), serde_json::to_value(login)?);
+    atomic_json(settings, &value)
+}
+
+#[test]
+fn claude_agent_consent_keeps_the_runner_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = root.path().join("managed-opencode.json");
+    fs::write(&settings, r#"{"port":4711,"model_key_file":"/k"}"#).unwrap();
+    let login = root.path().join(".claude");
+    allow_claude_agent_in(&settings, &login).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(value, serde_json::json!({"port":4711,"model_key_file":"/k","claude_agent_config_dir":login}));
+    assert!(allow_claude_agent_in(&settings, Path::new("relative")).is_err());
+}
+
 fn lock(dir: &Path) -> Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.create(true).truncate(false).read(true).write(true);

@@ -119,10 +119,12 @@ Modellkatalog von der Factory. Anbieter und Standardmodelle werden zentral in de
 eingerichtet. Die Factory muss den Modellzugang mit Runner-Zugang unterstützen
 (GUI, Runner und Factory zusammen aktualisieren).
 
-Ein lokaler Runner nutzt **Claude Agent (OpenCode)** mit dem Claude-Abo erst,
-wenn in seiner `managed-opencode.json` ausdrücklich `claude_agent_config_dir`
-gesetzt ist; die GUI trägt das nicht selbst ein. Der Dialog **Claude Agent
-(OpenCode) hinzufügen** zeigt dafür den genauen Dateipfad. Schritte:
+Ein lokaler Runner nutzt **Claude Agent (OpenCode)** mit dem Claude-Abo erst
+nach einer ausdrücklichen Freigabe (`claude_agent_config_dir` in seiner
+`managed-opencode.json`). Für einen Runner der GUI bietet der Dialog **Claude
+Agent (OpenCode) hinzufügen** dafür **Claude-Anmeldung für diesen Runner
+erlauben** an; der Button trägt nur den Ordner der bestehenden
+Claude-Code-Anmeldung ein und startet den Runner neu. Schritte:
 [Claude Agent einrichten](managed-opencode.md#claude-agent-einrichten).
 
 Die GUI speichert die Zuordnung unter
