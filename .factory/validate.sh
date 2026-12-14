@@ -19,8 +19,14 @@ fi
 # Bound the whole worker tree, including tool startup and cold compilation.
 # Leave margin for Bash startup and reporting the result.
 export PYTHONDONTWRITEBYTECODE=1
+# Give the watchdog its own process group so Bash can clean up descendants
+# even when the installed timeout implementation only kills the direct child.
+set -m
+"$watchdog" --signal=KILL 9.5s python3 scripts/preflight.py --integration &
+watchdog_pid=$!
 status=0
-"$watchdog" --signal=KILL 9.5s python3 scripts/preflight.py --integration || status=$?
+wait "$watchdog_pid" || status=$?
+kill -KILL -- "-$watchdog_pid" 2>/dev/null || true
 case "$status" in
     124|137) printf '%s\n' 'INTEGRATION VERIFY FAILED: total time budget exceeded.' >&2; exit 124 ;;
     125|126|127) printf '%s\n' 'INTEGRATION VERIFY ERROR: could not start the watchdog or Python.' >&2; exit 2 ;;
