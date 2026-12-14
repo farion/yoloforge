@@ -16,7 +16,7 @@ public final class RunnerWorkTest {
             .put("runner_work",new JSONObject());
         var node=Infrastructure.runner(runner,true,100100);
         assertEquals("Fehlerhaft",node.status());
-        assertEquals(Infrastructure.RED,node.color());
+        assertEquals(FactoryStyle.RED,node.color());
         assertEquals(List.of("Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected\nAutomatischer Wiederholungsversuch folgt."),
             Infrastructure.runnerWork(snapshot,"laptop",true,100100));
         runner.put("issues",new org.json.JSONArray());
