@@ -36,9 +36,11 @@ impl Health {
         if let Err(error) = result {
             // Bound UTF-8 bytes, not characters, to match the protocol limit.
             let message = format!("{error:#}");
-            let mut end = message.len().min(4096);
+            let truncated = message.len() > 4096;
+            let mut end = message.len().min(if truncated { 4093 } else { 4096 });
             while !message.is_char_boundary(end) { end -= 1; }
-            issues.insert(operation.to_owned(), message[..end].to_owned());
+            let message = if truncated { format!("{}…", &message[..end]) } else { message };
+            issues.insert(operation.to_owned(), message);
         } else {
             issues.remove(operation);
             if let Some(id) = operation.strip_prefix("Result delivery ") {
@@ -73,6 +75,15 @@ mod tests {
         assert_eq!(health.issues()[0].message, "Factory HTTP 500: database constraint");
         health.deferred("Result upload 123", Ok(())).unwrap();
         assert!(health.issues().is_empty());
+    }
+
+    #[test]
+    fn long_unicode_errors_are_valid_and_marked_as_truncated() {
+        let health = Health::default();
+        health.record("Snapshot upload", &Err::<(), _>(anyhow::anyhow!("界".repeat(2000))));
+        let issue = health.issues().pop().unwrap();
+        assert!(issue.valid());
+        assert!(issue.message.ends_with('…'));
     }
 
     #[test]
