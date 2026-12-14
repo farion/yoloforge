@@ -1381,17 +1381,19 @@ impl App {
         self.tabs.last_mut().unwrap().selected_execution = execution;
     }
     pub(crate) fn open_direct(&mut self, direct: &directs::Direct) {
-        if let Some(index) = self.tabs.iter().position(|tab| tab.direct_id == Some(direct.id)) {
+        let title = self.snapshot.as_ref().map(|s| crate::directs::title(s, direct))
+            .unwrap_or_else(|| crate::tr!("Manuelle Session").into());
+        self.open_direct_tab(direct.project_id, direct.id, direct.root_command_id, title);
+    }
+    pub(crate) fn open_direct_tab(&mut self, project: ProjectId, id: CommandId, root: Option<CommandId>, title: String) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.direct_id == Some(id)) {
             self.active_tab = index + 1;
         } else if let Some(index) = self.tabs.iter().position(|tab| tab.direct_id.is_none()
-            && tab.intent.is_none() && !tab.merger && tab.project == direct.project_id
-            && direct.root_command_id == Some(tab.root)) {
-            self.tabs[index].direct_id = Some(direct.id);
+            && tab.intent.is_none() && !tab.merger && tab.project == project && root == Some(tab.root)) {
+            self.tabs[index].direct_id = Some(id);
             self.active_tab = index + 1;
         } else {
-            let title = self.snapshot.as_ref().map(|s| crate::directs::title(s, direct))
-                .unwrap_or_else(|| crate::tr!("Manuelle Session").into());
-            self.push_session_tab(direct.project_id, direct.root_command_id.unwrap_or(direct.id), title, Some(direct.id));
+            self.push_session_tab(project, root.unwrap_or(id), title, Some(id));
         }
     }
     pub(crate) fn push_session_tab(&mut self, project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) {

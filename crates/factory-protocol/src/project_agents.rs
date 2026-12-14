@@ -7,6 +7,17 @@ pub struct ProjectAgents {
     pub reviewer: Vec<Assignment>,
     pub sessions: Vec<AgentSession>,
     pub cleanup: std::collections::BTreeMap<String, CleanupStatus>,
+    /// `None` when an older Factory does not report Direct activity.
+    #[serde(default)]
+    pub working_directs: Option<Vec<DirectAssignment>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DirectAssignment {
+    pub id: CommandId,
+    pub root: Option<CommandId>,
+    pub reference: Option<String>,
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

@@ -431,7 +431,10 @@ pub(super) async fn intent_agent_log(
     db_call(RequestId::new(), move || app.store.intent_agent_log(id, &role, query.before)).await
 }
 pub(super) async fn project_agents(State(app): State<App>, Path(id): Path<ProjectId>) -> Response {
-    db_call(RequestId::new(), move || app.store.project_agents(id)).await
+    let online = app.registry.read().await.entries.iter()
+        .filter(|(_, entry)| ConnectionState::from_age(entry.seen.elapsed()) == ConnectionState::Online)
+        .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
+    db_call(RequestId::new(), move || app.store.project_agents(id, &online)).await
 }
 pub(super) async fn delete_project_agent_sessions(
     State(app): State<App>, Path((id, role)): Path<(ProjectId, String)>,

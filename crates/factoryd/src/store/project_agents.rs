@@ -92,7 +92,7 @@ pub(super) fn working_count(db: &Connection, project: ProjectId) -> Result<usize
 }
 
 impl Store {
-    pub fn project_agents(&self, project: ProjectId) -> Result<ProjectAgents> {
+    pub fn project_agents(&self, project: ProjectId, online: &[String]) -> Result<ProjectAgents> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         super::relational::load_project(&tx, project)?;
@@ -117,6 +117,15 @@ impl Store {
             WHERE s.project_id=$1 AND NOT j.complete GROUP BY 1"))?.query_map([project.to_string()], |row|
                 Ok((row.get::<_,String>(0)?,CleanupStatus{pending:row.get(1)?,error:row.get(2)?})))?
             .collect::<pg::Result<_>>()?;
+        let turns = super::desktop_reads::direct_turns(&tx, project, online)?;
+        let mut directs: Vec<_> = super::desktop_reads::working_directs(&turns).cloned().collect();
+        let ids: Vec<_> = directs.iter().map(|direct| direct.id.to_string()).collect();
+        let mut titles = super::directs::session_titles(&tx, Some(&ids))?;
+        for direct in &mut directs {
+            direct.title = direct.root.and_then(|root| titles.remove(&agent_session_id(root)));
+        }
+        directs.sort_by(|a, b| (&a.reference, a.id).cmp(&(&b.reference, b.id)));
+        result.working_directs = Some(directs);
         tx.commit()?;
         Ok(result)
     }

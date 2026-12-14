@@ -1,6 +1,7 @@
 //! Indexed, bounded reads; never build a global snapshot and filter afterwards.
 use super::*;
 use factory_protocol::desktop_reads::*;
+use factory_protocol::project_agents::DirectAssignment;
 
 // Reuse the existing archive membership rule; do not introduce a second
 // persisted classification or a synchronization mechanism.
@@ -639,8 +640,10 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
     result.working_sessions=working;
     result.activity_working=activity_working;
     result.activity_open=activity_open;
-    result.working_agents=Some(super::project_agents::working_count(db, project)?);
-    result.directs_attention=Some(directs_attention(db, project, online)?);
+    let turns = direct_turns(db, project, online)?;
+    result.working_agents=Some(super::project_agents::working_count(db, project)?
+        + working_directs(&turns).count());
+    result.directs_attention=Some(DirectsAttention::summarize(turns.iter().map(|(_, attention)| *attention)));
     if let Some(entry) = picker_entry {
         result.overview_attention = entry.overview_attention;
         result.overview_waiting_acceptance = entry.overview_waiting_acceptance;
@@ -657,7 +660,11 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
     Ok(result)
 }
 
-fn directs_attention(db: &Connection, project: ProjectId, online: &[String]) -> Result<DirectsAttention> {
+pub(super) fn working_directs(turns: &[(DirectAssignment, DirectsAttention)]) -> impl Iterator<Item = &DirectAssignment> {
+    turns.iter().filter_map(|(direct, attention)| (*attention == DirectsAttention::Working).then_some(direct))
+}
+
+pub(super) fn direct_turns(db: &Connection, project: ProjectId, online: &[String]) -> Result<Vec<(DirectAssignment, DirectsAttention)>> {
     // Read only the current turn of each open manual Direct. Historical turns,
     // releases and the current list page cannot affect project navigation.
     let mut stmt = db.prepare("SELECT c.state, progress.phase, d.current_command_id IS NULL,
@@ -672,19 +679,27 @@ fn directs_attention(db: &Connection, project: ProjectId, online: &[String]) -> 
             AND NOT (q.state='pending' AND q.orchestration_note=$4)
             AND NOT EXISTS (SELECT 1 FROM question_native n WHERE n.question_id=q.id
                 AND n.permission_action=convert_to($5,'UTF8'))) AS needs_input,
-        EXISTS (SELECT 1 FROM questions q WHERE q.command_id=c.id) AS has_questions
+        EXISTS (SELECT 1 FROM questions q WHERE q.command_id=c.id) AS has_questions,
+        d.id,d.root_command_id,d.reference
         FROM directs d JOIN active_projects p ON p.id=d.project_id
         LEFT JOIN commands c ON c.id=d.current_command_id
         LEFT JOIN command_progress progress ON progress.command_id=c.id
         WHERE d.project_id=$1 AND NOT d.deleted AND NOT d.release_agent AND d.state<>'archived'")?;
-    let statuses = stmt.query_map(params![project.to_string(), online.to_vec(), FACTORY_EXECUTOR_ID,
+    let turns = stmt.query_map(params![project.to_string(), online.to_vec(), FACTORY_EXECUTOR_ID,
         QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION], |row| {
-        Ok(DirectTurn {
+        let attention = DirectTurn {
             state: row.get(0)?, phase: row.get(1)?, no_turn: row.get(2)?, preparing: row.get(3)?,
             blocked: row.get(4)?, online: row.get(5)?, needs_input: row.get(6)?, has_questions: row.get(7)?,
-        }.attention())
+        }.attention();
+        let direct = DirectAssignment {
+            id: row.get::<_, String>(8)?.parse().map_err(|_| pg::Error::Conversion)?,
+            root: row.get::<_, Option<String>>(9)?.map(|root| root.parse()).transpose().map_err(|_| pg::Error::Conversion)?,
+            reference: row.get(10)?,
+            title: None,
+        };
+        Ok((direct, attention))
     })?.collect::<pg::Result<Vec<_>>>()?;
-    Ok(DirectsAttention::summarize(statuses))
+    Ok(turns)
 }
 
 #[derive(Default)]
@@ -737,6 +752,24 @@ fn stateless_directs_navigation_attention() {
     assert_eq!(DirectsAttention::summarize([Working, Idle]), Idle);
     assert_eq!(DirectTurn { state: Some("accepted".into()), ..Default::default() }.attention(), Idle);
     assert_eq!(DirectTurn { no_turn: true, blocked: true, ..Default::default() }.attention(), Idle);
+}
+
+#[test]
+fn stateless_working_directs_are_selected_individually_even_when_others_need_input() {
+    let running = DirectTurn { state: Some("accepted".into()), phase: Some("running".into()), online: true, ..Default::default() };
+    let make = |turn: DirectTurn| (DirectAssignment {
+        id: CommandId::new(), root: None, reference: None, title: None,
+    }, turn.attention());
+    let turns = [
+        make(running),
+        make(DirectTurn { state: Some("pending".into()), preparing: true, online: true, ..Default::default() }),
+        make(DirectTurn { state: Some("succeeded".into()), ..Default::default() }),
+        make(DirectTurn { phase: Some("waiting_input".into()), needs_input: true, ..Default::default() }),
+        make(DirectTurn { state: Some("accepted".into()), blocked: true, online: true, ..Default::default() }),
+        make(DirectTurn { state: Some("accepted".into()), online: false, ..Default::default() }),
+    ];
+    assert_eq!(working_directs(&turns).map(|d| d.id).collect::<Vec<_>>(), [turns[0].0.id, turns[1].0.id]);
+    assert_eq!(DirectsAttention::summarize(turns.iter().map(|(_, attention)| *attention)), DirectsAttention::NeedsInput);
 }
 
 const OVERVIEW_ACCEPTANCE_RANK: i32 = 3;
