@@ -1,6 +1,6 @@
 use super::*;
 use factory_protocol::mcp::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn catalog(db: &Connection) -> Result<LocalMcpCatalog> {
     super::catalog_storage::load_local_mcp_catalog(db)
@@ -222,10 +222,67 @@ pub(super) fn for_ticket(
     ticket: TicketId,
     project_id: ProjectId,
 ) -> Result<McpProfile> {
-    match super::catalog_storage::load_task_mcps(db, ticket)? {
-        Some((profile, _)) => Ok(profile),
-        None => selected(db, project_id),
+    let mut profile = match super::catalog_storage::load_task_mcps(db, ticket)? {
+        Some((profile, _)) => profile,
+        None => selected(db, project_id)?,
+    };
+    let inferred = inferred_ids(db, ticket)?;
+    if !inferred.is_empty() {
+        for entry in catalog(db)?.entries {
+            if inferred.contains(&entry.id) && !profile.local.iter().any(|e| e.id == entry.id) {
+                profile.local.push(entry);
+            }
+        }
+        for entry in super::remote_mcp::entries(db)? {
+            if inferred.contains(&entry.reference.id) && !profile.remote.iter().any(|e| e.id == entry.reference.id) {
+                profile.remote.push(entry.reference);
+            }
+        }
+        profile.local.sort_by(|a, b| a.id.cmp(&b.id));
+        profile.remote.sort_by(|a, b| a.id.cmp(&b.id));
     }
+    Ok(profile)
+}
+
+fn inferred_ids(db: &Connection, ticket: TicketId) -> Result<BTreeSet<String>> {
+    Ok(db.prepare("SELECT mcp_id FROM intent_inferred_mcps WHERE ticket_id=$1")?
+        .query_map([ticket.to_string()], |row| row.get(0))?.collect::<pg::Result<_>>()?)
+}
+
+pub(super) fn clear_inferred(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
+    tx.execute("DELETE FROM intent_inferred_mcps WHERE ticket_id=$1", [ticket.to_string()])?;
+    Ok(())
+}
+
+pub(super) fn save_inferred(tx: &Transaction<'_>, ticket: TicketId, ids: BTreeSet<String>) -> Result<()> {
+    clear_inferred(tx, ticket)?;
+    for id in ids {
+        tx.execute("INSERT INTO intent_inferred_mcps(ticket_id,mcp_id) VALUES($1,$2)", params![ticket.to_string(), id])?;
+    }
+    Ok(())
+}
+
+pub(super) fn title_choices(db: &Connection, project_id: ProjectId) -> Result<BTreeMap<String, String>> {
+    let optional = project(db, project_id)?.optional;
+    if optional.is_empty() { return Ok(BTreeMap::new()); }
+    Ok(catalog(db)?.entries.into_iter().map(|e| (e.id, e.name))
+        .chain(super::remote_mcp::entries(db)?.into_iter().map(|e| (e.reference.id, e.reference.name)))
+        .filter(|(id, _)| optional.contains(id)).collect())
+}
+
+pub(super) fn allowed_for_ticket(db: &Connection, ticket: &Ticket, pinned: &McpProfile) -> Result<bool> {
+    // Missing catalog entries must not disappear as hard requirements.
+    let ids = inferred_ids(db, ticket.id)?;
+    if ids.iter().any(|id| !pinned.local.iter().any(|e| &e.id == id) && !pinned.remote.iter().any(|e| &e.id == id)) {
+        return Ok(false);
+    }
+    allowed(db, ticket.project_id, pinned)
+}
+
+pub(super) fn waiting_note(profile: &McpProfile) -> String {
+    let names = profile.local.iter().map(|e| e.name.as_str())
+        .chain(profile.remote.iter().map(|e| e.name.as_str())).collect::<Vec<_>>();
+    format!("Wartet auf einen verfügbaren Runner mit Projektstand, Modell und benötigten MCPs: {}.", names.join(", "))
 }
 
 pub(super) fn task_optional(db: &Connection, ticket: TicketId) -> Result<Vec<String>> {
@@ -265,7 +322,7 @@ pub(super) fn runner_ready(db: &Connection, runner: RunnerId, pinned: &McpProfil
     if pinned.is_empty() {
         return Ok(true);
     }
-    if !pinned.local.iter().all(|mcp| mcp.enabled_on(runner)) {
+    if !local_mcps_enabled_on(pinned, runner) {
         return Ok(false);
     }
     Ok(db.query_row(
@@ -277,6 +334,28 @@ pub(super) fn runner_ready(db: &Connection, runner: RunnerId, pinned: &McpProfil
         ],
         |r| r.get(0),
     )?)
+}
+
+fn local_mcps_enabled_on(profile: &McpProfile, runner: RunnerId) -> bool {
+    profile.local.iter().all(|mcp| mcp.enabled_on(runner))
+}
+
+#[test]
+fn stateless_required_local_mcps_must_all_be_enabled_on_the_same_runner() {
+    let windows = RunnerId::new();
+    let remote = RunnerId::new();
+    let mut profile = McpProfile { local: vec![LocalMcp {
+        id: "blender".into(), name: "Blender".into(), command: vec![], all_runners: false,
+        runners: vec![windows], excluded_runners: vec![],
+    }], remote: vec![] };
+    assert!(local_mcps_enabled_on(&profile, windows));
+    assert!(!local_mcps_enabled_on(&profile, remote));
+    profile.local.push(LocalMcp {
+        id: "other".into(), name: "Other".into(), command: vec![], all_runners: true,
+        runners: vec![], excluded_runners: vec![windows],
+    });
+    assert!(!local_mcps_enabled_on(&profile, windows));
+    assert!(!local_mcps_enabled_on(&profile, remote));
 }
 
 #[cfg(test)]

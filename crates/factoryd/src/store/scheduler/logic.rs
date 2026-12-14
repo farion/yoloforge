@@ -1,6 +1,28 @@
 //! Scheduler decisions without storage, clocks or services.
 //! The Store supplies facts; this module owns the decision used in production.
 use super::*;
+use std::cmp::Reverse;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Hardware {
+    pub cpus: u32,
+    pub memory: u64,
+}
+
+impl Hardware {
+    fn power(self) -> (u64, u64, u32) {
+        // Approximate build capacity: allow about 2 GiB per logical CPU.
+        // Unlike CPU utilization or free RAM, this score does not fluctuate with load.
+        let memory_slots = (self.memory / (2 * 1024 * 1024 * 1024)).max(1);
+        let cpu_slots = if self.cpus == 0 { u64::from(self.memory > 0) } else { u64::from(self.cpus) };
+        (cpu_slots.min(memory_slots), self.memory, self.cpus)
+    }
+}
+
+pub(super) fn strongest(runners: impl IntoIterator<Item = (RunnerId, Hardware, usize)>) -> Option<RunnerId> {
+    runners.into_iter().min_by_key(|(id, hardware, active)| (Reverse(hardware.power()), *active, *id))
+        .map(|(id, _, _)| id)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RestartDisposition {
@@ -62,6 +84,20 @@ pub(super) fn repository_source_available(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_runner_power_precedes_load_and_breaks_ties_stably() {
+        let [first, second, weak] = [RunnerId::new(), RunnerId::new(), RunnerId::new()];
+        let gib = 1024 * 1024 * 1024;
+        let workstation = Hardware { cpus: 16, memory: 32 * gib };
+        let remote = Hardware { cpus: 32, memory: 4 * gib };
+        assert_eq!(strongest([(weak, remote, 0), (first, workstation, 7)]), Some(first));
+        assert_eq!(strongest([(first, workstation, 3), (second, workstation, 1)]), Some(second));
+        assert_eq!(strongest([(second, workstation, 1), (first, workstation, 1)]), Some(first.min(second)));
+        // The MCP/source filter supplies only compatible candidates, irrespective of power.
+        assert_eq!(strongest([(weak, remote, 0)]), Some(weak));
+        assert_eq!(strongest([]), None);
+    }
 
     // Independent decision tables, not copies of the implementation predicates.
     #[test]

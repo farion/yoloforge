@@ -936,7 +936,7 @@ async fn register(
                 store.observe_native_runner_boot(runner, native_boot)?;
                 store.observe_mcp_runner(runner, mcp_ready, remote)?;
                 store.observe_merger_worker(runner,merger_worker && ready)?;
-                store.observe_automatic_runner_location(runner, ready && !merger_worker, local_source, checkpoint, server_runner)?;
+                store.observe_runner_hardware(runner, ready && !merger_worker, local_source, checkpoint, server_runner, None)?;
                 if local {
                     store.recover_local_projects(runner)?;
                 }
@@ -1041,6 +1041,7 @@ async fn heartbeat(
         || !entry.input.capabilities.iter().any(|c|c==WORKSPACE_HEALTH_CAPABILITY),
         |usage| usage.workspace_error.is_none() && unix_ms().saturating_sub(usage.captured_unix_ms) < 30_000);
     let input = entry.input.clone();
+    let resources = entry.resources.clone();
     registry.revision.0 += 1;
     // Presence must stay available while database/recovery work is queued.
     drop(registry);
@@ -1076,7 +1077,7 @@ async fn heartbeat(
                 if !merger_worker {store.autostart_runner_at(id, server_runner)?;}
                 store.observe_mcp_runner(id, mcp_ready, remote)?;
                 store.observe_merger_worker(id,merger_worker && ready)?;
-                 store.observe_automatic_runner_location(id, ready && !merger_worker, local_source, checkpoint, server_runner)?;
+                  store.observe_runner_hardware(id, ready && !merger_worker, local_source, checkpoint, server_runner, resources.as_ref())?;
                  if input.location == RunnerLocation::Local && !merger_worker {
                      if let Some(catalog) = body.claude_catalog {
                          store.observe_claude_catalog(id, catalog)?;
