@@ -2578,11 +2578,10 @@ impl App {
                     }
                     ui.label(RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED));
                 }
-                if let Some((role, can_cleanup)) = agent_actions {
-                    let cleanup_label = crate::tr!("Alte Sessions löschen");
+                if let Some(role) = agent_actions {
                     let [more, delete, choose] = design::session_content_header(ui, &title, [
                         (more_action.0, more_action.1, None),
-                        (egui_phosphor::regular::TRASH, cleanup_label, (!can_cleanup).then_some(cleanup_label)),
+                        (egui_phosphor::regular::TRASH, crate::tr!("Alte Sessions löschen"), (!self.online).then_some(crate::tr!("Offline"))),
                         (egui_phosphor::regular::LIST_CHECKS, crate::tr!("Sessions auswählen"), None),
                     ], status);
                     crate::project_agents::show_session_actions(self, ui, index, role, choose, delete);

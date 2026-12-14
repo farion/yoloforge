@@ -4174,9 +4174,9 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
 fn agent_session_actions_are_in_the_top_right_header() {
     use factory_protocol::project_agents::{AgentSession, ProjectAgents};
     let mut app = fixture();
-    let sessions: Vec<_> = [120_000, 60_000].into_iter().map(|created_unix_ms| {
+    let sessions: Vec<_> = [(120_000, "waiting_input"), (60_000, "succeeded")].into_iter().map(|(created_unix_ms, state)| {
         let root = CommandId::new();
-        AgentSession { role: "engineer".into(), root, latest: root, state: "succeeded".into(), created_unix_ms }
+        AgentSession { role: "engineer".into(), root, latest: root, state: state.into(), created_unix_ms }
     }).collect();
     let first = sessions[0].root;
     let older = crate::model::timestamp(sessions[1].created_unix_ms);
@@ -4226,6 +4226,11 @@ fn agent_session_actions_are_in_the_top_right_header() {
     assert!(text(draw(&mut app, 1100.0, vec![])).iter().any(|label| {
         label == crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.")
     }));
+    let path = format!("/v1/projects/{}/agents/engineer/cleanup", app.tabs[app.active_tab - 1].project);
+    assert!(!app.settings.pending.iter().any(|r| r.path == path));
+    let confirm = rect(egui::Id::new("test-agent-session-confirm-cleanup"));
+    let _ = draw(&mut app, 1100.0, click_events(confirm.center()));
+    assert!(app.settings.pending.iter().any(|r| r.method == "POST" && r.path == path));
 }
 
 #[test]
