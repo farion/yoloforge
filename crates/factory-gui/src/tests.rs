@@ -7311,7 +7311,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         let icon = |output: &egui::FullOutput, role, glyph, color| output.shapes.iter().any(|s| matches!(&s.shape,
             egui::Shape::Text(t) if t.galley.job.text == glyph && rect(role).contains(t.pos)
                 && t.galley.job.sections[0].format.color == color));
-        use egui_phosphor::regular::{CHECK, CLOCK, QUESTION, X};
+        use egui_phosphor::regular::{CHECK, CLOCK, LIGHTBULB, QUESTION, X};
         let logo = |output: &egui::FullOutput, role| output.shapes.iter().filter(|s| matches!(&s.shape,
             egui::Shape::Rect(r) if r.fill == egui::Color32::from_gray(238) && rect(role).contains_rect(r.rect))).count() == 4;
         let selected = |output: &egui::FullOutput, role| output.shapes.iter().any(|s| matches!(&s.shape,
@@ -7320,6 +7320,9 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         let _ = draw(&mut app, 0.0, vec![]);
         let first = draw(&mut app, 0.1, vec![]);
         let second = draw(&mut app, 0.3, vec![]);
+        assert!(icon(&second, "Intent", LIGHTBULB, crate::app::MUTED));
+        assert!(second.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.job.text == "Intent" && rect("Intent").contains(t.pos))));
         assert!(selected(&second, "Reviewer"));
         assert!(icon(&second, "Reviewer", CHECK, crate::app::GREEN));
         assert!(icon(&second, "Orchestrator", CHECK, crate::app::GREEN));
@@ -7328,7 +7331,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
             assert!(gear(&second, rect(role)).unwrap().0 > gear(&first, rect(role)).unwrap().0);
             assert!(!selected(&second, role));
         }
-        let roles = ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"];
+        let roles = ["Intent", "Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"];
         for (i, role) in roles.iter().enumerate() {
             assert_eq!(rect(*role).height(), crate::design::SECTION_TAB_HEIGHT);
             assert!(rect(*role).right() < size.x);

@@ -4717,7 +4717,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             tabs.setGravity(Gravity.CENTER_VERTICAL);
             tabs.setPadding(dp(8),0,dp(8),0);
             phaseStrip.addView(tabs);
-            Button intent=FactoryStyle.phaseTab(MainActivity.this,"Intent",intentSelected,IntentFlow.PhaseStatus.IDLE);
+            Button intent=FactoryStyle.intentDetailsTab(MainActivity.this,intentSelected);
             tabs.addView(intent);
             intent.setOnClickListener(v->{if(!intentSelected)session(null,owner,back,-1,false,IntentPane.INTENT);});
             if(!showLogs)return;

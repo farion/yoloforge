@@ -2596,7 +2596,8 @@ impl App {
 
     fn intent_details_control(&self, ui: &mut egui::Ui, ticket: TicketId, active: bool) -> bool {
         let button = ui.push_id(("intent-stage-tab", ticket, "Intent"), |ui|
-            design::tab(ui, crate::tr!("Intent"), active, 72.0, false).0).inner;
+            design::tab_with_icon(ui, Some(egui_phosphor::regular::LIGHTBULB),
+                crate::tr!("Intent"), active, 96.0, false).0).inner;
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", "Intent")), button.rect));
         button.clicked()
