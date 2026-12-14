@@ -493,39 +493,58 @@ fn reviewer_session_reuse_is_scoped_to_the_intent_and_runner_epoch() {
     assert!(!compatible_review(&next, &previous));
 }
 
-fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCommand, ticket: TicketId) -> Result<Option<Workstream>> {
-    let shared: Option<(String,bool)> = tx.query_row(
-        "SELECT s.runner_id, EXISTS(SELECT 1 FROM commands c WHERE c.stream_id=s.id
-            AND c.kind='prepare_workspace' AND c.state='failed')
-         FROM orchestrators o JOIN streams s ON s.id=o.stream_id WHERE o.project_id=$1",
-        [policy.project_id.to_string()], |r| Ok((r.get(0)?,r.get(1)?)),
-    ).optional()?;
-    let runner = source.runner_id.to_string();
-    if shared.as_ref().is_some_and(|(r, failed)| r == &runner && !failed)
-        || (shared.is_none() && policy.runner_ids.first() == Some(&source.runner_id)
-            && source.workspace_spec.as_ref().is_none_or(|spec| spec.checkpoint.is_none()))
-    {
-        return super::question_orchestrator::controller(tx, policy);
-    }
+#[derive(Debug, PartialEq, Eq)]
+enum ReviewControllerAction { Reuse, Wait, Replace }
 
-    // Automatic handoff may leave the shared controller on an offline desktop.
-    // Evaluate on the runner that actually completed the work; never migrate
-    // the Implementer's session or require the old controller to come online.
+fn review_controller_action(prepared: bool, busy: bool, orchestrator: bool) -> ReviewControllerAction {
+    if orchestrator { ReviewControllerAction::Replace }
+    else if busy { ReviewControllerAction::Wait }
+    else if prepared { ReviewControllerAction::Reuse }
+    else { ReviewControllerAction::Replace }
+}
+
+#[test]
+fn stateless_reviews_never_reserve_the_orchestrator_stream() {
+    for prepared in [false, true] {
+        for busy in [false, true] {
+            assert_eq!(review_controller_action(prepared, busy, true), ReviewControllerAction::Replace);
+        }
+    }
+    assert_eq!(review_controller_action(true, false, false), ReviewControllerAction::Reuse);
+    assert_eq!(review_controller_action(true, true, false), ReviewControllerAction::Wait);
+    assert_eq!(review_controller_action(false, true, false), ReviewControllerAction::Wait);
+    assert_eq!(review_controller_action(false, false, false), ReviewControllerAction::Replace);
+}
+
+fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCommand, ticket: TicketId) -> Result<Option<Workstream>> {
+    // Reviews must have their own stream, even on the Orchestrator's runner.
+    // Scheduler ticks start reviews before naming new intents; sharing that
+    // stream starves naming (and therefore Implementers) while reviews arrive.
+    // Use the source runner without migrating the Implementer's native session.
+    let runner = source.runner_id.to_string();
     let id: Option<String> = tx.query_row(
         "SELECT stream_id FROM validation_controllers WHERE project_id=$1 AND runner_id=$2",
         params![policy.project_id.to_string(), runner], |r| r.get(0),
     ).optional()?;
     if let Some(id) = id {
         let owner = super::work::stream(tx, id.parse().map_err(|_| StoreError::Internal)?)?;
-        let (prepared,busy): (bool,bool) = tx.query_row(
+        let (prepared,busy,orchestrator): (bool,bool,bool) = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded'
                 AND kind='prepare_workspace' AND ownership_epoch=$2),
-              EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",
-            params![id, owner.ownership_epoch], |r| Ok((r.get(0)?,r.get(1)?)),
+              EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted')),
+              EXISTS(SELECT 1 FROM orchestrators WHERE stream_id=$1)",
+            params![id, owner.ownership_epoch], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
         )?;
-        if busy || prepared { return Ok((!busy && prepared).then_some(owner)); }
-        if !super::delivery::ready(tx, ticket, "review_workspace")? { return Ok(None); }
-        super::delivery::defer(tx, ticket, "review_workspace")?;
+        match review_controller_action(prepared, busy, orchestrator) {
+            ReviewControllerAction::Reuse => return Ok(Some(owner)),
+            ReviewControllerAction::Wait => return Ok(None),
+            ReviewControllerAction::Replace => {}
+        }
+        if !orchestrator {
+            if !super::delivery::ready(tx, ticket, "review_workspace")? { return Ok(None); }
+            super::delivery::defer(tx, ticket, "review_workspace")?;
+        }
+        // Remove only the mapping; any in-flight historical review stays intact.
         tx.execute("DELETE FROM validation_controllers WHERE stream_id=$1", [&id])?;
     }
     let mut owner = Store::create_stream_in(tx, &CreateStream {
