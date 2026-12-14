@@ -296,6 +296,7 @@ async fn commands(
     registration: RegistrationId,
     next_command: &mut usize,
     next_cleanup: &mut usize,
+    next_delivery: &mut usize,
     health: &health::Health,
 ) -> Result<bool> {
     let cleanups = client
@@ -312,8 +313,13 @@ async fn commands(
     health.deferred("Original input cleanup", input_purges::step(client, journal, args, registration).await)?;
     health.deferred("Agent session deletion", agent_session_cleanup::step(client, journal, args, registration).await)?;
     let outbox = tokio::task::block_in_place(|| journal.unreported())?;
-    health.retain_deliveries(&outbox);
-    for id in outbox {
+    // A full page cannot prove that a later failed delivery disappeared.
+    if outbox.len() < 32 { health.retain_deliveries(&outbox); }
+    // One old delivery per poll: slow or failed uploads must not monopolize
+    // the work loop. Rotate so one bad result cannot starve the next one.
+    if !outbox.is_empty() {
+        let id = outbox[*next_delivery % outbox.len()];
+        *next_delivery = next_delivery.wrapping_add(1);
         if let Some(record)=tokio::task::block_in_place(||journal.record(id))? {
             health.deferred(&format!("Result delivery {id}"),
                 report(client, journal, registration, record, args).await)?;
@@ -1042,6 +1048,7 @@ async fn run(mut args: Args) -> Result<()> {
     let instance_id = args.instance_id.unwrap_or_else(InstanceId::new);
     let mut registration: Option<heartbeat::Lease> = None;
     let health = health::Health::default();
+    let mut next_delivery = 0;
     let mut waiting_for_registration = false;
     let mut next_command = 0;
     let mut next_cleanup = 0;
@@ -1285,6 +1292,7 @@ async fn run(mut args: Args) -> Result<()> {
                     current.registration_id,
                     &mut next_command,
                     &mut next_cleanup,
+                    &mut next_delivery,
                     &health,
                 )
                 .await;
