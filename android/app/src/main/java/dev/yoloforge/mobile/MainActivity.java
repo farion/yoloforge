@@ -1914,9 +1914,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         page.addView(statusPill(this,flow.status(ticket),IntentFlow.intentColor(ticket)),new LinearLayout.LayoutParams(-2,-2));
         sectionLabel(page,"Prompt");
         String original=intentPrompt(ticket);
-        TextView promptView=label(this,original.trim().isEmpty()?"Kein Prompt hinterlegt.":original,15,original.trim().isEmpty()?MUTED:TEXT);
-        promptView.setTypeface(android.graphics.Typeface.MONOSPACE);
-        promptView.setTextIsSelectable(true);promptView.setPadding(dp(12),dp(10),dp(12),dp(10));
+        View promptView;
+        if(OpenCodeTranscript.isPromptMarkdown(original)){
+            LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
+            new OpenCodeTranscript(content).markdown(content,original);
+            promptView=content;
+        }else{
+            TextView literal=label(this,original.trim().isEmpty()?"Kein Prompt hinterlegt.":original,15,original.trim().isEmpty()?MUTED:TEXT);
+            literal.setTypeface(android.graphics.Typeface.MONOSPACE);literal.setTextIsSelectable(true);
+            promptView=literal;
+        }
+        promptView.setPadding(dp(12),dp(10),dp(12),dp(10));
         promptView.setBackground(fill(this,CELL,4));addControl(page,promptView,true);
         JSONObject assigned=command==null?find("commands",ticket.optString("requested_session","")):command;
         JSONObject spec=assigned==null?null:assigned.optJSONObject("agent_spec");

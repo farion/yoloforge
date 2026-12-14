@@ -39,6 +39,10 @@ final class OpenCodeTranscript {
     private static final Pattern JSON_TOKEN=Pattern.compile(
         "\"(?:\\\\.|[^\"\\\\])*\"|true|false|null|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?");
     private static final Pattern FENCE=DirectAction.FENCE;
+    private static final Pattern HEADING=Pattern.compile("^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$");
+    private static final Pattern BULLET=Pattern.compile("^( {0,3})[-*+][ \t]+(?=\\S)");
+    private static final Pattern ORDERED=Pattern.compile("^ {0,3}[0-9]{1,9}[.)][ \t]+\\S");
+    private static final Pattern INLINE=Pattern.compile("(\\\\[`*_])|`([^`]+)`|\\*\\*([^*]+)\\*\\*|(?<!\\w)__([^_]+)__(?!\\w)|(?<!\\*)\\*([^*\\s](?:[^*]*?[^*\\s])?)\\*(?!\\*)|(?<!\\w)_([^_\\s](?:[^_]*?[^_\\s])?)_(?!\\w)");
     private static final Pattern HUNK=Pattern.compile("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@.*$");
     private static final Pattern FILE_READ=Pattern.compile("Read file .+, (?:0 lines|lines [0-9]+-[0-9]+)");
     private static final int FAILURE_BACKGROUND=0xff1d181d;
@@ -540,8 +544,27 @@ final class OpenCodeTranscript {
         if(factoryOrder)line(content,context.getString(R.string.factory_order_prompt),PURPLE);
         if(!instructions.isEmpty())content.addView(collapsible("Factory Prompt",true,key,null,
             details->code(details,instructions,MUTED,false)));
-        if(!text.isEmpty())line(content,(instructions.isEmpty()?"\n":"")+text+"\n",TEXT);
+        if(!text.isEmpty()){
+            if(isPromptMarkdown(text)){
+                if(instructions.isEmpty())line(content," ",TEXT);
+                markdown(content,text);
+                line(content," ",TEXT);
+            }else line(content,(instructions.isEmpty()?"\n":"")+text+"\n",TEXT);
+        }
         addBlock(block);
+    }
+
+    static boolean isPromptMarkdown(String text){
+        if(text.length()>64*1024||text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>64*1024)return false;
+        String[] lines=text.split("\\r\\n|\\n|\\r",-1);
+        for(int i=0;i<lines.length;i++){
+            String line=lines[i];
+            if(FENCE.matcher(line).matches()||HEADING.matcher(line).matches()||BULLET.matcher(line).find()
+                ||ORDERED.matcher(line).find()||i+1<lines.length&&tableHeader(line,lines[i+1]))return true;
+            var inline=INLINE.matcher(line);
+            while(inline.find())if(inline.group(1)==null)return true;
+        }
+        return false;
     }
 
     private record ReviewerDecision(int status,int color,String reason,String problem,String evidence,String followup){}
@@ -619,7 +642,7 @@ final class OpenCodeTranscript {
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
         markdown(block,body);addLogBlock(block);
     }
-    private void markdown(LinearLayout block,String body){
+    void markdown(LinearLayout block,String body){
         String fence=null,language="";StringBuilder chunk=new StringBuilder();
         for(String value:body.split("\\r\\n|\\n|\\r",-1)){
             var match=FENCE.matcher(value);
@@ -642,9 +665,8 @@ final class OpenCodeTranscript {
     private void prose(LinearLayout parent,String body){
         String[] lines=body.split("\n",-1);StringBuilder paragraph=new StringBuilder();
         for(int i=0;i<lines.length;i++){
-            List<String> headings=cells(lines[i]);
-            List<String> separator=i+1<lines.length?cells(lines[i+1]):java.util.Collections.emptyList();
-            if(headings.size()>=2&&headings.size()==separator.size()&&separator.stream().allMatch(cell->cell.matches(":?-{3,}:?"))){
+            if(i+1<lines.length&&tableHeader(lines[i],lines[i+1])){
+                List<String> headings=cells(lines[i]);
                 proseText(parent,payload(paragraph));paragraph.setLength(0);i++;
                 boolean any=false;
                 while(i+1<lines.length){
@@ -665,6 +687,10 @@ final class OpenCodeTranscript {
     private void proseText(LinearLayout target,String text){
         if(!text.trim().isEmpty())line(target,"",TEXT).setText(Html.fromHtml(markdownHtml(text),Html.FROM_HTML_MODE_LEGACY));
     }
+    private static boolean tableHeader(String heading,String separator){
+        List<String> headings=cells(heading),delimiters=cells(separator);
+        return headings.size()>=2&&headings.size()==delimiters.size()&&delimiters.stream().allMatch(cell->cell.matches(":?-{3,}:?"));
+    }
     private static List<String> cells(String line){
         List<String> result=new ArrayList<>();String text=line.trim();StringBuilder cell=new StringBuilder();
         boolean escaped=false,code=false,delimiter=false;
@@ -682,11 +708,38 @@ final class OpenCodeTranscript {
     }
 
     static String markdownHtml(String prose){
-        String safe=escape(prose);
-        return safe.replaceAll("(?m)^#{1,6}\\s+(.+)$","<b>$1</b>")
-            .replaceAll("\\*\\*([^*\\n]+)\\*\\*","<b>$1</b>")
-            .replaceAll("`([^`\\n]+)`","<tt>$1</tt>")
-            .replaceAll("(?m)^[-*] ","• ").replace("\n","<br>");
+        StringBuilder html=new StringBuilder();
+        String[] lines=prose.split("\n",-1);
+        for(int i=0;i<lines.length;i++){
+            if(i>0)html.append("<br>");
+            String line=lines[i];
+            var heading=HEADING.matcher(line);
+            if(heading.matches()){
+                html.append("<b>");appendInlineMarkdown(html,heading.group(1));html.append("</b>");
+            }else{
+                var bullet=BULLET.matcher(line);
+                if(bullet.find()){
+                    html.append(escape(bullet.group(1))).append("• ");line=line.substring(bullet.end());
+                }
+                appendInlineMarkdown(html,line);
+            }
+        }
+        return html.toString();
+    }
+
+    private static void appendInlineMarkdown(StringBuilder html,String line){
+        var inline=INLINE.matcher(line);
+        int start=0;
+        while(inline.find()){
+            html.append(escape(line.substring(start,inline.start())));
+            if(inline.group(1)!=null)html.append(escape(inline.group(1).substring(1)));
+            else if(inline.group(2)!=null)html.append("<tt>").append(escape(inline.group(2))).append("</tt>");
+            else if(inline.group(3)!=null||inline.group(4)!=null)
+                html.append("<b>").append(escape(inline.group(3)!=null?inline.group(3):inline.group(4))).append("</b>");
+            else html.append("<i>").append(escape(inline.group(5)!=null?inline.group(5):inline.group(6))).append("</i>");
+            start=inline.end();
+        }
+        html.append(escape(line.substring(start)));
     }
 
     private void code(LinearLayout target,String body,int base,boolean highlight){
