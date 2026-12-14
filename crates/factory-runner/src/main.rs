@@ -1741,6 +1741,10 @@ mod startup_identity_tests {
             assert!(!capabilities.iter().any(|cap| cap == AUTOMATIC_CHECKPOINT_CAPABILITY));
             assert!(!capabilities.iter().any(|cap|cap==factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY));
             assert!(!capabilities.iter().any(|cap|cap==INTENT_STATE_CAPABILITY));
+            for unsupported in [factory_protocol::settings_values::CAPABILITY,
+                factory_protocol::project_knowledge::CAPABILITY] {
+                assert!(!capabilities.iter().any(|cap| cap == unsupported));
+            }
         }
     }
 
@@ -1752,6 +1756,10 @@ mod startup_identity_tests {
         assert_eq!(capabilities.len(), 18);
         assert!(capabilities.iter().any(|c| c == MERGER_CAPABILITY));
         assert!(capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY));
+        for unsupported in [factory_protocol::settings_values::CAPABILITY,
+            factory_protocol::project_knowledge::CAPABILITY] {
+            assert!(!capabilities.iter().any(|cap| cap == unsupported));
+        }
         assert!(!fit_registration_to_v018(&mut capabilities));
     }
 
