@@ -791,27 +791,29 @@ fn intent_integration(db: &Connection, ticket: &IntentRow) -> Result<Option<Inte
     let prefix = format!("{PERSONAL_MERGER_PREFIX}{sequence} ").into_bytes();
     let mut steps = db.prepare("WITH timeline AS (
         SELECT g.finished_ms AS at_ms, 0 AS rank, g.sequence AS serial, 'git' AS kind,
-            arg.value AS detail, g.exit_code, g.spawn_failed
+            arg.value AS detail, g.exit_code, g.spawn_failed,
+            convert_to(g.directory,'UTF8') AS log, NULL::text AS validation_log_run
         FROM project_merger_git_operations g JOIN project_merger_git_arguments arg
           ON arg.operation_sequence=g.sequence AND arg.position=6
         WHERE g.project_id=$2 AND g.integration_sequence=$1 AND (arg.value IN ('merge-tree','commit-tree')
             OR (arg.value='merge-base' AND g.exit_code=0) OR g.spawn_failed)
         UNION ALL
         SELECT g.started_ms, CASE g.integration_step WHEN 'conflict' THEN 1 WHEN 'handoff' THEN 3 ELSE 5 END,
-            g.sequence,g.integration_step,g.commit_oid,NULL,false
+             g.sequence,g.integration_step,g.commit_oid,NULL,false,convert_to(g.blocker,'UTF8'),NULL
         FROM project_merger_git_operations g WHERE g.project_id=$2 AND g.integration_sequence=$1
             AND g.integration_step IN ('conflict','handoff','factory_merged')
         UNION ALL
         SELECT c.created_ms,2,c.rowid,'agent',
-            CASE WHEN c.state='accepted' AND NOT e.prompt_admitted THEN 'pending' ELSE c.state END,NULL,false
+             CASE WHEN c.state='accepted' AND NOT e.prompt_admitted THEN 'pending' ELSE c.state END,NULL,false,NULL,NULL
         FROM factory_merger_executions e JOIN command_agents a ON a.command_id=e.command_id
             JOIN commands c ON c.id=e.command_id
         WHERE e.project_id=$2 AND a.role='merger'
             AND substring(a.prompt_utf8 from 1 for octet_length($3::bytea))=$3
         UNION ALL
-        SELECT COALESCE(v.finished_ms,GREATEST(v.queued_ms,v.started_ms)),4,v.sequence,v.state,v.commit_oid,NULL,false
+         SELECT COALESCE(v.finished_ms,GREATEST(v.queued_ms,v.started_ms)),4,v.sequence,v.state,v.commit_oid,NULL,false,
+             substring(v.log_utf8 FROM 1 FOR 4096),CASE WHEN octet_length(v.log_utf8)>4096 THEN v.id END
         FROM project_validation_runs v WHERE v.integration=$1
-    ) SELECT at_ms::text AS at_ms_text,kind,detail,exit_code,spawn_failed FROM timeline
+     ) SELECT at_ms::text AS at_ms_text,kind,detail,exit_code,spawn_failed,log,validation_log_run FROM timeline
         ORDER BY at_ms DESC,rank DESC,serial DESC LIMIT 64")?
         .query_map(params![sequence,ticket.project_id.to_string(),prefix], |r| {
             use IntentIntegrationEvent::*;
@@ -826,14 +828,38 @@ fn intent_integration(db: &Connection, ticket: &IntentRow) -> Result<Option<Inte
                 state => Validation {state:state.into(),commit:detail},
             };
             let at_ms = r.get::<_,String>(0)?.parse().map_err(|_| pg::Error::Conversion)?;
-            Ok(IntentIntegrationStep {at_ms,event})
+             let validation_log_run=r.get::<_,Option<String>>(6)?
+                 .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?;
+             let log=r.get::<_,Option<Vec<u8>>>(5)?.map(|bytes| integration_log_preview(&bytes)).filter(|log|!log.is_empty());
+             let log=match (&event,log) {
+                 (Git{operation,..},Some(directory))=>Some(format!("Git {operation}\n{directory}")),
+                 (Validation{commit,..},Some(log))=>Some(format!("{commit}\n\n{log}")),
+                 (_,log)=>log,
+             };
+             Ok(IntentIntegrationStep {at_ms,event,log,validation_log_run})
         })?.collect::<pg::Result<Vec<_>>>()?;
     steps.reverse();
     Ok(Some(IntentIntegration {progress,steps}))
 }
 
+fn integration_log_preview(bytes: &[u8]) -> String {
+    // The byte budget can end in the middle of a UTF-8 character.
+    match std::str::from_utf8(bytes) {
+        Ok(text)=>text.to_owned(),
+        Err(error) if error.error_len().is_none()=>String::from_utf8_lossy(&bytes[..error.valid_up_to()]).into_owned(),
+        Err(_)=>String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stateless_validation_log_preview_does_not_split_unicode() {
+        let text = "a".repeat(4095) + "ö remaining output";
+        assert_eq!(super::integration_log_preview(&text.as_bytes()[..4096]), "a".repeat(4095));
+        assert_eq!(super::integration_log_preview(text.as_bytes()), text);
+    }
+
     #[test]
     fn stateless_overview_pill_ranks_put_work_before_acceptance_but_after_questions() {
         let sql=super::overview_pill_rank_sql();

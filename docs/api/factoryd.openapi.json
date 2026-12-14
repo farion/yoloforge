@@ -13298,6 +13298,14 @@
               ],
               "default": "1"
             }
+          },
+          {
+            "name": "run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/core.RequestId"
+            }
           }
         ],
         "responses": {
@@ -35351,6 +35359,16 @@
           "level": {
             "$ref": "#/components/schemas/protocol.desktop.TaskHistoryLevel"
           },
+          "log": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "command_id": {
             "anyOf": [
               {
@@ -35683,6 +35701,26 @@
               "at_ms": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "log": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "validation_log_run": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/core.RequestId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [

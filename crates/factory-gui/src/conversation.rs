@@ -2544,26 +2544,60 @@ fn native_activity(ui: &mut egui::Ui, value: &Value, source: Option<ToolSelectio
 }
 
 pub(crate) fn factory_step(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str) -> bool {
-    factory_step_expanded(ui,key,title,details,false,false)
+    factory_step_log(ui,key,title,details,None::<fn(&egui::Ui)>)
 }
 
-pub(crate) fn factory_step_expanded(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str, expanded:bool, focus:bool) -> bool {
+pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str,
+    fetch_full: Option<impl FnOnce(&egui::Ui)>) -> bool {
+    let remote = fetch_full.is_some();
     let block=factory_order_block(ui,|ui| {
             egui::CollapsingHeader::new(RichText::new(title).monospace().color(Color32::from_rgb(218,190,250)))
-                .id_salt(("factory-step",&key)).default_open(expanded).open(focus.then_some(true)).show(ui,|ui| {
-                    // A growing script log must not turn a single virtual
-                    // transcript row into a many-thousand-line scroll target.
-                    egui::ScrollArea::vertical().id_salt(("factory-step-output",&key))
-                        .max_height(420.0).auto_shrink([false,true]).show(ui,|ui|{
-                            ui.add(egui::Label::new(RichText::new(details).monospace()).wrap());
-                        });
+                 .id_salt(("factory-step",&key)).show(ui,|ui| {
+                     let mut preview = ToolPreview::new(true);
+                     if let Some(text) = preview.take(details) {
+                         ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
+                     }
+                     if preview.cut || fetch_full.is_some() {
+                         let link = ui.link(crate::tr!("… Vollständiges Log anzeigen"));
+                         #[cfg(test)]
+                         ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-full-log-link"),link.rect));
+                         if link.clicked() {
+                             if let Some(fetch) = fetch_full { fetch(ui); }
+                             else { ui.data_mut(|d| d.insert_temp(factory_log_dialog_id(), (title.to_owned(), details.to_owned()))); }
+                         }
+                     }
                 })
         });
-    copy_block(ui,&block.response,||format!("{title}\n{details}"));
-    if focus {block.response.scroll_to_me(Some(egui::Align::BOTTOM));}
+    copy_block(ui,&block.response,||format!("{title}\n{details}{}", if remote { "\n…" } else { "" }));
     #[cfg(test)]
     ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-step-header"),block.inner.header_response.rect));
-    focus || block.inner.header_response.clicked()
+    block.inner.header_response.clicked()
+}
+
+fn factory_log_dialog_id() -> egui::Id { egui::Id::new("factory-step-full-log") }
+
+pub(crate) fn show_factory_log_dialog(ctx: &egui::Context) {
+    let id = factory_log_dialog_id();
+    let Some((title, log)) = ctx.data(|d| d.get_temp::<(String, String)>(id)) else { return; };
+    let size = design::wide_dialog_content_size(ctx.content_rect().size());
+    let modal = egui::Modal::new(id)
+        .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
+        .show(ctx, |ui| {
+            ui.set_width(size.x);
+            ui.set_max_height(size.y);
+            let close = design::dialog_header(ui, crate::tr!("Factory-Log")).clicked();
+            ui.separator();
+            let scroll = egui::ScrollArea::vertical().max_height(ui.available_height()).auto_shrink([false, false]).show(ui, |ui| {
+                transcript_style(ui);
+                ui.label(RichText::new(title).monospace().strong());
+                ui.add(egui::Label::new(RichText::new(log).monospace()).wrap().selectable(true));
+            });
+            (close, scroll.id)
+        });
+    if modal.inner.0 || modal.should_close() {
+        ctx.data_mut(|d| d.remove::<(String, String)>(id));
+        egui::scroll_area::State::default().store(ctx, modal.inner.1);
+    }
 }
 
 fn activity_block(ui: &mut egui::Ui, title: &str, active: bool, fill: Color32, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
