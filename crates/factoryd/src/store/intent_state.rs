@@ -130,7 +130,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     Ok(())
 }
 
-fn implementation_state(
+pub(super) fn implementation_state(
     kind: CommandKind, state: CommandState, manually_held: bool, followup_queued: bool,
 ) -> TicketState {
     match (kind, state) {
@@ -200,6 +200,38 @@ pub(super) fn migrate_reviews(tx: &Transaction<'_>) -> Result<()> {
     for id in ids {
         let mut ticket=relational::load_ticket(tx,id.parse().map_err(|_|StoreError::Internal)?)?;
         scheduler::save_ticket(tx,&mut ticket)?;
+    }
+    Ok(())
+}
+
+fn assigned_execution_state(status: TicketState, command: CommandState) -> Option<TicketState> {
+    if !matches!(status, TicketState::ImplementationQueued | TicketState::WaitingSource | TicketState::WaitingRunner)
+        || !matches!(command, CommandState::Pending | CommandState::Accepted) {
+        return None;
+    }
+    Some(implementation_state(CommandKind::RunAgent, command, false, false))
+}
+
+/// One-time upgrade of continuations previously labelled as unassigned work.
+/// Only the current scheduler-owned implementation may restore the state;
+/// historical, discussion and completed commands never start an implementation.
+pub(super) fn migrate_assigned_executions(tx: &Transaction<'_>) -> Result<()> {
+    let tickets=relational::select_tickets(tx,
+        "SELECT t.id FROM tickets t
+         JOIN scheduler_runs r ON r.ticket_id=t.id AND r.agent_id=t.execution_command
+         JOIN commands c ON c.id=t.execution_command AND c.stream_id=r.stream_id
+         JOIN command_agents a ON a.command_id=c.id
+         WHERE t.status IN ('implementation_queued','waiting_source','waiting_runner')
+           AND NOT t.draft AND c.kind='run_agent' AND c.state IN ('pending','accepted')
+           AND NOT a.read_only AND NOT a.discussion AND a.role=''
+           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)", [])?;
+    for mut ticket in tickets {
+        let command=command_storage::load(tx,ticket.execution_command.ok_or(StoreError::Internal)?)?;
+        if let Some(state)=assigned_execution_state(ticket.status,command.state) {
+            ticket.status=state;
+            ticket.routing_note.clear();
+            scheduler::save_ticket(tx,&mut ticket)?;
+        }
     }
     Ok(())
 }
@@ -304,6 +336,30 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_assigned_continuation_is_implementation_not_runner_queue() {
+        for (command, expected) in [
+            (CommandState::Pending, TicketState::ImplementationStarting),
+            (CommandState::Accepted, TicketState::InProgress),
+        ] {
+            // Same decision used when enqueueing an automatic continuation.
+            let state=implementation_state(CommandKind::RunAgent,command,false,false);
+            assert_eq!(state,expected);
+            assert_eq!(state.overview(),IntentOverviewColumn::Implementer);
+            assert_eq!(state.lifecycle(),TicketState::InProgress);
+            for queued in [TicketState::ImplementationQueued,TicketState::WaitingSource,TicketState::WaitingRunner] {
+                assert_eq!(assigned_execution_state(queued,command),Some(expected));
+            }
+        }
+        for state in [TicketState::Draft,TicketState::Backlog,TicketState::Ready,
+            TicketState::DiscussionQueued,TicketState::DiscussionNeedsDecision,
+            TicketState::Validating,TicketState::Done,TicketState::Cancelled] {
+            assert_eq!(assigned_execution_state(state,CommandState::Accepted),None);
+        }
+        for command in [CommandState::Succeeded,CommandState::Failed] {
+            assert_eq!(assigned_execution_state(TicketState::WaitingSource,command),None);
+        }
+    }
     #[test]
     fn stateless_manual_ownership_does_not_make_agent_work_user_attention() {
         for (command, followup, expected, pill) in [

@@ -1072,7 +1072,9 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
         params![next.id.to_string(), ticket.id.to_string(), failed.id.to_string()])?;
     ticket.execution_command = Some(next.id);
-    ticket.status = TicketState::ImplementationQueued;
+    // The continuation is already executable, not awaiting a new assignment.
+    // A queued lifecycle lets source routing demote this running assignment.
+    ticket.status = super::intent_state::implementation_state(next.kind, next.state, false, false);
     super::routing::note(tx, ticket, INTENT_CONTINUED_AFTER_FAILURE_NOTE)?;
     event(tx, "task.session_recovered", ticket.id.to_string(), &serde_json::json!({
         "ticket":ticket,"previous_command":failed.id,"command":next.id

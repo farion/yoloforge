@@ -27,7 +27,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 125;
+pub const SCHEMA_VERSION: u32 = 126;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -493,6 +493,12 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/125_intent_inferred_mcps.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=125")?;
             version=125;
+        }
+        if version == 125 {
+            intent_state::migrate_assigned_executions(&tx)
+                .map_err(|error|anyhow::anyhow!("Assigned execution state migration failed: {error:?}"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=126")?;
+            version=126;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
