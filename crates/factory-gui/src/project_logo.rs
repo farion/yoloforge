@@ -230,23 +230,15 @@ pub(crate) fn project_picker(
     ui: &mut Ui, width: f32, projects: &[Project], selected: &mut Option<ProjectId>,
     attention: impl Fn(ProjectId) -> Option<crate::overview::FactoryAttention>, motion: bool,
 ) -> Response {
-    fn label(project: &Project) -> String {
-        if project.key.is_empty() {
-            project.name.clone()
-        } else {
-            format!("{} · {}", project.key, project.name)
-        }
-    }
-
     let viewport = ui.ctx().content_rect();
     let anchor = ui.cursor().top();
     let room = (anchor - viewport.top())
         .max(viewport.bottom() - anchor - ui.spacing().interact_size.y);
     let project = projects.iter().find(|p| Some(p.id) == *selected);
-    let title = project.map_or_else(|| crate::tr!("Projekt auswählen").into(), label);
+    let title = project.map_or_else(|| crate::tr!("Projekt auswählen"), |p| p.name.as_str());
     let logo = project.and_then(|p| p.logo.as_ref())
         .and_then(|logo| image_widget(ui.ctx(), logo, 24.0));
-    let text = title.clone().atom_shrink(true);
+    let text = title.atom_shrink(true);
     let button = match logo {
         Some(logo) => egui::Button::new((logo, text)),
         None => egui::Button::new(text),
@@ -266,7 +258,7 @@ pub(crate) fn project_picker(
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for project in projects {
                         let option = design::picker_row_with_logo(
-                            ui, &label(project), Some(project.id) == *selected, project.logo.as_ref(),
+                            ui, &project.name, Some(project.id) == *selected, project.logo.as_ref(),
                             attention(project.id).map(crate::overview::FactoryAttention::indicator), motion,
                         );
                         #[cfg(test)]
@@ -339,6 +331,8 @@ mod tests {
                 logo: None,
                 ..template.clone()
             }).collect();
+            projects[7].name = "YoloForge".into();
+            projects[7].key = "YOLO".into();
             projects[7].logo = Some(logo());
             let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, height));
             let mut selected = Some(projects[0].id);
@@ -349,7 +343,7 @@ mod tests {
                 screen_rect: Some(screen), events, ..Default::default()
             }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let response = project_picker(ui, 240.0, &projects, &mut selected, |id| {
+                    let response = project_picker(ui, 218.0, &projects, &mut selected, |id| {
                         if id == projects[7].id { Some(crate::overview::FactoryAttention::WaitingAcceptance) }
                         else if id == projects[0].id { Some(crate::overview::FactoryAttention::Blocked) }
                         else { None }
@@ -388,6 +382,9 @@ mod tests {
                         && image.rect.size() == egui::Vec2::splat(24.0))) {
                     assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                         egui::Shape::Text(text) if row.contains(text.pos)
+                            && text.galley.text() == "YoloForge" && !text.galley.elided)));
+                    assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                        egui::Shape::Text(text) if row.contains(text.pos)
                             && text.galley.text() == design::ACCEPTANCE_ICON
                             // Popup fade applies to the shape; the layout stores the status color.
                             && text.galley.job.sections.iter().any(|section| section.format.color == crate::app::AMBER))));
@@ -403,7 +400,8 @@ mod tests {
             let (_, selected_trigger) = picker.get();
             assert_eq!(selected_trigger.x_range(), trigger.x_range());
             let title = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if selected_trigger.contains(text.pos) && text.galley.text().ends_with("Project 7") => Some(text.pos),
+                egui::Shape::Text(text) if selected_trigger.contains(text.pos)
+                    && text.galley.text() == "YoloForge" && !text.galley.elided => Some(text.pos),
                 _ => None,
             }).unwrap();
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,

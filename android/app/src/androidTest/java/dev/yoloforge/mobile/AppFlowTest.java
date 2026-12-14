@@ -421,18 +421,19 @@ public final class AppFlowTest {
             factory.reply(SNAPSHOT,200,sample.toString());
             click("Anmelden");click("Navigation öffnen");
             selectProject("Projekt auswählen","Anderes Projekt");
-            Spinner chooser=projectSpinner("AND · Anderes Projekt");
+            Spinner chooser=projectSpinner("Anderes Projekt");
             assertEquals("other",vault.get("project-choice:"+factory.endpoint()).getString("id"));
 
             instrument.runOnMainSync(chooser::performClick);
-            var option=projectOption("AND · Anderes Projekt");
+            var option=projectOption("Anderes Projekt");
             instrument.runOnMainSync(()->{
                 assertNotSame(chooser.getRootView(),option.getRootView());
-                assertEquals(option.getText().toString(),chooser.getSelectedItem());
+                assertEquals("Anderes Projekt",option.getText().toString());
+                assertEquals("Anderes Projekt",chooser.getSelectedItem());
             });
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             waitForDetach(option);
-            assertSame(chooser,projectSpinner("AND · Anderes Projekt"));
+            assertSame(chooser,projectSpinner("Anderes Projekt"));
             assertEquals("other",vault.get("project-choice:"+factory.endpoint()).getString("id"));
             assertNotNull(windowControl("Intent-Verarbeitung fortsetzen",false));
         });
@@ -471,10 +472,12 @@ public final class AppFlowTest {
                 assertEquals(image.getPixel(64,64),drawable.getBitmap().getPixel(64,64));
             });
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"LOGO")));
-            Spinner selected=projectSpinner("LOGO · Logoprojekt");
+            Spinner selected=projectSpinner("Logoprojekt");
             View add=waitView("Neuer Intent",false);
             instrument.runOnMainSync(()->{
                 TextView title=(TextView)selected.getSelectedView();
+                assertEquals("Logoprojekt",title.getText().toString());
+                assertEquals(0,title.getLayout().getEllipsisCount(0));
                 var drawable=(android.graphics.drawable.BitmapDrawable)title.getCompoundDrawablesRelative()[0];
                 assertNotNull(drawable);
                 assertEquals(image.getPixel(64,64),drawable.getBitmap().getPixel(64,64));
