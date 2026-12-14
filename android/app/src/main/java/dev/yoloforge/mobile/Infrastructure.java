@@ -13,6 +13,11 @@ import static dev.yoloforge.mobile.IntentFlow.records;
 
 /** Information from the same snapshot and client observations as the desktop topology. */
 final class Infrastructure {
+    static final String OPENCODE_READ_NOTICE=
+        "Der Runner kann gerade keine Session-Daten von OpenCode abrufen und versucht es automatisch erneut.";
+    record RunnerWork(List<String> lines,List<String> readFailures) {
+        RunnerWork(List<String> lines){this(lines,List.of());}
+    }
     enum Kind { SERVER, THIS_DEVICE, CLIENT, RUNNER }
     record Node(Kind kind,String title,int icon,String status,int color,int linkColor,
                 List<String> facts,long observed,boolean working,String runnerId) {
@@ -49,7 +54,7 @@ final class Infrastructure {
         List<Node> nodes(String status,int color,boolean online,boolean internet,long now){
             return Infrastructure.nodes(latest,clients,endpoint,status,color,online,internet,now);
         }
-        List<String> runnerWork(String id,boolean online,long now){
+        RunnerWork runnerWork(String id,boolean online,long now){
             return Infrastructure.runnerWork(latest,id,online,now);
         }
     }
@@ -137,19 +142,22 @@ final class Infrastructure {
         }
     }
 
-    static List<String> runnerWork(JSONObject snapshot,String id,boolean online,long now){
-        if(!online)return List.of("Keine Verbindung zur Factory.");
+    static RunnerWork runnerWork(JSONObject snapshot,String id,boolean online,long now){
+        if(!online)return new RunnerWork(List.of("Keine Verbindung zur Factory."));
         JSONObject runner=snapshot==null?null:records(snapshot.optJSONArray("runners")).stream()
             .filter(r->id.equals(field(r,"id"))).findFirst().orElse(null);
-        if(runner==null)return List.of("Der Runner ist noch nicht verbunden.");
+        if(runner==null)return new RunnerWork(List.of("Der Runner ist noch nicht verbunden."));
         long age=age(now,runner.optLong("last_seen_unix_ms"));
-        if("unreachable".equals(field(runner,"connection"))||age>=60)return List.of("Runner nicht erreichbar");
-        if(!"online".equals(field(runner,"connection"))||age>=30)return List.of("Wartet auf Runner-Rückmeldung");
-        List<String> lines=new ArrayList<>();
+        if("unreachable".equals(field(runner,"connection"))||age>=60)return new RunnerWork(List.of("Runner nicht erreichbar"));
+        if(!"online".equals(field(runner,"connection"))||age>=30)return new RunnerWork(List.of("Wartet auf Runner-Rückmeldung"));
+        List<String> lines=new ArrayList<>(),readFailures=new ArrayList<>();
         for(JSONObject issue:records(runner.optJSONArray("issues"))){
-            lines.add("Fehlerhaft · "+field(issue,"operation")+": "+field(issue,"message")
-                +"\nAutomatischer Wiederholungsversuch folgt.");
+            String message=field(issue,"message"),detail=field(issue,"operation")+": "+message;
+            if(message.equals("OpenCode read transport unavailable")
+                ||message.endsWith(": OpenCode read transport unavailable"))readFailures.add(detail);
+            else lines.add("Fehlerhaft · "+detail+"\nAutomatischer Wiederholungsversuch folgt.");
         }
+        if(!readFailures.isEmpty())lines.add(0,OPENCODE_READ_NOTICE);
         if(runner.optBoolean("release_running"))lines.add("Release läuft");
         if(syncing(runner))lines.add("Sync läuft");
         JSONObject work=snapshot.optJSONObject("runner_work");
@@ -164,7 +172,7 @@ final class Infrastructure {
             }else if(snapshot.has("_legacy_runner_error"))lines.add("Agentenaufträge konnten nicht geladen werden: "+field(snapshot,"_legacy_runner_error"));
             else lines.add("Laufende Agentenaufträge werden geladen …");
         }
-        return lines.isEmpty()?List.of("Keine laufenden Tätigkeiten."):lines;
+        return new RunnerWork(lines.isEmpty()?List.of("Keine laufenden Tätigkeiten."):lines,readFailures);
     }
 
     private static String workLabel(JSONObject work){

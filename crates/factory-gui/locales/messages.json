@@ -29,6 +29,10 @@
   "Gespeichert (verdeckt)": ["Gespeichert (verdeckt)", "Stored (hidden)"],
   "Fehlerhaft": ["Fehlerhaft", "Faulty"],
   "Automatischer Wiederholungsversuch folgt.": ["Automatischer Wiederholungsversuch folgt.", "An automatic retry will follow."],
+  "Der Runner kann gerade keine Session-Daten von OpenCode abrufen und versucht es automatisch erneut.": [
+    "Der Runner kann gerade keine Session-Daten von OpenCode abrufen und versucht es automatisch erneut.",
+    "The runner cannot currently read session data from OpenCode and will retry automatically."
+  ],
   "Laufende Aufträge müssen zuerst abgeschlossen werden.": ["Laufende Aufträge müssen zuerst abgeschlossen werden.", "Running commands must finish first."],
   "Der Folgeprompt wurde nicht gesendet.": ["Der Folgeprompt wurde nicht gesendet.", "The follow-up prompt was not sent."],
   "Auto Runner": ["Auto Runner", "Auto Runner"],
@@ -3719,9 +3723,9 @@
     "OpenCode: unsupported version"
   ],
   "Runner: {}": ["Runner: {}", "Runner: {}"],
-  "Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}\nEine konfigurierte OpenCode-Version ist kein Nachweis einer laufenden Instanz.": [
-    "Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}\nEine konfigurierte OpenCode-Version ist kein Nachweis einer laufenden Instanz.",
-    "Runner: {}\nLocation: {:?}\nVersion: {}\nLast contact: {}\nOpenCode capability: {:?}\n{}{}\nA configured OpenCode version is not proof of a running instance."
+  "Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}": [
+    "Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}",
+    "Runner: {}\nLocation: {:?}\nVersion: {}\nLast contact: {}\nOpenCode capability: {:?}\n{}{}"
   ],
   "Präsenz bestätigt": [
     "Präsenz bestätigt",

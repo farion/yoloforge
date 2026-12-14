@@ -136,7 +136,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final Infrastructure.Observations infrastructureObservations=new Infrastructure.Observations();
     private String runnerDetailsId;
     private LinearLayout runnerWorkView;
-    private List<String> displayedRunnerWork=List.of();
+    private Infrastructure.RunnerWork displayedRunnerWork;
     private volatile ComponentLog componentLog=new ComponentLog();
     private static final int CREATE_LOG_DOCUMENT=16;
     private ComponentLog.Export pendingLogExport;
@@ -478,7 +478,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!"Verbinden".equals(title)){openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}
         overviewTargets.clear();
         infrastructureView=null;
-        runnerWorkView=null;runnerDetailsId=null;displayedRunnerWork=List.of();
+        runnerWorkView=null;runnerDetailsId=null;displayedRunnerWork=null;
         connectionView=null;
         logView=null;logLoading=false;
         inlineDrafts.forEach(Runnable::run);inlineDrafts.clear();
@@ -3909,13 +3909,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void renderRunnerWork(){
         if(runnerWorkView==null)return;
-        List<String> lines=infrastructureObservations.runnerWork(runnerDetailsId,online,System.currentTimeMillis());
-        if(lines.equals(displayedRunnerWork))return;
-        displayedRunnerWork=lines;
+        Infrastructure.RunnerWork work=infrastructureObservations.runnerWork(runnerDetailsId,online,System.currentTimeMillis());
+        if(work.equals(displayedRunnerWork))return;
+        displayedRunnerWork=work;
         runnerWorkView.removeAllViews();
-        for(String line:lines){
-            TextView view=label(this,line,15,line.startsWith("Fehlerhaft · ")?RED:TEXT);
+        for(String line:work.lines()){
+            boolean readFailure=line.equals(Infrastructure.OPENCODE_READ_NOTICE);
+            TextView view=label(this,line,15,readFailure||line.startsWith("Fehlerhaft · ")?RED:TEXT);
             view.setTextIsSelectable(true);view.setPadding(0,dp(5),0,dp(5));runnerWorkView.addView(view);
+            if(readFailure){
+                Button toggle=FactoryStyle.button(this,"Technische Details",false);
+                TextView details=label(this,String.join("\n",work.readFailures()),15,MUTED);
+                details.setTextIsSelectable(true);details.setVisibility(View.GONE);
+                runnerWorkView.addView(toggle);runnerWorkView.addView(details);
+                toggle.setOnClickListener(v->details.setVisibility(details.getVisibility()==View.GONE?View.VISIBLE:View.GONE));
+            }
         }
     }
     private void loadInfrastructureClients(Api client){

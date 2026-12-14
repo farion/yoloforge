@@ -244,8 +244,9 @@ impl RunnerDetails<'_> {
             crate::tr!("Aktivität: {}", activity)
         };
         let mut tooltip = format!("{}\n{details}", self.metadata());
-        for issue in &self.runner.issues {
-            tooltip.push_str(&format!("\n{}: {}", issue.operation, issue.message));
+        for line in crate::infrastructure::runner_issue_lines(&self.runner.issues) {
+            tooltip.push('\n');
+            tooltip.push_str(&line);
         }
         if let Some(issue) = self.opencode_issue() {
             tooltip.push('\n');
