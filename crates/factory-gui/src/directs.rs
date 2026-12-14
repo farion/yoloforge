@@ -173,7 +173,6 @@ fn open_follow_up(app: &mut App, direct: CommandId, project: ProjectId, source: 
     if let Dialog::Task(task) = &mut dialog {
         task.direct_conversion = Some((direct, source, false));
         task.draft.prompt = prompt;
-        task.draft.include_project_knowledge = app.settings.task_include_project_knowledge.unwrap_or(true);
     }
     app.dialog = Some(dialog);
 }
@@ -587,11 +586,10 @@ mod tests {
         assert!(suggestion(&format!("```md\n{brief}\n\n{link}")).is_none());
         assert!(suggestion(&format!("{brief}\n{link}")).is_none());
         assert_eq!(suggestion("Bereit.\n\n[Release anlegen](yoloforge://direct/release)"), Some((Action::Release, "Bereit.")));
-        app.settings.task_include_project_knowledge = Some(false);
         open_follow_up(&mut app, direct, project, None, prefill.into());
         assert!(matches!(app.dialog, Some(Dialog::Task(ref task)) if task.draft.prompt == brief
             && task.draft.project == project && task.direct_conversion == Some((direct, None, false))
-            && !task.draft.include_project_knowledge));
+            && task.draft.include_project_knowledge));
         assert!(app.in_flight.is_empty());
         assert!(app.settings.pending.is_empty());
     }

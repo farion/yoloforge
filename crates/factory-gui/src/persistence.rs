@@ -20,7 +20,6 @@ pub struct Settings {
     pub language: crate::i18n::Language,
     pub task_keep_open: bool,
     pub task_as_draft: bool,
-    pub task_include_project_knowledge: Option<bool>,
     pub hide_overview_session_activity: bool,
     pub cached_projects: Vec<CachedProjects>,
     pub offline_tasks: Vec<OfflineTask>,

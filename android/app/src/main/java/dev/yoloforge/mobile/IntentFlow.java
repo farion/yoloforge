@@ -33,6 +33,12 @@ final class IntentFlow {
         catch(IllegalArgumentException unknown){throw new IncompatibleServer();}
     }
     static boolean permits(JSONObject ticket,String action){return ticket!=null&&state(ticket).permits(action);}
+
+    static boolean composerProjectKnowledge(JSONObject saved){
+        // A fresh composer opts in; legacy drafts without the field used to be off.
+        return saved==null||saved.optBoolean("include_project_knowledge");
+    }
+
     enum MilestoneStatus {
         INPUT(AMBER,R.string.milestone_input), COMPLETE(GREEN,R.string.milestone_complete),
         NOT_NEEDED(GREEN,R.string.milestone_not_needed), WORKING(MUTED,R.string.milestone_working),

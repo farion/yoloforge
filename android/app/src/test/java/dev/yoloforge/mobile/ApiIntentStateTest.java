@@ -7,6 +7,17 @@ import static org.junit.Assert.*;
 
 /** Admission validation runs before a delivery may be acknowledged or rendered. */
 public final class ApiIntentStateTest {
+    @Test public void freshIntentEnablesKnowledgeWithoutChangingSavedDrafts() throws Exception {
+        assertTrue(IntentFlow.composerProjectKnowledge(null));
+        JSONObject draft=new JSONObject();
+        assertFalse(IntentFlow.composerProjectKnowledge(draft));
+        draft.put("include_project_knowledge",false);
+        assertFalse(IntentFlow.composerProjectKnowledge(draft));
+        draft.put("include_project_knowledge",true);
+        assertTrue(IntentFlow.composerProjectKnowledge(draft));
+        assertTrue(IntentFlow.composerProjectKnowledge(null));
+    }
+
     @Test public void intentOutboxPreservesExplicitAndLegacyKnowledgeOptOut() throws Exception {
         String path="/v1/tasks/submit";
         JSONObject legacy=new JSONObject().put("task",new JSONObject());
