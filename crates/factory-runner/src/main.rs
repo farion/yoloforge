@@ -994,8 +994,8 @@ async fn opencode_status(path: &Option<PathBuf>) -> OpenCodeStatus {
     }
 }
 
-fn registration_capabilities(managed: bool, contained: bool) -> Vec<String> {
-    let mut capabilities: Vec<String> = [
+fn registration_capabilities(managed: bool) -> Vec<String> {
+    [
         SESSION_LIFECYCLE_CAPABILITY,
         CONTAINER_FREEZE_CAPABILITY,
         RUNTIME_TERMINATION_CAPABILITY,
@@ -1025,7 +1025,11 @@ fn registration_capabilities(managed: bool, contained: bool) -> Vec<String> {
         factory_protocol::project_knowledge::CAPABILITY,
     ]).into_iter().flatten())
     .map(str::to_owned)
-    .collect();
+    .collect()
+}
+
+fn runner_registration_capabilities(managed: bool, contained: bool) -> Vec<String> {
+    let mut capabilities = registration_capabilities(managed);
     capabilities.extend([
         AUTOMATIC_CHECKPOINT_CAPABILITY,
         MERGER_RECOVERY_CAPABILITY,
@@ -1054,7 +1058,7 @@ fn registration_capabilities(managed: bool, contained: bool) -> Vec<String> {
 fn registration_feature_sets_fit_server_limit_and_keep_publication() {
     for managed in [false, true] {
         for contained in [false, true] {
-            let capabilities = registration_capabilities(managed, contained);
+            let capabilities = runner_registration_capabilities(managed, contained);
             assert!(capabilities.len() <= MAX_RUNNER_CAPABILITIES);
             assert_eq!(capabilities.iter().collect::<std::collections::BTreeSet<_>>().len(),
                 capabilities.len(), "Duplicate capabilities waste registration capacity");
@@ -1064,7 +1068,7 @@ fn registration_feature_sets_fit_server_limit_and_keep_publication() {
             }
         }
     }
-    assert!(registration_capabilities(true, false).len() > 32,
+    assert!(runner_registration_capabilities(true, false).len() > 32,
         "Regression fixture must cover the old server limit");
 }
 
@@ -1312,7 +1316,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
         } else {
             let opencode = opencode_status(&args.opencode_registration).await;
             let mut input = RegisterRunner {
-                    capabilities: registration_capabilities(args.managed_opencode.is_some(), args.containment.is_some()),
+                    capabilities: runner_registration_capabilities(args.managed_opencode.is_some(), args.containment.is_some()),
                     id: args.id,
                     instance_id,
                     name: args.name.clone(),

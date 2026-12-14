@@ -849,11 +849,11 @@ fn valid_runner_registration(body: &RegisterRunner) -> bool {
 fn stateless_runner_registration_accepts_full_feature_set_without_downgrade() {
     let mut body = RegisterRunner {
         id: RunnerId::new(),
-        instance_id: None,
+        instance_id: InstanceId::new(),
         name: "Laptop".into(),
         location: RunnerLocation::Local,
         version: "0.2.72".into(),
-        opencode: OpenCodeStatus::default(),
+        opencode: OpenCodeStatus::NotConfigured,
         capabilities: (0..38).map(|i| format!("feature-{i}")).collect(),
     };
     body.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
