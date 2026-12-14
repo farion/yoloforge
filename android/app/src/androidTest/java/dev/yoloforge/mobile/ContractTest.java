@@ -313,6 +313,31 @@ public final class ContractTest {
         });
         if(failure[0]!=null)throw new AssertionError(failure[0]);
     }
+    @Test public void assistantMarkdownRendersLongWebLinksWithoutExposingTheDestination()throws Exception {
+        String url="https://github.com/example/project/blob/main/"+"long-path".repeat(35)+"/shell.rs?a=1&b=2#L317-L334";
+        String source="### Tool-Aufrufe eindeutig anzeigen\n\nDie [native OpenCode-TUI]("+url+") zeigt `Writing command…`.\n\n**Ziel:**\n- Text";
+        var archive=new JSONObject().put("type","assistant").put("content",new JSONArray()
+            .put(new JSONObject().put("type","text").put("text",source)));
+        Throwable[] failure={null};
+        getInstrumentation().runOnMainSync(()->{try{
+            var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
+            var renderer=new OpenCodeTranscript(rows);
+            renderer.append(archive);renderer.finish();
+            var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
+            var view=labels.stream().filter(label->label.getText().toString().startsWith("Tool-Aufrufe")).findFirst().orElseThrow();
+            var prose=(android.text.Spanned)view.getText();
+            assertEquals("Tool-Aufrufe eindeutig anzeigen\n\nDie native OpenCode-TUI zeigt Writing command….\n\nZiel:\n• Text",prose.toString());
+            var links=prose.getSpans(0,prose.length(),android.text.style.URLSpan.class);
+            assertEquals(1,links.length);
+            assertEquals(url,links[0].getURL());
+            assertEquals("native OpenCode-TUI",prose.subSequence(prose.getSpanStart(links[0]),prose.getSpanEnd(links[0])).toString());
+            assertEquals(2,prose.getSpans(0,prose.length(),android.text.style.StyleSpan.class).length);
+            assertEquals(android.text.method.LinkMovementMethod.getInstance(),view.getMovementMethod());
+            assertTrue(OpenCodeTranscript.isPromptMarkdown("[Dokumentation]("+url+")"));
+            assertFalse(OpenCodeTranscript.markdownHtml("![Bild]("+url+") [Datei](file:///tmp/test) [Script](javascript:alert)").contains("<a "));
+        }catch(Throwable error){failure[0]=error;}});
+        if(failure[0]!=null)throw new AssertionError(failure[0]);
+    }
     @Test public void archivedAndSubmittedPromptsRenderMarkdown()throws Exception {
         String source="Projektauftrag\n\n## Ziel\n\n- **Prüfen** mit `cargo test`";
         var archive=new JSONObject().put("type","user").put("parts",new JSONArray()

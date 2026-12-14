@@ -1705,15 +1705,18 @@ pub fn transcript_style(ui: &mut egui::Ui) {
 const MAX_MARKDOWN_BYTES: usize = 64 * 1024;
 
 fn is_prompt_markdown(text: &str) -> bool {
+    text.len() <= MAX_MARKDOWN_BYTES && has_markdown_formatting(text, true)
+}
+
+fn has_markdown_formatting(text: &str, reject_html: bool) -> bool {
     use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 
-    if text.len() > MAX_MARKDOWN_BYTES { return false; }
     let mut formatted = false;
     for event in Parser::new_ext(text, Options::ENABLE_TABLES) {
         match event {
             // Prompt text can contain literal XML or HTML-like delimiters.
             // The Markdown viewer doesn't display all HTML events.
-            Event::Html(_) | Event::InlineHtml(_) => return false,
+            Event::Html(_) | Event::InlineHtml(_) if reject_html => return false,
             Event::Start(Tag::Heading { .. } | Tag::List(_) | Tag::BlockQuote(_)
                 | Tag::CodeBlock(CodeBlockKind::Fenced(_)) | Tag::Table(_)
                 | Tag::Strong | Tag::Emphasis | Tag::Link { .. }) | Event::Code(_) | Event::Rule => formatted = true,
@@ -1747,12 +1750,12 @@ fn render_markdown(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, c
         let safe = markdown_without_images(text);
         let viewer = |ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str| {
             if !text.trim().is_empty() {
-                // CommonMark lays out some inline spans as separate widgets.
-                // A long path, URL or padded log line can widen the entire
-                // transcript. Render that chunk as selectable wrapped text.
+                // Preserve padded logs as wrapped plain text, but let CommonMark
+                // wrap actual Markdown. Source tokens such as link destinations
+                // may be much wider than the text actually displayed.
                 let block = ui.scope(|ui| {
                     ui.set_min_width(ui.available_width());
-                    if markdown_needs_plain_wrap(ui, text) {
+                    if markdown_needs_plain_wrap(ui, text) && !has_markdown_formatting(text, false) {
                         let text = text.trim_end();
                         // A fenced block inside a quote leaves its opening quote
                         // marker in the preceding source slice.
@@ -4133,6 +4136,38 @@ mod tests {
                     assert!(sections.iter().all(|section| section.format.color == TOOL_OUTPUT));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn assistant_markdown_keeps_formatting_with_long_link_destinations() {
+        let mut app = crate::tests::fixture();
+        let command = app.snapshot.as_ref().unwrap().commands[0].id;
+        let ctx = app.backend.context().clone();
+        let url = format!("https://github.com/example/project/blob/main/{}/shell.rs#L317-L334", "long-path".repeat(35));
+        let path = format!("/workspace/{}", "a".repeat(300));
+        let source = format!("### Tool-Aufrufe eindeutig anzeigen\n\nDie [native OpenCode-TUI]({url}) zeigt `Writing command…`.\n\n**Ziel:**\n- Der Pfad `{path}` bleibt sichtbar.");
+        let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"type":"assistant","content":[{"type":"text","text":source}]}),
+        };
+        for width in [360.0, 800.0] {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
+                ..Default::default()
+            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
+                transcript_style(ui);
+                let bounds = ui.available_rect_before_wrap();
+                message_content(ui, &mut app, command, &entry, false, None, true, false);
+                assert!(ui.min_rect().right() <= bounds.right() + 1.0);
+            }); });
+            let labels: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            }).collect();
+            for expected in ["Tool-Aufrufe eindeutig anzeigen", "native OpenCode-TUI", "Writing command…", "Ziel:", &path] {
+                assert!(labels.contains(&expected), "Missing {expected}: {labels:?}");
+            }
+            assert!(labels.iter().all(|label| !label.contains(&url) && !label.contains("**Ziel:**")));
         }
     }
 
