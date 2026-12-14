@@ -1100,7 +1100,10 @@ fn native_runner_boot(args: &Args) -> Option<NativeRunnerBoot> {
     }
 }
 
-async fn run(mut args: Args) -> Result<()> {
+/// The current registration, so shutdown can release it for a replacement instance.
+type Departure = std::sync::Arc<std::sync::Mutex<Option<(FactoryClient, RunnerId, RegistrationId)>>>;
+
+async fn run(mut args: Args, departure: Departure) -> Result<()> {
     for root in &mut args.archive_source_root {
         anyhow::ensure!(
             root.is_absolute() && root.is_dir(),
@@ -1368,6 +1371,7 @@ async fn run(mut args: Args) -> Result<()> {
                         };
                         tokio::spawn(async move { let _ = client.report_sync_storage(id, reg, &storage).await; });
                     }
+                    *departure.lock().unwrap() = Some((client.clone(), args.id, current.registration_id));
                     registration = Some(heartbeat::Lease::start(
                         client.clone(),
                         args.id,
@@ -1643,13 +1647,27 @@ async fn serve(args: Args) -> Result<()> {
         #[cfg(windows)]
         std::future::pending::<()>().await;
     };
-    tokio::select! {
-        result = Box::pin(run(args)) => result,
+    let departure = Departure::default();
+    let result = tokio::select! {
+        result = Box::pin(run(args, departure.clone())) => result,
         _ = tokio::signal::ctrl_c() => Ok(()),
         _ = terminate => Ok(()),
         Ok(()) = gui_shutdown => Ok(()),
-        result = control::serve(control) => result,
+        result = control::serve(&control) => result,
+    };
+    // The work loop is dropped, but detached tasks may still finish; the server fences them by
+    // registration. Keep answering pings so a stopping GUI waits until the process can exit.
+    let departed = departure.lock().unwrap().take();
+    if let Some((client, id, registration)) = departed {
+        let released = tokio::select! {
+            released = client.depart(id, registration) => released,
+            _ = control::serve(&control) => Ok(()),
+        };
+        if let Err(error) = released {
+            eprintln!("Runner registration not released; a restart waits for its lease to expire: {error}");
+        }
     }
+    result
 }
 
 #[cfg(test)]

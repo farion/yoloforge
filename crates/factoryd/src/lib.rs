@@ -60,6 +60,8 @@ struct Entry {
     input: RegisterRunner,
     registration: RegistrationId,
     seen: Instant,
+    /// The instance announced its shutdown; a replacement need not wait for the lease to expire.
+    departed: bool,
     unix_ms: u64,
     registered_unix_ms: u64,
     sync_activity: std::sync::Mutex<BTreeMap<(ProjectId, RequestId), (Instant, String)>>,
@@ -604,6 +606,7 @@ pub fn router_with_shutdown(
         .route("/v1/events/stream", get(event_stream))
         .route("/v1/runners/register", post(register))
         .route("/v1/runners/{id}/heartbeat", post(heartbeat))
+        .route("/v1/runners/{id}/registrations/{registration}", axum::routing::delete(depart))
         .route("/v1/runners/{id}/snapshot", get(runner_snapshot))
         .route("/v1/runners/{id}/presence-candidates", get(runner_presence_candidates))
         .route(
@@ -873,8 +876,8 @@ async fn register(
     if let Some(existing) = registry.entries.get(&body.id) {
         if existing.input.instance_id == body.instance_id {
             id = existing.registration;
-        } else if ConnectionState::from_age(now.duration_since(existing.seen))
-            != ConnectionState::Unreachable
+        } else if !existing.departed
+            && ConnectionState::from_age(now.duration_since(existing.seen)) != ConnectionState::Unreachable
         {
             return error(
                 StatusCode::CONFLICT,
@@ -955,6 +958,7 @@ async fn register(
             input: body,
             registration: id,
             seen: now,
+            departed: false,
             unix_ms: registered_unix_ms,
             registered_unix_ms,
             sync_activity: Default::default(),
@@ -965,6 +969,22 @@ async fn register(
     );
     registry.revision.0 += 1;
     registration(&app, id).into_response()
+}
+/// Only the instance that holds the registration ID can release it, so a live
+/// instance can never be displaced by a second one.
+async fn depart(
+    State(app): State<App>,
+    Path((id, registration)): Path<(String, String)>,
+) -> Response {
+    let (Ok(id), Ok(registration)) = (id.parse::<RunnerId>(), registration.parse::<RegistrationId>()) else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid runner registration");
+    };
+    if let Some(entry) = app.registry.write().await.entries.get_mut(&id)
+        .filter(|entry| entry.registration == registration)
+    {
+        entry.departed = true;
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 async fn heartbeat(
     State(app): State<App>,

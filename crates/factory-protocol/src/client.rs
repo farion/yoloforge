@@ -2039,6 +2039,13 @@ impl FactoryClient {
         }
         Self::decode(request.send().await).await
     }
+    /// Releases this instance's registration on shutdown. Older servers answer 404/405.
+    pub async fn depart(&self, id: RunnerId, registration: RegistrationId) -> Result<(), ClientError> {
+        let response = self.http.delete(format!("{}/v1/runners/{id}/registrations/{registration}", self.base))
+            .timeout(Duration::from_secs(2)).send().await.map_err(|_| ClientError::Transport)?;
+        let status = response.status();
+        if status.is_success() { Ok(()) } else { Err(ClientError::Http { status, code: None, current_revision: None }) }
+    }
     pub async fn heartbeat(
         &self,
         id: RunnerId,
