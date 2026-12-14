@@ -110,6 +110,7 @@ pub struct FlowState {
     expanded: BTreeSet<String>,
     source: Option<(String, BootId)>,
     positions: BTreeMap<TicketId, Motion>,
+    stages: BTreeMap<TicketId, Stage>,
     layout: Option<(Option<ProjectId>, u32)>,
     clock: u64,
     last_wall: Option<u64>,
@@ -134,6 +135,7 @@ impl Default for FlowState {
             expanded: BTreeSet::new(),
             source: None,
             positions: BTreeMap::new(),
+            stages: BTreeMap::new(),
             layout: None,
             clock: 0,
             last_wall: None,
@@ -154,6 +156,7 @@ impl Motion {
     fn at(&self, clock: u64) -> Vec2 {
         let t =
             (clock.saturating_sub(self.since) as f32 / design::FLOW_TRANSITION_MS).clamp(0.0, 1.0);
+        if t == 1.0 { return self.to; }
         self.from + (self.to - self.from) * (t * t * (3.0 - 2.0 * t))
     }
 }
@@ -202,9 +205,25 @@ impl FlowState {
 
     pub(crate) fn reset_card_positions(&mut self) {
         self.positions.clear();
+        self.stages.clear();
     }
 
-    fn position(&mut self, id: TicketId, stage: Stage, target: Vec2) -> Vec2 {
+    fn changed_lanes(&mut self, lanes: &[Lane<'_>]) -> [bool; 4] {
+        let stages: BTreeMap<_, _> = lanes.iter().flat_map(|lane| {
+            lane.cards.iter().map(|card| (card.ticket.id, lane.stage))
+        }).collect();
+        let mut changed = [false; 4];
+        for (&id, &stage) in &stages {
+            if let Some(&previous) = self.stages.get(&id).filter(|&&previous| previous != stage) {
+                changed[previous as usize] = true;
+                changed[stage as usize] = true;
+            }
+        }
+        self.stages = stages;
+        changed
+    }
+
+    fn position(&mut self, id: TicketId, stage: Stage, target: Vec2, reflow: bool) -> Vec2 {
         let animate = self.animations_enabled();
         let entry = self.positions.entry(id).or_insert(Motion {
             stage,
@@ -212,12 +231,12 @@ impl FlowState {
             to: target,
             since: self.clock,
         });
-        if !animate || entry.stage != stage {
+        if !animate || entry.stage != stage || (reflow && entry.to != target) {
             let from = if animate { entry.at(self.clock) } else { target };
             *entry = Motion { stage, from, to: target, since: self.clock };
         } else if entry.to != target {
-            // Reflow within a lane is layout, not a workflow transition.
-            // Keep any current lane transition relative to the new slot.
+            // Unrelated changes (such as an inline preview resizing) aren't
+            // phase transitions. Preserve any motion already in progress.
             entry.from = target + (entry.from - entry.to);
             entry.to = target;
         }
@@ -630,7 +649,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted)
         .map(|p| p.max_sessions);
     let project = Some(project);
+    let layout = (project, ui.available_width().round() as u32);
+    if app.factory_flow.layout != Some(layout) {
+        app.factory_flow.reset_card_positions();
+        app.factory_flow.layout = Some(layout);
+    }
     let lanes = lanes(&s, &app.factory_flow, project);
+    let changed = app.factory_flow.changed_lanes(&lanes);
     let runs: BTreeMap<_, _> = lanes.iter()
         .flat_map(|lane| lane.cards.iter().take(lane.shown_count(&app.factory_flow)))
         .filter_map(|card| overview_activity_run(&s, card.ticket).map(|run| (card.ticket.id, run)))
@@ -667,11 +692,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                      + if runs.get(&card.ticket.id).is_some_and(|run| inline_activity(&app.factory_flow, run))
                     { preview_height } else { 0.0 }))
                 .collect();
-            let layout = (project, width.round() as u32);
-            if app.factory_flow.layout != Some(layout) {
-                app.factory_flow.reset_card_positions();
-                app.factory_flow.layout = Some(layout);
-            }
+            app.factory_flow.positions.retain(|id, _| card_heights.contains_key(id));
             let lane_height = |lane: &Lane<'_>| {
                 let count = lane.shown_count(&app.factory_flow);
                 let cards_height = if count == 0 {
@@ -716,6 +737,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     clock,
                 );
             }
+            let mut cards = Vec::new();
             for (lane, origin, height) in placements {
                 let header = Rect::from_min_size(origin, egui::vec2(card_width, HEADER_HEIGHT));
                 let active = (lane.stage == Stage::Routing && orchestrating)
@@ -774,7 +796,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         + egui::vec2(0.0, row_top);
                     let card_height = card_heights[&c.ticket.id];
                     row_top += card_height + design::FLOW_CARD_GAP;
-                    let position = app.factory_flow.position(c.ticket.id, lane.stage, target);
+                    let position = app.factory_flow.position(c.ticket.id, lane.stage, target,
+                        changed[lane.stage as usize]);
                     let rect = Rect::from_min_size(
                         canvas.min + position,
                         egui::vec2(card_width, card_height),
@@ -782,35 +805,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
-                    let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
-                    let run = runs.get(&c.ticket.id).copied();
-                    let activity = app.factory_flow.activity_lines(run.map(|r| r.id));
-                    let inline = run.filter(|run| inline_activity(&app.factory_flow, run)).map(|run|
-                        (intent_run_role(run), last_lines(activity.unwrap_or_default(), ACTIVITY_ROWS)));
-                    let response = draw_card(ui, &s, c, accesses, rect, card_width, inline, activity, animate, clock);
-                    if c.ticket.status.permits("accept") {
-                        let button_rect = Rect::from_min_size(
-                            rect.right_top() + egui::vec2(-CARD_INSET - design::FLOW_PILL_ACTION_SIZE.x, CARD_PILL_TOP),
-                            design::FLOW_PILL_ACTION_SIZE,
-                        );
-                        let mut action_ui = ui.new_child(egui::UiBuilder::new()
-                            .id_salt(("flow-accept", c.ticket.id)).max_rect(button_rect));
-                        app.intent_accept_button(&mut action_ui, &s, c.ticket);
-                    }
-                    if response.hovered() {
-                        activity_runs.extend(run.map(|r| r.id));
-                    }
-                    if c.ticket.status == TicketState::IntegrationQueued {
-                        response.context_menu(|ui| {
-                            if design::button(ui, egui::Button::new(crate::tr!("Zu Sync")), design::offline(app.online)).clicked() {
-                                sync_project = Some(c.ticket.project_id);
-                                ui.close();
-                            }
-                        });
-                    }
-                    if response.clicked() {
-                        task = Some(c.ticket.id);
-                    }
+                    cards.push((position.x != target.x, c, rect));
                 }
                 if lane.cards.len() > design::FLOW_VISIBLE_CARDS {
                     let rect = Rect::from_min_size(
@@ -873,6 +868,39 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(egui::Id::new(("test-flow-stack", &lane.key)), rect)
                     });
+                }
+            }
+            // Draw cards crossing lanes above the cards that make room for them.
+            cards.sort_by_key(|&(crossing, _, _)| crossing);
+            for (_, c, rect) in cards {
+                let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
+                let run = runs.get(&c.ticket.id).copied();
+                let activity = app.factory_flow.activity_lines(run.map(|r| r.id));
+                let inline = run.filter(|run| inline_activity(&app.factory_flow, run)).map(|run|
+                    (intent_run_role(run), last_lines(activity.unwrap_or_default(), ACTIVITY_ROWS)));
+                let response = draw_card(ui, &s, c, accesses, rect, card_width, inline, activity, animate, clock);
+                if c.ticket.status.permits("accept") {
+                    let button_rect = Rect::from_min_size(
+                        rect.right_top() + egui::vec2(-CARD_INSET - design::FLOW_PILL_ACTION_SIZE.x, CARD_PILL_TOP),
+                        design::FLOW_PILL_ACTION_SIZE,
+                    );
+                    let mut action_ui = ui.new_child(egui::UiBuilder::new()
+                        .id_salt(("flow-accept", c.ticket.id)).max_rect(button_rect));
+                    app.intent_accept_button(&mut action_ui, &s, c.ticket);
+                }
+                if response.hovered() {
+                    activity_runs.extend(run.map(|r| r.id));
+                }
+                if c.ticket.status == TicketState::IntegrationQueued {
+                    response.context_menu(|ui| {
+                        if design::button(ui, egui::Button::new(crate::tr!("Zu Sync")), design::offline(app.online)).clicked() {
+                            sync_project = Some(c.ticket.project_id);
+                            ui.close();
+                        }
+                    });
+                }
+                if response.clicked() {
+                    task = Some(c.ticket.id);
                 }
             }
         });
@@ -2248,18 +2276,18 @@ mod tests {
         s.tickets[0].state_changed_unix_ms = 302_000;
         state.observe("test", &s, true, 302_000);
         let id = s.tickets[0].id;
-        assert_eq!(state.position(id, Stage::Routing, Vec2::ZERO), Vec2::ZERO);
-        state.position(id, Stage::Execution, egui::vec2(100.0, 0.0));
+        assert_eq!(state.position(id, Stage::Routing, Vec2::ZERO, false), Vec2::ZERO);
+        state.position(id, Stage::Execution, egui::vec2(100.0, 0.0), false);
         state.observe("test", &s, true, 302_200);
-        let position = state.position(id, Stage::Execution, egui::vec2(100.0, 0.0));
+        let position = state.position(id, Stage::Execution, egui::vec2(100.0, 0.0), false);
         assert!(position.x > 0.0 && position.x < 100.0);
         state.observe("test", &s, false, 400_000);
         state.observe("test", &s, false, 900_000);
-        assert_eq!(state.position(id, Stage::Execution, egui::vec2(100.0, 0.0)), position);
+        assert_eq!(state.position(id, Stage::Execution, egui::vec2(100.0, 0.0), false), position);
         assert_eq!(flow_cards(&s, None).count(), 0);
         state.motion = false;
         assert_eq!(
-            state.position(id, Stage::Result, egui::vec2(400.0, 20.0)),
+            state.position(id, Stage::Result, egui::vec2(400.0, 20.0), false),
             egui::vec2(400.0, 20.0)
         );
     }
@@ -2328,6 +2356,63 @@ mod tests {
             },
             |ctx| app.draw_shell(ctx),
         )
+    }
+
+    #[test]
+    fn overview_phase_change_moves_the_card_and_reflows_both_lanes_together() {
+        use factory_protocol::desktop_reads::{ViewQuery, SCROLL_CAPABILITY};
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        let project = app.settings.project;
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(SCROLL_CAPABILITY.into());
+        snapshot.commands.clear();
+        snapshot.questions.clear();
+        let moving = &mut snapshot.tickets[0];
+        moving.status = TicketState::Backlog;
+        moving.execution_command = None;
+        let moving_id = moving.id;
+        let mut source = moving.clone();
+        source.id = TicketId::new();
+        source.priority -= 1;
+        let source_id = source.id;
+        let mut destination = source.clone();
+        destination.id = TicketId::new();
+        destination.status = TicketState::Validating;
+        let destination_id = destination.id;
+        snapshot.tickets.extend([source, destination]);
+        app.desktop_window = Some((ViewQuery { view: "overview".into(), project,
+            navigation_project: project, overview_project: project, ..Default::default() },
+            None, None, vec![], None));
+
+        let size = egui::vec2(1800.0, 1000.0);
+        let ctx = app.backend.context().clone();
+        let card_rect = |id| -> Rect {
+            ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap()
+        };
+        frame(&mut app, size, vec![]);
+        let before = [moving_id, source_id, destination_id].map(card_rect);
+
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Validating;
+        app.factory_flow.last_wall = Some(u64::MAX);
+        frame(&mut app, size, vec![]);
+        assert_eq!([moving_id, source_id, destination_id].map(card_rect).map(|r| r.min), before.map(|r| r.min));
+
+        app.factory_flow.clock += design::FLOW_TRANSITION_MS as u64 / 2;
+        app.factory_flow.last_wall = Some(u64::MAX);
+        frame(&mut app, size, vec![]);
+        let halfway = [moving_id, source_id, destination_id].map(card_rect);
+
+        app.factory_flow.clock += design::FLOW_TRANSITION_MS as u64 / 2;
+        app.factory_flow.last_wall = Some(u64::MAX);
+        frame(&mut app, size, vec![]);
+        let after = [moving_id, source_id, destination_id].map(card_rect);
+        assert_eq!(after[0].left(), before[2].left());
+        assert!(after[1].top() < before[1].top());
+        assert!(after[2].top() > before[2].top());
+        for i in 0..3 {
+            assert!(halfway[i].min.distance(before[i].min.lerp(after[i].min, 0.5)) < 0.1);
+        }
     }
 
     #[test]
