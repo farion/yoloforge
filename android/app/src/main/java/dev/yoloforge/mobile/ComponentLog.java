@@ -16,7 +16,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 
-/** Factory history and Android-only diagnostics for the current sign-in. */
+/** Factory history for the current sign-in and local diagnostics for this app run. */
 final class ComponentLog {
     static final String ALL="", GUI="GUI", FACTORY="Factory";
     private static final String RUNNER="runner:";
@@ -38,6 +38,13 @@ final class ComponentLog {
     private List<Entry> cachedEntries;
     private String cachedSelection;
     String selected=ALL;
+
+    ComponentLog(){ }
+
+    ComponentLog(ComponentLog previous){
+        gui.addAll(previous.gui);
+        guiSequence=previous.guiSequence;
+    }
 
     long before(){return before;}
     String latestPath(){return initialized?"/v1/events?after="+latest:"/v1/events/history";}

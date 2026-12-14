@@ -67,4 +67,19 @@ public class ComponentLogTest {
         assertSame(combined.get(1),log.entries().get(2));
         assertEquals(2,ComponentLog.indexOf(log.entries(),combined.get(1)));
     }
+
+    @Test public void changingSignInKeepsLocalNoticesButDropsPreviousFactoryHistory() throws JSONException {
+        ComponentLog old=new ComponentLog();
+        old.accept(page(4,event(4,100,true)),true);
+        old.gui("Factory-Verbindung unterbrochen");
+        ComponentLog log=new ComponentLog(old);
+        log.gui("Verbindung zur Factory hergestellt.");
+        assertEquals("/v1/events/history",log.latestPath());
+        assertEquals(0,log.before());
+        assertEquals(List.of("Verbindung zur Factory hergestellt.","Factory-Verbindung unterbrochen"),
+                log.entries().stream().map(ComponentLog.Entry::message).toList());
+        log.selected=ComponentLog.FACTORY;
+        assertTrue(log.entries().isEmpty());
+        assertFalse(log.sources().stream().anyMatch(source->source.key().startsWith("runner:")));
+    }
 }

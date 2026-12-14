@@ -201,13 +201,13 @@ final class Api {
         Object result=requestJson("GET",path,null);
         return result==JSONObject.NULL?null:(JSONObject)result;
     }
-    boolean healthy() throws Exception {
+    int healthStatus() throws Exception {
         int status=healthStatus("/v1/health");
         if(status==404 || status==405){
             // Older servers still observe authenticated requests on the client registry route.
-            return healthStatus("/v1/desktop/clients")==200;
+            return healthStatus("/v1/desktop/clients");
         }
-        return status==200;
+        return status;
     }
     private int healthStatus(String path) throws Exception {
         HttpURLConnection connection=open(path);

@@ -290,13 +290,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject previousRelease=output==null?null:output.data;
         String releaseProject=projectId;
         String overviewPath=releaseProject!=null&&new IntentFlow(cached).supports("project-releases-v1")?releasesPath(releaseProject):null;
-        if(!online){connecting=true;renderConnectionState();}
+        beginConnectionAttempt();
         worker.execute(()->{
             boolean reachable, internet=false;JSONObject notices=null, release=null, releases=null;String base="";
-            List<JSONObject> clients=null;
+            List<JSONObject> clients=null;String failure=null;
             try{
                 Api client=api();base=client.base;
-                reachable=client.healthy();internet=reachable&&FactoryRoute.internet(client.base);
+                int status=client.healthStatus();
+                reachable=status==200;internet=reachable&&FactoryRoute.internet(client.base);
+                if(!reachable)failure="HTTP "+status;
                 if(reachable&&topologyOpen)try{
                     if(new IntentFlow(cached).supports("desktop-presence-v1")){
                         JSONObject presence=client.request("GET","/v1/desktop/presence",null);
@@ -313,20 +315,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(reachable&&overviewPath!=null)try{releases=client.request("GET",overviewPath,null);}
                 catch(Exception e){android.util.Log.d("YoloForge","Release history unavailable",e);}
             }
-            catch(Exception e){reachable=false;}
+            catch(Exception e){reachable=false;failure=connectionFailureReason(e);}
             boolean result=reachable, viaInternet=internet;JSONObject notificationSnapshot=notices, observedRelease=release, observedReleases=releases;String endpoint=base;
-            List<JSONObject> observedClients=clients;
+            List<JSONObject> observedClients=clients;String reason=failure;
             ui(()->{
                 if(watch!=connectionWatch)return;
                 boolean reconciling=result&&reconcileDelivery(endpoint,!online);
                 if(started==generation&&topologyOpen)
                     infrastructureObservations.update(endpoint,notificationSnapshot,observedClients);
                 boolean changed=result!=online;
-                internetRoute=viaInternet;setOnline(result);
+                boolean restored=result&&wasConnected;
+                internetRoute=viaInternet;setOnline(result,reason);
                 if(result)refreshProjectSync();
                 if(changed){
-                    String notice=result?"Wieder mit Factory verbunden.":"Factory nicht erreichbar.";
-                    recordGuiLog(componentLog,notice);toast(notice);
+                    String notice=result?(restored?"Wieder mit Factory verbunden.":"Verbindung zur Factory hergestellt.")
+                            :"Factory nicht erreichbar.";
+                    toast(notice);
                     if(liveConversation!=null)liveConversation.connectionChanged();
                     if(result&&snapshot!=null&&connectionView!=null)loadConnectionAccess();
                 }
@@ -365,9 +369,31 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             toast((name.isEmpty()?"":name+": ")+"Release fehlgeschlagen. Details stehen im Release-Log.");
         }
     }
-    private void setOnline(boolean connected){
+    private boolean wasConnected;
+    private void beginConnectionAttempt(){
+        if(online||connecting)return;
+        connecting=true;
+        recordGuiLog(componentLog,"Verbindung zur Factory wird aufgebaut …");
+        renderConnectionState();
+    }
+    private static String connectionFailureReason(Exception failure){
+        if(failure instanceof Api.HttpFailure http)return "HTTP "+http.status;
+        if(failure instanceof IntentFlow.IncompatibleServer)return failure.getMessage();
+        return failure.getClass().getSimpleName();
+    }
+    private void setOnline(boolean connected){setOnline(connected,null);}
+    private void setOnline(boolean connected,String reason){
+        String entry=null;
+        if(connected&&!online){
+            entry=wasConnected?"Factory-Verbindung wiederhergestellt.":"Verbindung zur Factory hergestellt.";
+            wasConnected=true;
+        }else if(!connected&&(online||connecting)){
+            entry=(online?"Factory-Verbindung unterbrochen":"Factory-Verbindungsaufbau fehlgeschlagen")
+                    +(reason==null?".":": "+reason);
+        }
         online=connected;connecting=false;renderConnectionState();
         renderSyncIndicator();
+        if(entry!=null)recordGuiLog(componentLog,entry);
     }
     private boolean viaInternet(){return online&&internetRoute;}
     private String connectionStatus(){return online?"Verbunden":connecting?"Verbinde...":"Nicht verbunden";}
@@ -443,7 +469,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         attachmentPickerEditor=null;
         questionImagePicker=null;
         if(saveProjectDraft!=null){saveProjectDraft.run();saveProjectDraft=null;}
-        try{saveDraft();}catch(Exception e){android.widget.Toast.makeText(this,"Entwurf konnte nicht gespeichert werden",android.widget.Toast.LENGTH_LONG).show();}
+        try{saveDraft();}catch(Exception e){toast("Entwurf konnte nicht gespeichert werden");}
         composing=false;
         removeIntentAttachments=null;
         editTicket=null;editToken=null;editFiles=null;
@@ -1168,7 +1194,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         actionAvailability(loading,reason,null);
     }
     private void message(String value) { loading(false);if(value==null||!value.isEmpty())toast(value==null?"Verbindung fehlgeschlagen.":value); }
-    private void toast(String value) { if(value!=null && !value.isEmpty())Toast.makeText(this,value,Toast.LENGTH_LONG).show(); }
+    private void toast(String value) {
+        if(value==null||value.isEmpty())return;
+        ui(()->{
+            recordGuiLog(componentLog,value);
+            Toast.makeText(this,value,Toast.LENGTH_LONG).show();
+        });
+    }
     private interface Work { void run() throws Exception; }
     private void background(Work work) { int started=generation;worker.execute(()->{try {work.run();} catch(Exception e) {ui(()->{if(generation==started)message(e.getMessage());});}}); }
     private void ui(Runnable action) { runOnUiThread(()->{if(!isDestroyed()) action.run();}); }
@@ -1177,7 +1209,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String base=c.getString("base"),token=c.getString("token");
         if(activeApi==null||!base.equals(activeApiBase)||!token.equals(activeApiToken)){
             activeApiBase=base;activeApiToken=token;
-            activeApi=new Api(base,token,line->ui(()->recordGuiLog(componentLog,line)));
+            ComponentLog log=componentLog;
+            activeApi=new Api(base,token,line->ui(()->recordGuiLog(log,line)));
         }
         return activeApi;
     }
@@ -1196,7 +1229,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         connectionHandler.removeCallbacks(connectionProbe);
         if(foreground)connectionHandler.postDelayed(connectionProbe,10000);
         infrastructureObservations.clear();
-        componentLog=new ComponentLog();
+        componentLog=new ComponentLog(componentLog);
+        wasConnected=false;
         screen("Anmeldung");
         EditText endpoint=input("Factory-Adresse (HTTPS)",previousEndpoint,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText key=input("Zugangsschlüssel","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -1214,7 +1248,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             signInAttempt.active(true);
             signInAttempt.run();
         });
-        cancel.setOnClickListener(v->{if(signInAttempt!=null)signInAttempt.finish("");});
+        cancel.setOnClickListener(v->{if(signInAttempt!=null){
+            recordGuiLog(componentLog,"Factory-Verbindungsaufbau abgebrochen.");
+            signInAttempt.finish("");
+        }});
     }
     private final class SignInAttempt implements Runnable {
         final Api candidate;
@@ -1240,6 +1277,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         @Override public void run(){
             if(!foreground||reading||signInAttempt!=this)return;
             reading=true;show("Die Verbindung zur Factory wird aufgebaut …");
+            recordGuiLog(componentLog,"Verbindung zur Factory wird aufgebaut …");
             worker.execute(()->{
                 try{
                     JSONObject pending=vault.get("pending");
@@ -1262,6 +1300,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }catch(Exception failure){ui(()->{
                     if(signInAttempt!=this)return;
                     reading=false;
+                    recordGuiLog(componentLog,"Factory-Verbindungsaufbau fehlgeschlagen: "+connectionFailureReason(failure));
                     if(Api.retrySignIn(failure)){
                         show("Die Factory antwortet gerade nicht. Die Anmeldung wird automatisch wiederholt.");schedule(10000);
                     }else if(failure instanceof Api.HttpFailure http&&(http.status==401||http.status==403)){
@@ -1281,7 +1320,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void refresh(JSONObject verified,boolean fromEvent) {
         if(frame==null)screen("Verbinden");
-        if(!online){connecting=true;renderConnectionState();}
+        if(verified==null)beginConnectionAttempt();
         if(fromEvent)eventRefreshRunning=true;
         else loading("Der Factory-Stand wird gerade geladen.");
         int started=generation;
@@ -1298,9 +1337,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 ui(()->{
                     if(fromEvent)eventRefreshRunning=false;
                     if(generation!=started)return;
-                    if(failure instanceof IntentFlow.IncompatibleServer){loading(false);intentStateIncompatible=true;toast(failure.getMessage());return;}
+                    if(failure instanceof IntentFlow.IncompatibleServer){
+                        if(connecting)setOnline(false,connectionFailureReason(failure));
+                        loading(false);intentStateIncompatible=true;toast(failure.getMessage());return;
+                    }
                     if(fromEvent){snapshotDirty=true;return;} // The health check owns connection transitions.
-                    setOnline(false);
+                    setOnline(false,connectionFailureReason(failure));
                     if(failure instanceof Api.HttpFailure e && (e.status==401||e.status==403)){
                         login(activeApiBase==null?"":activeApiBase);toast("Zugang abgelehnt. Prüfe den Zugangsschlüssel.");return;
                     }
