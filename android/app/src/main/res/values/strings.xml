@@ -71,7 +71,10 @@
     <string name="open_code_compaction_manual">manuell</string>
     <string name="component_log_export">Log exportieren</string>
     <string name="component_log_export_anonymize">Anonymisieren</string>
-    <string name="component_log_export_details">Exportiert die geladenen Einträge der aktuellen Auswahl. Anonymisiert bleiben nur technische Kategorien. Der unveränderte Export kann sensible Daten enthalten.</string>
+    <string name="component_log_export_details">Exportiert die geladenen Einträge der aktuellen Auswahl.</string>
+    <string name="component_log_export_anonymized_hint">Nur technische Kategorien, ohne Freitext, Namen, IDs oder Zeitstempel.</string>
+    <string name="component_log_export_raw_warning">Der unveränderte Export kann sensible Daten enthalten.</string>
+    <string name="component_log_export_save">Speichern …</string>
     <string name="component_log_export_saved">Log gespeichert.</string>
     <string name="component_log_export_failed">Die Zieldatei konnte nicht geschrieben werden. Wähle einen anderen Speicherort.</string>
     <string name="component_log_export_picker_missing">Keine Dateiauswahl verfügbar. Aktiviere eine App zum Speichern von Dokumenten.</string>

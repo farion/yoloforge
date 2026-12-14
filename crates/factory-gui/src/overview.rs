@@ -2815,8 +2815,12 @@ mod tests {
             egui::Shape::Text(t) if t.galley.job.text == text => Some(t.visual_bounding_rect()),
             _ => None,
         });
-        let rendered = |app: &App| app.backend.context().data_mut(|d|
-            d.remove_temp::<Rect>(egui::Id::new(("test-flow-task", oldest))).is_some());
+        let rendered = |app: &App| app.backend.context().data_mut(|d| {
+            let id = egui::Id::new(("test-flow-task", oldest));
+            let present = d.get_temp::<Rect>(id).is_some();
+            d.remove::<Rect>(id);
+            present
+        });
         let output = frame(&mut app, size, vec![]);
         assert!(text_rect(&output, "Warten auf Abnahme (20)").is_some());
         assert!(rendered(&app));

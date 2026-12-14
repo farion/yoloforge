@@ -1,10 +1,10 @@
 {
   "Log exportieren": ["Log exportieren", "Export log"],
   "Exportiert die geladenen Einträge der aktuellen Auswahl.": ["Exportiert die geladenen Einträge der aktuellen Auswahl.", "Exports the loaded entries in the current selection."],
-  "Anonymisiert exportieren": ["Anonymisiert exportieren", "Export anonymized"],
+  "Anonymisieren": ["Anonymisieren", "Anonymize"],
+  "Speichern …": ["Speichern …", "Save…"],
   "Nur technische Kategorien, ohne Freitext, Namen, IDs oder Zeitstempel.": ["Nur technische Kategorien, ohne Freitext, Namen, IDs oder Zeitstempel.", "Technical categories only, without free text, names, IDs, or timestamps."],
-  "Unverändert exportieren": ["Unverändert exportieren", "Export unchanged"],
-  "Kann sensible Daten enthalten.": ["Kann sensible Daten enthalten.", "May contain sensitive data."],
+  "Der unveränderte Export kann sensible Daten enthalten.": ["Der unveränderte Export kann sensible Daten enthalten.", "The unchanged export may contain sensitive data."],
   "Log konnte nicht gespeichert werden: {error}": ["Log konnte nicht gespeichert werden: {error}", "Could not save log: {error}"],
   "Werte und Secrets": ["Werte und Secrets", "Values and Secrets"],
   "Werte und Secrets konnten nicht geladen werden.": ["Werte und Secrets konnten nicht geladen werden.", "Could not load Values and Secrets."],

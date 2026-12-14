@@ -3976,12 +3976,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         anonymize.setText(R.string.component_log_export_anonymize);
         anonymize.setChecked(true);
         LinearLayout options=new LinearLayout(this);
+        options.setOrientation(LinearLayout.VERTICAL);
         options.setPaddingRelative(dp(24),dp(8),dp(24),0);
         options.addView(anonymize,new LinearLayout.LayoutParams(-1,-2));
+        TextView hint=new TextView(this);
+        hint.setText(R.string.component_log_export_anonymized_hint);
+        options.addView(hint,new LinearLayout.LayoutParams(-1,-2));
+        anonymize.setOnCheckedChangeListener((box,checked)->hint.setText(checked
+            ?R.string.component_log_export_anonymized_hint:R.string.component_log_export_raw_warning));
         new AlertDialog.Builder(this).setTitle(R.string.component_log_export)
             .setMessage(R.string.component_log_export_details).setView(options)
             .setNegativeButton(android.R.string.cancel,null)
-            .setPositiveButton(R.string.component_log_export,(dialog,which)->{
+            .setPositiveButton(R.string.component_log_export_save,(dialog,which)->{
                 pendingLogExport=componentLog.export(anonymize.isChecked());
                 try{
                     startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)

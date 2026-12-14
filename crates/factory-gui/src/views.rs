@@ -2217,25 +2217,13 @@ impl App {
             runners.entry(*id).or_insert_with(|| id.to_string());
         }
         let source_name = |source| log_source_name(&runners, source);
-        let mut export = None;
-        ui.horizontal(|ui| {
-            ui.menu_button(crate::tr!("Log exportieren"), |ui| {
-                ui.label(crate::tr!("Exportiert die geladenen Einträge der aktuellen Auswahl."));
-                if ui.button(crate::tr!("Anonymisiert exportieren"))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-                {
-                    export = Some(true);
-                    ui.close();
-                }
-                ui.small(crate::tr!("Nur technische Kategorien, ohne Freitext, Namen, IDs oder Zeitstempel."));
-                if ui.button(crate::tr!("Unverändert exportieren"))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-                {
-                    export = Some(false);
-                    ui.close();
-                }
-                ui.small(crate::tr!("Kann sensible Daten enthalten."));
-            }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let filters_inline = ui.horizontal(|ui| {
+            let export = design::button(ui, egui::Button::new(crate::tr!("Log exportieren")), None);
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-log-export-open"), export.rect));
+            if export.clicked() {
+                self.log_export_options = Some(true);
+            }
             if self.log_source != Some(LogSource::Gui) && self.event_before.is_some()
                 && design::button(ui, egui::Button::new(crate::tr!("Ältere Einträge laden")), design::offline(self.online)
                     .or(self.events_loading.then_some(crate::tr!("Ältere Einträge werden gerade geladen.")))).clicked()
@@ -2243,40 +2231,16 @@ impl App {
                 self.events_loading = true;
                 self.backend.history(self.event_before);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let source_filter = egui::ComboBox::from_id_salt("log-source")
-                    .selected_text(self.log_source.map_or_else(|| crate::tr!("Alle Komponenten").into(), &source_name))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.log_source, None, crate::tr!("Alle Komponenten"));
-                        for source in [LogSource::Gui, LogSource::Factory].into_iter()
-                            .chain(runners.keys().copied().map(LogSource::Runner))
-                        {
-                            let response = ui.selectable_value(&mut self.log_source, Some(source), source_name(source));
-                            #[cfg(test)]
-                            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-log-source-option", source)), response.rect));
-                            let _ = response;
-                        }
-                    });
-                #[cfg(test)]
-                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-log-source-filter"), source_filter.response.rect));
-                let _ = source_filter;
-                let severity_filter = egui::ComboBox::from_id_salt("log-severity")
-                    .width(85.0)
-                    .selected_text(self.log_severity.label())
-                    .show_ui(ui, |ui| {
-                        for level in crate::diagnostics::Severity::ALL {
-                            let response = ui.selectable_value(&mut self.log_severity, level, level.label());
-                            #[cfg(test)]
-                            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-log-severity-option", level)), response.rect));
-                            let _ = response;
-                        }
-                    });
-                #[cfg(test)]
-                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-log-severity-filter"), severity_filter.response.rect));
-                severity_filter.response.on_hover_text(crate::tr!("Zeigt diese Severity und alle höheren Stufen."));
-                ui.label(crate::tr!("Severity"));
-            });
-        });
+            // Wrap the filters as a group rather than overlapping the actions.
+            let fits = ui.available_width() >= 410.0;
+            if fits {
+                self.log_filters(ui, &runners);
+            }
+            fits
+        }).inner;
+        if !filters_inline {
+            ui.horizontal(|ui| self.log_filters(ui, &runners));
+        }
         use crate::{diagnostics::Severity, log_view::Row};
         let mut rows: Vec<_> = self.action_errors.iter()
             .map(|(time, message)| Row::message(*time, LogSource::Gui, Severity::Error, message.clone().into())).collect();
@@ -2294,9 +2258,46 @@ impl App {
             ui.style_mut().override_font_id = Some(egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE));
             self.log_view.show(ui, &source_name);
         });
-        if let Some(anonymized) = export {
+        if let Some(anonymized) = log_export_dialog(ui.ctx(), &mut self.log_export_options) {
             self.backend.save_log(self.log_view.export_rows(), anonymized, move |source| log_source_name(&runners, source));
         }
+    }
+
+    fn log_filters(&mut self, ui: &mut egui::Ui, runners: &BTreeMap<RunnerId, String>) {
+        let source_name = |source| log_source_name(runners, source);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let source_filter = egui::ComboBox::from_id_salt("log-source")
+                .selected_text(self.log_source.map_or_else(|| crate::tr!("Alle Komponenten").into(), &source_name))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.log_source, None, crate::tr!("Alle Komponenten"));
+                    for source in [LogSource::Gui, LogSource::Factory].into_iter()
+                        .chain(runners.keys().copied().map(LogSource::Runner))
+                    {
+                        let response = ui.selectable_value(&mut self.log_source, Some(source), source_name(source));
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-log-source-option", source)), response.rect));
+                        let _ = response;
+                    }
+                });
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-log-source-filter"), source_filter.response.rect));
+            let _ = source_filter;
+            let severity_filter = egui::ComboBox::from_id_salt("log-severity")
+                .width(85.0)
+                .selected_text(self.log_severity.label())
+                .show_ui(ui, |ui| {
+                    for level in crate::diagnostics::Severity::ALL {
+                        let response = ui.selectable_value(&mut self.log_severity, level, level.label());
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-log-severity-option", level)), response.rect));
+                        let _ = response;
+                    }
+                });
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-log-severity-filter"), severity_filter.response.rect));
+            severity_filter.response.on_hover_text(crate::tr!("Zeigt diese Severity und alle höheren Stufen."));
+            ui.label(crate::tr!("Severity"));
+        });
     }
     fn session_sidebar(&mut self, ctx: &egui::Context) {
         let index = self.active_tab - 1;
@@ -4317,6 +4318,60 @@ pub(crate) enum LogSource {
     Runner(RunnerId),
 }
 
+fn log_export_dialog(ctx: &egui::Context, options: &mut Option<bool>) -> Option<bool> {
+    let anonymized = options.as_mut()?;
+    let viewport = ctx.content_rect();
+    let size = design::dialog_content_size(viewport.size());
+    let id = egui::Id::new("log-export");
+    let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
+    let modal = egui::Modal::new(id)
+        .area(egui::Modal::default_area(id).constrain_to(viewport.shrink(design::DIALOG_OUTER_GAP)))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(size.x.min(400.0));
+            let close = design::dialog_header(ui, crate::tr!("Log exportieren"));
+            let body_height = (size.y - ui.min_rect().height() - 82.0).max(24.0);
+            egui::ScrollArea::vertical()
+                .max_height(body_height)
+                .min_scrolled_height(0.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.add(egui::Label::new(crate::tr!("Exportiert die geladenen Einträge der aktuellen Auswahl.")).wrap());
+                    let _choice = ui.checkbox(anonymized, crate::tr!("Anonymisieren"))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let (hint, color) = if *anonymized {
+                        (crate::tr!("Nur technische Kategorien, ohne Freitext, Namen, IDs oder Zeitstempel."), MUTED)
+                    } else {
+                        (crate::tr!("Der unveränderte Export kann sensible Daten enthalten."), AMBER)
+                    };
+                    let _hint = ui.add(egui::Label::new(RichText::new(hint).color(color)).wrap());
+                    #[cfg(test)]
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-log-export-options"), (_choice.rect, _hint.rect)));
+                });
+            ui.separator();
+            let (save, cancel) = design::dialog_footer(ui, |ui| {
+                let save = design::accent_button(ui, egui::Button::new(crate::tr!("Speichern …")), None, BLUE.gamma_multiply(0.7));
+                let cancel = design::button(ui, egui::Button::new(crate::tr!("Abbrechen")), None);
+                (save, cancel)
+            });
+            #[cfg(test)]
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-log-export-actions"), (save.rect, cancel.rect)));
+            (save.clicked(), close.clicked() || cancel.clicked())
+        });
+    #[cfg(test)]
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-log-export-modal"), modal.response.rect));
+    let (save, dismiss) = modal.inner;
+    if dismiss || modal.should_close() {
+        *options = None;
+        None
+    } else if save {
+        options.take()
+    } else {
+        None
+    }
+}
+
 fn log_source_name(runners: &std::collections::BTreeMap<RunnerId, String>, source: LogSource) -> String {
     match source {
         LogSource::Gui => "GUI".into(),
@@ -4508,6 +4563,73 @@ mod tests {
             ("ERROR", crate::tr!("Verbindung zur Factory fehlgeschlagen.")),
         ] {
             assert!(text.iter().any(|line| line.contains(&format!("[{level}]  [GUI]")) && line.contains(message)), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn log_export_button_opens_a_compact_dialog_with_a_safe_default_each_time() {
+        for size in [egui::vec2(420.0, 360.0), egui::vec2(1200.0, 900.0)] {
+            let mut app = crate::tests::fixture();
+            let ctx = app.backend.context().clone();
+            crate::app::configure_style(&ctx);
+            let draw = |app: &mut App, events| {
+                ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.log_contents(ui));
+                })
+            };
+            let rect = |name| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+            let click = |rect: egui::Rect| crate::tests::click_events(rect.center());
+            for _ in 0..3 {
+                let _ = draw(&mut app, vec![]);
+            }
+            let _ = draw(&mut app, click(rect("test-log-export-open")));
+            assert_eq!(app.log_export_options, Some(true), "viewport: {size:?}");
+            let _ = draw(&mut app, vec![]);
+            let modal = rect("test-log-export-modal");
+            assert!(ctx.content_rect().shrink(30.0).contains_rect(modal), "{modal:?}");
+            assert!(modal.width() <= 450.0 && modal.height() < 300.0, "{modal:?}");
+            let (choice, hint) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-log-export-options"))).unwrap();
+            let (save, cancel) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-log-export-actions"))).unwrap();
+            assert!((12.0..48.0).contains(&(save.top() - hint.bottom())), "{hint:?} {save:?}");
+            assert!(save.left() > cancel.right());
+            let warning = draw(&mut app, click(choice));
+            assert_eq!(app.log_export_options, Some(false));
+            let mut text = vec![];
+            for shape in warning.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            assert!(text.iter().any(|label| label == crate::tr!("Der unveränderte Export kann sensible Daten enthalten.")), "{text:?}");
+            let _ = draw(&mut app, vec![]);
+            let (_, cancel) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-log-export-actions"))).unwrap();
+            let _ = draw(&mut app, click(cancel));
+            assert_eq!(app.log_export_options, None);
+            let _ = draw(&mut app, vec![]);
+            let _ = draw(&mut app, click(rect("test-log-export-open")));
+            assert_eq!(app.log_export_options, Some(true));
+        }
+    }
+
+    #[test]
+    fn log_export_dialog_submits_the_selected_mode_only_on_save() {
+        for anonymized in [true, false] {
+            let ctx = egui::Context::default();
+            let mut options = Some(anonymized);
+            let mut draw = |events| {
+                let mut export = None;
+                let _ = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                    events,
+                    ..Default::default()
+                }, |ctx| export = log_export_dialog(ctx, &mut options));
+                export
+            };
+            assert_eq!(draw(vec![]), None);
+            assert_eq!(draw(vec![]), None);
+            let (save, _) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-log-export-actions"))).unwrap();
+            assert_eq!(draw(crate::tests::click_events(save.center())), Some(anonymized));
+            assert_eq!(draw(vec![]), None);
         }
     }
 
