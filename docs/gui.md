@@ -91,7 +91,8 @@ höchstens 5 s) und gibt ihn an Server, Runner und OpenCode weiter; so finden
 Agenten und Claude Agent Werkzeuge wie `claude` in `~/.local/bin` oder Homebrew.
 Aus einem Terminal gestartet bleibt dessen `PATH` unverändert. Gelingt die Abfrage
 nicht (etwa mit tcsh, dessen Syntax abweicht), gilt der kurze `PATH` von macOS. Das
-Factory-eigene OpenCode sucht Werkzeuge weiter in einem festen `PATH`; bereits
+Factory-eigene OpenCode sucht Werkzeuge weiter in einem festen `PATH`, außer mit
+`--claude-agent-config-dir`; bereits
 laufende Runner übernehmen den neuen `PATH` erst nach einem Neustart.
 
 Der lokale Start verwendet einen eigenen Datenbestand im lokalen
