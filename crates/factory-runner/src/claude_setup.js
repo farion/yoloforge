@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import os from "node:os"
@@ -91,7 +91,10 @@ const shell = hook => process.platform !== "win32" || (hook.shell !== "powershel
 // shortcut: the runner stops OpenCode with SIGKILL, which leaves a running hook behind; needs SIGTERM there to fix.
 const running = new Set()
 function stop(child) {
-  try { process.platform === "win32" ? child.kill() : process.kill(-child.pid, "SIGKILL") } catch {}
+  // Windows has no process groups: killing only the shell would leave the hook itself running.
+  if (process.platform === "win32") {
+    if (child.pid) spawnSync(`${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\taskkill.exe`, ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", windowsHide: true, timeout: 10_000 })
+  } else try { process.kill(-child.pid, "SIGKILL") } catch {}
 }
 process.on("exit", () => running.forEach(stop))
 
@@ -105,6 +108,8 @@ function run(hook, input, env) {
     const finish = code => { clearTimeout(timer); running.delete(child); resolve({ code, truncated, ...output }) }
     const timer = setTimeout(() => {
       stop(child)
+      child.stdout.destroy()
+      child.stderr.destroy()
       finish(null)
     }, (Number(hook.timeout) > 0 ? Number(hook.timeout) : 600) * 1000)
     for (const name of ["stdout", "stderr"]) child[name].setEncoding("utf8").on("data", data => {

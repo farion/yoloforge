@@ -7,7 +7,8 @@ import { test } from "node:test"
 
 test("the user's Claude Code hooks apply without bypassing shell rules", async t => {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), "factory-claude-setup-")))
-  t.after(() => rm(tmp, { recursive: true, force: true }))
+  // On Windows this also fails when a timed-out hook is still running in the folder.
+  t.after(() => rm(tmp, { recursive: true, force: true, maxRetries: 10 }))
   const config = path.join(tmp, ".claude")
   await mkdir(config)
   const script = await readFile(new URL("../src/claude_setup.js", import.meta.url), "utf8")
