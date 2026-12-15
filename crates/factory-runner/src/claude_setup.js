@@ -36,21 +36,6 @@ function matches(matcher, name) {
   try { return new RegExp(matcher, "u").test(name) } catch { return false }
 }
 
-async function memory(file, home, seen = new Set()) {
-  if (seen.has(file) || seen.size >= 50) return ""
-  seen.add(file)
-  const source = await readFile(file, "utf8").catch(error => {
-    if (!["ENOENT", "EISDIR", "EACCES"].includes(error.code)) throw error
-    return ""
-  })
-  const parts = [source]
-  // shortcut: only imports on their own line, parse inline ones when someone needs them
-  for (const [, target] of source.replace(/^```[\s\S]*?^```/gmu, "").matchAll(/^@(\S+)\s*$/gmu)) {
-    parts.push(await memory(target.startsWith("~/") ? path.join(home, target.slice(2)) : path.resolve(path.dirname(file), target), home, seen))
-  }
-  return parts.filter(Boolean).join("\n\n")
-}
-
 function run(hook, input, env) {
   return new Promise(resolve => {
     const child = spawn(hook.command, { cwd: input.cwd, env, shell: true, windowsHide: true, detached: process.platform !== "win32" })
@@ -149,11 +134,6 @@ export default Plugin.define({
       if (!text) return
       const content = typeof event.result.content === "string" ? [{ type: "text", text: event.result.content }] : event.result.content ?? []
       event.result = { ...event.result, content: [...content, { type: "text", text }] }
-    })
-
-    const instructions = await memory(path.join(config, "CLAUDE.md"), home)
-    if (instructions.trim()) await ctx.session.hook("context", event => {
-      event.system.push({ type: "text", text: `The user's global instructions from Claude Code:\n\n${instructions}` })
     })
   },
 })

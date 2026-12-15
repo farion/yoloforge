@@ -191,7 +191,7 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    Berechtigungsregel einzelne Shell-Befehle verbietet oder nachfragt, weil sie
    den umgeschriebenen Befehl sonst nicht mehr erkennen würde. Nicht übernommen
    werden MCPs, Plugins, andere Hook-Ereignisse und -Typen als `command` und Regeln aus
-   `permissions`. Änderungen an den Dateien gelten nach einem Runner-Neustart.
+   `permissions`. Geänderte Hooks gelten nach einem Runner-Neustart.
 2. Der Runner verknüpft Claude Agent in seinem OpenCode beim Start selbst mit
    dieser bestehenden Anmeldung (`connect/external`, Methode „Claude Code login“,
    wie `/connect` → **Claude Agent**), aber nur, wenn `claude_agent_config_dir`

@@ -5,7 +5,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { test } from "node:test"
 
-test("the user's Claude Code hooks and global instructions apply without bypassing shell rules", async t => {
+test("the user's Claude Code hooks apply without bypassing shell rules", async t => {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), "factory-claude-setup-")))
   t.after(() => rm(tmp, { recursive: true, force: true }))
   const config = path.join(tmp, ".claude")
@@ -13,9 +13,6 @@ test("the user's Claude Code hooks and global instructions apply without bypassi
   const script = await readFile(new URL("../src/claude_setup.js", import.meta.url), "utf8")
   await writeFile(path.join(tmp, "index.mjs"), script.replace('import { Plugin } from "@opencode/plugin"', "const Plugin = { define: value => value }"))
   await writeFile(path.join(tmp, "source.json"), JSON.stringify({ config, home: tmp }))
-  await writeFile(path.join(config, "CLAUDE.md"), "GLOBAL\n@RTK.md\n@missing.md\n```\n@SECRET.md\n```\n")
-  await writeFile(path.join(config, "RTK.md"), "IMPORTED\n@CLAUDE.md\n")
-  await writeFile(path.join(config, "SECRET.md"), "NOT IMPORTED")
   const hook = path.join(tmp, "hook.mjs")
   await writeFile(hook, `
     let text = ""; for await (const part of process.stdin) text += part
@@ -53,13 +50,8 @@ test("the user's Claude Code hooks and global instructions apply without bypassi
   const hooks = {}
   const register = (name, fn) => { hooks[name] = fn }
   const { default: { setup } } = await import(pathToFileURL(path.join(tmp, "index.mjs")))
-  await setup({ location: { directory: tmp }, tool: { hook: register }, session: { hook: register, get: async () => ({ permissions: sessionRules }) },
+  await setup({ location: { directory: tmp }, tool: { hook: register }, session: { get: async () => ({ permissions: sessionRules }) },
     agent: { get: async () => ({ data: { permissions: agentRules } }) } })
-
-  const system = []
-  hooks.context({ system })
-  assert.match(system[0].text, /GLOBAL[\s\S]*IMPORTED/u)
-  assert.doesNotMatch(system[0].text, /NOT IMPORTED/u)
 
   const before = (tool, input, id = "call") => {
     const event = { tool, input, id, sessionID: "ses" }

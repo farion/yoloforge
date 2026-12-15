@@ -506,10 +506,24 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str, loc
         }
     }
     content["plugins"].as_array_mut().unwrap().push(serde_json::json!(cache_plugin));
+    let instructions = output.with_file_name("AGENTS.md");
+    let ours = fs::read(&instructions).map(|text| text.starts_with(CLAUDE_INSTRUCTIONS.as_bytes()));
     if settings.claude_code_setup {
         let claude = settings.claude_agent_config_dir.as_deref()
             .context("claude_code_setup requires claude_agent_config_dir")?;
         content["plugins"].as_array_mut().unwrap().push(serde_json::json!(write_claude_setup(output, claude)?));
+        // OpenCode reads its global AGENTS.md for every provider; Claude Agent ignores plugin system text.
+        let text = claude_instructions(&claude.join("CLAUDE.md"), &user_home()?, &mut Vec::new());
+        if matches!(ours, Ok(false)) {
+            eprintln!("{} is not managed by YoloForge; the global CLAUDE.md is not loaded", instructions.display());
+        } else {
+            let text = format!("{CLAUDE_INSTRUCTIONS}\n{text}");
+            if !fs::read(&instructions).is_ok_and(|current| current == text.as_bytes()) {
+                replace_private(&instructions, text.as_bytes())?;
+            }
+        }
+    } else if matches!(ours, Ok(true)) {
+        fs::remove_file(&instructions)?;
     }
     let content = serde_json::to_vec(&content)?;
     if fs::read(output).is_ok_and(|existing| existing == content) {
@@ -518,9 +532,39 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str, loc
     replace_private(output, &content)
 }
 
+const CLAUDE_INSTRUCTIONS: &str = "<!-- YoloForge: copied from the user's global CLAUDE.md -->";
+
+fn user_home() -> Result<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+        .context("Claude Code setup requires a home directory")
+}
+
+/// CLAUDE.md followed by its `@` imports.
+/// shortcut: only imports on their own line, parse inline ones when someone needs them
+fn claude_instructions(file: &Path, home: &Path, seen: &mut Vec<PathBuf>) -> String {
+    if seen.len() >= 50 || seen.iter().any(|path| path == file) { return String::new(); }
+    seen.push(file.to_path_buf());
+    let mut text = fs::read_to_string(file).unwrap_or_default();
+    let mut code = false;
+    let mut imports = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("```") { code = !code; }
+        let Some(import) = line.strip_prefix('@').map(str::trim_end).filter(|import| !code
+            && !import.is_empty() && !import.contains(char::is_whitespace)) else { continue };
+        imports.push(match import.strip_prefix("~/") {
+            Some(path) => home.join(path),
+            None => file.with_file_name(import),
+        });
+    }
+    for import in imports {
+        text.push_str("\n\n");
+        text.push_str(&claude_instructions(&import, home, seen));
+    }
+    text
+}
+
 fn write_claude_setup(output: &Path, claude: &Path) -> Result<PathBuf> {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
-        .context("Claude Code setup requires a home directory")?;
+    let home = user_home()?;
     let plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-claude-setup"))?;
     let source = serde_json::to_vec(&serde_json::json!({"config": claude, "home": home}))?;
     for (name, bytes) in [
@@ -548,8 +592,26 @@ async fn claude_setup_plugin_needs_its_own_opt_in() {
     settings.claude_code_setup = true;
     write_config(&settings, &output, "http://127.0.0.1:1", true).await.unwrap();
     assert!(plugins().contains("yoloforge-claude-setup"));
+    fs::create_dir(&claude).unwrap();
+    fs::write(claude.join("CLAUDE.md"), "GLOBAL\n@RTK.md\n@missing.md\n```\n@SECRET.md\n```\n").unwrap();
+    fs::write(claude.join("RTK.md"), "IMPORTED\n@CLAUDE.md\n").unwrap();
+    fs::write(claude.join("SECRET.md"), "NOT IMPORTED").unwrap();
+    write_config(&settings, &output, "http://127.0.0.1:1", true).await.unwrap();
+    let instructions = directory.path().join("AGENTS.md");
+    let text = fs::read_to_string(&instructions).unwrap();
+    assert_eq!((text.matches("GLOBAL").count(), text.matches("IMPORTED").count()), (1, 1));
     let source: Value = serde_json::from_slice(&fs::read(directory.path().join("yoloforge-claude-setup/source.json")).unwrap()).unwrap();
     assert_eq!(source["config"], serde_json::json!(claude));
+    settings.claude_code_setup = false;
+    write_config(&settings, &output, "http://127.0.0.1:1", true).await.unwrap();
+    assert!(!instructions.exists());
+    fs::write(&instructions, "operator").unwrap();
+    for enabled in [true, false] {
+        settings.claude_code_setup = enabled;
+        write_config(&settings, &output, "http://127.0.0.1:1", true).await.unwrap();
+        assert_eq!(fs::read_to_string(&instructions).unwrap(), "operator");
+    }
+    settings.claude_code_setup = true;
     settings.claude_agent_config_dir = None;
     assert!(write_config(&settings, &output, "http://127.0.0.1:1", true).await.is_err());
 }
