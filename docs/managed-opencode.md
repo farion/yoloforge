@@ -149,6 +149,24 @@ nicht den Factory-Zugang **Anthropic (Claude)**. OpenCode startet Claude Code
 für Modellaufrufe und verwaltet weiterhin Sessions, Tools und Freigaben.
 YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
 
+**Kurzanleitung für die Desktop-App.** Voraussetzungen: Claude Code ist installiert
+und angemeldet (`claude auth login`), und du hast einen Admin-Zugang zur Factory.
+
+1. **Infrastructure:** einen lokalen Runner starten und warten, bis er verbunden ist.
+   Die **Lokale Factory** bringt bereits einen mit.
+2. **Factory-Einstellungen → Modell-Anbieter → Claude Agent (OpenCode) → Hinzufügen:**
+   Namen eingeben, den Runner auswählen und **Bestehende Claude-Code-Anmeldung für
+   diesen Runner freigeben** anklicken. Der Runner startet neu; bis die Modelle
+   erscheinen, kann es eine Minute dauern. Danach den Zugang hinzufügen.
+3. Optional, für die eigene globale `CLAUDE.md` und Hooks wie rtk: unter
+   **Infrastructure** den runden Neustart-Button des Runners anklicken, den Haken
+   **Meine Claude-Code-Einrichtung verwenden** setzen und bestätigen.
+4. **Factory-Einstellungen → Default-Modelle → Agenten Overrides:** die
+   Claude-Modelle je Agent auswählen und speichern.
+
+Nur freigeben, wenn ausschließlich du diesem Runner Aufträge gibst: Sie laufen
+über dein Claude-Abo. Einzelheiten und Runner ohne Desktop-App:
+
 1. Auf dem lokalen Runner Claude Code ab Version 2.1.248 installieren und in
    den `PATH` des OpenCode-Dienstes aufnehmen. Unter dessen Benutzerkonto
    selbst anmelden. Bei einem verwalteten Runner das absolute Verzeichnis der

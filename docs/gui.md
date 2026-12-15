@@ -127,7 +127,8 @@ nach einer ausdrücklichen Freigabe (`claude_agent_config_dir` in seiner
 Agent (OpenCode) hinzufügen** dafür **Bestehende Claude-Code-Anmeldung für
 diesen Runner freigeben** an; der Button startet den Runner neu und trägt dabei
 nur den Ordner der bestehenden Claude-Code-Anmeldung ein. Nur freigeben, wenn
-ausschließlich du diesem Runner Aufträge gibst. Schritte:
+ausschließlich du diesem Runner Aufträge gibst. Kurzanleitung, auch für die
+eigene globale `CLAUDE.md` und Hooks:
 [Claude Agent einrichten](managed-opencode.md#claude-agent-einrichten).
 
 Die GUI speichert die Zuordnung unter
