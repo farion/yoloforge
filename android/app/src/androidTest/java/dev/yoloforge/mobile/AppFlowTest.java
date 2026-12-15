@@ -1037,6 +1037,46 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void syncStatusUpdatesKeepTheScreenAndViewportAttached() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false)).put("boot_id","sync-boot");
+            sample.getJSONArray("server_capabilities").put(ProjectSync.STATUS_CAPABILITY).put(ProjectSync.CAPABILITY);
+            sample.getJSONArray("projects").getJSONObject(0).put("_metadata",true);
+            JSONObject status=new JSONObject().put("boot_id","sync-boot")
+                .put("state",new JSONObject().put("head","a".repeat(40)));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            factory.reply("GET /v1/projects/demo/sync-status?compare=false",200,status.toString());
+            factory.reply("GET /v1/projects/demo/sync-status?compare=true",200,status.toString());
+            click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");
+            click("Synchronisierung");waitLabel("Projektstand");
+            instrument.runOnMainSync(()->{
+                try {
+                    var type=MainActivity.class;
+                    var generation=type.getDeclaredField("generation");generation.setAccessible(true);
+                    var body=type.getDeclaredField("pageBody");body.setAccessible(true);
+                    var snapshot=type.getDeclaredField("snapshot");snapshot.setAccessible(true);
+                    var render=type.getDeclaredMethod("renderProjectSync");render.setAccessible(true);
+                    var section=type.getDeclaredMethod("projectSync");section.setAccessible(true);
+                    int before=generation.getInt(activity);
+                    Object viewport=body.get(activity);
+                    View root=((ViewGroup)activity.findViewById(android.R.id.content)).getChildAt(0);
+                    // A fresh metadata event and a sync-status reply must both
+                    // update this screen, not navigate through "Projekt laden".
+                    ((JSONObject)snapshot.get(activity)).getJSONArray("projects").getJSONObject(0).put("_metadata",true);
+                    render.invoke(activity);
+                    section.invoke(activity);
+                    assertEquals(before,generation.getInt(activity));
+                    assertSame(viewport,body.get(activity));
+                    assertSame(root,((ViewGroup)activity.findViewById(android.R.id.content)).getChildAt(0));
+                    assertTrue(((View)viewport).isAttachedToWindow());
+                } catch (ReflectiveOperationException|org.json.JSONException failure) {
+                    throw new AssertionError(failure);
+                }
+            });
+            assertEquals(0,factory.count("GET /v1/projects/demo"));
+        });
+    }
+
     private void waitForDetach(View view)throws Exception{
         long deadline=SystemClock.uptimeMillis()+5000;
         boolean[] detached={false};
