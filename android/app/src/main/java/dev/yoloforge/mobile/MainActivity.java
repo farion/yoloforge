@@ -150,7 +150,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private volatile ComponentLog componentLog=new ComponentLog();
     private static final int CREATE_LOG_DOCUMENT=17;
     private final Map<Integer,androidx.activity.result.ActivityResultLauncher<Intent>> documentPickers=new HashMap<>();
-    private ComponentLog.Export pendingLogExport;
+    public static final class LogExportState extends androidx.lifecycle.ViewModel {
+        ComponentLog.Export pending;
+    }
+    private LogExportState logExportState;
+    private androidx.activity.result.ActivityResultLauncher<String> notificationPermission;
     private ComponentLogView logView;
     private boolean logLoading;
     private final android.os.Handler connectionHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -212,17 +216,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         super.onSaveInstanceState(state);
     }
 
-    @Override public Object onRetainCustomNonConfigurationInstance(){return pendingLogExport;}
-
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved); vault = new Vault(this);
+        logExportState=new androidx.lifecycle.ViewModelProvider(this).get(LogExportState.class);
+        notificationPermission=registerForActivityResult(
+            new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+            granted->{if(granted)startNotifications();});
         for(int request:new int[]{11,12,14,15,16,CREATE_LOG_DOCUMENT}){
             documentPickers.put(request,registerForActivityResult(
                 new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
                 result->documentResult(request,result.getResultCode(),result.getData())));
         }
-        // Retain across rotation, but don't persist the raw log in instance state.
-        pendingLogExport=(ComponentLog.Export)getLastCustomNonConfigurationInstance();
+        // The ViewModel retains exports across rotation without persisting raw logs.
         getOnBackPressedDispatcher().addCallback(this,detailNavigation);
         getOnBackPressedDispatcher().addCallback(this,drawerBack);
         if(saved!=null){restoreBase=saved.getString("factory");selectProject(saved.getString("project"));restoreCompose=saved.getBoolean("compose");archiveCommand=saved.getString("archive");archiveAfter=saved.getLong("archiveAfter");if(saved.containsKey("archiveRevision"))archiveRevision=saved.getLong("archiveRevision");}
@@ -516,13 +521,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         generation++;
         screenTitle=title;closeFlyout();
         frame=new FrameLayout(this);frame.setBackgroundColor(PANEL);
-        frame.setOnApplyWindowInsetsListener((v,insets)->{
-            if(android.os.Build.VERSION.SDK_INT>=30){
-                var edges=insets.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout()|android.view.WindowInsets.Type.ime());
-                v.setPadding(edges.left,edges.top,edges.right,edges.bottom);
-            }else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
-            return insets;
-        });
+        applyWindowInsets(frame);
         surface=new LinearLayout(this);surface.setOrientation(LinearLayout.VERTICAL);
         int available=getResources().getConfiguration().screenWidthDp;
         frame.addView(surface,new FrameLayout.LayoutParams(available>960?dp(960):-1,-1,android.view.Gravity.CENTER_HORIZONTAL));
@@ -1252,7 +1251,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         dialog.show();
         if(dialog.getWindow()!=null){
             dialog.getWindow().setLayout(Math.min(dp(560),getResources().getDisplayMetrics().widthPixels-dp(32)),-2);
-            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(dialog.getWindow(),false);
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+            applyWindowInsets(dialog.getWindow().getDecorView());
         }
         return dialog;
     }
@@ -1549,7 +1550,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         infrastructureObservations.clear();
         componentLog=new ComponentLog(componentLog);
         online=false;connecting=false;wasConnected=false;lastConnectionFailure=null;
-        pendingLogExport=null;
+        logExportState.pending=null;
     }
     private void login(String previousEndpoint) {
         resetSignInState();
@@ -2183,16 +2184,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void notificationSettings(){
         screen("Android-Benachrichtigungen",this::appSettings);
         try{text("Factory: "+android.net.Uri.parse(api().base).getAuthority());}catch(Exception ignored){}
-        button("Agentenstatus anzeigen",()->requestNotifications(13));
+        button("Agentenstatus anzeigen",this::requestNotifications);
         button("Agentenstatus ausblenden",()->stopService(new Intent(this,EventService.class)));
         button("Hintergrund-Push (ntfy)",this::pushSettings);
     }
-    private void requestNotifications(int action){
+    private void requestNotifications(){
         if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},action);
-        else startNotifications(action);
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS);
+        else startNotifications();
     }
-    private void startNotifications(int action){
+    private void startNotifications(){
         startForegroundService(new Intent(this,EventService.class));
     }
     private void pushSettings(){
@@ -2219,7 +2220,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
         });});
     }
-    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if((request==10||request==13) && results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startNotifications(request);}
     private void project() {
         if(showEmptyProjectPage())return;
         section=Section.INTENTS;
@@ -4359,7 +4359,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(online)loadLog(0,true);
     }
     private void chooseLogExport(){
-        if(pendingLogExport!=null)return;
+        if(logExportState.pending!=null)return;
         CheckBox anonymize=new CheckBox(this);
         anonymize.setText(R.string.component_log_export_anonymize);
         anonymize.setChecked(true);
@@ -4376,12 +4376,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             .setMessage(R.string.component_log_export_details).setView(options)
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(R.string.component_log_export_save,(dialog,which)->{
-                pendingLogExport=componentLog.export(anonymize.isChecked());
+                logExportState.pending=componentLog.export(anonymize.isChecked());
                 try{
                     launchDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("text/plain").putExtra(Intent.EXTRA_TITLE,pendingLogExport.fileName()),CREATE_LOG_DOCUMENT);
+                        .setType("text/plain").putExtra(Intent.EXTRA_TITLE,logExportState.pending.fileName()),CREATE_LOG_DOCUMENT);
                 }catch(android.content.ActivityNotFoundException failure){
-                    pendingLogExport=null;
+                    logExportState.pending=null;
                     toast(getString(R.string.component_log_export_picker_missing));
                 }
             }).show();
@@ -4591,7 +4591,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return;
         }
         if(request==CREATE_LOG_DOCUMENT){
-            ComponentLog.Export export=pendingLogExport;pendingLogExport=null;
+            ComponentLog.Export export=logExportState.pending;logExportState.pending=null;
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 if(export!=null)saveLogExport(export,data.getData());
                 else toast(getString(R.string.component_log_export_retry));
