@@ -151,7 +151,7 @@ fn check_factory_claude_agent(default: Option<&ModelSelection>, merger: Option<&
         next.is_some_and(|m| m.access_id == CLAUDE_AGENT_ACCESS) && next != old;
     if !enabled && (added(default, previous.0) || added(merger, previous.1)) {
         return Err(StoreError::Invalid(
-            "Claude Agent als Merger oder Standardmodell: factoryd lokal mit --claude-agent-config-dir starten"));
+            "Claude Agent ist für Integrator und Standardmodell nicht freigegeben. Bei der lokalen Factory im Desktop unter Default-Modelle die Claude-Code-Anmeldung freigeben und YoloForge neu starten, sonst factoryd mit --claude-agent-config-dir starten."));
     }
     Ok(())
 }

@@ -988,7 +988,7 @@ impl FactoryPane {
                             return;
                         }
                     }
-                    app.notice_error(crate::tr!("Die Default-Modelle konnten nicht gespeichert werden."));
+                    app.notice_error(defaults_rejected(&error));
                 }
             }
         }
@@ -1441,6 +1441,15 @@ fn oauth_path(id: &str) -> String {
     format!("/v1/model-settings/accesses/{id}/{provider}/oauth")
 }
 
+fn defaults_rejected(error: &crate::backend::Failure) -> String {
+    let message = crate::tr!("Die Default-Modelle konnten nicht gespeichert werden.");
+    // Without its own explanation the Factory error is only the HTTP status.
+    match error.message.split_once(" (Factory HTTP ") {
+        Some((reason, _)) => format!("{message} {reason}"),
+        None => message.into(),
+    }
+}
+
 fn settled_save(
     app: &mut App,
     request: Option<u64>,
@@ -1682,6 +1691,14 @@ mod tests {
                 )), "{role} not visible");
             }
         }
+    }
+
+    #[test]
+    fn rejected_defaults_name_the_factory_reason() {
+        let text = |message: &str| defaults_rejected(&crate::backend::Failure { message: message.into(), uncertain: false });
+        let generic = crate::tr!("Die Default-Modelle konnten nicht gespeichert werden.");
+        assert_eq!(text("Nicht freigegeben. (Factory HTTP 400 Bad Request (None); aktuelle Revision: None)"), format!("{generic} Nicht freigegeben."));
+        assert_eq!(text("Factory HTTP 400 Bad Request (None); aktuelle Revision: None"), generic);
     }
 
     #[test]
