@@ -492,7 +492,7 @@ fn claude_setup_hint(ui: &mut egui::Ui, app: &mut App, runner: RunnerId) {
                     .or(design::pending(app.local_runners_busy)), crate::app::BLUE.gamma_multiply(0.7));
             ui.add_space(4.0);
             if allow.clicked() {
-                app.manage_local_runners(crate::local_runners::Action::Restart { id: runner, recovery_start: false, claude_login: Some(login) });
+                app.manage_local_runners(crate::local_runners::Action::Restart { id: runner, recovery_start: false, claude: Some(crate::local_runners::ClaudeConsent::Login(login)) });
             }
         }
         (Some(_), login) => {

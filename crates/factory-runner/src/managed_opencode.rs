@@ -141,6 +141,9 @@ pub(crate) struct Settings {
     config: Option<PathBuf>,
     model_key_file: Option<PathBuf>,
     claude_agent_config_dir: Option<PathBuf>,
+    /// The user's separate consent to run their Claude Code hooks and load their global CLAUDE.md.
+    #[serde(default)]
+    claude_code_setup: bool,
 }
 
 pub(crate) fn registration(journal: &Path, runner: factory_core::RunnerId) -> PathBuf {
@@ -503,11 +506,52 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str, loc
         }
     }
     content["plugins"].as_array_mut().unwrap().push(serde_json::json!(cache_plugin));
+    if settings.claude_code_setup {
+        let claude = settings.claude_agent_config_dir.as_deref()
+            .context("claude_code_setup requires claude_agent_config_dir")?;
+        content["plugins"].as_array_mut().unwrap().push(serde_json::json!(write_claude_setup(output, claude)?));
+    }
     let content = serde_json::to_vec(&content)?;
     if fs::read(output).is_ok_and(|existing| existing == content) {
         return Ok(());
     }
     replace_private(output, &content)
+}
+
+fn write_claude_setup(output: &Path, claude: &Path) -> Result<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+        .context("Claude Code setup requires a home directory")?;
+    let plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-claude-setup"))?;
+    let source = serde_json::to_vec(&serde_json::json!({"config": claude, "home": home}))?;
+    for (name, bytes) in [
+        ("package.json", br#"{"name":"yoloforge-claude-setup","type":"module","exports":"./index.js"}"#.as_slice()),
+        ("source.json", source.as_slice()),
+        ("index.js", include_bytes!("claude_setup.js").as_slice()),
+    ] {
+        let file = plugin.join(name);
+        if !fs::read(&file).is_ok_and(|content| content == bytes) {
+            replace_private(&file, bytes)?;
+        }
+    }
+    Ok(plugin)
+}
+
+#[tokio::test]
+async fn claude_setup_plugin_needs_its_own_opt_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("opencode.jsonc");
+    let claude = directory.path().join(".claude");
+    let mut settings: Settings = serde_json::from_value(serde_json::json!({"port":1,"claude_agent_config_dir":claude})).unwrap();
+    let plugins = || serde_json::from_slice::<Value>(&fs::read(&output).unwrap()).unwrap()["plugins"].to_string();
+    write_config(&settings, &output, "http://127.0.0.1:1", true).await.unwrap();
+    assert!(!plugins().contains("yoloforge-claude-setup"));
+    settings.claude_code_setup = true;
+    write_config(&settings, &output, "http://127.0.0.1:1", true).await.unwrap();
+    assert!(plugins().contains("yoloforge-claude-setup"));
+    let source: Value = serde_json::from_slice(&fs::read(directory.path().join("yoloforge-claude-setup/source.json")).unwrap()).unwrap();
+    assert_eq!(source["config"], serde_json::json!(claude));
+    settings.claude_agent_config_dir = None;
+    assert!(write_config(&settings, &output, "http://127.0.0.1:1", true).await.is_err());
 }
 
 pub(crate) fn register_build_cache(args: &crate::Args, project: factory_core::ProjectId, worktree: &Path) -> Result<()> {

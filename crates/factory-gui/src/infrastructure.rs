@@ -638,7 +638,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 if let Some(runner) = managed.iter().find(|r| r.id == id) {
                     app.dialog = Some(match action {
                         RunnerNodeAction::Remove(_) => crate::dialogs::Dialog::RemoveLocalRunner { id, name: runner.name.clone() },
-                        RunnerNodeAction::Restart(_) => crate::dialogs::Dialog::RestartLocalRunner { id, name: runner.name.clone() },
+                        RunnerNodeAction::Restart(_) => crate::dialogs::Dialog::RestartLocalRunner { id, name: runner.name.clone(), claude_setup: None },
                         RunnerNodeAction::Details(_) => unreachable!(),
                     });
                 }
@@ -1786,7 +1786,7 @@ mod tests {
         snapshot.commands[0].state = CommandState::Pending;
         snapshot.commands[0].agent_progress = None;
         snapshot.streams[0].status = StreamState::Queued;
-        let mut dialog = crate::dialogs::Dialog::RestartLocalRunner { id, name: "Local".into() };
+        let mut dialog = crate::dialogs::Dialog::RestartLocalRunner { id, name: "Local".into(), claude_setup: None };
         let ctx = app.backend.context().clone();
         for (online, admin, runner_connection, running, enabled) in [
             (true, true, ConnectionState::Online, false, true),
@@ -1843,10 +1843,10 @@ mod tests {
             assert!(rect.bottom() - button.bottom() < 40.0, "Footer should sit above the dialog padding: {rect:?} {button:?}");
             rect
         };
-        let mut dialog = crate::dialogs::Dialog::RestartLocalRunner { id, name: "Lokaler Runner 5".into() };
+        let mut dialog = crate::dialogs::Dialog::RestartLocalRunner { id, name: "Lokaler Runner 5".into(), claude_setup: None };
         let compact = render(&mut dialog, &mut app, Vec2::new(1100.0, 1200.0));
         assert!(compact.width() <= 540.0 && compact.height() < 320.0, "{compact:?}");
-        let mut long = crate::dialogs::Dialog::RestartLocalRunner { id, name: "Langer Runner-Name ".repeat(100) };
+        let mut long = crate::dialogs::Dialog::RestartLocalRunner { id, name: "Langer Runner-Name ".repeat(100), claude_setup: None };
         let screen = Vec2::new(520.0, 400.0);
         let constrained = render(&mut long, &mut app, screen);
         assert!(constrained.height() > compact.height());

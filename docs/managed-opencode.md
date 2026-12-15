@@ -176,6 +176,21 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    Standard-Schlüsselbund, auch für Agenten-Shells (z. B. Git mit
    `credential.helper=osxkeychain`). Ein Runner ohne angemeldete
    GUI-Sitzung (launchd, SSH) kann einen gesperrten Schlüsselbund nicht nutzen.
+   **Eigene Claude-Code-Einrichtung (optional):** OpenCode nutzt Claude Code nur
+   für Modellaufrufe; Hooks und die globale `CLAUDE.md` gelten deshalb zunächst
+   nicht. Unter **Infrastructure → Runner neu starten** schaltet
+   **Meine Claude-Code-Einrichtung verwenden** sie ein (Runner-JSON:
+   `"claude_code_setup": true`, nur zusammen mit `claude_agent_config_dir`).
+   Der Runner lädt dann für alle Modelle und Aufträge die globale `CLAUDE.md`
+   samt `@`-Importen auf eigener Zeile und führt `PreToolUse`- und
+   `PostToolUse`-Hooks aus der `settings.json` dieses Ordners aus, z. B. rtk.
+   Hooks laufen mit den Rechten des Runner-Benutzers; Hooks aus Repositories
+   werden nie ausgeführt. Ein Hook, der nachfragen will (`ask`), blockiert den
+   Aufruf. Umgeschrieben werden nur Shell-Befehle, und nur solange keine
+   Berechtigungsregel einzelne Shell-Befehle verbietet oder nachfragt, weil sie
+   den umgeschriebenen Befehl sonst nicht mehr erkennen würde. Nicht übernommen
+   werden MCPs, Plugins, andere Hook-Ereignisse, Hooks mit `if` und Regeln aus
+   `permissions`. Änderungen an den Dateien gelten nach einem Runner-Neustart.
 2. Der Runner verknüpft Claude Agent in seinem OpenCode beim Start selbst mit
    dieser bestehenden Anmeldung (`connect/external`, Methode „Claude Code login“,
    wie `/connect` → **Claude Agent**), aber nur, wenn `claude_agent_config_dir`

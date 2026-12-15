@@ -278,7 +278,8 @@ pub enum Dialog {
     },
     LocalFactory { starting: bool },
     RemoveLocalRunner { id: RunnerId, name: String },
-    RestartLocalRunner { id: RunnerId, name: String },
+    /// `claude_setup` is the user's change to the runner's Claude Code setup, if any.
+    RestartLocalRunner { id: RunnerId, name: String, claude_setup: Option<bool> },
     RestartOfflineIntent { ticket: TicketId, revision: Revision, summary: String },
     RunnerDetails(Box<RunnerEditor>),
     RemoveOfflineTask(RequestId),
@@ -775,7 +776,7 @@ impl Dialog {
                     });
                     return;
                 }
-                if let Self::RestartLocalRunner { id, name } = self {
+                if let Self::RestartLocalRunner { id, name, claude_setup } = self {
                   let blocked = app.snapshot.as_ref().is_none_or(|s| crate::local_runners::restart_blocked(s, *id));
                   let recovery_start = app.snapshot.as_ref()
                       .is_some_and(|s| crate::local_runners::recovery_start_available(s, *id));
@@ -793,6 +794,15 @@ impl Dialog {
                               ui.label(crate::tr!("Vor dem Neustart müssen die Aufträge dieses Runners abgeschlossen oder beendet werden."));
                           }
                           if !admin { ui.label(crate::tr!("Für den Runner-Neustart ist ein Admin-Zugang erforderlich.")); }
+                          let current = app.local_runners.iter().find(|local| local.id == *id).and_then(crate::local_runners::claude_setup);
+                          if let Some(current) = current {
+                              ui.add_space(8.0);
+                              let mut enabled = claude_setup.unwrap_or(current);
+                              if ui.checkbox(&mut enabled, crate::tr!("Meine Claude-Code-Einrichtung verwenden")).changed() {
+                                  *claude_setup = (enabled != current).then_some(enabled);
+                              }
+                              ui.label(crate::tr!("Lädt deine globale CLAUDE.md und führt deine Claude-Code-Hooks (z. B. rtk) bei allen Aufträgen dieses Runners aus. Hooks laufen mit deinen Benutzerrechten. MCPs und Plugins werden nicht übernommen."));
+                          }
                        });
                    #[cfg(test)]
                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-runner-restart-body"), (_body.inner_rect, _body.content_size)));
@@ -812,7 +822,7 @@ impl Dialog {
                           d.insert_temp(egui::Id::new("test-runner-restart-confirm-enabled"), confirm.enabled());
                       });
                        if confirm.clicked() {
-                          app.manage_local_runners(crate::local_runners::Action::Restart { id: *id, recovery_start, claude_login: None });
+                          app.manage_local_runners(crate::local_runners::Action::Restart { id: *id, recovery_start, claude: claude_setup.map(crate::local_runners::ClaudeConsent::Setup) });
                           close = true;
                       }
                       if ui.button(crate::tr!("Abbrechen")).clicked() { close = true; }
