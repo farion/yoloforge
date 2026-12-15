@@ -499,11 +499,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void screen(String title,Runnable back){screen(title,back,find("projects",projectId));}
     private LinearLayout screen(String title,Runnable back,JSONObject project){return screen(title,true,back,project);}
     private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project) {
-        return screen(title,scrollContent,back,project,false,false);
+        return screen(title,scrollContent,back,project,false);
     }
-    private LinearLayout intentScreen(String title,Runnable back,JSONObject project){return screen(title,true,back,project,false,true);}
-    private LinearLayout conversationScreen(String title,Runnable back,JSONObject project){return screen(title,true,back,project,true,true);}
-    private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project,boolean conversation,boolean detailMenu) {
+    private LinearLayout intentScreen(String title,Runnable back,JSONObject project){return screen(title,true,back,project,false);}
+    private LinearLayout conversationScreen(String title,Runnable back,JSONObject project){return screen(title,true,back,project,true);}
+    private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project,boolean conversation) {
         if(signInAttempt!=null){connectionHandler.removeCallbacks(signInAttempt);signInAttempt=null;}
         if(mergerTimeline!=null){connectionHandler.removeCallbacks(mergerTimeline);mergerTimeline=null;}
         if(validationOutput!=null)validationOutput.dialog.dismiss();
@@ -566,7 +566,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(Arrays.asList("Overview","Intents","Chats","Agenten","Releases","Infrastructure").contains(title)
             ||("Synchronisierung".equals(title)&&!separateSyncStatus()))
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
-        if(detailMenu&&back!=null&&snapshot!=null){
+        if(back!=null&&snapshot!=null){
             iconButton(header,R.drawable.ic_menu,"Navigation öffnen",this::openFlyout);
         }else if(snapshot!=null&&!List.of("Anmeldung","Verbinden","Laden").contains(title)){
             iconButton(header,R.drawable.ic_gear,"App-Einstellungen",this::appSettings);
