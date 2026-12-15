@@ -960,6 +960,8 @@ public final class AppFlowTest {
             instrument.runOnMainSync(()->{
                 var modeSlot=(ViewGroup)mode.getParent();
                 var row=(ViewGroup)send.getParent();
+                assertNotNull(find(activity.getWindow().getDecorView(),"Zurück",false));
+                assertNotNull(find(activity.getWindow().getDecorView(),"Navigation öffnen",false));
                 assertSame(title.getParent(),more.getParent());
                 assertTrue(title.getRight()<=more.getLeft());
                 assertEquals(1,more.getMenu().size());
