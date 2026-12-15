@@ -3007,8 +3007,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject projectMetadata=IntentFlow.child(IntentFlow.child(snapshot,"_project_picker"),projectId);
         if(projectMetadata!=null&&!projectMetadata.isNull("validation_script")
             &&!projectMetadata.optBoolean("validation_script",true)){
-            TextView notice=label(this,getString(R.string.overview_missing_validation),14,AMBER);
-            notice.setPadding(dp(16),dp(8),dp(16),dp(8));
+            LinearLayout notice=new LinearLayout(this);
+            notice.setOrientation(LinearLayout.VERTICAL);
+            notice.setPadding(dp(12),dp(10),dp(12),dp(10));
+            notice.setBackground(FactoryStyle.fill(this,(AMBER&0x00ffffff)|0x20000000,8));
+            notice.addView(label(this,getString(R.string.overview_missing_validation),14,AMBER));
+            TextView engineerLink=label(this,getString(R.string.overview_create_validation),14,BLUE);
+            engineerLink.setPaintFlags(engineerLink.getPaintFlags()|android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+            engineerLink.setPadding(0,dp(8),0,0);
+            engineerLink.setOnClickListener(view->projectEngineer());
+            notice.addView(engineerLink);
             page.addView(notice);
         }
         int count=OVERVIEW_STAGES.length;

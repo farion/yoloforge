@@ -1,7 +1,8 @@
 {
   "Zum Integrator": ["Zum Integrator", "Go to Integrator"],
   "Integrator erneut starten": ["Integrator erneut starten", "Restart Integrator"],
-  "Kein Validate-Script vorhanden. Nutze den Project Engineer, um eines zu erstellen.": ["Kein Validate-Script vorhanden. Nutze den Project Engineer, um eines zu erstellen.", "No validate script is present. Use the Project Engineer to create one."],
+  "Kein Validate-Script vorhanden.": ["Kein Validate-Script vorhanden.", "No validate script is present."],
+  "Mit dem Project Engineer erstellen": ["Mit dem Project Engineer erstellen", "Create one with the Project Engineer"],
   "Project Engineer": ["Project Engineer", "Project Engineer"],
   "Fragen oder Probleme?": ["Fragen oder Probleme?", "Questions or problems?"],
   "Bitte den Project Engineer, einen Release-Ablauf zu erstellen.": ["Bitte den Project Engineer, einen Release-Ablauf zu erstellen.", "Ask the Project Engineer to create a release workflow."],

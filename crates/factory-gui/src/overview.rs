@@ -615,10 +615,18 @@ fn missing_validation(app: &App, project: ProjectId) -> bool {
     app.project_picker.get(&project).and_then(|entry| entry.validation_script) == Some(false)
 }
 
-fn validation_notice(ui: &mut egui::Ui) {
-    ui.add(egui::Label::new(egui::RichText::new(crate::tr!(
-        "Kein Validate-Script vorhanden. Nutze den Project Engineer, um eines zu erstellen."
-    )).color(AMBER)).wrap());
+fn validation_notice(ui: &mut egui::Ui) -> bool {
+    egui::Frame::new().fill(AMBER.gamma_multiply(0.12)).corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::Label::new(egui::RichText::new(crate::tr!("Kein Validate-Script vorhanden."))
+                    .color(AMBER)).wrap());
+                let link = ui.link(crate::tr!("Mit dem Project Engineer erstellen"));
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-validation-engineer-link"), link.rect));
+                link.clicked()
+            }).inner
+        }).inner
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
@@ -638,6 +646,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     }
     let _right = ui.available_rect_before_wrap().right();
     let mut show_activity = !app.settings.hide_overview_session_activity;
+    let mut open_engineer = false;
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
         egui::Layout::right_to_left(egui::Align::Center),
@@ -650,11 +659,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 app.factory_flow.reset_card_positions();
             }
             if missing_validation(app, project) {
-                ui.allocate_ui_with_layout(
+                open_engineer = ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
                     egui::Layout::left_to_right(egui::Align::Center),
                     validation_notice,
-                );
+                ).inner;
             }
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
@@ -663,6 +672,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             });
         },
     );
+    if open_engineer { crate::releases::open_engineer(app, project); }
     let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted)
         .map(|p| p.max_sessions);
     let project = Some(project);

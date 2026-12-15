@@ -1,6 +1,7 @@
 <resources>
     <string name="go_to_integrator">Go to Integrator</string>
-    <string name="overview_missing_validation">No validate script is present. Use the Project Engineer to create one.</string>
+    <string name="overview_missing_validation">No validate script is present.</string>
+    <string name="overview_create_validation">Create one with the Project Engineer</string>
     <string name="required_field_title">%1$s *</string>
     <string name="overview_lane_count">%1$s (%2$d)</string>
     <string name="overview_lane_count_limit">%1$s (%2$d/%3$d)</string>
