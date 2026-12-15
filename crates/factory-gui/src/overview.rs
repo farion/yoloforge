@@ -1294,6 +1294,40 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn verification_notice_follows_the_selected_projects_configured_test_command() {
+        let app = crate::tests::fixture();
+        let mut snapshot = app.snapshot.as_deref().unwrap().clone();
+        let project = snapshot.projects[0].id;
+        snapshot.projects[0].profile.test_command = " \n ".into();
+        assert!(missing_verification(&snapshot, project));
+        snapshot.projects[0].profile.test_command = "python3 scripts/verify.py".into();
+        assert!(!missing_verification(&snapshot, project));
+        assert!(!missing_verification(&snapshot, ProjectId::new()));
+        snapshot.projects[0].profile.test_command.clear();
+        snapshot.projects[0].deleted = true;
+        assert!(!missing_verification(&snapshot, project));
+    }
+
+    #[test]
+    fn verification_notice_is_orange_and_wraps_inside_a_narrow_area() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 240.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, verification_notice);
+        });
+        let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text.starts_with("Kein Verify-Script") => Some(text),
+            _ => None,
+        }).unwrap();
+        assert!(text.galley.rows.len() > 1);
+        assert!(text.pos.x + text.galley.size().x <= 320.0);
+        assert!(text.galley.job.sections.iter().all(|section| section.format.color == AMBER));
+    }
+
+    #[test]
     fn intent_milestone_states_follow_the_current_workflow() {
         use TicketState::*;
         for (state, completed, working) in [
