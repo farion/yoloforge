@@ -1991,27 +1991,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String project=projectId;
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
         ProjectSync sync=projectSyncStatus(project);
-        if(sync.state!=null&&IntentFlow.child(sync.state,"local_targets")!=null
-            &&IntentFlow.child(sync.state,"local_targets").optLong("waiting")>0){
-            text("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.");
-        }
         if(sync.conflict)text("Widersprüchliche Projektstände. Eine Reparatur übernimmt den Factory-Stand.");
         if(sync.repairInProgress())text("Sync-Reparatur läuft oder wartet auf einen Runner.");
         String common=syncBlocker(sync);
         List<ProjectSync.Row> targets=sync.targets();
-        Button all=FactoryStyle.button(this,"Alle Syncprobleme beheben",true);addControl(page,all,false);
-        actionAvailability(all,common!=null?common:sync.rows.stream().anyMatch(row->row.status()!=ProjectSync.Status.CURRENT&&!row.supported())
+        String allBlocker=common!=null?common:sync.rows.stream().anyMatch(row->row.status()!=ProjectSync.Status.CURRENT&&!row.supported())
             ?"Nicht alle betroffenen Runner unterstützen sichere Sync-Reparaturen. Bitte aktualisiere die betroffenen Runner."
-            :targets.isEmpty()&&!sync.conflict?"Keine weiteren Syncprobleme behebbar.":null,null);
-        all.setOnClickListener(v->confirmSyncRepair(project,sync,targets,true));
+            :targets.isEmpty()&&!sync.conflict?"Keine weiteren Syncprobleme behebbar.":null;
+        syncActionLink(page,"Alle Syncprobleme beheben",allBlocker,()->confirmSyncRepair(project,sync,targets,true));
         syncHeading("Factory");
         LinearLayout factoryCard=syncCard("Projektstand","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
         if(!sync.validationDetail().isEmpty())
             factoryCard.addView(label(this,sync.validationDetail(),LIST_CARD_DETAIL_SIZE,sync.validationColor()));
         JSONObject check=IntentFlow.child(IntentFlow.child(sync.state,"integration"),"check");
         if(check!=null){
-            Button checks=FactoryStyle.button(this,"Prüfprotokoll öffnen",false);
-            factoryCard.addView(checks);checks.setOnClickListener(v->projectMerger(project,check.optLong("integration",-1)));
+            syncActionLink(factoryCard,getString(R.string.go_to_integrator),null,
+                ()->projectMerger(project,check.optLong("integration",-1)));
         }
         if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
             syncHeading("Lokale Kopien");
@@ -2034,8 +2029,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         card.addView(label(this,"Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.",LIST_CARD_DETAIL_SIZE,MUTED));
                 }
                 String next=IntentFlow.field(sync.copies,"next");
-                if(!syncStatus.targetCursor().isEmpty())button("Erste lokale Kopien",()->showSyncCopiesAfter(""));
-                if(!next.isEmpty())button("Weitere lokale Kopien",()->showSyncCopiesAfter(next));
+                if(!syncStatus.targetCursor().isEmpty())syncActionLink(page,"Erste lokale Kopien",null,()->showSyncCopiesAfter(""));
+                if(!next.isEmpty())syncActionLink(page,"Weitere lokale Kopien",null,()->showSyncCopiesAfter(next));
             }
         }
         syncHeading("Runner");
@@ -2055,12 +2050,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             else if(row.status()==ProjectSync.Status.RETRYING)
                 card.addView(label(this,"Der Sync wird automatisch wiederholt. Details stehen im Log.",LIST_CARD_DETAIL_SIZE,MUTED));
             if(row.status()!=ProjectSync.Status.CURRENT){
-                Button repair=FactoryStyle.button(this,"Factory-Stand übernehmen",false);addControl(card,repair,false);
-                actionAvailability(repair,common!=null?common:!row.supported()?"Dieser Runner unterstützt keine bestätigte Sync-Reparatur. Bitte aktualisiere diesen Runner."
-                    :row.pending()?"Für diesen Runner ist bereits eine Reparatur eingereiht.":null,null);
-                repair.setOnClickListener(v->confirmSyncRepair(project,sync,List.of(row),false));
+                String repairBlocker=common!=null?common:!row.supported()?"Dieser Runner unterstützt keine bestätigte Sync-Reparatur. Bitte aktualisiere diesen Runner."
+                    :row.pending()?"Für diesen Runner ist bereits eine Reparatur eingereiht.":null;
+                syncActionLink(card,"Factory-Stand übernehmen",repairBlocker,
+                    ()->confirmSyncRepair(project,sync,List.of(row),false));
             }
         }
+    }
+
+    private void syncActionLink(LinearLayout parent,String title,String blocked,Runnable action){
+        if(!online||blocked!=null)return;
+        TextView link=label(this,title,15,BLUE);
+        link.setPaintFlags(link.getPaintFlags()|android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        link.setPadding(0,dp(8),0,dp(8));
+        link.setOnClickListener(view->action.run());
+        parent.addView(link,new LinearLayout.LayoutParams(-2,-2));
     }
 
     private void showSyncCopiesAfter(String cursor){
