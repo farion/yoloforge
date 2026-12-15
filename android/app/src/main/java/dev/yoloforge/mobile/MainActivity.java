@@ -75,6 +75,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private GestureDetector disabledTooltips;
     private LinearLayout surface;
     private View pageBody;
+    private LinearLayout syncPage;
+    private String syncPageProject;
     private FrameLayout flyout;
     private boolean flyoutClosing;
     private final Map<String,List<String>> projectDrafts=new HashMap<>();
@@ -509,6 +511,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(toolOutput!=null)toolOutput.dialog.dismiss();
         if(releaseOutput!=null){releaseOutput.dialog.dismiss();releaseOutput=null;}
         releaseList=null;
+        syncPage=null;syncPageProject=null;
         releaseOverviewFailed=false;
 
         if(liveConversation!=null){liveConversation.close();liveConversation=null;}
@@ -1980,10 +1983,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(showEmptyProjectPage())return;
         section=Section.SYNC;
         if(!separateSyncStatus()&&!scopedView("metadata","","",false,"active",this::projectSync))return;
-        refreshProjectSync();
+        if(syncPage!=page||!Objects.equals(syncPageProject,projectId)){
+            sectionScreen("Synchronisierung",true,find("projects",projectId));
+            syncPage=page;syncPageProject=projectId;
+        }
+        loading(false);
         renderProjectSync();
+        refreshProjectSync();
     }
     private void renderProjectSync(){
+        if(syncPage==null||syncPage!=page||section!=Section.SYNC||!Objects.equals(syncPageProject,projectId))return;
         JSONObject selectedProject=find("projects",projectId);
         if(selectedProject!=null&&selectedProject.optBoolean("_metadata")){
             loadProjectDetail(selectedProject,detail->{
@@ -1991,11 +2000,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 for(int i=0;i<projects.length();i++)if(projectId.equals(projects.optJSONObject(i).optString("id"))){
                     try{projects.put(i,detail);}catch(Exception failure){toast("Projekt konnte nicht geladen werden.");return;}
                 }
-                projectSync();
+                updateHeaderProject(detail);
+                renderProjectSync();
             });return;
         }
-        section=Section.SYNC;
-        sectionScreen("Synchronisierung",true,selectedProject);
+        // Keep the Activity content, header and ScrollView attached during live
+        // updates. Replacing the whole screen resets scrolling and invalidates
+        // pending reads through generation++, even for a routine status change.
+        page.removeAllViews();
         String project=projectId;
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
         ProjectSync sync=projectSyncStatus(project);
@@ -4531,13 +4543,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         surface.addView(actions,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
         ImageButton advanced=iconButton(actions,R.drawable.ic_funnel_simple,"Erweiterte Optionen",null);
         advanced.setOnClickListener(v->showIntentComposerOptions(advanced));
-        CheckBox grillMe=new CheckBox(this);
-        grillMe.setText(R.string.grill_me);grillMe.setTextColor(TEXT);grillMe.setChecked(Boolean.TRUE.equals(composeGrillMe));
-        grillMe.setOnCheckedChangeListener((button,checked)->{
-            composeGrillMe=checked;
-            persistIntentDraft();
-        });
-        actions.addView(grillMe,new LinearLayout.LayoutParams(-2,-2));
         if(ticket!=null&&!queued)addDraftDeleteButton(actions,new IntentFlow(snapshot),ticket);
         var preferences=getPreferences(MODE_PRIVATE);
         IntentSubmitMode[] mode={queued?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
@@ -4693,6 +4698,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void showIntentComposerOptions(View anchor){
         PopupMenu options=new PopupMenu(this,anchor);
         var advanced=options.getMenu();
+        advanced.add(R.string.grill_me).setCheckable(true).setChecked(Boolean.TRUE.equals(composeGrillMe))
+            .setOnMenuItemClickListener(item->{
+                composeGrillMe=!item.isChecked();item.setChecked(Boolean.TRUE.equals(composeGrillMe));
+                persistIntentDraft();return true;
+            });
         if(new IntentFlow(snapshot).supports(INTENT_RUNNER_CAPABILITY)||!composeRunner.isEmpty())
             advanced.add("Runner: "+intentRunnerLabel(composeRunner)).setOnMenuItemClickListener(item->{
                 chooseIntentRunner(item);return true;
