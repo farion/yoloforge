@@ -4288,13 +4288,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Spinner select=spinner(optionsPanel,"Runner",choices.stream().map(r->r.optString("name","Runner")).collect(java.util.stream.Collectors.toList()));
         for(int i=0;i<choices.size();i++)if(preferred.equals(choices.get(i).optString("id")))select.setSelection(i);
         for(DirectOptions.Mcp m:options.mcps)if(!m.required())live.initialMcps.add(m.id());
-        LinearLayout buttons=new LinearLayout(this);buttons.setGravity(Gravity.CENTER);optionsPanel.addView(buttons);
-        live.initialModelButton=FactoryStyle.button(this,"Modell: Default",false);
-        live.initialModelButton.setSingleLine(true);
-        live.initialModelButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        buttons.addView(live.initialModelButton,new LinearLayout.LayoutParams(0,-2,1));
-        live.initialModelButton.setOnClickListener(v->openSessionOptions(live,true));
-        Button mcps=FactoryStyle.button(this,"MCPs",false);buttons.addView(mcps);
+        live.initialModelPicker=spinner(optionsPanel,"Modell",
+            options.models.stream().map(DirectOptions.Model::label).collect(java.util.stream.Collectors.toList()));
+        live.initialModelPicker.setSelection(live.initialModel);
+        live.initialModelPicker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> parent,View view,int position,long id){live.initialModel=position;}
+            public void onNothingSelected(AdapterView<?> parent){}
+        });
+        Button mcps=new Button(this);mcps.setText("MCPs");addControl(optionsPanel,mcps,true);
         mcps.setOnClickListener(v->openSessionOptions(live,false));
         live.editor=sessionComposer(path,path,
             ()->options.selection(choices.get(select.getSelectedItemPosition()).getString("id"),live.initialModel,live.initialMcps),null);
@@ -5008,7 +5009,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             picker.setSelection(active);
             value=()->{
                 int chosen=picker.getSelectedItemPosition();
-                if(initial){live.initialModel=chosen;live.initialModelButton.setText(getString(R.string.model_selection,models.get(chosen).label()));return null;}
+                if(initial){live.initialModel=chosen;live.initialModelPicker.setSelection(chosen);return null;}
                 return newRequest().put("change",new JSONObject().put("model",models.get(chosen).value()));
             };
         }else{
@@ -5082,7 +5083,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private HorizontalScrollView phaseStrip;
         private ImageButton directTrash,directArchive;
         private DirectOptions initialOptions;
-        private Button initialModelButton;
+        private Spinner initialModelPicker;
         private int initialModel;
         private final Set<String> initialMcps=new LinkedHashSet<>();
         private TextView titleStatus;
