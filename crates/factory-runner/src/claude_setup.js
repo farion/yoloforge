@@ -56,7 +56,11 @@ const plain = /^\s*(?!(?:\S*\/)?(?:builtin|command|env|exec|nice|nohup|stdbuf|su
 function bashMatches(pattern, command) {
   // A backslash before a line break joins the lines, but not in comments, heredocs or after another backslash.
   if (/\\\r?\n/u.test(command) && /[#\r]|<<|\\\\/u.test(command)) return true
-  const text = command.replace(/\\\n/gu, "")
+  // PowerShell does not join such lines at all, so both readings count.
+  return ["", "\n"].some(join => textMatches(pattern, command.replace(/\\\n/gu, join)))
+}
+
+function textMatches(pattern, text) {
   const unquoted = text.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gsu, "Q")
   if (/[$`]|[<>]\(/u.test(text) || /["'\\]/u.test(unquoted)) return true
   // Quotes in comments and heredocs are plain text, so `unquoted` would be wrong.
