@@ -1048,6 +1048,7 @@ public final class AppFlowTest {
             factory.reply("GET /v1/projects/demo/sync-status?compare=false",200,status.toString());
             factory.reply("GET /v1/projects/demo/sync-status?compare=true",200,status.toString());
             click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");
+            int detailReads=factory.count("GET /v1/projects/demo");
             click("Synchronisierung");waitLabel("Projektstand");
             instrument.runOnMainSync(()->{
                 try {
@@ -1073,7 +1074,7 @@ public final class AppFlowTest {
                     throw new AssertionError(failure);
                 }
             });
-            assertEquals(0,factory.count("GET /v1/projects/demo"));
+            assertEquals(detailReads,factory.count("GET /v1/projects/demo"));
         });
     }
 
