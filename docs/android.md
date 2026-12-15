@@ -133,6 +133,9 @@ Lint-Warnungen brechen den Build ab; Gradle lässt sich zusätzlich mit
 ausgenommen, damit Netzwerk-Metadaten einen unveränderten Build nicht verändern.
 Das Ziel bleibt bewusst API 36: API 37 erfordert einen zusätzlichen
 Nutzerfreigabe-Ablauf für lokale Factory-Verbindungen.
+Der Android-Preflight konfiguriert zusätzlich den signierten Release-Zweig mit
+einem nicht vorhandenen Test-Keystore-Pfad. So werden DSL-/Gradle-Warnungen
+auch in der Signierung geprüft, ohne Signierschlüssel zu lesen oder anzulegen.
 
 Lokal bestanden: Build, Lint und Instrumentierungstests im isolierten
 Android-17-Emulator: Keystore/Endpoint-Regeln, identischer Replay nach verlorener
