@@ -150,7 +150,8 @@ für Modellaufrufe und verwaltet weiterhin Sessions, Tools und Freigaben.
 YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
 
 **Kurzanleitung für die Desktop-App.** Voraussetzungen: Claude Code ist installiert
-und angemeldet (`claude auth login`), und du hast einen Admin-Zugang zur Factory.
+und bereits angemeldet, und du hast einen Admin-Zugang zur Factory. YoloForge bietet
+keine Claude-Anmeldung oder -Registrierung an; es nutzt nur die vorhandene Anmeldung.
 
 1. **Infrastructure:** einen lokalen Runner starten und warten, bis er verbunden ist.
    Die **Lokale Factory** bringt bereits einen mit.
@@ -204,16 +205,21 @@ Nur freigeben, wenn ausschließlich du diesem Runner Aufträge gibst: Sie laufen
    `PostToolUse`-Hooks aus der `settings.json` dieses Ordners aus, z. B. rtk.
    Hooks laufen mit den Rechten des Runner-Benutzers; Hooks aus Repositories
    werden nie ausgeführt. Ein Hook, der nachfragen will (`ask`), blockiert den
-   Aufruf. Ist die `settings.json` ungültig, blockiert der Runner jeden
+   Aufruf. Ist die `settings.json` ungültig oder falsch aufgebaut, blockiert der Runner jeden
    Tool-Aufruf mit einem Hinweis, statt ohne Hooks weiterzuarbeiten.
    - Umgeschrieben werden nur Shell-Befehle, und nur solange die
      Berechtigungsregeln jeden Shell-Befehl und jedes Verzeichnis ohne Nachfrage
      erlauben. Sonst würden Regeln und „Dauerhaft erlauben“ den umgeschriebenen
      Befehl treffen; es läuft dann der ursprüngliche Befehl.
-   - `if` gilt für einfache Shell-Befehle wie in Claude Code (`Bash(rm *)`); bei
-     verschachtelten läuft der Hook im Zweifel auch ohne Treffer. Dateimuster
-     wie `Edit(*.ts)` wertet der Runner nicht aus: Solche `PreToolUse`-Hooks laufen
-     bei jedem passenden Tool, dürfen aber nur blockieren.
+   - `if` gilt für Shell-Befehle (`Bash(rm *)`) und ist wie in Claude Code nur eine
+     Annäherung: Jedes Wort darf der gesuchte Befehl sein, deshalb trifft `rm *`
+     auch `git rm x`. Berechnete Namen wie `$X` erkennt der Runner nicht; für harte
+     Verbote Berechtigungsregeln verwenden. Dateimuster wie `Edit(*.ts)` wertet er
+     nicht aus: Solche `PreToolUse`-Hooks laufen bei jedem passenden Tool, dürfen
+     aber nur blockieren; `PostToolUse`-Hooks mit Dateimuster laufen gar nicht.
+   - `PostToolUse` sieht bei Hintergrundbefehlen nur die Startmeldung, nicht die
+     spätere Ausgabe. Zum Schwärzen reicht der Hook dort also nicht.
+   - Beim Beenden des Runners kann ein gerade laufender Hook übrig bleiben.
    - Nicht übernommen werden MCPs und Hooks für `mcp__…`, Plugins, andere
      Hook-Ereignisse und -Typen als `command`, Regeln aus `permissions` sowie
      `WebFetch`-Hooks für `fetch` im Code Mode von OpenCode.

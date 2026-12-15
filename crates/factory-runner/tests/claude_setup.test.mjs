@@ -39,7 +39,8 @@ test("the user's Claude Code hooks apply without bypassing shell rules", async t
       { matcher: "Edit", hooks: [{ type: "command", command: `"${process.execPath}" "${guard}"` }] },
       { matcher: "Write", hooks: [{ type: "command", command, if: "Write(*.md)" }, { type: "command", command: "exit 2", if: "Write(secret/**)" }] },
       { matcher: "*", hooks: [{ type: "command", command: "echo guarded >&2; exit 2", if: "Bash(rm *)" }] },
-      { matcher: "WebFetch", hooks: [{ type: "command", command: process.execPath, args: ["-e", "console.error('exec form'); process.exit(2)"] }] },
+      { matcher: "Bash", hooks: ["npm publish", "* > /etc/*"].map(rule => ({ type: "command", command: "echo exact >&2; exit 2", if: `Bash(${rule})` })) },
+      { matcher: "mcp__x\\-y|WebFetch", hooks: [{ type: "command", command: process.execPath, args: ["-e", "console.error('exec form'); process.exit(2)"] }] },
       { matcher: "WebSearch", hooks: [{ type: "command", command: path.join(tmp, "missing") , args: [] }] },
       { matcher: "missing", hooks: [{ type: "command", command: path.join(tmp, "missing"), args: [], onFailure: "block" }] },
       { matcher: "exit1", hooks: [{ type: "command", command: "exit 1", onFailure: "block" }] },
@@ -102,20 +103,20 @@ test("the user's Claude Code hooks apply without bypassing shell rules", async t
   await assert.rejects(before("patch", { patchText: "*** Add File: secret/a.txt" }), /Blocked by a Claude Code hook/u)
   await assert.rejects(patch(), /Cannot check this patch/u)
 
-  for (const command of ["rm x", "cd a && rm x", "A='b c' rm x", "timeout 5 rm x", "(rm x)", "if true; then rm x; fi", "r\\m x", "echo $(date)",
-    "r\\\nm x", "rm\t  x", ">out rm x", "2>&1 rm x", "{ rm x; }", "{rm,x}", "f() { rm x; }", "eval 'r'm x", "bash -c 'rm x'", "/bin/r? x", "A=b\\ c rm x",
-    ">| out rm x", "> 'a b' rm x", "A=\"a\\\" b\" rm x", "A='a;b' rm x", "/usr/bin/env rm x", "'env' rm x",
-    "ls # it's\n{rm,x} '", "echo a\\\\\nrm x", "ls # a\\\nrm x", "cat <<E\n'\nE\nr?m x '", "echo a\\\\\nr\\\nm x", "ls # a\\\nr\\\nm x", "cd C:\\foo\\\nrm x"]) {
-    await assert.rejects(shell(command), /^Error: guarded$/u, command)
-  }
-  for (const command of ["ls", "rmdir x", "npm run rm-all", "git rm x", "bash build.sh", "ls *.txt", "git show HEAD@{1} 2>&1", "echo a > b", "ls a \\\n  b", "git commit -m 'fix: a; b (c)'", "grep -rn 'a.*b' src"]) await shell(command)
+  for (const command of ["rm", "rm x", "cd a && rm x", "A='b c' rm x", "timeout 5 rm x", "(rm x)", "{ rm x; }", "if true; then rm x; fi", "r\\m x",
+    "r''m x", "r\\\nm x", "cd C:\\foo\\\nrm x", "rm\t  x", ">out rm x", "bash -c 'rm x'", "echo $(rm x)", "echo `rm x`", "/bin/rm x", "=rm x",
+    "find . -exec rm {} +", "noglob rm x", "repeat 1 rm x", "caffeinate rm x"]) await assert.rejects(shell(command), /^Error: guarded$/u, command)
+  for (const command of ["ls", "rmdir x", "npm run rm-all", "bash build.sh", "ls *.txt 2>/dev/null | head", "echo $HOME", "echo $(date)", "cd \"$DIR\" && ls",
+    "awk '{print $1}' a", "for f in *.rs; do wc -l $f; done", "cat <<'EOF' > a\nit's\nEOF", "git commit -m 'fix: a; b (c)'"]) await shell(command)
+  for (const command of ["npm publish 2>&1 || echo \"failed\"", "npm publish # go", "cat a > /etc/b"]) await assert.rejects(shell(command), /^Error: exact$/u, command)
+  await shell("npm publisher")
   await assert.rejects(before("automation_create", { action: { type: "shell", command: "rm x" } }), /^Error: guarded$/u)
   await before("automation_create", { action: { type: "shell", command: "ls" } })
   await assert.rejects(before("webfetch", { url: "x" }), /^Error: exec form$/u)
   await before("websearch", { query: "x" })
   for (const tool of ["missing", "exit1", "invalid", "slow"]) await assert.rejects(before(tool, {}), /hook failed \(onFailure: block/u, tool)
   await before("plain", {})
-  await assert.rejects(before("write", { path: "a.txt", content: "" }), /Blocked by a Claude Code hook/u)
+  await assert.rejects(before("write", { path: "a.txt", content: "" }), /Blocked by a Claude Code hook \(the condition "Write\(secret/u)
   await before("question", {})
 
   await before("read", { path: "a.txt" }, "read")
@@ -138,7 +139,9 @@ test("the user's Claude Code hooks apply without bypassing shell rules", async t
     assert.match(JSON.stringify(event.result.content), /withheld/u, tool)
   }
 
-  await writeFile(path.join(config, "settings.json"), '{"hooks": {},}')
-  await setup({ location: { directory: tmp }, tool: { hook: register } })
-  await assert.rejects(before("shell", { command: "ls" }), /Every tool call is blocked/u)
+  for (const broken of ['{"hooks": {},}', '{"hooks": {"PreToolUse": {"matcher": "Bash"}}}', '{"hooks": {"PreToolUse": [{"matcher": "Bash"}]}}', '{"hooks": {"PreToolUse": [{"matcher": "(", "hooks": []}]}}']) {
+    await writeFile(path.join(config, "settings.json"), broken)
+    await setup({ location: { directory: tmp }, tool: { hook: register } })
+    await assert.rejects(before("shell", { command: "ls" }), /Every tool call is blocked/u, broken)
+  }
 })

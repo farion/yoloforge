@@ -43,41 +43,30 @@ const absolute = (cwd, file) => typeof file === "string" ? path.resolve(cwd, fil
 function matches(matcher, name) {
   if (!matcher || matcher === "*") return true
   if (/^[\w\s|,-]+$/u.test(matcher)) return matcher.split(/[|,]/u).some(part => part.trim() === name)
-  try { return new RegExp(matcher, "u").test(name) } catch { return false }
+  return new RegExp(matcher).test(name)
 }
 
-const glob = (pattern, text) => new RegExp(`^${pattern.replace(/[\\^$.+?()[\]{}|]/gu, "\\$&").replaceAll("*", ".*")}$`, "su").test(text)
-
-// A command whose first word is certainly the program: no quotes, operators, assignments, keywords or wrappers.
-const plain = /^\s*(?!(?:\S*\/)?(?:builtin|command|env|exec|nice|nohup|stdbuf|sudo|time|timeout|xargs|eval|(?:ba|z|da|k)?sh|if|then|elif|else|do|while|until|coproc|function)\s)[\w./+-]+(?:\s+[\w./:=@,+%*?[\]{}~^-]+)*\s*$/u
-
-// Decides whether `Bash(pattern)` may apply. Skipping a guard needs certainty, so only plain commands are
-// matched exactly; in all others any word may be the program, and unclear ones always match.
-function bashMatches(pattern, command) {
-  // A backslash before a line break joins the lines, but not in comments, heredocs or after another backslash.
-  if (/\\\r?\n/u.test(command) && /[#\r]|<<|\\\\/u.test(command)) return true
-  // PowerShell does not join such lines at all, so both readings count.
-  return ["", "\n"].some(join => textMatches(pattern, command.replace(/\\\n/gu, join)))
-}
-
-function textMatches(pattern, text) {
-  const unquoted = text.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gsu, "Q")
-  if (/[$`]|[<>]\(/u.test(text) || /["'\\]/u.test(unquoted)) return true
-  // Quotes in comments and heredocs are plain text, so `unquoted` would be wrong.
-  if (/["'\\]/u.test(text) && /(?:^|[\s;|&()])#|<</u.test(unquoted)) return true
-  const prefix = pattern.replace(/:\*$/u, " *")
-  const hit = part => {
-    const line = part.trim().replace(/\s+/gu, " ")
-    return glob(prefix, line) || prefix.endsWith(" *") && glob(prefix.slice(0, -2), line)
+// A broken entry must not silently drop a guard, so the whole file counts as unreadable then.
+function checkHooks(settings) {
+  for (const name of ["PreToolUse", "PostToolUse"]) for (const group of settings.hooks?.[name] ?? []) {
+    if (!Array.isArray(group.hooks)) throw new Error("hooks must be a list")
+    matches(group.matcher, "")
   }
-  const separators = /&&|\|\||[;|\n]/u
-  if (text.split(separators).some(hit)) return true
-  const simple = text.replace(/(^|\s)\d*>{1,2}\s*(?:&\d|[\w./-]+)(?=\s|$)/gu, "$1").split(separators).filter(part => part.trim())
-  if (simple.every(part => plain.test(part))) return simple.some(hit)
-  if (/[{*?[]/u.test(unquoted) || hit(text)) return true
-  return text.replace(/["'\\]/gu, "").split(/[;|&\n()<>]/u).some(part => {
-    const words = part.trim().split(/\s+/u)
-    return words.some((_, index) => hit(words.slice(index).join(" ")))
+  return settings
+}
+
+const globSource = pattern => pattern.replace(/[\\^$.+?()[\]{}|]/gu, "\\$&").replaceAll("*", ".*")
+const glob = (pattern, text) => new RegExp(`^${globSource(pattern)}$`, "su").test(text)
+
+// Best effort, like `if` in Claude Code: any word may be the program, because wrappers such as `sudo` or
+// `find -exec` cannot all be known. So `rm *` also matches `git rm x`, but no computed names such as `$X`.
+function bashMatches(pattern, command) {
+  const line = text => text.trim().replace(/\s+/gu, " ")
+  const source = globSource(line(pattern.replace(/:\*$/u, " *"))).replace(/ \.\*$/u, "(?: .*)?")
+  const found = new RegExp(`(?:^| )${source}(?= |$)`, "su")
+  return ["", "\n"].some(join => {
+    const parts = command.replace(/\\\r?\n/gu, join).replace(/["'\\]/gu, "").split(/[;|&\n()<>{}$`]/u).map(line)
+    return [line(command), ...parts, ...parts.map(part => part.replace(/(^| )(?:=|\S*\/)(?=\S)/gu, "$1"))].some(part => found.test(part))
   })
 }
 
@@ -98,8 +87,8 @@ function condition(rule, call) {
 const shell = hook => process.platform !== "win32" || (hook.shell !== "powershell"
   && [process.env.CLAUDE_CODE_GIT_BASH_PATH, "C:\\Program Files\\Git\\bin\\bash.exe"].find(file => file && existsSync(file)) || "powershell.exe")
 
-// Hooks get their own process group, so a timeout or the end of OpenCode also stops their children.
-// shortcut: a killed (SIGKILL) OpenCode leaves a running hook behind; needs a supervisor process to fix.
+// Hooks get their own process group, so a timeout or a regular end of OpenCode also stops their children.
+// shortcut: the runner stops OpenCode with SIGKILL, which leaves a running hook behind; needs SIGTERM there to fix.
 const running = new Set()
 function stop(child) {
   try { process.platform === "win32" ? child.kill() : process.kill(-child.pid, "SIGKILL") } catch {}
@@ -135,14 +124,14 @@ export default Plugin.define({
     const { config, home } = JSON.parse(await readFile(fileURLToPath(new URL("./source.json", import.meta.url)), "utf8"))
     let settings
     try {
-      settings = JSON.parse(await readFile(path.join(config, "settings.json"), "utf8").catch(error => {
+      settings = checkHooks(JSON.parse(await readFile(path.join(config, "settings.json"), "utf8").catch(error => {
         if (error.code !== "ENOENT") throw error
         return "{}"
-      })) ?? {}
+      })) ?? {})
     } catch {
       // Failing here would only drop this plugin, and with it every guard.
       await ctx.tool.hook("execute.before", async () => {
-        throw new Error(`Cannot read the Claude Code hooks in ${path.join(config, "settings.json")}. Every tool call is blocked until the file is valid JSON and the runner is restarted.`)
+        throw new Error(`Cannot read the Claude Code hooks in ${path.join(config, "settings.json")}. Every tool call is blocked until the file is valid and the runner is restarted.`)
       })
       return
     }
@@ -167,10 +156,11 @@ export default Plugin.define({
           tool_use_id: event.id, ...call, ...extra,
         }]))
       const results = await Promise.all(jobs.map(async ([hook, applies, input]) => {
+        const unclear = applies ? "" : ` (the condition "${hook.if}" cannot be checked here, so this hook blocks every ${input.tool_name} call it matches)`
         const result = run(hook, input, env)
         if (hook.async) return void result.catch(() => {})
         const { code, stdout, stderr, truncated } = await result
-        if (code === 2) return { block: stderr.trim() || "Blocked by a Claude Code hook" }
+        if (code === 2) return { block: (stderr.trim() || "Blocked by a Claude Code hook") + unclear }
         const failed = truncated || hook.onFailure === "block"
           ? { block: "A Claude Code hook failed (onFailure: block, or its answer was too long)", withhold: true } : undefined
         if (code !== 0 || truncated) return failed
@@ -182,7 +172,7 @@ export default Plugin.define({
         const block = ["deny", "ask"].includes(decision) || answer?.decision === "block" || answer?.continue === false
         if (!applies && !block) return
         return {
-          block: block ? specific.permissionDecisionReason || answer.reason || answer.stopReason || "Blocked by a Claude Code hook" : undefined,
+          block: block ? (specific.permissionDecisionReason || answer.reason || answer.stopReason || "Blocked by a Claude Code hook") + unclear : undefined,
           command: specific.updatedInput?.command,
           context: specific.additionalContext,
           output: specific.updatedToolOutput,

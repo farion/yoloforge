@@ -324,7 +324,7 @@ pub(crate) async fn start(
             .stderr(Stdio::null())
             .kill_on_drop(true);
         #[cfg(windows)]
-        for key in ["SystemRoot", "WINDIR", "COMSPEC", "PATHEXT"] {
+        for key in ["SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "CLAUDE_CODE_GIT_BASH_PATH"] {
             if let Some(value) = std::env::var_os(key) {
                 command.env(key, value);
             }
