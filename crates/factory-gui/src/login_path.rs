@@ -19,26 +19,34 @@ pub(crate) fn adopt() {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn login_path(shell: &std::ffi::OsStr, timeout: Duration) -> Option<String> {
-    use std::{io::Read, process::{Command, Stdio}};
-    let mut child = Command::new(shell)
+    use std::{io::{Read, Seek}, process::{Command, Stdio}};
+    // A file instead of a pipe: startup files may start background jobs that keep a pipe open.
+    let mut file = tempfile::tempfile().ok()?;
+    let mut command = Command::new(shell);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .args(["-ilc", &format!("printf '{MARKER}%s{MARKER}' \"$PATH\"")])
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(file.try_clone().ok()?)
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
     let deadline = Instant::now() + timeout;
     while child.try_wait().ok()?.is_none() {
         if Instant::now() > deadline {
+            #[cfg(unix)]
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
             let _ = child.kill();
             let _ = child.wait();
             return None;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let mut output = String::new();
-    child.stdout.take()?.read_to_string(&mut output).ok()?;
-    extract(&output)
+    let mut output = Vec::new();
+    file.rewind().ok()?;
+    file.read_to_end(&mut output).ok()?;
+    extract(&String::from_utf8_lossy(&output))
 }
 
 fn extract(output: &str) -> Option<String> {
@@ -67,8 +75,20 @@ fn login_path_reads_the_shell_path_and_gives_up_on_a_hanging_shell() {
     };
     let ok = shell("ok", &format!("echo banner; printf '{MARKER}/opt/x:/usr/bin{MARKER}'"));
     assert_eq!(login_path(ok.as_os_str(), Duration::from_secs(5)).as_deref(), Some("/opt/x:/usr/bin"));
-    let hang = shell("hang", "sleep 30");
+    let noisy = shell("noisy", &format!(
+        "sleep 30 & echo $! > '{0}/job'; head -c 200000 /dev/zero; printf '\\377{MARKER}/opt/x{MARKER}'",
+        dir.path().display(),
+    ));
     let started = Instant::now();
-    assert_eq!(login_path(hang.as_os_str(), Duration::from_millis(200)), None);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(login_path(noisy.as_os_str(), Duration::from_secs(5)).as_deref(), Some("/opt/x"));
+    let job = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap().trim().parse::<i32>().unwrap();
+    unsafe { libc::kill(job("job"), libc::SIGKILL) };
+    let hang = shell("hang", &format!("sleep 30 & echo $! > '{}/child'; wait", dir.path().display()));
+    assert_eq!(login_path(hang.as_os_str(), Duration::from_secs(1)), None);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let gone = || unsafe { libc::kill(job("child"), 0) } != 0;
+    while !gone() && started.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone());
 }
