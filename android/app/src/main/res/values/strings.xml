@@ -1,4 +1,5 @@
 <resources>
+    <string name="session_mcps" translatable="false">MCPs</string>
     <string name="go_to_integrator">Zum Integrator</string>
     <string name="overview_missing_validation">Kein Validate-Script vorhanden.</string>
     <string name="overview_create_validation">Mit dem Project Engineer erstellen</string>

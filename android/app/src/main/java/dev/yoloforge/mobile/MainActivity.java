@@ -4297,7 +4297,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             public void onItemSelected(AdapterView<?> parent,View view,int position,long id){live.initialModel=position;}
             public void onNothingSelected(AdapterView<?> parent){}
         });
-        Button mcps=new Button(this);mcps.setText("MCPs");addControl(optionsPanel,mcps,true);
+        Button mcps=new Button(this);mcps.setText(R.string.session_mcps);addControl(optionsPanel,mcps,true);
         mcps.setOnClickListener(v->openSessionOptions(live,false));
         live.editor=sessionComposer(path,path,
             ()->options.selection(choices.get(select.getSelectedItemPosition()).getString("id"),live.initialModel,live.initialMcps),null);
