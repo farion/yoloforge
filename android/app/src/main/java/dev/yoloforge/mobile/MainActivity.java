@@ -644,7 +644,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             updatePauseAvailability(pause);
         }
         addControl(rows,controls,true);
-        navigationRow(rows,R.drawable.ic_list_checks,"Alle Projekte auswählen",false,0,()->projectPage(null));
         }
         IntentFlow flow=new IntentFlow(snapshot);
         Section selectedSection=detailBack==null?section:null;
@@ -3011,7 +3010,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         if(!scopedView("overview","","",false,"active",()->overview(reopenMenu)))return;
         LinearLayout header=sectionScreen("Overview",false,find("projects",projectId));
-        projectEngineerHeader(header,true);
+        projectEngineerHeader(header);
         if(reopenMenu)frame.post(()->{if("Overview".equals(screenTitle))openFlyout();});
         JSONObject projectMetadata=IntentFlow.child(IntentFlow.child(snapshot,"_project_picker"),projectId);
         if(projectMetadata!=null&&!projectMetadata.isNull("validation_script")
@@ -3926,29 +3925,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         iconButton(header,R.drawable.ic_x,getString(R.string.factory_close_log),dialog::dismiss);
         dialog.setOnShowListener(d->sizeOutputDialog(dialog));dialog.show();
     }
-    private void projectEngineerHeader(LinearLayout header,boolean questions){
+    private void projectEngineerHeader(LinearLayout header){
         String project=projectId;
-        LinearLayout actions=new LinearLayout(this);
-        actions.setOrientation(LinearLayout.VERTICAL);
-        actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        if(questions)actions.addView(label(this,"Fragen oder Probleme?",12,MUTED));
-        Button engineer=FactoryStyle.button(this,"Project Engineer",false);
-        android.graphics.drawable.Drawable agentIcon=getDrawable(R.drawable.ic_pulse).mutate();
-        agentIcon.setTint(TEXT);
-        agentIcon.setBounds(0,0,dp(18),dp(18));
-        engineer.setCompoundDrawables(agentIcon,null,null,null);
-        engineer.setCompoundDrawablePadding(dp(8));
-        engineer.setOnClickListener(v->openProjectEngineer(project));
+        ImageButton engineer=iconButton(header,R.drawable.ic_pulse,"Project Engineer",
+            ()->openProjectEngineer(project));
         actionAvailability(engineer,online?null:"Keine Verbindung zur Factory.","Project Engineer");
-        actions.addView(engineer);
-        header.addView(actions);
     }
     private void releases(){
         if(showEmptyProjectPage())return;
         section=Section.RELEASES;
         LinearLayout header=sectionScreen("Releases",true,find("projects",projectId));
         if(projectId==null){text("Projekt auswählen");return;}
-        projectEngineerHeader(header,false);
+        projectEngineerHeader(header);
         releaseList=new LinearLayout(this);releaseList.setOrientation(LinearLayout.VERTICAL);
         addControl(page,releaseList,true);
         readRelease(releasesPath(projectId),data->renderReleases(data,false),data->renderReleases(data,true));
