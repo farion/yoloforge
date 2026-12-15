@@ -126,7 +126,7 @@ cd android
 Debug-APK: `android/app/build/outputs/apk/debug/app-debug.apk`. CI baut und
 prüft dieses APK mit Lint und lädt es als `yoloforge-android-development` hoch.
 Für lokal signierte Release-Builds siehe unten.
-Gradle Wrapper 9.4.1 ist mit Distributions-SHA256 gepinnt.
+Gradle Wrapper 9.9.3 ist mit Distributions-SHA256 gepinnt.
 
 Lokal bestanden: Build, Lint und Instrumentierungstests im isolierten
 Android-17-Emulator: Keystore/Endpoint-Regeln, identischer Replay nach verlorener
