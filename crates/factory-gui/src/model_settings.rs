@@ -464,6 +464,28 @@ fn claude_runner_state(runner: &ClaudeRunner) -> &'static str {
     }
 }
 
+fn claude_login_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).filter(|dir| dir.is_absolute())
+        .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".claude")))
+}
+
+/// Integrator and default model run in the Factory's own OpenCode, which needs its own consent.
+/// Only the Factory this app starts itself can get it, because it is a factoryd start option.
+fn local_factory_claude_consent(ui: &mut egui::Ui, app: &mut App, login: Option<std::path::PathBuf>) {
+    let granted = app.settings.local_factory_claude_login.is_some();
+    if app.server != crate::persistence::LOCAL_FACTORY_URL || !granted && !login.as_ref().is_some_and(|dir| dir.is_dir()) {
+        return;
+    }
+    ui.add_space(16.0);
+    design::section_heading(ui, crate::tr!("Claude Agent für Integrator und Standardmodell"));
+    let mut enabled = granted;
+    if ui.checkbox(&mut enabled, crate::tr!("Bestehende Claude-Code-Anmeldung für die lokale Factory freigeben")).changed() {
+        app.settings.local_factory_claude_login = login.filter(|_| enabled);
+        app.settings_dirty = true;
+    }
+    ui.label(egui::RichText::new(crate::tr!("Wirkt nach einem Neustart von YoloForge. Es wird kein Token gespeichert. Gib sie nur frei, wenn ausschließlich du diese Factory nutzt: Jedes ihrer Projekte kann den Integrator dann über dein Claude-Abo laufen lassen.")).color(MUTED));
+}
+
 /// Using the Claude Code login needs the user's explicit consent per runner. For a desktop runner the
 /// button records it in the runner settings during a restart; YoloForge never signs in and stores no token.
 fn claude_setup_hint(ui: &mut egui::Ui, app: &mut App, runner: RunnerId) {
@@ -472,9 +494,7 @@ fn claude_setup_hint(ui: &mut egui::Ui, app: &mut App, runner: RunnerId) {
         .and_then(|root| std::fs::read(root.join("managed-opencode.json")).ok())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .is_some_and(|settings| settings["claude_agent_config_dir"].is_string());
-    let login = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).filter(|dir| dir.is_absolute())
-        .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".claude")));
-    match (local, login) {
+    match (local, claude_login_dir()) {
         (Some(_), _) if opted_in => {
             ui.label(crate::tr!("Dieser Runner darf deine Claude-Code-Anmeldung verwenden, meldet aber noch keine Claude-Modelle. Nach dem Freigeben dauert das bis zu einer Minute. Ist Claude Code nicht angemeldet, im Terminal claude auth login ausführen und den Runner unter Infrastructure neu starten; den Grund nennt factory-runner.log."));
         }
@@ -912,7 +932,7 @@ impl FactoryPane {
         let blocked = design::offline(app.online).or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
             .or(design::saving(self.save.is_some() || self.defaults_reload.is_some()));
         if let Some(bottom) = defaults_bottom {
-            self.show_defaults(ui, saved, blocked, bottom);
+            self.show_defaults(ui, app, saved, blocked, bottom);
             return;
         }
         self.show_providers(ui, app, &saved, admin, blocked);
@@ -1094,6 +1114,7 @@ impl FactoryPane {
     fn show_defaults(
         &mut self,
         ui: &mut egui::Ui,
+        app: &mut App,
         saved: FactoryModelSettings,
         blocked: Option<&str>,
         bottom: f32,
@@ -1141,6 +1162,7 @@ impl FactoryPane {
                 ui.add_enabled_ui(blocked.is_none(), |ui| {
                     roles(ui, "factory-models", &ready, &mut draft.roles, blocked);
                 });
+                local_factory_claude_consent(ui, app, claude_login_dir());
             });
         let base = self.defaults_base.get_or_insert(saved);
         self.draft = (draft != *base).then_some(draft);
@@ -1659,6 +1681,37 @@ mod tests {
                 )), "{role} not visible");
             }
         }
+    }
+
+    #[test]
+    fn local_factory_claude_consent_is_explicit_and_limited_to_the_own_factory() {
+        let mut app = crate::tests::fixture();
+        let login = tempfile::tempdir().unwrap();
+        let ctx = app.backend.context().clone();
+        let label = crate::tr!("Bestehende Claude-Code-Anmeldung für die lokale Factory freigeben");
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui|
+                    local_factory_claude_consent(ui, app, Some(login.path().to_path_buf())));
+            });
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) if text.galley.job.text == label => Some(text.pos + egui::vec2(4.0, 4.0)),
+                _ => None,
+            })
+        };
+        app.server = "https://factory.example".into();
+        assert!(frame(&mut app, vec![]).is_none());
+        app.server = crate::persistence::LOCAL_FACTORY_URL.into();
+        let position = frame(&mut app, vec![]).unwrap();
+        assert!(app.settings.local_factory_claude_login.is_none());
+        for expected in [Some(login.path().to_path_buf()), None] {
+            for pressed in [true, false] {
+                frame(&mut app, vec![egui::Event::PointerMoved(position), egui::Event::PointerButton {
+                    pos: position, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]);
+            }
+            assert_eq!(app.settings.local_factory_claude_login, expected);
+        }
+        assert!(app.settings_dirty);
     }
 
     #[test]

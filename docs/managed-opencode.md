@@ -207,7 +207,11 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    den dem Zugang zugeordneten Runner wählen.
 
 Bei einer lokalen Factory können auch das Factory-Standardmodell und der zentral
-ausgeführte Merger Claude Agent verwenden. Dafür `factoryd` mit
+ausgeführte Merger (in der GUI **Integrator**) Claude Agent verwenden. Für die
+von der Desktop-App gestartete **Lokale Factory** unter **Factory-Einstellungen →
+Default-Modelle** den Haken **Bestehende Claude-Code-Anmeldung für die lokale
+Factory freigeben** setzen und YoloForge neu starten; danach sind die Modelle dort
+wählbar. Eine selbst gestartete Factory braucht `factoryd` mit
 `--claude-agent-config-dir <absoluter Pfad, z. B. ~/.claude>` auf demselben Rechner
 und mit demselben Benutzer starten, der in Claude Code angemeldet ist. Der
 Merger verknüpft Claude Agent im Factory-eigenen OpenCode dann mit dieser

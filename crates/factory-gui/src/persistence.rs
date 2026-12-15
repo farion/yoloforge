@@ -21,6 +21,8 @@ pub struct Settings {
     pub task_keep_open: bool,
     pub task_as_draft: bool,
     pub hide_overview_session_activity: bool,
+    /// Claude Code login folder the user granted to the local Factory's Integrator and default model.
+    pub local_factory_claude_login: Option<PathBuf>,
     pub cached_projects: Vec<CachedProjects>,
     pub offline_tasks: Vec<OfflineTask>,
     pub session_prompts: Vec<SessionPromptDraft>,
@@ -595,6 +597,15 @@ impl Drop for LocalStartup {
     }
 }
 
+fn factoryd_arguments(root: &Path, claude_login: Option<&Path>) -> Vec<String> {
+    let mut arguments = vec!["--listen".into(), "127.0.0.1:17433".into(), "--database".into(), root.join("factory.sqlite3").display().to_string()];
+    // factoryd refuses to start with a relative or non-UTF-8 folder.
+    if let Some(login) = claude_login.filter(|login| login.is_absolute()).and_then(Path::to_str) {
+        arguments.extend(["--claude-agent-config-dir".into(), login.into()]);
+    }
+    arguments
+}
+
 pub async fn start_local() -> Result<LocalConnection> {
     let root = data_dir()?.join("local");
     // Do not change permissions of an existing installation's state directory.
@@ -655,7 +666,9 @@ pub async fn start_local() -> Result<LocalConnection> {
         // Do not adopt a standalone server or leave it running on GUI exit.
         std::net::TcpListener::bind(("127.0.0.1", 17433)).context(
             crate::tr!("Port 17433 ist bereits belegt. Eine ältere lokale Factory bitte gezielt beenden; fremde Prozesse werden nicht verändert."))?;
-        start("factoryd", &["--listen".into(), "127.0.0.1:17433".into(), "--database".into(), root.join("factory.sqlite3").display().to_string()])?;
+        // Unreadable settings already produce an error elsewhere; here they only mean "no consent".
+        let claude_login = load_settings().ok().and_then(|settings| settings.local_factory_claude_login);
+        start("factoryd", &factoryd_arguments(&root, claude_login.as_deref()))?;
         startup.0 = true;
         let mut ready = false;
         for _ in 0..30 {
@@ -686,6 +699,16 @@ pub async fn start_local() -> Result<LocalConnection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_factory_gets_the_claude_login_only_after_consent() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(Settings::default().local_factory_claude_login.is_none());
+        assert_eq!(factoryd_arguments(root.path(), None).len(), 4);
+        assert_eq!(factoryd_arguments(root.path(), Some(Path::new("relative"))).len(), 4);
+        let login = root.path().join(".claude");
+        assert_eq!(factoryd_arguments(root.path(), Some(&login))[4..], ["--claude-agent-config-dir", login.to_str().unwrap()]);
+    }
+
     #[test]
     fn embedded_runtime_extracts_privately_and_repairs_damaged_cache() {
         let root = tempfile::tempdir().unwrap();
