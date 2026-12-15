@@ -3267,26 +3267,12 @@ impl FormDialog {
                     !server_supports(snapshot, project_sync::TARGETS_CAPABILITY));
                 let gap = 16.0;
                 let side = ((ui.available_width() - gap) / 2.0).max(0.0);
-                let choice_label = |ui: &egui::Ui, icon: &str, label: &str| {
-                    let mut job = egui::text::LayoutJob::default();
-                    job.halign = egui::Align::Center;
-                    let color = ui.visuals().text_color();
-                    job.append(&format!("{icon}\n"), 0.0, egui::TextFormat {
-                        font_id: egui::FontId::proportional(36.0), color, ..Default::default()
-                    });
-                    job.append(&format!("\n{label}"), 0.0, egui::TextFormat {
-                        font_id: egui::TextStyle::Button.resolve(ui.style()), color, ..Default::default()
-                    });
-                    job
-                };
                 let (new, import) = ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
-                    let new_label = choice_label(ui, egui_phosphor::regular::PLUS, crate::tr!("Neues Projekt"));
-                    let import_label = choice_label(ui, egui_phosphor::regular::FOLDER_SIMPLE, crate::tr!("Lokalen Ordner importieren"));
-                    let new = design::accent_button(ui, egui::Button::new(new_label).wrap()
-                        .min_size(egui::vec2(side, side)), blocked, BLUE.gamma_multiply(0.7));
-                    let import = design::button(ui, egui::Button::new(import_label).wrap()
-                        .min_size(egui::vec2(side, side)), blocked.or(unsupported
+                    let new = design::choice_tile(ui, side, egui_phosphor::regular::PLUS,
+                        crate::tr!("Neues Projekt"), blocked);
+                    let import = design::choice_tile(ui, side, egui_phosphor::regular::FOLDER_SIMPLE,
+                        crate::tr!("Lokalen Ordner importieren"), blocked.or(unsupported
                             .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
                     (new, import)
                 }).inner;
