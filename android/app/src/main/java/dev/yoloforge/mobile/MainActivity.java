@@ -4541,6 +4541,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(pickedImage!=null){android.net.Uri uri=pickedImage;pickedImage=null;addImage(uri);}
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);actions.setPadding(dp(10),0,dp(10),0);
         surface.addView(actions,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
+        iconButton(actions,R.drawable.ic_paperclip,"Bilder und Dateien hinzufügen",()->pickAttachment(11));
         ImageButton advanced=iconButton(actions,R.drawable.ic_funnel_simple,"Erweiterte Optionen",null);
         advanced.setOnClickListener(v->showIntentComposerOptions(advanced));
         if(ticket!=null&&!queued)addDraftDeleteButton(actions,new IntentFlow(snapshot),ticket);
@@ -4690,7 +4691,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         toolbar.setContentInsetEndWithActions(0);
         header.addView(toolbar,new LinearLayout.LayoutParams(-2,-1));
         var menu=toolbar.getMenu();
-        menu.add("Anhang auswählen").setOnMenuItemClickListener(item->{pickAttachment(11);return true;});
         removeIntentAttachments=menu.add("Anhänge entfernen").setOnMenuItemClickListener(item->{
             images.clear();promptFiles.clear();updateIntentAttachments();persistIntentDraft();return true;
         });
