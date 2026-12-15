@@ -186,12 +186,20 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    `PostToolUse`-Hooks aus der `settings.json` dieses Ordners aus, z. B. rtk.
    Hooks laufen mit den Rechten des Runner-Benutzers; Hooks aus Repositories
    werden nie ausgeführt. Ein Hook, der nachfragen will (`ask`), blockiert den
-   Aufruf. Die Bedingung `if` kann OpenCode nicht auswerten: Solche
-   `PreToolUse`-Hooks laufen bei jedem passenden Tool, dürfen aber nur blockieren. Umgeschrieben werden nur Shell-Befehle, und nur solange keine
-   Berechtigungsregel einzelne Shell-Befehle verbietet oder nachfragt, weil sie
-   den umgeschriebenen Befehl sonst nicht mehr erkennen würde. Nicht übernommen
-   werden MCPs, Plugins, andere Hook-Ereignisse und -Typen als `command` und Regeln aus
-   `permissions`. Geänderte Hooks gelten nach einem Runner-Neustart.
+   Aufruf. Ist die `settings.json` ungültig, blockiert der Runner jeden
+   Tool-Aufruf mit einem Hinweis, statt ohne Hooks weiterzuarbeiten.
+   - Umgeschrieben werden nur Shell-Befehle, und nur solange die
+     Berechtigungsregeln jeden Shell-Befehl und jedes Verzeichnis ohne Nachfrage
+     erlauben. Sonst würden Regeln und „Dauerhaft erlauben“ den umgeschriebenen
+     Befehl treffen; es läuft dann der ursprüngliche Befehl.
+   - `if` gilt für Shell-Befehle wie in Claude Code (`Bash(rm *)`). Dateimuster
+     wie `Edit(*.ts)` wertet der Runner nicht aus: Solche `PreToolUse`-Hooks laufen
+     bei jedem passenden Tool, dürfen aber nur blockieren.
+   - Nicht übernommen werden MCPs und Hooks für `mcp__…`, Plugins, andere
+     Hook-Ereignisse und -Typen als `command`, Regeln aus `permissions` sowie
+     `WebFetch`-Hooks für `fetch` im Code Mode von OpenCode.
+   - Geänderte Hooks gelten sicher erst nach einem Runner-Neustart; Aufträge in
+     einem neuen Arbeitsverzeichnis können sie schon vorher nutzen.
 2. Der Runner verknüpft Claude Agent in seinem OpenCode beim Start selbst mit
    dieser bestehenden Anmeldung (`connect/external`, Methode „Claude Code login“,
    wie `/connect` → **Claude Agent**), aber nur, wenn `claude_agent_config_dir`
