@@ -150,7 +150,8 @@ für Modellaufrufe und verwaltet weiterhin Sessions, Tools und Freigaben.
 YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
 
 1. Auf dem lokalen Runner Claude Code ab Version 2.1.248 installieren und in
-   den `PATH` des OpenCode-Dienstes aufnehmen. Unter dessen Benutzerkonto
+   den `PATH` des OpenCode-Dienstes aufnehmen. Der Desktop übernimmt dafür unter macOS
+   den `PATH` der Login-Shell (siehe [GUI](gui.md)). Unter dessen Benutzerkonto
    selbst anmelden. Bei einem verwalteten Runner das absolute Verzeichnis der
    Anmeldung explizit in der Runner-JSON (`--managed-opencode`) angeben,
    z. B. `"claude_agent_config_dir": "/home/operator/.claude"`. Das Verzeichnis
