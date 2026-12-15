@@ -17,7 +17,15 @@ android {
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     buildFeatures { buildConfig = true }
-    lint { warningsAsErrors = true }
+    lint {
+        warningsAsErrors = true
+        // Dependency update notices are network-dependent advice, not source defects.
+        // Keep the build reproducible with the reviewed, pinned toolchain/dependencies.
+        disable += ['AndroidGradlePluginVersion', 'GradleDependency', 'NewerVersionAvailable']
+        // API 37 adds a LAN runtime permission. Retain the tested API 36 behavior
+        // until that user-facing permission flow is implemented and tested.
+        disable += ['OldTargetApi']
+    }
     sourceSets { main { assets.srcDir(rootProject.file('../assets')) } }
     signingConfigs {
         if (signingPath) {
