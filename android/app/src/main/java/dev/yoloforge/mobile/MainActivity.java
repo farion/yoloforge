@@ -148,7 +148,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private LinearLayout runnerWorkView;
     private Infrastructure.RunnerWork displayedRunnerWork;
     private volatile ComponentLog componentLog=new ComponentLog();
-    private static final int CREATE_LOG_DOCUMENT=16;
+    private static final int CREATE_LOG_DOCUMENT=17;
+    private final Map<Integer,androidx.activity.result.ActivityResultLauncher<Intent>> documentPickers=new HashMap<>();
     private ComponentLog.Export pendingLogExport;
     private ComponentLogView logView;
     private boolean logLoading;
@@ -215,6 +216,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved); vault = new Vault(this);
+        for(int request:new int[]{11,12,14,15,16,CREATE_LOG_DOCUMENT}){
+            documentPickers.put(request,registerForActivityResult(
+                new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+                result->documentResult(request,result.getResultCode(),result.getData())));
+        }
         // Retain across rotation, but don't persist the raw log in instance state.
         pendingLogExport=(ComponentLog.Export)getLastCustomNonConfigurationInstance();
         getOnBackPressedDispatcher().addCallback(this,detailNavigation);
@@ -1067,7 +1073,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         }catch(Exception failure){ui(()->{loading(false);toast("Projektbild konnte nicht geladen werden. Bitte ein PNG, JPEG, WebP oder GIF bis 16 MiB wählen.");});}
                     });
                 };
-                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
+                launchDocument(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                     .addCategory(Intent.CATEGORY_OPENABLE),16);
             });
             if(logo!=null)button("Projektlogo entfernen",()->{draft.remove("logo");projectCreateWizard(false);});
@@ -4372,7 +4378,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             .setPositiveButton(R.string.component_log_export_save,(dialog,which)->{
                 pendingLogExport=componentLog.export(anonymize.isChecked());
                 try{
-                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    launchDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("text/plain").putExtra(Intent.EXTRA_TITLE,pendingLogExport.fileName()),CREATE_LOG_DOCUMENT);
                 }catch(android.content.ActivityNotFoundException failure){
                     pendingLogExport=null;
@@ -4574,7 +4580,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         new Outbox(vault).prepare(api(),"POST",path,body,null,mode.next);
         retry("Der Intent wird gerade übermittelt.");
     }catch(Exception e){android.util.Log.w("YoloForge","Intent submission failed",e);toast("Intent konnte nicht gespeichert werden.");}}
-    @Override public void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);
+    private void launchDocument(Intent intent,int request){
+        documentPickers.get(request).launch(intent);
+    }
+
+    private void documentResult(int request,int result,Intent data){
         if(request==16){
             var target=projectLogoPicker;projectLogoPicker=null;
             if(target!=null&&result==RESULT_OK&&data!=null&&data.getData()!=null)target.accept(data.getData());
@@ -4617,11 +4627,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }catch(Exception e){message(e.getMessage());}
     }
     private void pickAttachment(int request){
-        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),request);
+        launchDocument(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),request);
     }
     private void pickQuestionImage(java.util.function.Consumer<android.net.Uri> target){
         questionImagePicker=target;
-        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),15);
+        launchDocument(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),15);
     }
     private boolean questionImagesSupported(JSONObject question){
         String id=IntentFlow.field(question.optJSONObject("external"),"external_id");
@@ -6625,7 +6635,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void chooseArchiveFile(JSONObject file){try{
         if("stored_blob".equals(file.optString("status")))ArchiveBlobs.validate(file);else ArchiveContent.bytes(file);
         vault.put("archive-export",new JSONObject().put("base",api().base).put("file",file));
-        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,ArchiveContent.safeName(file.optString("name"))),12);
+        launchDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,ArchiveContent.safeName(file.optString("name"))),12);
     }catch(Exception e){message(e.getMessage());}}
     private void exportArchiveFile(android.net.Uri uri){background(()->{
         JSONObject pending=vault.get("archive-export");if(pending==null)throw new Exception("Kein Anhang zum Export gespeichert");
