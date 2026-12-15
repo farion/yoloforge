@@ -1143,7 +1143,8 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.check=Some(finished);
         frame(&mut app,egui::vec2(820.0,720.0),vec![]);
         let output=frame(&mut app,egui::vec2(820.0,720.0),vec![]);
-        assert!(shows(&output,crate::tr!("Prüfprotokoll öffnen")));
+        assert!(shows(&output,crate::tr!("Zum Integrator")));
+        assert!(!shows(&output,crate::tr!("Prüfprotokoll öffnen")));
         let button=app.backend.context().data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-open-validation-log"))).unwrap();
         frame(&mut app,egui::vec2(820.0,720.0),crate::tests::click_events(button.center()));
         assert!(app.active_tab>0);
@@ -1154,7 +1155,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_local_checkout_warning_is_only_in_sync_content() {
+    fn pending_local_checkout_keeps_navigation_status_without_the_top_warning() {
         let mut app=fixture();
         let project=app.settings.project.unwrap();
         app.local_copy_status.insert(project,wire::TargetReport {
@@ -1167,13 +1168,12 @@ mod tests {
                 app.set_page(page);
                 app.query="kein Treffer".into();
                 let output=frame(&mut app,size,vec![]);
-                assert_eq!(shows(&output,crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.")),
-                    page == Page::Synchronization);
+                assert!(!shows(&output,crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.")));
                 let menu=app.backend.context().data(|d|d.get_temp::<egui::Rect>(
                     egui::Id::new(("test-project-navigation",Page::Synchronization)))).unwrap();
                 assert!(!output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
                     if t.galley.job.text==crate::tr!("Lokale Kopie nicht synchron") && menu.contains(t.pos))));
-                assert_eq!(shows(&output,crate::tr!("Lokale Kopie nicht synchron")),page == Page::Synchronization);
+                assert!(!shows(&output,crate::tr!("Lokale Kopie nicht synchron")));
                 assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
                     if t.galley.job.text==egui_phosphor::regular::CLOCK && menu.contains(t.pos))));
             }
@@ -1299,12 +1299,9 @@ mod tests {
             assert!(shows(&loading, Progress::Submitting.reason()));
             let (blocked_button, enabled) = all_button(&app);
             assert!(!enabled);
-            let ctx = app.backend.context().clone();
-            crate::tests::assert_hover_tooltip(&ctx, blocked_button.center(), Progress::Submitting.reason(),
-                |events| frame(&mut app, size, events));
-            assert_eq!(occurrences(&frame(&mut app, size, vec![]), Progress::Submitting.reason()), 2,
-                "Both the loading indicator and the disabled button tooltip explain the lock");
-            frame(&mut app, size, crate::tests::click_events(blocked_button.center()));
+            assert_eq!(blocked_button, egui::Rect::NOTHING);
+            assert_eq!(occurrences(&frame(&mut app, size, vec![]), Progress::Submitting.reason()), 1,
+                "Only the progress message remains; unavailable actions are hidden");
             assert_eq!(app.settings.pending.len(), 1, "Do not duplicate an in-flight bulk repair");
         }
     }
