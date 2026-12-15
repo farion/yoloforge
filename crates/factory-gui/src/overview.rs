@@ -1344,7 +1344,7 @@ mod tests {
     fn validation_notice_engineer_link_is_clickable() {
         let app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
-        let mut render = |events| {
+        let render = |events| {
             let mut clicked = false;
             let _ = ctx.run(egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(640.0, 240.0))),
