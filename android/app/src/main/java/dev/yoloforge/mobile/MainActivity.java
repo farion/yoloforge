@@ -3015,7 +3015,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             TextView engineerLink=label(this,getString(R.string.overview_create_validation),14,BLUE);
             engineerLink.setPaintFlags(engineerLink.getPaintFlags()|android.graphics.Paint.UNDERLINE_TEXT_FLAG);
             engineerLink.setPadding(0,dp(8),0,0);
-            engineerLink.setOnClickListener(view->projectEngineer());
+            engineerLink.setOnClickListener(view->openProjectEngineer(projectId));
             notice.addView(engineerLink);
             page.addView(notice);
         }

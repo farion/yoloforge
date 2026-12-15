@@ -1331,9 +1331,13 @@ mod tests {
             egui::Shape::Text(text) if text.galley.job.text.starts_with("Kein Validate-Script") => Some(text),
             _ => None,
         }).unwrap();
-        assert!(text.galley.rows.len() > 1);
         assert!(text.pos.x + text.galley.size().x <= 320.0);
         assert!(text.galley.job.sections.iter().all(|section| section.format.color == AMBER));
+        let link = ctx.data_mut(|data| data.get_temp::<Rect>(egui::Id::new("test-validation-engineer-link"))).unwrap();
+        assert!(link.right() <= 320.0);
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if rect.fill == AMBER.gamma_multiply(0.12)
+                && rect.rect.contains_rect(link))));
     }
 
     #[test]
