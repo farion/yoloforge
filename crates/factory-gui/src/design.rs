@@ -439,6 +439,11 @@ pub fn accent_button(
     }).inner
 }
 
+/// Inline actions are omitted entirely when they are unavailable.
+pub(crate) fn action_link(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> Option<egui::Response> {
+    (blocked.is_none() && ui.is_enabled()).then(|| ui.link(label))
+}
+
 pub const TASK_METADATA_LINE_GAP: f32 = 6.0;
 pub const TASK_ROUTING_NOTE_GAP: f32 = 12.0;
 

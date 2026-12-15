@@ -1,4 +1,6 @@
 {
+  "Zum Integrator": ["Zum Integrator", "Go to Integrator"],
+  "Integrator erneut starten": ["Integrator erneut starten", "Restart Integrator"],
   "Kein Verify-Script eingerichtet. Nutze den Project Engineer, um eines zu erstellen.": ["Kein Verify-Script eingerichtet. Nutze den Project Engineer, um eines zu erstellen.", "No verification script is configured. Use the Project Engineer to create one."],
   "Project Engineer": ["Project Engineer", "Project Engineer"],
   "Fragen oder Probleme?": ["Fragen oder Probleme?", "Questions or problems?"],

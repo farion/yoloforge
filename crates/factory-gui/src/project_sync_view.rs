@@ -300,10 +300,11 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         }
         if let Some(check)=&state.integration.check {
             ui.add(egui::Label::new(RichText::new(check_message(check)).size(design::LIST_CARD_DETAIL_SIZE).color(color)).wrap());
-            let button=design::button(ui,egui::Button::new(crate::tr!("Prüfprotokoll öffnen")),design::offline(app.online));
+            let button=design::action_link(ui,crate::tr!("Zum Integrator"),design::offline(app.online));
             #[cfg(test)]
-            ui.data_mut(|d|d.insert_temp(egui::Id::new("test-open-validation-log"),button.rect));
-            if button.clicked() {open_check=Some(check.integration);}
+            ui.data_mut(|d|d.insert_temp(egui::Id::new("test-open-validation-log"),
+                button.as_ref().map_or(egui::Rect::NOTHING, |link| link.rect)));
+            if button.is_some_and(|link| link.clicked()) {open_check=Some(check.integration);}
         } else if waiting || working { ui.label(RichText::new(status).size(design::LIST_CARD_DETAIL_SIZE).color(color)); }
         if supports_integration && !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(RichText::new(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren.")).size(design::LIST_CARD_DETAIL_SIZE));
@@ -311,8 +312,9 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         if let Some(row)=&active {
             if row.merger_retry_available {
                 ui.label(RichText::new(crate::tr!("Der Merger hat keine Lösung gespeichert. Runner und Merger-Modell prüfen, dann erneut versuchen.")).size(design::LIST_CARD_DETAIL_SIZE));
-                if design::button(ui, egui::Button::new(crate::tr!("Merge erneut starten")),
-                    design::offline(app.online).or(design::pending(app.sync_details.writing))).clicked() { retry = Some(row.sequence); }
+                if design::action_link(ui, crate::tr!("Integrator erneut starten"),
+                    design::offline(app.online).or(design::pending(app.sync_details.writing)))
+                    .is_some_and(|link| link.clicked()) { retry = Some(row.sequence); }
             } else if let Some(reason)=&row.blocker {
                 if reason!="target_main" {
                 let message=match reason.as_str() {
@@ -394,7 +396,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
                 if let Some(copy)=own.as_ref().filter(|_| !current || target.phase != wire::TargetPhase::Current) {
                     if target.phase==wire::TargetPhase::Unavailable {
                         ui.label(RichText::new(crate::tr!("Pfad, Dateirechte und laufende Git-Vorgänge prüfen; der Abgleich wird automatisch erneut versucht.")).size(design::LIST_CARD_DETAIL_SIZE));
-                        if design::button(ui, egui::Button::new(crate::tr!("Lokale Kopie")), None).clicked() {
+                        if design::action_link(ui, crate::tr!("Lokale Kopie"), None).is_some_and(|link| link.clicked()) {
                             app.dialog = Some(crate::dialogs::Dialog::local_copy(project));
                         }
                     }
@@ -402,10 +404,11 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
                         .or((target.phase==wire::TargetPhase::Syncing).then_some(crate::tr!("Die lokale Kopie wird gerade synchronisiert.")))
                         .or((state.head.is_none() || !state.conflict.is_empty()).then_some(crate::tr!("Zuerst den Factory-Stand in Synchronisation klären.")))
                         .or((current && target.phase==wire::TargetPhase::Current).then_some(crate::tr!("Keine lokalen Änderungen vorhanden.")));
-                    let submit=design::button(ui,egui::Button::new(crate::tr!("Lokale Änderungen einreichen")),blocker);
+                    let submit=design::action_link(ui,crate::tr!("Lokale Änderungen einreichen"),blocker);
                     #[cfg(test)]
-                    ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),(submit.rect,submit.enabled())));
-                    if submit.clicked() {
+                    ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),
+                        submit.as_ref().map_or((egui::Rect::NOTHING,false), |link| (link.rect,link.enabled()))));
+                    if submit.is_some_and(|link| link.clicked()) {
                         if let Some(head)=&state.head {
                             app.sync_details.writing=true;
                             app.backend.submit_personal(project,copy.path.clone(),head.clone());
@@ -422,15 +425,15 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
     if app.sync_details.target_after.is_none() && next.is_none() { return; }
     let pagination_blocker = design::offline(app.online).or(design::pending(app.sync_details.pending()));
     ui.horizontal_wrapped(|ui| {
-        if app.sync_details.target_after.is_some() && design::button(ui,
-            egui::Button::new(crate::tr!("Erste lokale Kopien")), pagination_blocker).clicked() {
+        if app.sync_details.target_after.is_some() && design::action_link(ui,
+            crate::tr!("Erste lokale Kopien"), pagination_blocker).is_some_and(|link| link.clicked()) {
             app.sync_details.target_after = None;
             app.sync_details.targets = None;
             app.sync_details.refresh = true;
             ui.ctx().request_repaint();
         }
         if let Some(next) = next {
-            if design::button(ui, egui::Button::new(crate::tr!("Weitere lokale Kopien")), pagination_blocker).clicked() {
+            if design::action_link(ui, crate::tr!("Weitere lokale Kopien"), pagination_blocker).is_some_and(|link| link.clicked()) {
                 app.sync_details.target_after = Some(next);
                 app.sync_details.targets = None;
                 app.sync_details.refresh = true;
@@ -632,15 +635,6 @@ fn local_copy_behind(app: &App, project: ProjectId) -> bool {
         copy.commit.as_ref()!=state.head.as_ref())
 }
 
-fn local_copy_warning(ui: &mut egui::Ui, app: &App) {
-    if !app.settings.project.is_some_and(|project|local_copy_behind(app,project)) {return;}
-    ui.horizontal_wrapped(|ui| {
-        crate::app::badge(ui,crate::tr!("Lokale Kopie nicht synchron"),crate::app::PURPLE);
-        ui.label(crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie."));
-    });
-    ui.add_space(12.0);
-}
-
 pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::Response {
     let status = summary(app);
     let hint=app.settings.project.and_then(|project|state(app,project))
@@ -735,7 +729,6 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
             None => {}
         }
     }
-    local_copy_warning(ui,app);
     let Some(state) = state else {
         ui.label(crate::tr!("Noch keine Sync-Daten vorhanden."));
         return;
@@ -771,10 +764,11 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
         .or((targets.is_empty() && state.conflict.is_empty()).then_some(crate::tr!("Keine weiteren Syncprobleme behebbar.")));
     if state.head.is_none() || !state.conflict.is_empty() || pending_write(app,project).is_some()
         || rows.iter().any(|r|r.status==Status::Retrying || r.pending) {
-        let all = design::button(ui, egui::Button::new(crate::tr!("Alle Syncprobleme beheben")), all_blocker);
+        let all = design::action_link(ui, crate::tr!("Alle Syncprobleme beheben"), all_blocker);
         #[cfg(test)]
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-sync-repair-all"), (all.rect, all.enabled())));
-        if all.clicked() { request(app, project, state.revision, targets, None); }
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-sync-repair-all"),
+            all.as_ref().map_or((egui::Rect::NOTHING,false), |link| (link.rect,link.enabled()))));
+        if all.is_some_and(|link| link.clicked()) { request(app, project, state.revision, targets, None); }
     }
     if state.head.is_none() || !state.conflict.is_empty() {
         if !state.conflict.is_empty() {
@@ -793,8 +787,9 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                 let source = state.observed.iter().filter(|(_, tip)| *tip == oid)
                     .map(|(source, _)| source.as_str()).collect::<Vec<_>>().join(", ");
                 ui.label(format!("{} · {source}", short_commit(Some(oid)))).on_hover_text(oid);
-                if design::button(ui, egui::Button::new(crate::tr!("Als Factory-Stand übernehmen")), design::offline(app.online)
-                    .or((!server_supports(snapshot, wire::INTEGRATION_CAPABILITY)).then_some(crate::tr!("Server für sichere Sync-Reparaturen aktualisieren.")))).clicked() {
+                if design::action_link(ui, crate::tr!("Als Factory-Stand übernehmen"), design::offline(app.online)
+                    .or((!server_supports(snapshot, wire::INTEGRATION_CAPABILITY)).then_some(crate::tr!("Server für sichere Sync-Reparaturen aktualisieren."))))
+                    .is_some_and(|link| link.clicked()) {
                     request(app, project, state.revision, vec![], Some(oid.clone()));
                 }
             });
@@ -837,12 +832,13 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                         .or((!state.conflict.is_empty()).then_some(crate::tr!("Zuerst einen Projektstand auswählen.")))
                         .or((!row.supported).then_some(crate::tr!("Runner für sichere Sync-Reparaturen aktualisieren.")))
                         .or(row.pending.then_some(crate::tr!("Für diesen Runner ist bereits eine Reparatur eingereiht.")));
-                    let button = design::button(ui, egui::Button::new(crate::tr!("Factory-Stand übernehmen")), blocked);
+                    let button = design::action_link(ui, crate::tr!("Factory-Stand übernehmen"), blocked);
                     #[cfg(test)]
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-repair-runner", row.id)), (button.rect, button.enabled())));
-                    if button.clicked() { request(app, project, state.revision, vec![row.id], None); }
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-repair-runner", row.id)),
+                        button.as_ref().map_or((egui::Rect::NOTHING,false), |link| (link.rect,link.enabled()))));
+                    if button.is_some_and(|link| link.clicked()) { request(app, project, state.revision, vec![row.id], None); }
                 } else if row.status==Status::Offline {
-                    if design::button(ui,egui::Button::new(crate::tr!("Runner verbinden")),design::offline(app.online)).clicked() {
+                    if design::action_link(ui,crate::tr!("Runner verbinden"),design::offline(app.online)).is_some_and(|link| link.clicked()) {
                         app.settings.page=Page::Infrastructure;
                         app.active_tab=0;
                     }
