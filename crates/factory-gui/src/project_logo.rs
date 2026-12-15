@@ -252,10 +252,17 @@ pub(crate) fn project_picker(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_min_width(ui.available_width());
+            let row_gap = 2.0;
+            let content_height = projects.len() as f32 * design::PICKER_ROW_HEIGHT
+                + projects.len().saturating_sub(1) as f32 * row_gap;
+            let menu_height = content_height.min((room - 24.0).max(design::PICKER_ROW_HEIGHT));
+            // Do not let a previously measured popup size clip a short list.
+            ui.set_height(menu_height);
             egui::ScrollArea::vertical()
-                .max_height((room - 24.0).max(design::PICKER_ROW_HEIGHT))
+                .max_height(menu_height)
+                .min_scrolled_height(0.0)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = row_gap;
                     for project in projects {
                         let option = design::picker_row_with_logo(
                             ui, &project.name, Some(project.id) == *selected, project.logo.as_ref(),

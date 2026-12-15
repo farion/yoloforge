@@ -649,7 +649,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",selectedSection==Section.OVERVIEW,0,AMBER,this::overview);
         actionAvailability(overviewRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Overview");
         overviewIndicator(flow,overviewRow);
-        LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_pulse,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
+        LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_robot,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
         actionAvailability(agentsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Agenten");
         if(project!=null){
             agentsMenuBadge=pill(this,"",BLUE);
