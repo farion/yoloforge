@@ -1,7 +1,10 @@
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf, time::Duration};
+#[path = "../windows-icon.rs"]
+mod windows_icon;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    windows_icon::embed();
     const VERSION: &str = "16.16.0";
     println!("cargo:rerun-if-changed=postgres/bundles.sha256");
     println!("cargo:rerun-if-env-changed=FACTORY_POSTGRES_ARCHIVE");

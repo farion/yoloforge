@@ -78,6 +78,8 @@ class Packages(unittest.TestCase):
                             self.assertNotIn(prefix + filename + suffix, names)
                         self.assertIn("OPENCODE-LICENSE", names)
                         self.assertEqual("yoloforge.desktop" in names, os == "linux")
+                        self.assertEqual("yoloforge.png" in names, os == "linux")
+                        self.assertEqual("yoloforge.svg" in names, os == "linux")
                     if kind == "runner":
                         self.assertEqual("factory-runner@.service" in names, os == "linux")
                     if kind == "server":
@@ -89,8 +91,10 @@ class Packages(unittest.TestCase):
                     for required in ("token-saving-licenses/LICENSE", "token-saving-licenses/NOTICE",
                                      "token-saving-licenses/SKILL.md"):
                         self.assertIn(required, names)
-                    with mock.patch.object(NATIVE.subprocess, "run") as startup:
-                        NATIVE.check_archive(archive)
+                    with mock.patch.object(NATIVE.subprocess, "run") as startup, \
+                            mock.patch.object(NATIVE, "check_windows_icon") as icon_check:
+                         NATIVE.check_archive(archive)
+                    self.assertEqual(icon_check.call_count, 1 if os == "windows" else 0)
                     expected_binaries = 2 if kind == "gui" else 1
                     self.assertEqual(startup.call_count, expected_binaries)
                     for index, call in enumerate(startup.call_args_list):

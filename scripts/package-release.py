@@ -49,7 +49,7 @@ def main():
             binary_dir = contents / "MacOS"
             binary_dir.mkdir(parents=True)
             (contents / "Resources").mkdir()
-            # The Android launcher image (yoloforge_logo.webp) on the macOS icon grid, built with iconutil.
+            # Generated from the canonical transparent logo in assets/icons.
             shutil.copy2(ROOT / "deploy/yoloforge.icns", contents / "Resources/YoloForge.icns")
             with (contents / "Info.plist").open("wb") as file:
                 plistlib.dump({
@@ -89,6 +89,7 @@ def main():
             if args.os == "linux":
                 shutil.copy2(ROOT / "deploy/yoloforge.desktop", package / "yoloforge.desktop")
                 shutil.copy2(ROOT / "deploy/yoloforge.svg", package / "yoloforge.svg")
+                shutil.copy2(ROOT / "deploy/yoloforge.png", package / "yoloforge.png")
         else:
             shutil.copy2(ROOT / "docs/runner-installation.md", package / "README.md")
             if args.os == "linux":

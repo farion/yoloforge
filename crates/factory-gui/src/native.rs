@@ -18,6 +18,8 @@ use crate::app::App;
 struct Wake;
 
 pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u64>) -> Result<()> {
+    // Match the Linux desktop entry so Wayland docks group the window correctly.
+    sdl3::hint::set("SDL_APP_ID", "yoloforge");
     // SDL otherwise prefers X11 on some installations. Do not mutate the process
     // environment (worker threads may already exist); use SDL's own hint API.
     #[cfg(target_os = "linux")]
@@ -45,6 +47,11 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
         .high_pixel_density()
         .build()
         .context(crate::tr!("SDL3-Fenster konnte nicht erstellt werden"))?;
+    let mut icon = application_icon()?;
+    let surface = sdl3::surface::Surface::from_data(
+        icon.as_mut(), 256, 256, 256 * 4, sdl3::pixels::PixelFormat::RGBA32,
+    ).map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    window.set_icon(&surface);
     window
         .set_minimum_size(820, 560)
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -223,6 +230,10 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
     painter.destroy();
     drop(cursor);
     Ok(())
+}
+
+fn application_icon() -> Result<image::RgbaImage> {
+    Ok(image::load_from_memory(include_bytes!("../../../deploy/yoloforge.png"))?.into_rgba8())
 }
 
 /// Serve Wayland text on its own data-control connection/thread, not from the
@@ -639,6 +650,15 @@ fn system_cursor(icon: egui::CursorIcon) -> SystemCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn application_icon_has_native_rgba_pixels_and_transparency() {
+        let icon = application_icon().unwrap();
+        assert_eq!(icon.dimensions(), (256, 256));
+        assert_eq!(icon.as_raw().len(), 256 * 256 * 4);
+        assert!(icon.pixels().any(|pixel| pixel[3] == 0));
+        assert!(icon.pixels().any(|pixel| pixel[3] == 255));
+    }
 
     #[test]
     fn native_paste_prefers_images_only_for_an_editable_task() {

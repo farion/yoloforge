@@ -1,0 +1,13 @@
+{
+  "sources": {
+    "assets/icons/yolosquarelogo.png": "fd59a397bc93e660b649ee5f28ecaa84724f452a718a4e7cb35652140ced78b6",
+    "assets/icons/yoloforgelogoopaque.png": "87c5f994d87e723a61825a46e14410a01b8b9ea0593abcc5d7ff2aca7cc56cfe"
+  },
+  "outputs": {
+    "deploy/yoloforge.png": "c1c97a200f837be81547c125b33d300537380cb0f01f57877b80ea02f015c06f",
+    "deploy/yoloforge.ico": "f6ba6de3a9bd6b3c6890c7607f08ae16b3927069a4fe34fad34d29b589d5cdb7",
+    "deploy/yoloforge.icns": "d9722bb5287428dd3c8c0f879ee38082d10517878c5a3a3e0d2f458fda69ee53",
+    "deploy/yoloforge.svg": "ccbd237c847d6fdd914b054de268d9c7749a15fba3993bfb7f7850759afae55e",
+    "android/fastlane/metadata/android/de-DE/images/icon.png": "a604ec1f23653d76bfc741189ebcbb1b7f6de8379261574357bea06d7cb6c609"
+  }
+}
