@@ -4,7 +4,7 @@ def versionParts = (cargoVersion =~ /^(\d+)\.(\d+)\.(\d+)/)[0]
 def androidVersionCode = versionParts[1].toInteger() * 1000000 + versionParts[2].toInteger() * 10000 + versionParts[3].toInteger() * 100 + (cargoVersion.contains('-') ? 1 : 99)
 def signingPath = System.getenv('YOLOFORGE_ANDROID_KEYSTORE')
 android {
-    namespace 'dev.yoloforge.mobile'
+    namespace = 'dev.yoloforge.mobile'
     compileSdk 36
     defaultConfig {
         applicationId 'com.trigonmedia.yoloforge'
@@ -16,7 +16,7 @@ android {
         buildConfigField 'String', 'RELEASE_CERTIFICATE', '"' + rootProject.file('release-certificate.sha256').text.trim() + '"'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    buildFeatures { buildConfig true }
+    buildFeatures { buildConfig = true }
     sourceSets { main { assets.srcDir(rootProject.file('../assets')) } }
     signingConfigs {
         if (signingPath) {
@@ -37,6 +37,9 @@ android {
             if (signingPath) { signingConfig signingConfigs.release }
         }
     }
+}
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs.add('-Xlint:deprecation')
 }
 dependencies {
     implementation 'androidx.activity:activity:1.10.1'

@@ -23,6 +23,7 @@ final class InfrastructureView extends LinearLayout {
     private final List<LinearLayout> cards=new ArrayList<>();
     private List<Infrastructure.Node> nodes=List.of();
     private List<Rail> rails=List.of();
+    private final Runnable updateRails=this::updateRails;
     private final float radius;
 
     InfrastructureView(Context context) {
@@ -100,7 +101,12 @@ final class InfrastructureView extends LinearLayout {
 
     @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
         super.onLayout(changed,left,top,right,bottom);
-        if(cards.size()<2){rails=List.of();return;}
+        removeCallbacks(updateRails);
+        post(updateRails);
+    }
+
+    private void updateRails(){
+        if(cards.size()<2){rails=List.of();invalidate();return;}
         LinearLayout server=cards.get(0);
         List<Branch> endpoints=new ArrayList<>();
         for(int i=1;i<cards.size();i++){
@@ -108,6 +114,7 @@ final class InfrastructureView extends LinearLayout {
             endpoints.add(new Branch((card.getTop()+card.getBottom())/2f,nodes.get(i).linkColor()));
         }
         rails=route(server.getRight(),getWidth(),server.getTop(),server.getBottom(),dp(getContext(),13),endpoints);
+        invalidate();
     }
 
     private static List<Rail> route(float left,float right,float top,float bottom,float pitch,List<Branch> endpoints){

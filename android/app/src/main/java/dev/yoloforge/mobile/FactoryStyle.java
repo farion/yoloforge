@@ -183,7 +183,7 @@ final class FactoryStyle {
         LayerDrawable layers=new LayerDrawable(new Drawable[]{
             outlined(context,color,10,border),fill(context,border,2)});
         layers.setLayerWidth(1,dp(context,3));
-        layers.setLayerGravity(1,Gravity.LEFT|Gravity.FILL_VERTICAL);
+        layers.setLayerGravity(1,Gravity.START|Gravity.FILL_VERTICAL);
         layers.setLayerInset(1,0,dp(context,12),0,dp(context,12));
         return ripple(context,layers,10);
     }
@@ -307,9 +307,9 @@ final class FactoryStyle {
         field.setMinLines(minLines);field.setMaxLines(maxLines);
         inputText(field,hint,14);
         LayerDrawable background=new LayerDrawable(new Drawable[]{new ColorDrawable(CELL),new ColorDrawable(BLUE)});
-        background.setLayerWidth(1,dp(context,6));background.setLayerGravity(1,Gravity.LEFT|Gravity.FILL_VERTICAL);
+        background.setLayerWidth(1,dp(context,6));background.setLayerGravity(1,Gravity.START|Gravity.FILL_VERTICAL);
         field.setBackground(background);field.setBackgroundTintList(null);
-        field.setPadding(dp(context,18),dp(context,11),dp(context,12),dp(context,11));
+        field.setPaddingRelative(dp(context,18),dp(context,11),dp(context,12),dp(context,11));
         field.setText(value);
         return field;
     }

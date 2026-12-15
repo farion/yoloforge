@@ -43,7 +43,7 @@ final class FormEditor {
             JSONArray conditions=schema.optJSONArray("when");if(conditions!=null)for(int c=0;c<conditions.length();c++)if(!Arrays.asList("eq","neq").contains(conditions.getJSONObject(c).optString("op")))throw new Exception("Unbekannte Formularbedingung");
             LinearLayout group=new LinearLayout(context);group.setOrientation(LinearLayout.VERTICAL);parent.addView(group);
             Field field=new Field(schema,group);fields.put(key,field);
-            String title=schema.optString("title",key);TextView heading=new TextView(context);heading.setText(title+(schema.optBoolean("required")?" *":""));group.addView(heading);
+            String title=schema.optString("title",key);TextView heading=new TextView(context);heading.setText(schema.optBoolean("required")?context.getString(R.string.required_field_title,title):title);group.addView(heading);
             String description=schema.optString("description");if(!description.isEmpty()){TextView note=new TextView(context);note.setText(description);group.addView(note);}
             Object initial=draft!=null && draft.has(key)?draft.opt(key):schema.opt("default");
             JSONArray options=schema.optJSONArray("options");
