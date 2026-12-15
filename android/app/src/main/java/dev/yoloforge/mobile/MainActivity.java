@@ -4079,7 +4079,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private Spinner spinner(LinearLayout target,String title,List<String> items){
         Spinner spinner=new Spinner(this);spinner.setContentDescription(title);
-        spinner.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,items));addControl(target,spinner,true);return spinner;
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,items);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);addControl(target,spinner,true);return spinner;
     }
     private TextView releaseText(LinearLayout target,String value){
         TextView row=label(this,value,15,TEXT);addControl(target,row,true);return row;
