@@ -73,6 +73,7 @@ def checks(scopes, target=None):
         ])
     if "android" in scopes:
         result.append((False, [python, "scripts/generate-intent-states.py", "--check", "--verify-java"]))
+        result.append((False, [python, "scripts/check-android-signing.py"]))
         result.append((True, ["./gradlew", "--no-daemon", ":app:testDebugUnitTest",
                               ":app:assembleDebug", ":app:lintDebug"]))
     return result
