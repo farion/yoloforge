@@ -1993,17 +1993,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void renderProjectSync(){
         if(syncPage==null||syncPage!=page||section!=Section.SYNC||!Objects.equals(syncPageProject,projectId))return;
-        JSONObject selectedProject=find("projects",projectId);
-        if(selectedProject!=null&&selectedProject.optBoolean("_metadata")){
-            loadProjectDetail(selectedProject,detail->{
-                JSONArray projects=array("projects");
-                for(int i=0;i<projects.length();i++)if(projectId.equals(projects.optJSONObject(i).optString("id"))){
-                    try{projects.put(i,detail);}catch(Exception failure){toast("Projekt konnte nicht geladen werden.");return;}
-                }
-                updateHeaderProject(detail);
-                renderProjectSync();
-            });return;
-        }
+        // Project metadata already contains the header identity. Sync data is
+        // read independently; loading project detail would navigate to a
+        // "Projekt laden" screen again after every metadata snapshot event.
+        updateHeaderProject(find("projects",projectId));
         // Keep the Activity content, header and ScrollView attached during live
         // updates. Replacing the whole screen resets scrolling and invalidates
         // pending reads through generation++, even for a routine status change.
