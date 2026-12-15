@@ -19,16 +19,16 @@ pub(crate) fn adopt() {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn login_path(shell: &std::ffi::OsStr, timeout: Duration) -> Option<String> {
-    use std::{io::{Read, Seek}, process::{Command, Stdio}};
+    use std::{io::Read, process::{Command, Stdio}};
     // A file instead of a pipe: startup files may start background jobs that keep a pipe open.
-    let mut file = tempfile::tempfile().ok()?;
+    let file = tempfile::NamedTempFile::new().ok()?;
     let mut command = Command::new(shell);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command
         .args(["-ilc", &format!("printf '{MARKER}%s{MARKER}' \"$PATH\"")])
         .stdin(Stdio::null())
-        .stdout(file.try_clone().ok()?)
+        .stdout(file.as_file().try_clone().ok()?)
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
@@ -44,8 +44,9 @@ fn login_path(shell: &std::ffi::OsStr, timeout: Duration) -> Option<String> {
         std::thread::sleep(Duration::from_millis(20));
     }
     let mut output = Vec::new();
-    file.rewind().ok()?;
-    file.read_to_end(&mut output).ok()?;
+    // Own file position and a fixed length, because a background job may still be writing.
+    let length = file.as_file().metadata().ok()?.len();
+    file.reopen().ok()?.take(length).read_to_end(&mut output).ok()?;
     extract(&String::from_utf8_lossy(&output))
 }
 
@@ -76,7 +77,7 @@ fn login_path_reads_the_shell_path_and_gives_up_on_a_hanging_shell() {
     let ok = shell("ok", &format!("echo banner; printf '{MARKER}/opt/x:/usr/bin{MARKER}'"));
     assert_eq!(login_path(ok.as_os_str(), Duration::from_secs(5)).as_deref(), Some("/opt/x:/usr/bin"));
     let noisy = shell("noisy", &format!(
-        "sleep 30 & echo $! > '{0}/job'; head -c 200000 /dev/zero; printf '\\377{MARKER}/opt/x{MARKER}'",
+        "yes & echo $! > '{0}/job'; head -c 200000 /dev/zero; printf '\\377{MARKER}/opt/x{MARKER}'",
         dir.path().display(),
     ));
     let started = Instant::now();
