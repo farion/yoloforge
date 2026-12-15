@@ -1293,32 +1293,32 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn verification_notice_follows_the_selected_projects_configured_test_command() {
-        let app = crate::tests::fixture();
-        let mut snapshot = app.snapshot.as_deref().unwrap().clone();
-        let project = snapshot.projects[0].id;
-        snapshot.projects[0].profile.test_command = " \n ".into();
-        assert!(missing_verification(&snapshot, project));
-        snapshot.projects[0].profile.test_command = "python3 scripts/verify.py".into();
-        assert!(!missing_verification(&snapshot, project));
-        assert!(!missing_verification(&snapshot, ProjectId::new()));
-        snapshot.projects[0].profile.test_command.clear();
-        snapshot.projects[0].deleted = true;
-        assert!(!missing_verification(&snapshot, project));
+    fn validation_notice_uses_the_factory_script_not_the_legacy_test_command() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].profile.test_command.clear();
+        assert!(!missing_validation(&app, project), "No warning before the Factory inspected the script");
+        app.project_picker.entry(project).or_default().validation_script = Some(true);
+        assert!(!missing_validation(&app, project), "An existing validate.sh needs no legacy test command");
+        app.project_picker.get_mut(&project).unwrap().validation_script = Some(false);
+        assert!(missing_validation(&app, project));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].profile.test_command = "cargo test".into();
+        assert!(missing_validation(&app, project), "A legacy test command does not create validate.sh");
+        assert!(!missing_validation(&app, ProjectId::new()));
     }
 
     #[test]
-    fn verification_notice_is_orange_and_wraps_inside_a_narrow_area() {
+    fn validation_notice_is_orange_and_wraps_inside_a_narrow_area() {
         let app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 240.0))),
             ..Default::default()
         }, |ctx| {
-            egui::CentralPanel::default().show(ctx, verification_notice);
+            egui::CentralPanel::default().show(ctx, validation_notice);
         });
         let text = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.job.text.starts_with("Kein Verify-Script") => Some(text),
+            egui::Shape::Text(text) if text.galley.job.text.starts_with("Kein Validate-Script") => Some(text),
             _ => None,
         }).unwrap();
         assert!(text.galley.rows.len() > 1);
