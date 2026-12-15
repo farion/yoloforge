@@ -5357,6 +5357,32 @@ fn orchestrator_archive_button_moves_only_project_failures_independent_of_search
 }
 
 #[test]
+fn choice_tile_centers_icons_and_wrapped_labels_inside_their_own_bounds() {
+    let app = fixture();
+    let ctx = app.backend.context().clone();
+    for side in [180.0, 252.0] {
+        for label in ["Neues Projekt", "Lokalen Ordner importieren", "New project", "Import a local folder"] {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    crate::design::choice_tile(ui, side, egui_phosphor::regular::FOLDER_SIMPLE, label, None);
+                });
+            });
+            let (tile, icon, title) = ctx.data_mut(|data| data.get_temp::<(egui::Rect,egui::Rect,egui::Rect)>(
+                egui::Id::new(("test-choice-tile-content", label)))).unwrap();
+            assert!(tile.shrink(16.0).contains_rect(icon), "{label}: {tile:?} {icon:?}");
+            assert!(tile.shrink(16.0).contains_rect(title), "{label}: {tile:?} {title:?}");
+            assert!((icon.center().x - tile.center().x).abs() <= 1.0, "{label}");
+            assert!((title.center().x - tile.center().x).abs() <= 1.0, "{label}");
+            assert!((icon.union(title).center().y - tile.center().y).abs() <= 1.0, "{label}");
+            assert!((title.top() - icon.bottom() - 16.0).abs() <= 1.0, "{label}");
+        }
+    }
+}
+
+#[test]
 fn project_choice_uses_two_square_tiles_without_explanatory_text() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();

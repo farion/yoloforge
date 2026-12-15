@@ -1021,12 +1021,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         screen("Projekt hinzufügen",this::returnToProjectMenu,null);
         LinearLayout choices=new LinearLayout(this);choices.setOrientation(LinearLayout.HORIZONTAL);
         page.addView(choices,new LinearLayout.LayoutParams(-1,-2));
-        Button create=FactoryStyle.button(this,"Neues Projekt",true);
+        Button create=FactoryStyle.button(this,"Neues Projekt",false);
         projectChoiceIcon(create,R.drawable.ic_plus);
         LinearLayout.LayoutParams createLayout=new LinearLayout.LayoutParams(0,0,1);createLayout.rightMargin=dp(16);
         choices.addView(create,createLayout);
         create.setOnClickListener(v->projectCreateWizard(false));
         Button importFolder=FactoryStyle.button(this,"Lokalen Ordner importieren",false);
+        Button[] tiles={create,importFolder};
+        int[] icons={R.drawable.ic_plus,R.drawable.ic_folder_simple};
+        for(int i=0;i<tiles.length;i++){
+            tiles[i].setGravity(Gravity.CENTER);
+            android.graphics.drawable.Drawable icon=getDrawable(icons[i]).mutate();
+            icon.setTint(BLUE);icon.setBounds(0,0,dp(32),dp(32));
+            tiles[i].setCompoundDrawables(null,icon,null,null);
+            tiles[i].setCompoundDrawablePadding(dp(16));
+        }
         projectChoiceIcon(importFolder,R.drawable.ic_folder_simple);
         choices.addView(importFolder,new LinearLayout.LayoutParams(0,0,1));
         choices.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
