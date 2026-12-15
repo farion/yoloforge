@@ -17,6 +17,7 @@ android {
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     buildFeatures { buildConfig = true }
+    lint { warningsAsErrors = true }
     sourceSets { main { assets.srcDir(rootProject.file('../assets')) } }
     signingConfigs {
         if (signingPath) {
@@ -39,7 +40,7 @@ android {
     }
 }
 tasks.withType(JavaCompile).configureEach {
-    options.compilerArgs.add('-Xlint:deprecation')
+    options.compilerArgs.addAll(['-Xlint:deprecation', '-Werror'])
 }
 dependencies {
     implementation 'androidx.activity:activity:1.10.1'
