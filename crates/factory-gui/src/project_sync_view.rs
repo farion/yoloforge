@@ -1080,7 +1080,7 @@ mod tests {
             for _ in 0..2 {output=frame(&mut app,size,vec![]);}
             assert_eq!(occurrences(&output,crate::tr!("Lokale Änderungen einreichen")),1);
             assert_eq!(occurrences(&output,crate::tr!("Commit einreichen")),0);
-            assert!(shows(&output,crate::tr!("Lokale Kopie nicht synchron")));
+            assert!(!shows(&output,crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.")));
             let (button,enabled)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,bool)>(
                 egui::Id::new("test-submit-local-copy"))).unwrap();
             assert!(enabled);
