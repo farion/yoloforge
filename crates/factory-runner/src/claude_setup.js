@@ -17,6 +17,17 @@ const tools = {
 }
 const inherited = ["PATH", "USER", "LANG", "LC_ALL", "SHELL", "TMPDIR", "TEMP", "TMP", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT"]
 
+// A patch edits several files; Claude Code has no such tool, so its Edit hooks see each file.
+function calls(tool, input, cwd) {
+  if (tool !== "patch" && tool !== "apply_patch") {
+    const [name, convert] = tools[tool] ?? [tool, input => input]
+    return [{ tool_name: name, tool_input: convert(input, cwd) }]
+  }
+  const files = [...String(input.patchText ?? "").matchAll(/^\s*\*\*\* (?:(?:Add|Update|Delete) File|Move to):\s*(.+?)\s*$/gmu)]
+  if (!files.length) throw new Error("Cannot check this patch against the Claude Code hooks")
+  return files.map(([, file]) => ({ tool_name: "Edit", tool_input: { file_path: absolute(cwd, file), new_string: input.patchText } }))
+}
+
 const absolute = (cwd, file) => typeof file === "string" ? path.resolve(cwd, file) : file
 
 function matches(matcher, name) {
@@ -68,21 +79,22 @@ export default Plugin.define({
       return "{}"
     }))
     const cwd = ctx.location.directory
-    const env = { HOME: home, USERPROFILE: home, CLAUDE_PROJECT_DIR: cwd }
+    // The hooks start in the worktree; cmd.exe must not prefer a program from the repository.
+    const env = { HOME: home, USERPROFILE: home, CLAUDE_PROJECT_DIR: cwd, NoDefaultCurrentDirectoryInExePath: "1" }
     if (path.resolve(config) !== path.join(home, ".claude")) env.CLAUDE_CONFIG_DIR = config
     for (const key of inherited) if (process.env[key] !== undefined) env[key] = process.env[key]
 
     const fire = async (name, event, extra) => {
-      const [tool, convert] = tools[event.tool] ?? []
-      if (!tool || settings.disableAllHooks === true) return []
-      const hooks = (settings.hooks?.[name] ?? []).filter(group => matches(group.matcher, tool)).flatMap(group => group.hooks ?? [])
-        // `if` conditions are Claude Code permission rules, which do not exist here.
-        .filter(hook => hook.type === "command" && typeof hook.command === "string" && !hook.if)
-      const input = {
-        session_id: event.sessionID, transcript_path: "", cwd, permission_mode: "default", hook_event_name: name,
-        tool_name: tool, tool_input: convert(event.input ?? {}, cwd), tool_use_id: event.id, ...extra,
-      }
-      const results = await Promise.all(hooks.map(async hook => {
+      const groups = settings.disableAllHooks === true ? [] : settings.hooks?.[name] ?? []
+      if (!groups.length) return []
+      const jobs = calls(event.tool, event.input ?? {}, cwd).flatMap(call => groups
+        .filter(group => matches(group.matcher, call.tool_name)).flatMap(group => group.hooks ?? [])
+        .filter(hook => hook.type === "command" && typeof hook.command === "string" && (!hook.if || name === "PreToolUse"))
+        .map(hook => [hook, {
+          session_id: event.sessionID, transcript_path: "", cwd, permission_mode: "default", hook_event_name: name,
+          tool_use_id: event.id, ...call, ...extra,
+        }]))
+      const results = await Promise.all(jobs.map(async ([hook, input]) => {
         const result = run(hook, input, env)
         if (hook.async) return
         const { code, stdout, stderr } = await result
@@ -94,6 +106,8 @@ export default Plugin.define({
         const decision = specific.permissionDecision
         // Nobody may be watching, so a hook that wants to ask blocks instead of passing silently.
         const block = ["deny", "ask"].includes(decision) || answer?.decision === "block" || answer?.continue === false
+        // `if` cannot be evaluated here. Such a guard runs for every matching call, but may only block.
+        if (hook.if && !block) return
         return {
           block: block ? specific.permissionDecisionReason || answer.reason || answer.stopReason || "Blocked by a Claude Code hook" : undefined,
           command: specific.updatedInput?.command,

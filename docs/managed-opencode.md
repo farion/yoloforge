@@ -186,10 +186,11 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    `PostToolUse`-Hooks aus der `settings.json` dieses Ordners aus, z. B. rtk.
    Hooks laufen mit den Rechten des Runner-Benutzers; Hooks aus Repositories
    werden nie ausgeführt. Ein Hook, der nachfragen will (`ask`), blockiert den
-   Aufruf. Umgeschrieben werden nur Shell-Befehle, und nur solange keine
+   Aufruf. Die Bedingung `if` kann OpenCode nicht auswerten: Solche
+   `PreToolUse`-Hooks laufen bei jedem passenden Tool, dürfen aber nur blockieren. Umgeschrieben werden nur Shell-Befehle, und nur solange keine
    Berechtigungsregel einzelne Shell-Befehle verbietet oder nachfragt, weil sie
    den umgeschriebenen Befehl sonst nicht mehr erkennen würde. Nicht übernommen
-   werden MCPs, Plugins, andere Hook-Ereignisse, Hooks mit `if` und Regeln aus
+   werden MCPs, Plugins, andere Hook-Ereignisse und -Typen als `command` und Regeln aus
    `permissions`. Änderungen an den Dateien gelten nach einem Runner-Neustart.
 2. Der Runner verknüpft Claude Agent in seinem OpenCode beim Start selbst mit
    dieser bestehenden Anmeldung (`connect/external`, Methode „Claude Code login“,

@@ -29,10 +29,18 @@ test("the user's Claude Code hooks and global instructions apply without bypassi
     else answer({ updatedInput: { command: "rtk " + input.tool_input.command } })
   `)
   const command = `"${process.execPath}" "${hook}"`
+  const guard = path.join(tmp, "guard.mjs")
+  await writeFile(guard, `
+    let text = ""; for await (const part of process.stdin) text += part
+    if (JSON.parse(text).tool_input.file_path.endsWith("locked.txt")) process.exit(2)
+  `)
   await writeFile(path.join(config, "settings.json"), JSON.stringify({ hooks: {
     PreToolUse: [
       { matcher: "Bash|Read", hooks: [{ type: "command", command }] },
       { matcher: "Grep", hooks: [{ type: "command", command: "exit 2" }] },
+      { matcher: "Edit", hooks: [{ type: "command", command: `"${process.execPath}" "${guard}"` }] },
+      { matcher: "mcp__.*", hooks: [{ type: "command", command: "exit 2" }] },
+      { matcher: "Write", hooks: [{ type: "command", command, if: "Write(*.md)" }, { type: "command", command: "exit 2", if: "Write(secret/**)" }] },
       { matcher: "Glob", hooks: [{ type: "command", command: `"${process.execPath}" -e "setInterval(() => {}, 1000)"`, timeout: 0.2 }] },
     ],
     PostToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command }] }],
@@ -74,6 +82,14 @@ test("the user's Claude Code hooks and global instructions apply without bypassi
   await assert.rejects(shell("exit2"), /^Error: stop$/u)
   await assert.rejects(before("grep", { pattern: "x" }), /Blocked by a Claude Code hook/u)
   await before("glob", { pattern: "x" })
+
+  const patch = (...files) => before("patch", { patchText: ["*** Begin Patch", ...files.map(file => `*** Update File: ${file}`), "*** End Patch"].join("\n") })
+  await patch("a.txt", "b.txt")
+  await assert.rejects(patch("a.txt", "locked.txt"), /Blocked by a Claude Code hook/u)
+  await assert.rejects(patch(), /Cannot check this patch/u)
+  await assert.rejects(before("mcp__server__tool", {}), /Blocked by a Claude Code hook/u)
+  await assert.rejects(before("write", { path: "a.txt", content: "" }), /Blocked by a Claude Code hook/u)
+  await before("question", {})
 
   await before("read", { path: "a.txt" }, "read")
   const read = { tool: "read", input: { path: "a.txt" }, id: "read", status: "completed", result: { content: "file" } }
