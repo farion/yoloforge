@@ -471,6 +471,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(online)pause.setTooltipText("Pausiert die Intent-Verarbeitung und blockiert neue Releases. Laufende Prozesse werden nicht gestoppt.");
         pause.setAlpha(online?1f:.5f);
     }
+    private void applyWindowInsets(View view){
+        int left=view.getPaddingLeft(),top=view.getPaddingTop(),right=view.getPaddingRight(),bottom=view.getPaddingBottom();
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(view,(v,insets)->{
+            var edges=insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars()
+                |androidx.core.view.WindowInsetsCompat.Type.displayCutout()
+                |androidx.core.view.WindowInsetsCompat.Type.ime());
+            v.setPadding(left+edges.left,top+edges.top,right+edges.right,bottom+edges.bottom);
+            return insets;
+        });
+        androidx.core.view.ViewCompat.requestApplyInsets(view);
+    }
+
     private void screen(String title){screen(title,true);}
     private void screen(String title,boolean scrollContent){screen(title,scrollContent,null,find("projects",projectId));}
     private void sectionScreen(String title){sectionScreen(title,true);}
