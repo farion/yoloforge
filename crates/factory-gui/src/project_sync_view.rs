@@ -1085,6 +1085,14 @@ mod tests {
                 egui::Id::new("test-submit-local-copy"))).unwrap();
             assert!(enabled);
             assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(button));
+            app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Syncing;
+            let output=frame(&mut app,size,vec![]);
+            assert!(!shows(&output,crate::tr!("Lokale Änderungen einreichen")),
+                "Do not show unavailable actions during automatic sync");
+            let (rect,enabled)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,bool)>(
+                egui::Id::new("test-submit-local-copy"))).unwrap();
+            assert!(!enabled);
+            assert_eq!(rect,egui::Rect::NOTHING);
         }
     }
 
@@ -1427,7 +1435,7 @@ mod tests {
     }
 
     #[test]
-    fn old_runners_explain_disabled_repairs_without_sending_unsafe_fallbacks() {
+    fn old_runners_hide_unavailable_repairs_without_sending_unsafe_fallbacks() {
         let size = egui::vec2(1100.0, 760.0);
         let mut app = fixture();
         let project = app.settings.project.unwrap();
@@ -1440,10 +1448,9 @@ mod tests {
         let (button, enabled) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
             egui::Id::new(("test-sync-repair-runner", runner)))).unwrap();
         assert!(!enabled);
-        crate::tests::assert_hover_tooltip(&ctx, button.center(),
-            crate::tr!("Runner für sichere Sync-Reparaturen aktualisieren."),
-            |events| frame(&mut app, size, events));
-        frame(&mut app, size, crate::tests::click_events(button.center()));
+        assert_eq!(button,egui::Rect::NOTHING);
+        let output=frame(&mut app,size,vec![]);
+        assert!(!shows(&output,crate::tr!("Factory-Stand übernehmen")));
         assert!(app.settings.pending.is_empty());
     }
 
