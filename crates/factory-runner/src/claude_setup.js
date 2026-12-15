@@ -48,24 +48,26 @@ function matches(matcher, name) {
 
 const glob = (pattern, text) => new RegExp(`^${pattern.replace(/[\\^$.+?()[\]{}|]/gu, "\\$&").replaceAll("*", ".*")}$`, "su").test(text)
 
-// Wrappers that run the command behind them, as in `timeout 5 rm x`.
-const wrappers = /^(?:builtin|command|env|exec|nice|nohup|stdbuf|sudo|time|timeout|xargs)\s/u
-// What may stand before the command itself: groups, keywords, assignments, redirections.
-const prefixes = /^(?:[{!]\s+|(?:if|then|elif|else|do|while|until|coproc|function\s+\S+)\s+|\w+\+?=(?:"[^"]*"|'[^']*'|\\.|[^\s"'\\])*(?:\s+|$)|\d*[<>]+\s*\S+(?:\s+|$))+/u
-// The command itself is only known at run time: eval, `sh -c`, globs or braces as the program name.
-const dynamic = /^(?:eval\s|(?:\S*\/)?(?:ba|z|da|k)?sh\s(?:.*\s)?-\w*c\b|[^\s]*[{*?[])/u
+// A command whose first word is certainly the program: no quotes, operators, assignments, keywords or wrappers.
+const plain = /^\s*(?!(?:\S*\/)?(?:builtin|command|env|exec|nice|nohup|stdbuf|sudo|time|timeout|xargs|eval|(?:ba|z|da|k)?sh|if|then|elif|else|do|while|until|coproc|function)\s)[\w./+-]+(?:\s+[\w./:=@,+%*?[\]{}~^-]+)*\s*$/u
 
-// Like Claude Code: every subcommand counts, and a command that cannot be split always matches.
+// Decides whether `Bash(pattern)` may apply. Skipping a guard needs certainty, so only plain commands are
+// matched exactly; in all others any word may be the program, and unclear ones always match.
 function bashMatches(pattern, command) {
-  if (/[$`]|[<>]\(/u.test(command)) return true
+  const text = command.replace(/\\\r?\n/gu, "")
+  const unquoted = text.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gsu, "Q")
+  if (/[$`]|[<>]\(/u.test(text) || /["'\\]/u.test(unquoted)) return true
   const prefix = pattern.replace(/:\*$/u, " *")
-  const hit = text => glob(prefix, text) || prefix.endsWith(" *") && glob(prefix.slice(0, -2), text)
-  const parts = command.replace(/\\\r?\n/gu, "").replace(/[<>]&|&>/gu, ">").split(/&&|\|\||[;|&\n()]/u)
-  return parts.some(raw => {
-    const part = raw.trim().replace(prefixes, "").replace(/[\s}]+$/u, "")
-    const words = part.split(/\s+/u)
-    const starts = wrappers.test(part) ? words.map((_, index) => words.slice(index).join(" ")) : [words.join(" ")]
-    return starts.some(text => [text, text.replace(/["'\\]/gu, "")].some(text => dynamic.test(text) || hit(text)))
+  const hit = part => {
+    const line = part.trim().replace(/\s+/gu, " ")
+    return glob(prefix, line) || prefix.endsWith(" *") && glob(prefix.slice(0, -2), line)
+  }
+  const simple = text.replace(/(^|\s)\d*>{1,2}\s*(?:&\d|[\w./-]+)(?=\s|$)/gu, "$1").split(/&&|\|\||[;|\n]/u).filter(part => part.trim())
+  if (simple.every(part => plain.test(part))) return simple.some(hit)
+  if (/[{*?[]/u.test(unquoted) || hit(text)) return true
+  return text.replace(/["'\\]/gu, "").split(/[;|&\n()<>]/u).some(part => {
+    const words = part.trim().split(/\s+/u)
+    return words.some((_, index) => hit(words.slice(index).join(" ")))
   })
 }
 

@@ -192,7 +192,8 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
      Berechtigungsregeln jeden Shell-Befehl und jedes Verzeichnis ohne Nachfrage
      erlauben. Sonst würden Regeln und „Dauerhaft erlauben“ den umgeschriebenen
      Befehl treffen; es läuft dann der ursprüngliche Befehl.
-   - `if` gilt für Shell-Befehle wie in Claude Code (`Bash(rm *)`). Dateimuster
+   - `if` gilt für einfache Shell-Befehle wie in Claude Code (`Bash(rm *)`); bei
+     verschachtelten läuft der Hook im Zweifel auch ohne Treffer. Dateimuster
      wie `Edit(*.ts)` wertet der Runner nicht aus: Solche `PreToolUse`-Hooks laufen
      bei jedem passenden Tool, dürfen aber nur blockieren.
    - Nicht übernommen werden MCPs und Hooks für `mcp__…`, Plugins, andere

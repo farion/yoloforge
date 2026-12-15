@@ -103,10 +103,11 @@ test("the user's Claude Code hooks apply without bypassing shell rules", async t
   await assert.rejects(patch(), /Cannot check this patch/u)
 
   for (const command of ["rm x", "cd a && rm x", "A='b c' rm x", "timeout 5 rm x", "(rm x)", "if true; then rm x; fi", "r\\m x", "echo $(date)",
-    "r\\\nm x", "rm\t  x", ">out rm x", "2>&1 rm x", "{ rm x; }", "{rm,x}", "f() { rm x; }", "eval 'r'm x", "bash -c 'rm x'", "/bin/r? x", "A=b\\ c rm x"]) {
+    "r\\\nm x", "rm\t  x", ">out rm x", "2>&1 rm x", "{ rm x; }", "{rm,x}", "f() { rm x; }", "eval 'r'm x", "bash -c 'rm x'", "/bin/r? x", "A=b\\ c rm x",
+    ">| out rm x", "> 'a b' rm x", "A=\"a\\\" b\" rm x", "A='a;b' rm x", "/usr/bin/env rm x", "'env' rm x"]) {
     await assert.rejects(shell(command), /^Error: guarded$/u, command)
   }
-  for (const command of ["ls", "rmdir x", "npm run rm-all", "git rm x", "bash build.sh", "ls *.txt", "git show HEAD@{1} 2>&1", "echo a > b"]) await shell(command)
+  for (const command of ["ls", "rmdir x", "npm run rm-all", "git rm x", "bash build.sh", "ls *.txt", "git show HEAD@{1} 2>&1", "echo a > b", "git commit -m 'fix: a; b (c)'", "grep -rn 'a.*b' src"]) await shell(command)
   await assert.rejects(before("automation_create", { action: { type: "shell", command: "rm x" } }), /^Error: guarded$/u)
   await before("automation_create", { action: { type: "shell", command: "ls" } })
   await assert.rejects(before("webfetch", { url: "x" }), /^Error: exec form$/u)
