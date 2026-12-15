@@ -1,0 +1,13 @@
+{
+  "name": "yoloforge-opencode-runtime",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-node": "4.1.0",
+    "@opencode/core": "2.4.1",
+    "@opencode/plugin": "2.4.1",
+    "@opencode/server": "2.4.1",
+    "@opencode/util": "2.4.1",
+    "effect": "4.1.0"
+  }
+}

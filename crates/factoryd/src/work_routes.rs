@@ -347,7 +347,7 @@ pub(super) async fn pending_commands(
     let deadline =
         tokio::time::Instant::now() + std::time::Duration::from_secs(query.wait_seconds as u64);
     let channel = app.store.command_wakeup(id);
-    let result = crate::work_wakeup::receive(&channel, deadline, async || {
+    let result = crate::work_wakeup::receive(&channel, deadline, || async {
         if app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(error(
                 StatusCode::SERVICE_UNAVAILABLE,

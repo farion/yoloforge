@@ -406,10 +406,26 @@ pub(super) fn route(
         note(tx, t, IMPLEMENT_DISCUSSION)?;
         return Ok(Route::New);
     }
-    if let Some(root) = t.requested_session.filter(|_| t.session_prompt_request.is_some()) {
-        return Ok(Route::Session(root));
+    Ok(initial_route(t.requested_session, t.session_prompt_request.is_some()))
+}
+
+// Ordinary intents never inherit another intent's conversation. Only the
+// explicit session-prompt flow may continue an existing native session.
+fn initial_route(requested: Option<CommandId>, session_prompt: bool) -> Route {
+    match requested.filter(|_| session_prompt) {
+        Some(root) => Route::Session(root),
+        None => Route::New,
     }
-    Ok(Route::New)
+}
+
+#[test]
+fn stateless_new_intents_are_fresh_unless_explicitly_submitted_to_a_session() {
+    let root = CommandId::new();
+    for requested in [None, Some(root)] {
+        assert!(matches!(initial_route(requested, false), Route::New));
+    }
+    assert!(matches!(initial_route(None, true), Route::New));
+    assert!(matches!(initial_route(Some(root), true), Route::Session(actual) if actual == root));
 }
 
 /// Submitted prompts use the generated title, not the raw input preview.

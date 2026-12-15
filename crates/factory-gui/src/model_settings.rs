@@ -68,6 +68,8 @@ pub struct Models {
     pub projects: BTreeMap<ProjectId, Load<ProjectModelSettings>>,
     project_panes: BTreeMap<ProjectId, ProjectPane>,
     prompted: bool,
+    setup_wizard: bool,
+    setup_access_connected: bool,
     next_refresh: Option<Instant>,
     next_status: Option<Instant>,
     pane: FactoryPane,
@@ -76,6 +78,10 @@ pub struct Models {
 impl Models {
     pub(crate) fn setup_pending(&self) -> bool {
         self.setup.value.is_none() && self.setup.request.is_some()
+    }
+
+    pub(crate) fn configuration_pending(&self) -> bool {
+        self.setup_pending() || (self.managed() && self.factory.value.is_none() && self.factory.request.is_some())
     }
 
     pub fn managed(&self) -> bool {
@@ -155,8 +161,18 @@ impl Models {
             }
             self.pane = pane;
         }
+        if self.setup_wizard && self.setup_access_connected && !self.needs_setup()
+            && self.factory.value.as_ref().is_some_and(|settings| settings.default_model.is_some()) {
+            self.setup_wizard = false;
+            self.setup_access_connected = false;
+            if matches!(app.dialog, Some(crate::dialogs::Dialog::ModelSetupRequired)) {
+                app.dialog = None;
+                if app.available_projects().is_empty() { app.project_editor(None); }
+            }
+        }
         if app.online && !self.prompted && self.needs_setup() && app.dialog.is_none() {
             self.prompted = true;
+            self.setup_wizard = true;
             app.dialog = Some(crate::dialogs::Dialog::ModelSetupRequired);
         }
     }
@@ -209,7 +225,119 @@ pub(crate) fn seed(app: &mut App, default: bool) {
 }
 
 pub fn open_setup(app: &mut App) {
-    open_model_section(app, ProjectSection::Models);
+    app.models.prompted = true;
+    app.models.setup_wizard = true;
+    app.dialog = Some(crate::dialogs::Dialog::ModelSetupRequired);
+}
+
+pub(crate) fn cancel_setup(app: &mut App) {
+    app.models.setup_wizard = false;
+    app.models.setup_access_connected = false;
+}
+
+fn setup_access_connected(app: &mut App, model: Option<ModelSelection>) -> bool {
+    if !app.models.setup_wizard { return false; }
+    app.models.setup_access_connected = true;
+    if let Some(model) = model {
+        if let Some(settings) = &mut app.models.factory.value { settings.default_model = Some(model); }
+        app.models.setup_wizard = false;
+        app.models.setup_access_connected = false;
+        app.dialog = None;
+        if app.available_projects().is_empty() { app.project_editor(None); }
+        else { app.notice_success(crate::tr!("Modellprovider eingerichtet.")); }
+    } else {
+        app.dialog = Some(crate::dialogs::Dialog::ModelSetupRequired);
+    }
+    true
+}
+
+pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
+    app.models.setup_wizard = true;
+    let ready = app.models.ready_catalog();
+    let mut pane = std::mem::take(&mut app.models.pane);
+    let access_connected = app.models.setup_access_connected;
+    let admin = app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin);
+    let busy = pane.naming || pane.login.is_some() || pane.key_request.is_some()
+        || pane.save.is_some() || pane.defaults_reload.is_some();
+    let blocked = design::offline(app.online).or(design::pending(busy))
+        .or(app.models.configuration_pending().then_some(crate::tr!("Modell-Anbieter werden geladen …")))
+        .or(app.access.is_none().then_some(crate::tr!("Factory-Zugang wird geprüft …")))
+        .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")));
+    let mut chosen = app.models.factory.value.as_ref().and_then(|settings| settings.default_model.clone());
+    if let Some(draft) = &pane.draft { chosen = draft.default_model.clone(); }
+    egui::ScrollArea::vertical().id_salt("model-setup-wizard-body")
+        .max_height((height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0))
+        .min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
+            if access_connected {
+                ui.label(egui::RichText::new(crate::tr!("Schritt 2: Default Model auswählen")).strong());
+                ui.label(crate::tr!("Der Provider ist verbunden. Wähle das Standardmodell für deine Factory."));
+                if ready.is_empty() {
+                    ui.label(crate::tr!("Der Provider liefert noch keine nutzbaren Modelle. Du kannst einen anderen Provider verbinden."));
+                }
+                design::action_scope(ui, blocked, |ui| {
+                    choice(ui, "setup-default-model", &ready, &mut chosen, crate::tr!("Modell auswählen"), blocked);
+                });
+            } else {
+                ui.label(egui::RichText::new(crate::tr!("Schritt 1: Modellprovider hinzufügen")).strong());
+                ui.label(crate::tr!("Wähle einen Provider. Im nächsten Schritt verbindest du ihn mit derselben Anmeldung wie in den Settings."));
+                ui.add_space(12.0);
+                design::settings_field(ui, crate::tr!("Provider"), |ui| {
+                    design::action_scope(ui, blocked, |ui| { pane.provider_picker(ui); });
+                });
+                ui.add_space(8.0);
+                ui.label(crate::tr!("Die Factory richtet danach automatisch ein Default Model ein. Anschließend legst du dein erstes Projekt an."));
+            }
+            if app.access.is_none() {
+                ui.horizontal(|ui| { ui.spinner(); ui.label(crate::tr!("Factory-Zugang wird geprüft …")); });
+            } else if !admin {
+                ui.add_space(8.0);
+                ui.colored_label(MUTED, crate::tr!("Nur Factory-Admins können Zugänge und Standardmodelle ändern."));
+            }
+            if let Some(error) = app.models.factory.error.clone() {
+                ui.colored_label(RED, error);
+                if ui.button(crate::tr!("Erneut versuchen")).clicked() {
+                    let mut factory = std::mem::take(&mut app.models.factory);
+                    factory.fetch(app, "/v1/model-settings");
+                    app.models.factory = factory;
+                }
+            }
+        });
+    ui.separator();
+    design::dialog_footer(ui, |ui| {
+        let next = design::accent_button(ui, egui::Button::new(if access_connected {
+            crate::tr!("Weiter")
+        } else { crate::tr!("Weiter zur Anmeldung") }), blocked
+            .or((access_connected && chosen.is_none()).then_some(crate::tr!("Wähle zuerst ein Modell."))),
+            crate::app::BLUE.gamma_multiply(0.7));
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-model-setup-next"), (next.rect, next.enabled())));
+        if next.clicked() {
+            if access_connected {
+                if let Some(mut settings) = app.models.factory.value.clone() {
+                    pane.defaults_base = Some(settings.clone());
+                    settings.default_model = chosen.clone();
+                    pane.draft = Some(settings.clone());
+                    pane.send(app, settings);
+                }
+            } else {
+                pane.naming = true;
+                pane.focus_name = true;
+                pane.editing_claude = false;
+                pane.claude_runner = None;
+                pane.claude_refresh = None;
+            }
+        }
+        if access_connected && ui.button(crate::tr!("Anderen Provider verbinden")).clicked() {
+            app.models.setup_access_connected = false;
+        }
+    });
+    if access_connected {
+        if let Some(mut settings) = app.models.factory.value.clone() {
+            settings.default_model = chosen;
+            pane.draft = Some(settings);
+        }
+    }
+    app.models.pane = pane;
 }
 
 pub fn open_defaults(app: &mut App) {
@@ -567,9 +695,10 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                 let mut factory = std::mem::take(&mut app.models.factory);
                 factory.fetch(app, "/v1/model-settings");
                 app.models.factory = factory;
-                if let Ok(model) =
-                    serde_json::from_value::<ModelSelection>(value["automatic_default"].clone())
-                {
+                let automatic = serde_json::from_value::<ModelSelection>(value["automatic_default"].clone()).ok();
+                if setup_access_connected(app, automatic.clone()) {
+                    // The onboarding continues directly to project creation.
+                } else if let Some(model) = automatic {
                     app.dialog = Some(crate::dialogs::Dialog::ModelDefaultsConfigured {
                         model: format!("{} · {}", name.trim(), model.model_id),
                     });
@@ -1221,7 +1350,9 @@ impl FactoryPane {
                     let mut factory = std::mem::take(&mut app.models.factory);
                     factory.fetch(app, "/v1/model-settings");
                     app.models.factory = factory;
-                    if let Some(model) = automatic {
+                    if setup_access_connected(app, automatic.clone()) {
+                        // The onboarding continues directly to project creation.
+                    } else if let Some(model) = automatic {
                         app.dialog = Some(crate::dialogs::Dialog::ModelDefaultsConfigured {
                             model: if access_name.is_empty() {
                                 model.model_id
@@ -1896,6 +2027,48 @@ mod tests {
         let (access, path) = Provider::Copilot.new_access();
         assert!(is_copilot_access(&access));
         assert_eq!(path, format!("/v1/model-settings/accesses/{access}/github-copilot/oauth/start"));
+    }
+
+    #[test]
+    fn onboarding_reuses_key_and_oauth_completion_and_opens_only_the_first_project_wizard() {
+        for oauth in [false, true] {
+            for existing_projects in [false, true] {
+                let mut app = crate::tests::fixture();
+                seed(&mut app, false);
+                app.models.setup_wizard = true;
+                app.models.prompted = true;
+                app.dialog = Some(crate::dialogs::Dialog::ModelSetupRequired);
+                if !existing_projects {
+                    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).projects.clear();
+                    app.settings.project = None;
+                    app.settings.cached_projects.clear();
+                }
+                app.models.pane.name = "My provider".into();
+                if oauth {
+                    app.models.pane.login = Some(Login {
+                        access: "factory-openai-new".into(), begin: 701, prompt: None, code: String::new(),
+                        finish: Some(700), cancelling: false, checking: false,
+                    });
+                } else {
+                    app.models.pane.provider = Provider::OpenCodeFree;
+                    app.models.pane.naming = true;
+                    app.models.pane.key_request = Some(700);
+                }
+                let automatic = ModelSelection { access_id: "new-provider".into(), model_id: "new-model".into() };
+                app.responses.insert(700, Ok(json!({"connected":true,"automatic_default":automatic})));
+                let ctx = app.backend.context().clone();
+                let _ = ctx.run(egui::RawInput::default(), |ctx| show_add_dialog(ctx, &mut app));
+                assert!(!app.models.needs_setup());
+                assert_eq!(app.models.factory.value.as_ref().unwrap().default_model, Some(automatic));
+                assert!(app.factory_settings.is_none());
+                assert!(app.settings.pending.is_empty(), "Provider completion must not create the project yet");
+                if existing_projects {
+                    assert!(app.dialog.is_none());
+                } else {
+                    assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::Form(ref form)) if form.path == "/v1/projects"));
+                }
+            }
+        }
     }
 
     #[test]

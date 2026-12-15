@@ -65,7 +65,11 @@ def main():
         shutil.copy2(args.binaries / binary, binary_dir / binary)
         executables = {binary_dir / binary}
         shutil.copy2(ROOT / "LICENSE", package / "LICENSE")
+        if args.kind in ("server", "runner", "gui"):
+            shutil.copytree(ROOT / "crates/factory-opencode/caveman", package / "token-saving-licenses")
         if args.kind == "server":
+            shutil.copy2(ROOT / "scripts/install-rtk.py", package / "install-rtk.py")
+            shutil.copy2(ROOT / "crates/factory-opencode/rtk-distribution.json", package / "rtk-distribution.json")
             for source in ("deploy/package/Dockerfile", "deploy/package/compose.yaml", "scripts/factory-backup.py", "scripts/migrate-factory-store.py", "deploy/install-opencode.sh"):
                 shutil.copy2(ROOT / source, package / Path(source).name)
             executables.update(package / name for name in ("factory-backup.py", "migrate-factory-store.py", "install-opencode.sh"))

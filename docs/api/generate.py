@@ -460,7 +460,19 @@ def document(gateway=False):
                 op["requestBody"]["content"]["application/json"]["schema"].update({"properties": {"model": {"type": "string"}, "input": {}}, "required": ["model"]})
                 op["description"] += " Stateless Responses only: previous_response_id and conversation are rejected; store=false and stream=true are enforced; max_output_tokens is removed. Maximum body: 4 MiB."
         if gateway and method == "get":
-            op["responses"]["200"] = response(schema("Vec<factory_protocol::models::ModelAccess>", file))
+            if path.endswith("/native"):
+                op["responses"]["200"] = response({
+                    "type": "object",
+                    "properties": {
+                        "credential": {"type": "object", "description": "Bound native authorization and delegation expiry: ChatGPT access token/account ID, Copilot device bearer token, or API key. Never contains a rotating OAuth refresh token. API keys and Copilot tokens can outlive the delegation envelope."},
+                        "provider": {"type": "object", "description": "Native provider identity, package and trusted endpoint settings. Does not contain credentials."},
+                        "models": {"type": "array", "items": {"type": "object"}, "description": "Native OpenCode model metadata, restricted to this access's approved models."},
+                    },
+                    "required": ["credential", "provider", "models"],
+                })
+                op["description"] += " Control plane only: native OpenCode resolves the bound credential; model requests go directly from the executor to the upstream provider. Supports ChatGPT, Copilot, Gemini, Anthropic, OpenRouter, LiteLLM and Ollama. Only trusted executors may receive delegated provider secrets. Sensitive response uses Cache-Control: no-store."
+            else:
+                op["responses"]["200"] = response(schema("Vec<factory_protocol::models::ModelAccess>", file))
         if relay:
             doc["components"]["securitySchemes"]["McpLease"] = {"type": "http", "scheme": "bearer", "description": "Short-lived per-command MCP lease token, not a Factory device token."}
             op["security"] = [{"McpLease": []}]

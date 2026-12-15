@@ -1,0 +1,224 @@
+// Exercise the real pinned provider plugins with in-memory registries and HTTP.
+// No server, Factory process, database, user credentials or upstream API call.
+import assert from "node:assert/strict"
+import { mkdtemp, writeFile, readFile, symlink, rm } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+import test from "node:test"
+
+const root = process.env.FACTORY_TEST_OPENCODE_MODULES
+const module = file => import(pathToFileURL(path.join(root,file)).href)
+
+for (const providerID of ["google","anthropic","openrouter","litellm","ollama","github-copilot"]) {
+  test(`${providerID}: installed native broker, plugin discovery and direct dispatch`, {skip:!root}, async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(),"factory-provider-runtime-"))
+    try {
+      await writeFile(path.join(directory,"package.json"),'{"type":"module"}')
+      await symlink(root,path.join(directory,"node_modules"))
+      for (const file of ["native-runtime.js","native-scope.js","native-catalog.js","native-models.js","native-auth.js"]) {
+        await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)))
+      }
+      const {nativePlugin} = await import(pathToFileURL(path.join(directory,"native-runtime.js")).href)
+      const {Effect,Stream,Deferred,Schema,SchemaRepresentation,JsonSchema} = await module("effect/dist/index.js")
+      const codec = schema => Schema.make(SchemaRepresentation.fromJsonSchemaDocument(
+        JsonSchema.fromSchemaDraft2020_12(schema)).ast)
+      const {HttpClient,HttpClientResponse,FetchHttpClient} = await module("effect/dist/http/index.js")
+      const Providers = await module("@opencode/core/dist/provider.js")
+      const Credentials = await module("@opencode/core/dist/credential.js")
+      const Config = await module("@opencode/core/dist/config.js")
+      const Bus = await module("@opencode/core/dist/bus.js")
+      const Cache = await module("@opencode/core/dist/shared-cache.js")
+      const {Model} = await module("@opencode/schema/dist/model.js")
+      const id = "factory-test-account"
+      const modelID = providerID === "ollama" ? "local" : "gpt-6.2-sol"
+      const packageID = ({google:"google",anthropic:"anthropic",openrouter:"openrouter"})[providerID] ??
+        "openai-compatible"
+      const base = {...Model.Info.default(providerID,modelID),package:`@opencode/ai/providers/${packageID}`}
+      const template = {provider:{id:providerID,name:providerID,activation:"enabled",package:base.package},
+        models:new Map([[modelID,base]])}
+      const transforms = [], hooks = []
+      let records, handlers, ready, discoveries = 0, requiredCacheKeys = 0
+      const cacheKeys = []
+      const rebuild = () => {
+        records = new Map([[providerID,structuredClone(template)]])
+        for (const callback of transforms) callback(editor)
+      }
+      const editor = {
+        get:id => records.get(id),
+        list:() => [...records.values()],
+        add:({info,models}) => records.set(info.id,{provider:info,models:new Map(models.map(model => [model.id,model]))}),
+        update:(id,callback) => {const item=records.get(id);if(item)callback(item.provider)},
+        remove:id => records.delete(id),
+        models:{
+          remove:(id,modelID) => records.get(id)?.models.delete(modelID),
+          update:(id,modelID,callback) => {
+            const item=records.get(id)
+            if (!item) return
+            const model=item.models.get(modelID) ?? Model.Info.default(id,modelID)
+            callback(model)
+            item.models.set(modelID,model)
+          },
+        },
+      }
+      rebuild()
+      const registration = callback => Effect.acquireRelease(Effect.sync(() => {
+        transforms.push(callback)
+        rebuild()
+        return {dispose:() => Effect.sync(() => {
+          const index=transforms.indexOf(callback)
+          if (index >= 0) transforms.splice(index,1)
+          rebuild()
+        })}
+      }),registration => registration.dispose())
+      const credential = providerID === "github-copilot"
+        ? {type:"oauth",refresh:"github-device-token",access:"github-device-token",expires:0,metadata:{}}
+        : {type:"key",key:providerID === "ollama" ? "" : "account-key"}
+      const ctx = {
+        options:{},app:{name:"cli",version:"2.4.1",channel:"latest"},
+        location:{directory},
+        integration:{connection:{
+          resolve:() => Effect.succeed(credential),
+        },reload:() => Effect.void},
+        provider:{
+          transform:registration,
+          get:({providerID}) => Effect.succeed(records.get(providerID)?.provider),
+          reload:() => Effect.gen(function* () {
+            rebuild()
+            const model = records.get(id)?.models.get(modelID)
+            if (model?.limit.context === 131072 && ready && cacheKeys.length >= requiredCacheKeys) {
+              yield* Deferred.succeed(ready,undefined)
+            }
+          }),
+        },
+        model:{
+          list:() => Effect.succeed([...records.values()].flatMap(item =>
+            [...item.models.values()].map(model => ({...model,settings:{...item.provider.settings,...model.settings}})))),
+          transform:() => Effect.succeed({dispose:() => Effect.void}),
+        },
+        session:{
+          hook:(name,callback,options) => Effect.acquireRelease(Effect.sync(() => {
+            const hook={name,callback,options}
+            hooks.push(hook)
+            return {dispose:() => Effect.sync(() => {
+              const index=hooks.indexOf(hook)
+              if (index >= 0) hooks.splice(index,1)
+            })}
+          }),registration => registration.dispose()),
+          get:({sessionID}) => Effect.succeed({id:sessionID,parentID:"parent-session"}),
+        },
+        event:{subscribe:() => Stream.never},
+        rpc:{register:(definition,value) => Effect.sync(() => {
+          handlers=Object.fromEntries(Object.entries(value).map(([name,handler]) => [name,input =>
+            Schema.decodeUnknownEffect(codec(definition.methods[name].input))(input).pipe(
+              Effect.flatMap(handler),
+              Effect.flatMap(Schema.decodeUnknownEffect(codec(definition.methods[name].output))),
+            )]))
+          return {dispose:() => Effect.void}
+        })},
+      }
+      const client = HttpClient.make(request => {
+        discoveries++
+        const details = {format:"gguf",family:"llama",parameter_size:"8b",quantization_level:"Q4"}
+        const body = request.url.endsWith("/api/tags") ? {models:[{name:"local",model:"local",
+          modified_at:"2026-01-01",size:1,digest:"digest",details}]} :
+          {details,capabilities:["completion","tools","vision"],model_info:{"llama.context_length":131072}}
+        return Effect.succeed(HttpClientResponse.fromWeb(request,Response.json(body)))
+      })
+      const remote = new Map([[modelID,{id:modelID,name:modelID,version:"1",model_picker_enabled:true,
+        capabilities:{family:"gpt",limits:{max_context_window_tokens:131072,
+          max_prompt_tokens:120000,max_output_tokens:32000},supports:{tool_calls:true}},
+        supported_endpoints:["/responses"]}]])
+      const program = Effect.gen(function* () {
+        ready = yield* Deferred.make()
+        yield* nativePlugin("broker").effect(ctx)
+        const request = {access:{id,name:"Bound account",models:[modelID]},
+          connection:{type:"credential",id:"central-credential",label:"Account",
+            method:providerID === "github-copilot" ? "oauth" : "key"},
+          providerID,...providerID === "ollama" ? {endpoint:"http://127.0.0.1:11434/v1"} : {},
+          ...providerID === "litellm" ? {endpoint:"https://models.example/v1"} : {},
+        }
+        const {access,...authorization} = request
+        const snapshot = yield* handlers.resolve({...authorization,models:access.models})
+        assert.equal(snapshot.provider.id,providerID)
+        assert.equal(snapshot.models.length,1)
+        assert.equal(snapshot.credential.refresh,undefined)
+        assert.equal(providerID === "github-copilot" ? snapshot.credential.access : snapshot.credential.key,
+          providerID === "github-copilot" ? "github-device-token" : providerID === "ollama" ? "" : "account-key")
+        yield* handlers.bind(request)
+        if (["ollama","github-copilot"].includes(providerID)) {
+          yield* Deferred.await(ready).pipe(Effect.timeout("2 seconds"))
+          const discovered = records.get(id).models.get(modelID)
+          assert.equal(discovered.limit.context,131072)
+          assert.equal(discovered.capabilities.tools,true)
+          if (providerID === "ollama") {
+            assert.ok(discovered.capabilities.input.includes("image"))
+            assert.equal(discoveries,2,"Native Ollama calls /api/tags and /api/show")
+          } else {
+            assert.equal(discovered.limit.input,120000)
+            assert.equal(discovered.limit.output,32000)
+            const {routeFor} = yield* Effect.promise(() => module("@opencode/core/dist/github-copilot/models.js"))
+            assert.equal(discovered.package,routeFor(modelID,"responses","https://api.githubcopilot.com").package)
+          }
+        }
+        const model = records.get(id).models.get(modelID)
+        const event = {model:{providerID:id,id:modelID},sessionID:"session",kind:"primary",
+          headers:{"x-session-affinity":"parent-session"},baseURL:model.settings.baseURL}
+        for (const hook of hooks.filter(hook => hook.name === "model.request")) {
+          yield* hook.callback(event)
+        }
+        assert.ok(!event.baseURL.includes("model-gateway"))
+        const runtimeModule = yield* Providers.loadPackage(model.package ?? base.package)
+        const runtime = runtimeModule.model(modelID,{...records.get(id).provider.settings,
+          ...model.settings,apiKey:false})
+        const nativeHeaders = yield* runtime.route.auth.apply({headers:event.headers})
+        assert.deepEqual(nativeHeaders,event.headers,
+          "Native transport must preserve bound dispatch auth, not select a global account")
+        const headers = new Headers(event.headers)
+        if (providerID === "github-copilot") {
+          assert.equal(headers.get("X-Interaction-Type"),"conversation-subagent")
+          const nativeRequest = new Request(`${event.baseURL}/responses`,{method:"POST",headers,
+            body:JSON.stringify({input:[{role:"user",content:[{type:"input_image",image_url:"https://image.test"}]}]})})
+          const http = {...event,request:nativeRequest}
+          for (const hook of hooks.filter(hook => hook.name === "http.request")) yield* hook.callback(http)
+          assert.equal(http.request.headers.get("authorization"),"Bearer github-device-token")
+          assert.equal(http.request.headers.get("Openai-Intent"),"conversation-edits")
+          assert.equal(http.request.headers.get("Copilot-Vision-Request"),"true")
+          assert.equal(http.request.headers.get("x-initiator"),"agent")
+          const previousKeys = new Set(cacheKeys)
+          ready = yield* Deferred.make()
+          requiredCacheKeys = cacheKeys.length + 2
+          credential.refresh = "second-account-token"
+          credential.access = "second-account-token"
+          yield* handlers.bind({...request,connection:{...request.connection,id:"replacement-credential"}})
+          yield* Deferred.await(ready).pipe(Effect.timeout("2 seconds"))
+          assert.ok(cacheKeys.some(key => !previousKeys.has(key)),
+            "Rebinding an alias must not reuse the previous account's discovery cache")
+          const rebound = {...event,headers:{}}
+          for (const hook of hooks.filter(hook => hook.name === "model.request")) yield* hook.callback(rebound)
+          assert.equal(rebound.headers.authorization,"Bearer second-account-token")
+          assert.equal(hooks.filter(hook => hook.name === "http.request").length,1,
+            "The previous account's native hook scope is disposed")
+        } else if (providerID === "google") assert.equal(headers.get("x-goog-api-key"),"account-key")
+        else if (providerID === "anthropic") assert.equal(headers.get("x-api-key"),"account-key")
+        else if (providerID !== "ollama") assert.equal(headers.get("authorization"),"Bearer account-key")
+      }).pipe(
+        Effect.provideService(Providers.Service,{get:providerID => Effect.succeed(records.get(providerID)?.provider)}),
+        Effect.provideService(Credentials.Service,{}),
+        Effect.provideService(Config.Service,{}),
+        Effect.provideService(Bus.Service,{subscribe:() => Stream.empty}),
+        Effect.provideService(Cache.Service,{get:input => Effect.sync(() => {
+          cacheKeys.push(input.key)
+          return input.key.startsWith("github-copilot-endpoint:") ? "https://api.githubcopilot.com" : remote
+        })}),
+        Effect.provideService(HttpClient.HttpClient,client),
+        Effect.provideService(FetchHttpClient.Fetch,() => {throw new Error("Unexpected native fetch")}),
+        Effect.scoped,
+      )
+      // The optional LiteLLM metadata endpoint must not access the network.
+      const originalFetch = globalThis.fetch
+      globalThis.fetch = async () => new Response("",{status:403})
+      try { await Effect.runPromise(program) } finally { globalThis.fetch=originalFetch }
+    } finally { await rm(directory,{recursive:true,force:true}) }
+  })
+}

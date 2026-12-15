@@ -52,6 +52,7 @@ def checks(scopes, target=None):
         result.extend((False, command) for command in [
             [python, "scripts/test-package-release.py"],
             [python, "scripts/test-cargo-paths.py"],
+            [python, "scripts/test-install-rtk.py"],
             [*cargo, "check", "--locked", "--workspace", "--all-targets", *target_args],
             [*cargo, "test", "--locked", "--no-fail-fast", *target_args,
              "-p", "factory-core", "-p", "factory-protocol", "-p", "factory-platform",
@@ -62,8 +63,13 @@ def checks(scopes, target=None):
              *[arg for name in POSTGRES_RUNNER_TESTS for arg in ("--skip", name)]],
             [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--lib", "stateless_"],
             [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd", "factory_merger::tests"],
+            [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd", "managed_opencode::tests"],
             ["node", "--test", "crates/factory-runner/tests/factory_handoff_tool.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/project_knowledge_tool.test.mjs"],
+            ["node", "--test", "crates/factory-opencode/tests/token_saving.test.mjs"],
+            ["node", "--test", "crates/factory-opencode/tests/native_access.test.mjs"],
+            ["node", "--test", "crates/factory-opencode/tests/native_provider_runtime.test.mjs"],
+            ["node", "--test", "crates/factory-opencode/runtime/scope.test.mjs"],
         ])
     if "android" in scopes:
         result.append((False, [python, "scripts/generate-intent-states.py", "--check", "--verify-java"]))

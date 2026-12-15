@@ -78,6 +78,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private FrameLayout flyout;
     private boolean flyoutClosing;
     private final Map<String,List<String>> projectDrafts=new HashMap<>();
+    private JSONObject projectCreateDraft;
+    private String projectCreateServer;
+    private java.util.function.Consumer<android.net.Uri> projectLogoPicker;
     private Runnable saveProjectDraft;
     private String screenTitle;
     private TextView screenHeading;
@@ -224,12 +227,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(saved!=null){openDirect=saved.getString("openDirect");releaseDetail=saved.getString("releaseDetail");}
         if(saved==null&&opensOverview(getIntent()))resetToOverview();
         try {
-            if(vault.get("credentials")==null)login();
+            if(vault.get("credentials")==null)onboarding("");
             else {
                 if(saved!=null&&saved.getBoolean("connectionDetails"))connectionDetails();
                 refresh();
             }
-        } catch(Exception error){login();message(error.getMessage());}
+        } catch(Exception error){onboarding("");message(error.getMessage());}
     }
     @Override public void onNewIntent(Intent intent) {
         super.onNewIntent(intent);setIntent(intent);
@@ -237,6 +240,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             resetToOverview();
             if(snapshot!=null){overview();return;}
         }
+        try{
+            if(vault.get("credentials")==null){onboarding("");return;}
+        }catch(Exception failure){onboarding("");return;}
         refresh();
     }
     private void resetToOverview(){
@@ -297,7 +303,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void probeConnection(){
         int watch=connectionWatch, started=generation;
-        if("Anmeldung".equals(screenTitle)){
+        if("Anmeldung".equals(screenTitle)||"Willkommen bei YoloForge".equals(screenTitle)){
             connectionHandler.postDelayed(connectionProbe,10000);return;
         }
         JSONObject cached=snapshot;
@@ -418,7 +424,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private boolean viaInternet(){return online&&internetRoute;}
     private String connectionStatus(){return online?"Verbunden":connecting?"Verbinde...":"Nicht verbunden";}
-    private String nodeStatus(){return viaInternet()?"Online über Internet":online?"Online":connecting?"Verbindung wird aufgebaut …":"Offline";}
+    private String nodeStatus(){return viaInternet()?"Online über Internet":online?"Online":connecting?"Verbindung wird aufgebaut …":"Nicht verbunden";}
     private int connectionColor(){return online?GREEN:connecting?BLUE:MUTED;}
     private void renderConnectionState(){
         if(connectionMenuRow!=null){
@@ -598,6 +604,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(snapshot==null){addConnectionMenuRow(rows);return;}
         sectionLabel(rows,"PROJEKT");
         JSONObject project=find("projects",projectId);
+        if(array("projects").length()==0){
+            Button create=FactoryStyle.button(this,"Projekt anlegen",true);
+            addControl(rows,create,true);
+            actionAvailability(create,online?null:"Keine Verbindung zur Factory.","Projekt anlegen");
+            create.setOnClickListener(v->projectEditor(null));
+        }else{
         Spinner chooser=projectChooser(project,scroll);
         LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER_VERTICAL);
         controls.addView(chooser,new LinearLayout.LayoutParams(0,-2,1));
@@ -610,6 +622,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         addControl(rows,controls,true);
         navigationRow(rows,R.drawable.ic_list_checks,"Alle Projekte auswählen",false,0,()->projectPage(null));
+        }
         IntentFlow flow=new IntentFlow(snapshot);
         Section selectedSection=detailBack==null?section:null;
         LinearLayout directsRow=navigationRow(rows,R.drawable.ic_terminal_window,"Chats",selectedSection==Section.SESSIONS,0,BLUE,this::sessionList);
@@ -618,6 +631,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         directsRow.addView(directsMenuIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
         renderDirectsMenu(snapshot.optJSONObject("_navigation"));
         navigationAddButton(directsRow,"+ Chat",!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,this::createDirect);
+        actionAvailability(directsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Chats");
         LinearLayout intentsRow=navigationRow(rows,R.drawable.ic_list_checks,"Intents",selectedSection==Section.INTENTS,0,BLUE,this::project);
         draftIntentsMenuBadge=pill(this,"",MUTED);
         draftIntentsMenuBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -625,10 +639,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         badgeParams.setMarginEnd(dp(6));intentsRow.addView(draftIntentsMenuBadge,badgeParams);
         renderIntentsMenu(snapshot.optJSONObject("_navigation"));
         navigationAddButton(intentsRow,"+ Intent",project==null?"Wähle zuerst ein Projekt aus.":null,this::compose);
+        actionAvailability(intentsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Intents");
         LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",selectedSection==Section.OVERVIEW,0,AMBER,this::overview);
         actionAvailability(overviewRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Overview");
         overviewIndicator(flow,overviewRow);
         LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_pulse,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
+        actionAvailability(agentsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Agenten");
         if(project!=null){
             agentsMenuBadge=pill(this,"",BLUE);
             agentsMenuBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -638,6 +654,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         if(flow.supports("project-releases-v1")){
             releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",selectedSection==Section.RELEASES,0,AMBER,this::releases);
+            actionAvailability(releasesMenuRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Releases");
             releaseMenuRunning=false;
         }
         if(project!=null){
@@ -647,13 +664,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             navigationRow(rows,R.drawable.ic_gear,"Projekt-Engineer öffnen",false,0,()->{
                 closeFlyout();openProjectEngineer(project.optString("id"));
             });
+        }
             syncMenuRow=navigationRow(rows,R.drawable.ic_arrow_clockwise,"Synchronisierung",selectedSection==Section.SYNC,0,AMBER,this::projectSync);
+            actionAvailability(syncMenuRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Synchronisierung");
             syncIndicator=new ImageView(this);
             syncIndicatorStatus=null;
             syncMenuRow.addView(syncIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
-            renderSyncIndicator();
-            refreshProjectSync();
-        }
+            if(project!=null){renderSyncIndicator();refreshProjectSync();}
         View space=new View(this);rows.addView(space,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"FACTORY");
         navigationRow(rows,R.drawable.ic_hard_drives,"Infrastructure",selectedSection==Section.INFRASTRUCTURE,0,this::infrastructure);
@@ -898,6 +915,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return edit;
     }
     void projectEditor(JSONObject project){
+        if(project==null){projectCreateWizard(false);return;}
         if(project!=null&&project.optBoolean("_metadata")){
             loadProjectDetail(project,this::projectEditor);return;
         }
@@ -936,6 +954,119 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }catch(Exception e){toast("Projekt konnte nicht gespeichert werden.");}
         });
         if(!create)button("Werte und Secrets",()->projectValues(project));
+    }
+
+    private void projectCreateWizard(boolean second){
+        final String server;
+        try{server=api().base;}catch(Exception failure){toast("Bitte zuerst anmelden.");return;}
+        if(projectCreateDraft==null||!server.equals(projectCreateServer)){
+            projectCreateDraft=new JSONObject();projectCreateServer=server;
+        }
+        final JSONObject draft=projectCreateDraft;
+        screen("Neues Projekt",second?()->projectCreateWizard(false):this::returnToProjectMenu,null);
+        if(!second){
+            EditText name=projectField("Name","Name des Projekts",draft.optString("name"));
+            EditText key=projectField("Projektkürzel","Leer lassen für ein automatisches Kürzel",draft.optString("key"));
+            saveProjectDraft=()->{try{
+                draft.put("name",name.getText().toString()).put("key",key.getText().toString());
+            }catch(JSONException failure){toast("Projektentwurf konnte nicht gespeichert werden.");}};
+            text("Projektlogo (optional)");
+            android.graphics.Bitmap logo=projectLogo(draft);
+            if(logo!=null){
+                ImageView preview=new ImageView(this);preview.setImageBitmap(logo);
+                preview.setContentDescription("Projektlogo");
+                page.addView(preview,new LinearLayout.LayoutParams(dp(64),dp(64)));
+            }
+            button(logo==null?"Bild auswählen …":"Bild ersetzen …",()->{
+                saveProjectDraft.run();
+                projectLogoPicker=uri->{
+                    loading("Projektlogo wird geladen …");
+                    worker.execute(()->{
+                        try{
+                            JSONObject image=readProjectLogo(uri);
+                            ui(()->{
+                                loading(false);
+                                if(projectCreateDraft!=draft||!server.equals(projectCreateServer))return;
+                                try{draft.put("logo",image);projectCreateWizard(false);}
+                                catch(JSONException failure){toast("Projektlogo konnte nicht gespeichert werden.");}
+                            });
+                        }catch(Exception failure){ui(()->{loading(false);toast("Projektbild konnte nicht geladen werden. Bitte ein PNG, JPEG, WebP oder GIF bis 16 MiB wählen.");});}
+                    });
+                };
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
+                    .addCategory(Intent.CATEGORY_OPENABLE),16);
+            });
+            if(logo!=null)button("Projektlogo entfernen",()->{draft.remove("logo");projectCreateWizard(false);});
+            text("PNG, JPEG, WebP oder GIF · wird mittig quadratisch zugeschnitten.");
+            projectCreateFooter("Weiter",()->{
+                String title=name.getText().toString().trim(), prefix=key.getText().toString().trim().toUpperCase(Locale.ROOT);
+                if(title.isEmpty()){name.setError("Projektname fehlt.");return;}
+                if(!prefix.isEmpty()&&!prefix.matches("[A-Z][A-Z0-9]{0,9}")){
+                    key.setError("1–10 Buchstaben oder Ziffern, beginnend mit einem Buchstaben.");return;
+                }
+                saveProjectDraft.run();projectCreateWizard(true);
+            },null);
+        }else{
+            text("Möchtest du eine lokale Kopie anlegen?");
+            text("Runner arbeiten für die Factory in eigenen Arbeitsverzeichnissen. Diese sind nicht für den direkten Zugriff durch Nutzer gedacht.");
+            text("Wenn du selbst direkt am Projekt arbeiten möchtest, brauchst du eine lokale Kopie. Sie wird automatisch synchronisiert; deine lokalen Commits werden automatisch in die Factory übernommen.");
+            text("Lokale Git-Kopien werden in der Desktop-GUI angelegt und synchronisiert. Die Android-App hat keinen lokalen Git-Sync. Du kannst das Projekt jetzt ohne lokale Kopie anlegen und sie später am Desktop hinzufügen.");
+            projectCreateFooter("Projekt anlegen",()->{
+                try{
+                    JSONObject body=new JSONObject().put("request_id",UUID.randomUUID().toString())
+                        .put("name",draft.optString("name").trim()).put("repository","factory:managed")
+                        .put("base_branch","main").put("runner_mapping","automatic");
+                    String key=draft.optString("key").trim().toUpperCase(Locale.ROOT);
+                    if(!key.isEmpty())body.put("key",key);
+                    if(draft.has("logo"))body.put("logo",draft.getJSONObject("logo"));
+                    draft.put("_request_id",body.getString("request_id"));
+                    write("POST","/v1/projects",body);
+                }catch(Exception failure){toast("Projekt konnte nicht gespeichert werden.");}
+            },()->projectCreateWizard(false));
+        }
+    }
+
+    private void projectCreateFooter(String caption,Runnable next,Runnable back){
+        LinearLayout footer=new LinearLayout(this);footer.setGravity(Gravity.END);
+        footer.setPadding(dp(14),dp(12),dp(14),dp(12));footer.setBackgroundColor(SHELL);
+        int index=surface.indexOfChild(pageBody)+1;
+        View line=new View(this);line.setBackgroundColor(LINE);
+        surface.addView(line,index,new LinearLayout.LayoutParams(-1,dp(1)));
+        surface.addView(footer,index+1);
+        if(back!=null){Button previous=FactoryStyle.button(this,"Zurück",false);footer.addView(previous);previous.setOnClickListener(v->back.run());}
+        Button action=FactoryStyle.button(this,caption,true);footer.addView(action);action.setOnClickListener(v->next.run());
+    }
+
+    private JSONObject readProjectLogo(android.net.Uri uri)throws Exception{
+        java.io.ByteArrayOutputStream source=new java.io.ByteArrayOutputStream();
+        try(java.io.InputStream input=getContentResolver().openInputStream(uri)){
+            if(input==null)throw new java.io.IOException("No image stream");
+            byte[] buffer=new byte[8192];int count;
+            while((count=input.read(buffer))!=-1){
+                if(source.size()+count>16*1024*1024)throw new java.io.IOException("Image exceeds 16 MiB");
+                source.write(buffer,0,count);
+            }
+        }
+        byte[] bytes=source.toByteArray();
+        android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();
+        options.inJustDecodeBounds=true;android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
+        if(options.outWidth<=0||options.outHeight<=0||!Arrays.asList("image/png","image/jpeg","image/webp","image/gif").contains(options.outMimeType))
+            throw new java.io.IOException("Unsupported image");
+        options.inSampleSize=1;
+        while(Math.max(options.outWidth,options.outHeight)/options.inSampleSize>512)options.inSampleSize*=2;
+        options.inJustDecodeBounds=false;
+        android.graphics.Bitmap decoded=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
+        if(decoded==null)throw new java.io.IOException("Invalid image");
+        android.graphics.Bitmap normalized=android.graphics.Bitmap.createBitmap(128,128,android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas=new android.graphics.Canvas(normalized);
+        int side=Math.min(decoded.getWidth(),decoded.getHeight());
+        int left=(decoded.getWidth()-side)/2,top=(decoded.getHeight()-side)/2;
+        canvas.drawBitmap(decoded,new android.graphics.Rect(left,top,left+side,top+side),
+            new android.graphics.Rect(0,0,128,128),new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+        java.io.ByteArrayOutputStream png=new java.io.ByteArrayOutputStream();
+        normalized.compress(android.graphics.Bitmap.CompressFormat.PNG,100,png);
+        decoded.recycle();normalized.recycle();
+        return new JSONObject().put("png_base64",Base64.encodeToString(png.toByteArray(),Base64.NO_WRAP));
     }
 
     private void projectValues(JSONObject project){
@@ -1280,8 +1411,51 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private JSONArray array(String key) { return snapshot == null ? new JSONArray() : snapshot.optJSONArray(key) == null ? new JSONArray() : snapshot.optJSONArray(key); }
     private JSONObject find(String key,String id) { JSONArray values=array(key); for(int i=0;i<values.length();i++){JSONObject v=values.optJSONObject(i);if(v!=null && v.optString("id").equals(id))return v;} return null; }
+    private void onboarding(String previousEndpoint){
+        // Android cannot host the native Factory services. Keep that limitation
+        // explicit rather than offering a start action that cannot succeed.
+        resetSignInState();
+        screen("Willkommen bei YoloForge");
+        text("Wie möchtest du deine Factory nutzen?");
+        LinearLayout choices=new LinearLayout(this);
+        choices.setOrientation(getResources().getConfiguration().screenWidthDp>=600?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        addControl(page,choices,true);
+        onboardingTile(choices,"local-factory.png","Lokale Factory starten",
+            "Lokale Factories laufen auf einem Desktop-Rechner. Starte dort YoloForge und verbinde dich anschließend hier.",null);
+        onboardingTile(choices,"connect-factory.png","Mit laufender Factory verbinden",
+            "Adresse und Zugangsschlüssel einer bestehenden Factory eingeben.",()->login(previousEndpoint));
+    }
+    private void onboardingTile(LinearLayout parent,String artwork,String title,String description,Runnable action){
+        LinearLayout tile=column();
+        tile.setPadding(dp(16),dp(16),dp(16),dp(16));
+        tile.setBackgroundColor(INPUT);
+        boolean horizontal=parent.getOrientation()==LinearLayout.HORIZONTAL;
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(horizontal?0:-1,-2,horizontal?1:0);
+        params.setMargins(dp(4),dp(6),dp(4),dp(6));
+        parent.addView(tile,params);
+        ImageView image=factoryArtwork(artwork);
+        tile.addView(image,new LinearLayout.LayoutParams(-1,dp(150)));
+        TextView heading=label(this,title,18,TEXT);
+        heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tile.addView(heading);
+        tile.addView(label(this,description,14,MUTED));
+        if(action!=null){
+            tile.setFocusable(true);tile.setClickable(true);
+            tile.setContentDescription(title+". "+description);
+            tile.setOnClickListener(v->action.run());
+        }
+    }
+    private ImageView factoryArtwork(String artwork){
+        ImageView image=new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        try(var stream=getAssets().open("onboarding/"+artwork)){
+            image.setImageDrawable(android.graphics.drawable.Drawable.createFromStream(stream,artwork));
+        }catch(java.io.IOException failure){android.util.Log.w("YoloForge","Factory artwork could not be loaded",failure);}
+        return image;
+    }
     private void login(){login("");}
-    private void login(String previousEndpoint) {
+    private void resetSignInState() {
         stopSnapshotEvents();
         synchronized(this){activeApi=null;activeApiBase=null;activeApiToken=null;}
         connectionWatch++;
@@ -1291,7 +1465,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         componentLog=new ComponentLog(componentLog);
         online=false;connecting=false;wasConnected=false;lastConnectionFailure=null;
         pendingLogExport=null;
-        screen("Anmeldung");
+    }
+    private void login(String previousEndpoint) {
+        resetSignInState();
+        screen("Anmeldung",()->onboarding(previousEndpoint),null);
+        page.addView(factoryArtwork("connect-factory.png"),new LinearLayout.LayoutParams(-1,dp(96)));
         EditText endpoint=input("Factory-Adresse (HTTPS)",previousEndpoint,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText key=input("Zugangsschlüssel","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setSaveEnabled(false);
@@ -1618,6 +1796,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case OVERVIEW -> overview();
         }
     }
+    private boolean showEmptyProjectPage(){
+        if(snapshot==null||array("projects").length()!=0)return false;
+        screen("Factory",false);
+        pageBody.setBackground(sectionBackground.drawable(getAssets(),Section.OVERVIEW.artwork));
+        page.setGravity(Gravity.CENTER);
+        TextView empty=label(this,"Noch kein Projekt angelegt",24,MUTED);empty.setGravity(Gravity.CENTER);
+        page.addView(empty,new LinearLayout.LayoutParams(-1,-2));
+        return true;
+    }
     private static String syncPath(String project){return "/v1/projects/"+project+"/sync-repair";}
     private boolean separateSyncStatus(){return new IntentFlow(snapshot).supports(ProjectSync.STATUS_CAPABILITY);}
     private void selectProject(String project){
@@ -1684,6 +1871,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return sync.repairInProgress()?"Eine Sync-Reparatur läuft bereits.":null;
     }
     private void projectSync(){
+        if(showEmptyProjectPage())return;
         section=Section.SYNC;
         if(!separateSyncStatus()&&!scopedView("metadata","","",false,"active",this::projectSync))return;
         refreshProjectSync();
@@ -1865,7 +2053,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void connectionDetails(){
         String endpoint;
-        try{endpoint=api().base;}catch(Exception failure){login();return;}
+        try{endpoint=api().base;}catch(Exception failure){onboarding("");return;}
         screen("Factory-Verbindung",()->{if(snapshot==null)screen("Verbinden");else showSection();},null);
         connectionView=new ConnectionDetailsView(page,endpoint);
         button("Trennen",()->disconnect(endpoint));
@@ -1897,7 +2085,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         overviewText.clear();releaseCache.clear();
         sentSessionPrompts.clear();preparingDirectPrompts.clear();
         deliveryAuthNotice=null;nextDeliveryAttempt=0;
-        login(endpoint);
+        onboarding(endpoint);
         toast("Von der Factory getrennt.");
     }
     private void appSettings(){
@@ -1948,6 +2136,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if((request==10||request==13) && results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startNotifications(request);}
     private void project() {
+        if(showEmptyProjectPage())return;
         section=Section.INTENTS;
         if(!scopedView("tasks",intentQuery,"",false,new String[]{"active","draft","archive"}[intentBucket],this::project))return;
         section=Section.INTENTS;sectionScreen("Intents");
@@ -2301,6 +2490,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         new ProjectAgent("engineer","Engineer",R.drawable.ic_gear,"Betreut Projektprüfungen und Releases.")
     };
     private void projectAgents(){
+        if(showEmptyProjectPage())return;
         if(projectId==null){projectPage(null);return;}
         section=Section.ACTIVITY;
         sectionScreen("Agenten");
@@ -2624,6 +2814,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         catch(Exception e){toast("Chat konnte nicht angelegt werden.");}
     }
     private void sessionList(){
+        if(showEmptyProjectPage())return;
         section=Section.SESSIONS;
         if(!scopedView("sessions","","directs",sessionArchive,"active",this::sessionList))return;
         sectionScreen("Chats");
@@ -2700,6 +2891,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         overview(reopenMenu,null);
     }
     private void overview(boolean reopenMenu,OverviewMotion.Snapshot previous){
+        if(showEmptyProjectPage())return;
         section=Section.OVERVIEW;
         if(projectId==null){
             viewQuery=new JSONObject();viewKey="";
@@ -3609,6 +3801,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         dialog.setOnShowListener(d->sizeOutputDialog(dialog));dialog.show();
     }
     private void releases(){
+        if(showEmptyProjectPage())return;
         section=Section.RELEASES;sectionScreen("Releases");
         if(projectId==null){text("Projekt auswählen");return;}
         releaseList=new LinearLayout(this);releaseList.setOrientation(LinearLayout.VERTICAL);
@@ -4277,6 +4470,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         retry("Der Intent wird gerade übermittelt.");
     }catch(Exception e){android.util.Log.w("YoloForge","Intent submission failed",e);toast("Intent konnte nicht gespeichert werden.");}}
     @Override public void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);
+        if(request==16){
+            var target=projectLogoPicker;projectLogoPicker=null;
+            if(target!=null&&result==RESULT_OK&&data!=null&&data.getData()!=null)target.accept(data.getData());
+            return;
+        }
         if(request==CREATE_LOG_DOCUMENT){
             ComponentLog.Export export=pendingLogExport;pendingLogExport=null;
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
@@ -6784,6 +6982,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 projectDrafts.remove(client.base+path);
             }
             if(create && result!=null){
+                if(client.base.equals(projectCreateServer)&&projectCreateDraft!=null
+                    &&IntentFlow.field(pending.optJSONObject("body"),"request_id").equals(projectCreateDraft.optString("_request_id"))){
+                    projectCreateDraft=null;projectCreateServer=null;
+                }
                 selectProject(result.optString("id"));
                 try{vault.put("project-choice:"+client.base,new JSONObject().put("id",projectId));}
                 catch(Exception e){toast("Projektauswahl konnte nicht gespeichert werden.");}

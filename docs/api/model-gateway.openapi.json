@@ -56,6 +56,73 @@
         }
       }
     },
+    "/v1/model-access/{access}/native": {
+      "get": {
+        "operationId": "get_v1_model_access_access_native",
+        "tags": [
+          "model-access"
+        ],
+        "summary": "Native access",
+        "description": "Implemented by `native_access` in `crates/factoryd/src/model_gateway.rs`. Control plane only: native OpenCode resolves the bound credential; model requests go directly from the executor to the upstream provider. Supports ChatGPT, Copilot, Gemini, Anthropic, OpenRouter, LiteLLM and Ollama. Only trusted executors may receive delegated provider secrets. Sensitive response uses Cache-Control: no-store.",
+        "x-rust-handler": "native_access",
+        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "parameters": [
+          {
+            "name": "access",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "credential": {
+                      "type": "object",
+                      "description": "Bound native authorization and delegation expiry: ChatGPT access token/account ID, Copilot device bearer token, or API key. Never contains a rotating OAuth refresh token. API keys and Copilot tokens can outlive the delegation envelope."
+                    },
+                    "provider": {
+                      "type": "object",
+                      "description": "Native provider identity, package and trusted endpoint settings. Does not contain credentials."
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      },
+                      "description": "Native OpenCode model metadata, restricted to this access's approved models."
+                    }
+                  },
+                  "required": [
+                    "credential",
+                    "provider",
+                    "models"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway/provider error (400/401/403/404/413/429/502/503).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/model-gateway/{access}/responses": {
       "post": {
         "operationId": "post_v1_model_gateway_access_responses",

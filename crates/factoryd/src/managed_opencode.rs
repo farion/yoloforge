@@ -12,16 +12,35 @@ use std::{
 };
 use tokio::process::{Child, Command};
 
-const CONFIG_FILES: &[&str] = &[
-    "opencode.json",
-    "opencode.jsonc",
-    ".opencode.json",
-    ".opencode",
-];
-
 fn private_dir(path: &Path) -> Result<PathBuf> {
     factory_platform::private_dir(path)?;
     Ok(path.canonicalize()?)
+}
+
+fn private_environment(root: &Path) -> Result<Vec<(&'static str, PathBuf)>> {
+    let mut environment = [
+        ("HOME", "home"),
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_STATE_HOME", "state"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_RUNTIME_DIR", "runtime"),
+        ("TMPDIR", "tmp"),
+        ("OPENCODE_CONFIG_DIR", "config/opencode"),
+    ]
+    .into_iter()
+    .map(|(name, dir)| Ok((name, private_dir(&root.join(dir))?)))
+    .collect::<Result<Vec<_>>>()?;
+    // Keep platform aliases inside the same private tree too.
+    for (key, source) in [
+        ("USERPROFILE", "HOME"), ("APPDATA", "XDG_CONFIG_HOME"),
+        ("LOCALAPPDATA", "XDG_DATA_HOME"), ("TEMP", "TMPDIR"), ("TMP", "TMPDIR"),
+    ] {
+        let path = environment.iter().find(|(name, _)| *name == source)
+            .expect("private directory defined above").1.clone();
+        environment.push((key, path));
+    }
+    Ok(environment)
 }
 
 fn absent(path: &Path) -> Result<bool> {
@@ -30,36 +49,6 @@ fn absent(path: &Path) -> Result<bool> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(error) => Err(error.into()),
     }
-}
-
-fn check_workspace_config(workspace: &Path, database: &Path) -> Result<()> {
-    for parent in workspace.ancestors() {
-        for file in CONFIG_FILES {
-            let config = parent.join(file);
-            if absent(&config)? {
-                continue;
-            }
-            let fix = if parent.parent().is_some() {
-                format!(
-                    "Use --database with an absolute path outside {}, \
-                     or remove the OpenCode configuration above.",
-                    parent.display()
-                )
-            } else {
-                "Remove the OpenCode configuration above.".to_owned()
-            };
-            anyhow::bail!(
-                "Factory did not start. Its OpenCode would pick up settings from:\n  {}\n\n\
-                 Factory keeps OpenCode's working folder with its database. OpenCode looks for \
-                 settings in that folder and the folders above it. Your database path is:\n  {}\n\n\
-                 {}",
-                config.display(),
-                database.display(),
-                fix,
-            );
-        }
-    }
-    Ok(())
 }
 
 fn secret() -> String {
@@ -91,6 +80,7 @@ fn model_key(path: &Path) -> Result<String> {
 pub struct Runtime {
     _lock: File,
     binary: PathBuf,
+    server_script: Option<PathBuf>,
     workspace: PathBuf,
     environment: Vec<(&'static str, PathBuf)>,
     password: String,
@@ -127,25 +117,9 @@ impl Runtime {
         fs2::FileExt::try_lock_exclusive(&lock)
             .context("This Factory OpenCode state is already in use")?;
         let workspace = private_dir(&root.join("workspace"))?;
-        ensure!(
-            absent(Path::new("/etc/opencode"))?,
-            "Factory did not start. Its OpenCode would pick up system-wide settings \
-             from /etc/opencode.\n\n\
-             Remove /etc/opencode or run Factory in a container without it."
-        );
-        check_workspace_config(&workspace, database)?;
-        let environment = [
-            ("HOME", "home"),
-            ("XDG_CONFIG_HOME", "config"),
-            ("XDG_DATA_HOME", "data"),
-            ("XDG_STATE_HOME", "state"),
-            ("XDG_CACHE_HOME", "cache"),
-            ("XDG_RUNTIME_DIR", "runtime"),
-            ("TMPDIR", "tmp"),
-        ]
-        .into_iter()
-        .map(|(name, dir)| Ok((name, private_dir(&root.join(dir))?)))
-        .collect::<Result<Vec<_>>>()?;
+        let mut environment = private_environment(&root)?;
+        environment.push(("FACTORY_RTK_BIN", factory_opencode::rtk::binary(&root).await?));
+        factory_opencode::native_access::configure_broker(&root.join("config/opencode"))?;
         ensure!(claude_config_dir.is_none_or(|dir| dir.is_absolute() && dir.to_str().is_some()),
             "--claude-agent-config-dir must be an absolute UTF-8 path");
         #[cfg(target_os = "macos")]
@@ -161,6 +135,7 @@ impl Runtime {
         let mut runtime = Self {
             _lock: lock,
             binary,
+            server_script: None,
             workspace,
             environment,
             password: secret(),
@@ -179,6 +154,7 @@ impl Runtime {
                 && std::str::from_utf8(&version.stdout)?.trim() == format!("opencode v{VERSION}"),
             "factoryd requires OpenCode {VERSION}; check its cache or FACTORY_OPENCODE_BIN"
         );
+        runtime.server_script = Some(factory_opencode::isolated_runtime::prepare(&root, &runtime.binary).await?);
         let key_file = root.join("model.key");
         runtime.model_key=model_key(&key_file)?;
         let gateway = factoryd::model_gateway::Gateway::managed(
@@ -207,6 +183,12 @@ impl Runtime {
         command
             .env_clear()
             .envs(self.environment.iter().map(|(key, path)| (*key, path)))
+            // This central instance only hosts provider credentials and the model
+            // gateway. Never discover project configs, plugins, agents or skills
+            // in the workspace or any of its ancestors. XDG/HOME alone do not
+            // stop OpenCode 2.4.1's upward configuration discovery.
+            .env("OPENCODE_CONFIG_PROJECT_DISABLE", "true")
+            .env("OPENCODE_DISABLE_CLAUDE_CODE", "true")
             .env("OPENCODE_PASSWORD", &self.password)
             .env("FACTORY_MODEL_KEY", &self.model_key)
             .current_dir(&self.workspace)
@@ -228,28 +210,23 @@ impl Runtime {
                     command.env(key, value);
                 }
             }
-            for (key, source) in [
-                ("USERPROFILE", "HOME"), ("APPDATA", "XDG_CONFIG_HOME"),
-                ("LOCALAPPDATA", "XDG_DATA_HOME"), ("TEMP", "TMPDIR"), ("TMP", "TMPDIR"),
-            ] {
-                if let Some((_, path)) = self.environment.iter().find(|(name, _)| *name == source) {
-                    command.env(key, path);
-                }
-            }
         }
         command
     }
 
     async fn spawn(&mut self) -> Result<()> {
-        let mut child = self
-            .command()
-            .args([
-                "serve",
-                "--hostname",
-                "127.0.0.1",
-                "--port",
-                &self.port.to_string(),
-            ])
+        let root = self.workspace.parent().context("Missing OpenCode runtime directory")?;
+        let log = root.join("opencode-startup.log");
+        let output = tempfile::NamedTempFile::new_in(root)?;
+        factory_platform::private_file(output.path())?;
+        let output = output.persist(&log)?;
+        let mut child = factory_opencode::isolated_runtime::server_command(
+            self.command(),
+            self.server_script.as_deref().context("Missing isolated OpenCode server")?,
+            factory_opencode::isolated_runtime::Scope::Central, self.port,
+        )
+            .stdout(Stdio::from(output.try_clone()?))
+            .stderr(Stdio::from(output))
             .spawn()
             .context("Could not start Factory-owned OpenCode")?;
         let client = reqwest::Client::builder()
@@ -262,7 +239,7 @@ impl Runtime {
             loop {
                 ensure!(
                     child.try_wait()?.is_none(),
-                    "Factory-owned OpenCode exited during startup"
+                    "Factory-owned OpenCode exited during startup. Diagnose: {}", log.display()
                 );
                 if let Ok(response) = client
                     .get(&endpoint)
@@ -284,7 +261,7 @@ impl Runtime {
         };
         tokio::time::timeout(Duration::from_secs(15), readiness)
             .await
-            .context("Factory-owned OpenCode is not ready")??;
+            .with_context(|| format!("Factory-owned OpenCode is not ready. Diagnose: {}", log.display()))??;
         self.child = Some(child);
         Ok(())
     }
@@ -317,26 +294,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reports_external_config_and_how_to_resolve_it() {
+    fn central_command_isolates_configuration_without_inspecting_ancestors() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join(".opencode");
-        let database = dir.path().join("data/factory.state");
-        let workspace = dir.path().join("data/factory.state.opencode/workspace");
-        fs::create_dir(&config).unwrap();
+        let root = dir.path().join("data/factory.state.opencode");
+        let workspace = root.join("workspace");
+        fs::create_dir_all(config.join("plugins")).unwrap();
+        // Even invalid ambient configuration must neither be read nor block
+        // construction of the private command. Do not start a service here.
+        fs::write(config.join("opencode.json"), "not JSON").unwrap();
+        let ancestor_config = dir.path().join("opencode.jsonc");
+        fs::write(&ancestor_config, "also not JSON").unwrap();
         fs::create_dir_all(&workspace).unwrap();
-
-        let message = check_workspace_config(&workspace, &database)
-            .unwrap_err()
-            .to_string();
-        for path in [&config, &database] {
-            assert!(message.contains(path.to_str().unwrap()));
+        let environment = private_environment(&root).unwrap();
+        let private_config = root.join("config/opencode").canonicalize().unwrap();
+        let private_root = root.canonicalize().unwrap();
+        for (_, path) in &environment {
+            assert!(path.starts_with(&private_root));
+            assert!(path.is_dir());
         }
-        assert!(message.contains("folders above it"));
-        assert!(message.ends_with(&format!(
-            "Use --database with an absolute path outside {}, \
-             or remove the OpenCode configuration above.",
-            dir.path().display()
-        )));
+        let runtime = Runtime {
+            _lock: File::create(dir.path().join("test.lock")).unwrap(),
+            binary: dir.path().join("unused-opencode-binary"),
+            server_script: None,
+            workspace: workspace.clone(),
+            environment,
+            password: "test-password".into(),
+            model_key: String::new(),
+            port: 4096,
+            child: None,
+            claude_config_dir: None,
+        };
+        // Restarts and the version probe use this same command builder.
+        for _ in 0..2 {
+            let command = runtime.command();
+            let command = command.as_std();
+            let environment = command.get_envs().collect::<std::collections::BTreeMap<_, _>>();
+            let env = |key| environment.get(std::ffi::OsStr::new(key)).copied().flatten();
+            assert_eq!(env("OPENCODE_CONFIG_DIR"), Some(private_config.as_os_str()));
+            assert_eq!(env("OPENCODE_CONFIG_PROJECT_DISABLE"), Some(std::ffi::OsStr::new("true")));
+            assert_eq!(env("OPENCODE_DISABLE_CLAUDE_CODE"), Some(std::ffi::OsStr::new("true")));
+            assert_eq!(env("OPENCODE_CONFIG"), None);
+            assert_eq!(env("OPENCODE_CONFIG_CONTENT"), None);
+            assert_eq!(env("HOME"), Some(private_root.join("home").as_os_str()));
+            assert_eq!(env("USERPROFILE"), env("HOME"));
+            assert_eq!(env("APPDATA"), env("XDG_CONFIG_HOME"));
+            assert_eq!(env("LOCALAPPDATA"), env("XDG_DATA_HOME"));
+            assert_eq!(command.get_current_dir(), Some(workspace.as_path()));
+        }
+        assert_eq!(fs::read_to_string(config.join("opencode.json")).unwrap(), "not JSON");
+        assert_eq!(fs::read_to_string(ancestor_config).unwrap(), "also not JSON");
     }
 
     #[tokio::test]

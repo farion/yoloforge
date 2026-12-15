@@ -115,6 +115,12 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(server[-1], "stateless_")
         self.assertNotIn("with-test-postgres.py", str(commands))
 
+    def test_native_partition_checks_configuration_isolation_without_starting_services(self):
+        commands = [command for _, command in preflight.checks(["native"])]
+        self.assertIn(["node", "--test", "crates/factory-opencode/runtime/scope.test.mjs"], commands)
+        self.assertIn(["cargo", "test", "--locked", "-p", "factoryd", "--bin", "factoryd",
+                       "managed_opencode::tests"], commands)
+
     def test_ci_cannot_add_a_second_native_test_plan_or_start_a_test_database(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
         native = (workflows / "build.yml").read_text()

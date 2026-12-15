@@ -118,7 +118,7 @@ fn private_dir(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    factory_platform::private_dir(path)
+    factory_platform::repair_private_dir(path)
 }
 fn read_catalog(dir: &Path) -> Result<Vec<LocalRunner>> {
     match fs::read(dir.join("local-runners.json")) {

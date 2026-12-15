@@ -5,11 +5,16 @@ use tokio::time::Instant;
 
 /// Subscribe before each read. A timeout does one final durable read; it is
 /// also the fallback for readiness changes that have no command transaction.
-pub(crate) async fn receive<T, E>(
+/// Use a fixed future type instead of a lending AsyncFnMut future so callers
+/// borrowing request data retain their Send implementation for Axum handlers.
+pub(crate) async fn receive<T, E, F>(
     channel: &Notify, deadline: Instant,
-    mut read: impl AsyncFnMut() -> Result<T, E>,
+    mut read: impl FnMut() -> F,
     ready: impl Fn(&T, bool) -> bool,
-) -> Result<T, E> {
+) -> Result<T, E>
+where
+    F: std::future::Future<Output = Result<T, E>>,
+{
     let mut woken = false;
     loop {
         let changed = channel.notified();
@@ -63,8 +68,8 @@ async fn stateless_committed_work_wakes_only_its_runner_without_a_poll_tick() {
     for kind in [CommandKind::PrepareWorkspace, CommandKind::RunAgent] {
         let durable = std::cell::Cell::new(None);
         let (scanned, initial_scan) = tokio::sync::oneshot::channel();
-        let mut scanned = Some(scanned);
-        let inbox = receive(&channel, Instant::now() + Duration::from_secs(10), async || {
+        let scanned = std::cell::Cell::new(Some(scanned));
+        let inbox = receive(&channel, Instant::now() + Duration::from_secs(10), || async {
             let result = durable.get();
             if let Some(first) = scanned.take() { let _ = first.send(()); }
             Ok::<_, ()>(result)
@@ -84,7 +89,19 @@ async fn stateless_committed_work_wakes_only_its_runner_without_a_poll_tick() {
         // A dropped request does not consume any work. A new request reconciles
         // immediately, even though no notification is sent on reconnect.
         assert_eq!(receive(&channel, Instant::now() + Duration::from_secs(10),
-            async || Ok::<_, ()>(durable.get()), |found, _| found.is_some()).await.unwrap().unwrap().0, kind);
+            || async { Ok::<_, ()>(durable.get()) }, |found, _| found.is_some()).await.unwrap().unwrap().0, kind);
     }
     assert!(tokio::time::timeout(Duration::from_millis(2), not_for_other).await.is_err());
+}
+
+#[tokio::test]
+async fn stateless_long_poll_future_is_send_with_borrowed_request_data() {
+    fn require_send<T: Send>(future: T) -> T { future }
+    let channel = Notify::new();
+    let headers = axum::http::HeaderMap::new();
+    let work = receive(&channel, Instant::now(), || async {
+        tokio::task::yield_now().await;
+        Ok::<_, ()>(headers.len())
+    }, |_, _| false);
+    assert_eq!(require_send(work).await, Ok(0));
 }

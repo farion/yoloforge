@@ -2,7 +2,6 @@
 use crate::{
     app::{App, AMBER, BLUE, GREEN, MUTED, RED},
     design,
-    dialogs::Dialog,
     infrastructure::{version_text, Activity},
 };
 use egui::{Color32, FontId, Galley};
@@ -735,7 +734,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     } else if app.connecting {
                         connecting_label().into()
                     } else {
-                        "Offline".into()
+                        crate::tr!("Nicht verbunden").into()
                     },
                 ),
                 (
@@ -775,17 +774,6 @@ pub fn actions(ui: &mut egui::Ui, app: &mut App) {
             if disconnect.clicked() {
                 app.disconnect();
             }
-        } else {
-            let connect = ui.button(crate::tr!("Verbinden…"));
-            #[cfg(test)]
-            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-connection-open"), connect.rect));
-            if connect.clicked() {
-                app.dialog = Some(Dialog::connection(app.server.clone()));
-            }
-            if ui.button(crate::tr!("Lokale Factory")).clicked() {
-                app.backend.start_local();
-                app.dialog = Some(Dialog::LocalFactory { starting: true });
-            }
         }
     });
 }
@@ -813,7 +801,7 @@ fn graph(ui: &mut egui::Ui, connected: bool, connecting: bool, internet: bool) {
             } else {
                 crate::tr!("Nicht verbunden").into()
             },
-            if connected { GREEN } else if connecting { BLUE } else { AMBER },
+            if connected { GREEN } else if connecting { BLUE } else { MUTED },
         ),
     ];
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));

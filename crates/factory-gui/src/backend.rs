@@ -121,6 +121,7 @@ pub enum Event {
     Preview(String, Result<egui::ColorImage, String>),
     Saved(Result<String, String>),
     Local(Result<crate::persistence::LocalConnection, String>),
+    LocalProgress(crate::local_startup::Step),
     LocalRunners(crate::local_runners::Report),
     Access(Result<AccessView, String>),
     TaskPayload(TicketId, Revision, u64, Result<Ticket, String>),
@@ -1314,14 +1315,23 @@ impl Backend {
         });
     }
     pub fn start_local(&self) {
-        let s = self.sender();
-        self.runtime.spawn(async move {
-            s.send(Event::Local(
-                crate::persistence::start_local()
-                    .await
-                    .map_err(|e| e.to_string()),
-            ));
-        });
+        // Render/interaction tests must never start user services.
+        #[cfg(test)]
+        {
+            self.context().data_mut(|data| data.insert_temp(egui::Id::new("test-local-factory-started"), true));
+            return;
+        }
+        #[cfg(not(test))]
+        {
+            let s = self.sender();
+            self.runtime.spawn(async move {
+                s.send(Event::Local(
+                    crate::persistence::start_local(|step| s.send(Event::LocalProgress(step)))
+                        .await
+                        .map_err(|e| e.to_string()),
+                ));
+            });
+        }
     }
     pub fn local_runners(&self, server: String, action: crate::local_runners::Action) {
         let Some(client) = self.client.clone() else { return; };

@@ -8,8 +8,12 @@
   einen eigenen Pfad zur OpenCode-Service-Registrierung auf seinem Rechner.
 - Jeder Stream bekommt einen eigenen Worktree und eine eigene Session. Der native
   OpenCode-Service kann mehrere Projekte bedienen; damit ist keine separate
-  Container-Isolation verbunden. Globale und übergeordnete OpenCode-Konfiguration
-  wird weiterhin nach den nativen OpenCode-Regeln berücksichtigt.
+  Container-Isolation verbunden. Factory-verwaltete OpenCode-Instanzen laden
+  ausschließlich ihre private Konfiguration und freigegebene Konfiguration im
+  jeweiligen Repository; die Suche endet an der Checkout-/Worktree-Wurzel.
+  Persönliche, übergeordnete und systemweite Konfiguration bleibt außen vor.
+  Explizit registrierte externe OpenCode-Dienste behalten ihre eigenen
+  Konfigurationsregeln.
 
 ## Bedienung
 

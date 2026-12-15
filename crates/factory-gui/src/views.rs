@@ -379,6 +379,19 @@ impl App {
                             ui.spacing_mut().item_spacing.y = design::MAIN_MENU_ITEM_GAP;
                             ui.colored_label(MUTED, crate::tr!("PROJEKT"));
                             let mut selected_project = self.settings.project;
+                            if self.available_projects().is_empty() {
+                                let width = ui.available_width();
+                                let create = design::accent_button(ui, egui::Button::new(crate::tr!("Projekt anlegen"))
+                                    .min_size(egui::vec2(width, 36.0)),
+                                    design::offline(self.online).or(self.models.configuration_pending()
+                                        .then_some(crate::tr!("Verbindung und OpenCode-Einrichtung werden geprüft …"))), BLUE.gamma_multiply(0.7));
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|data| {
+                                    data.remove::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"));
+                                    data.insert_temp(egui::Id::new("test-create-first-project"), (create.rect, create.enabled()));
+                                });
+                                if create.clicked() { self.begin_project_creation(); }
+                            } else {
                             ui.horizontal(|ui| {
                                 let width =
                                     (ui.available_width() - 36.0 - ui.spacing().item_spacing.x)
@@ -422,6 +435,7 @@ impl App {
                                 design::disabled_tooltip(menu, design::offline(self.online))
                                     .on_hover_text(crate::tr!("Projektmenü"));
                             });
+                            }
                              ui.add_space(8.0);
                             let selected_page = (self.active_tab == 0).then(|| self.page());
                             let reveal_selected = selected_page.is_some_and(|page| {
@@ -465,9 +479,9 @@ impl App {
                                      )
                                  };
                                     let blocked = design::offline(self.online || page.available_offline())
-                                        .or_else(|| design::no_project(page == Page::Overview && self.settings.project.is_none()));
+                                        .or_else(|| design::no_project(self.project().is_none()));
                                     let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
-                                       let selected = selected_page == Some(page);
+                                        let selected = selected_page == Some(page) && self.project().is_some();
                                        if page == Page::Overview {
                                             crate::overview::navigation(ui, selected, attention, self.factory_flow.animations_enabled())
                                         } else if matches!(page, Page::Tasks | Page::Sessions) {
@@ -508,7 +522,8 @@ impl App {
                                  let row = if hint.is_empty() { row } else { row.on_hover_text(hint) };
                                   #[cfg(test)]
                                   ui.ctx().data_mut(|d| {
-                                      d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect);
+                                       d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect);
+                                       d.insert_temp(egui::Id::new(("test-project-navigation-enabled", page)), row.enabled());
                                       d.insert_temp(egui::Id::new(("test-project-navigation-badges", page)), badges.clone());
                                   });
                                 if reveal_selected && selected_page == Some(page) {
@@ -595,7 +610,10 @@ impl App {
                     let page = self.page();
                     let project = (!page.global()).then(|| self.project()).flatten();
                     let name = project.map_or("Factory", |p| p.name.as_str());
-                    let breadcrumb = egui::Label::new(RichText::new(format!("{name}  ›  {}", page.title()))
+                    let breadcrumb = if !page.global() && self.available_projects().is_empty() {
+                        "Factory".to_owned()
+                    } else { format!("{name}  ›  {}", page.title()) };
+                    let breadcrumb = egui::Label::new(RichText::new(breadcrumb)
                         .size(design::PAGE_TITLE_FONT_SIZE)).truncate();
                     let integrator = project.filter(|_| page == Page::Overview).map(|p| p.id)
                         .zip(snapshot.as_deref());
@@ -677,7 +695,15 @@ impl App {
                     self.factory_flow.reset_card_positions();
                 }
                 if self.active_tab == 0 {
-                    crate::view_background::paint(ui, self.page());
+                    crate::view_background::paint(ui, if self.available_projects().is_empty() && !self.page().global() {
+                        Page::Overview
+                    } else { self.page() });
+                }
+                if self.active_tab == 0 && self.snapshot.is_some() && !self.page().global() && self.available_projects().is_empty() {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(egui::RichText::new(crate::tr!("Noch kein Projekt angelegt")).size(24.0).color(MUTED));
+                    });
+                    return;
                 }
                 if self.active_tab == 0 && self.page() == Page::Synchronization && self.settings.project.is_some() {
                     crate::project_sync_view::show(ui, self);
@@ -709,17 +735,13 @@ impl App {
                         ui.heading(crate::tr!("Deine Factory im Blick"));
                         ui.label(crate::tr!("Mit einem Server verbinden oder eine lokale Factory starten."));
                         if ui.button(crate::tr!("Verbindung einrichten …")).clicked() {
-                            self.dialog = Some(Dialog::connection(self.server.clone()));
+                            self.dialog = Some(Dialog::Onboarding);
                         }
                     });
                     return;
                 }
                 if !self.page().global() && self.settings.project.is_none() {
-                    ui.heading(crate::tr!("Noch kein Projekt"));
-                    ui.label(crate::tr!("Lege ein Projekt an, um Aufgaben zu verwalten."));
-                    if ui.button(crate::tr!("Projekt anlegen …")).clicked() {
-                        self.project_editor(None);
-                    }
+                    ui.heading(crate::tr!("Projekt auswählen"));
                     return;
                 }
                 match self.page() {
@@ -779,7 +801,7 @@ impl App {
             let host = endpoint.as_ref().and_then(url::Url::host_str).unwrap_or(&self.server);
             (crate::tr!("Verbinde ... {host}", host = host), BLUE)
         } else {
-            (crate::tr!("Offline").into(), AMBER)
+            (crate::tr!("Nicht verbunden").into(), MUTED)
         }
     }
 
@@ -824,7 +846,7 @@ impl App {
             d.insert_temp(egui::Id::new("test-header-local-copy"), local.as_ref().map(|local| local.rect));
         });
         if connection.clicked() {
-            self.dialog = Some(Dialog::ConnectionInfo);
+            self.dialog = Some(if self.connection_active() { Dialog::ConnectionInfo } else { Dialog::Onboarding });
         } else if let Some(id) = runner_clicked {
             if let Some((name, metadata)) = crate::connection_info::runner_identity(self, id) {
                 crate::dialogs::RunnerEditor::open(self, id, name, metadata);
@@ -1093,7 +1115,7 @@ impl App {
         ui.set_width(310.0);
         let create = design::navigation_row(ui, crate::tr!("Neues Projekt …"), false, None);
         if create.clicked() {
-            self.project_editor(None);
+            self.begin_project_creation();
             ui.close();
         }
         let project = self.project().cloned();
@@ -1154,6 +1176,14 @@ impl App {
         }
         });
     }
+    pub(crate) fn begin_project_creation(&mut self) {
+        if self.models.needs_setup() || (self.models.managed() && self.models.factory.value.is_none()) {
+            crate::model_settings::open_setup(self);
+        } else {
+            self.project_editor(None);
+        }
+    }
+
     pub(crate) fn project_editor(&mut self, project: Option<&Project>) {
         let dialog = if let Some(p) = project {
             Dialog::form(

@@ -1091,6 +1091,7 @@ dependencies = [
  "axum",
  "factory-core",
  "factory-platform",
+ "factory-protocol",
  "flate2",
  "reqwest",
  "serde",
