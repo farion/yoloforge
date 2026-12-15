@@ -3004,11 +3004,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout header=sectionScreen("Overview",false,find("projects",projectId));
         projectEngineerHeader(header,true);
         if(reopenMenu)frame.post(()->{if("Overview".equals(screenTitle))openFlyout();});
-        JSONObject overviewProject=find("projects",projectId);
-        JSONObject profile=overviewProject==null?null:overviewProject.optJSONObject("profile");
-        if(overviewProject!=null&&!overviewProject.optBoolean("deleted")
-            &&(profile==null||profile.optString("test_command").trim().isEmpty())){
-            TextView notice=label(this,getString(R.string.overview_missing_verification),14,AMBER);
+        JSONObject projectMetadata=IntentFlow.child(IntentFlow.child(snapshot,"_project_picker"),projectId);
+        if(projectMetadata!=null&&!projectMetadata.isNull("validation_script")
+            &&!projectMetadata.optBoolean("validation_script",true)){
+            TextView notice=label(this,getString(R.string.overview_missing_validation),14,AMBER);
             notice.setPadding(dp(16),dp(8),dp(16),dp(8));
             page.addView(notice);
         }
