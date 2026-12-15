@@ -19,6 +19,7 @@ mod project_agents;
 mod i18n;
 pub(crate) use i18n::tr;
 mod local_runners;
+mod login_path;
 mod runner_logs;
 mod log_view;
 mod model;
@@ -66,6 +67,8 @@ fn main() -> anyhow::Result<()> {
     if let Some(path) = args.verify_local_runtime {
         return persistence::verify_local_runtime(&path);
     }
+    #[cfg(target_os = "macos")]
+    login_path::adopt();
     let _local_services = persistence::LocalServicesGuard;
     native::run(args.server.unwrap_or_default(), args.screenshot, args.exit_after_ms)
 }
