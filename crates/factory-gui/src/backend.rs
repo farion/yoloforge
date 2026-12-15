@@ -783,9 +783,9 @@ impl Backend {
         // the connection changes while the system picker is open.
         let mut sender = self.sender();
         sender.generation = u64::MAX;
-        self.runtime.spawn(async move {
-            let folder=tokio::task::spawn_blocking(||rfd::FileDialog::new().pick_folder()
-                .and_then(|path|path.into_os_string().into_string().ok())).await.ok().flatten();
+        crate::native_dialog::spawn(move || {
+            let folder=rfd::FileDialog::new().pick_folder()
+                .and_then(|path|path.into_os_string().into_string().ok());
             sender.send(Event::LocalCopyFolder(project,folder));
         });
     }

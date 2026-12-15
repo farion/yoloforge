@@ -3322,7 +3322,7 @@ impl FormDialog {
         #[cfg(not(test))]
         {
             let context = context.clone();
-            std::thread::spawn(move || {
+            crate::native_dialog::spawn(move || {
                 let path = rfd::FileDialog::new().pick_folder()
                     .and_then(|path| path.into_os_string().into_string().ok());
                 let _ = send.send(path);
@@ -3397,18 +3397,7 @@ impl FormDialog {
                 if input.changed() { self.error = None; }
                 if design::icon_button(ui, egui_phosphor::regular::FOLDER_OPEN,
                     crate::tr!("Ordner für lokale Kopie auswählen"), design::picking(self.folder_picker.is_some())).clicked() {
-                    #[cfg(not(test))]
-                    {
-                        let (send, receive) = std::sync::mpsc::channel();
-                        self.folder_picker = Some(receive);
-                        let context = ui.ctx().clone();
-                        std::thread::spawn(move || {
-                            let path = rfd::FileDialog::new().pick_folder()
-                                .and_then(|path| path.into_os_string().into_string().ok());
-                            let _ = send.send(path);
-                            context.request_repaint();
-                        });
-                    }
+                    self.open_project_folder_picker(ui.ctx());
                 }
             });
         });
@@ -3696,7 +3685,7 @@ impl FormDialog {
                         let (send, receive) = std::sync::mpsc::channel();
                         let ctx = ui.ctx().clone();
                         let current = std::path::PathBuf::from(path.trim());
-                        std::thread::spawn(move || {
+                        crate::native_dialog::spawn(move || {
                             let mut picker = rfd::FileDialog::new()
                                 .set_title(crate::tr!("Testordner auswählen"));
                             if current.parent().is_some_and(|parent| parent.is_dir()) {

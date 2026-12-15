@@ -21,6 +21,7 @@ mod i18n;
 pub(crate) use i18n::tr;
 mod local_runners;
 mod local_startup;
+mod native_dialog;
 mod login_path;
 mod runner_logs;
 mod log_view;
