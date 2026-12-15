@@ -1341,6 +1341,27 @@ mod tests {
     }
 
     #[test]
+    fn validation_notice_engineer_link_is_clickable() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let mut render = |events| {
+            let mut clicked = false;
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(640.0, 240.0))),
+                events, ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    clicked |= validation_notice(ui);
+                });
+            });
+            clicked
+        };
+        for _ in 0..3 { assert!(!render(vec![])); }
+        let link = ctx.data_mut(|data| data.get_temp::<Rect>(egui::Id::new("test-validation-engineer-link"))).unwrap();
+        assert!(render(crate::tests::click_events(link.center())));
+    }
+
+    #[test]
     fn intent_milestone_states_follow_the_current_workflow() {
         use TicketState::*;
         for (state, completed, working) in [
