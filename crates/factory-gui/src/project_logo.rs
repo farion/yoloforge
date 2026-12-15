@@ -320,6 +320,31 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_project_picker_fully_shows_both_projects_without_scrolling() {
+        let mut app = fixture();
+        let template = app.available_projects()[0].clone();
+        let mut second = template.clone();
+        second.id = ProjectId::new();
+        second.name = "Second project".into();
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).projects = vec![template.clone(), second.clone()];
+        let ctx = app.backend.context().clone();
+        let mut draw = |events| ctx.run(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        for _ in 0..3 { draw(vec![]); }
+        let trigger = ctx.data_mut(|data| data.get_temp::<(Rect, Rect)>(
+            egui::Id::new("test-project-controls"))).unwrap().0;
+        draw(click_events(trigger.center()));
+        for _ in 0..3 { draw(vec![]); }
+        for project in [&template, &second] {
+            let (row, clip) = ctx.data_mut(|data| data.get_temp::<(Rect, Rect)>(
+                egui::Id::new(("test-project-picker-option", project.id)))).unwrap();
+            assert!(clip.contains_rect(row), "{row:?} outside {clip:?}");
+        }
+    }
+
+    #[test]
     fn project_picker_uses_viewport_height_and_selects_an_inactive_row_with_logo_and_status() {
         for height in [300.0, 620.0] {
             let app = fixture();
