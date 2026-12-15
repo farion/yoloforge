@@ -1,4 +1,18 @@
 <resources>
+    <string name="required_field_title">%1$s *</string>
+    <string name="overview_lane_count">%1$s (%2$d)</string>
+    <string name="overview_lane_count_limit">%1$s (%2$d/%3$d)</string>
+    <string name="value_unknown">Unknown</string>
+    <string name="values_load_failed">Values and secrets could not be loaded.</string>
+    <string name="secret_replace">Replace secret</string>
+    <string name="reload_list">Reload list</string>
+    <string name="model_selection">Model: %1$s</string>
+    <string name="mcp_required_name">%1$s · required</string>
+    <string name="load_older_entries">Load older entries…</string>
+    <string name="question_reply_title">%1$s · %2$s</string>
+    <string name="question_reply_ready">Ready</string>
+    <string name="question_reply_open">Open</string>
+    <string name="question_reply_optional">Optional</string>
     <string name="component_log_export">Export log</string>
     <string name="component_log_export_anonymize">Anonymize</string>
     <string name="component_log_export_details">Exports the loaded entries in the current selection.</string>
@@ -13,7 +27,10 @@
     <string name="project_agent_direct_description">Shows this project’s working chats.</string>
     <string name="project_agent_loading">Loading …</string>
     <string name="project_agent_load_failed">Could not load agents.</string>
-    <string name="project_agent_direct_working">%1$d working</string>
+    <plurals name="project_agent_direct_working">
+        <item quantity="one">%1$d chat working</item>
+        <item quantity="other">%1$d chats working</item>
+    </plurals>
     <string name="project_agent_direct_empty">No chats are working.</string>
     <string name="project_agent_direct_unavailable">Chat activity is unavailable.</string>
     <string name="project_agent_direct_fallback_title">Chat</string>
@@ -36,7 +53,10 @@
     <string name="milestone_open">Open</string>
     <string name="milestone_summary">%1$s: %2$s</string>
     <string name="page_title">YoloForge · %1$s</string>
-    <string name="attached_images">%1$d images attached</string>
+    <plurals name="attached_images">
+        <item quantity="one">%1$d image attached</item>
+        <item quantity="other">%1$d images attached</item>
+    </plurals>
     <string name="open_code_thinking">Thinking …</string>
     <string name="open_code_retry_scheduled">Model request: retry scheduled (attempt %1$d)</string>
     <string name="open_code_details">OpenCode details</string>
@@ -115,6 +135,9 @@
     <string name="phase_blocked">Integration blocked</string>
     <string name="phase_idle">Idle</string>
     <string name="intent_blocked_without_error_details">The Factory reports a blocker without error details. Check the history of this Intent’s Factory phases.</string>
-    <string name="overview_more_intents">%1$d more Intents</string>
+    <plurals name="overview_more_intents">
+        <item quantity="one">%1$d more Intent</item>
+        <item quantity="other">%1$d more Intents</item>
+    </plurals>
     <string name="overview_show_less">Show less</string>
 </resources>

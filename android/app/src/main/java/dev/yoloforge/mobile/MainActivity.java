@@ -737,7 +737,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(draftIntentsMenuBadge==null)return;
         int drafts=new IntentFlow(snapshot).intentMenuDraftCount(projectId,online,navigation);
         draftIntentsMenuBadge.setVisibility(drafts>0?View.VISIBLE:View.GONE);
-        if(drafts>0)draftIntentsMenuBadge.setText(Integer.toString(drafts));
+        if(drafts>0)draftIntentsMenuBadge.setText(getString(R.string.count_value,drafts));
         if(android.os.Build.VERSION.SDK_INT>=30)
             ((View)draftIntentsMenuBadge.getParent()).setStateDescription(drafts==0?null:drafts==1?"1 Entwurf":drafts+" Entwürfe");
     }
@@ -745,7 +745,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         int count=online&&navigation!=null&&Objects.equals(project,navigation.optString("project_id"))
             ?navigation.optInt("working_agents",navigation.optInt("activity_working")):0;
         badge.setVisibility(count>0?View.VISIBLE:View.GONE);
-        if(count>0)badge.setText(Integer.toString(count));
+        if(count>0)badge.setText(getString(R.string.count_value,count));
         if(android.os.Build.VERSION.SDK_INT>=30)
             ((View)badge.getParent()).setStateDescription(count>0?count+" arbeitende Agenten":null);
     }
@@ -1170,7 +1170,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
             });
         }catch(Exception failure){ui(()->{if(generation==opened){
-            loading.setText("Werte und Secrets konnten nicht geladen werden.");
+            loading.setText(R.string.values_load_failed);
             button("Neu laden",()->projectValues(project));
         }});}});
     }
@@ -1194,7 +1194,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         EditText key=projectField(content,"Key","DEPLOY_URL",old);
         EditText description=projectField(content,"Beschreibung","Verwendungszweck",create?"":entry.optString("description"));
         CheckBox replace=new CheckBox(this);
-        if(secret&&!create){replace.setText("Secret ersetzen");content.addView(replace);}
+        if(secret&&!create){replace.setText(R.string.secret_replace);content.addView(replace);}
         TextView caption=label(this,secret?"Secret":"Wert",14,TEXT);content.addView(caption);
         // Keep this field out of saved instance state and the Android autofill system.
         EditText value=input(content,"",secret||create?"":entry.optString("value"),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -1204,7 +1204,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(secret){
             value.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
             value.setImeOptions(value.getImeOptions()|android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-            if(android.os.Build.VERSION.SDK_INT>=26)value.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            value.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         }
         if(secret&&!create){
             value.setVisibility(View.GONE);caption.setVisibility(View.GONE);
@@ -1293,7 +1293,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
              for(int i=0;i<content.getChildCount();i++)content.getChildAt(i).setEnabled(true);
              if(generation==opened)toast(failure.getMessage());
          });}catch(Exception failure){ui(()->{
-             cancel.setText("Liste neu laden");cancel.setEnabled(true);
+             cancel.setText(R.string.reload_list);cancel.setEnabled(true);
              cancel.setOnClickListener(v->{dialog.dismiss();if(generation==opened)projectValues(project);});
              content.addView(label(this,"Verbindung beim Speichern unterbrochen. Liste neu laden und Eintrag prüfen.",14,TEXT),0);
          });}finally{if(body!=null)body.remove("value");}});
@@ -1447,7 +1447,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!active)return;
         loading=new FrameLayout(this){
             // Consume input even while disabled for tooltip and accessibility semantics.
-            @Override public boolean onTouchEvent(MotionEvent event){return true;}
+            @Override public boolean onTouchEvent(MotionEvent event){
+                if(event.getAction()==MotionEvent.ACTION_UP)performClick();
+                return true;
+            }
+            @Override public boolean performClick(){super.performClick();return true;}
         };loading.setBackgroundColor(0x99000000);loading.setClickable(true);
         ProgressBar spinner=new ProgressBar(this);spinner.setContentDescription("Wird geladen");
         loading.addView(spinner,new FrameLayout.LayoutParams(dp(40),dp(40),Gravity.CENTER));
@@ -2313,7 +2317,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 try{
                     JSONObject models=api().optionalObject("/v1/tasks/"+id+"/models");
                     String selection=intentModel(models==null?null:models.optJSONObject("implementer"),"access_id");
-                    if(!selection.isEmpty())ui(()->{if(generation==started)modelLabel.setText("Modell: "+selection);});
+                    if(!selection.isEmpty())ui(()->{if(generation==started)modelLabel.setText(getString(R.string.model_selection,selection));});
                 }catch(Exception failure){
                     android.util.Log.w("YoloForge","Intent model read failed",failure);
                 }
@@ -2614,7 +2618,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         var role=new ProjectAgent("direct","Chats",R.drawable.ic_terminal_window,getString(R.string.project_agent_direct_description));
         List<JSONObject> directs=records(assignments);
         boolean available=online&&assignments!=null, working=available&&!directs.isEmpty();
-        String label=available?getString(R.string.project_agent_direct_working,directs.size())
+        String label=available?getResources().getQuantityString(R.plurals.project_agent_direct_working,directs.size(),directs.size())
             :getString(online?missingStatus:R.string.project_agent_offline);
         int color=working?BLUE:online&&missingStatus==R.string.project_agent_load_failed?RED:MUTED;
         addAgentCard(card,role,new ProjectAgentStatus(label,color),available&&!working?IDLE_AGENT_BORDER:color==MUTED?LINE:color,
@@ -4494,7 +4498,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ImageButton advanced=iconButton(actions,R.drawable.ic_funnel_simple,"Erweiterte Optionen",null);
         advanced.setOnClickListener(v->showIntentComposerOptions(advanced));
         CheckBox grillMe=new CheckBox(this);
-        grillMe.setText("Grill me");grillMe.setTextColor(TEXT);grillMe.setChecked(Boolean.TRUE.equals(composeGrillMe));
+        grillMe.setText(R.string.grill_me);grillMe.setTextColor(TEXT);grillMe.setChecked(Boolean.TRUE.equals(composeGrillMe));
         grillMe.setOnCheckedChangeListener((button,checked)->{
             composeGrillMe=checked;
             persistIntentDraft();
@@ -4697,7 +4701,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private String attachmentSummary(List<JSONObject> pictures,List<JSONObject> files){
         List<String> labels=new ArrayList<>();
-        if(!pictures.isEmpty())labels.add(getString(R.string.attached_images,pictures.size()));
+        if(!pictures.isEmpty())labels.add(getResources().getQuantityString(R.plurals.attached_images,pictures.size(),pictures.size()));
         for(JSONObject file:files)labels.add(file.optString("name"));
         return String.join(" · ",labels);
     }
@@ -4963,7 +4967,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             picker.setSelection(active);
             value=()->{
                 int chosen=picker.getSelectedItemPosition();
-                if(initial){live.initialModel=chosen;live.initialModelButton.setText("Modell: "+models.get(chosen).label());return null;}
+                if(initial){live.initialModel=chosen;live.initialModelButton.setText(getString(R.string.model_selection,models.get(chosen).label()));return null;}
                 return newRequest().put("change",new JSONObject().put("model",models.get(chosen).value()));
             };
         }else{
@@ -4976,7 +4980,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             if(options.mcps.isEmpty())fields.addView(label(this,"Für dieses Projekt sind keine MCPs freigegeben.",14,MUTED));
             for(DirectOptions.Mcp m:options.mcps){
-                CheckBox box=new CheckBox(this);box.setText(m.name()+(m.required()?" · erforderlich":""));
+                CheckBox box=new CheckBox(this);box.setText(m.required()?getString(R.string.mcp_required_name,m.name()):m.name());
                 box.setCompoundDrawablePadding(dp(12));box.setChecked(m.required()||selected.contains(m.id()));
                 actionAvailability(box,m.required()?"Dieses MCP ist für das Projekt erforderlich.":null,null);
                 box.setOnCheckedChangeListener((v,on)->{if(on)selected.add(m.id());else selected.remove(m.id());});addControl(fields,box,true);
@@ -5341,7 +5345,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 olderLink.getPaintFlags()|android.graphics.Paint.UNDERLINE_TEXT_FLAG);
             olderLink.setContentDescription(loadingOlder?"Ältere Einträge werden gerade geladen.":null);
             olderLink.setTooltipText(!online&&!loadingOlder?"Keine Verbindung zur Factory.":null);
-            if(!loadingOlder)olderLink.setText("Ältere Einträge laden...");
+            if(!loadingOlder)olderLink.setText(R.string.load_older_entries);
         }
         private void loadOlder(){
             if(!online||(!hasOlder&&integrationBefore==0)||loadingOlder)return;
@@ -5452,7 +5456,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         else FactoryStyle.updatePhasePill(titleStatus,headerActivity==IntentFlow.PhaseStatus.WORKING
                             ?status:getString(headerActivity.label),headerActivity);
                     }else{
-                        screenHeading.setTag(null);screenHeading.setText("OpenCode");screenHeading.setTooltipText(null);
+                        screenHeading.setTag(null);screenHeading.setText(R.string.opencode_name);screenHeading.setTooltipText(null);
                         TextView name=label(MainActivity.this,title,17,TEXT);truncate(name);info.addView(name);
                         TextView badge=statusPill(MainActivity.this,status,flow.conversationColor(run,ticket));
                         LinearLayout.LayoutParams badgeSpace=new LinearLayout.LayoutParams(-2,-2);
@@ -5737,7 +5741,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(reply==null)return;
             for(int i=0;i<replyTabs.size();i++){
                 OpenCodeQuestion.Choice c=reply.choices.get(i);
-                replyTabs.get(i).setText((c.valid()?"Bereit":c.required()||c.started()?"Offen":"Optional")+" · "+c.title());
+                int status=c.valid()?R.string.question_reply_ready
+                    :c.required()||c.started()?R.string.question_reply_open:R.string.question_reply_optional;
+                replyTabs.get(i).setText(getString(R.string.question_reply_title,getString(status),c.title()));
             }
         }
         private boolean directPromptInsteadOfAnswer;
