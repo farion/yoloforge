@@ -13,7 +13,9 @@ use std::{
 use tokio::process::{Child, Command};
 
 fn private_dir(path: &Path) -> Result<PathBuf> {
-    factory_platform::private_dir(path)?;
+    // These are Factory-owned runtime directories. Older OpenCode versions
+    // created config/opencode with 0755; repair only the owned directory itself.
+    factory_platform::repair_private_dir(path)?;
     Ok(path.canonicalize()?)
 }
 
@@ -312,6 +314,30 @@ fn native_auth_ready(value: &serde_json::Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn central_environment_repairs_legacy_directory_modes_without_touching_files_or_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config/opencode");
+        fs::create_dir_all(&config).unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).unwrap();
+        let marker = config.join("existing");
+        fs::write(&marker, "keep").unwrap();
+        fs::set_permissions(&marker, fs::Permissions::from_mode(0o644)).unwrap();
+        private_environment(root.path()).unwrap();
+        assert_eq!(fs::metadata(&config).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&marker).unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "keep");
+
+        let other = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        fs::set_permissions(external.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(external.path(), other.path().join("config")).unwrap();
+        assert!(private_environment(other.path()).is_err());
+        assert_eq!(fs::metadata(external.path()).unwrap().permissions().mode() & 0o777, 0o755);
+    }
 
     #[test]
     fn native_provider_readiness_requires_the_registered_rpc() {
