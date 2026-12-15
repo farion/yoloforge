@@ -54,11 +54,9 @@ const plain = /^\s*(?!(?:\S*\/)?(?:builtin|command|env|exec|nice|nohup|stdbuf|su
 // Decides whether `Bash(pattern)` may apply. Skipping a guard needs certainty, so only plain commands are
 // matched exactly; in all others any word may be the program, and unclear ones always match.
 function bashMatches(pattern, command) {
-  // A backslash before a line break joins the lines, but not in comments or after another backslash.
-  return ["", "\n"].some(join => textMatches(pattern, command.replace(/\\\r?\n/gu, join)))
-}
-
-function textMatches(pattern, text) {
+  // A backslash before a line break joins the lines, but not in comments, heredocs or after another backslash.
+  if (/\\\r?\n/u.test(command) && /[#\r]|<<|\\\\/u.test(command)) return true
+  const text = command.replace(/\\\n/gu, "")
   const unquoted = text.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gsu, "Q")
   if (/[$`]|[<>]\(/u.test(text) || /["'\\]/u.test(unquoted)) return true
   // Quotes in comments and heredocs are plain text, so `unquoted` would be wrong.
