@@ -54,15 +54,23 @@ const plain = /^\s*(?!(?:\S*\/)?(?:builtin|command|env|exec|nice|nohup|stdbuf|su
 // Decides whether `Bash(pattern)` may apply. Skipping a guard needs certainty, so only plain commands are
 // matched exactly; in all others any word may be the program, and unclear ones always match.
 function bashMatches(pattern, command) {
-  const text = command.replace(/\\\r?\n/gu, "")
+  // A backslash before a line break joins the lines, but not in comments or after another backslash.
+  return ["", "\n"].some(join => textMatches(pattern, command.replace(/\\\r?\n/gu, join)))
+}
+
+function textMatches(pattern, text) {
   const unquoted = text.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gsu, "Q")
   if (/[$`]|[<>]\(/u.test(text) || /["'\\]/u.test(unquoted)) return true
+  // Quotes in comments and heredocs are plain text, so `unquoted` would be wrong.
+  if (/["'\\]/u.test(text) && /(?:^|[\s;|&()])#|<</u.test(unquoted)) return true
   const prefix = pattern.replace(/:\*$/u, " *")
   const hit = part => {
     const line = part.trim().replace(/\s+/gu, " ")
     return glob(prefix, line) || prefix.endsWith(" *") && glob(prefix.slice(0, -2), line)
   }
-  const simple = text.replace(/(^|\s)\d*>{1,2}\s*(?:&\d|[\w./-]+)(?=\s|$)/gu, "$1").split(/&&|\|\||[;|\n]/u).filter(part => part.trim())
+  const separators = /&&|\|\||[;|\n]/u
+  if (text.split(separators).some(hit)) return true
+  const simple = text.replace(/(^|\s)\d*>{1,2}\s*(?:&\d|[\w./-]+)(?=\s|$)/gu, "$1").split(separators).filter(part => part.trim())
   if (simple.every(part => plain.test(part))) return simple.some(hit)
   if (/[{*?[]/u.test(unquoted) || hit(text)) return true
   return text.replace(/["'\\]/gu, "").split(/[;|&\n()<>]/u).some(part => {
