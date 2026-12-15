@@ -3,6 +3,16 @@ use factory_protocol::{project_checks as wire, releases};
 
 const LEASE: u64=30_000;
 
+/// Read the same script the Runner executes, from the immutable Factory head.
+/// A failed Git read must not be reported as a missing script.
+pub(super) fn validation_script(repository: &std::path::Path, head: &str) -> Option<bool> {
+    if !valid_git_oid(head) { return None; }
+    let listing = super::project_sync::checked(repository,
+        &["ls-tree", head, "--", wire::SCRIPT]).ok()?;
+    Some(listing.lines().any(|entry| entry.split_once('\t').is_some_and(|(object, path)|
+        path == wire::SCRIPT && (object.starts_with("100644 blob ") || object.starts_with("100755 blob ")))))
+}
+
 fn engineer_validation_reader(runner:RunnerId,command:&RunnerCommand,owner:&Workstream) -> bool {
     command.runner_id==runner && owner.runner_id==runner && command.stream_id==owner.id
         && command.ownership_epoch==owner.ownership_epoch && command.state==CommandState::Accepted

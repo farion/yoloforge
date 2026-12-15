@@ -4365,7 +4365,7 @@ fn overview_attention_uses_the_requested_project_even_on_an_empty_indexed_page()
     snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
     app.project_picker = [
         (current, ProjectPickerEntry { overview_attention: Some(OverviewAttention::Working), ..Default::default() }),
-        (other, ProjectPickerEntry { overview_attention: Some(OverviewAttention::Questions), overview_waiting_acceptance: true, has_logo: true }),
+        (other, ProjectPickerEntry { overview_attention: Some(OverviewAttention::Questions), overview_waiting_acceptance: true, has_logo: true, ..Default::default() }),
         (empty, ProjectPickerEntry::default()),
     ].into();
     assert_eq!(app.project_overview_attention(app.snapshot.as_deref(), current), Some(FactoryAttention::Working));
