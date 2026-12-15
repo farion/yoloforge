@@ -200,6 +200,7 @@ fn blocker_label(code: &str) -> &'static str {
         "git_failed"=>crate::tr!("Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; automatischer Wiederholungsversuch folgt."),
         "worker_missing"=>crate::tr!("Der bestehende Merger muss vor der Factory-Übernahme geprüft werden. Arbeitsstand und Verlauf bleiben erhalten."),
         "model_missing"=>crate::tr!("Merger-Modell oder Zugang nicht bereit. In Settings → Default-Modelle und Provider prüfen."),
+        "claude_agent_unconfigured"=>crate::tr!("Für den Integrator ist Claude Agent gewählt, aber nicht freigegeben. Bei der lokalen Factory unter Factory-Settings → Default-Modelle die Claude-Code-Anmeldung freigeben und YoloForge neu starten, oder dort ein anderes Modell wählen."),
         "factory_state"=>crate::tr!("Zuerst den Factory-Stand in Synchronisation klären."),
         "paused"=>crate::tr!("Projekt pausiert. Im Projektmenü die Verarbeitung fortsetzen."),
         "agent_failed"=>crate::tr!("Der Integrator-Auftrag ist fehlgeschlagen. Arbeitsstand und Verlauf bleiben erhalten."),

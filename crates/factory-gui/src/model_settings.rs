@@ -478,12 +478,13 @@ fn local_factory_claude_consent(ui: &mut egui::Ui, app: &mut App, login: Option<
     }
     ui.add_space(16.0);
     design::section_heading(ui, crate::tr!("Claude Agent für Integrator und Standardmodell"));
+    let folder = app.settings.local_factory_claude_login.as_ref().or(login.as_ref()).map(|dir| dir.display().to_string()).unwrap_or_default();
     let mut enabled = granted;
     if ui.checkbox(&mut enabled, crate::tr!("Bestehende Claude-Code-Anmeldung für die lokale Factory freigeben")).changed() {
         app.settings.local_factory_claude_login = login.filter(|_| enabled);
         app.settings_dirty = true;
     }
-    ui.label(egui::RichText::new(crate::tr!("Wirkt nach einem Neustart von YoloForge. Es wird kein Token gespeichert. Gib sie nur frei, wenn ausschließlich du diese Factory nutzt: Jedes ihrer Projekte kann den Integrator dann über dein Claude-Abo laufen lassen.")).color(MUTED));
+    ui.label(egui::RichText::new(crate::tr!("Ordner: {}. Wirkt nach einem Neustart von YoloForge. Es wird kein Token gespeichert. Gib sie nur frei, wenn ausschließlich du diese Factory nutzt: Jedes ihrer Projekte kann den Integrator dann über dein Claude-Abo laufen lassen.", folder)).color(MUTED));
 }
 
 /// Using the Claude Code login needs the user's explicit consent per runner. For a desktop runner the

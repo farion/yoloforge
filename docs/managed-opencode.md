@@ -210,8 +210,13 @@ Bei einer lokalen Factory können auch das Factory-Standardmodell und der zentra
 ausgeführte Merger (in der GUI **Integrator**) Claude Agent verwenden. Für die
 von der Desktop-App gestartete **Lokale Factory** unter **Factory-Einstellungen →
 Default-Modelle** den Haken **Bestehende Claude-Code-Anmeldung für die lokale
-Factory freigeben** setzen und YoloForge neu starten; danach sind die Modelle dort
-wählbar. Eine selbst gestartete Factory braucht `factoryd` mit
+Factory freigeben** setzen und YoloForge neu starten. Ist ein Claude-Agent-Zugang
+wie oben eingerichtet, lassen sich seine Modelle danach dort wählen. Den Haken
+entfernen nimmt die Freigabe ab dem nächsten Start zurück; ohne Verbindung zur
+lokalen Factory geht das bei beendeter App auch durch Löschen von
+`local_factory_claude_login` aus `desktop.json` im Datenverzeichnis der GUI. Die Factory
+übernimmt mit der Freigabe den `PATH` der GUI. Eine selbst gestartete Factory
+stattdessen mit
 `--claude-agent-config-dir <absoluter Pfad, z. B. ~/.claude>` auf demselben Rechner
 und mit demselben Benutzer starten, der in Claude Code angemeldet ist. Der
 Merger verknüpft Claude Agent im Factory-eigenen OpenCode dann mit dieser
