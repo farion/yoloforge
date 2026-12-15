@@ -19,7 +19,7 @@ const tools = {
 }
 const inherited = ["PATH", "USER", "LANG", "LC_ALL", "SHELL", "TMPDIR", "TEMP", "TMP", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT"]
 
-// A patch edits several files; Claude Code has no such tool, so its Edit hooks see each file.
+// A patch edits several files; Claude Code has no such tool, so Edit hooks see each file and Write hooks each new one.
 function calls(tool, input, cwd) {
   // Code Mode can schedule shell commands without the shell tool; Bash hooks must see them too.
   if (tool === "automation_create" && input.action?.type === "shell") {
@@ -29,9 +29,13 @@ function calls(tool, input, cwd) {
     const [name, convert] = tools[tool] ?? [tool, input => input]
     return [{ tool_name: name, tool_input: convert(input, cwd) }]
   }
-  const files = [...String(input.patchText ?? "").matchAll(/^\s*\*\*\* (?:(?:Add|Update|Delete) File|Move to):\s*(.+?)\s*$/gmu)]
+  const files = [...String(input.patchText ?? "").matchAll(/^\s*\*\*\* ((?:Add|Update|Delete) File|Move to):\s*(.+?)\s*$/gmu)]
   if (!files.length) throw new Error("Cannot check this patch against the Claude Code hooks")
-  return files.map(([, file]) => ({ tool_name: "Edit", tool_input: { file_path: absolute(cwd, file), new_string: input.patchText } }))
+  return files.flatMap(([, kind, file]) => {
+    const file_path = absolute(cwd, file)
+    const edit = { tool_name: "Edit", tool_input: { file_path, new_string: input.patchText } }
+    return kind === "Add File" || kind === "Move to" ? [edit, { tool_name: "Write", tool_input: { file_path, content: input.patchText } }] : [edit]
+  })
 }
 
 const absolute = (cwd, file) => typeof file === "string" ? path.resolve(cwd, file.replace(/^~(?=$|[\\/])/u, () => os.homedir())) : file
@@ -45,17 +49,23 @@ function matches(matcher, name) {
 const glob = (pattern, text) => new RegExp(`^${pattern.replace(/[\\^$.+?()[\]{}|]/gu, "\\$&").replaceAll("*", ".*")}$`, "su").test(text)
 
 // Wrappers that run the command behind them, as in `timeout 5 rm x`.
-const wrappers = /^(?:command|env|exec|nice|nohup|stdbuf|sudo|time|timeout|xargs)\s/u
+const wrappers = /^(?:builtin|command|env|exec|nice|nohup|stdbuf|sudo|time|timeout|xargs)\s/u
+// What may stand before the command itself: groups, keywords, assignments, redirections.
+const prefixes = /^(?:[{!]\s+|(?:if|then|elif|else|do|while|until|coproc|function\s+\S+)\s+|\w+\+?=(?:"[^"]*"|'[^']*'|\\.|[^\s"'\\])*(?:\s+|$)|\d*[<>]+\s*\S+(?:\s+|$))+/u
+// The command itself is only known at run time: eval, `sh -c`, globs or braces as the program name.
+const dynamic = /^(?:eval\s|(?:\S*\/)?(?:ba|z|da|k)?sh\s(?:.*\s)?-\w*c\b|[^\s]*[{*?[])/u
 
 // Like Claude Code: every subcommand counts, and a command that cannot be split always matches.
 function bashMatches(pattern, command) {
   if (/[$`]|[<>]\(/u.test(command)) return true
   const prefix = pattern.replace(/:\*$/u, " *")
   const hit = text => glob(prefix, text) || prefix.endsWith(" *") && glob(prefix.slice(0, -2), text)
-  return command.replace(/\\\r?\n/gu, " ").split(/&&|\|\||[;|&\n]/u).some(raw => {
-    const part = raw.trim().replace(/^(?:[\s({!]+|(?:if|then|elif|else|do|while|until)\s+|\w+=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)+/u, "").replace(/[\s)}]+$/u, "")
-    const words = wrappers.test(part) ? part.split(/\s+/u) : []
-    return [part, ...words.map((_, index) => words.slice(index).join(" "))].some(text => hit(text) || hit(text.replace(/["'\\]/gu, "")))
+  const parts = command.replace(/\\\r?\n/gu, "").replace(/[<>]&|&>/gu, ">").split(/&&|\|\||[;|&\n()]/u)
+  return parts.some(raw => {
+    const part = raw.trim().replace(prefixes, "").replace(/[\s}]+$/u, "")
+    const words = part.split(/\s+/u)
+    const starts = wrappers.test(part) ? words.map((_, index) => words.slice(index).join(" ")) : [words.join(" ")]
+    return starts.some(text => [text, text.replace(/["'\\]/gu, "")].some(text => dynamic.test(text) || hit(text)))
   })
 }
 
@@ -90,13 +100,15 @@ function run(hook, input, env) {
     const child = Array.isArray(hook.args) ? spawn(hook.command, hook.args.map(String), options) : spawn(hook.command, { ...options, shell: shell(hook) })
     running.add(child)
     const output = { stdout: "", stderr: "" }
-    const finish = code => { clearTimeout(timer); running.delete(child); resolve({ code, ...output }) }
+    let truncated = false
+    const finish = code => { clearTimeout(timer); running.delete(child); resolve({ code, truncated, ...output }) }
     const timer = setTimeout(() => {
       stop(child)
       finish(null)
     }, (Number(hook.timeout) > 0 ? Number(hook.timeout) : 600) * 1000)
     for (const name of ["stdout", "stderr"]) child[name].setEncoding("utf8").on("data", data => {
-      if (output[name].length < 100_000) output[name] += data
+      if (output[name].length < 5_000_000) output[name] += data
+      else truncated = true
     })
     child.on("error", () => finish(null))
     child.on("close", finish)
@@ -145,10 +157,11 @@ export default Plugin.define({
       const results = await Promise.all(jobs.map(async ([hook, applies, input]) => {
         const result = run(hook, input, env)
         if (hook.async) return void result.catch(() => {})
-        const { code, stdout, stderr } = await result
+        const { code, stdout, stderr, truncated } = await result
         if (code === 2) return { block: stderr.trim() || "Blocked by a Claude Code hook" }
-        const failed = hook.onFailure === "block" ? { block: "A Claude Code hook with onFailure: block failed" } : undefined
-        if (code !== 0) return failed
+        const failed = truncated || hook.onFailure === "block"
+          ? { block: "A Claude Code hook failed (onFailure: block, or its answer was too long)", withhold: true } : undefined
+        if (code !== 0 || truncated) return failed
         let answer
         try { answer = JSON.parse(stdout) } catch { return stdout.trim().startsWith("{") ? failed : undefined }
         const specific = answer?.hookSpecificOutput ?? {}
@@ -208,7 +221,9 @@ export default Plugin.define({
       const bash = event.tool === "shell" && typeof output?.output === "string"
       const results = await fire("PostToolUse", event, { tool_response: bash
         ? { stdout: output.output, stderr: "", interrupted: false, isImage: false } : output ?? event.result.content })
-      const updated = results.findLast(result => result.output !== undefined)?.output
+      // A failed guard may have been the one that redacts, so the model gets no output at all.
+      const updated = results.some(result => result.withhold) ? "[Output withheld: a Claude Code hook failed]"
+        : results.findLast(result => result.output !== undefined)?.output
       if (updated !== undefined) {
         const shown = bash && typeof updated === "object" ? [updated?.stdout, updated?.stderr].filter(Boolean).join("\n")
           : typeof updated === "string" ? updated : JSON.stringify(updated)
