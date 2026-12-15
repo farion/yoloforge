@@ -95,7 +95,7 @@ impl Picker {
     fn open(&mut self, ctx: egui::Context) {
         let (send, receive) = mpsc::channel();
         self.receiver = Some(receive);
-        std::thread::spawn(move || {
+        crate::native_dialog::spawn(move || {
             let result = rfd::FileDialog::new()
                 .set_title(crate::tr!("Projektbild auswählen"))
                 .add_filter(crate::tr!("Bilder"), &["png", "jpg", "jpeg", "webp", "gif"])
