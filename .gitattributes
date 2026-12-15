@@ -2,3 +2,5 @@
 # Keep pinned Swagger distribution bytes unchanged for checksum verification.
 /docs/api/vendor/** -text
 /docs/api/vendor/checksums.json !text
+# Vendored upstream skill and license hashes must not change on Windows checkout.
+/crates/factory-opencode/caveman/** -text

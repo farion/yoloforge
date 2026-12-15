@@ -4,7 +4,6 @@ use anyhow::{bail, ensure, Context, Result};
 use factory_core::*;
 use serde::{Deserialize, Serialize};
 use std::{
-    borrow::Cow,
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
@@ -22,29 +21,7 @@ pub(crate) struct Plan {
     pub(crate) ready: bool,
 }
 
-/// Keep canonical paths for filesystem checks and journal bindings, but pass
-/// Windows drive and UNC paths to Git without the Win32 verbatim prefix.
-pub(crate) fn git_path(path: &Path) -> Result<Cow<'_, str>> {
-    let text = path.to_str().context("Non-UTF8 Git path")?;
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        if let Some(Component::Prefix(prefix)) = path.components().next() {
-            match prefix.kind() {
-                Prefix::VerbatimDisk(_) => return Ok(text[4..].replace('\\', "/").into()),
-                Prefix::VerbatimUNC(_, _) => {
-                    return Ok(format!("//{}", text[8..].replace('\\', "/")).into());
-                }
-                Prefix::Verbatim(_) | Prefix::DeviceNS(_) => return Ok(Cow::Borrowed(text)),
-                _ => {}
-            }
-        }
-        if text.contains('\\') {
-            return Ok(text.replace('\\', "/").into());
-        }
-    }
-    Ok(Cow::Borrowed(text))
-}
+pub(crate) use factory_platform::git_path;
 
 // Arguments are passed directly, never through a shell. Output goes to local
 // temp files to avoid pipe deadlocks while enforcing a command timeout.

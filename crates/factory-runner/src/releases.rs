@@ -286,7 +286,7 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 async fn execute_inner<F,Fut>(job:&Job,report:F) -> Result<()>
 where F:Fn(Update)->Fut,
     Fut:std::future::Future<Output=Result<Directive,factory_protocol::client::ClientError>> {

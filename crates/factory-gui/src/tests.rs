@@ -5390,6 +5390,7 @@ fn project_choice_uses_two_square_tiles_without_explanatory_text() {
 #[test]
 fn project_import_choice_picks_a_folder_and_skips_the_local_copy_step() {
     let directory = tempfile::tempdir().unwrap();
+    let canonical = directory.path().canonicalize().unwrap();
     std::fs::write(directory.path().join("existing.txt"), "keep").unwrap();
     let mut app = fixture();
     Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(
@@ -5426,7 +5427,7 @@ fn project_import_choice_picks_a_folder_and_skips_the_local_copy_step() {
     let _ = render(&mut app, click_events(forward.center()));
     let request = app.settings.pending.iter().find(|request| request.path == "/v1/projects").unwrap().clone();
     assert!(request.import_existing);
-    assert_eq!(request.local_copy_path.as_deref(), directory.path().to_str());
+    assert_eq!(request.local_copy_path.as_deref(), canonical.to_str());
     assert!(request.body.get("_create_kind").is_none());
     assert!(!directory.path().join(".git").exists(), "Do not mutate folders before Factory confirmation");
     app.dialog = None;
@@ -5437,7 +5438,7 @@ fn project_import_choice_picks_a_folder_and_skips_the_local_copy_step() {
     app.receive();
     let copy = app.settings.local_copies.iter().find(|copy| copy.project == project.id).unwrap();
     assert!(copy.import_existing);
-    assert_eq!(copy.path, directory.path().to_str().unwrap());
+    assert_eq!(copy.path, canonical.to_str().unwrap());
 }
 
 #[test]

@@ -1,6 +1,8 @@
 //! OS primitives used by managed runtimes. Security checks must not become no-ops on Windows.
 use anyhow::{ensure, Result};
 use std::{fs, path::Path};
+mod git_paths;
+pub use git_paths::git_path;
 pub mod runner_control;
 pub mod resources;
 #[cfg(windows)]

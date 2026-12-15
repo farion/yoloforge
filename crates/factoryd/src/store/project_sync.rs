@@ -848,9 +848,9 @@ fn retry_merge(repo: &Path, left: &str, right: &str) -> Result<Option<String>> {
             .map_err(|_| StoreError::Internal)?;
         let workspace = attempt.path().join("checkout");
         let source = repo.canonicalize().map_err(|_| StoreError::Internal)?;
-        let source = source.to_str().ok_or(StoreError::Internal)?;
-        let target = workspace.to_str().ok_or(StoreError::Internal)?;
-        checked(repo, &["clone", "--shared", "--no-checkout", "--no-hardlinks", "--", source, target])?;
+        let source = factory_platform::git_path(&source).map_err(|_| StoreError::Internal)?;
+        let target = factory_platform::git_path(&workspace).map_err(|_| StoreError::Internal)?;
+        checked(repo, &["clone", "--shared", "--no-checkout", "--no-hardlinks", "--", &source, &target])?;
         checked(&workspace, &["checkout", "--detach", left, "--"])?;
         let option = format!("diff-algorithm={algorithm}");
         let (clean, _) = git(&workspace, &["merge", "--no-commit", "--no-ff", "--no-edit",
@@ -860,7 +860,7 @@ fn retry_merge(repo: &Path, left: &str, right: &str) -> Result<Option<String>> {
         let commit = merge_commit(&workspace, &tree, left, right)?;
         // Import objects only. main still advances solely after validation.
         checked(repo, &["-c", "protocol.file.allow=always", "fetch", "--no-tags",
-            "--no-write-fetch-head", "--", target, &commit])?;
+            "--no-write-fetch-head", "--", &target, &commit])?;
         return Ok(Some(commit));
     }
     Ok(None)
