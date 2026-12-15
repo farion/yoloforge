@@ -41,6 +41,46 @@ pub(crate) fn prepare(path: &str, branch: &str) -> Result<()> {
     Ok(())
 }
 
+/// Explicit folder import may initialize a populated directory, but never
+/// replaces Git metadata, switches branches, or overwrites working files.
+pub(crate) fn prepare_import(path: &str, branch: &str) -> Result<()> {
+    let root = Path::new(path);
+    ensure!(root.is_absolute() && root.is_dir(), "Import requires an existing absolute directory");
+    match std::fs::symlink_metadata(root.join(".git")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => { git(root, &["init", "-b", branch])?; }
+        Err(error) => return Err(error.into()),
+        Ok(_) => {}
+    }
+    ensure!(Path::new(&git(root, &["rev-parse", "--show-toplevel"])?).canonicalize()? == root.canonicalize()?,
+        "Import path must be the repository root");
+    Ok(())
+}
+
+/// Attach only a new Factory's empty root commit to the imported history.
+/// The synthetic merge keeps the exact local tree, index, working files,
+/// existing commits, branch name and remotes. Later passes are a no-op.
+pub(crate) fn attach_import_base(path: &str, head: &str) -> Result<()> {
+    ensure!(valid_git_oid(head), "Invalid Factory commit");
+    let root = Path::new(path);
+    let branch = update_branch(path)?;
+    ensure!(branch.starts_with("refs/heads/"), "Import requires a local branch");
+    let old = current(path)?;
+    if old.as_deref().is_some_and(|old| git(root, &["merge-base", old, head]).is_ok()) {
+        return Ok(());
+    }
+    ensure!(git(root, &["ls-tree", head])?.is_empty()
+        && git(root, &["rev-list", "--parents", "-n", "1", head])?.split_whitespace().count() == 1,
+        "Existing Factory content cannot be replaced by a folder import");
+    let commit = if let Some(old) = &old {
+        let tree = git(root, &["rev-parse", &format!("{old}^{{tree}}")])?;
+        git(root, &["-c", "user.name=YoloForge", "-c", "user.email=desktop@yoloforge.invalid",
+            "-c", "commit.gpgsign=false", "commit-tree", &tree, "-p", old, "-p", head,
+            "-m", "Import local project into Factory"])?
+    } else { head.to_owned() };
+    git(root, &["update-ref", &branch, &commit, old.as_deref().unwrap_or(&"0".repeat(head.len()))])?;
+    Ok(())
+}
+
 pub(crate) fn current(path: &str) -> Result<Option<String>> {
     let root=Path::new(path);
     ensure!(Path::new(&git(root,&["rev-parse","--show-toplevel"])?).canonicalize()?==root.canonicalize()?,
@@ -213,6 +253,64 @@ mod tests {
         let bundle=path.join(".git").join(name);
         git(path,&["bundle","create",bundle.to_str().unwrap(),&reference]).unwrap();
         bundle
+    }
+
+    #[test]
+    fn folder_import_preserves_files_history_remotes_and_ignored_content() {
+        for existing_git in [false, true] {
+            let source = tempfile::tempdir().unwrap();
+            git(source.path(), &["init", "-b", "main"]).unwrap();
+            let head = commit(source.path(), "Factory initial");
+            let bundle = factory_bundle(source.path(), &head, "initial.bundle");
+            let local = tempfile::tempdir().unwrap();
+            let path = local.path().to_str().unwrap();
+            std::fs::write(local.path().join(".gitignore"), "private\n").unwrap();
+            std::fs::write(local.path().join("private"), "ignored secret").unwrap();
+            std::fs::write(local.path().join("file"), "original").unwrap();
+            let original = if existing_git {
+                git(local.path(), &["init", "-b", "existing-branch"]).unwrap();
+                git(local.path(), &["remote", "add", "origin", "https://example.invalid/repo.git"]).unwrap();
+                Some(commit(local.path(), "Existing history"))
+            } else { None };
+            std::fs::write(local.path().join("file"), "local edits").unwrap();
+            prepare_import(path, "main").unwrap();
+            let _lock = lock(path).unwrap();
+            import(path, &head, &bundle).unwrap();
+            attach_import_base(path, &head).unwrap();
+            assert_eq!(std::fs::read_to_string(local.path().join("file")).unwrap(), "local edits");
+            let oid = commit_all(path, &head).unwrap();
+            assert_eq!(git(local.path(), &["show", &format!("{oid}:file")]).unwrap(), "local edits");
+            assert!(git(local.path(), &["ls-files", "private"]).unwrap().is_empty());
+            assert_eq!(std::fs::read_to_string(local.path().join("private")).unwrap(), "ignored secret");
+            git(local.path(), &["merge-base", "--is-ancestor", &head, &oid]).unwrap();
+            if let Some(original) = original {
+                git(local.path(), &["merge-base", "--is-ancestor", &original, &oid]).unwrap();
+                assert_eq!(git(local.path(), &["branch", "--show-current"]).unwrap(), "existing-branch");
+                assert_eq!(git(local.path(), &["remote", "get-url", "origin"]).unwrap(), "https://example.invalid/repo.git");
+            }
+            attach_import_base(path, &head).unwrap();
+            assert_eq!(current(path).unwrap(), Some(oid.clone()), "Retries must not create another import commit");
+            let (_dir, upload) = super::bundle(path, &head, &oid).unwrap();
+            git(source.path(), &["bundle", "verify", upload.to_str().unwrap()]).unwrap();
+        }
+    }
+
+    #[test]
+    fn folder_import_refuses_to_attach_a_nonempty_factory_without_changing_local_files() {
+        let source = tempfile::tempdir().unwrap();
+        git(source.path(), &["init", "-b", "main"]).unwrap();
+        std::fs::write(source.path().join("factory"), "content").unwrap();
+        let head = commit(source.path(), "Not empty");
+        let bundle = factory_bundle(source.path(), &head, "initial.bundle");
+        let local = tempfile::tempdir().unwrap();
+        let path = local.path().to_str().unwrap();
+        std::fs::write(local.path().join("local"), "keep").unwrap();
+        prepare_import(path, "main").unwrap();
+        import(path, &head, &bundle).unwrap();
+        assert!(attach_import_base(path, &head).is_err());
+        assert_eq!(current(path).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(local.path().join("local")).unwrap(), "keep");
+        assert!(!local.path().join("factory").exists());
     }
 
     #[test]

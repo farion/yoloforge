@@ -50,20 +50,46 @@ test("native aliases satisfy the installed pinned OpenCode schemas without servi
     }
     const {nativePlugin} = await import(pathToFileURL(path.join(directory,"native-runtime.js")).href)
     assert.equal(nativePlugin("client").id,"yoloforge.native-models")
-    const Providers = await module("@opencode/core/dist/provider.js")
-    const Credentials = await module("@opencode/core/dist/credential.js")
-    const Config = await module("@opencode/core/dist/config.js")
-    const registration = Effect.succeed({dispose:() => Effect.void})
+    const registration = Effect.succeed({dispose:Effect.void})
     await Effect.runPromise(nativePlugin("client").effect({
       options:{factory:"https://factory.example",accesses:[]},
       provider:{transform:() => registration,reload:() => Effect.void},
       session:{hook:() => registration},
-    }).pipe(
-      Effect.provideService(Providers.Service,{}),
-      Effect.provideService(Credentials.Service,{}),
-      Effect.provideService(Config.Service,{}),
-      Effect.scoped,
-    ))
+    }).pipe(Effect.scoped))
+    // The real external host supplies Scope, not private Core services.
+    // Exercise the broker RPC as well as client startup in that context.
+    let handlers
+    const brokerHooks=new Map()
+    await Effect.runPromise(Effect.gen(function* () {
+      yield* nativePlugin("broker").effect({
+        provider:{transform:() => registration,reload:() => Effect.void},
+        model:{list:() => Effect.succeed({data:[native]})},
+        integration:{connection:{resolve:() => Effect.succeed({
+          type:"oauth",access:"native-access",refresh:"private-refresh",
+          expires:Date.now()+60_000,metadata:{accountID:"account"},
+        })}},
+        rpc:{register:(_definition,value) => {
+          handlers=value
+          return registration
+        }},
+        session:{hook:(name,callback) => {
+          brokerHooks.set(name,callback)
+          return registration
+        }},
+      })
+      assert.deepEqual(yield* handlers.ready({}),{ready:true})
+      for (const kind of ["context","compaction"]) {
+        yield* brokerHooks.get(kind)({model:{providerID:"unrelated"},options:{maxTokens:123}})
+      }
+      const resolved=yield* handlers.resolve({
+        connection:{type:"credential",id:"credential",label:"OpenAI",method:"oauth"},
+      })
+      assert.equal(resolved.credential.access,"native-access")
+      assert.equal(resolved.credential.accountID,"account")
+      assert.equal("refresh" in resolved.credential,false)
+      assert.equal(resolved.models[0].id,native.id)
+      assert.deepEqual(resolved,JSON.parse(JSON.stringify(resolved)))
+    }).pipe(Effect.scoped))
   } finally { await rm(directory,{recursive:true,force:true}) }
 })
 
@@ -236,6 +262,43 @@ test("native resolver owns OAuth; no refresh token or credential headers leave t
   assert.equal(result.models.length, 1)
   assert.deepEqual(result.models[0].limit, nativeModel.limit)
   assert.equal(model.settings.apiKey, "do-not-export", "Never mutate native source metadata")
+})
+
+test("native auth readiness is registered without requiring credentials or model discovery", async () => {
+  let handlers
+  await registerNativeAuth({
+    provider:{transform:() => {}},
+    session:{hook:() => {}},
+    rpc:{register:(definition,value) => {
+      assert.equal(definition.methods.ready.output.properties.ready.const,true)
+      handlers=value
+    }},
+  },{define:value => value},{nativeDefinition,authorizeNativeRequest})
+  assert.deepEqual(await handlers.ready({}),{ready:true})
+})
+
+test("credential status does not depend on model catalog availability", async () => {
+  let handler, resolutions = 0, catalogCalls = 0
+  await registerNativeAuth({
+    provider: { transform: () => {} },
+    session: { hook: () => {} },
+    rpc: { register: (_, handlers) => { handler = handlers.resolve } },
+    integration: { connection: { resolve: async () => {
+      resolutions++
+      return {type:"oauth",access:"fresh-access",expires:Date.now()+100000,
+        refresh:"private-refresh",metadata:{accountID:"account"}}
+    } } },
+    model: { list: async () => { catalogCalls++; throw new Error("Model catalog unavailable") } },
+  }, {define:value => value}, {nativeDefinition,authorizeNativeRequest})
+  const input = {connection:{type:"credential",id:"bound-account",label:"OpenAI",method:"oauth"}}
+  const result = await handler({...input,authorizationOnly:true})
+  assert.equal(result.credential.access,"fresh-access")
+  assert.equal(result.credential.accountID,"account")
+  assert.equal("refresh" in result.credential,false)
+  assert.equal("models" in result,false)
+  assert.equal(resolutions,1)
+  assert.equal(catalogCalls,0)
+  await assert.rejects(handler(input),/Model catalog unavailable/)
 })
 
 test("the central Merger binds native aliases without relying on project configuration or a relay", async () => {

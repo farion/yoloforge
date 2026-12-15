@@ -12,6 +12,7 @@ mod intent_archive;
 mod scroll_window;
 mod list_scroll;
 mod project_sync_view;
+mod ai_providers;
 mod tab_activity;
 mod personal_checkout;
 mod project_merger_view;

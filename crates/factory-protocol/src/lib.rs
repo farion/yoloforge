@@ -4,6 +4,7 @@ pub mod directs;
 pub mod subagents;
 pub mod releases;
 pub mod settings_values;
+pub mod provider_usage;
 
 pub const DELETE_TASK_CAPABILITY: &str = "delete-intent-v2";
 

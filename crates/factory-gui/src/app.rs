@@ -580,8 +580,10 @@ pub struct App {
     pub(crate) local_startup: Option<crate::local_startup::Progress>,
     pub(crate) sync_details: crate::project_sync_view::Details,
     pub(crate) sync_status: crate::project_sync_view::StatusRead,
+    pub(crate) ai_providers: crate::ai_providers::State,
     pub(crate) tab_activity: crate::tab_activity::Read,
     pub(crate) local_copy_status: BTreeMap<ProjectId, factory_protocol::project_sync::TargetReport>,
+    local_copy_error_toasts: BTreeMap<ProjectId, RequestId>,
     pub(crate) header_presence: Option<crate::connection_info::HeaderPresence>,
     pub(crate) local_copy_picker: Option<(String, ProjectId)>,
     local_copy_generation: u64,
@@ -737,11 +739,18 @@ impl App {
         let mut settings = loaded.as_ref().cloned().unwrap_or_default();
         // Navigation is session-local; start in Overview even with older saved state.
         settings.page = Page::default();
+        let mut remembered_local = None;
         let connection_load_failed = if cfg!(test) {
             false
         } else {
             match crate::persistence::load_remembered_factory() {
-                Ok(Some(connection)) => { settings.apply_remembered_factory(connection); false }
+                Ok(Some(connection)) => {
+                    if let crate::persistence::RememberedConnection::Connected(profile) = &connection {
+                        remembered_local = Some(profile.starts_local());
+                    }
+                    settings.apply_remembered_factory(connection);
+                    false
+                }
                 Ok(None) => false, // Existing installations still read the old settings.
                 Err(_) => true,
             }
@@ -762,8 +771,10 @@ impl App {
             local_startup: None,
             sync_details: Default::default(),
             sync_status: Default::default(),
+            ai_providers: Default::default(),
             tab_activity: Default::default(),
             local_copy_status: Default::default(),
+            local_copy_error_toasts: Default::default(),
             header_presence: None,
             local_copy_picker: None,
             local_copy_generation:0,
@@ -888,10 +899,10 @@ impl App {
                 }
             }
         }
-        let (token, credential_file) = if server == crate::persistence::LOCAL_FACTORY_URL
-            && !explicit {
-            (None, None)
-        } else { match (
+        if app.resume_local_factory(explicit, remembered_local) {
+            return app;
+        }
+        let (token, credential_file) = match (
             explicit.then(|| std::env::var("FACTORY_TOKEN")).transpose(),
             explicit.then(|| std::env::var_os("FACTORY_TOKEN_FILE")).flatten(),
         ) {
@@ -918,7 +929,7 @@ impl App {
                 app.notice_error(error);
                 (None, None)
             }
-        }};
+        };
         if let Some(token) = token {
             if cfg!(test) {
                 return app;
@@ -926,17 +937,18 @@ impl App {
             if let Err(error) = app.connect_with_credential(server, token, credential_file) {
                 app.error = Some(error);
                 app.notice_error(crate::tr!("Factory-Verbindung konnte nicht eingerichtet werden."));
-                app.dialog = Some(Dialog::Onboarding);
+                app.dialog = Some(Dialog::connection(app.server.clone()));
             }
         } else {
-            // A remembered address alone is not a connection. In particular,
-            // local Factories intentionally wait for an explicit start action.
-            app.dialog = Some(Dialog::Onboarding);
+            app.dialog = Some(if server.is_empty() { Dialog::Onboarding }
+                else { Dialog::connection(server) });
         }
         app
     }
     pub fn connect(&mut self, server: String, token: String) -> Result<(), String> {
-        self.connect_with_credential(server, token, None)
+        self.connect_with_credential(server, token, None)?;
+        self.local_startup = None;
+        Ok(())
     }
 
     fn connect_with_credential(
@@ -1041,6 +1053,7 @@ impl App {
             ConnectionCredential::New(token) => save_token(&self.server, &token)?,
         };
         save_connection(&crate::persistence::RememberedFactory {
+            local: Some(self.local_startup.is_some()),
             server: self.server.clone(), credential_file: path.clone(),
         })?;
         if self.settings.server == self.server && self.settings.credential_file.as_ref() == Some(&path) {
@@ -1117,7 +1130,20 @@ impl App {
         }
         self.local_startup = Some(Default::default());
         self.dialog = Some(Dialog::LocalFactory);
+        if !cfg!(test) {
+            if let Err(error) = crate::persistence::save_local_factory_choice() {
+                self.record_gui_log(Severity::Error, format!("Could not save local Factory preference: {error:#}"));
+                self.notice_error(crate::tr!("Lokale Factory wird gestartet, aber die Auswahl konnte nicht für den nächsten Start gespeichert werden."));
+            }
+        }
         self.backend.start_local();
+    }
+
+    fn resume_local_factory(&mut self, explicit: bool, remembered_local: Option<bool>) -> bool {
+        let local = !explicit && remembered_local
+            .unwrap_or(self.server.trim_end_matches('/') == crate::persistence::LOCAL_FACTORY_URL);
+        if local { self.start_local_factory(); }
+        local
     }
     pub fn page(&self) -> Page {
         if self.settings.page == Page::Overview && !self.online && (!self.connecting || self.error.is_some()) {
@@ -1483,14 +1509,14 @@ impl App {
         }
     }
     pub fn write(&mut self, label: &str, method: &str, path: String, body: Value) -> u64 {
-        self.write_with_local_copy(label, method, path, body, None)
+        self.write_with_local_copy(label, method, path, body, None, false)
     }
 
-    pub(crate) fn create_project(&mut self, label: &str, body: Value, local_copy_path: Option<String>) -> u64 {
-        self.write_with_local_copy(label, "POST", "/v1/projects".into(), body, local_copy_path)
+    pub(crate) fn create_project(&mut self, label: &str, body: Value, local_copy_path: Option<String>, import_existing: bool) -> u64 {
+        self.write_with_local_copy(label, "POST", "/v1/projects".into(), body, local_copy_path, import_existing)
     }
 
-    fn write_with_local_copy(&mut self, label: &str, method: &str, path: String, body: Value, local_copy_path: Option<String>) -> u64 {
+    fn write_with_local_copy(&mut self, label: &str, method: &str, path: String, body: Value, local_copy_path: Option<String>, import_existing: bool) -> u64 {
         if method == "POST" && path.starts_with("/v1/directs/") && path.ends_with("/prompt") {
             if let Some(id) = body["request_id"].as_str().and_then(|id| id.parse::<RequestId>().ok()) {
                 eprintln!("direct_start event=sent client=desktop command={} at_ms={}",
@@ -1503,6 +1529,7 @@ impl App {
         let id = self.next_request;
         self.next_request += 1;
         self.settings.pending.push(PendingWrite {
+            import_existing,
             local_copy_path,
             id,
             server: self.server.clone(),
@@ -1608,9 +1635,18 @@ impl App {
         self.push_toast(kind, self.toast_logo(project), message.into());
     }
 
-    fn push_toast(&mut self, kind: ToastKind, logo: Option<ProjectLogo>, message: String) {
+    fn push_toast(&mut self, kind: ToastKind, logo: Option<ProjectLogo>, message: String) -> RequestId {
         self.record_gui_log(kind.severity(), message.clone());
-        self.notices.push(Toast::new(message, kind, logo));
+        let toast = Toast::new(message, kind, logo);
+        let id = toast.4;
+        self.notices.push(toast);
+        id
+    }
+
+    pub(crate) fn clear_local_copy_error(&mut self, project: ProjectId) {
+        if let Some(id) = self.local_copy_error_toasts.remove(&project) {
+            self.notices.retain(|toast| toast.4 != id);
+        }
     }
 
     fn toast_logo(&self, project: Option<ProjectId>) -> Option<ProjectLogo> {
@@ -2567,7 +2603,7 @@ impl App {
                     self.pending_credential = None;
                     self.backend.disconnect();
                     if self.dialog.is_none() {
-                        self.dialog = Some(Dialog::Onboarding);
+                        self.dialog = Some(Dialog::connection(self.server.clone()));
                     }
                     if (self.online || self.error.is_none()) && self.settings.pending.iter().any(|r| r.server == self.server) {
                         self.notice_error(crate::tr!("Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an."));
@@ -3032,6 +3068,7 @@ impl App {
                                     if let Some(path) = request.local_copy_path {
                                         self.settings.local_copies.retain(|copy| copy.server != request.server || copy.project != project.id);
                                         self.settings.local_copies.push(crate::persistence::LocalCopy {
+                                            import_existing: request.import_existing,
                                             server: request.server, project: project.id, path,
                                         });
                                         self.settings_dirty = true;
@@ -4016,6 +4053,7 @@ impl App {
                 Event::ProjectSyncStatus(project, request, view) => {
                     crate::project_sync_view::receive_status(self, project, request, view);
                 }
+                Event::ProviderUsage(request, rows) => crate::ai_providers::receive(self,request,rows),
                 Event::TabStatus(request, statuses) => {
                     crate::tab_activity::receive(self, request, statuses);
                 }
@@ -4026,10 +4064,11 @@ impl App {
                     if self.local_copy_picker.as_ref().is_some_and(|(_, id)| *id == project) {
                         if let (Some((server, _)), Some(path)) = (self.local_copy_picker.take(), path) {
                             self.settings.local_copies.retain(|c| c.server != server || c.project != project);
-                            self.settings.local_copies.push(crate::persistence::LocalCopy { server: server.clone(), project, path });
+                            self.settings.local_copies.push(crate::persistence::LocalCopy { import_existing: false, server: server.clone(), project, path });
                             self.backend.persist(self.settings.clone());
                             if self.server == server {
                                 self.local_copy_status.remove(&project);
+                                self.clear_local_copy_error(project);
                                 self.sync_details.refresh = true;
                                 self.project_notice(ToastKind::Success, Some(project), crate::tr!("Lokaler Ordner zugeordnet."));
                             }
@@ -4044,8 +4083,13 @@ impl App {
                     let failed=report.phase==factory_protocol::project_sync::TargetPhase::Unavailable;
                     let changed=self.local_copy_status.get(&project).is_none_or(|old|old.phase!=report.phase);
                     self.local_copy_status.insert(project,report);
-                    if failed && changed {
-                        self.project_notice(ToastKind::Error,Some(project),crate::tr!("Lokale Kopie konnte nicht synchronisiert werden. Pfad, Dateirechte und Git-Zustand prüfen."));
+                    if failed && changed && !self.local_copy_error_toasts.contains_key(&project) {
+                        let id = self.push_toast(ToastKind::Error, self.toast_logo(Some(project)),
+                            crate::tr!("Lokale Kopie konnte nicht synchronisiert werden. Pfad, Dateirechte und Git-Zustand prüfen.").into());
+                        self.local_copy_error_toasts.insert(project, id);
+                    } else if self.local_copy_status.get(&project).is_some_and(|report|
+                        report.phase == factory_protocol::project_sync::TargetPhase::Current) {
+                        self.clear_local_copy_error(project);
                     }
                 }
                 Event::LocalSyncFailure(project,error)=>{
@@ -4528,6 +4572,9 @@ impl App {
         if self.local_copy_generation!=self.backend.generation {
             self.local_copy_generation=self.backend.generation;
             self.local_copy_status.clear();
+            for project in self.local_copy_error_toasts.keys().copied().collect::<Vec<_>>() {
+                self.clear_local_copy_error(project);
+            }
         }
         self.receive();
         crate::project_merger_view::tick(self);
@@ -4800,10 +4847,31 @@ mod remembered_connection_tests {
     use super::*;
 
     #[test]
+    fn remembered_local_choice_restarts_without_services_and_disconnect_stops_restoration() {
+        for remembered in [None, Some(true), Some(false)] {
+            let mut app = crate::tests::fixture();
+            app.server = crate::persistence::LOCAL_FACTORY_URL.into();
+            app.dialog = None;
+            assert!(!app.resume_local_factory(true, remembered), "An explicit server overrides saved choices");
+            let starts = app.resume_local_factory(false, remembered);
+            assert_eq!(starts, remembered != Some(false));
+            if starts {
+                assert!(matches!(app.dialog, Some(Dialog::LocalFactory)));
+                assert_eq!(app.local_startup.as_ref().unwrap().current, crate::local_startup::Step::Environment);
+                app.disconnect();
+                app.settings.apply_remembered_factory(crate::persistence::RememberedConnection::Disconnected(()));
+                app.server = app.settings.startup_server(String::new());
+                assert!(!app.resume_local_factory(false, None));
+                assert!(matches!(app.dialog, Some(Dialog::Onboarding)));
+            }
+        }
+    }
+
+    #[test]
     fn uncertain_delivery_retries_without_another_snapshot() {
         let mut app = crate::tests::fixture();
         let body = serde_json::json!({"request_id": RequestId::new(), "prompt": "keep"});
-        app.settings.pending.push(PendingWrite { local_copy_path: None, id: 41, server: app.server.clone(),
+        app.settings.pending.push(PendingWrite { import_existing: false, local_copy_path: None, id: 41, server: app.server.clone(),
             method: "POST".into(), path: "/v1/tasks".into(),
             body: body.clone(), label: "Intent".into() });
         app.in_flight.insert(41);
@@ -4848,7 +4916,7 @@ mod remembered_connection_tests {
                 "implementer": null,
                 "local_mcps": []
             });
-            let pending = PendingWrite { local_copy_path: None, id: 41, server: app.server.clone(),
+            let pending = PendingWrite { import_existing: false, local_copy_path: None, id: 41, server: app.server.clone(),
                 method: "POST".into(), path: "/v1/tasks/submit-with-model".into(),
                 body: body.clone(), label: "Intent".into() };
             app.settings.pending.push(pending);
@@ -4901,7 +4969,7 @@ mod remembered_connection_tests {
         app.server = "https://bound.example".into();
         let body = serde_json::json!({"request_id": RequestId::new(), "prompt": "keep"});
         for (id, server) in [(41, app.server.clone()), (42, "https://other.example".into())] {
-            app.settings.pending.push(PendingWrite { local_copy_path: None, id, server, method: "POST".into(),
+            app.settings.pending.push(PendingWrite { import_existing: false, local_copy_path: None, id, server, method: "POST".into(),
                 path: "/v1/tasks".into(), body: body.clone(), label: "Intent".into() });
         }
         app.online = false;
@@ -4962,7 +5030,7 @@ mod remembered_connection_tests {
         assert!(app.pending_credential.is_none());
         assert!(!app.connecting);
         assert_eq!(app.error.as_deref(), Some("HTTP 401"));
-        assert!(matches!(app.dialog, Some(Dialog::Onboarding)));
+        assert!(matches!(&app.dialog, Some(Dialog::Connection { server, .. }) if server == "https://remote.example"));
         assert!(app.gui_log.iter().any(|(_, level, line)| *level == Severity::Error && line.contains("HTTP 401")));
     }
 

@@ -21,14 +21,10 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
       }
       const {nativePlugin} = await import(pathToFileURL(path.join(directory,"native-runtime.js")).href)
       const {Effect,Stream,Deferred,Schema,SchemaRepresentation,JsonSchema} = await module("effect/dist/index.js")
+      const {FetchHttpClient}=await module("effect/dist/http/index.js")
       const codec = schema => Schema.make(SchemaRepresentation.fromJsonSchemaDocument(
         JsonSchema.fromSchemaDraft2020_12(schema)).ast)
-      const {HttpClient,HttpClientResponse,FetchHttpClient} = await module("effect/dist/http/index.js")
       const Providers = await module("@opencode/core/dist/provider.js")
-      const Credentials = await module("@opencode/core/dist/credential.js")
-      const Config = await module("@opencode/core/dist/config.js")
-      const Bus = await module("@opencode/core/dist/bus.js")
-      const Cache = await module("@opencode/core/dist/shared-cache.js")
       const {Model} = await module("@opencode/schema/dist/model.js")
       const id = "factory-test-account"
       const modelID = providerID === "ollama" ? "local" : "gpt-6.2-sol"
@@ -38,7 +34,7 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
       const template = {provider:{id:providerID,name:providerID,activation:"enabled",package:base.package},
         models:new Map([[modelID,base]])}
       const transforms = [], hooks = []
-      let records, handlers, ready, discoveries = 0, requiredCacheKeys = 0
+      let records, handlers, ready, discoveries = 0, requiredCacheKeys = 0, phase="initial"
       const cacheKeys = []
       const rebuild = () => {
         records = new Map([[providerID,structuredClone(template)]])
@@ -65,12 +61,12 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
       const registration = callback => Effect.acquireRelease(Effect.sync(() => {
         transforms.push(callback)
         rebuild()
-        return {dispose:() => Effect.sync(() => {
+        return {dispose:Effect.sync(() => {
           const index=transforms.indexOf(callback)
           if (index >= 0) transforms.splice(index,1)
           rebuild()
         })}
-      }),registration => registration.dispose())
+      }),registration => registration.dispose)
       const credential = providerID === "github-copilot"
         ? {type:"oauth",refresh:"github-device-token",access:"github-device-token",expires:0,metadata:{}}
         : {type:"key",key:providerID === "ollama" ? "" : "account-key"}
@@ -82,7 +78,7 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
         },reload:() => Effect.void},
         provider:{
           transform:registration,
-          get:({providerID}) => Effect.succeed(records.get(providerID)?.provider),
+          get:({providerID}) => Effect.succeed({data:records.get(providerID)?.provider}),
           reload:() => Effect.gen(function* () {
             rebuild()
             const model = records.get(id)?.models.get(modelID)
@@ -92,19 +88,19 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
           }),
         },
         model:{
-          list:() => Effect.succeed([...records.values()].flatMap(item =>
-            [...item.models.values()].map(model => ({...model,settings:{...item.provider.settings,...model.settings}})))),
-          transform:() => Effect.succeed({dispose:() => Effect.void}),
+          list:() => Effect.succeed({data:[...records.values()].flatMap(item =>
+            [...item.models.values()].map(model => ({...model,settings:{...item.provider.settings,...model.settings}})))}),
+          transform:() => Effect.succeed({dispose:Effect.void}),
         },
         session:{
           hook:(name,callback,options) => Effect.acquireRelease(Effect.sync(() => {
             const hook={name,callback,options}
             hooks.push(hook)
-            return {dispose:() => Effect.sync(() => {
+            return {dispose:Effect.sync(() => {
               const index=hooks.indexOf(hook)
               if (index >= 0) hooks.splice(index,1)
             })}
-          }),registration => registration.dispose()),
+          }),registration => registration.dispose),
           get:({sessionID}) => Effect.succeed({id:sessionID,parentID:"parent-session"}),
         },
         event:{subscribe:() => Stream.never},
@@ -114,17 +110,9 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
               Effect.flatMap(handler),
               Effect.flatMap(Schema.decodeUnknownEffect(codec(definition.methods[name].output))),
             )]))
-          return {dispose:() => Effect.void}
+          return {dispose:Effect.void}
         })},
       }
-      const client = HttpClient.make(request => {
-        discoveries++
-        const details = {format:"gguf",family:"llama",parameter_size:"8b",quantization_level:"Q4"}
-        const body = request.url.endsWith("/api/tags") ? {models:[{name:"local",model:"local",
-          modified_at:"2026-01-01",size:1,digest:"digest",details}]} :
-          {details,capabilities:["completion","tools","vision"],model_info:{"llama.context_length":131072}}
-        return Effect.succeed(HttpClientResponse.fromWeb(request,Response.json(body)))
-      })
       const remote = new Map([[modelID,{id:modelID,name:modelID,version:"1",model_picker_enabled:true,
         capabilities:{family:"gpt",limits:{max_context_window_tokens:131072,
           max_prompt_tokens:120000,max_output_tokens:32000},supports:{tool_calls:true}},
@@ -186,6 +174,7 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
           assert.equal(http.request.headers.get("Copilot-Vision-Request"),"true")
           assert.equal(http.request.headers.get("x-initiator"),"agent")
           const previousKeys = new Set(cacheKeys)
+          phase="rebind"
           ready = yield* Deferred.make()
           requiredCacheKeys = cacheKeys.length + 2
           credential.refresh = "second-account-token"
@@ -203,22 +192,42 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
         else if (providerID === "anthropic") assert.equal(headers.get("x-api-key"),"account-key")
         else if (providerID !== "ollama") assert.equal(headers.get("authorization"),"Bearer account-key")
       }).pipe(
-        Effect.provideService(Providers.Service,{get:providerID => Effect.succeed(records.get(providerID)?.provider)}),
-        Effect.provideService(Credentials.Service,{}),
-        Effect.provideService(Config.Service,{}),
-        Effect.provideService(Bus.Service,{subscribe:() => Stream.empty}),
-        Effect.provideService(Cache.Service,{get:input => Effect.sync(() => {
-          cacheKeys.push(input.key)
-          return input.key.startsWith("github-copilot-endpoint:") ? "https://api.githubcopilot.com" : remote
-        })}),
-        Effect.provideService(HttpClient.HttpClient,client),
-        Effect.provideService(FetchHttpClient.Fetch,() => {throw new Error("Unexpected native fetch")}),
+        Effect.provideService(FetchHttpClient.Fetch,(input,init)=>globalThis.fetch(input,init)),
         Effect.scoped,
       )
-      // The optional LiteLLM metadata endpoint must not access the network.
+      // Match the real external plugin host: Scope only, no private Core
+      // services. Intercept discovery HTTP itself, not the native service API.
       const originalFetch = globalThis.fetch
-      globalThis.fetch = async () => new Response("",{status:403})
-      try { await Effect.runPromise(program) } finally { globalThis.fetch=originalFetch }
+      globalThis.fetch = async (input,init) => {
+        const url=String(input instanceof Request ? input.url : input)
+        const headers=new Headers(init?.headers ?? (input instanceof Request ? input.headers : {}))
+        if (url.endsWith("/model/info")) return new Response("",{status:403})
+        if (url.endsWith("/user")) {
+          cacheKeys.push(`${url}:${headers.get("authorization")}`)
+          return Response.json({endpoints:{api:"https://api.githubcopilot.com"}})
+        }
+        if (url.endsWith("/models")) {
+          cacheKeys.push(`${url}:${headers.get("authorization")}`)
+          return Response.json({data:[...remote.values()]})
+        }
+        const details={format:"gguf",family:"llama",parameter_size:"8b",quantization_level:"Q4"}
+        if (url.endsWith("/api/tags")) {
+          discoveries++
+          return Response.json({models:[{name:"local",model:"local",modified_at:"2026-01-01",
+            size:1,digest:"digest",details}]})
+        }
+        if (url.endsWith("/api/show")) {
+          discoveries++
+          return Response.json({details,capabilities:["completion","tools","vision"],
+            model_info:{"llama.context_length":131072}})
+        }
+        throw new Error("Unexpected test HTTP destination")
+      }
+      try { await Effect.runPromise(program) } catch(error) {
+        console.error("Native test diagnostics",{providerID,phase,discoveries,discoveryReads:cacheKeys.length,
+          model:records.get(id)?.models.get(modelID)?.limit})
+        throw error
+      } finally { globalThis.fetch=originalFetch }
     } finally { await rm(directory,{recursive:true,force:true}) }
   })
 }

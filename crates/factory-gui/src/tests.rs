@@ -3236,11 +3236,12 @@ fn healthy_local_factory_stays_accessible_when_its_runner_fails() {
 }
 
 #[test]
-fn onboarding_appears_on_offline_start_even_with_a_factory_address() {
+fn startup_only_shows_the_factory_choice_without_a_saved_or_explicit_address() {
     for server in ["", crate::persistence::LOCAL_FACTORY_URL, "https://factory.example"] {
         let ctx = egui::Context::default();
         let mut app = App::new(&ctx, server.into(), None, None);
-        assert!(matches!(app.dialog, Some(Dialog::Onboarding)), "{server}");
+        assert_eq!(matches!(app.dialog, Some(Dialog::Onboarding)), server.is_empty(), "{server}");
+        if !server.is_empty() { assert!(matches!(app.dialog, Some(Dialog::Connection { .. }))); }
         assert!(!app.connection_active());
         for _ in 0..3 {
             let _ = ctx.run(egui::RawInput {
@@ -3250,7 +3251,7 @@ fn onboarding_appears_on_offline_start_even_with_a_factory_address() {
                 app.draw_shell(ctx);
                 app.draw_dialog(ctx);
             });
-            assert!(matches!(app.dialog, Some(Dialog::Onboarding)), "{server}");
+            assert_eq!(matches!(app.dialog, Some(Dialog::Onboarding)), server.is_empty(), "{server}");
         }
     }
 }
@@ -3440,7 +3441,7 @@ fn local_factory_progress_renders_real_checks_failure_and_retry_without_services
 }
 
 #[test]
-fn local_factory_result_stays_open_until_clicked_including_runner_failures() {
+fn local_factory_success_closes_automatically_but_runner_failures_require_acknowledgement() {
     use crate::local_startup::{Progress, Step};
     for warning in [None, Some("Runtime path must be owned by this user and private: local".to_owned())] {
         let mut app = fixture();
@@ -3462,8 +3463,13 @@ fn local_factory_result_stays_open_until_clicked_including_runner_failures() {
         let mut output = egui::FullOutput::default();
         for _ in 0..4 {
             output = render(&mut app, vec![]);
-            assert!(matches!(app.dialog, Some(Dialog::LocalFactory)));
+            if warning.is_none() {
+                assert!(app.dialog.is_none());
+            } else {
+                assert!(matches!(app.dialog, Some(Dialog::LocalFactory)));
+            }
         }
+        if warning.is_none() { continue; }
         if let Some(warning) = warning {
             let mut text = vec![];
             for entry in output.shapes { shape_text(&entry.shape, &mut text); }
@@ -3491,6 +3497,7 @@ fn local_factory_result_footer_stays_close_to_the_list_on_every_frame() {
         app.local_startup = Some(Progress {
             current: Step::Connection,
             connected_at: Some(std::time::Instant::now()),
+            runner_warning: Some("Runner failed to start".into()),
             ..Default::default()
         });
         app.dialog = Some(Dialog::LocalFactory);
@@ -3558,6 +3565,44 @@ fn factory_dialogs_keep_the_selected_tile_artwork_in_the_header() {
             }
         }
     }
+}
+
+#[test]
+fn local_copy_waiting_is_not_an_error_and_recovery_clears_only_its_own_toast() {
+    use crate::{app::ToastKind, backend::Event};
+    use factory_protocol::project_sync::{TargetPhase, TargetReport};
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let other = ProjectId::new();
+    let report = |phase| TargetReport {
+        name: "Desktop".into(), path: "/local/copy".into(),
+        commit: (phase == TargetPhase::Current).then(|| "a".repeat(40)), phase,
+    };
+    app.backend.emit_for_test(Event::LocalTarget(project, report(TargetPhase::Waiting)));
+    app.receive();
+    assert!(app.notices.is_empty());
+    app.notice_error("Unrelated error");
+    app.backend.emit_for_test(Event::LocalTarget(project, report(TargetPhase::Unavailable)));
+    app.backend.emit_for_test(Event::LocalTarget(other, report(TargetPhase::Unavailable)));
+    app.receive();
+    assert_eq!(app.notices.iter().filter(|toast| toast.2 == ToastKind::Error).count(), 3);
+    // Retry updates must not repeat the same failure on every background pass.
+    app.backend.emit_for_test(Event::LocalTarget(project, report(TargetPhase::Syncing)));
+    app.backend.emit_for_test(Event::LocalTarget(project, report(TargetPhase::Unavailable)));
+    app.receive();
+    assert_eq!(app.notices.len(), 3);
+    app.backend.emit_for_test(Event::LocalTarget(project, report(TargetPhase::Current)));
+    app.receive();
+    assert_eq!(app.notices.len(), 2);
+    assert!(app.notices.iter().any(|toast| toast.0 == "Unrelated error"));
+    app.backend.emit_for_test(Event::LocalTarget(other, report(TargetPhase::Current)));
+    app.receive();
+    assert_eq!(app.notices.len(), 1);
+    assert_eq!(app.notices[0].0, "Unrelated error");
+    // A later new failure is reported again after recovery.
+    app.backend.emit_for_test(Event::LocalTarget(project, report(TargetPhase::Unavailable)));
+    app.receive();
+    assert_eq!(app.notices.len(), 2);
 }
 
 #[test]
@@ -5312,6 +5357,90 @@ fn orchestrator_archive_button_moves_only_project_failures_independent_of_search
 }
 
 #[test]
+fn project_choice_uses_two_square_tiles_without_explanatory_text() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        let mut app = fixture();
+        app.project_editor(None);
+        let ctx = app.backend.context().clone();
+        for _ in 0..3 {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            }, |ctx| { app.draw_dialog(ctx); });
+            let new = ctx.data_mut(|data| data.get_temp::<egui::Rect>(
+                egui::Id::new("test-project-kind-new"))).unwrap();
+            let import = ctx.data_mut(|data| data.get_temp::<(egui::Rect, bool)>(
+                egui::Id::new("test-project-kind-import"))).unwrap().0;
+            assert!((new.width() - new.height()).abs() <= 1.0, "{new:?}");
+            assert!((import.width() - import.height()).abs() <= 1.0, "{import:?}");
+            assert!((new.size() - import.size()).length() <= 1.0);
+            assert!((new.top() - import.top()).abs() <= 1.0);
+            assert!((import.left() - new.right() - 16.0).abs() <= 1.0);
+            for shape in &output.shapes {
+                if let egui::epaint::Shape::Text(text) = &shape.shape {
+                    assert!(!text.galley.job.text.contains("Wie möchtest"));
+                    assert!(!text.galley.job.text.contains("Mit einem leeren"));
+                    assert!(!text.galley.job.text.contains("Einen vorhandenen"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn project_import_choice_picks_a_folder_and_skips_the_local_copy_step() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("existing.txt"), "keep").unwrap();
+    let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(
+        factory_protocol::project_sync::TARGETS_CAPABILITY.into());
+    app.project_editor(None);
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 650.0))),
+        events, ..Default::default()
+    }, |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let (pick, enabled) = ctx.data_mut(|data| data.get_temp::<(egui::Rect, bool)>(
+        egui::Id::new("test-project-kind-import"))).unwrap();
+    assert!(enabled);
+    let _ = render(&mut app, click_events(pick.center()));
+    let Dialog::Form(form) = app.dialog.as_mut().unwrap() else { unreachable!() };
+    assert_eq!(form.body["_create_kind"], "import_pick");
+    form.complete_project_import_picker(None);
+    let _ = render(&mut app, vec![]);
+    let Dialog::Form(form) = app.dialog.as_mut().unwrap() else { unreachable!() };
+    assert!(form.body["_create_kind"].is_null(), "Cancelling must return to the choice");
+    form.body["_create_kind"] = json!("import_pick");
+    form.complete_project_import_picker(Some(directory.path().to_str().unwrap().into()));
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let Dialog::Form(form) = app.dialog.as_mut().unwrap() else { unreachable!() };
+    assert_eq!(form.body["_create_kind"], "import");
+    assert!(!form.body["name"].as_str().unwrap().is_empty());
+    form.body["name"] = json!("Imported project");
+    form.body["key"] = json!("IMP");
+    for _ in 0..2 { let _ = render(&mut app, vec![]); }
+    let (forward, enabled) = ctx.data_mut(|data| data.get_temp::<(egui::Rect, bool)>(
+        egui::Id::new("test-project-create-forward"))).unwrap();
+    assert!(enabled);
+    let _ = render(&mut app, click_events(forward.center()));
+    let request = app.settings.pending.iter().find(|request| request.path == "/v1/projects").unwrap().clone();
+    assert!(request.import_existing);
+    assert_eq!(request.local_copy_path.as_deref(), directory.path().to_str());
+    assert!(request.body.get("_create_kind").is_none());
+    assert!(!directory.path().join(".git").exists(), "Do not mutate folders before Factory confirmation");
+    app.dialog = None;
+    app.settings = serde_json::from_slice(&serde_json::to_vec(&app.settings).unwrap()).unwrap();
+    let mut project = app.snapshot.as_ref().unwrap().projects[0].clone();
+    project.id = ProjectId::new();
+    app.backend.emit_for_test(crate::backend::Event::Request(request.id, Ok(json!(project))));
+    app.receive();
+    let copy = app.settings.local_copies.iter().find(|copy| copy.project == project.id).unwrap();
+    assert!(copy.import_existing);
+    assert_eq!(copy.path, directory.path().to_str().unwrap());
+}
+
+#[test]
 fn project_creation_wizard_sends_only_after_both_steps_and_retains_the_local_copy_receipt() {
     for with_copy in [false, true] {
         let directory = tempfile::tempdir().unwrap();
@@ -5321,6 +5450,7 @@ fn project_creation_wizard_sends_only_after_both_steps_and_retains_the_local_cop
             factory_protocol::project_sync::TARGETS_CAPABILITY.into());
         app.project_editor(None);
         let Dialog::Form(form) = app.dialog.as_mut().unwrap() else { unreachable!() };
+        form.body["_create_kind"] = json!("new");
         form.body["name"] = json!("My project");
         form.body["key"] = json!("mine");
         form.body["runner_mapping"] = json!(ProjectRunnerMapping::Runner(RunnerId::new()));
@@ -5389,6 +5519,7 @@ fn project_creation_copy_choice_changes_height_without_separating_the_actions() 
         factory_protocol::project_sync::TARGETS_CAPABILITY.into());
     app.project_editor(None);
     let Dialog::Form(form) = app.dialog.as_mut().unwrap() else { unreachable!() };
+    form.body["_create_kind"] = json!("new");
     form.body["name"] = json!("My project");
     form.body["_create_step"] = json!(1);
     let modal_id = egui::Id::new(("factory-form", form.id));
@@ -5424,6 +5555,10 @@ fn project_create_and_edit_render_basic_fields_and_automatic_runner_default() {
     for (project, scale) in [(None, 2.0), (app.project().cloned(), 1.0)] {
         app.project_editor(project.as_ref());
         let mut dialog = app.dialog.take().unwrap();
+        if project.is_none() {
+            let Dialog::Form(form) = &mut dialog else { unreachable!() };
+            form.body["_create_kind"] = json!("new");
+        }
         let Dialog::Form(form) = &dialog else { unreachable!() };
         let modal_id = egui::Id::new(("factory-form", form.id));
         let mut output = None;
@@ -8560,6 +8695,7 @@ fn read_only_task_dialog_preserves_private_drafts_and_journal_and_rejects_drops(
     }
     local.persist_drafts(&mut app);
     app.settings.pending.push(crate::persistence::PendingWrite {
+        import_existing: false,
         local_copy_path: None,
         id: 77,
         server: app.server.clone(),
@@ -9999,13 +10135,13 @@ fn pages_keep_the_breadcrumb_without_repeating_the_page_heading() {
 }
 
 #[test]
-fn overview_opens_the_project_integrator_from_the_right_of_the_breadcrumb() {
+fn overview_header_has_no_integrator_action() {
     use factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY;
 
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
         let mut app = fixture();
         app.settings.page = Page::Overview;
-        let project = app.settings.project.unwrap();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(FACTORY_MERGER_CAPABILITY.into());
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -10016,34 +10152,18 @@ fn overview_opens_the_project_integrator_from_the_right_of_the_breadcrumb() {
         draw(&mut app, vec![]);
         let output = draw(&mut app, vec![]);
         let header = rect("test-page-header");
-        let action = rect("test-open-project-merger");
-        assert!(header.contains_rect(action));
-        assert!((header.right() - action.right() - 22.0).abs() < 1.0);
         let title = format!("Projekt 界  ›  {}", Page::Overview.title());
         let breadcrumb = output.shapes.iter().find_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.job.text == title => Some(t.galley.rect.translate(t.pos.to_vec2())),
             _ => None,
         }).expect("overview breadcrumb");
-        assert!(header.contains_rect(breadcrumb) && breadcrumb.right() < action.left());
-        assert!((breadcrumb.center().y - action.center().y).abs() < 2.0);
-        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
-            if action.contains(t.pos) && t.galley.job.text == crate::tr!("Integrator öffnen"))));
-
-        draw(&mut app, click_events(action.center()));
-        assert_eq!(app.active_tab, 0, "Older factories cannot open the Integrator");
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(FACTORY_MERGER_CAPABILITY.into());
-        app.online = false;
-        app.connecting = true;
-        draw(&mut app, vec![]);
-        draw(&mut app, click_events(rect("test-open-project-merger").center()));
-        assert_eq!(app.active_tab, 0, "Connecting clients cannot open the Integrator");
-        app.online = true;
-        app.connecting = false;
-        draw(&mut app, vec![]);
-        draw(&mut app, click_events(rect("test-open-project-merger").center()));
-        assert!(app.active_tab > 0);
-        assert!(app.tabs[app.active_tab - 1].merger);
-        assert_eq!(app.tabs[app.active_tab - 1].project, project);
+        assert!(header.contains_rect(breadcrumb));
+        let mut text = vec![];
+        for shape in &output.shapes {
+            shape_text(&shape.shape, &mut text);
+        }
+        assert!(!text.iter().any(|text| text == crate::tr!("Integrator öffnen")));
+        assert_eq!(app.active_tab, 0);
     }
 }
 

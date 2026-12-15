@@ -10,12 +10,16 @@ export async function registerNativeAuth(ctx, Rpc, {
   }, required: ["type", "id", "label", "method"], additionalProperties: false }
   const definition = Rpc.define({
     id: "yoloforge.native-auth",
-    methods: { resolve: {
+    methods: { ready: {
+      input: {type:"object",additionalProperties:false},
+      output: {type:"object",properties:{ready:{const:true}},required:["ready"],additionalProperties:false},
+    }, resolve: {
       input: { type: "object", properties: {
         connection: connectionSchema,
         providerID: {type:"string"},
         endpoint: {type:"string"},
-        models: {type:"array",items:{type:"string"}},
+         models: {type:"array",items:{type:"string"}},
+        authorizationOnly: {type:"boolean"},
       }, required: ["connection"], additionalProperties: false },
       output: { type: "object" },
     }, bind: {
@@ -61,7 +65,10 @@ export async function registerNativeAuth(ctx, Rpc, {
       for (const key of Object.keys(copy.headers ?? {})) {
         if (/authorization|api[-_]?key|cookie/iu.test(key)) delete copy.headers[key]
       }
-      return copy
+      // Native model objects contain optional fields set to undefined.
+      // RPC validates JSON before transport serialization, so omit those
+      // fields here rather than letting a valid login fail output validation.
+      return JSON.parse(JSON.stringify(copy))
     }
     return {credential:grant,models:inventory.models.map(clean),
       ...inventory.provider ? {provider:clean(inventory.provider)} : {}}
@@ -70,7 +77,8 @@ export async function registerNativeAuth(ctx, Rpc, {
     for (const binding of bindings.values()) editor.add(binding.definition)
   })
   await ctx.rpc.register(definition, {
-    resolve:input => resolve(input),
+    ready:() => ({ready:true}),
+    resolve:({authorizationOnly = false,...input}) => resolve(input,authorizationOnly),
     bind: async ({ access, connection, providerID = "openai", endpoint }) => {
       const signature = JSON.stringify({access,connection,providerID,endpoint})
       if (bindings.get(access.id)?.signature === signature && bindings.get(access.id)?.ready) return {}

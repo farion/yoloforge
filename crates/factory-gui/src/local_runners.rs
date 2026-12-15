@@ -965,6 +965,7 @@ fn incompatible_registration(error: &anyhow::Error) -> bool {
 }
 
 /// Register the original local-Factory runner in the same durable catalog.
+#[cfg(not(test))]
 pub async fn ensure_builtin(client: &FactoryClient, server: &str, root: &Path) -> Result<()> {
     let dir = config_dir()?;
     let _lock = lock(&dir)?;

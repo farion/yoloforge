@@ -136,6 +136,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean online, connecting, internetRoute;
     private final ReleaseFailureNotices releaseNotices=new ReleaseFailureNotices();
     private LinearLayout connectionMenuRow;
+    private LinearLayout providerUsageMenuRows;
+    private JSONArray providerUsageRows=new JSONArray();
+    private boolean providerUsageLoading;
+    private String providerUsageError;
+    private long providerUsagePolled,providerUsageRequest;
     private ConnectionDetailsView connectionView;
     private InfrastructureView infrastructureView;
     private final Infrastructure.Observations infrastructureObservations=new Infrastructure.Observations();
@@ -350,7 +355,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 boolean changed=result!=online;
                 boolean restored=result&&wasConnected;
                 internetRoute=viaInternet;setOnline(result,!result,reason);
-                if(result)refreshProjectSync();
+                if(result){refreshProjectSync();refreshProviderUsage();}
                 if(changed){
                     String notice=result?(restored?"Wieder mit Factory verbunden.":"Verbindung zur Factory hergestellt.")
                             :"Factory nicht erreichbar.";
@@ -427,6 +432,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private String nodeStatus(){return viaInternet()?"Online über Internet":online?"Online":connecting?"Verbindung wird aufgebaut …":"Nicht verbunden";}
     private int connectionColor(){return online?GREEN:connecting?BLUE:MUTED;}
     private void renderConnectionState(){
+        renderProviderUsage();
         if(connectionMenuRow!=null){
             String status=connectionStatus();
             connectionMenuRow.setContentDescription(status);
@@ -657,14 +663,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             actionAvailability(releasesMenuRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Releases");
             releaseMenuRunning=false;
         }
-        if(project!=null){
-            navigationRow(rows,R.drawable.ic_terminal_window,"Integrator öffnen",false,0,PURPLE,()->{
-                closeFlyout();projectMerger(project.optString("id"));
-            });
-            navigationRow(rows,R.drawable.ic_gear,"Projekt-Engineer öffnen",false,0,()->{
-                closeFlyout();openProjectEngineer(project.optString("id"));
-            });
-        }
             syncMenuRow=navigationRow(rows,R.drawable.ic_arrow_clockwise,"Synchronisierung",selectedSection==Section.SYNC,0,AMBER,this::projectSync);
             actionAvailability(syncMenuRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Synchronisierung");
             syncIndicator=new ImageView(this);
@@ -675,6 +673,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         sectionLabel(rows,"FACTORY");
         navigationRow(rows,R.drawable.ic_hard_drives,"Infrastructure",selectedSection==Section.INFRASTRUCTURE,0,this::infrastructure);
         navigationRow(rows,R.drawable.ic_chart_line,"Log",selectedSection==Section.LOG,0,this::showLog);
+        View providerSpace=new View(this);rows.addView(providerSpace,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
+        sectionLabel(rows,"AI Provider");
+        providerUsageMenuRows=new LinearLayout(this);providerUsageMenuRows.setOrientation(LinearLayout.VERTICAL);
+        rows.addView(providerUsageMenuRows,new LinearLayout.LayoutParams(-1,-2));
+        renderProviderUsage();refreshProviderUsage();
         View appSpace=new View(this);rows.addView(appSpace,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"APP");
         navigationRow(rows,R.drawable.ic_gear,"App-Einstellungen",false,0,this::appSettings);
@@ -688,6 +691,47 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         button.setOnClickListener(v->{closeFlyout();action.run();});
         row.addView(button,new LinearLayout.LayoutParams(dp(88),dp(44)));
         actionAvailability(button,blocked,label);
+    }
+
+    private void refreshProviderUsage(){
+        long interval=30000;
+        for(JSONObject row:records(providerUsageRows))if(row.isNull("issue")&&row.isNull("checked_unix_ms")
+            ||"request_failed".equals(row.optString("issue"))||"authentication_required".equals(row.optString("issue"))){interval=2000;break;}
+        if(providerUsageError!=null)interval=2000;
+        if(!online||providerUsageLoading||android.os.SystemClock.elapsedRealtime()-providerUsagePolled<interval&&providerUsagePolled!=0)return;
+        providerUsageLoading=true;
+        renderProviderUsage();
+        long request=++providerUsageRequest;
+        int watch=connectionWatch;
+        worker.execute(()->{
+            ProviderUsage.Read observed=ProviderUsage.read(path->api().requestJson("GET",path,null));
+            ui(()->{
+                if(request!=providerUsageRequest)return;
+                providerUsageLoading=false;
+                if(watch!=connectionWatch)return;
+                providerUsagePolled=android.os.SystemClock.elapsedRealtime();
+                providerUsageError=observed.error();
+                if(observed.rows()!=null)providerUsageRows=observed.rows();
+                else for(JSONObject row:records(providerUsageRows))try{
+                    row.put("windows",new JSONArray()).put("issue","request_failed");
+                }catch(Exception ignored){}
+                renderProviderUsage();
+            });
+        });
+    }
+    private void renderProviderUsage(){
+        if(providerUsageMenuRows==null)return;
+        providerUsageMenuRows.removeAllViews();
+        for(JSONObject row:records(providerUsageRows))providerUsageMenuRows.addView(
+            ProviderUsageView.row(this,row,online,providerUsageError),new LinearLayout.LayoutParams(-1,-2));
+        if(providerUsageRows.length()==0){
+            TextView empty=new TextView(this);empty.setTextColor(MUTED);empty.setTextSize(12);
+            empty.setText(!online?"Keine Verbindung zur Factory.":providerUsageLoading||providerUsagePolled==0
+                ?"Provider werden geladen …":providerUsageError!=null
+                ?"Provider konnten nicht geladen werden. Wird automatisch erneut versucht.":"Keine aktiven Provider");
+            if(providerUsageError!=null)empty.setTooltipText(providerUsageError);
+            providerUsageMenuRows.addView(empty);
+        }
     }
     private void renderIntentsMenu(JSONObject navigation){
         if(draftIntentsMenuBadge==null)return;
@@ -915,7 +959,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return edit;
     }
     void projectEditor(JSONObject project){
-        if(project==null){projectCreateWizard(false);return;}
+        if(project==null){projectAddChoice();return;}
         if(project!=null&&project.optBoolean("_metadata")){
             loadProjectDetail(project,this::projectEditor);return;
         }
@@ -956,6 +1000,36 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!create)button("Werte und Secrets",()->projectValues(project));
     }
 
+    private void projectAddChoice(){
+        screen("Projekt hinzufügen",this::returnToProjectMenu,null);
+        LinearLayout choices=new LinearLayout(this);choices.setOrientation(LinearLayout.HORIZONTAL);
+        page.addView(choices,new LinearLayout.LayoutParams(-1,-2));
+        Button create=FactoryStyle.button(this,"Neues Projekt",true);
+        projectChoiceIcon(create,R.drawable.ic_plus);
+        LinearLayout.LayoutParams createLayout=new LinearLayout.LayoutParams(0,0,1);createLayout.rightMargin=dp(16);
+        choices.addView(create,createLayout);
+        create.setOnClickListener(v->projectCreateWizard(false));
+        Button importFolder=FactoryStyle.button(this,"Lokalen Ordner importieren",false);
+        projectChoiceIcon(importFolder,R.drawable.ic_folder_simple);
+        choices.addView(importFolder,new LinearLayout.LayoutParams(0,0,1));
+        choices.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
+            int side=Math.max(0,(right-left-dp(16))/2);
+            for(Button tile:new Button[]{create,importFolder}){
+                if(tile.getLayoutParams().height!=side){tile.getLayoutParams().height=side;tile.requestLayout();}
+            }
+        });
+        actionAvailability(importFolder,"Ein lokaler Ordnerimport benötigt Git und den lokalen Sync der Desktop-GUI.","Lokalen Ordner importieren");
+    }
+
+    private void projectChoiceIcon(Button button,int resource){
+        android.graphics.drawable.Drawable icon=getDrawable(resource).mutate();
+        icon.setTint(TEXT);
+        icon.setBounds(0,0,dp(36),dp(36));
+        button.setCompoundDrawables(null,icon,null,null);
+        button.setCompoundDrawablePadding(dp(16));
+        button.setGravity(Gravity.CENTER);
+    }
+
     private void projectCreateWizard(boolean second){
         final String server;
         try{server=api().base;}catch(Exception failure){toast("Bitte zuerst anmelden.");return;}
@@ -963,7 +1037,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             projectCreateDraft=new JSONObject();projectCreateServer=server;
         }
         final JSONObject draft=projectCreateDraft;
-        screen("Neues Projekt",second?()->projectCreateWizard(false):this::returnToProjectMenu,null);
+        screen("Neues Projekt",second?()->projectCreateWizard(false):this::projectAddChoice,null);
         if(!second){
             EditText name=projectField("Name","Name des Projekts",draft.optString("name"));
             EditText key=projectField("Projektkürzel","Leer lassen für ein automatisches Kürzel",draft.optString("key"));
@@ -1456,6 +1530,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void login(){login("");}
     private void resetSignInState() {
+        providerUsageRows=new JSONArray();providerUsageLoading=false;providerUsageError=null;providerUsagePolled=0;providerUsageRequest++;
         stopSnapshotEvents();
         synchronized(this){activeApi=null;activeApiBase=null;activeApiToken=null;}
         connectionWatch++;
@@ -2901,6 +2976,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         if(!scopedView("overview","","",false,"active",()->overview(reopenMenu)))return;
         LinearLayout header=sectionScreen("Overview",false,find("projects",projectId));
+        projectEngineerHeader(header,true);
         if(reopenMenu)frame.post(()->{if("Overview".equals(screenTitle))openFlyout();});
         int count=OVERVIEW_STAGES.length;
         OverviewLane[] lanes=new OverviewLane[count];
@@ -3800,10 +3876,29 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         iconButton(header,R.drawable.ic_x,getString(R.string.factory_close_log),dialog::dismiss);
         dialog.setOnShowListener(d->sizeOutputDialog(dialog));dialog.show();
     }
+    private void projectEngineerHeader(LinearLayout header,boolean questions){
+        String project=projectId;
+        LinearLayout actions=new LinearLayout(this);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        if(questions)actions.addView(label(this,"Fragen oder Probleme?",12,MUTED));
+        Button engineer=FactoryStyle.button(this,"Project Engineer",false);
+        android.graphics.drawable.Drawable agentIcon=getDrawable(R.drawable.ic_pulse).mutate();
+        agentIcon.setTint(TEXT);
+        agentIcon.setBounds(0,0,dp(18),dp(18));
+        engineer.setCompoundDrawables(agentIcon,null,null,null);
+        engineer.setCompoundDrawablePadding(dp(8));
+        engineer.setOnClickListener(v->openProjectEngineer(project));
+        actionAvailability(engineer,online?null:"Keine Verbindung zur Factory.","Project Engineer");
+        actions.addView(engineer);
+        header.addView(actions);
+    }
     private void releases(){
         if(showEmptyProjectPage())return;
-        section=Section.RELEASES;sectionScreen("Releases");
+        section=Section.RELEASES;
+        LinearLayout header=sectionScreen("Releases",true,find("projects",projectId));
         if(projectId==null){text("Projekt auswählen");return;}
+        projectEngineerHeader(header,false);
         releaseList=new LinearLayout(this);releaseList.setOrientation(LinearLayout.VERTICAL);
         addControl(page,releaseList,true);
         readRelease(releasesPath(projectId),data->renderReleases(data,false),data->renderReleases(data,true));
@@ -3852,7 +3947,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         sectionLabel(list,"Release-Verlauf");
         List<JSONObject> history=records(data.optJSONArray("history"));
-        if(history.isEmpty())emptyList(list,"Noch keine Releases.");
+        if(history.isEmpty()){
+            emptyList(list,"Noch keine Releases.");
+            TextView hint=label(this,"Bitte den Project Engineer, einen Release-Ablauf zu erstellen.",14,TEXT);
+            hint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            hint.setGravity(Gravity.CENTER);
+            list.addView(hint);
+        }
         for(JSONObject release:history){
             String status=ProjectRelease.status(release);
             int color=IntentFlow.pillColor(status);

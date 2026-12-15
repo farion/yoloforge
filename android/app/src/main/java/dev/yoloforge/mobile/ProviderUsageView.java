@@ -1,0 +1,49 @@
+package dev.yoloforge.mobile;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import org.json.JSONObject;
+
+final class ProviderUsageView {
+    static View row(Context context,JSONObject data,boolean online,String error){
+        long now=System.currentTimeMillis();
+        Double remaining=ProviderUsage.remaining(data,now,online);
+        LinearLayout row=new LinearLayout(context);row.setOrientation(LinearLayout.VERTICAL);
+        row.setMinimumHeight(FactoryStyle.dp(context,44));
+        int inset=FactoryStyle.dp(context,4);
+        row.setPadding(0,inset,0,inset);
+        LinearLayout labels=new LinearLayout(context);
+        TextView name=new TextView(context);name.setText(data.optString("name"));name.setTextColor(FactoryStyle.TEXT);
+        name.setTextSize(13);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        labels.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        TextView percent=new TextView(context);percent.setTextColor(FactoryStyle.MUTED);percent.setTextSize(12);
+        percent.setText(remaining==null?"—":String.format(java.util.Locale.getDefault(),"%.0f %%",remaining));
+        labels.addView(percent,new LinearLayout.LayoutParams(-2,-2));
+        row.addView(labels,new LinearLayout.LayoutParams(-1,-2));
+        View gap=new View(context);row.addView(gap,new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,8)));
+        row.addView(new Bar(context,remaining),new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,4)));
+        String details=ProviderUsage.details(data,online,now)+(error==null?"":"\n"+error);
+        row.setTooltipText(details);row.setContentDescription(details);
+        row.setOnClickListener(view->new android.app.AlertDialog.Builder(context)
+            .setTitle(data.optString("name")).setMessage(details).setPositiveButton("OK",null).show());
+        return row;
+    }
+    private static final class Bar extends View {
+        private final Double remaining;
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        Bar(Context context,Double remaining){super(context);this.remaining=remaining;}
+        @Override protected void onDraw(Canvas canvas){
+            float radius=getHeight()/2f;
+            paint.setColor(remaining==null?0xff656b76:0xff343b48);
+            canvas.drawRoundRect(0,0,getWidth(),getHeight(),radius,radius,paint);
+            if(remaining!=null&&remaining>0){
+                paint.setColor(remaining<=5?FactoryStyle.RED:remaining<=20?FactoryStyle.AMBER:FactoryStyle.GREEN);
+                canvas.drawRoundRect(0,0,getWidth()*remaining.floatValue()/100f,getHeight(),radius,radius,paint);
+            }
+        }
+    }
+}

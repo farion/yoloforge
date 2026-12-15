@@ -97,7 +97,7 @@ pub(crate) fn migrate_local_copy(app: &mut App) {
         let path=app.local_runners.iter().filter(|r|r.visible(&app.server))
             .find_map(|r|config.mirrors.get(&r.id).map(|m|m.path.clone()));
         if let Some(path)=path.filter(|p|!p.is_empty()) {
-            app.settings.local_copies.push(crate::persistence::LocalCopy {server:app.server.clone(),project,path});
+            app.settings.local_copies.push(crate::persistence::LocalCopy {import_existing: false,server:app.server.clone(),project,path});
         }
     }
     app.settings.local_copy_migrations.insert(key);
@@ -947,7 +947,7 @@ mod tests {
         let runner = snapshot.runners[0].id;
         let desktop = RequestId::new();
         app.backend.desktop_id = Some(desktop);
-        app.settings.local_copies.push(crate::persistence::LocalCopy { server: app.server.clone(), project, path: "/my/checkout".into() });
+        app.settings.local_copies.push(crate::persistence::LocalCopy { import_existing: false, server: app.server.clone(), project, path: "/my/checkout".into() });
         app.local_copy_status.insert(project, wire::TargetReport {
             name: "Laptop".into(), path: "/my/checkout".into(), commit: Some("b".repeat(40)), phase: wire::TargetPhase::Syncing,
         });
@@ -1071,6 +1071,7 @@ mod tests {
             let desktop=app.backend.desktop_id.unwrap_or_else(RequestId::new);
             app.backend.desktop_id=Some(desktop);
             app.settings.local_copies.push(crate::persistence::LocalCopy {
+                import_existing: false,
                 server:app.server.clone(),project,path:"/local/project".into(),
             });
             app.local_copy_status.insert(project,wire::TargetReport {
@@ -1219,6 +1220,7 @@ mod tests {
         let mut app = fixture();
         let project = app.settings.project.unwrap();
         app.settings.local_copies.push(crate::persistence::LocalCopy {
+            import_existing: false,
             server:format!("{}/", app.server.trim_end_matches('/')),project,path:"/checkout".into(),
         });
         assert_eq!(personal_status(&app, project).0, SyncBar::Technical);

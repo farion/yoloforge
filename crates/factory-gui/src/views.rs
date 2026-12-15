@@ -320,6 +320,7 @@ impl App {
     pub fn draw_shell(&mut self, ctx: &egui::Context) {
         self.session_attachment_target = None;
         crate::project_sync_view::poll_status(self, ctx);
+        crate::ai_providers::poll(self, ctx);
         crate::tab_activity::poll(self, ctx);
         if !self.online {
             self.enter_offline_mode();
@@ -561,7 +562,8 @@ impl App {
                                     self.set_page(page);
                                 }
                             }
-                            let version = egui::WidgetText::from(RichText::new(
+                             crate::ai_providers::menu(ui, self);
+                             let version = egui::WidgetText::from(RichText::new(
                                 concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")),
                              ).color(ui.visuals().hyperlink_color))
                             .into_galley(ui, None, ui.available_width(), egui::TextStyle::Body);
@@ -615,23 +617,22 @@ impl App {
                     } else { format!("{name}  ›  {}", page.title()) };
                     let breadcrumb = egui::Label::new(RichText::new(breadcrumb)
                         .size(design::PAGE_TITLE_FONT_SIZE)).truncate();
-                    let integrator = project.filter(|_| page == Page::Overview).map(|p| p.id)
-                        .zip(snapshot.as_deref());
+                    let engineer = project.filter(|_| matches!(page, Page::Overview | Page::Releases)).map(|p| p.id);
                     page_header_row(ui, |ui| {
-                        if let Some((project, snapshot)) = integrator {
-                            let blocked = design::offline(self.online).or((!server_supports(snapshot,
-                                factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY))
-                                .then_some(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren.")));
+                        if let Some(project) = engineer {
                             let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let open = design::button(ui, egui::Button::new(crate::tr!("Integrator öffnen")), blocked);
-                                // Give the breadcrumb only the width left by the action.
+                                let open = design::button(ui, egui::Button::new(format!("{}  {}", Page::ProjectActivity.icon(), crate::tr!("Project Engineer"))),
+                                    design::offline(self.online));
+                                if page == Page::Overview {
+                                    ui.label(crate::tr!("Fragen oder Probleme?"));
+                                }
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(breadcrumb));
                                 open
                             }).inner;
                             #[cfg(test)]
-                            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-open-project-merger"), open.rect));
+                            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-header-project-engineer"), open.rect));
                             if open.clicked() {
-                                crate::project_merger_view::open(self, project);
+                                crate::releases::open_engineer(self, project);
                             }
                         } else {
                             ui.add(breadcrumb);
@@ -1122,12 +1123,6 @@ impl App {
         ui.add_enabled_ui(project.is_some(),|ui| {
         let blocked = design::no_project(project.is_none());
         let settings=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekteinstellungen …"),false,None), blocked);
-        let merger=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Integrator öffnen"),false,None),
-            blocked.or(design::offline(self.online)).or(self.snapshot.as_ref().is_none_or(|s|
-                !server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY))
-                 .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
-        let engineer=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekt-Engineer öffnen"),false,None),
-            blocked.or(design::offline(self.online)));
         let local_copy = design::disabled_tooltip(
             design::navigation_row(ui, crate::tr!("Lokale Kopie"), false, None), blocked,
         );
@@ -1143,17 +1138,8 @@ impl App {
         ui.ctx().data_mut(|data| {
             data.insert_temp(egui::Id::new("test-project-menu-rows"), [create.rect, settings.rect, pause.rect, usage.rect, delete.rect]);
             data.insert_temp(egui::Id::new("test-project-menu-local-copy"), local_copy.rect);
-            data.insert_temp(egui::Id::new("test-project-menu-engineer"), engineer.rect);
         });
         let Some(p)=project else {return;};
-        if merger.clicked() {
-            crate::project_merger_view::open(self,p.id);
-            ui.close();
-        }
-        if engineer.clicked() {
-            crate::releases::open_engineer(self,p.id);
-            ui.close();
-        }
         if settings.clicked() {
             self.dialog=Some(Dialog::project_settings(p.id));
             ui.close();
@@ -2344,8 +2330,6 @@ impl App {
                 conversation::factory_order_block(ui, |ui| {
                     ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Integrator wird vorbereitet."));});
                 });
-            } else if self.tabs[index].merger_integration.is_none() {
-                ui.label(crate::tr!("Der Integrator ist bereit und startet bei einem Factory-Auftrag."));
             }
         } else if self.tabs[index].merger {
             crate::project_merger_view::blocker(ui,self,index);

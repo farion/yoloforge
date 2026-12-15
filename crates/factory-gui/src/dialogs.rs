@@ -690,6 +690,11 @@ impl Dialog {
             .into(),
             Self::TaskEditing { .. } | Self::TaskQueue(_) | Self::DirectFollowUp(_) => unreachable!("Task admission uses a window overlay"),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
+            Self::Form(form) if form.is_project_create() => match form.body["_create_kind"].as_str() {
+                Some("new") => crate::tr!("Neues Projekt"),
+                Some("import") => crate::tr!("Projekt importieren"),
+                _ => crate::tr!("Projekt hinzufügen"),
+            }.into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
             Self::SessionOptions(options) => options.kind.title().into(),
              Self::ProjectSettings(settings) => settings.title(app),
@@ -814,7 +819,8 @@ impl Dialog {
                   }
                   if matches!(self, Self::LocalFactory) {
                       let progress = app.local_startup.get_or_insert_with(Default::default);
-                      let has_actions = progress.error.is_some() || progress.connected_at.is_some();
+                       let has_actions = progress.error.is_some()
+                           || (progress.connected_at.is_some() && progress.runner_warning.is_some());
                       let _body = egui::ScrollArea::vertical().id_salt((modal_id, "local-startup"))
                           .animated(false)
                           .max_height((body_height - if has_actions { 72.0 } else { 0.0 }).max(0.0))
@@ -827,7 +833,7 @@ impl Dialog {
                       let (retry, finished) = if has_actions {
                           ui.separator();
                           design::dialog_footer(ui, |ui| progress.show_actions(ui))
-                      } else { (false, false) };
+                       } else { progress.show_actions(ui) };
                       if retry { app.start_local_factory(); close = true; }
                       else if finished { close = true; }
                       return;
@@ -1223,6 +1229,7 @@ fn show_local_copy(ui: &mut egui::Ui, app: &mut App, project: ProjectId, confirm
             if remove.clicked() {
                 app.settings.local_copies.retain(|c| c.server != app.server || c.project != project);
                 app.local_copy_status.remove(&project);
+                app.clear_local_copy_error(project);
                 app.backend.persist(app.settings.clone());
                 app.sync_details.refresh = true;
                 app.project_notice(ToastKind::Success, Some(project), crate::tr!("Zuordnung entfernt. Dateien bleiben erhalten."));
@@ -3131,7 +3138,12 @@ impl FormDialog {
             }
             return true;
         }
-        let second = self.body["_create_step"].as_u64().unwrap_or(0) == 1;
+        self.poll_project_import_folder(ui.ctx());
+        if !matches!(self.body["_create_kind"].as_str(), Some("new" | "import")) {
+            return self.show_project_create_choice(ui, app, height);
+        }
+        let importing = self.body["_create_kind"] == "import";
+        let second = !importing && self.body["_create_step"].as_u64().unwrap_or(0) == 1;
         let pending = self.request.is_some();
         let failure = self.request.and_then(|id| app.responses.get(&id))
             .and_then(|result| result.as_ref().err()).filter(|failure| !failure.uncertain)
@@ -3165,6 +3177,16 @@ impl FormDialog {
                             invalid = invalid.or(design::picking(self.folder_picker.is_some()));
                         }
                     } else {
+                        if importing {
+                            ui.label(egui::RichText::new(crate::tr!("Importordner")).strong());
+                            ui.add(egui::Label::new(self.body["_create_copy_path"].as_str().unwrap_or("")).wrap());
+                            ui.label(crate::tr!("Dieser Ordner wird automatisch deine lokale Kopie. Dateien und vorhandene Git-Historie werden übernommen; .gitignore wird beachtet."));
+                            if ui.button(crate::tr!("Anderen Ordner auswählen")).clicked() {
+                                self.body["_create_kind"] = json!("import_pick");
+                                self.open_project_folder_picker(ui.ctx());
+                            }
+                            ui.add_space(12.0);
+                        }
                         invalid = self.project_fields(ui, app);
                     }
                 });
@@ -3186,11 +3208,13 @@ impl FormDialog {
                 return (false, false, correct);
             }
             let blocked = design::offline(app.online).or(invalid)
-                .or(design::picking(self.logo_picker.busy()));
-            let forward = design::accent_button(ui, egui::Button::new(if second {
+                .or(design::picking(self.logo_picker.busy() || self.folder_picker.is_some()));
+            let forward = design::accent_button(ui, egui::Button::new(if importing {
+                crate::tr!("Projekt importieren")
+            } else if second {
                 crate::tr!("Projekt anlegen")
             } else { crate::tr!("Weiter") }), blocked, BLUE.gamma_multiply(0.7));
-            let back = second.then(|| ui.button(crate::tr!("Zurück")));
+            let back = Some(ui.button(crate::tr!("Zurück")));
             #[cfg(test)]
             ui.ctx().data_mut(|data| {
                 data.insert_temp(egui::Id::new("test-project-create-forward"), (forward.rect, forward.enabled()));
@@ -3204,31 +3228,149 @@ impl FormDialog {
             self.body["request_id"] = json!(RequestId::new());
         }
         if back {
-            self.body["_create_step"] = json!(0);
+            if second { self.body["_create_step"] = json!(0); }
+            else { self.body["_create_kind"] = Value::Null; }
             self.error = None;
         }
         if forward {
             match self.project_request(app) {
                 Err(error) => self.error = Some(error),
-                Ok(body) if !second => {
+                Ok(body) if !second && !importing => {
                     let _ = body;
                     self.body["_create_step"] = json!(1);
                     self.error = None;
                 }
                 Ok(body) => {
-                    let copy = self.body["_create_copy"].as_bool().unwrap_or(false);
+                    let copy = importing || self.body["_create_copy"].as_bool().unwrap_or(false);
                     let path = self.body["_create_copy_path"].as_str().unwrap_or("").trim();
-                    if copy {
-                        if let Err(error) = validate_new_copy_path(path) {
-                            self.error = Some(error);
-                            return false;
+                    let local_path = if copy {
+                        let validated = if importing { validate_import_path(path) }
+                            else { validate_new_copy_path(path).map(|()| path.to_owned()) };
+                        match validated {
+                            Ok(path) => Some(path),
+                            Err(error) => { self.error = Some(error); return false; }
                         }
-                    }
-                    self.request = Some(app.create_project(&self.title, body, copy.then(|| path.to_owned())));
+                    } else { None };
+                    self.request = Some(app.create_project(if importing { crate::tr!("Projekt importieren") } else { &self.title },
+                        body, local_path, importing));
                 }
             }
         }
         false
+    }
+
+    fn show_project_create_choice(&mut self, ui: &mut egui::Ui, app: &App, height: f32) -> bool {
+        egui::ScrollArea::vertical().id_salt((self.id, "project-kind"))
+            .max_height(height).min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
+                let blocked = design::offline(app.online).or(design::picking(self.folder_picker.is_some()));
+                let unsupported = app.snapshot.as_deref().is_none_or(|snapshot|
+                    !server_supports(snapshot, project_sync::TARGETS_CAPABILITY));
+                let gap = 16.0;
+                let side = ((ui.available_width() - gap) / 2.0).max(0.0);
+                let choice_label = |ui: &egui::Ui, icon: &str, label: &str| {
+                    let mut job = egui::text::LayoutJob::default();
+                    job.halign = egui::Align::Center;
+                    let color = ui.visuals().text_color();
+                    job.append(&format!("{icon}\n"), 0.0, egui::TextFormat {
+                        font_id: egui::FontId::proportional(36.0), color, ..Default::default()
+                    });
+                    job.append(&format!("\n{label}"), 0.0, egui::TextFormat {
+                        font_id: egui::TextStyle::Button.resolve(ui.style()), color, ..Default::default()
+                    });
+                    job
+                };
+                let (new, import) = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let new_label = choice_label(ui, egui_phosphor::regular::PLUS, crate::tr!("Neues Projekt"));
+                    let import_label = choice_label(ui, egui_phosphor::regular::FOLDER_SIMPLE, crate::tr!("Lokalen Ordner importieren"));
+                    let new = design::accent_button(ui, egui::Button::new(new_label).wrap()
+                        .min_size(egui::vec2(side, side)), blocked, BLUE.gamma_multiply(0.7));
+                    let import = design::button(ui, egui::Button::new(import_label).wrap()
+                        .min_size(egui::vec2(side, side)), blocked.or(unsupported
+                            .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
+                    (new, import)
+                }).inner;
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(egui::Id::new("test-project-kind-new"), new.rect);
+                    data.insert_temp(egui::Id::new("test-project-kind-import"), (import.rect, import.enabled()));
+                });
+                if new.clicked() {
+                    self.body["_create_kind"] = json!("new");
+                    self.body["_create_copy"] = json!(false);
+                    self.body["_create_copy_path"] = json!("");
+                    self.body["_create_step"] = json!(0);
+                    self.error = None;
+                }
+                if import.clicked() {
+                    self.body["_create_copy_path"] = json!("");
+                    self.body["_create_kind"] = json!("import_pick");
+                    self.error = None;
+                    self.open_project_folder_picker(ui.ctx());
+                }
+                if self.folder_picker.is_some() {
+                    ui.horizontal(|ui| { ui.spinner(); ui.label(crate::tr!("Ordnerauswahl geöffnet …")); });
+                }
+                if let Some(error) = &self.error { ui.colored_label(RED, error); }
+            });
+        false
+    }
+
+    fn open_project_folder_picker(&mut self, context: &egui::Context) {
+        let (send, receive) = std::sync::mpsc::channel();
+        self.folder_picker = Some(receive);
+        #[cfg(not(test))]
+        {
+            let context = context.clone();
+            std::thread::spawn(move || {
+                let path = rfd::FileDialog::new().pick_folder()
+                    .and_then(|path| path.into_os_string().into_string().ok());
+                let _ = send.send(path);
+                context.request_repaint();
+            });
+        }
+        #[cfg(test)]
+        let _ = (send, context);
+    }
+
+    fn poll_project_import_folder(&mut self, context: &egui::Context) {
+        if self.body["_create_kind"] != "import_pick" { return; }
+        let selection = self.folder_picker.as_ref().map(|picker| picker.try_recv());
+        match selection {
+            Some(Ok(Some(path))) => {
+                match validate_import_path(&path) {
+                    Ok(path) => {
+                        if self.body["name"].as_str().is_none_or(|name| name.trim().is_empty()) {
+                            self.body["name"] = json!(std::path::Path::new(&path).file_name()
+                                .map(|name| name.to_string_lossy().to_string()).unwrap_or_default());
+                        }
+                        self.body["_create_copy_path"] = json!(path);
+                        self.body["_create_kind"] = json!("import");
+                        self.body["_create_step"] = json!(0);
+                        self.body["_create_copy"] = json!(true);
+                        self.error = None;
+                    }
+                    Err(error) => { self.error = Some(error); self.body["_create_kind"] = Value::Null; }
+                }
+                self.folder_picker = None;
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {
+                context.request_repaint_after(Duration::from_millis(100));
+            }
+            _ => {
+                self.folder_picker = None;
+                self.body["_create_kind"] = if self.body["_create_copy_path"].as_str().is_some_and(|path| !path.is_empty()) {
+                    json!("import")
+                } else { Value::Null };
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn complete_project_import_picker(&mut self, path: Option<String>) {
+        let (send, receive) = std::sync::mpsc::channel();
+        send.send(path).unwrap();
+        self.folder_picker = Some(receive);
     }
 
     fn project_create_copy_path(&mut self, ui: &mut egui::Ui) {
@@ -3587,7 +3729,7 @@ impl FormDialog {
         if name.is_empty() { return Err(crate::tr!("Bitte einen Projektnamen eingeben.").into()); }
         let key = body["key"].as_str().unwrap_or("").trim().to_ascii_uppercase();
         body.as_object_mut().unwrap().remove("_repository_kind");
-        for key in ["_create_step", "_create_copy", "_create_copy_path"] {
+        for key in ["_create_kind", "_create_step", "_create_copy", "_create_copy_path"] {
             body.as_object_mut().unwrap().remove(key);
         }
         let existing = self.path.strip_prefix("/v1/projects/")
@@ -3675,7 +3817,8 @@ impl FormDialog {
                         }
                     }
                     if self.is_project_create() {
-                        self.body["_create_step"] = json!(1);
+                        self.body["_create_kind"] = json!(if pending.import_existing { "import" } else { "new" });
+                        self.body["_create_step"] = json!(if pending.import_existing { 0 } else { 1 });
                         self.body["_create_copy"] = json!(pending.local_copy_path.is_some());
                         self.body["_create_copy_path"] = json!(pending.local_copy_path.as_deref().unwrap_or(""));
                     }
@@ -4125,6 +4268,16 @@ fn validate_new_copy_path(path: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn validate_import_path(path: &str) -> Result<String, String> {
+    if path.len() > 2048 || path.chars().any(char::is_control) || !std::path::Path::new(path).is_absolute() {
+        return Err(crate::tr!("Bitte einen absoluten lokalen Pfad angeben.").into());
+    }
+    let path = std::path::Path::new(path).canonicalize().map_err(|error| error.to_string())?;
+    if !path.is_dir() { return Err(crate::tr!("Der lokale Pfad muss ein Ordner sein.").into()); }
+    std::fs::read_dir(&path).map_err(|error| error.to_string())?;
+    path.into_os_string().into_string().map_err(|_| crate::tr!("Ungültiger lokaler Pfad.").into())
 }
 
 pub(crate) fn same_form_body(method: &str, path: &str, first: &Value, second: &Value) -> bool {

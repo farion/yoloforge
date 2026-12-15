@@ -420,6 +420,7 @@ def document(gateway=False):
             "file_preview::read": "factory_protocol::file_preview::Preview",
             "file_preview::poll": "Option<factory_protocol::file_preview::Job>",
             "file_preview::report": "bool",
+            "model_routes::usage": "Vec<factory_protocol::provider_usage::ProviderUsage>",
         }
         if handler in known_responses:
             op["responses"]["200"] = response(schema(known_responses[handler], file))

@@ -153,8 +153,20 @@ impl Progress {
         }
     }
 
-    /// Returns (retry, close). Keep the result visible until explicitly acknowledged.
+    pub(crate) fn auto_close_at(&self) -> Option<Instant> {
+        (self.error.is_none() && self.runner_warning.is_none())
+            .then_some(self.connected_at).flatten()
+            .map(|connected| connected + std::time::Duration::from_millis(600))
+    }
+
+    /// Returns (retry, close). Only successful starts close automatically.
     pub(crate) fn show_actions(&self, ui: &mut egui::Ui) -> (bool, bool) {
+        if let Some(at) = self.auto_close_at() {
+            let now = Instant::now();
+            if now >= at { return (false, true); }
+            ui.ctx().request_repaint_after(at - now);
+            return (false, false);
+        }
         let close = if self.connected_at.is_some() {
             let open = design::accent_button(ui, egui::Button::new(crate::tr!("Factory öffnen")), None, BLUE);
             #[cfg(test)]
@@ -193,5 +205,43 @@ mod tests {
         progress.connected();
         assert_eq!(progress.status(Step::Connection), Status::Done);
         assert_eq!(progress.status(Step::Runner), Status::Warning);
+    }
+
+    #[test]
+    fn automatic_close_requires_a_connected_factory_without_errors_or_runner_warnings() {
+        let mut progress = Progress::default();
+        assert!(progress.auto_close_at().is_none());
+        progress.advance(Step::Connection);
+        assert!(progress.auto_close_at().is_none());
+        progress.connected();
+        assert!(progress.auto_close_at().unwrap() > progress.connected_at.unwrap());
+        progress.runner_warning = Some("Runner failed to start".into());
+        assert!(progress.auto_close_at().is_none());
+        progress.runner_warning = None;
+        progress.fail("HTTP 401".into());
+        assert!(progress.auto_close_at().is_none());
+    }
+
+    #[test]
+    fn successful_start_never_renders_the_open_button_while_waiting_to_close() {
+        let ctx = egui::Context::default();
+        let mut progress = Progress::default();
+        progress.connected();
+        let mut result = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                result = Some(progress.show_actions(ui));
+            });
+        });
+        assert_eq!(result, Some((false, false)));
+        assert!(ctx.data_mut(|data| data.get_temp::<egui::Rect>(
+            egui::Id::new("test-local-startup-open"))).is_none());
+        progress.connected_at = Some(Instant::now() - std::time::Duration::from_secs(1));
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                result = Some(progress.show_actions(ui));
+            });
+        });
+        assert_eq!(result, Some((false, true)));
     }
 }

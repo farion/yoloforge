@@ -65,6 +65,23 @@ Die zentrale OpenCode-Instanz ist Teil jedes `factoryd`-Starts. Persönliche
 Dienste, Einstellungen und Logins werden nicht übernommen. Serverdatenbank
 vor einem Upgrade auf Schema 35 sichern.
 
+## Restkontingente im Menü
+
+Desktop und Android zeigen unter **AI Provider** die verbundenen, konfigurierten
+Zugänge. Der Balken nutzt die niedrigste verbleibende Prozentzahl der von OpenAI
+gemeldeten kontoweiten Codex-Zeitfenster. Modellbezogene Zusatzlimits, Abo,
+Reset-Zeiten und Aktualisierungszeit stehen im Tooltip; unter Android öffnet
+Antippen dieselben Details. Fehlende, abgelaufene oder offline nicht abrufbare
+Werte erscheinen grau, nicht als 0 %. Andere Provider ohne Kontingentmeldung
+bleiben ebenfalls grau.
+
+`GET /v1/models/usage` liefert ausschließlich Anzeigeinformationen, keine
+Credentials. Die Factory fragt OpenAIs `/backend-api/wham/usage` lesend mit dem
+gebundenen Login ab und hält das Ergebnis maximal 30 Sekunden bis zum nächsten
+Refresh im Arbeitsspeicher. Gleichzeitige Clients teilen sich diese Abfragen;
+langsame Anbieter werden im Hintergrund aktualisiert. Es entstehen keine
+Modellaufrufe und keine zusätzlichen Datenbanktabellen.
+
 ## Betrieb
 
 `factoryd` startet und beaufsichtigt ein eigenes **OpenCode 2.4.1**, bindet

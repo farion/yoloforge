@@ -609,7 +609,7 @@ mod tests {
             ].into()),
         };
         for id in [project, other] {
-            app.settings.local_copies.push(LocalCopy { server: app.server.clone(), project: id, path: id.to_string() });
+            app.settings.local_copies.push(LocalCopy { import_existing: false, server: app.server.clone(), project: id, path: id.to_string() });
             app.local_copy_status.insert(id, project_sync::TargetReport {
                 name: "Local".into(), path: id.to_string(), commit: Some(head.clone()), phase: project_sync::TargetPhase::Current,
             });

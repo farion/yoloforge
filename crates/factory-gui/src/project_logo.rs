@@ -538,6 +538,8 @@ mod tests {
             };
             if editing {
                 form.stage_in_project_settings();
+            } else {
+                form.body["_create_kind"] = serde_json::json!("new");
             }
             form.logo_picker.complete(Ok(Some(logo.clone())));
             for _ in 0..3 {

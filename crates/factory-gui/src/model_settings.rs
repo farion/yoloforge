@@ -192,6 +192,11 @@ impl Models {
             .cloned()
             .collect()
     }
+
+    pub(crate) fn access_state(&self, id: &str) -> Option<&str> {
+        self.pane.status.get(id).and_then(|status|status.value.as_ref())
+            .map(|status|status.state.as_str())
+    }
 }
 
 pub fn tick(app: &mut App) {
@@ -2068,6 +2073,41 @@ mod tests {
                     assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::Form(ref form)) if form.path == "/v1/projects"));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn connected_provider_remains_in_sidebar_when_quota_route_is_missing_or_empty() {
+        for failed in [false,true] {
+            let mut app=crate::tests::fixture();
+            let id="factory-openai-legacy".to_string();
+            app.models.factory.value=Some(FactoryModelSettings {
+                revision:factory_core::Revision(0),roles:RoleModels::default(),default_model:None,
+                accesses:vec![ModelAccess {id:id.clone(),name:"OpenAI".into(),
+                    models:vec!["native-model".into()],transports:Default::default()}],
+            });
+            app.models.pane.status.entry(id.clone()).or_default().value=
+                Some(Status {state:"ready".into()});
+            let ctx=app.backend.context().clone();
+            crate::ai_providers::poll(&mut app,&ctx);
+            crate::ai_providers::receive(&mut app,0,if failed {
+                Err(crate::backend::Failure {message:"HTTP 404: quota route missing".into(),uncertain:false})
+            } else {Ok(Vec::new())});
+            let output=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui| {
+                    ui.set_width(220.0);
+                    crate::ai_providers::menu(ui,&app);
+                });
+            });
+            let (_,remaining,color)=ctx.data(|data|data.get_temp::<(egui::Rect,Option<f64>,egui::Color32)>(
+                egui::Id::new(("test-provider-bar",&id))).expect("Connected OpenAI must have a sidebar bar"));
+            assert_eq!(remaining,None);
+            assert_eq!(color,crate::app::MUTED);
+            let labels=output.shapes.iter().filter_map(|shape|match &shape.shape {
+                egui::epaint::Shape::Text(text)=>Some(text.galley.text()),_=>None,
+            }).collect::<Vec<_>>();
+            assert!(labels.contains(&"OpenAI"));
+            assert!(!labels.iter().any(|label|matches!(*label,"Keine aktiven Provider"|"No active providers")));
         }
     }
 

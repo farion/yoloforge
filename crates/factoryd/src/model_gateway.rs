@@ -20,6 +20,7 @@ use url::Url;
 pub(super) mod key_provider;
 mod copilot;
 mod native_tokens;
+mod usage;
 pub(super) mod opencode_free;
 pub(super) mod claude_agent;
 
@@ -41,6 +42,7 @@ struct Inner {
     #[cfg(test)]
     copilot_test_upstream: Option<String>,
     pending: tokio::sync::Mutex<BTreeMap<String, PendingAuth>>,
+    usage_cache: tokio::sync::Mutex<BTreeMap<String, usage::Cached>>,
 }
 
 impl Gateway {
@@ -88,6 +90,7 @@ impl Gateway {
             #[cfg(test)]
             copilot_test_upstream: None,
             pending: Default::default(),
+            usage_cache: Default::default(),
         })))
     }
 
@@ -141,23 +144,52 @@ impl Gateway {
             .ok()?
     }
 
-    async fn native_snapshot(&self, credential_id: &str) -> Option<Value> {
-        let entry = self.entries().await?.into_iter().find(|entry|
-            entry.id == credential_id && entry.integration_id == "openai" && entry.value["type"] == "oauth")?;
+    async fn native_snapshot(&self, credential_id: &str) -> Result<Value, factory_protocol::provider_usage::UsageIssue> {
+        use factory_protocol::provider_usage::UsageIssue;
+        let entry = self.entries().await.ok_or_else(|| {
+            eprintln!("OpenAI status: central OpenCode credential inventory request failed");
+            UsageIssue::RequestFailed
+        })?.into_iter().find(|entry|
+            entry.id == credential_id && entry.integration_id == "openai" && entry.value["type"] == "oauth")
+            .ok_or(UsageIssue::AuthenticationRequired)?;
         let response = self.0.client.post(format!("{}/api/rpc/yoloforge.native-auth/resolve",
             self.0.central.url.trim_end_matches('/')))
             .basic_auth("opencode",Some(&self.0.central.password))
             .timeout(Duration::from_secs(30))
-            .json(&json!({"input":{"connection":{"type":"credential","id":entry.id,"label":entry.label,"method":"oauth"}}}))
-            .send().await.ok()?.error_for_status().ok()?;
-        let body = key_provider::read_json(response).await?;
-        let snapshot = body.get("output")?;
+            .json(&json!({"input":{"connection":{"type":"credential","id":entry.id,"label":entry.label,"method":"oauth"},
+                "authorizationOnly":true}}))
+            .send().await.map_err(|error| {
+                eprintln!("OpenAI status: native authorization RPC transport failed (timeout={}, connect={})",
+                    error.is_timeout(), error.is_connect());
+                UsageIssue::RequestFailed
+            })?;
+        let status = response.status();
+        let body = key_provider::read_json(response).await.ok_or_else(|| {
+            eprintln!("OpenAI status: native authorization RPC returned invalid or oversized JSON");
+            UsageIssue::RequestFailed
+        })?;
+        if !status.is_success() {
+            let code = match body["type"].as_str() {
+                Some(code @ ("rpc.unavailable" | "rpc.invalid_input" | "rpc.method_not_found"
+                    | "rpc.invalid_output" | "rpc.internal")) => code,
+                _ => "other",
+            };
+            eprintln!("OpenAI status: native authorization RPC returned HTTP {status}, code={code}");
+            return Err(UsageIssue::RequestFailed);
+        }
+        let snapshot = body.get("output").ok_or_else(|| {
+            // Never log the body: a successful RPC contains bearer credentials.
+            eprintln!("OpenAI status: native authorization RPC returned no output");
+            UsageIssue::RequestFailed
+        })?;
         if snapshot["credential"].get("refresh").is_some()
             || snapshot["credential"]["access"].as_str().is_none_or(str::is_empty)
             || snapshot["credential"]["expires"].as_u64().is_none_or(|expires|expires<=crate::unix_ms())
-            || snapshot["credential"]["accountID"].as_str().is_none_or(str::is_empty)
-            || !snapshot["models"].is_array() { return None; }
-        Some(snapshot.clone())
+            || snapshot["credential"]["accountID"].as_str().is_none_or(str::is_empty) {
+            eprintln!("OpenAI status: native authorization RPC returned an incomplete or expired credential");
+            return Err(UsageIssue::RequestFailed);
+        }
+        Ok(snapshot.clone())
     }
 
     async fn native_input(&self, alias: &str, credential_id: &str, models: &[String]) -> Option<Value> {
@@ -1568,6 +1600,7 @@ mod tests {
             upstream: format!("{mock}/responses"),
             copilot_test_upstream: None,
             pending: Default::default(),
+            usage_cache: Default::default(),
         }));
         let (factory, server) = serve(crate::router_with_model_gateway(
             admin,

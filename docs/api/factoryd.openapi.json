@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloForge Factory API",
-    "version": "0.2.78",
+    "version": "0.2.79",
     "description": "Factory control API, runner protocol, SSE and MCP relay. All non-public control requests require Bearer credentials and x-factory-protocol: 1. Admin has full access; operators cannot access /v1/devices or /v1/runners; runner devices are limited to registration and their own runner prefix. Mutations use request_id and expected revisions where specified by their DTO. Dynamic responses are intentionally unconstrained; see x-rust-handler and linked source."
   },
   "servers": [
@@ -3613,6 +3613,92 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/models/usage": {
+      "get": {
+        "operationId": "get_v1_models_usage",
+        "tags": [
+          "model_routes"
+        ],
+        "summary": "Usage",
+        "description": "Implemented by `model_routes::usage` in `crates/factoryd/src/model_routes.rs`.",
+        "x-rust-handler": "model_routes::usage",
+        "x-rust-source": "crates/factoryd/src/model_routes.rs",
+        "parameters": [
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/protocol.provider_usage.ProviderUsage"
+                  }
+                }
               }
             }
           },
@@ -41829,6 +41915,111 @@
           "phase"
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.provider_usage.ProviderUsage": {
+        "type": "object",
+        "properties": {
+          "access_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.provider_usage.UsageWindow"
+            }
+          },
+          "checked_unix_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.provider_usage.UsageIssue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "access_id",
+          "name",
+          "provider_id",
+          "windows"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/provider_usage.rs"
+      },
+      "protocol.provider_usage.UsageIssue": {
+        "type": "string",
+        "enum": [
+          "not_reported",
+          "authentication_required",
+          "request_failed"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/provider_usage.rs"
+      },
+      "protocol.provider_usage.UsageWindow": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remaining_percent": {
+            "type": "number"
+          },
+          "resets_unix_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "duration_seconds",
+          "remaining_percent"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/provider_usage.rs"
       },
       "protocol.releases.Attribute": {
         "type": "object",

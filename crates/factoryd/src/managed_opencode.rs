@@ -253,7 +253,23 @@ impl Runtime {
                             value["version"] == VERSION,
                             "Unexpected version of Factory-owned OpenCode"
                         );
-                        return Ok(());
+                        // /api/info only proves the HTTP server is listening.
+                        // Native provider plugins initialize separately; do not
+                        // expose Factory model status before their RPC is ready.
+                        let ready = client.post(format!(
+                            "{}/api/rpc/yoloforge.native-auth/ready", self.url()
+                        ))
+                            .basic_auth("opencode", Some(&self.password))
+                            .timeout(Duration::from_secs(3))
+                            .json(&serde_json::json!({"input":{}}))
+                            .send().await;
+                        if let Ok(response) = ready {
+                            if response.status().is_success()
+                                && response.json::<serde_json::Value>().await
+                                    .is_ok_and(|value| native_auth_ready(&value)) {
+                                return Ok(());
+                            }
+                        }
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -289,9 +305,26 @@ impl Runtime {
     }
 }
 
+fn native_auth_ready(value: &serde_json::Value) -> bool {
+    value["output"]["ready"] == true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_provider_readiness_requires_the_registered_rpc() {
+        assert!(native_auth_ready(&serde_json::json!({"output":{"ready":true}})));
+        for value in [
+            serde_json::json!({"version":VERSION}),
+            serde_json::json!({"type":"rpc.unavailable"}),
+            serde_json::json!({"output":{"ready":false}}),
+            serde_json::json!({}),
+        ] {
+            assert!(!native_auth_ready(&value));
+        }
+    }
 
     #[test]
     fn central_command_isolates_configuration_without_inspecting_ancestors() {

@@ -46,6 +46,8 @@ pub struct DirectIntentDraft {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalCopy {
+    #[serde(default)]
+    pub import_existing: bool,
     pub server: String,
     pub project: ProjectId,
     pub path: String,
@@ -158,6 +160,8 @@ pub struct CustomQuestionAnswer {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingWrite {
+    #[serde(default)]
+    pub import_existing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_copy_path: Option<String>,
     pub id: u64,
@@ -265,8 +269,17 @@ fn preserve_pending_knowledge(pending: &mut PendingWrite) {
 /// An explicit disconnect must also override legacy desktop credentials.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RememberedFactory {
+    /// Missing in legacy profiles, where the built-in address meant local.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<bool>,
     pub server: String,
     pub credential_file: PathBuf,
+}
+
+impl RememberedFactory {
+    pub(crate) fn starts_local(&self) -> bool {
+        self.local.unwrap_or_else(|| self.server.trim_end_matches('/') == LOCAL_FACTORY_URL)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,7 +294,7 @@ pub(crate) enum RememberedConnection {
 fn remembered_connection_survives_unrelated_settings_writes_and_bad_desktop_json() {
     let directory = tempfile::tempdir().unwrap();
     let credential = save_connection_token_in(&directory.path().join("credentials"), "https://factory.example", "test-secret").unwrap();
-    let profile = RememberedFactory { server: "https://factory.example".into(), credential_file: credential };
+    let profile = RememberedFactory { local: Some(false), server: "https://factory.example".into(), credential_file: credential };
     write_remembered_factory(directory.path(), &RememberedConnection::Connected(profile.clone())).unwrap();
     let desktop = directory.path().join("desktop.json");
     for content in [b"{\"server\":\"https://old.example\"}".as_slice(), b"invalid json".as_slice()] {
@@ -305,6 +318,7 @@ fn stateless_disconnect_overrides_legacy_credentials_and_reconnect_restores_them
     let directory = tempfile::tempdir().unwrap();
     assert!(read_remembered_factory(directory.path()).unwrap().is_none());
     let profile = RememberedFactory {
+        local: Some(false),
         server: "https://factory.example".into(), credential_file: "saved.token".into(),
     };
     // The existing on-disk object format remains readable.
@@ -335,6 +349,43 @@ fn read_remembered_factory(directory: &Path) -> Result<Option<RememberedConnecti
 
 pub(crate) fn save_remembered_factory(connection: &RememberedFactory) -> Result<()> {
     write_remembered_factory(&data_dir()?, &RememberedConnection::Connected(connection.clone()))
+}
+
+pub(crate) fn save_local_factory_choice() -> Result<()> {
+    save_remembered_factory(&RememberedFactory {
+        local: Some(true),
+        server: LOCAL_FACTORY_URL.into(),
+        credential_file: data_dir()?.join("local").join("token"),
+    })
+}
+
+#[test]
+fn local_factory_choice_survives_restart_before_startup_finishes_and_disconnect_clears_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = RememberedFactory {
+        local: Some(true), server: LOCAL_FACTORY_URL.into(),
+        // The token may not exist yet when the first startup is still running.
+        credential_file: directory.path().join("local/token"),
+    };
+    write_remembered_factory(directory.path(), &RememberedConnection::Connected(profile.clone())).unwrap();
+    let remembered = read_remembered_factory(directory.path()).unwrap().unwrap();
+    let RememberedConnection::Connected(restored) = &remembered else { panic!("Expected saved choice"); };
+    assert!(restored.starts_local());
+    assert!(!restored.credential_file.exists());
+    let mut settings = Settings::default();
+    settings.apply_remembered_factory(remembered);
+    assert_eq!(settings.startup_server(String::new()), LOCAL_FACTORY_URL);
+    write_remembered_factory(directory.path(), &RememberedConnection::Disconnected(())).unwrap();
+    settings.apply_remembered_factory(read_remembered_factory(directory.path()).unwrap().unwrap());
+    assert!(settings.server.is_empty());
+    assert!(settings.credential_file.is_none());
+    // Legacy profiles resume local startup; an explicit remote choice at the
+    // same address still remains remote.
+    let legacy: RememberedFactory = serde_json::from_value(serde_json::json!({
+        "server": LOCAL_FACTORY_URL, "credential_file": "local/token",
+    })).unwrap();
+    assert!(legacy.starts_local());
+    assert!(!RememberedFactory { local: Some(false), ..legacy }.starts_local());
 }
 
 pub(crate) fn save_disconnected_factory() -> Result<()> {
@@ -631,7 +682,9 @@ pub(crate) fn owns_local_runner(id: RunnerId, pid: u32) -> bool {
         .is_some_and(|child| child.id() == pid && matches!(child.try_wait(), Ok(None)))
 }
 
+#[cfg(not(test))]
 struct LocalStartup(bool);
+#[cfg(not(test))]
 impl Drop for LocalStartup {
     fn drop(&mut self) {
         if self.0 {
@@ -642,6 +695,7 @@ impl Drop for LocalStartup {
     }
 }
 
+#[cfg(not(test))]
 pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Result<LocalConnection> {
     use crate::local_startup::Step;
     progress(Step::Environment);

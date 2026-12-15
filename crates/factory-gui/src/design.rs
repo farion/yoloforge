@@ -2063,6 +2063,10 @@ pub fn section_heading(ui: &mut egui::Ui, title: &str) -> egui::Response {
 
 /// Center a single empty-list message in the content area below the toolbar.
 pub fn list_empty_state(ui: &mut egui::Ui, icon: &str, message: &str) {
+    list_empty_state_with_hint(ui, icon, message, None);
+}
+
+pub fn list_empty_state_with_hint(ui: &mut egui::Ui, icon: &str, message: &str, hint: Option<&str>) {
     let bounds = ui.available_rect_before_wrap();
     if !bounds.is_positive() || !bounds.is_finite() {
         return;
@@ -2074,7 +2078,11 @@ pub fn list_empty_state(ui: &mut egui::Ui, icon: &str, message: &str) {
         message.to_owned(), egui::TextStyle::Body.resolve(ui.style()), color, bounds.width(),
     );
     let gap = 8.0;
-    let top = bounds.center().y - (glyph.size().y + gap + text.size().y) / 2.0;
+    let hint = hint.map(|hint| egui::WidgetText::from(RichText::new(hint).strong()).into_galley(
+        ui, Some(egui::TextWrapMode::Wrap), bounds.width(), egui::TextStyle::Body,
+    ));
+    let hint_height = hint.as_ref().map_or(0.0, |hint| gap + hint.size().y);
+    let top = bounds.center().y - (glyph.size().y + gap + text.size().y + hint_height) / 2.0;
     let icon_pos = egui::pos2(bounds.center().x - glyph.size().x / 2.0, top);
     let label_rect = egui::Rect::from_min_size(
         egui::pos2(bounds.center().x - text.size().x / 2.0, top + glyph.size().y + gap),
@@ -2082,6 +2090,13 @@ pub fn list_empty_state(ui: &mut egui::Ui, icon: &str, message: &str) {
     );
     ui.painter().with_clip_rect(bounds).galley(icon_pos, glyph, color);
     let _label = ui.put(label_rect, egui::Label::new(text).selectable(false));
+    if let Some(hint) = hint {
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(bounds.center().x - hint.size().x / 2.0, label_rect.bottom() + gap),
+            hint.size(),
+        );
+        ui.put(rect, egui::Label::new(hint).selectable(false));
+    }
     #[cfg(test)]
     ui.ctx().data_mut(|d| d.insert_temp(
         egui::Id::new("test-list-empty-state"),
