@@ -183,7 +183,7 @@ impl Store {
                 .map(|row| {
                     let (project, has_logo, rank) = row?;
                     let (overview_attention, overview_waiting_acceptance) = overview_attention_from_rank(rank);
-                    project_picker.insert(project.id, ProjectPickerEntry { has_logo, overview_attention, overview_waiting_acceptance });
+                    project_picker.insert(project.id, ProjectPickerEntry { has_logo, overview_attention, overview_waiting_acceptance, ..Default::default() });
                     Ok(project)
                 }).collect::<pg::Result<Vec<_>>>()?;
             navigation=query.navigation_project.or(query.project)
@@ -192,6 +192,19 @@ impl Store {
         }
         let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"infrastructure"))
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
+        if query.view == "overview" {
+            if let Some(project) = project {
+                let head: Option<String> = {
+                    let db = self.0.read().map_err(|_| StoreError::Internal)?;
+                    db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
+                        [project.to_string()], |row| row.get::<_,Option<String>>(0)).optional()?.flatten()
+                };
+                if let Some(entry) = project_picker.get_mut(&project) {
+                    entry.validation_script = head.as_deref().and_then(|head|
+                        super::project_checks::validation_script(&self.2.join(project.to_string()), head));
+                }
+            }
+        }
         if query.view=="intent" {
             if let Some(id)=query.intent {
                 let db=self.0.read().map_err(|_|StoreError::Internal)?;

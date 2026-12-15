@@ -38065,6 +38065,16 @@
       "protocol.desktop_reads.ProjectPickerEntry": {
         "type": "object",
         "properties": {
+          "validation_script": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "has_logo": {
             "type": "boolean"
           },

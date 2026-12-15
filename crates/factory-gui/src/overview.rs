@@ -611,14 +611,13 @@ pub(crate) fn show_loading(ui: &mut egui::Ui) {
     });
 }
 
-fn missing_verification(snapshot: &Snapshot, project: ProjectId) -> bool {
-    snapshot.projects.iter().any(|entry| entry.id == project && !entry.deleted
-        && entry.profile.test_command.trim().is_empty())
+fn missing_validation(app: &App, project: ProjectId) -> bool {
+    app.project_picker.get(&project).and_then(|entry| entry.validation_script) == Some(false)
 }
 
-fn verification_notice(ui: &mut egui::Ui) {
+fn validation_notice(ui: &mut egui::Ui) {
     ui.add(egui::Label::new(egui::RichText::new(crate::tr!(
-        "Kein Verify-Script eingerichtet. Nutze den Project Engineer, um eines zu erstellen."
+        "Kein Validate-Script vorhanden. Nutze den Project Engineer, um eines zu erstellen."
     )).color(AMBER)).wrap());
 }
 
@@ -650,11 +649,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 app.settings_dirty = true;
                 app.factory_flow.reset_card_positions();
             }
-            if missing_verification(&s, project) {
+            if missing_validation(app, project) {
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
                     egui::Layout::left_to_right(egui::Align::Center),
-                    verification_notice,
+                    validation_notice,
                 );
             }
             #[cfg(test)]

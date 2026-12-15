@@ -409,6 +409,10 @@ impl DirectsAttention {
 pub enum OverviewAttention { Completed, Waiting, Working, Questions, Blocked }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectPickerEntry {
+    /// Presence of .factory/validate.sh in the selected project's confirmed Git
+    /// commit. Omitted when that repository cannot yet be inspected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation_script: Option<bool>,
     pub has_logo: bool,
     pub overview_attention: Option<OverviewAttention>,
     pub overview_waiting_acceptance: bool,
@@ -582,7 +586,7 @@ mod tests {
         let active = response.navigation.as_ref().unwrap().project_id;
         let other = ProjectId::new();
         response.project_picker.insert(active, ProjectPickerEntry { overview_attention: Some(OverviewAttention::Blocked), ..Default::default() });
-        response.project_picker.insert(other, ProjectPickerEntry { has_logo: true, overview_attention: Some(OverviewAttention::Questions), overview_waiting_acceptance: true });
+        response.project_picker.insert(other, ProjectPickerEntry { has_logo: true, overview_attention: Some(OverviewAttention::Questions), overview_waiting_acceptance: true, ..Default::default() });
         let encoded = encode_view_response(&response).unwrap();
         assert!(encoded.len() < 2000);
         assert_eq!(serde_json::from_slice::<ViewResponse>(&encoded).unwrap().project_picker, response.project_picker);
