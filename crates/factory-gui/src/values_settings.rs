@@ -569,7 +569,7 @@ mod tests {
         }
         for name in ["Implementer", "Reviewer", "Integrator", "Chat",
             crate::tr!("Projekt-Engineer"), "Supervisor", "Orchestrator", "Memorizer"] {
-            assert!(text.iter().any(|label| label == name), "missing {name}: {text:?}");
+            assert_eq!(text.iter().filter(|label| label.as_str() == name).count(), 1, "{name}: {text:?}");
         }
         for role in roles {
             assert!(!text.iter().any(|label| label == role), "raw role displayed: {role}");
@@ -577,6 +577,11 @@ mod tests {
         assert_eq!(form.input.grants, original);
         assert_eq!(serde_json::from_value::<Save>(json!(form.input)).unwrap().grants, original);
         assert_eq!(agent_name("future-role"), "future-role");
+        let choices = agent_choices(&catalog.agents);
+        assert_eq!(choices.iter().find(|(name, _)| *name == "Orchestrator").unwrap().1,
+            ["orchestrator", "orchestrator-question"]);
+        assert_eq!(choices.iter().find(|(name, _)| *name == "Memorizer").unwrap().1,
+            ["orchestrator-memory", "memorizer"]);
     }
 
     #[test]
