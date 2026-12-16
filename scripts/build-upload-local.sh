@@ -4,7 +4,7 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-host=rs9tm
+source "$root/scripts/release-rs9tm-ssh.sh"
 destination=/opt/localbox/yoloforgeincoming
 published=
 local_tag=
@@ -87,7 +87,6 @@ done
     prefix=local-build
 fi
 
-ssh=(ssh -o BatchMode=yes "$host")
 stage=$("${ssh[@]}" bash -s -- "$destination" <<'REMOTE'
 set -euo pipefail
 stage=$(sudo -n mktemp -d "$1/.incoming.XXXXXXXX")
@@ -100,7 +99,7 @@ if [[ ! $stage =~ ^${destination}/\.incoming\.[a-zA-Z0-9]{8}$ ]]; then
     exit 1
 fi
 
-scp -o BatchMode=yes "$build/packages/"*.tar.gz "$build/packages/"*.tar.gz.sha256 "$host:$stage/"
+"${scp[@]}" "$build/packages/"*.tar.gz "$build/packages/"*.tar.gz.sha256 "$host:$stage/"
 "${ssh[@]}" bash -s -- "$stage" "$version" "$prefix" <<'REMOTE'
 set -euo pipefail
 stage=$1

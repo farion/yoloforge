@@ -32,7 +32,6 @@ esac
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
-ssh=(ssh -o BatchMode=yes rs9tm)
 
 if [[ $mode == resume || $mode == queue ]]; then
     git merge-base --is-ancestor "refs/tags/$tag" refs/heads/main ||
@@ -65,6 +64,7 @@ PY
 fi
 
 if [[ $mode != prepare ]]; then
+    source "$root/scripts/release-rs9tm-ssh.sh"
     "${ssh[@]}" 'cd /opt/install/ansible && test -r inventory.ini && test -r playbook.yml && command -v ansible-playbook >/dev/null' ||
         die "Ansible preflight failed on rs9tm"
 fi
