@@ -1205,7 +1205,9 @@ async fn advance(
         && !client.active(&session_id).await?
     {
         let messages = client.session_items(&session_id, "message?type=assistant&order=desc&limit=1").await?;
-        let summary = if messages.as_array().and_then(|items| items.first()).is_some_and(transient_provider_failure) {
+        let summary = if messages.as_array().and_then(|items| items.first()).filter(|message|
+            message.pointer("/time/created").and_then(serde_json::Value::as_f64).zip(prompt_created)
+                .is_some_and(|(reply, prompt)| reply >= prompt)).is_some_and(transient_provider_failure) {
             PROVIDER_INTERRUPTED_SUMMARY
         } else { "OpenCode execution failed; inspect session history" };
         record_idle_observation(journal, record, false)?;
