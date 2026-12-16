@@ -22,11 +22,15 @@ Das blaue **+** rechts neben **Chats** legt einen neuen Chat an. Das blaue **+**
 Prompt. Erst wenn die Factory den Intent eingereiht oder als Entwurf gespeichert
 hat, archiviert sie den Chat automatisch.
 
-Im App-Block stehen die App-Einstellungen mit den Einstellungen für den Agentenstatus und optionales ntfy. Der letzte Menüpunkt zeigt **Verbunden**, **Verbinde...** oder
-**Nicht verbunden**. Antippen öffnet die Factory-Verbindung mit Serveradresse,
+Ganz oben im Menü steht die horizontal wischbare **Verbindungsübersicht**:
+Factory, alle Runner und die registrierten lokalen Kopien des ausgewählten Projekts
+mit Versionen und farbigem Sync-Status. Antippen der Factory öffnet die Factory-Verbindung mit Serveradresse,
 Serverversion, offenen Zustellungen und, falls verfügbar, der Zugriffsrolle.
 **Trennen** meldet die App ab. Die Serveradresse bleibt vorausgefüllt; lokale
 Entwürfe und offene Zustellungen bleiben erhalten.
+Runner öffnen ihre Details und laufenden Tätigkeiten, lokale Kopien die
+Synchronisierungsansicht. Im App-Block stehen die App-Einstellungen mit den
+Einstellungen für den Agentenstatus und optionales ntfy.
 Schlägt die Anmeldung vorübergehend fehl, wiederholt die App den Versuch im
 Vordergrund automatisch. Bei abgelehntem Zugangsschlüssel stoppt sie. Der
 Versuch lässt sich abbrechen; erst eine erfolgreiche Anmeldung speichert den Zugang.

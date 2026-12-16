@@ -139,7 +139,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final String QUEUED_PROMPT="/queued-prompt";
     private boolean online, connecting, internetRoute;
     private final ReleaseFailureNotices releaseNotices=new ReleaseFailureNotices();
-    private LinearLayout connectionMenuRow;
+    private ConnectionHeaderView connectionHeader;
+    private JSONObject connectionHeaderSnapshot;
     private LinearLayout providerUsageMenuRows;
     private JSONArray providerUsageRows=new JSONArray();
     private boolean providerUsageLoading;
@@ -329,7 +330,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             connectionHandler.postDelayed(connectionProbe,10000);return;
         }
         JSONObject cached=snapshot;
-        boolean topologyOpen=infrastructureView!=null||runnerWorkView!=null||logView!=null;
+        boolean topologyOpen=infrastructureView!=null||runnerWorkView!=null||logView!=null||flyout!=null;
         String observedRunner=runnerDetailsId;
         ReleaseOutput output=releaseOutput;
         String releasePath=output!=null&&!output.loading&&(output.data==null||output.running())?output.path:null;
@@ -369,6 +370,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 boolean reconciling=result&&reconcileDelivery(endpoint,!online);
                 if(started==generation&&topologyOpen)
                     infrastructureObservations.update(endpoint,notificationSnapshot,observedClients);
+                if(started==generation&&connectionHeader!=null&&notificationSnapshot!=null)
+                    connectionHeaderSnapshot=notificationSnapshot;
                 boolean changed=result!=online;
                 boolean restored=result&&wasConnected;
                 internetRoute=viaInternet;setOnline(result,!result,reason);
@@ -450,13 +453,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int connectionColor(){return online?GREEN:connecting?BLUE:MUTED;}
     private void renderConnectionState(){
         renderProviderUsage();
-        if(connectionMenuRow!=null){
-            String status=connectionStatus();
-            connectionMenuRow.setContentDescription(status);
-            ((ImageView)connectionMenuRow.getChildAt(1)).setColorFilter(connectionColor());
-            TextView caption=(TextView)connectionMenuRow.getChildAt(2);
-            caption.setText(status);caption.setTextColor(connectionColor());
-        }
+        renderConnectionHeader();
         if(connectionView!=null)connectionView.render(connectionStatus(),connectionColor(),online||connecting,viaInternet(),snapshot,vault);
         if(releasesMenuRow!=null){
             JSONObject data=null;
@@ -629,7 +626,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         scroll.animate().translationX(0).setDuration(220).start();
         flyout.animate().alpha(1).setDuration(220).start();
         LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);rows.setPadding(dp(16),dp(14),dp(16),dp(14));scroll.addView(rows);
-        if(snapshot==null){addConnectionMenuRow(rows);return;}
+        connectionHeader=new ConnectionHeaderView(this);
+        rows.addView(connectionHeader,new LinearLayout.LayoutParams(-1,-2));
+        renderConnectionHeader();
+        refreshProjectSync();
+        if(online&&snapshot!=null)try{
+            Api client=api();infrastructureObservations.open(client.base,snapshot);loadInfrastructureClients(client);
+        }catch(Exception ignored){}
+        if(snapshot==null)return;
+        divider(rows);
         sectionLabel(rows,"PROJEKT");
         JSONObject project=find("projects",projectId);
         if(array("projects").length()==0){
@@ -704,7 +709,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         View appSpace=new View(this);rows.addView(appSpace,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"APP");
         navigationRow(rows,R.drawable.ic_gear,"App-Einstellungen",false,0,this::appSettings);
-        addConnectionMenuRow(rows);
     }
     private void navigationAddButton(LinearLayout row,String label,String blocked,Runnable action){
         Button button=FactoryStyle.button(this,label,true);
@@ -813,6 +817,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void renderSyncIndicator(){
+        renderConnectionHeader();
         if(syncIndicator==null)return;
         ProjectSync.Status status=projectSyncStatus(projectId).summary;
         if(status==syncIndicatorStatus)return;
@@ -837,9 +842,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         actionAvailability(releasesMenuRow,online?null:"Keine Verbindung zur Factory.",running?"Release läuft":"Releases");
         if(running&&android.os.Build.VERSION.SDK_INT>=30)releasesMenuRow.setStateDescription("Release läuft");
     }
-    private void addConnectionMenuRow(LinearLayout rows){
-        connectionMenuRow=navigationRow(rows,R.drawable.ic_plugs_connected,connectionStatus(),false,0,AMBER,this::connectionDetails);
-        renderConnectionState();
+    private void renderConnectionHeader(){
+        if(connectionHeader==null)return;
+        ProjectSync sync=projectSyncStatus(projectId);
+        JSONObject presence=connectionHeaderSnapshot==null?snapshot:connectionHeaderSnapshot;
+        var items=ConnectionHeader.items(snapshot,presence,sync,projectId,online,connectionStatus(),connectionColor(),System.currentTimeMillis());
+        connectionHeader.render(items,key->{
+            if(key.equals("factory"))connectionDetails();
+            else if(key.startsWith("runner:")){
+                Infrastructure.nodes(presence,List.of(),"",nodeStatus(),connectionColor(),online,viaInternet(),System.currentTimeMillis()).stream()
+                    .filter(n->n.kind()==Infrastructure.Kind.RUNNER&&key.equals("runner:"+n.runnerId())).findFirst()
+                    .ifPresent(n->openInfrastructureNode(n,this::showSection));
+            }else projectSync();
+        });
     }
     private String projectLabel(JSONObject project){
         String key=project.optString("key");
@@ -1423,7 +1438,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(flyout==null)return;
         flyout.animate().cancel();
         flyout.getChildAt(0).animate().cancel();
-        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;agentsMenuBadge=null;draftIntentsMenuBadge=null;directsMenuIndicator=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        frame.removeView(flyout);flyout=null;connectionHeader=null;connectionHeaderSnapshot=null;releasesMenuRow=null;agentsMenuBadge=null;draftIntentsMenuBadge=null;directsMenuIndicator=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     private void sectionLabel(LinearLayout rows,String title){
         TextView label=label(this,title,12,MUTED);label.setPaddingRelative(0,dp(9),0,dp(6));rows.addView(label);
@@ -1946,8 +1961,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ProjectSyncCache.Read read=syncStatus.begin();
         if(read==null)return;
         boolean compare=section==Section.SYNC;
-        boolean loadCopies=compare&&new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY);
-        String cursor=syncStatus.targetCursor();
+        boolean headerCopies=connectionHeader!=null;
+        boolean loadCopies=(compare||headerCopies)&&new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY);
+        String cursor=headerCopies?"":syncStatus.targetCursor();
         JSONObject previousCopies=IntentFlow.child(syncStatus.status(read.scope().project()),"copies");
         background(()->{
             JSONObject response=null;
@@ -1957,6 +1973,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(loadCopies&&response!=null){
                 try{
                     JSONObject copies=api().request("GET",path+"/local-targets"+(cursor.isEmpty()?"":"?after="+cursor),null);
+                    if(headerCopies){
+                        JSONArray entries=copies.getJSONArray("entries");
+                        String next=IntentFlow.field(copies,"next");
+                        var visited=new HashSet<String>();
+                        while(!next.isEmpty()&&visited.add(next)){
+                            JSONObject more=api().request("GET",path+"/local-targets?after="+next,null);
+                            for(JSONObject copy:records(more.optJSONArray("entries")))entries.put(copy);
+                            next=IntentFlow.field(more,"next");
+                        }
+                        copies.put("next",next);
+                    }
                     long now=System.currentTimeMillis();
                     for(JSONObject copy:records(copies.optJSONArray("entries"))){
                         copy.put("fresh",Math.max(0,now-copy.optLong("seen_ms"))<=30_000);
@@ -1973,6 +2000,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ui(()->{
                 if(!syncStatus.complete(read,fresh))return;
                 renderSyncIndicator();
+                if(connectionHeader!=null&&!headerCopies)refreshProjectSync();
                 if(flyout==null&&"Synchronisierung".equals(screenTitle))renderProjectSync();
             });
         });
@@ -2035,13 +2063,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(sync.copies!=null){
                 for(JSONObject copy:records(sync.copies.optJSONArray("entries"))){
                     String os=IntentFlow.field(copy,"operating_system"), commit=IntentFlow.field(copy,"commit");
-                    String phase=IntentFlow.field(copy,"phase");
-                    ProjectSync.Status status=!online||!copy.optBoolean("fresh")?ProjectSync.Status.OFFLINE:switch(phase){
-                        case "syncing" -> ProjectSync.Status.RUNNING;
-                        case "unavailable" -> ProjectSync.Status.UNAVAILABLE;
-                        case "local_changes" -> ProjectSync.Status.LOCAL_CHANGES;
-                        default -> !commit.isEmpty()&&commit.equals(sync.head)?ProjectSync.Status.CURRENT:ProjectSync.Status.QUEUED;
-                    };
+                    ProjectSync.Status status=sync.copyStatus(copy,online);
                     LinearLayout card=syncCard(copy.optString("name","Client")+" ("+(os.isEmpty()?"OS nicht gemeldet":os)+")",
                         IntentFlow.field(copy,"path"),status,commit,sync.distance(commit,IntentFlow.child(sync.copies,"comparison")),null);
                     if(status==ProjectSync.Status.LOCAL_CHANGES)
@@ -4344,6 +4366,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 ui(()->{
                     if(generation!=started)return;
                     infrastructureObservations.update(client.base,state,clients);renderInfrastructure();
+                    if(connectionHeader!=null&&state!=null){connectionHeaderSnapshot=state;renderConnectionHeader();}
                 });
             }catch(Exception e){
                 android.util.Log.w("YoloForge","Infrastructure client observations unavailable",e);
