@@ -82,7 +82,8 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     if !online { return activity(crate::tr!("Keine Verbindung zur Factory."), MUTED, false); }
     if direct.state == DirectState::Archived { return activity(crate::tr!("Archiviert"), MUTED, false); }
     if sending { return active(crate::tr!("Prüfe Startvoraussetzungen")); }
-    let Some(id) = direct.current_command_id else { return input(); };
+    let idle = || activity(crate::tr!("Leerlauf"), MUTED, false);
+    let Some(id) = direct.current_command_id else { return idle(); };
     let Some(command) = s.commands.iter().find(|c| c.id == id) else {
         if direct.preparation_failed { return failed(); }
         // The prompt receipt can arrive before the first scoped command read.
@@ -124,12 +125,12 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         }
     }
     match (command.state, command.agent_progress.as_ref().map(|p| p.phase)) {
-        (CommandState::Succeeded, _) => input(),
+        (CommandState::Succeeded, _) => idle(),
         (CommandState::Pending, _) => active(crate::tr!("Warte auf Runner")),
         (CommandState::Accepted, Some(AgentPhase::Failed | AgentPhase::Interrupted)) => failed(),
         (CommandState::Accepted, Some(AgentPhase::Unknown)) => wait(),
-        (CommandState::Accepted, _) if ended => input(),
-        (CommandState::Accepted, Some(AgentPhase::Succeeded)) => input(),
+        (CommandState::Accepted, Some(AgentPhase::WaitingInput)) => input(),
+        (CommandState::Accepted, Some(AgentPhase::Succeeded)) => idle(),
         (CommandState::Accepted, _) if label == crate::tr!("Braucht Antwort") => input(),
         (CommandState::Accepted, _) if !prompt_received(command) => active(crate::tr!("Lade Startstatus …")),
         (CommandState::Accepted, _) => active(crate::tr!("Überlege …")),
@@ -784,10 +785,13 @@ mod tests {
         let indicator = |s: &Snapshot| navigation_indicator(s, project, true, None);
         assert!(matches!(indicator(s), Some(design::RowIndicator::Activity(BLUE, _))));
         s.directs.push(Direct { id: CommandId::new(), current_command_id: None, ..manual });
-        assert!(matches!(indicator(s), Some(design::RowIndicator::Status(_, AMBER, _))));
+        assert!(indicator(s).is_none(), "An empty idle chat must not request attention");
         s.directs.pop();
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
         assert!(matches!(indicator(s), Some(design::RowIndicator::Status(_, AMBER, _))));
+        s.commands[0].state = CommandState::Succeeded;
+        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        assert!(indicator(s).is_none(), "An idle completion must not request attention");
         assert!(navigation_indicator(s, project, false, None).is_none());
     }
 

@@ -637,17 +637,17 @@ impl Store {
                         AND NOT (c.runner_id=ANY($4::text[])) THEN 'waiting_runner'
                     WHEN c.state='pending' THEN 'queued'
                     WHEN c.state='failed' OR progress.phase IN ('failed','interrupted') THEN 'failed'
+                    WHEN progress.phase IS DISTINCT FROM 'finalizing' AND EXISTS (
+                        SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
+                        AND NOT (q.state='pending' AND q.orchestration_note=$6)
+                        AND NOT EXISTS (SELECT 1 FROM question_native n WHERE n.question_id=q.id
+                            AND n.permission_action=convert_to($7,'UTF8'))) THEN 'needs_answer'
+                    WHEN (c.state='succeeded' OR progress.phase='succeeded') AND d.id IS NOT NULL THEN 'idle'
                     WHEN c.state='succeeded' OR progress.phase='succeeded' THEN 'done'
                     WHEN c.runner_id<>$5 AND NOT (c.runner_id=ANY($4::text[])) THEN 'waiting_runner'
                     WHEN c.kind='prepare_workspace' THEN 'queued'
                     WHEN (c.runner_id=$5 OR c.runner_id=ANY($4::text[])) AND {LIVE_AGENT_SQL} THEN 'working'
-                    WHEN EXISTS (SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
-                        AND NOT (q.state='pending' AND q.orchestration_note=$6)
-                        AND NOT EXISTS (SELECT 1 FROM question_native n WHERE n.question_id=q.id
-                            AND n.permission_action=convert_to($7,'UTF8')))
-                        OR (progress.phase='waiting_input' AND NOT COALESCE(candidates.discussion,false) AND NOT EXISTS (
-                            SELECT 1 FROM questions q WHERE q.command_id=c.id
-                        )) THEN 'needs_answer'
+                    WHEN progress.phase='waiting_input' THEN 'needs_answer'
                     WHEN progress.phase='unknown' THEN 'waiting_runner'
                     ELSE 'idle'
                 END AS status

@@ -569,7 +569,9 @@ fn waits_for_answer(s: &Snapshot, c: &RunnerCommand, use_phase_hint: bool) -> bo
     }
     let questions = || s.questions.iter().filter(|q| q.command_id == c.id);
     questions().any(|q| needs_answer(q) && visible_question(q))
-        || (use_phase_hint && c.state == CommandState::Accepted && questions().next().is_none()
+        || (use_phase_hint && c.state == CommandState::Accepted
+            && (questions().next().is_none() || c.agent_spec.as_ref().is_some_and(|spec|
+                factory_protocol::directs::is_manual_role(&spec.role) || spec.manual_turn))
             && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::WaitingInput))
 }
 

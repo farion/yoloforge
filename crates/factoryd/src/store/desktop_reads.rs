@@ -665,7 +665,6 @@ pub(super) fn direct_turns(db: &Connection, project: ProjectId, online: &[String
             AND NOT (q.state='pending' AND q.orchestration_note=$4)
             AND NOT EXISTS (SELECT 1 FROM question_native n WHERE n.question_id=q.id
                 AND n.permission_action=convert_to($5,'UTF8'))) AS needs_input,
-        EXISTS (SELECT 1 FROM questions q WHERE q.command_id=c.id) AS has_questions,
         d.id,d.root_command_id,d.reference
         FROM directs d JOIN active_projects p ON p.id=d.project_id
         LEFT JOIN commands c ON c.id=d.current_command_id
@@ -675,12 +674,12 @@ pub(super) fn direct_turns(db: &Connection, project: ProjectId, online: &[String
         QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION], |row| {
         let attention = DirectTurn {
             state: row.get(0)?, phase: row.get(1)?, no_turn: row.get(2)?, preparing: row.get(3)?,
-            blocked: row.get(4)?, online: row.get(5)?, needs_input: row.get(6)?, has_questions: row.get(7)?,
+            blocked: row.get(4)?, online: row.get(5)?, needs_input: row.get(6)?,
         }.attention();
         let direct = DirectAssignment {
-            id: row.get::<_, String>(8)?.parse().map_err(|_| pg::Error::Conversion)?,
-            root: row.get::<_, Option<String>>(9)?.map(|root| root.parse()).transpose().map_err(|_| pg::Error::Conversion)?,
-            reference: row.get(10)?,
+            id: row.get::<_, String>(7)?.parse().map_err(|_| pg::Error::Conversion)?,
+            root: row.get::<_, Option<String>>(8)?.map(|root| root.parse()).transpose().map_err(|_| pg::Error::Conversion)?,
+            reference: row.get(9)?,
             title: None,
         };
         Ok((direct, attention))
@@ -697,7 +696,6 @@ struct DirectTurn {
     blocked: bool,
     online: bool,
     needs_input: bool,
-    has_questions: bool,
 }
 
 impl DirectTurn {
@@ -705,12 +703,12 @@ impl DirectTurn {
         use DirectsAttention::*;
         let state = self.state.as_deref();
         let phase = self.phase.as_deref();
+        if self.no_turn { return Idle; }
         if self.blocked || state == Some("failed") || matches!(phase, Some("failed" | "interrupted")) {
             return Idle;
         }
-        if self.no_turn || self.needs_input && phase != Some("finalizing")
-            || !self.preparing && (state == Some("succeeded") || phase == Some("succeeded"))
-            || state == Some("accepted") && phase == Some("waiting_input") && !self.has_questions {
+        if self.needs_input && phase != Some("finalizing")
+            || state == Some("accepted") && phase == Some("waiting_input") {
             return NeedsInput;
         }
         if self.online && (state == Some("pending") || self.preparing && state == Some("succeeded")
@@ -731,13 +729,34 @@ fn stateless_directs_navigation_attention() {
     let finished = DirectTurn { state: Some("succeeded".into()), ..Default::default() };
     assert_eq!(DirectsAttention::summarize([]), Idle);
     assert_eq!(DirectsAttention::summarize([running.attention()]), Working);
-    for turn in [question, empty, finished, DirectTurn { phase: Some("waiting_input".into()), ..running }] {
+    assert_eq!(empty.attention(), Idle);
+    assert_eq!(finished.attention(), Idle);
+    for turn in [question, DirectTurn { phase: Some("waiting_input".into()), ..running }] {
         assert_eq!(DirectsAttention::summarize([Working, turn.attention()]), NeedsInput);
     }
-    assert_eq!(DirectTurn { phase: Some("waiting_input".into()), has_questions: true, ..Default::default() }.attention(), Idle);
+    assert_eq!(DirectTurn { phase: Some("waiting_input".into()), ..Default::default() }.attention(), Idle);
     assert_eq!(DirectsAttention::summarize([Working, Idle]), Idle);
     assert_eq!(DirectTurn { state: Some("accepted".into()), ..Default::default() }.attention(), Idle);
     assert_eq!(DirectTurn { no_turn: true, blocked: true, ..Default::default() }.attention(), Idle);
+}
+
+#[test]
+fn stateless_chat_attention_transitions_and_open_approvals() {
+    use DirectsAttention::*;
+    let mut turn = DirectTurn { state: Some("accepted".into()), phase: Some("running".into()),
+        online: true, ..Default::default() };
+    assert_eq!(turn.attention(), Working); // Also covers automatic protocol repair.
+    turn.phase = Some("waiting_input".into());
+    assert_eq!(turn.attention(), NeedsInput); // Explicit signal, no question tool needed.
+    turn.phase = Some("running".into());
+    assert_eq!(turn.attention(), Working);
+    turn.state = Some("succeeded".into());
+    turn.phase = Some("succeeded".into());
+    assert_eq!(turn.attention(), Idle);
+    turn.needs_input = true;
+    assert_eq!(turn.attention(), NeedsInput); // An open structured approval wins.
+    turn.needs_input = false;
+    assert_eq!(turn.attention(), Idle);
 }
 
 #[test]

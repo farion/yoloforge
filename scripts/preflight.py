@@ -68,6 +68,7 @@ def checks(scopes, target=None):
             ["node", "--test", "crates/factory-runner/tests/factory_handoff_tool.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/project_knowledge_tool.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/token_saving.test.mjs"],
+            ["node", "--test", "crates/factory-opencode/tests/turn_signal.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/native_access.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/native_provider_runtime.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/scope.test.mjs"],

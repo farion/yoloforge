@@ -1430,6 +1430,31 @@ async fn advance(
             if client.active(&session_id).await? {
                 return Ok(progress(&command, AgentPhase::Running, "OpenCode execution active"));
             }
+            if manual_session || spec.manual_turn || spec.discussion {
+                let session = client.session(&session_id).await?.context("OpenCode session missing")?;
+                let signal = factory_opencode::turn_signal::TurnSignal::parse(&session["metadata"]["factory_turn_signal"]);
+                let mut valid = None;
+                if let Some(signal) = signal {
+                    if let Some(source) = client.message(&session_id, &signal.message_id).await? {
+                        if prompt_created.is_some_and(|prompt| signal.belongs_to_turn(&source, prompt, last)) {
+                            valid = Some(signal);
+                        }
+                    }
+                }
+                match valid {
+                    Some(signal) if signal.status == factory_opencode::turn_signal::TurnAttention::NeedsInput => {
+                        return Ok(progress(&command, AgentPhase::WaitingInput, signal.reason));
+                    }
+                    Some(_) => {}
+                    None => {
+                        let reply_id = last["id"].as_str().context("Assistant message ID missing")?;
+                        let repair_id = format!("msg_factory_signal_{}", reply_id.trim_start_matches("msg_"));
+                        client.prompt(&session_id, &repair_id,
+                            "Factory turn metadata is missing or invalid. Correct it now using factory_turn_signal (idle or needs_input with a short reason). needs_input includes necessary answers, decisions, approvals and offered actions such as Intent/Release creation. Do not execute offered actions, repeat, shorten or replace your previous answer; it remains visible. This is a protocol repair in the same conversation, not a new user task.").await?;
+                        return Ok(progress(&command, AgentPhase::Running, "Turn-Metadaten werden automatisch nachgeliefert"));
+                    }
+                }
+            }
             // Byte-bound the wire result without splitting UTF-8 characters.
             let mut end = summary.len().min(24000);
             while !summary.is_char_boundary(end) {
@@ -2081,6 +2106,14 @@ mod tests {
     async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Response {
         if request.method() != axum::http::Method::GET {
             fake.posts.fetch_add(1, Ordering::SeqCst);
+            if matches!(fake.mode.load(Ordering::SeqCst), 29 | 32 | 33) {
+                let body=axum::body::to_bytes(request.into_body(), 16_384).await.unwrap();
+                let body: serde_json::Value=serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["id"], "msg_factory_signal_final");
+                assert!(body["text"].as_str().unwrap().contains("factory_turn_signal"));
+                fake.mode.store(30, Ordering::SeqCst);
+                return Json(json!({"data":{"id":body["id"],"payload":{"text":body["text"]}}})).into_response();
+            }
             if fake.mode.load(Ordering::SeqCst) == 27 && request.uri().path() == "/api/session" {
                 fake.mode.store(28, Ordering::SeqCst);
                 return Json(json!({"data":{"id":fake.command.session_id()}})).into_response();
@@ -2118,10 +2151,16 @@ mod tests {
             if matches!(mode, 0 | 27) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
-            json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.id},"location":{"directory":"/prepared"},
+            let mut session = json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.id},"location":{"directory":"/prepared"},
                 "cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},
                 "permissions":if spec.read_only {json!([{"action":"*","resource":"*","effect":"deny"}])}else{json!(null)},
-                "model":{"providerID":spec.profile.provider_id,"id":if mode==28 {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8) {"interrupted"} else {"succeeded"}}})
+                "model":{"providerID":spec.profile.provider_id,"id":if mode==28 {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8) {"interrupted"} else {"succeeded"}}});
+            if matches!(mode, 30 | 31 | 32 | 33) {
+                session["data"]["metadata"]["factory_turn_signal"] = json!({
+                    "status": if mode == 31 {"idle"} else if mode == 32 {"invalid"} else {"needs_input"},
+                    "reason":"Offered Intent creation needs approval","message_id":"msg_signal_source"});
+            }
+            session
         } else if path.ends_with("/form") && mode == 9 {
             json!({"data":[{"id":"frm_waiting","sessionID":id,"fields":[{"key":"q0","type":"string","title":"Your decision"}]}]})
         } else if path.ends_with("/form/frm_waiting") && mode == 10 {
@@ -2137,7 +2176,9 @@ mod tests {
             if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 24) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
-            json!({"data":{"type":"user","text":if mode==3 {"different"} else {&spec.prompt}}})
+            json!({"data":{"type":"user","time":{"created":10},"text":if mode==3 {"different"} else {&spec.prompt}}})
+        } else if path.ends_with("/message/msg_signal_source") {
+            json!({"data":{"id":"msg_signal_source","type":"assistant","time":{"created":if mode==33 {5} else {20}}}})
         } else if path.ends_with("/message") {
             if request.uri().query() == Some("limit=1") && matches!(mode, 18 | 19 | 20 | 21 | 22) {
                 return Json(json!({"data":[]})).into_response();
@@ -2145,7 +2186,7 @@ mod tests {
             if request.uri().query() == Some("order=desc&limit=32") {
                 return Json(if mode==5 {json!({"invalid":true})} else {json!({"data":[{"id":"msg_excerpt","type":"assistant","content":[{"type":"text","text":"durable output"}]}],"cursor":{"next":null}})}).into_response();
             }
-            json!({"data":[{"type":"assistant","finish":"stop","time":{"completed":1},"content":[{"type":"text","text":"Finished and tested"}]}]})
+            json!({"data":[{"id":"msg_final","type":"assistant","finish":"stop","time":{"created":30,"completed":31},"content":[{"type":"text","text":"Finished and tested"}]}]})
         } else if path == format!("/api/experimental/session/{id}/log") {
             if mode == 20 {return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();}
             if mode == 21 {return "data: broken\n\n".into_response();}
@@ -2353,6 +2394,21 @@ mod tests {
             }
             assert_eq!(info_reads.load(Ordering::SeqCst), 4, "after a failed pass the next attempt checks OpenCode again");
             assert_eq!(posts.load(Ordering::SeqCst), 0);
+            for repair_mode in [29, 32, 33] {
+                mode.store(repair_mode, Ordering::SeqCst);
+                let repaired = step(&journal, &mut record, &args, None).await.unwrap();
+                assert_eq!(repaired.phase, AgentPhase::Running, "Missing, invalid and stale signals must trigger repair, never idle");
+                assert!(repaired.summary.contains("automatisch"));
+                let waiting = step(&journal, &mut record, &args, None).await.unwrap();
+                assert_eq!(waiting.phase, AgentPhase::WaitingInput);
+                assert_eq!(waiting.summary, "Offered Intent creation needs approval");
+            }
+            assert_eq!(posts.load(Ordering::SeqCst), 3);
+            mode.store(31, Ordering::SeqCst);
+            let idle = step(&journal, &mut record, &args, None).await.unwrap();
+            assert_eq!(idle.phase, AgentPhase::Succeeded);
+            assert_eq!(idle.summary, "Finished and tested", "The signal must not alter the original answer");
+            assert_eq!(posts.load(Ordering::SeqCst), 3);
             server.abort();
             return;
         }
