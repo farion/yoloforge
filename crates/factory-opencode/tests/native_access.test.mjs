@@ -33,7 +33,14 @@ test("native aliases satisfy the installed pinned OpenCode schemas without servi
 }, async () => {
   const root = process.env.FACTORY_TEST_OPENCODE_MODULES
   const module = file => import(pathToFileURL(path.join(root,file)).href)
-  const { Schema, Effect } = await module("effect/dist/index.js")
+  const { Schema, Effect, Layer } = await module("effect/dist/index.js")
+  const { AISDKNative } = await module("@opencode/core/dist/aisdk-native.js")
+  const { ModelResolver } = await module("@opencode/core/dist/model-resolver.js")
+  const { Provider: Providers } = await module("@opencode/core/dist/provider.js")
+  const { Model: Models } = await module("@opencode/core/dist/model.js")
+  const { Integration } = await module("@opencode/core/dist/integration.js")
+  const { AISDK } = await module("@opencode/core/dist/aisdk.js")
+  const { Npm } = await module("@opencode/util/dist/npm.js")
   const { Info: Provider } = await module("@opencode/schema/dist/provider.js")
   const { Info: Model } = await module("@opencode/schema/dist/model.js")
   const native = { ...Model.default("openai","gpt-6.2-sol"), ...nativeModel,
@@ -41,6 +48,35 @@ test("native aliases satisfy the installed pinned OpenCode schemas without servi
   const definition = nativeDefinition({id:accessA,name:"A",models:[native.id]},{models:[native]})
   Schema.decodeUnknownSync(Provider)(definition.info)
   Schema.decodeUnknownSync(Model)(definition.models[0])
+  // Config loading and editor.update both run this compatibility rewrite.
+  // Merely decoding Provider.Info misses boolean apiKey becoming undefined.
+  const builtins = new Set([native.package])
+  const rewrite = target => AISDKNative.rewrite(target,{
+    builtins,specifier:target.package,providerID:accessA,canonical:"openai",
+  })
+  const broken = {...definition.info,settings:{apiKey:false}}
+  rewrite(broken)
+  assert.throws(() => AISDKNative.mergeOverlay(broken.settings,{}),/Expected JSON value/u)
+  rewrite(definition.info)
+  rewrite(definition.models[0])
+  const settings = AISDKNative.mergeOverlay(definition.info.settings,definition.models[0].settings)
+  assert.equal(settings.apiKey,"")
+  // Run the real resolver, not module.model(...,{apiKey:false}), which
+  // bypasses the broken compatibility path. Keyless dispatch must preserve
+  // our hook's bearer token even when no native credential is selected.
+  await Effect.runPromise(Effect.gen(function* () {
+    const context = yield* Layer.build(ModelResolver.layer.pipe(Layer.provide(Layer.mergeAll(
+      Layer.succeed(Providers.Service,{get:() => Effect.succeed(definition.info)}),
+      Layer.succeed(Models.Service,{}),
+      Layer.succeed(Integration.Service,{connection:{active:() => Effect.succeed(undefined)}}),
+      Layer.succeed(AISDK.Service,{}),
+      Layer.succeed(Npm.Service,{}),
+    ))))
+    const resolver = context.get(ModelResolver.Service)
+    const resolved = yield* resolver.resolveModel(definition.models[0])
+    const headers = {authorization:"Bearer bound-account"}
+    assert.deepEqual(yield* resolved.model.route.auth.apply({headers}),headers)
+  }).pipe(Effect.scoped))
   const directory = await mkdtemp(path.join(os.tmpdir(),"factory-native-modules-"))
   try {
     await writeFile(path.join(directory,"package.json"),'{"type":"module"}')
