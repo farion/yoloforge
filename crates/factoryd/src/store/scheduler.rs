@@ -1552,17 +1552,16 @@ impl Store {
             if !p.enabled || super::releases::locked(&tx, p.project_id)? {
                 continue;
             }
-            let (paused, mapped, automatic): (bool, bool, bool) = tx.query_row(
-                "SELECT paused,mapping_kind IS NOT NULL,
-                 COALESCE(mapping_kind='automatic',false) FROM active_projects WHERE id=$1",
+            let paused: bool = tx.query_row(
+                "SELECT paused FROM active_projects WHERE id=$1",
                 [p.project_id.to_string()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| r.get(0),
             )?;
             if paused {
                 continue;
             }
             let sync = super::project_sync::state(&tx, p.project_id)?;
-            let automatic = automatic && sync.is_none();
+            let automatic = sync.is_none();
             if let Some(sync) = &sync {
                 p.runner_ids = if let Some(head) = &sync.head {
                     super::project_sync::ready(&tx, p.project_id, None, head)?
@@ -1669,10 +1668,6 @@ impl Store {
                             continue;
                         }
                     }
-                }
-                // Remapping controls new assignments, not work already pinned to a runner.
-                if !mapped && !p.runner_ids.contains(&owner.runner_id) && t.requested_runner != Some(owner.runner_id) {
-                    continue;
                 }
                 let target_git = super::routing::assigned_git(&tx, tid)?;
                 let baseline = if latest.kind == CommandKind::Checkpoint {

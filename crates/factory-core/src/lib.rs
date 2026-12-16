@@ -1152,6 +1152,7 @@ pub struct Revision(pub u64);
 pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<ProjectLogo>,
+    /// Retired compatibility field. Projects never restrict Runner placement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner_mapping: Option<ProjectRunnerMapping>,
     #[serde(default, skip_serializing_if = "String::is_empty")]

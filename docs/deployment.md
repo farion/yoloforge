@@ -7,6 +7,20 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
+### Keine projektweite Runner-Zuordnung
+
+Ab Schema 129 gibt es keine feste Runner-Zuordnung eines Projekts mehr.
+Die Migration entfernt alte `runner_mapping`-Beschränkungen und deren
+übernommene Scheduler-Policy-Einträge. Registrierte Arbeitskopien bleiben erhalten.
+Das alte API-Feld wird für bestehende Clients weiterhin angenommen, aber ignoriert;
+es kann keine neue Bindung erzeugen. Desktop und Android bieten diese Einstellung
+nicht an. Validierungen können von jedem geeigneten registrierten Projekt-Runner
+übernommen werden, unabhängig von Offline-Arbeitskopien.
+
+Explizite Runner-Wahl einzelner Intents und die Runner-Zuordnung bestehender
+Sessions bleiben erhalten. Ein bereits auf einem Offline-Runner gestarteter Chat
+wird nicht unter Verlust seines Arbeitsstands auf einen anderen Runner verschoben.
+
 ### Kurzzeitige OpenCode-Verbindungsfehler
 
 Ein fehlgeschlagener Erreichbarkeitstest oder nativer Lesezugriff ist kein

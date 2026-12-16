@@ -608,7 +608,7 @@ impl Store {
             if let Some(logo) = &body.logo {
                 logo.png_bytes().map_err(StoreError::Invalid)?;
             }
-            let mut project = Project {
+            let project = Project {
                 logo: body.logo.clone(),
                 runner_mapping: Some(ProjectRunnerMapping::Automatic),
                 key: numbering::project_key(tx,&body.name,body.key.as_deref(),None)?,
