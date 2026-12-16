@@ -1315,11 +1315,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Set<String> selected=new HashSet<>();
         if(active!=null)for(int i=0;i<active.length();i++)selected.add(active.optString(i));
         List<CheckBox> boxes=new ArrayList<>();
+        Map<String,List<String>> choices=new java.util.LinkedHashMap<>();
         if(options!=null)for(int i=0;i<options.length();i++){
             String option=options.optString(i);
+            String name=agents?IntentFlow.valueAgentName(option):option;
+            choices.computeIfAbsent(name,key->new ArrayList<>()).add(option);
+        }
+        for(var choice:choices.entrySet()){
             CheckBox box=new CheckBox(this);
-            box.setText(agents?IntentFlow.valueAgentName(option):option);
-            box.setTag(option);box.setTooltipText(option);box.setChecked(selected.contains(option));
+            box.setText(choice.getKey());box.setTag(choice.getValue());
+            box.setChecked(choice.getValue().stream().anyMatch(selected::contains));
+            box.setOnCheckedChangeListener((button,checked)->box.setTag(choice.getValue()));
              content.addView(box);boxes.add(box);
         }
         return boxes;
@@ -1327,7 +1333,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private static JSONArray checkedValueGrants(List<CheckBox> boxes){
         JSONArray out=new JSONArray();
-        for(CheckBox box:boxes)if(box.isChecked())out.put(box.getTag().toString());
+        for(CheckBox box:boxes)if(box.isChecked())
+            for(Object role:(List<?>)box.getTag())out.put(role.toString());
         return out;
     }
 

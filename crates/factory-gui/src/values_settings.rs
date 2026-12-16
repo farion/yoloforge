@@ -142,17 +142,14 @@ impl Form {
             grant_group(
                 ui,
                 crate::tr!("Projekte"),
-                catalog.projects.iter().map(|p| (p.name.as_str(), p.id)),
+                catalog.projects.iter().map(|p| (p.name.as_str(), vec![p.id])),
                 &mut self.input.grants.projects,
             );
         }
         grant_group(
             ui,
             crate::tr!("Agenten"),
-            catalog
-                .agents
-                .iter()
-                .map(|role| (agent_name(role), role.clone())),
+            agent_choices(&catalog.agents).into_iter(),
             &mut self.input.grants.agents,
         );
         grant_group(
@@ -161,7 +158,7 @@ impl Form {
             catalog
                 .workflows
                 .iter()
-                .map(|workflow| (workflow.as_str(), workflow.clone())),
+                .map(|workflow| (workflow.as_str(), vec![workflow.clone()])),
             &mut self.input.grants.workflows,
         );
     }
@@ -179,6 +176,19 @@ fn agent_name(role: &str) -> &str {
         "memorizer" | "orchestrator-memory" => "Memorizer",
         _ => role,
     }
+}
+
+fn agent_choices(roles: &[String]) -> Vec<(&str, Vec<String>)> {
+    let mut choices: Vec<(&str, Vec<String>)> = vec![];
+    for role in roles {
+        let name = agent_name(role);
+        if let Some((_, variants)) = choices.iter_mut().find(|(label, _)| *label == name) {
+            variants.push(role.clone());
+        } else {
+            choices.push((name, vec![role.clone()]));
+        }
+    }
+    choices
 }
 
 fn base_path(project: Option<ProjectId>) -> String {
@@ -494,21 +504,23 @@ impl View {
 fn grant_group<'a, T: Ord>(
     ui: &mut egui::Ui,
     title: &str,
-    options: impl Iterator<Item = (&'a str, T)>,
+    options: impl Iterator<Item = (&'a str, Vec<T>)>,
     set: &mut std::collections::BTreeSet<T>,
-) where T: std::fmt::Display {
+) {
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = 28.0;
         ui.spacing_mut().item_spacing.y = 4.0;
         let choices = |ui: &mut egui::Ui| {
             ui.horizontal_wrapped(|ui| {
-                for (label, value) in options {
-                    let mut selected = set.contains(&value);
-                    if ui.checkbox(&mut selected, label).on_hover_text(value.to_string()).changed() {
-                        if selected {
-                            set.insert(value);
-                        } else {
-                            set.remove(&value);
+                for (label, variants) in options {
+                    let mut selected = variants.iter().any(|value| set.contains(value));
+                    if ui.checkbox(&mut selected, label).changed() {
+                        for value in variants {
+                            if selected {
+                                set.insert(value);
+                            } else {
+                                set.remove(&value);
+                            }
                         }
                     }
                 }
