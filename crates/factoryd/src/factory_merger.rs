@@ -837,7 +837,6 @@ mod tests {
         assert_eq!(claude["providers"]["claude-agent"],serde_json::json!({"settings":{"configDir":"/Users/me/.claude"}}));
         assert!(claude["providers"]["claude-agent"].get("settings").and_then(|s|s.get("apiKey")).is_none());
     }
-}
     #[test]
     fn engineer_native_input_identity_includes_attachments() {
         let files=vec![PromptFile {name:"note.txt".into(),mime:"text/plain".into(),data:"dGVzdA==".into()}];
@@ -864,3 +863,4 @@ mod tests {
             {"type":"tool","state":{"content":[{"type":"text","text":line}]}}
         ]})).is_none());
     }
+}
