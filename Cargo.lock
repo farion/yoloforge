@@ -1008,7 +1008,7 @@ dependencies = [
 
 [[package]]
 name = "factory-cli"
-version = "0.2.80"
+version = "0.2.81"
 dependencies = [
  "anyhow",
  "clap",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "factory-client-core"
-version = "0.2.80"
+version = "0.2.81"
 dependencies = [
  "anyhow",
  "factory-core",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "factory-core"
-version = "0.2.80"
+version = "0.2.81"
 dependencies = [
  "base64 0.22.1",
  "png",
@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "factory-gui"
-version = "0.2.80"
+version = "0.2.81"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1087,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "factory-opencode"
-version = "0.2.80"
+version = "0.2.81"
 dependencies = [
  "anyhow",
  "axum",
@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "factory-platform"
-version = "0.2.80"
+version = "0.2.81"
 dependencies = [
  "anyhow",
  "factory-core",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "factory-protocol"
-version = "0.2.80"
+version = "0.2.81"
 dependencies = [
  "anyhow",
  "factory-core",
@@ -1143,7 +1143,7 @@ dependencies = [
 
 [[package]]
 name = "factory-runner"
-version = "0.2.80"
+version = "0.2.81"
 dependencies = [
  "anyhow",
  "axum",
@@ -1170,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "factoryd"
-version = "0.2.80"
+version = "0.2.81"
 dependencies = [
  "anyhow",
  "axum",
