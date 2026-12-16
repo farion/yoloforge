@@ -571,7 +571,7 @@ mod tests {
             id: runner,
             name: "test runner".into(),
             agent_ready: true,
-            checkout: checkout(&project, runner).unwrap(),
+            checkout: release_checkout(&project),
             configuration: Configuration::Ready(def.clone()),
         };
         let candidates = || vec![(registration, candidate.clone())];
