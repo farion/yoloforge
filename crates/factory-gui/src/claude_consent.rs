@@ -14,6 +14,7 @@ pub(crate) struct Row {
     pub target: Target,
     pub name: String,
     pub granted: bool,
+    pub active: bool,
     pub local: bool,
     pub blocked: Option<&'static str>,
 }
@@ -27,8 +28,10 @@ impl Row {
         if self.granted {
             if self.target == Target::Factory {
                 self.blocked.unwrap_or(crate::tr!("Bereits freigegeben"))
+            } else if self.active {
+                crate::tr!("Claude-Integration aktiv")
             } else {
-                crate::tr!("Bereits freigegeben")
+                crate::tr!("Freigabe gespeichert; gilt für künftig gestartete OpenCode-Prozesse")
             }
         } else if !self.local {
             crate::tr!("Kein Zugriff, muss vor Ort manuell freigegeben werden.")
@@ -37,7 +40,7 @@ impl Row {
         } else if self.target == Target::Factory {
             crate::tr!("Wirkt nach einem Neustart von YoloForge")
         } else {
-            crate::tr!("Wird beim Speichern neu gestartet")
+            crate::tr!("Gilt für künftig gestartete OpenCode-Prozesse; laufende Sessions bleiben unverändert")
         }
     }
 }
@@ -104,6 +107,7 @@ pub(crate) fn rows(app: &App, options: Option<&ClaudeRunnerOptions>, login: Opti
         name: crate::tr!("Factory – Integrator und Default-Modell").into(),
         local: local_factory,
         granted: factory_active || factory_pending,
+        active: factory_active,
         blocked: if factory_pending {
             Some(crate::tr!("Wirkt nach einem Neustart von YoloForge"))
         } else if factory_active { None } else { missing_login },
@@ -129,14 +133,9 @@ pub(crate) fn rows(app: &App, options: Option<&ClaudeRunnerOptions>, login: Opti
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .is_some_and(|value| value["claude_agent_config_dir"].is_string());
         let blocked = missing_login
-            .or(local.is_some_and(|runner| runner.removing).then_some(crate::tr!("Dieser Runner wird gerade entfernt")))
-            .or(app.snapshot.as_ref().is_none_or(|snapshot| crate::local_runners::restart_blocked(snapshot, id))
-                .then_some(crate::tr!("Vor dem Neustart müssen die Aufträge dieses Runners abgeschlossen oder beendet werden.")))
-            .or(app.snapshot.as_deref().is_some_and(|snapshot|
-                !crate::model::server_supports(snapshot, factory_core::RUNNER_RESTART_CAPABILITY))
-                .then_some(crate::tr!("Factory für Runner-Neustarts aktualisieren")));
+            .or(local.is_some_and(|runner| runner.removing).then_some(crate::tr!("Dieser Runner wird gerade entfernt")));
         rows.push(Row { target: Target::Runner(id), name, local: local.is_some(),
-            granted: granted || (local.is_none() && catalog_granted), blocked });
+            granted: granted || catalog_granted, active: catalog_granted, blocked });
     }
     rows[1..].sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.target.cmp(&b.target)));
     rows
@@ -145,6 +144,33 @@ pub(crate) fn rows(app: &App, options: Option<&ClaudeRunnerOptions>, login: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_runner_without_restart_capability_remains_selectable() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let id = snapshot.runners[0].id;
+        snapshot.commands[0].state = factory_core::CommandState::Accepted;
+        snapshot.server_capabilities.clear();
+        assert!(crate::local_runners::restart_blocked(snapshot, id));
+        app.local_runners = vec![serde_json::from_value(serde_json::json!({
+            "id":id,"server":app.server,"name":"Busy Runner","device":null
+        })).unwrap()];
+        let login = tempfile::tempdir().unwrap();
+        let items = rows(&app, None, Some(login.path()));
+        let row = items.iter().find(|row| row.target == Target::Runner(id)).unwrap();
+        assert!(row.selectable());
+        assert!(Selection::default().selected(&items).contains(&Target::Runner(id)));
+        assert_eq!(row.status(), crate::tr!("Gilt für künftig gestartete OpenCode-Prozesse; laufende Sessions bleiben unverändert"));
+        let mut saved = Row { target: row.target, name: row.name.clone(),
+            granted: true, active: false, local: true, blocked: None };
+        assert_eq!(saved.status(), crate::tr!("Freigabe gespeichert; gilt für künftig gestartete OpenCode-Prozesse"));
+        saved.active = true;
+        assert_eq!(saved.status(), crate::tr!("Claude-Integration aktiv"));
+        app.local_runners[0].removing = true;
+        assert!(!rows(&app, None, Some(login.path())).iter()
+            .find(|row| row.target == Target::Runner(id)).unwrap().selectable());
+    }
 
     #[test]
     fn rows_include_factory_offline_remote_and_all_local_runners_without_writing_consent() {
@@ -189,7 +215,7 @@ mod tests {
     fn defaults_select_only_possible_grants_and_refresh_keeps_deselection() {
         let mut selection = Selection::default();
         let mut row = Row { target: Target::Factory, name: "Factory".into(),
-            granted: false, local: true, blocked: None };
+            granted: false, active: false, local: true, blocked: None };
         assert!(selection.checked(&row));
         selection.choices.insert(row.target, false);
         assert!(!selection.checked(&row));
@@ -210,9 +236,9 @@ mod tests {
     fn checkboxes_are_interactive_only_for_new_local_grants() {
         let ctx = egui::Context::default();
         let rows = vec![
-            Row { target: Target::Factory, name: "Factory".into(), granted: false, local: true, blocked: None },
-            Row { target: Target::Runner(RunnerId::new()), name: "Already granted".into(), granted: true, local: true, blocked: None },
-            Row { target: Target::Runner(RunnerId::new()), name: "Remote".into(), granted: false, local: false, blocked: None },
+            Row { target: Target::Factory, name: "Factory".into(), granted: false, active: false, local: true, blocked: None },
+            Row { target: Target::Runner(RunnerId::new()), name: "Already granted".into(), granted: true, active: false, local: true, blocked: None },
+            Row { target: Target::Runner(RunnerId::new()), name: "Remote".into(), granted: false, active: false, local: false, blocked: None },
         ];
         let mut selection = Selection::default();
         let mut frame = |events| { let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {

@@ -209,6 +209,21 @@ pub(crate) struct Settings {
     claude_agent_config_dir: Option<PathBuf>,
 }
 
+fn read_settings(path: &Path) -> Result<Settings> {
+    serde_json::from_slice(&fs::read(path)?).context("Invalid managed OpenCode settings")
+}
+
+// Model-catalog refreshes must not apply newly saved consent to an existing process.
+fn retain_process_consent(settings: &mut Settings, config: &Path) -> Result<()> {
+    let active = parse_jsonc(&fs::read(config)?)?;
+    let allowed = active["policies"].as_array().and_then(|rules| rules.iter().rev()
+        .find(|rule| rule["action"] == "provider.use" && rule["resource"] == "claude-agent"))
+        .is_some_and(|rule| rule["effect"] == "allow");
+    settings.claude_agent_config_dir = allowed.then(|| active["providers"]["claude-agent"]["settings"]["configDir"]
+        .as_str().map(PathBuf::from)).flatten();
+    Ok(())
+}
+
 pub(crate) fn registration(journal: &Path, runner: factory_core::RunnerId) -> PathBuf {
     journal
         .parent()
@@ -274,8 +289,7 @@ pub(crate) async fn start(
     factory_url: &str,
     local: bool,
 ) -> Result<ManagedChild> {
-    let settings: Settings = serde_json::from_slice(&fs::read(settings)?)
-        .context("Invalid managed OpenCode settings")?;
+    let settings = read_settings(settings)?;
     let port = settings.port;
     ensure!(
         port != 0,
@@ -295,13 +309,6 @@ pub(crate) async fn start(
     let override_path = std::env::var_os("FACTORY_OPENCODE_BIN").map(PathBuf::from);
     let binary = distribution::binary(&root, settings.binary.as_deref().or(override_path.as_deref())).await?;
     let rtk = factory_opencode::rtk::binary(&root).await?;
-    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local, &rtk).await?;
-    #[cfg(target_os = "macos")]
-    // A broken link only disables Claude Agent, never the managed OpenCode.
-    if let Err(error) = factory_platform::link_login_keychain(&home, settings.claude_agent_config_dir.is_some(),
-        std::env::var_os("HOME").map(PathBuf::from).as_deref()) {
-        eprintln!("Claude Agent: macOS-Schlüsselbund nicht verfügbar: {error:#}");
-    }
     let claude_agent = settings.claude_agent_config_dir.is_some();
     let password = format!("{}{}", RequestId::new(), RequestId::new());
     let url = format!("http://127.0.0.1:{port}");
@@ -348,14 +355,17 @@ pub(crate) async fn start(
     let server = factory_opencode::isolated_runtime::prepare(&root, &binary).await?;
     #[cfg(target_os = "linux")]
     if let Some(child) = adopt_running(registration, &binary, &server, port).await? {
-        // An adopted OpenCode may have missed an earlier link, e.g. before the user signed in.
-        if settings.claude_agent_config_dir.is_some() {
-            let client = factory_opencode::OpenCodeClient::from_registration(registration)?;
-            tokio::spawn(link_claude_agent(client, base.to_string_lossy().into_owned(), Duration::from_secs(1)));
-        }
+        // Adoption is not a new process start: leave its configuration and integration intact.
         return Ok(child);
     }
     prepare_loopback_port(port, &root, &binary, &server).await?;
+    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local, &rtk).await?;
+    #[cfg(target_os = "macos")]
+    // A broken link only disables Claude Agent, never the managed OpenCode.
+    if let Err(error) = factory_platform::link_login_keychain(&home, claude_agent,
+        std::env::var_os("HOME").map(PathBuf::from).as_deref()) {
+        eprintln!("Claude Agent: macOS-Schlüsselbund nicht verfügbar: {error:#}");
+    }
     let stderr_path = root.join("opencode-startup.log");
     let stderr = tempfile::NamedTempFile::new_in(&root)?;
     factory_platform::private_file(stderr.path())?;
@@ -429,17 +439,52 @@ async fn login_usable(client: &factory_opencode::OpenCodeClient, directory: &str
 }
 
 pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &str, local: bool) -> Result<()> {
-    let settings: Settings = serde_json::from_slice(&fs::read(settings)?)
-        .context("Invalid managed OpenCode settings")?;
+    let mut settings = read_settings(settings)?;
     if settings.model_key_file.is_some() {
         let config = registration
             .parent()
             .context("Missing runtime directory")?
             .join("config/opencode/opencode.jsonc");
+        retain_process_consent(&mut settings, &config)?;
         let rtk = factory_opencode::rtk::binary(registration.parent().context("Missing runtime directory")?).await?;
         write_config(&settings, &config, factory_url, local, &rtk).await?;
     }
     Ok(())
+}
+
+#[test]
+fn saved_consent_is_loaded_at_next_start_but_not_by_running_process_refresh() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("managed-opencode.json");
+    let config = root.path().join("opencode.jsonc");
+    fs::write(&path, r#"{"port":4711}"#).unwrap();
+    let first = read_settings(&path).unwrap();
+    let mut running = serde_json::json!({});
+    configure_claude_agent(&mut running, first.claude_agent_config_dir.as_deref(), true).unwrap();
+    fs::write(&config, serde_json::to_vec(&running).unwrap()).unwrap();
+
+    fs::write(&path, serde_json::to_vec(&serde_json::json!({
+        "port":4711, "claude_agent_config_dir":root.path()
+    })).unwrap()).unwrap();
+    let mut refresh = read_settings(&path).unwrap();
+    retain_process_consent(&mut refresh, &config).unwrap();
+    assert!(refresh.claude_agent_config_dir.is_none());
+    assert!(first.claude_agent_config_dir.is_none());
+    assert_eq!(fs::read(&config).unwrap(), serde_json::to_vec(&running).unwrap());
+
+    let next = read_settings(&path).unwrap();
+    let mut started = serde_json::json!({});
+    configure_claude_agent(&mut started, next.claude_agent_config_dir.as_deref(), true).unwrap();
+    assert_eq!(started["providers"]["claude-agent"]["settings"]["configDir"], serde_json::json!(root.path()));
+    assert!(configure_claude_agent(&mut serde_json::json!({}), next.claude_agent_config_dir.as_deref(), false).is_err());
+    fs::write(&config, serde_json::to_vec(&started).unwrap()).unwrap();
+    let mut refresh = first;
+    retain_process_consent(&mut refresh, &config).unwrap();
+    assert_eq!(refresh.claude_agent_config_dir.as_deref(), Some(root.path()));
+    configure_claude_agent(&mut started, None, true).unwrap();
+    fs::write(&config, serde_json::to_vec(&started).unwrap()).unwrap();
+    retain_process_consent(&mut refresh, &config).unwrap();
+    assert!(refresh.claude_agent_config_dir.is_none(), "A provider entry alone is not consent");
 }
 
 fn configure_claude_agent(config: &mut Value, directory: Option<&Path>, local: bool) -> Result<()> {
