@@ -4303,8 +4303,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             try{
                 Api client=api();
                 JSONObject detail=client.request("GET","/v1/projects/"+project,null);
-                 boolean factoryEngineer=direct.optBoolean("release_agent")
-                     &&new IntentFlow(snapshot).supports("factory-owned-engineer-v1");
+                 boolean factoryEngineer=DirectOptions.factoryEngineer(new IntentFlow(snapshot),direct.optBoolean("release_agent"));
                  JSONObject release=direct.optBoolean("release_agent")&&!factoryEngineer?client.request("GET","/v1/projects/"+project+"/releases",null):null;
                 DirectOptions options=DirectOptions.load(client,project);
                 ui(()->{
@@ -4312,12 +4311,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     loading(false);
                      if(!IntentFlow.directOpen(live.direct)||!live.direct.isNull("selection"))return;
                      List<JSONObject> choices;
-                     if(factoryEngineer){
-                         JSONObject factory=new JSONObject();
-                         try{factory.put("id","00000000-0000-4000-8000-000000000001").put("name","Factory");}
-                         catch(org.json.JSONException failure){throw new IllegalStateException(failure);}
-                         choices=List.of(factory);
-                     }else choices=DirectOptions.runners(new IntentFlow(snapshot),detail,release);
+                     if(factoryEngineer)choices=DirectOptions.factoryEngineerRunners();
+                     else choices=DirectOptions.runners(new IntentFlow(snapshot),detail,release);
                     if(choices.isEmpty()){
                         LinearLayout actions=live.startOptions();
                         addControl(actions,label(this,"Kein geeigneter Runner verfügbar. Projektbindung und OpenCode des Runners prüfen.",14,TEXT),true);
@@ -4338,7 +4333,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout optionsPanel=live.startOptions();
         live.initialOptions=options;
          boolean factoryEngineer=choices.size()==1
-             &&"00000000-0000-4000-8000-000000000001".equals(choices.get(0).optString("id"));
+             &&DirectOptions.FACTORY_EXECUTOR_ID.equals(choices.get(0).optString("id"));
          Spinner select=factoryEngineer?null:spinner(optionsPanel,"Runner",choices.stream().map(r->r.optString("name","Runner")).collect(java.util.stream.Collectors.toList()));
          if(factoryEngineer)addControl(optionsPanel,label(this,"Factory",14,TEXT),true);
          for(int i=0;select!=null&&i<choices.size();i++)if(preferred.equals(choices.get(i).optString("id")))select.setSelection(i);

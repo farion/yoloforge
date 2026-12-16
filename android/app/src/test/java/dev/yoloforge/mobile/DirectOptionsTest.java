@@ -6,6 +6,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DirectOptionsTest {
+    @Test public void engineerRunsOnFactoryWithoutAnyOnlineRunnerOrCheckout() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject().put("server_capabilities",
+            new JSONArray().put(DirectOptions.FACTORY_ENGINEER_CAPABILITY)).put("runners",new JSONArray()));
+        assertTrue(DirectOptions.factoryEngineer(flow,true));
+        assertFalse(DirectOptions.factoryEngineer(flow,false));
+        assertFalse(DirectOptions.factoryEngineer(new IntentFlow(new JSONObject()),true));
+        var choices=DirectOptions.factoryEngineerRunners();
+        assertEquals(1,choices.size());
+        assertEquals("Factory",choices.get(0).getString("name"));
+        assertEquals(DirectOptions.FACTORY_EXECUTOR_ID,new DirectOptions()
+            .selection(choices.get(0).getString("id"),0,java.util.List.of()).getString("runner_id"));
+    }
+
     @Test public void chatsOfferOnlineCapableRunnersWithoutCheckoutBindings() throws Exception {
         JSONObject runner=new JSONObject().put("id","bound").put("connection","online")
             .put("opencode",new JSONObject().put("status","ready"))

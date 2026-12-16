@@ -4,12 +4,21 @@ import java.util.*;
 import org.json.*;
 
 final class DirectOptions {
+    static final String FACTORY_ENGINEER_CAPABILITY="factory-owned-engineer-v1";
+    static final String FACTORY_EXECUTOR_ID="00000000-0000-4000-8000-000000000001";
     record Model(String label,JSONObject value){}
     record Mcp(String id,String name,boolean required){}
     final List<Model> models=new ArrayList<>();
     final List<Mcp> mcps=new ArrayList<>();
 
     DirectOptions(){models.add(new Model("Default",null));}
+    static boolean factoryEngineer(IntentFlow flow,boolean engineer){
+        return engineer&&flow.supports(FACTORY_ENGINEER_CAPABILITY);
+    }
+    static List<JSONObject> factoryEngineerRunners(){
+        try{return List.of(new JSONObject().put("id",FACTORY_EXECUTOR_ID).put("name","Factory"));}
+        catch(JSONException failure){throw new IllegalStateException(failure);}
+    }
     static List<JSONObject> runners(IntentFlow flow,JSONObject project,JSONObject release){
         Set<String> ready=new HashSet<>();
         JSONArray candidates=release==null?null:release.optJSONArray("runners");

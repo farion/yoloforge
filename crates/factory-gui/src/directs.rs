@@ -623,6 +623,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn engineer_starts_on_factory_with_all_runners_offline_and_no_checkout_binding() {
+        let mut app=crate::tests::fixture();
+        let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(factory_protocol::releases::FACTORY_ENGINEER_CAPABILITY.into());
+        for runner in &mut snapshot.runners {runner.connection=ConnectionState::Unreachable;}
+        snapshot.projects[0].runner_bindings.clear();
+        let direct=Direct {
+            reference:None,release_agent:true,id:CommandId::new(),project_id:snapshot.projects[0].id,
+            state:DirectState::Open,created_unix_ms:1,stream_id:None,selection:None,
+            root_command_id:None,current_command_id:None,preparation_failed:false,
+        };
+        snapshot.directs.push(direct.clone());
+        app.open_direct(&direct);
+        let index=app.active_tab-1;
+        app.tabs[index].direct_options.runner=Some(RunnerId::new());
+        let selection=initial_choices(None,&mut app,index,&direct).unwrap();
+        assert_eq!(selection.runner_id.to_string(),FACTORY_EXECUTOR_ID);
+        assert!(app.snapshot.as_ref().unwrap().projects[0].runner_bindings.is_empty());
+    }
+
+    #[test]
     fn new_chat_can_select_a_server_runner_without_checkout_binding() {
         let mut app = crate::tests::fixture();
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
