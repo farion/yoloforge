@@ -542,6 +542,11 @@ impl Store {
         Ok(ClaudeRunnerOptions { selected, runners })
     }
 
+    pub(crate) fn selected_claude_runner(&self) -> Result<Option<RunnerId>> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        claude_runner(&db)
+    }
+
     pub(crate) fn observe_claude_catalog(&self, runner: RunnerId, catalog: ClaudeCatalog) -> Result<()> {
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;

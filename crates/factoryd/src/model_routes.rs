@@ -27,11 +27,38 @@ pub(super) async fn usage(
         return error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,
             "Die native Provider-Verbindung ist gerade nicht verfügbar");
     };
-    match gateway.provider_usage(app.store).await {
+    let store = app.store.clone();
+    let selected = match tokio::task::spawn_blocking(move || store.selected_claude_runner()).await {
+        Ok(Ok(selected)) => selected,
+        _ => return db_error(StoreError::Internal, RequestId::new()),
+    };
+    let registry = app.registry.read().await;
+    let claude = selected.and_then(|id|
+        registry.entries.get(&id).filter(|entry| entry.connection() == ConnectionState::Online)
+            .and_then(|entry| runner_quota(entry.claude_usage.as_ref(), unix_ms())));
+    drop(registry);
+    match gateway.provider_usage(app.store, claude).await {
         Ok(rows)=>([(axum::http::header::CACHE_CONTROL,"no-store")],Json(rows)).into_response(),
         Err(_)=>error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,
             "Provider-Kontingente können gerade nicht geladen werden"),
     }
+}
+
+fn runner_quota(sample: Option<&factory_protocol::provider_usage::ProviderUsage>, now: u64)
+    -> Option<factory_protocol::provider_usage::ProviderUsage>
+{
+    sample.filter(|sample| sample.valid() && sample.fresh(now)).cloned()
+}
+
+#[test]
+fn stateless_claude_quota_drops_old_or_invalid_runner_samples() {
+    use factory_protocol::provider_usage::ProviderUsage;
+    let mut sample = ProviderUsage { checked_unix_ms: Some(100_000), ..Default::default() };
+    assert!(runner_quota(Some(&sample), 100_000).is_some());
+    assert!(runner_quota(Some(&sample), 190_000).is_none());
+    assert!(runner_quota(None, 100_000).is_none());
+    sample.plan = Some("x".repeat(121));
+    assert!(runner_quota(Some(&sample), 100_000).is_none());
 }
 
 pub(super) async fn set_factory(

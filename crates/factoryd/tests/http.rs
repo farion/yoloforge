@@ -21,6 +21,7 @@ async fn runner_resource_telemetry_is_live_optional_and_registration_fenced() {
     let mut heartbeat = Heartbeat {
         issues: None,
         claude_catalog: None,
+        claude_usage: None,
         resources: Some(usage), registration_id: registration.registration_id,
         opencode: runner.opencode.clone(),
     };
@@ -444,6 +445,7 @@ async fn overview_uses_trusted_client_addresses_except_for_server_runners() {
         .json(&Heartbeat {
             issues: None,
              claude_catalog: None,
+             claude_usage: None,
             resources: None,
             registration_id: registration.registration_id,
             opencode: runner.opencode.clone(),
@@ -851,6 +853,7 @@ async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_heartbeats_
         .json(&Heartbeat {
             issues: None,
              claude_catalog: None,
+             claude_usage: None,
             resources: None,
             registration_id: RegistrationId::new(),
             opencode: OpenCodeStatus::Unavailable,
@@ -867,6 +870,7 @@ async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_heartbeats_
         .json(&Heartbeat {
             issues: None,
              claude_catalog: None,
+             claude_usage: None,
             resources: None,
             registration_id: registration.registration_id,
             opencode: OpenCodeStatus::Ready {
@@ -917,6 +921,7 @@ async fn only_the_departing_instance_frees_its_runner_for_a_replacement() {
     let stale = request(&client, &server, reqwest::Method::POST, &format!("/v1/runners/{}/heartbeat", first.id))
         .json(&Heartbeat {
             claude_catalog: None,
+            claude_usage: None,
             resources: None,
             registration_id: registration.registration_id,
             opencode: OpenCodeStatus::Unavailable,

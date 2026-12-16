@@ -19,6 +19,8 @@ pub(crate) struct Lease {
     ready: watch::Receiver<Option<Registration>>,
     task: JoinHandle<ClientError>,
     file_previews: Option<JoinHandle<()>>,
+    usage_task: Option<JoinHandle<()>>,
+    usage: watch::Sender<Option<factory_protocol::provider_usage::ProviderUsage>>,
 }
 
 impl Lease {
@@ -53,6 +55,7 @@ impl Lease {
         retry_delay: Duration,
     ) -> Self {
         let (status, ready) = watch::channel(Some(registration.clone()));
+        let (usage, quota) = watch::channel(None);
         let mut next = Instant::now() + interval;
         let task = tokio::spawn(async move {
             let mut retrying = false;
@@ -82,6 +85,7 @@ impl Lease {
                     .heartbeat(
                         runner,
                         &Heartbeat {
+                            claude_usage: registration.claude_usage.then(|| quota.borrow().clone()).flatten(),
                             issues: registration.runner_health.then(|| health.issues()),
                             claude_catalog,
                             resources: registration.resource_telemetry.then(factory_platform::resources::latest).flatten(),
@@ -120,7 +124,20 @@ impl Lease {
                 }
             }
         });
-        Self { ready, task, file_previews: None }
+        Self { ready, task, file_previews: None, usage_task: None, usage }
+    }
+
+    pub(crate) fn start_claude_usage(&mut self, settings: Option<PathBuf>) {
+        let Some(settings) = settings else { return; };
+        let quota = self.usage.clone();
+        let Ok(client) = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none()).build() else { return; };
+        self.usage_task = Some(tokio::spawn(async move {
+            loop {
+                quota.send_replace(Some(super::claude_usage::sample(&settings, &client).await));
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        }));
     }
 
     pub(crate) fn start_file_previews(&mut self, client: FactoryClient, runner: RunnerId, registration: factory_core::RegistrationId, journal: PathBuf) {
@@ -144,6 +161,7 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         if let Some(task) = &self.file_previews { task.abort(); }
+        if let Some(task) = &self.usage_task { task.abort(); }
         self.task.abort();
     }
 }
@@ -252,6 +270,7 @@ mod tests {
         Registration {
             runner_health: false,
             claude_catalog: false,
+            claude_usage: false,
             resource_telemetry: false,
             registration_id: RegistrationId::new(),
             boot_id: BootId::new(),

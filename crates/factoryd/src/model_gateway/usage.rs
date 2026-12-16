@@ -68,7 +68,7 @@ impl Gateway {
         }
     }
 
-    pub(crate) async fn provider_usage(&self, store: Store) -> Result<Vec<ProviderUsage>> {
+    pub(crate) async fn provider_usage(&self, store: Store, claude: Option<ProviderUsage>) -> Result<Vec<ProviderUsage>> {
         let catalog=tokio::task::spawn_blocking({
             let store=store.clone();
             move ||store.factory_models()
@@ -81,7 +81,18 @@ impl Gateway {
         for access in catalog.accesses {
             let mut row=ProviderUsage {access_id:access.id.clone(),name:access.name,
                 provider_id:access.id.clone(),..Default::default()};
-            if matches!(access.id.as_str(),CLAUDE_AGENT_ACCESS|OPENCODE_FREE_ACCESS) {
+            if access.id == CLAUDE_AGENT_ACCESS {
+                let sample = claude.clone().unwrap_or_else(|| ProviderUsage {
+                    issue: Some(UsageIssue::RequestFailed), ..Default::default()
+                });
+                row.windows = sample.windows;
+                row.plan = sample.plan;
+                row.checked_unix_ms = sample.checked_unix_ms;
+                row.issue = sample.issue;
+                rows.push(row);
+                continue;
+            }
+            if access.id == OPENCODE_FREE_ACCESS {
                 row.issue=Some(UsageIssue::NotReported);
                 rows.push(row);
                 continue;

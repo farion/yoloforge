@@ -231,6 +231,8 @@ pub struct Heartbeat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_catalog: Option<models::ClaudeCatalog>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_usage: Option<provider_usage::ProviderUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<factory_core::resources::ResourceUsage>,
     pub registration_id: RegistrationId,
     pub opencode: OpenCodeStatus,
@@ -242,6 +244,8 @@ pub struct Registration {
     pub runner_health: bool,
     #[serde(default)]
     pub claude_catalog: bool,
+    #[serde(default)]
+    pub claude_usage: bool,
     /// Omit resource telemetry when speaking to an older, strict server.
     #[serde(default)]
     pub resource_telemetry: bool,
@@ -314,14 +318,16 @@ mod runner_health_tests {
         assert!(!RunnerIssue { message: String::new(), ..issue.clone() }.valid());
         assert!(!RunnerIssue { message: "x".repeat(4097), ..issue }.valid());
         let heartbeat = Heartbeat {
-            issues: None, claude_catalog: None, resources: None,
+            issues: None, claude_catalog: None, claude_usage: None, resources: None,
             registration_id: RegistrationId::new(), opencode: OpenCodeStatus::NotConfigured,
         };
         assert!(serde_json::to_value(&heartbeat).unwrap().get("issues").is_none());
+        assert!(serde_json::to_value(&heartbeat).unwrap().get("claude_usage").is_none());
         let registration: Registration = serde_json::from_value(serde_json::json!({
             "registration_id": RegistrationId::new(), "boot_id": BootId::new(), "heartbeat_seconds": 10
         })).unwrap();
         assert!(!registration.runner_health);
+        assert!(!registration.claude_usage);
     }
 }
 

@@ -34842,6 +34842,16 @@
               }
             ]
           },
+          "claude_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.provider_usage.ProviderUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resources": {
             "anyOf": [
               {
@@ -35509,6 +35519,9 @@
             "type": "boolean"
           },
           "claude_catalog": {
+            "type": "boolean"
+          },
+          "claude_usage": {
             "type": "boolean"
           },
           "resource_telemetry": {

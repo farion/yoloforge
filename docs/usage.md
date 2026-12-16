@@ -1,5 +1,25 @@
 # Beobachteter Token- und Kostenverbrauch
 
+## Verbleibendes Abo-Kontingent
+
+Die Provider-Anzeige in Desktop und Android liest das Restkontingent über
+`GET /v1/models/usage`. Für Claude Agent fragt ausschließlich der zugeordnete
+lokale Runner Anthropic ab: 5-Stunden- und Wochenfenster einschließlich
+modellbezogener Limits und Reset-Zeitpunkten. Der Balken zeigt das knappste
+kontoweite Restkontingent; Modelllimits stehen in den Details.
+
+Voraussetzung ist die bereits freigegebene Claude-Code-Anmeldung
+(`claude_agent_config_dir` in den Runner-Einstellungen). Der Runner liest diese
+nur für die Abfrage; er meldet sich nicht an und erneuert keine Tokens.
+Alle 30 Sekunden wird im Hintergrund aktualisiert, ohne Heartbeats oder
+Agent-Aufträge zu blockieren. Nur Kontingentdaten gelangen über den Heartbeat
+in den flüchtigen Factory-Speicher, keine Zugangsdaten und keine neue
+Datenbanktabelle. Nach 90 Sekunden oder bei getrenntem Runner werden keine
+alten Prozentwerte angezeigt. Fehler werden angezeigt und automatisch erneut
+abgefragt; fehlende Werte werden niemals als 100 % Restbudget interpretiert.
+
+## Archivierter Verbrauch
+
 ```sh
 yoloforge usage PROJECT_ID
 # GET /v1/projects/PROJECT_ID/usage

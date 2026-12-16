@@ -30,6 +30,21 @@ pub enum UsageIssue {
 }
 
 impl ProviderUsage {
+    /// Bounds runner telemetry before retaining it in the transient registry.
+    pub fn valid(&self) -> bool {
+        self.windows.len() <= 16 && self.plan.as_ref().is_none_or(|plan| plan.len() <= 120)
+            && [&self.access_id, &self.name, &self.provider_id].iter().all(|text| text.len() <= 200)
+            && self.windows.iter().all(|window| window.duration_seconds > 0
+                && window.remaining_percent.is_finite()
+                && (0.0..=100.0).contains(&window.remaining_percent)
+                && window.scope.as_ref().is_none_or(|scope| scope.len() <= 120))
+    }
+
+    pub fn fresh(&self, now: u64) -> bool {
+        self.checked_unix_ms.is_some_and(|checked|
+            checked <= now.saturating_add(5_000) && now.saturating_sub(checked) < 90_000)
+    }
+
     pub fn remaining_percent(&self, now: u64) -> Option<f64> {
         if self.issue.is_some() { return None; }
         let windows = self.windows.iter().filter(|window| window.scope.is_none()).collect::<Vec<_>>();
@@ -45,6 +60,21 @@ impl ProviderUsage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runner_quota_rejects_stale_future_or_unbounded_telemetry() {
+        let mut sample = ProviderUsage { checked_unix_ms: Some(100_000), ..Default::default() };
+        assert!(sample.valid());
+        assert!(sample.fresh(100_000));
+        assert!(!sample.fresh(190_000));
+        assert!(!sample.fresh(94_999));
+        sample.windows.push(UsageWindow { scope: None, duration_seconds: 18_000,
+            remaining_percent: 101.0, resets_unix_ms: None });
+        assert!(!sample.valid());
+        sample.windows[0].remaining_percent = 0.0;
+        assert!(sample.valid());
+        sample.windows = vec![sample.windows[0].clone(); 17];
+        assert!(!sample.valid());
+    }
     #[test]
     fn account_bar_uses_the_binding_window_not_model_specific_limits_or_expired_samples() {
         let mut usage=ProviderUsage::default();

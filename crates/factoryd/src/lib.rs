@@ -54,6 +54,7 @@ use live::*;
 use work_routes::*;
 
 struct Entry {
+    claude_usage: Option<factory_protocol::provider_usage::ProviderUsage>,
     issues: Vec<RunnerIssue>,
     resources: Option<factory_core::resources::ResourceUsage>,
     ip: Option<std::net::IpAddr>,
@@ -779,6 +780,7 @@ fn unix_ms() -> u64 {
 }
 fn registration(app: &App, id: RegistrationId) -> Json<Registration> {
     Json(Registration {
+        claude_usage: true,
         runner_health: true,
         resource_telemetry: true,
         claude_catalog: true,
@@ -1017,6 +1019,7 @@ async fn register(
             checkout_verification: Default::default(),
             sync_storage: Default::default(),
             resources: None,
+            claude_usage: None,
         },
     );
     registry.revision.0 += 1;
@@ -1086,6 +1089,9 @@ async fn heartbeat(
     entry.ping_ms = reported_ping(&headers);
     entry.input.opencode = body.opencode;
     if let Some(issues) = body.issues { entry.issues = issues; }
+    if entry.input.location == RunnerLocation::Local {
+        entry.claude_usage = body.claude_usage.filter(|sample| sample.valid());
+    }
     if let Some(mut resources) = body.resources.filter(|usage| usage.valid()) {
         // Use the server clock: runner clocks do not define telemetry freshness.
         resources.captured_unix_ms = entry.unix_ms;

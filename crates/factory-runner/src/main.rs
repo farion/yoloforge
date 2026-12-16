@@ -30,6 +30,7 @@ mod local_mcp;
 mod repo_skills;
 mod factory_skills;
 mod heartbeat;
+mod claude_usage;
 mod file_preview;
 mod health;
 mod presence;
@@ -1467,6 +1468,9 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                         current.clone(),
                         health.clone(),
                     );
+                    if matches!(args.location, Location::Local) {
+                        lease.start_claude_usage(args.managed_opencode.clone());
+                    }
                     lease.start_file_previews(client.clone(), args.id, current.registration_id, journal.path().to_owned());
                     registration = Some(lease);
                 }

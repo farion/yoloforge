@@ -731,6 +731,7 @@ mod tests {
                         let _ = client.heartbeat(id, &Heartbeat {
                              issues: None,
                              claude_catalog: None,
+                             claude_usage: None,
                             resources: None,
                             registration_id, opencode: OpenCodeStatus::Ready { version: "test".into() },
                         }).await;
