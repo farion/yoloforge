@@ -69,7 +69,45 @@ fn git(store: &Store, project: ProjectId, path: &Path, args: &[&str]) -> Result<
 
 fn prepare(store: &Store, execution: &Execution) -> Result<Workspace> {
     let spec=execution.command.workspace_spec.as_ref().context("Merger workspace missing")?;
+    if is_engineer(&execution.command) {
+        return prepare_engineer_with(spec,&execution.repository,&execution.directory,
+            |path,args|git(store,spec.project_id,path,args));
+    }
     prepare_with(spec,&execution.repository,&execution.directory,|path,args|git(store,spec.project_id,path,args))
+}
+
+fn is_engineer(command: &RunnerCommand) -> bool {
+    command.workspace_spec.as_ref().is_some_and(|spec|
+        spec.branch==factory_protocol::releases::AGENT_WORKSPACE)
+}
+
+fn prepare_engineer_with(spec: &WorkspaceSpec, repository: &Path, directory: &Path,
+    mut git: impl FnMut(&Path,&[&str])->Result<String>) -> Result<Workspace> {
+    let parent=directory.parent().context("Engineer repository parent missing")?;
+    let root=parent.parent().context("Engineer repository root missing")?;
+    factory_platform::private_dir(root)?;
+    factory_platform::private_dir(parent)?;
+    if !directory.join(".git").exists() {
+        ensure!(!directory.exists(),"Engineer repository path occupied; existing files remain untouched");
+        let source=spec.setup.as_ref().context("Engineer setup missing")?.repository_source
+            .strip_prefix(SYNC_REPOSITORY_PREFIX).context("Engineer Factory base missing")?.to_owned();
+        let stage=tempfile::Builder::new().prefix(".prepare-").tempdir_in(parent)?;
+        git(parent,&["clone","--no-hardlinks","--no-checkout","--",
+            repository.to_str().context("Git path encoding")?,stage.path().to_str().context("Git path encoding")?])?;
+        git(stage.path(),&["config","user.name","YoloForge"])?;
+        git(stage.path(),&["config","user.email","factory@yoloforge.invalid"])?;
+        git(stage.path(),&["config","core.hooksPath","/dev/null"])?;
+        git(stage.path(),&["checkout","-B",&spec.base_branch,&source])?;
+        factory_platform::rename_noreplace(stage.path(),directory)?;
+        factory_platform::sync_dir(parent)?;
+    }
+    // This is the Engineer's persistent repository. Never reset it to Factory
+    // head or demand a clean checkout before the user can ask for repairs.
+    let branch=git(directory,&["symbolic-ref","--short","HEAD"])?;
+    ensure!(branch==spec.base_branch,"Engineer repository is on another branch; switch it back without discarding changes");
+    let base_commit=git(directory,&["rev-parse","HEAD"])?;
+    Ok(Workspace {path:directory.to_str().context("Engineer path encoding")?.into(),
+        branch:spec.branch.clone(),base_commit})
 }
 
 fn prepare_with(spec: &WorkspaceSpec, repository: &Path, directory: &Path,
@@ -187,6 +225,22 @@ fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Pa
         write_config_file(&file,&serde_json::to_vec(&value)?)?;
     }
     config["plugins"]=serde_json::json!([plugin]);
+    if is_engineer(command) && !spec.factory_skills.is_empty() {
+        let root=parent.join("skills");
+        factory_platform::private_dir(&root)?;
+        for reference in &spec.factory_skills {
+            let bundle=store.factory_skill_for_command(command.runner_id,command.id,reference.clone()).map_err(store_error)?;
+            ensure!(factory_protocol::skills::valid_skill_files(&bundle.files),"Invalid Engineer skill bundle");
+            let directory=root.join(reference.runtime_id());
+            factory_platform::private_dir(&directory)?;
+            for (name,body) in &bundle.files {
+                let path=directory.join(name);
+                std::fs::create_dir_all(path.parent().context("Skill file parent missing")?)?;
+                write_config_file(&path,body.as_bytes())?;
+            }
+        }
+        config["skills"]=serde_json::json!([root]);
+    }
     factory_opencode::token_saving::configure(&mut config,parent,None)?;
     write_config_file(&parent.join("opencode.json"), &serde_json::to_vec(&config)?)
 }
@@ -203,7 +257,7 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str, claude: Option<&Path>,
-    gateway: &factoryd::model_gateway::Gateway) -> Result<()> {
+    gateway: &factoryd::model_gateway::Gateway, mcp_gateway: &factoryd::remote_mcp::Gateway) -> Result<()> {
     let command=&execution.command;
     // Historical pages are recovered durably after publication as well. Never
     // deliver a prompt, execute Git or change a terminal result during backfill.
@@ -223,6 +277,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     }
     configure(store,execution,api,claude)?;
     let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
+    let engineer=is_engineer(command);
     if factory_opencode::native_access::integration(&agent.profile.provider_id).is_some() {
         gateway.prepare_native_merger(store.clone(),&agent.profile.provider_id,path).await?;
     }
@@ -232,10 +287,31 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     let session=command.session_id();
     let message=agent_message_id(command.id);
     let observed = client.session(&session).await?;
+    let mut mcp_names=Vec::new();
+    if engineer {
+        for mcp in &agent.local_mcps {
+            let name=format!("yf-{}",mcp.id);
+            ensure!(mcp.enabled_on(command.runner_id),"MCP is not granted on the Factory");
+            client.connect_local_mcp(path,&name,&mcp.command).await?;
+            mcp_names.push(name);
+        }
+        for mcp in &agent.remote_mcps {
+            let name=format!("yfr-{}-{}",mcp.id,mcp.revision.0);
+            let lease=mcp_gateway.factory_lease(store,command.id,&mcp.id).map_err(store_error)?;
+            client.connect_remote_mcp(path,&name,&format!("{api}{}",lease.path),&lease.token).await?;
+            mcp_names.push(name);
+        }
+    }
+    let mut permissions=if engineer {
+        factory_opencode::session_permissions(false,agent.repo_skills.as_deref(),
+            &agent.factory_skills.iter().map(FactorySkillRef::runtime_id).collect::<Vec<_>>(),&mcp_names,true)
+            .unwrap_or_else(||serde_json::json!([]))
+    } else {serde_json::json!([{"action":"*","resource":"*","effect":"allow"}])};
+    permissions.as_array_mut().context("Invalid Factory permissions")?.push(
+        serde_json::json!({"action":"shell","resource":"git push *","effect":"deny"}));
     if observed.is_none() {
         client.create_session(&session,path,&command.session_root().to_string(),&agent.profile.provider_id,&agent.profile.model_id,
-            Some(serde_json::json!([{"action":"*","resource":"*","effect":"allow"},
-                {"action":"shell","resource":"git push *","effect":"deny"}])),false).await?;
+            Some(permissions.clone()),false).await?;
     }
     let projected=client.message(&session,&message).await?;
     let inbox=client.session_items(&session,"inbox").await?;
@@ -267,6 +343,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 ensure!(agent.continuation.is_some(), "Merger model differs from its pinned profile");
                 client.set_session_model(&session,&agent.profile.provider_id,&agent.profile.model_id).await?;
             }
+            if engineer { client.set_session_permissions(&session,&permissions).await?; }
         }
         tokio::task::block_in_place(|| -> Result<()> {
             let mut commits=Vec::new();
@@ -283,7 +360,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             Ok(())
         })?;
         store.factory_merger_prompt_attempt(command.id).map_err(store_error)?;
-        if !deliver_missing(client,&session,&message,&agent.prompt,false).await? {
+        if !deliver_missing_input(client,&session,&message,&agent.prompt,false,&agent.images,&agent.files).await? {
             store.factory_merger_receipt(command.id,false,execution.archive_cursor.as_deref(),
                 Some("prompt_unconfirmed")).map_err(store_error)?;
             return Ok(());
@@ -328,11 +405,35 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         archive_execution(store,client,execution,false,stalled.then_some("execution_idle")).await?;
         store.factory_merger_progress(command.id,phase,
             if stalled {"OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis."}
+            else if active && engineer {"Project Engineer führt den Auftrag im Factory-Repository aus."}
+            else if waiting && engineer {"Project Engineer wartet auf eine Antwort."}
             else if active {"Integrator führt den Auftrag aus."} else if waiting {"Integrator wartet auf eine Antwort."}
             else {"Integrator archiviert den Verlauf."}).map_err(store_error)?;
         return Ok(());
     }
     let success=latest["outcome"]=="succeeded";
+    if engineer {
+        // The native turn is done. Capture its committed result on this same
+        // executor, without waiting for another Runner or integration/archival.
+        // Uncommitted files stay in this persistent repo for the next prompt.
+        let oid=tokio::task::block_in_place(|| -> Result<String> {
+            let oid=git(store,project,&execution.directory,&["rev-parse","HEAD"])?;
+            ensure!(valid_git_oid(&oid),"Invalid Engineer commit");
+            git(store,project,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
+                &format!("{oid}:refs/factory/commits/{oid}")])?;
+            store.capture_factory_engineer(command.id,&oid).map_err(store_error)?;
+            Ok(oid)
+        })?;
+        let (messages,_,_)=client.excerpt(&session,&message).await?;
+        let summary=messages.iter().rev().find(|m|m.kind=="assistant").map(|m|m.text.clone())
+            .unwrap_or_else(||if success {"Engineer-Auftrag beendet.".into()} else {"Engineer-Ausführung fehlgeschlagen; Arbeitsstand bleibt erhalten.".into()});
+        store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
+            session_id:session,message_id:message,phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
+            summary,
+        }},None).map_err(store_error)?;
+        let _=oid;
+        return Ok(());
+    }
     let result=if success {
         let result=tokio::task::block_in_place(|| -> Result<String> {
             ensure!(git(store,project,&execution.directory,&["symbolic-ref","--short","HEAD"])?==spec.branch,
@@ -374,7 +475,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
 
 
 pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>, claude: Option<std::path::PathBuf>,
-    gateway: factoryd::model_gateway::Gateway) {
+    gateway: factoryd::model_gateway::Gateway, mcp_gateway: factoryd::remote_mcp::Gateway) {
     let mut interval=tokio::time::interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut after=None;
@@ -400,7 +501,7 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
         after=jobs.last().map(|e|(e.rowid,e.command.id.to_string()));
         for execution in jobs {
             if stopping.load(Ordering::Relaxed) {break;}
-            if let Err(error)=run_command(&store,&client,&execution,&api,claude.as_deref(),&gateway).await {
+            if let Err(error)=run_command(&store,&client,&execution,&api,claude.as_deref(),&gateway,&mcp_gateway).await {
                 eprintln!("Factory Merger {}: {error:#}",execution.command.id);
                 if matches!(execution.command.state,CommandState::Succeeded|CommandState::Failed) {
                     // Retry archival without relabeling or reopening a completed
