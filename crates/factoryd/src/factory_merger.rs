@@ -292,21 +292,9 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     let session=command.session_id();
     let message=agent_message_id(command.id);
     let observed = client.session(&session).await?;
-    let mut mcp_names=Vec::new();
-    if engineer {
-        for mcp in &agent.local_mcps {
-            let name=format!("yf-{}",mcp.id);
-            ensure!(mcp.enabled_on(command.runner_id),"MCP is not granted on the Factory");
-            client.connect_local_mcp(path,&name,&mcp.command).await?;
-            mcp_names.push(name);
-        }
-        for mcp in &agent.remote_mcps {
-            let name=format!("yfr-{}-{}",mcp.id,mcp.revision.0);
-            let lease=mcp_gateway.factory_lease(store,command.id,&mcp.id).map_err(store_error)?;
-            client.connect_remote_mcp(path,&name,&format!("{api}{}",lease.path),&lease.token).await?;
-            mcp_names.push(name);
-        }
-    }
+    let mcp_names=agent.local_mcps.iter().map(|mcp|format!("yf-{}",mcp.id))
+        .chain(agent.remote_mcps.iter().map(|mcp|format!("yfr-{}-{}",mcp.id,mcp.revision.0)))
+        .collect::<Vec<_>>();
     let mut permissions=if engineer {
         factory_opencode::session_permissions(false,agent.repo_skills.as_deref(),
             &agent.factory_skills.iter().map(FactorySkillRef::runtime_id).collect::<Vec<_>>(),&mcp_names,true)
@@ -349,6 +337,23 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 client.set_session_model(&session,&agent.profile.provider_id,&agent.profile.model_id).await?;
             }
             if engineer { client.set_session_permissions(&session,&permissions).await?; }
+        }
+        if engineer && !mcp_names.is_empty() {
+            for mcp in &agent.local_mcps {
+                ensure!(mcp.enabled_on(command.runner_id),"MCP is not granted on the Factory");
+                client.connect_local_mcp(path,&format!("yf-{}",mcp.id),&mcp.command).await?;
+            }
+            for mcp in &agent.remote_mcps {
+                let lease=mcp_gateway.factory_lease(store,command.id,&mcp.id).map_err(store_error)?;
+                client.connect_remote_mcp(path,&format!("yfr-{}-{}",mcp.id,mcp.revision.0),
+                    &format!("{api}{}",lease.path),&lease.token).await?;
+            }
+            let states=client.local_mcp_statuses(path).await?;
+            if mcp_names.iter().any(|name|states.get(name).map(String::as_str)!=Some("connected")) {
+                store.factory_merger_progress(command.id,AgentPhase::Starting,
+                    "Die Factory verbindet die freigegebenen MCPs für den Project Engineer.").map_err(store_error)?;
+                return Ok(());
+            }
         }
         tokio::task::block_in_place(|| -> Result<()> {
             let mut commits=Vec::new();
@@ -421,13 +426,13 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         // The native turn is done. Capture its committed result on this same
         // executor, without waiting for another Runner or integration/archival.
         // Uncommitted files stay in this persistent repo for the next prompt.
-        let oid=tokio::task::block_in_place(|| -> Result<String> {
+        tokio::task::block_in_place(|| -> Result<()> {
             let oid=git(store,project,&execution.directory,&["rev-parse","HEAD"])?;
             ensure!(valid_git_oid(&oid),"Invalid Engineer commit");
             git(store,project,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
                 &format!("{oid}:refs/factory/commits/{oid}")])?;
             store.capture_factory_engineer(command.id,&oid).map_err(store_error)?;
-            Ok(oid)
+            Ok(())
         })?;
         let (messages,_,_)=client.excerpt(&session,&message).await?;
         let summary=messages.iter().rev().find(|m|m.kind=="assistant").map(|m|m.text.clone())
@@ -436,7 +441,6 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             session_id:session,message_id:message,phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
             summary,
         }},None).map_err(store_error)?;
-        let _=oid;
         return Ok(());
     }
     let result=if success {
