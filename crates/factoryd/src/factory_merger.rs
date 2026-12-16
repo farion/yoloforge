@@ -374,6 +374,11 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             } else {vec![]};
             if let Some((_,base,source))=personal_merger(command) {commits.extend([base,source]);commits.extend(repairs.iter().map(String::as_str));}
             else if let Some(base)=project_merger_base(command) {commits.push(base);}
+            else if engineer {
+                if let Some(base)=spec.setup.as_ref().and_then(|setup|setup.repository_source.strip_prefix(SYNC_REPOSITORY_PREFIX)) {
+                    commits.push(base);
+                }
+            }
             for oid in commits {
                 git(store,project,&execution.directory,&["fetch","--no-tags","--no-write-fetch-head","--",
                     execution.repository.to_str().context("Factory Git path encoding")?,

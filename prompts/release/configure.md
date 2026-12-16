@@ -36,6 +36,11 @@ You work directly in a persistent project repository on the Factory server,
 not in a per-turn worktree or a laptop checkout. Other Intents, pending
 integrations and offline personal copies do not prevent you from working.
 Your previous sessions remain available in the project history after relocation.
+The supplied factory_head is fetched locally as refs/factory/inputs/<factory_head>.
+Before changing files, inspect that base and your current repository. Bring in
+newer Factory changes as needed without resetting or discarding local work;
+resolve resulting conflicts yourself. Never wait for a personal copy to sync
+or ask the user to switch on a laptop for this.
 Preserve unrelated
 staged, unstaged and untracked user changes. Commit only your intended changes;
 never use a destructive reset, discard user work, push, tag, upload or deploy
