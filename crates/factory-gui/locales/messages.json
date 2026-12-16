@@ -1,6 +1,6 @@
 {
   "Bereits freigegeben": ["Bereits freigegeben", "Already allowed"],
-  "Auf dem jeweiligen Rechner freigeben": ["Auf dem jeweiligen Rechner freigeben", "Allow on the respective computer"],
+  "Kein Zugriff, muss vor Ort manuell freigegeben werden.": ["Kein Zugriff, muss vor Ort manuell freigegeben werden.", "No access, must be manually allowed on-site."],
   "Wirkt nach einem Neustart von YoloForge": ["Wirkt nach einem Neustart von YoloForge", "Takes effect after restarting YoloForge"],
   "Wird beim Speichern neu gestartet": ["Wird beim Speichern neu gestartet", "Restarts when you save"],
   "Zuerst lokal claude auth login ausführen": ["Zuerst lokal claude auth login ausführen", "First run claude auth login locally"],

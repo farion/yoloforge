@@ -31,7 +31,7 @@ impl Row {
                 crate::tr!("Bereits freigegeben")
             }
         } else if !self.local {
-            crate::tr!("Auf dem jeweiligen Rechner freigeben")
+            crate::tr!("Kein Zugriff, muss vor Ort manuell freigegeben werden.")
         } else if let Some(reason) = self.blocked {
             reason
         } else if self.target == Target::Factory {
