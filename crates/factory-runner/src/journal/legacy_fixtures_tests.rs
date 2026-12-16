@@ -25,6 +25,9 @@ pub(crate) fn legacy_journal(
 ) -> Result<Connection> {
     assert!((12..=18).contains(&version), "journal baseline version");
     let mut db = Connection::open(path)?;
+    // Fixture migrations create the same predicate indexes as Journal::open.
+    // Register their deterministic SQL functions before any schema changes.
+    super::predicates::register(&db)?;
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
     db.execute_batch(storage::SCHEMA_DDL)?;
     db.execute(
