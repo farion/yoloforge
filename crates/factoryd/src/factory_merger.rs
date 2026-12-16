@@ -356,7 +356,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 return Ok(());
             }
         }
-        tokio::task::block_in_place(|| -> Result<()> {
+        let captured=if success {tokio::task::block_in_place(|| -> Result<()> {
             let mut commits=Vec::new();
             let repairs=if let Some((sequence,_,_))=personal_merger(command) {
                 store.engineer_repair_commits(project,sequence).map_err(store_error)?
@@ -434,15 +434,18 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 &format!("{oid}:refs/factory/commits/{oid}")])?;
             store.capture_factory_engineer(command.id,&oid).map_err(store_error)?;
             Ok(())
-        })?;
+        })} else {Ok(())};
         let (messages,_,_)=client.excerpt(&session,&message).await?;
-        let summary=if let Some(message)=messages.iter().rev().find(|m|m.kind=="assistant") {
+        let mut summary=if let Some(message)=messages.iter().rev().find(|m|m.kind=="assistant") {
             client.message(&session,&message.id).await?.and_then(|message|message["text"].as_str().map(str::to_owned))
                 .unwrap_or_else(||message.text.clone())
         } else if success {"Engineer-Auftrag beendet.".into()}
         else {"Engineer-Ausführung fehlgeschlagen; Arbeitsstand bleibt erhalten.".into()};
+        if let Err(error)=&captured {
+            summary.push_str(&format!("\n\nFactory konnte den Engineer-Commit nicht übernehmen: {error:#}. Das Repository bleibt erhalten; der nächste Prompt kann die Ursache direkt beheben."));
+        }
         store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
-            session_id:session,message_id:message,phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
+            session_id:session,message_id:message,phase:if success && captured.is_ok() {AgentPhase::Succeeded} else {AgentPhase::Failed},
             summary,
         }},None).map_err(store_error)?;
         return Ok(());

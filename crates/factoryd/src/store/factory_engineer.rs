@@ -36,11 +36,13 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
         let prior_model=if body.is_none_or(|body|body.selection.is_none()) {
             direct.root_command_id.map(|root|session_options::model(tx,root)).transpose()?.flatten()
         } else {None};
-        let model = prior_model.or_else(||requested.and_then(|selection| selection.model.clone()))
-            .or(models::role_selection(tx,project.id,"implementer")?)
-            .unwrap_or(factory_protocol::models::ModelSelection {
-                access_id:project.profile.provider_id.clone(),model_id:project.profile.model_id.clone(),
-            });
+        let model = match prior_model.or_else(||requested.and_then(|selection| selection.model.clone())) {
+            Some(model)=>model,
+            None=>models::role_selection(tx,project.id,"implementer")?.unwrap_or(
+                factory_protocol::models::ModelSelection {
+                    access_id:project.profile.provider_id.clone(),model_id:project.profile.model_id.clone(),
+                }),
+        };
         models::require_available(tx,&model)?;
         models::require_runner(tx,actor,&model.access_id)?;
         let optional = match requested.and_then(|selection|selection.optional_mcps.clone()) {

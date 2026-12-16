@@ -314,6 +314,14 @@ impl Store {
 
     fn record_engineer_publication(&self, runner: RunnerId, project: ProjectId, input: wire::Publish,
         repo: &Path, factory: bool) -> Result<()> {
+        {
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let captured:Option<String>=db.query_row("SELECT commit_oid FROM project_engineer_publications
+                WHERE command_id=$1",[input.command.to_string()],|r|r.get(0)).optional()?;
+            if let Some(oid)=captured {
+                return if oid==input.oid {Ok(())} else {Err(StoreError::WorkConflict)};
+            }
+        }
         // Build replacement candidates outside the database writer lock.
         let pending={
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
