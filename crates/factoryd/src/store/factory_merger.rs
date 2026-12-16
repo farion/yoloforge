@@ -295,9 +295,6 @@ impl Store {
         // Also repairs pre-update commands with an already-recorded blocker,
         // within the retry's write transaction, never in the UI read path.
         integration_observed(&db,&project,id)?;
-        if super::factory_engineer::is_factory(&command) {
-            super::directs::completed(&db,&command)?;
-        }
         db.commit()?;
         Ok(())
     }
@@ -381,6 +378,9 @@ impl Store {
             [id.to_string()])?;
         let project=owner.project_id.to_string();
         integration_observed(&db,&project,id)?;
+        if super::factory_engineer::is_factory(&command) {
+            super::directs::completed(&db,&command)?;
+        }
         db.commit()?;
         self.wake_scheduler();
         Ok(())
