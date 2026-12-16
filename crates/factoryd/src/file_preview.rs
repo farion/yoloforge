@@ -85,7 +85,7 @@ pub(super) async fn read(
         let Some(entry) = registry
             .entries
             .get(&runner)
-            .filter(|e| e.seen.elapsed() < UNREACHABLE_AFTER)
+            .filter(|e| e.connection() != ConnectionState::Unreachable)
         else {
             return preview_response(Preview::RunnerUnavailable);
         };

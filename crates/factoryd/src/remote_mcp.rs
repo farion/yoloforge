@@ -471,7 +471,7 @@ pub(super) async fn relay(
         .await
         .entries
         .get(&runner)
-        .filter(|e| e.seen.elapsed() < UNREACHABLE_AFTER)
+        .filter(|e| e.connection() != ConnectionState::Unreachable)
         .map(|e| e.registration);
     if !active.is_some_and(|registration| {
         bool::from(

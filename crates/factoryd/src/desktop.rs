@@ -86,7 +86,7 @@ async fn restart_status(app: &App, id: RunnerId) -> RunnerRestartStatus {
     let entry = registry.entries.get(&id);
     RunnerRestartStatus {
         instance_id: entry.map(|e| e.input.instance_id),
-        ready: entry.is_some_and(|e| e.seen.elapsed() < SUSPECT_AFTER && matches!(e.input.opencode, OpenCodeStatus::Ready { .. })),
+        ready: entry.is_some_and(|e| e.connection() == ConnectionState::Online && matches!(e.input.opencode, OpenCodeStatus::Ready { .. })),
     }
 }
 
@@ -507,7 +507,7 @@ pub(super) async fn instances(State(app): State<App>) -> Response {
                     && registry
                         .entries
                         .get(&i.runner_id)
-                        .is_some_and(|e| e.seen.elapsed() < SUSPECT_AFTER)
+                        .is_some_and(|e| e.connection() == ConnectionState::Online)
             })
             .cloned()
             .collect::<Vec<_>>(),

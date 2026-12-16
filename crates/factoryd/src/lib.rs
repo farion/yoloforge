@@ -1073,7 +1073,7 @@ async fn heartbeat(
             "Runner must register",
         );
     };
-    if entry.registration != body.registration_id {
+    if entry.departed || entry.registration != body.registration_id {
         return error(
             StatusCode::CONFLICT,
             ErrorCode::RegistrationExpired,
