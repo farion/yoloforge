@@ -595,7 +595,8 @@ impl Store {
             && body.prompt.as_deref().is_some_and(|prompt| prompt.starts_with(DIRECT_MERGE_PREFIX));
         let supervised = !role.is_empty() && !direct && role != MERGER_ROLE && !publication;
         let mut owner = stream(tx, id)?;
-        if owner.runner_id==super::factory_merger::actor() && !project_merger {
+        let factory_engineer=release_agent && owner.runner_id==super::factory_merger::actor();
+        if owner.runner_id==super::factory_merger::actor() && !project_merger && !factory_engineer {
             return Err(StoreError::Invalid("Factory-Merger über den Projekt-Merger-Tab verwenden"));
         }
         if super::manual_sessions::held(tx, id)? != manual_turn {
@@ -619,7 +620,7 @@ impl Store {
         if super::draft_resets::retired(tx, owner.id)? {
             return Err(StoreError::WorkConflict);
         }
-        super::tasks::require_no_publication_recovery(tx, owner.project_id)?;
+        if !factory_engineer { super::tasks::require_no_publication_recovery(tx, owner.project_id)?; }
         if !direct && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM directs WHERE stream_id=$1)",
             [id.to_string()], |row| row.get::<_, bool>(0),
@@ -702,6 +703,14 @@ impl Store {
                     repository_path: String::new(),
                     service_registration: project.runner_bindings.get(&owner.runner_id).map(|b| b.service_registration.clone()).unwrap_or_default(),
                     harness: project.setup.as_ref().and_then(|s| s.harness.clone()),
+                })
+            } else if factory_engineer {
+                let head: String=tx.query_row("SELECT head FROM project_sync WHERE project_id=$1 AND head IS NOT NULL",
+                    [project.id.to_string()],|r|r.get(0)).optional()?
+                    .ok_or(StoreError::Invalid("Factory-Repository fehlt; zuerst Projektdateien in die Factory einreichen"))?;
+                Some(ProjectSetup {
+                    runner_id:owner.runner_id,repository_source:format!("{SYNC_REPOSITORY_PREFIX}{head}"),
+                    repository_path:String::new(),service_registration:String::new(),harness:None,
                 })
             } else if release_agent {
                 let checkout = super::releases::checkout(&project, owner.runner_id)
@@ -902,7 +911,7 @@ impl Store {
                 let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",[previous.to_string()],|r|r.get(0))?;
                 let queued_discussion_reply = manual_turn && parent.state == CommandState::Succeeded
                     && parent.agent_spec.as_ref().is_some_and(|spec| spec.discussion);
-                if !archived && !queued_discussion_reply && !deferred {
+                if !archived && !queued_discussion_reply && !deferred && !factory_engineer {
                     return Err(StoreError::WorkConflict);
                 }
                 Some(SessionContinuation {

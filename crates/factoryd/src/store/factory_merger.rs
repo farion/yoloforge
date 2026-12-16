@@ -248,7 +248,9 @@ impl Store {
             .map(|c|(c.id.to_string(),c)).collect::<BTreeMap<_,_>>();
         records.into_iter().map(|(id,path,cursor,revision,admitted,project,stream,complete,attempted,rowid)| {
             let command=commands.get(&id).cloned().ok_or(StoreError::Internal)?;
-            let directory=if path.is_empty() {
+            let directory=if super::factory_engineer::is_factory(&command) {
+                self.2.join("factory-engineer").join(&project).join("repository")
+            } else if path.is_empty() {
                 self.2.join("factory-merger-workspaces").join(project.clone()).join(stream)
             } else {PathBuf::from(path)};
             Ok(Execution {command,directory,repository:self.2.join(project),
@@ -293,6 +295,9 @@ impl Store {
         // Also repairs pre-update commands with an already-recorded blocker,
         // within the retry's write transaction, never in the UI read path.
         integration_observed(&db,&project,id)?;
+        if super::factory_engineer::is_factory(&command) {
+            super::directs::completed(&db,&command)?;
+        }
         db.commit()?;
         Ok(())
     }

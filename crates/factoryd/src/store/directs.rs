@@ -106,6 +106,10 @@ impl Store {
             direct.state = DirectState::Open;
             validate_turn(&body)?;
             let project = project(tx, direct.project_id)?;
+            if direct.release_agent {
+                super::factory_engineer::prompt(tx,&mut direct,&body)?;
+                return Ok(direct);
+            }
             if direct.selection.is_some() != body.selection.is_none() {
                 return Err(StoreError::Invalid("Chat settings can only be set on the first prompt"));
             }
@@ -527,13 +531,16 @@ fn validate_turn(body: &PromptDirect) -> Result<()> {
     Ok(())
 }
 
-fn prepare_turn(tx: &Transaction<'_>, direct: &mut Direct, stream: StreamId, request_id: RequestId) -> Result<()> {
+pub(super) fn prepare_turn(tx: &Transaction<'_>, direct: &mut Direct, stream: StreamId, request_id: RequestId) -> Result<()> {
     let owner = super::work::stream(tx, stream)?;
     let prepare = Store::enqueue_role(tx, stream, &EnqueueCommand {
         request_id, expected_revision: owner.revision, kind: CommandKind::PrepareWorkspace, prompt: None,
     }, None, role(direct))?;
     direct.current_command_id = Some(prepare.id);
     direct.preparation_failed = false;
+    if direct.release_agent && prepare.runner_id == super::factory_merger::actor() {
+        super::factory_engineer::track(tx,direct,prepare.id)?;
+    }
     Ok(())
 }
 
@@ -586,6 +593,9 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     agent.files = turn.files;
     agent.images = turn.images;
     super::work::save_command(tx, &command, "pending")?;
+    if super::factory_engineer::is_factory(&command) {
+        super::factory_engineer::track(tx,direct,command.id)?;
+    }
     direct.root_command_id.get_or_insert(command.id);
     direct.current_command_id = Some(command.id);
     direct.preparation_failed = false;
@@ -627,7 +637,7 @@ fn next_prompt(kind: CommandKind, state: CommandState, retry: bool, awaiting_pub
     }
 }
 
-fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool> {
+pub(super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool> {
     use super::workflow_storage as storage;
     if direct.state == DirectState::Archived || busy(tx, direct)? { return Ok(false); }
     if tx.query_row("SELECT paused FROM active_projects WHERE id=$1",

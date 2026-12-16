@@ -325,6 +325,10 @@ pub(super) fn runner_ready(db: &Connection, runner: RunnerId, pinned: &McpProfil
     if !local_mcps_enabled_on(pinned, runner) {
         return Ok(false);
     }
+    if runner == super::factory_merger::actor() {
+        // The Factory owns its native runtime; it has no Runner heartbeat.
+        return Ok(true);
+    }
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM live_mcp_runners WHERE runner_id=$1 AND seen_ms >= $2 AND (NOT $3 OR remote<>0))",
         params![

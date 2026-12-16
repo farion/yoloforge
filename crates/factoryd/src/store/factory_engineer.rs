@@ -1,0 +1,106 @@
+//! One persistent Engineer repository per project on the Factory's existing
+//! executor. No Runner checkout, registration or per-turn worktree is involved.
+use super::*;
+use factory_protocol::directs::{Direct, DirectSelection, PromptDirect};
+
+pub(super) fn is_factory(command: &RunnerCommand) -> bool {
+    command.runner_id == super::factory_merger::actor()
+        && command.workspace_spec.as_ref().is_some_and(|spec|
+            spec.branch == factory_protocol::releases::AGENT_WORKSPACE)
+}
+
+pub(super) fn track(tx: &Transaction<'_>, direct: &Direct, command: CommandId) -> Result<()> {
+    tx.execute("INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
+        VALUES($1,$2,'') ON CONFLICT(command_id) DO NOTHING",
+        params![command.to_string(),direct.project_id.to_string()])?;
+    Ok(())
+}
+
+pub(super) fn prompt(tx: &Transaction<'_>, direct: &mut Direct, body: &PromptDirect) -> Result<()> {
+    let actor = super::factory_merger::actor();
+    let factory = direct.stream_id.map(|id| work::stream(tx,id))
+        .transpose()?.is_some_and(|stream| stream.runner_id == actor);
+    if !factory {
+        let project = relational::load_project(tx,direct.project_id)?;
+        let previous = direct.current_command_id.map(|id| command_storage::load(tx,id)).transpose()?;
+        if let Some(previous) = &previous {
+            tx.execute("INSERT INTO factory_engineer_origins(previous_command_id,direct_id)
+                VALUES($1,$2) ON CONFLICT(previous_command_id) DO NOTHING",
+                params![previous.id.to_string(),direct.id.to_string()])?;
+        }
+        let requested = body.selection.as_ref().or(direct.selection.as_ref());
+        let model = requested.and_then(|selection| selection.model.clone())
+            .or(models::role_selection(tx,project.id,"implementer")?)
+            .unwrap_or(factory_protocol::models::ModelSelection {
+                access_id:project.profile.provider_id.clone(),model_id:project.profile.model_id.clone(),
+            });
+        models::require_available(tx,&model)?;
+        models::require_runner(tx,actor,&model.access_id)?;
+        let optional = match requested.and_then(|selection|selection.optional_mcps.clone()) {
+            Some(ids)=>ids, None=>mcp::default_optional(tx,project.id)?,
+        };
+        let mcps = mcp::resolve(tx,project.id,&optional)?;
+        if !mcp::runner_ready(tx,actor,&mcps)? {
+            return Err(StoreError::Invalid("Die gewählten MCPs sind auf der Factory nicht verfügbar; MCP-Freigaben für die Factory prüfen"));
+        }
+        let owner = Store::create_stream_in(tx,&CreateStream {
+            request_id:RequestId::new(),project_id:project.id,runner_id:actor,
+            goal:"Project Engineer".into(),ticket_ids:vec![],
+        })?;
+        direct.stream_id=Some(owner.id);
+        direct.selection=Some(DirectSelection {runner_id:actor,model:Some(model),optional_mcps:Some(optional)});
+        direct.root_command_id=None;
+        direct.current_command_id=None;
+        direct.preparation_failed=false;
+        directs::prepare_turn(tx,direct,owner.id,body.request_id)?;
+        // Keep the FIFO order of unsent inputs. Never replay a native legacy turn.
+        let old_pending=workflow_storage::load_direct_pending_turn(tx,direct.id)?;
+        let queued=if old_pending.is_none() {workflow_storage::next_direct_prompt(tx,direct.id)?} else {None};
+        let first = if let Some(turn)=old_pending {Some(turn)}
+            else if let Some(QueuedSessionPrompt {sequence,input})=queued {
+                workflow_storage::remove_direct_prompts(tx,direct.id,Some(sequence))?;
+                Some(directs::Turn {request_id:Some(input.request_id),prompt:input.prompt,
+                    images:input.images,files:input.files,mcps:Some(mcps.clone())})
+            } else {None};
+        let incoming=directs::Turn {request_id:Some(body.request_id),prompt:body.prompt.clone(),
+            images:body.images.clone(),files:body.files.clone(),mcps:Some(mcps.clone())};
+        if let Some(mut first)=first {
+            first.mcps=Some(mcps);
+            workflow_storage::save_direct_pending_turn(tx,direct.id,&first)?;
+            queue(tx,direct,body)?;
+        } else {
+            workflow_storage::save_direct_pending_turn(tx,direct.id,&incoming)?;
+        }
+        event(tx,"engineer.factory",direct.id.to_string(),direct)?;
+    } else {
+        queue(tx,direct,body)?;
+        directs::advance(tx,direct)?;
+    }
+    workflow_storage::save_direct(tx,direct)?;
+    event(tx,"direct.prompted",direct.id.to_string(),direct)?;
+    Ok(())
+}
+
+fn queue(tx: &Transaction<'_>, direct: &Direct, body: &PromptDirect) -> Result<()> {
+    workflow_storage::insert_queued_prompt(tx,direct.current_command_id.ok_or(StoreError::Internal)?,
+        &PromptSession {request_id:body.request_id,prompt:body.prompt.clone(),
+            images:body.images.clone(),files:body.files.clone()},Some(direct.id))
+}
+
+#[test]
+fn stateless_factory_engineer_is_not_an_external_runner_or_an_intent_worktree() {
+    let mut command: RunnerCommand=serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":FACTORY_EXECUTOR_ID,
+        "ownership_epoch":1,"kind":"prepare_workspace","state":"pending","result":null,
+        "created_unix_ms":1,"workspace_spec":{
+            "project_id":ProjectId::new(),"branch":factory_protocol::releases::AGENT_WORKSPACE,
+            "base_branch":"main","checkpoint":null,"setup":null
+        }
+    })).unwrap();
+    assert!(is_factory(&command));
+    command.runner_id=RunnerId::new();
+    assert!(!is_factory(&command));
+    command.runner_id=super::factory_merger::actor();
+    command.workspace_spec.as_mut().unwrap().branch="intent/worktree".into();
+    assert!(!is_factory(&command));
+}
