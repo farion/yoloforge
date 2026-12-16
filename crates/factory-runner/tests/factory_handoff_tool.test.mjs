@@ -59,9 +59,10 @@ test("handoff is visible only in an explicitly pinned top-level implementation",
     [{ ...implementation, permissions: [{ action: "factory_handoff", resource: "*", effect: "allow" }] }, false],
   ]) {
     const f = await fixture(session)
-    const event = { sessionID, system: [], tools: { factory_handoff: {}, factory_propose_follow_up_intent: {}, question: {} } }
+    const event = { sessionID, system: [], tools: { factory_handoff: {}, factory_propose_follow_up_intent: {}, factory_create_intent: {}, question: {} } }
     await f.hook(event)
     assert.equal("factory_handoff" in event.tools, visible)
+    assert.equal("factory_create_intent" in event.tools, session.metadata?.factory_direct === true && !session.parentID)
     if (!visible) await assert.rejects(f.call, /only available/u)
   }
 })
@@ -115,4 +116,41 @@ test("the Direct tool proposes an Intent without closing the session or submitti
   await other.hook(otherEvent)
   assert.equal(name in otherEvent.tools, false)
   assert.equal(otherEvent.system.length, 0)
+})
+
+test("explicit chat creation preserves enqueue versus saved draft and waits for confirmation", async () => {
+  for (const enqueue of [false, true]) {
+    let request
+    let confirm
+    const confirmation = new Promise(resolve => { confirm = resolve })
+    const f = await fixture({ metadata: { factory_direct: true } }, async input => {
+      request = input
+      await confirmation
+    })
+    const tool = f.tools.get("factory_create_intent")
+    assert.deepEqual(Array.from(tool.input.required), ["title", "prompt", "enqueue"])
+    let finished = false
+    const result = tool.execute({ title: " Intent ", prompt: " Brief ", enqueue }, {
+      sessionID: "ses_direct", agent: "build", messageID: "msg_create", id: "call_create",
+    }).then(value => { finished = true; return value })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(finished, false, "never report success before the Factory confirms saving")
+    assert.equal(request.action, "factory_direct_intent")
+    assert.deepEqual(JSON.parse(JSON.stringify(request.metadata)), {
+      direct_intent: { title: "Intent", prompt: "Brief", enqueue },
+    })
+    confirm()
+    const output = (await result).content
+    assert.match(output, enqueue ? /saved and enqueued/u : /saved the Intent draft.*without enqueueing/u)
+    assert.match(output, /linked in the chat/u)
+  }
+})
+
+test("failed or rejected chat creation never claims success", async () => {
+  const error = new Error("Saving failed or confirmation rejected")
+  const f = await fixture({ metadata: { factory_direct: true } }, async () => { throw error })
+  const tool = f.tools.get("factory_create_intent")
+  const context = { sessionID: "ses_direct", agent: "build", messageID: "msg_create", id: "call_create" }
+  await assert.rejects(tool.execute({ title: "Intent", prompt: "Brief", enqueue: false }, context), value => value === error)
+  await assert.rejects(tool.execute({ title: "Intent", prompt: "Brief" }, context), /whether to enqueue/u)
 })

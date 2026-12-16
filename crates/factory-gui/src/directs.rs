@@ -609,8 +609,13 @@ pub(crate) fn intent_approval(ui: &mut egui::Ui, app: &mut App, question: &Quest
         ui.horizontal_wrapped(|ui| {
             let approve = if intent.enqueue { crate::tr!("Aufgabe einreihen") } else { crate::tr!("Entwurf speichern") };
             for (decision, label) in [("once", approve), ("reject", crate::tr!("Ablehnen"))] {
-                if design::button(ui, egui::Button::new(label), blocked)
-                    .on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let action = design::button(ui, egui::Button::new(label), blocked)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                #[cfg(test)]
+                if decision == "once" {
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-chat-intent-confirm"), action.rect));
+                }
+                if action.clicked() {
                     app.write(label, "POST", path.clone(), json!(AnswerQuestion {
                         request_id: RequestId::new(), legacy_revision: None, answer: json!({"decision":decision}),
                     }));
@@ -620,9 +625,86 @@ pub(crate) fn intent_approval(ui: &mut egui::Ui, app: &mut App, question: &Quest
     });
 }
 
+pub(crate) fn saved_intent_link(ui: &mut egui::Ui, app: &mut App, ticket: TicketId, draft: bool) {
+    let label = if draft { crate::tr!("Entwurf gespeichert. Öffnen") }
+        else { crate::tr!("Intent gespeichert und eingereiht. Öffnen") };
+    let action = ui.link(label);
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-chat-intent-open"), action.rect));
+    if action.clicked() {
+        if draft && app.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t| t.id == ticket)) {
+            app.edit_task(ticket);
+        } else {
+            app.view_intent_run(ticket, None);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_intent_and_draft_confirmations_only_submit_the_requested_save() {
+        for enqueue in [false, true] {
+            let mut app = crate::tests::fixture();
+            app.online = true;
+            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.server_capabilities.push(CAPABILITY.into());
+            let mut question = snapshot.questions[0].clone();
+            question.external.kind = QuestionKind::Permission;
+            question.external.payload = json!({"action":INTENT_APPROVAL,
+                "metadata":{"direct_intent":{"title":"Suche","prompt":"Nach Datum sortieren","enqueue":enqueue}}});
+            let intent = DirectIntent::from_permission(&question.external).unwrap();
+            let ctx = app.backend.context().clone();
+            let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))),
+                events, ..Default::default()
+            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| intent_approval(ui, app, &question, &intent)); });
+            let output = draw(&mut app, vec![]);
+            let mut text = vec![];
+            for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            assert!(text.iter().any(|s| s.contains(if enqueue { "Intent einreihen" } else { "Entwurf speichern" })), "{text:?}");
+            assert!(text.iter().all(|s| !s.contains("gespeichert")));
+            assert!(app.settings.pending.is_empty());
+            let rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-chat-intent-confirm")).unwrap());
+            let _ = draw(&mut app, crate::tests::click_events(rect.center()));
+            assert_eq!(app.settings.pending.len(), 1);
+            assert_eq!(app.settings.pending[0].path, format!("/v1/questions/{}/answer", question.id));
+            assert_eq!(app.settings.pending[0].body["answer"], json!({"decision":"once"}));
+        }
+    }
+
+    #[test]
+    fn saved_chat_intents_and_drafts_have_visible_open_actions() {
+        for draft in [false, true] {
+            let mut app = crate::tests::fixture();
+            app.online = true;
+            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.server_capabilities.retain(|c| c != factory_protocol::desktop_reads::CAPABILITY);
+            let ticket = &mut snapshot.tickets[0];
+            ticket.draft = draft;
+            ticket.status = if draft { TicketState::Draft } else { TicketState::Backlog };
+            let id = ticket.id;
+            let ctx = app.backend.context().clone();
+            let draw = |app: &mut App, events| ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui|
+                    saved_intent_link(ui, app, id, draft));
+            });
+            let output = draw(&mut app, vec![]);
+            let mut text = vec![];
+            for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            let expected = if draft { "Entwurf gespeichert. Öffnen" } else { "Intent gespeichert und eingereiht. Öffnen" };
+            assert!(text.iter().any(|s| s.contains(expected)), "{text:?}");
+            let rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-chat-intent-open")).unwrap());
+            let _ = draw(&mut app, crate::tests::click_events(rect.center()));
+            if draft {
+                assert!(matches!(app.dialog, Some(Dialog::TaskEditing { id: opened, .. }) if opened == id));
+            } else {
+                assert!(app.tabs.iter().any(|tab| tab.intent == Some(id)));
+            }
+        }
+    }
 
     #[test]
     fn engineer_starts_on_factory_with_all_runners_offline_and_no_checkout_binding() {

@@ -212,7 +212,7 @@ impl Store {
             if let Some(value) = existing.iter_mut().find(|q| {
                 q.external.kind == external.kind && q.external.external_id == external.external_id
             }) {
-                if value.external != *external
+                if factory_protocol::directs::DirectIntent::native_request(&value.external) != *external
                     && !matches!(value.state, QuestionState::Answered | QuestionState::Unknown)
                 {
                     value.state = QuestionState::Unknown;
@@ -420,14 +420,12 @@ impl Store {
                 "Permission decision must be once, always or reject",
             ));
         }
-        if super::directs::intent_request(tx, &command, &value)?.is_some() {
+        if let Some(intent) = super::directs::intent_request(tx, &command, &value)? {
             if body.answer["decision"] == "always" {
                 return Err(StoreError::Invalid("Each Intent proposed in a chat requires individual approval"));
             }
             if body.answer["decision"] == "once" {
-                let mut proposal=value.clone();
-                proposal.external.payload["resources"]=serde_json::json!(["intent_without_changes"]);
-                super::directs::stage_follow_up_proposal(tx,&command,&proposal)?;
+                super::directs::save_approved_intent(tx, &command, &value, &intent, body.request_id)?;
             }
         }
         value.answer = Some(body.answer.clone());

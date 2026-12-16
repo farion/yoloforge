@@ -785,6 +785,25 @@ pub(super) fn intent_request(
     Ok(Some(intent))
 }
 
+pub(super) fn save_approved_intent(
+    tx: &Transaction<'_>, command: &RunnerCommand, question: &Question,
+    intent: &DirectIntent, request_id: RequestId,
+) -> Result<Ticket> {
+    // A native answer delivery can be rejected and retried with a new request.
+    // Approval has already saved the Intent even if OpenCode missed its receipt.
+    let existing: Option<String> = tx.query_row("SELECT ticket_id FROM direct_intents WHERE question_id=$1",
+        [question.id.to_string()], |row| row.get(0)).optional()?;
+    if let Some(id) = existing {
+        return super::relational::load_ticket(tx, id.parse().map_err(|_| StoreError::Internal)?);
+    }
+    let owner = super::work::stream(tx, command.stream_id)?;
+    let ticket = super::tasks::submit_in_transaction(tx, &intent.submission(owner.project_id, request_id),
+        false, None, None, None)?;
+    tx.execute("INSERT INTO direct_intents(question_id,ticket_id) VALUES($1,$2)",
+        params![question.id.to_string(), ticket.id.to_string()])?;
+    Ok(ticket)
+}
+
 fn validate_intent(intent: &DirectIntent) -> Result<()> {
     line(&intent.title, 80)?;
     if intent.prompt.trim().is_empty() || intent.prompt.len() > 24 * 1024

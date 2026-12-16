@@ -378,6 +378,11 @@ fn read_question_kind(raw: &str) -> pg::Result<QuestionKind> {
 }
 
 pub(super) fn save_question(tx: &Transaction<'_>, q: &Question) -> Result<()> {
+    // The created Intent link is projected from the FK relation, never copied
+    // into the native payload storage.
+    let mut native = q.clone();
+    native.external = factory_protocol::directs::DirectIntent::native_request(&native.external);
+    let q = &native;
     let answer=super::question_answers::parse(q.answer.as_ref())?;
     NativeQuestionPayload::from_wire(&q.external.payload).map_err(|error| {
         eprintln!("Question {}: {error}",q.id);
@@ -458,7 +463,23 @@ pub(super) fn query_questions(db: &Connection, sql: &str, values: impl pg::Param
         let i=*idx.get(&qid).ok_or(StoreError::Internal)?;
         items[i].answer=Some(serde_json::to_value(answer)?);
     }
+    attach_created_intents(db, &mut items)?;
     Ok(items)
+}
+
+fn attach_created_intents(db: &Connection, items: &mut [Question]) -> Result<()> {
+    if items.is_empty() { return Ok(()); }
+    let ids = items.iter().map(|q| q.id.to_string()).collect::<Vec<_>>();
+    for row in db.prepare("SELECT d.question_id,d.ticket_id,t.draft FROM direct_intents d
+        JOIN tickets t ON t.id=d.ticket_id WHERE d.question_id=ANY($1)")?
+        .query_map([ids], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?)))? {
+        let (qid, ticket, draft) = row?;
+        if let Some(q) = items.iter_mut().find(|q| q.id.to_string() == qid) {
+            q.external.payload["ticket_id"] = ticket.into();
+            q.external.payload["stage"] = if draft { "draft" } else { "queued" }.into();
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn legacy_question_payloads(db:&Connection,ids:Vec<String>)->Result<BTreeMap<String,serde_json::Value>> {
@@ -501,7 +522,7 @@ pub(super) fn load_question(db: &Connection, id: QuestionId) -> Result<Question>
 
 pub(super) fn list_questions_metadata(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<Question>> {
     let mut stmt = db.prepare(sql)?;
-    Ok(stmt.query_map(values, |r| {
+    let mut items = stmt.query_map(values, |r| {
         let rev: String = r.get("revision")?;
         let note: String = r.get("orchestration_note")?;
         let header: String = r.get::<_, Option<String>>("first_header")?.unwrap_or_default();
@@ -529,7 +550,9 @@ pub(super) fn list_questions_metadata(db: &Connection, sql: &str, values: impl p
                 }),
             },
         })
-    })?.collect::<pg::Result<Vec<_>>>()?)
+    })?.collect::<pg::Result<Vec<_>>>()?;
+    attach_created_intents(db, &mut items)?;
+    Ok(items)
 }
 
 pub(super) fn attach_question_receipt_times(db: &Connection, questions: &mut [Question]) -> Result<()> {
