@@ -356,7 +356,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 return Ok(());
             }
         }
-        let captured=if success {tokio::task::block_in_place(|| -> Result<()> {
+        tokio::task::block_in_place(|| -> Result<()> {
             let mut commits=Vec::new();
             let repairs=if let Some((sequence,_,_))=personal_merger(command) {
                 store.engineer_repair_commits(project,sequence).map_err(store_error)?
@@ -427,7 +427,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         // The native turn is done. Capture its committed result on this same
         // executor, without waiting for another Runner or integration/archival.
         // Uncommitted files stay in this persistent repo for the next prompt.
-        tokio::task::block_in_place(|| -> Result<()> {
+        let captured=if success {tokio::task::block_in_place(|| -> Result<()> {
             let oid=git(store,project,&execution.directory,&["rev-parse","HEAD"])?;
             ensure!(valid_git_oid(&oid),"Invalid Engineer commit");
             git(store,project,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
