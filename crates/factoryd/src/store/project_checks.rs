@@ -242,7 +242,8 @@ impl Store {
         let db=connection.transaction()?;
         let id=db.query_row("SELECT c.id FROM release_agents a JOIN directs d ON d.id=a.direct_id
             JOIN commands c ON c.stream_id=d.stream_id OR EXISTS(
-                SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
+                SELECT 1 FROM factory_engineer_origins old JOIN commands previous ON previous.id=old.previous_command_id
+                WHERE old.direct_id=d.id AND previous.stream_id=c.stream_id)
             JOIN project_engineer_release_requests q ON q.command_id=c.id
             WHERE a.project_id=$1 AND c.state='succeeded' AND NOT q.configuration_blocked
             AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.id=c.id)
