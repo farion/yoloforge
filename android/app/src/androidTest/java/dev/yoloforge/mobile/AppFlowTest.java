@@ -486,6 +486,15 @@ public final class AppFlowTest {
                 assertEquals("+ Chat",((TextView)addChat).getText().toString());
                 assertTrue(add.getWidth()>0);
                 assertEquals(add.getWidth(),addChat.getWidth());
+                for(View action:new View[]{add,addChat}){
+                    var params=(android.widget.LinearLayout.LayoutParams)action.getLayoutParams();
+                    int gap=Math.round(12*action.getResources().getDisplayMetrics().density);
+                    assertEquals(gap,params.getMarginStart());
+                    ViewGroup actionRow=(ViewGroup)action.getParent();
+                    View indicator=actionRow.getChildAt(actionRow.indexOfChild(action)-1);
+                    if(indicator.getVisibility()==View.VISIBLE)
+                        assertTrue(action.getLeft()-indicator.getRight()>=gap);
+                }
             });
             click("+ Intent");
             View heading=waitLabel("neuer Intent");

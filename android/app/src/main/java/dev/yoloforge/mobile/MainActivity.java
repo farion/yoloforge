@@ -661,7 +661,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         draftIntentsMenuBadge=pill(this,"",MUTED);
         draftIntentsMenuBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams badgeParams=new LinearLayout.LayoutParams(-2,-2);
-        badgeParams.setMarginEnd(dp(6));intentsRow.addView(draftIntentsMenuBadge,badgeParams);
+        intentsRow.addView(draftIntentsMenuBadge,badgeParams);
         renderIntentsMenu(snapshot.optJSONObject("_navigation"));
         navigationAddButton(intentsRow,"+ Intent",project==null?"Wähle zuerst ein Projekt aus.":null,this::compose);
         actionAvailability(intentsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Intents");
@@ -708,7 +708,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         button.setPaddingRelative(dp(4),0,dp(4),0);
         truncate(button);
         button.setOnClickListener(v->{closeFlyout();action.run();});
-        row.addView(button,new LinearLayout.LayoutParams(dp(88),dp(44)));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(dp(88),dp(44));
+        params.setMarginStart(dp(12));
+        row.addView(button,params);
         actionAvailability(button,blocked,label);
     }
 
