@@ -31,6 +31,21 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
             tx.execute("INSERT INTO factory_engineer_origins(previous_command_id,direct_id)
                 VALUES($1,$2) ON CONFLICT(previous_command_id) DO NOTHING",
                 params![previous.id.to_string(),direct.id.to_string()])?;
+            if let Some(turn)=unstarted_turn(previous) {
+                // Pending commands cannot pass the Runner's acknowledgement
+                // fence after this transaction. Already accepted turns are
+                // never replayed, cancelled or relabelled here.
+                workflow_storage::save_direct_pending_turn(tx,direct.id,&turn)?;
+                let mut retired=previous.clone();
+                retired.state=CommandState::Failed;
+                retired.result=Some(CommandOutput::Agent {agent:AgentProgress {
+                    session_id:retired.session_id(),message_id:agent_message_id(retired.id),phase:AgentPhase::Failed,
+                    summary:"Vor dem Runner-Start zur Factory übernommen; der Originalprompt wird dort ausgeführt. Alte Dateien und Verlauf bleiben erhalten.".into(),
+                }});
+                work::save_command(tx,&retired,"failed")?;
+                let mut owner=work::stream(tx,retired.stream_id)?;
+                work::save_stream(tx,&mut owner,StreamState::Completed)?;
+            }
         }
         let requested = body.and_then(|body|body.selection.as_ref()).or(direct.selection.as_ref());
         let prior_model=if body.is_none_or(|body|body.selection.is_none()) {
@@ -96,12 +111,23 @@ fn initial_turn(saved: Option<directs::Turn>, queued: Option<QueuedSessionPrompt
     incoming.map(|turn|(turn,None,None))
 }
 
+fn unstarted_turn(command: &RunnerCommand) -> Option<directs::Turn> {
+    if command.kind!=CommandKind::RunAgent || command.state!=CommandState::Pending
+        || command.agent_progress.is_some() {return None;}
+    let spec=command.agent_spec.as_ref()?;
+    if spec.role!=factory_protocol::releases::AGENT_ROLE {return None;}
+    Some(directs::Turn {request_id:None,prompt:spec.user_prompt.clone().unwrap_or_else(||spec.prompt.clone()),
+        images:spec.images.clone(),files:spec.files.clone(),mcps:None})
+}
+
 pub(super) fn migrate_queued(tx: &Transaction<'_>) -> Result<()> {
     let ids=tx.prepare("SELECT d.id FROM directs d JOIN streams s ON s.id=d.stream_id
+        JOIN commands current ON current.id=d.current_command_id
         JOIN active_projects p ON p.id=d.project_id WHERE d.release_agent AND NOT d.deleted
         AND d.state='open' AND NOT p.paused AND s.runner_id<>$1
         AND (EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
-            OR EXISTS(SELECT 1 FROM direct_pending_turns turn WHERE turn.direct_id=d.id))
+            OR EXISTS(SELECT 1 FROM direct_pending_turns turn WHERE turn.direct_id=d.id)
+            OR (current.state='pending' AND current.kind='run_agent'))
         ORDER BY d.created_ms LIMIT 16")?.query_map([FACTORY_EXECUTOR_ID],|r|r.get::<_,String>(0))?
         .collect::<pg::Result<Vec<_>>>()?;
     for id in ids {
