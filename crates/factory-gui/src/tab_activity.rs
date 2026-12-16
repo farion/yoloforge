@@ -440,6 +440,6 @@ mod tests {
         assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Leerlauf")), MUTED, false));
         assert!(matches!(crate::directs::navigation_indicator(app.snapshot.as_ref().unwrap(),
             direct.project_id, true, None),
-            Some(design::RowIndicator::Status(egui_phosphor::regular::GEAR_SIX, BLUE, _))));
+            Some(crate::design::RowIndicator::Status(egui_phosphor::regular::GEAR_SIX, BLUE, _))));
     }
 }
