@@ -916,6 +916,33 @@ pub(crate) fn restore_form(app: &App, result: &mut Option<Dialog>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn retired_runner_drafts_are_removed_without_losing_general_edits() {
+        let mut app = crate::tests::fixture();
+        let project = app.project().unwrap().clone();
+        let path = format!("/v1/projects/{}", project.id);
+        for name in [Some("Mein Projekt"), None] {
+            let mut body = json!({
+                "request_id": RequestId::new(),
+                "expected_revision": project.revision,
+                "runner_mapping": {"runner": RunnerId::new()},
+            });
+            if let Some(name) = name { body["name"] = json!(name); }
+            app.settings.form_drafts.push(crate::persistence::FormDraft {
+                server: app.server.clone(), title: "Legacy".into(), help: String::new(),
+                method: "PATCH".into(), path: path.clone(), body,
+            });
+        }
+        retire_runner_drafts(&mut app, &project);
+        let drafts = app.settings.form_drafts.iter().filter(|draft| draft.path == path).collect::<Vec<_>>();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].body["name"], "Mein Projekt");
+        assert!(drafts[0].body.get("runner_mapping").is_none());
+        assert!(app.settings_dirty);
+        retire_runner_drafts(&mut app, &project);
+        assert_eq!(app.settings.form_drafts.iter().filter(|draft| draft.path == path).count(), 1);
+    }
+
     fn personal_checkout(app: &mut App, project: ProjectId) -> (tempfile::TempDir, RunnerId, String) {
         use std::{process::Command, sync::Arc};
 

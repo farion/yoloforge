@@ -3,6 +3,34 @@ use factory_protocol::{project_checks as wire, releases};
 
 const LEASE: u64=30_000;
 
+// A checkout makes a Runner eligible; a project-wide placement restriction does not exist.
+const CLAIM_CHECK: &str = "SELECT v.id,i.project_id,v.commit_oid,p.base_branch FROM project_validation_runs v
+    JOIN project_integrations i ON i.sequence=v.integration JOIN active_projects p ON p.id=i.project_id
+    WHERE v.state='queued' AND NOT p.paused AND i.status='proposed' AND i.resolution_oid=v.commit_oid
+    AND (EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
+        OR EXISTS(SELECT 1 FROM project_mirrors m WHERE m.project_id=p.id AND m.runner_id=$1))
+    AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.project_id=p.id AND r.active=1)
+    ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED";
+
+#[test]
+fn stateless_project_validation_uses_available_checkouts_not_project_placement() {
+    assert!(CLAIM_CHECK.contains("project_runner_bindings"));
+    assert!(CLAIM_CHECK.contains("project_mirrors"));
+    assert!(CLAIM_CHECK.contains("i.resolution_oid=v.commit_oid"));
+    assert!(CLAIM_CHECK.contains("NOT p.paused"));
+    assert!(CLAIM_CHECK.contains("r.active=1"));
+    for retired in ["mapping_kind", "mapping_runner", "runner_mapping", "project_sync_ready"] {
+        assert!(!CLAIM_CHECK.contains(retired));
+    }
+    let migration = include_str!("../../postgres/129_retire_project_runner_mapping.sql");
+    assert!(migration.contains("CHECK (mapping_kind IS NOT DISTINCT FROM 'automatic' AND mapping_runner IS NULL)"));
+    assert!(migration.contains("r.runner_id=p.mapping_runner"));
+    for independent in ["DELETE FROM directs", "UPDATE directs", "DELETE FROM project_runner_bindings",
+        "DELETE FROM project_mirrors", "UPDATE tickets", "DELETE FROM commands"] {
+        assert!(!migration.contains(independent));
+    }
+}
+
 /// Read the same script the Runner executes, from the immutable Factory head.
 /// A failed Git read must not be reported as a missing script.
 pub(super) fn validation_script(repository: &std::path::Path, head: &str) -> Option<bool> {
@@ -339,13 +367,7 @@ impl Store {
         // from the old attempt can never authorize the new attempt.
         db.execute("UPDATE project_validation_runs SET state='interrupted',registration=NULL,finished_ms=$1
             WHERE state='running' AND lease_until<$1",[crate::unix_ms()])?;
-        let row=db.query_row("SELECT v.id,i.project_id,v.commit_oid,p.base_branch FROM project_validation_runs v
-            JOIN project_integrations i ON i.sequence=v.integration JOIN active_projects p ON p.id=i.project_id
-            WHERE v.state='queued' AND NOT p.paused AND i.status='proposed' AND i.resolution_oid=v.commit_oid
-            AND (EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
-                OR EXISTS(SELECT 1 FROM project_mirrors m WHERE m.project_id=p.id AND m.runner_id=$1))
-            AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.project_id=p.id AND r.active=1)
-            ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED",
+        let row=db.query_row(CLAIM_CHECK,
             [runner.to_string()],|r|Ok(wire::Job {
                 id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 project:r.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
