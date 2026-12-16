@@ -285,6 +285,35 @@ mod tests {
     }
 
     #[test]
+    fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
+        use factory_protocol::directs::{Direct, DirectState};
+        let mut app = crate::tests::fixture();
+        let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        let command = &mut s.commands[0];
+        command.state = CommandState::Pending;
+        let direct = Direct { id: CommandId::new(), project_id: s.projects[0].id,
+            state: DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
+            root_command_id: Some(command.id), current_command_id: Some(command.id), reference: None,
+            selection: None, preparation_failed: false, release_agent: false };
+        s.directs.push(direct.clone());
+        app.open_direct(&direct);
+        let request = ready_read(&mut app);
+        let key = target(&app, &app.tabs[0], server(&app));
+        for (session, label, working, color) in [
+            (TabSessionStatus::Working, crate::tr!("Überlege …"), true, BLUE),
+            (TabSessionStatus::Queued, crate::tr!("Warte auf Runner"), true, BLUE),
+            (TabSessionStatus::NeedsAnswer, crate::tr!("Eingabe nötig"), false, AMBER),
+        ] {
+            receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
+                awaiting_title: false, session })]);
+            let status = icon(&app, 0);
+            assert_eq!(status.3.as_deref(), Some(label));
+            assert_eq!((status.2, status.1), (working, color));
+        }
+    }
+
+    #[test]
     fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
         use factory_core::{AgentPhase, CommandState};
         use factory_protocol::directs::{Direct, DirectState};
