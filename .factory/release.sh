@@ -30,7 +30,6 @@ done
 
 tools=(cargo python3)
 if [[ $rs9tm == true ]]; then tools+=(docker ssh scp); fi
-if [[ $local_runner == true ]]; then tools+=(systemctl systemd-run install); fi
 if [[ $play == true ]]; then tools+=(fastlane); fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || die "Auf diesem Runner fehlt $tool. Installieren oder einen anderen Runner auswählen."

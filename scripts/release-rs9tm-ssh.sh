@@ -10,7 +10,7 @@ if [[ -n ${FACTORY_RELEASE_ID:-} ]]; then
     }
     host=$FACTORY_INPUT_SSH_RS9TM_HOST
     ssh_options=(-F /dev/null -i "$YOLOFORGE_RELEASE_SSH_KEY_FILE"
-        -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none
+        -o BatchMode=yes -o PreferredAuthentications=publickey -o IdentitiesOnly=yes -o IdentityAgent=none
         -o StrictHostKeyChecking=yes -o "User=$FACTORY_INPUT_SSH_RS9TM_USER"
         -o "Port=$FACTORY_INPUT_SSH_RS9TM_PORT")
 else

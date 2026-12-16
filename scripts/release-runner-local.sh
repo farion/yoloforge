@@ -22,6 +22,10 @@ if [[ ! -f $binary || -L $binary || ! -w ${binary%/*} ]] ||
     printf '%s\n' 'Lokales Deployment benötigt den ausführenden Linux-Runner aus deploy/factory-runner@.service (~/.local/bin/factory-runner).' >&2
     exit 1
 fi
+command -v systemd-run >/dev/null && command -v install >/dev/null || {
+    printf '%s\n' 'Lokales Runner-Deployment benötigt systemd-run und install.' >&2
+    exit 1
+}
 [[ ${1:-} != --check ]] || exit 0
 [[ $# == 1 && -x $1 && ${FACTORY_RELEASE_ID:-} =~ ^[a-zA-Z0-9-]+$ ]] || exit 2
 
