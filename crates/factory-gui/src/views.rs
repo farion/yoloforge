@@ -3166,9 +3166,12 @@ impl App {
         let tab = &self.tabs[index];
         let Some(s) = self.snapshot.as_ref() else { return false; };
         let selected = tab.selected_execution;
-        if active_questions.into_iter().any(|q| selected.is_none_or(|id| q.command_id == id)
-            && needs_answer(q) && !question_under_automation(q) && !self.question_answer_pending(q)) {
-            return false;
+        let mut answer_pending = false;
+        for q in active_questions {
+            if selected.is_some_and(|id| q.command_id != id) { continue; }
+            let pending = self.question_answer_pending(q) || q.state == QuestionState::AnswerQueued;
+            if needs_answer(q) && !question_under_automation(q) && !pending { return false; }
+            answer_pending |= pending;
         }
         if self.session_prompt_pending(index) || tab.discussion_after.is_some() { return true; }
         if tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id)).is_some_and(|d|
@@ -3184,7 +3187,7 @@ impl App {
         }
         if selected.is_none() {
             if let Some(direct) = tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id)) {
-                return self.direct_current_activity(s, direct, Some(index)).working;
+                return answer_pending || self.direct_current_activity(s, direct, Some(index)).working;
             }
         }
         match command.state {
@@ -3197,9 +3200,10 @@ impl App {
             Some(AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted) => return false,
             Some(AgentPhase::Finalizing) => return true,
             // Until the first question record arrives, WaitingInput is all we know.
-            Some(AgentPhase::WaitingInput) => return false,
+            Some(AgentPhase::WaitingInput) => return answer_pending,
             _ => {}
         }
+        if answer_pending { return true; }
         !self.session_turn_has_ended(index, command, selected.is_none())
     }
 
