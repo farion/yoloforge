@@ -385,7 +385,9 @@ pub(crate) async fn start(
     let descriptor = serde_json::to_vec(&serde_json::json!({"url": url, "password": password}))?;
     fs::write(probe.path(), &descriptor)?;
     let client = factory_opencode::OpenCodeClient::from_registration(probe.path())?;
-    for _ in 0..60 {
+    // Cold starts read the pinned runtime and its modules under the host's IO
+    // budget. Keep those limits intact and allow up to two minutes for readiness.
+    for _ in 0..600 {
         if let Some(status) = child.try_wait()? {
             bail!("Factory-OpenCode wurde beim Start beendet ({status}, 127.0.0.1:{port}). Diagnose: {}", stderr_path.display());
         }
