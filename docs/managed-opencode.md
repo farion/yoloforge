@@ -3,6 +3,29 @@
 RTK OSS und Caveman gehören zu den verwalteten Runner-/Merger-Umgebungen.
 Versionen, automatische Installation und Schutzregeln: [Tokenverbrauch](token-efficiency.md).
 
+## Strukturierter Chat-Handlungsbedarf
+
+Das verwaltete Plugin registriert `factory_turn_signal`. Der Agent liefert vor
+seiner abschließenden Antwort `{status: "idle" | "needs_input", reason: "…"}`.
+`needs_input` umfasst Antworten, Entscheidungen, Freigaben und angebotene
+Aktionen (auch Intent-/Release-Erstellung ohne Fragetool). Die Metadaten werden
+mit der Quellnachricht in der nativen Session gespeichert, nicht an den
+Antworttext angehängt. Originalantworten und Toolverlauf bleiben erhalten.
+
+Für Chats, manuell übernommene Turns und Diskussionen validiert der Runner das
+Schema und die zeitliche Zugehörigkeit zur aktuellen Eingabe. Fehlende,
+ungültige oder veraltete Signale lösen eine idempotente Protokollkorrektur in
+derselben Session aus. Es gibt weder Textheuristik noch separaten Klassifizierer.
+Während der Korrektur bleibt der Turn aktiv. Native Fehler werden weiterhin
+als konkrete Ausführungsfehler behandelt.
+
+Der validierte Zustand wird über die bestehenden relationalen
+`command_progress`-Phasen projiziert: `waiting_input` für Handlungsbedarf und
+`succeeded` für abgeschlossene Idle-Turns. Eine zweite Statusdatenbank entfällt.
+Servernavigation, Desktop und Android verwenden diese Entscheidung; ein natives
+Stop-Ereignis allein löst keinen gelben Hinweis aus. Offene strukturierte
+Fragen/Freigaben haben Vorrang. Idle-Chats erscheinen grau und ohne Menühinweis.
+
 ## Nativer Modellverkehr
 
 Verwaltete ChatGPT-Ausführungen verwenden OpenCodes natives

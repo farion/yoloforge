@@ -12,8 +12,9 @@ pub fn configure(config: &mut Value, directory: &Path, rtk: Option<&Path>) -> Re
     let plugin = plugin.canonicalize()?;
     for (name, bytes) in [
         ("package.json", br#"{"name":"yoloforge-token-saving","type":"module","exports":"./index.js"}"#.as_slice()),
-        ("index.js", b"import { Plugin } from '@opencode/plugin';\nimport { registerTokenSaving } from './token-saving.js';\nexport default Plugin.define({id:'yoloforge.token-saving',setup:registerTokenSaving});\n".as_slice()),
+        ("index.js", b"import { Plugin } from '@opencode/plugin';\nimport { registerTokenSaving } from './token-saving.js';\nimport { registerTurnSignal } from './turn-signal.js';\nexport default Plugin.define({id:'yoloforge.token-saving',async setup(ctx){await registerTokenSaving(ctx);await registerTurnSignal(ctx);}});\n".as_slice()),
         ("token-saving.js", include_bytes!("token_saving.js").as_slice()),
+        ("turn-signal.js", include_bytes!("turn_signal.js").as_slice()),
         ("CAVEMAN.md", include_bytes!("../caveman/SKILL.md").as_slice()),
         ("NOTICE", include_bytes!("../caveman/NOTICE").as_slice()),
         ("LICENSE", include_bytes!("../caveman/LICENSE").as_slice()),

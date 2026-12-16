@@ -9,6 +9,7 @@ use std::{fs, path::Path, time::Duration};
 pub mod distribution;
 pub mod isolated_runtime;
 pub mod token_saving;
+pub mod turn_signal;
 pub mod rtk;
 pub mod native_access;
 
@@ -1159,7 +1160,8 @@ pub fn discussion_permissions() -> serde_json::Value {
         {"action":"read","resource":"*","effect":"allow"},
         {"action":"glob","resource":"*","effect":"allow"},
         {"action":"grep","resource":"*","effect":"allow"},
-        {"action":"question","resource":"*","effect":"allow"}
+        {"action":"question","resource":"*","effect":"allow"},
+        {"action":"factory_turn_signal","resource":"*","effect":"allow"}
     ])
 }
 
@@ -1172,7 +1174,7 @@ fn discussion_only_allows_native_reads_search_and_questions() {
         assert_eq!(rule["effect"], "allow");
         rule["action"].as_str().unwrap()
     }).collect();
-    assert_eq!(allowed, ["read", "glob", "grep", "question"]);
+    assert_eq!(allowed, ["read", "glob", "grep", "question", "factory_turn_signal"]);
 }
 
 pub fn session_permissions(read_only: bool, repo_skills: Option<&[String]>, factory_skills: &[String], local_mcps: &[String], managed: bool) -> Option<serde_json::Value> {

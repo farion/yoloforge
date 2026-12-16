@@ -304,6 +304,8 @@ mod tests {
             (TabSessionStatus::Working, crate::tr!("Überlege …"), true, BLUE),
             (TabSessionStatus::Queued, crate::tr!("Warte auf Runner"), true, BLUE),
             (TabSessionStatus::NeedsAnswer, crate::tr!("Eingabe nötig"), false, AMBER),
+            (TabSessionStatus::Idle, crate::tr!("Leerlauf"), false, MUTED),
+            (TabSessionStatus::Done, crate::tr!("Leerlauf"), false, MUTED),
         ] {
             receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
                 awaiting_title: false, session })]);
@@ -325,6 +327,7 @@ mod tests {
         s.questions.clear();
         let command = &mut s.commands[0];
         command.state = CommandState::Accepted;
+        command.agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         let root = command.id;
         let direct = Direct { id: CommandId::new(), project_id: s.projects[0].id,
@@ -350,7 +353,7 @@ mod tests {
             assert_eq!(dots.1, working);
             assert_eq!(icon(app, 0).2, working);
             assert_eq!(icon(app, 0).3.as_deref(), Some(label));
-            assert_eq!(icon(app, 0).1, if working { BLUE } else { AMBER });
+            assert_eq!(icon(app, 0).1, if working { BLUE } else if label == crate::tr!("Leerlauf") { MUTED } else { AMBER });
         };
         app.queued_session_prompts.insert((direct.id, 1), (None, Some(root),
             crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));
@@ -376,8 +379,18 @@ mod tests {
             sequence, message, captured_unix_ms: sequence, sample_revision: 1,
         });
         app.tabs[0].archives.insert(root, vec![message(1, json!({"type":"idle","outcome":"succeeded"}))]);
-        // The archive can reach the foreground before the next indexed status poll.
+        // A native stop is not attention metadata. Keep waiting for validation.
+        check(&mut app, crate::tr!("Überlege …"), true);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
         check(&mut app, crate::tr!("Eingabe nötig"), false);
+        let mut answered = crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+        answered.command_id = root;
+        answered.state = factory_core::QuestionState::Answered;
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.push(answered);
+        check(&mut app, crate::tr!("Eingabe nötig"), false);
+        assert!(crate::directs::navigation_indicator(app.snapshot.as_ref().unwrap(),
+            direct.project_id, true, None).is_some());
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         app.tabs[0].archives.get_mut(&root).unwrap().push(message(2, json!({"type":"user","id":factory_core::agent_message_id(root),"text":"Nächster Prompt"})));
         check(&mut app, crate::tr!("Überlege …"), true);
         assert!(app.submitted_session_prompts(0).is_empty());
@@ -388,8 +401,10 @@ mod tests {
         app.queued_session_prompts.insert((direct.id, 2), (None, Some(root),
             crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));
         assert_eq!(app.submitted_session_prompts(0)[&2].1, BLUE);
-        check(&mut app, crate::tr!("Eingabe nötig"), false);
+        check(&mut app, crate::tr!("Leerlauf"), false);
         let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
-        assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Eingabe nötig")), AMBER, false));
+        assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Leerlauf")), MUTED, false));
+        assert!(crate::directs::navigation_indicator(app.snapshot.as_ref().unwrap(),
+            direct.project_id, true, None).is_none());
     }
 }

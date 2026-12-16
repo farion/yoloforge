@@ -1027,7 +1027,8 @@ impl App {
             return match crate::tab_activity::session(self, index) {
                 Some(Queued) => activity(crate::tr!("Warte auf Runner"), BLUE, true),
                 Some(Working) => activity(crate::tr!("Überlege …"), BLUE, true),
-                Some(Idle | Done | NeedsAnswer) => activity(crate::tr!("Eingabe nötig"), AMBER, false),
+                Some(Idle | Done) => activity(crate::tr!("Leerlauf"), MUTED, false),
+                Some(NeedsAnswer) => activity(crate::tr!("Eingabe nötig"), AMBER, false),
                 Some(other) => crate::tab_activity::session_status(other, self.online),
                 None => activity(crate::tr!("Session wird geladen …"), MUTED, false),
             };
@@ -1049,7 +1050,8 @@ impl App {
             if let Some(session) = index.and_then(|index| crate::tab_activity::session(self, index)) {
                 use factory_protocol::desktop_reads::TabSessionStatus::*;
                 return match session {
-                    Idle | Done | NeedsAnswer => crate::directs::activity(crate::tr!("Eingabe nötig"), AMBER, false),
+                    Idle | Done => crate::directs::activity(crate::tr!("Leerlauf"), MUTED, false),
+                    NeedsAnswer => crate::directs::activity(crate::tr!("Eingabe nötig"), AMBER, false),
                     Queued => crate::directs::activity(crate::tr!("Warte auf Runner"), BLUE, true),
                     Working => crate::directs::activity(crate::tr!("Überlege …"), BLUE, true),
                     other => crate::tab_activity::session_status(other, true),
@@ -3158,6 +3160,11 @@ impl App {
         if s.runtime_terminations.iter().any(|t| t.command_id == command.id && t.state == TerminationState::Stopped) {
             return false;
         }
+        if selected.is_none() {
+            if let Some(direct) = tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id)) {
+                return self.direct_current_activity(s, direct, Some(index)).working;
+            }
+        }
         match command.state {
             CommandState::Pending => return true,
             CommandState::Accepted => {}
@@ -3168,7 +3175,7 @@ impl App {
             Some(AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted) => return false,
             Some(AgentPhase::Finalizing) => return true,
             // Until the first question record arrives, WaitingInput is all we know.
-            Some(AgentPhase::WaitingInput) if !s.questions.iter().any(|q| q.command_id == command.id) => return false,
+            Some(AgentPhase::WaitingInput) => return false,
             _ => {}
         }
         !self.session_turn_has_ended(index, command, selected.is_none())

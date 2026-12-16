@@ -600,7 +600,11 @@ final class IntentFlow {
         };
     }
     static boolean answerQueued(JSONObject q){return !factoryHandoff(q)&&"answer_queued".equals(field(q,"state"));}
-    boolean needsAnswer(JSONObject command){return !"finalizing".equals(phase(command))&&questions(command).stream().anyMatch(MainActivity::questionOpen);}
+    boolean needsAnswer(JSONObject command){return !"finalizing".equals(phase(command))
+        &&(questions(command).stream().anyMatch(MainActivity::questionOpen)
+            ||"accepted".equals(field(command,"state"))&&"waiting_input".equals(phase(command))
+                &&(List.of("direct","release-agent").contains(role(command))
+                    ||spec(command)!=null&&spec(command).optBoolean("manual_turn")));}
     private static boolean publicationBlocked(JSONObject command){
         String summary=field(result(command),"summary");
         return summary.startsWith("[yoloforge:publication-conflict]")||summary.startsWith("[yoloforge:publication-blocked]")
@@ -668,7 +672,7 @@ final class IntentFlow {
         DirectActivity(String label,boolean working){this(label,working,false);}
         int color(){return failed?RED:working?BLUE:switch(label){
             case "Eingabe nötig" -> AMBER;
-            case "Keine Verbindung zur Factory." -> MUTED;
+            case "Keine Verbindung zur Factory.","Leerlauf" -> MUTED;
             default -> pillColor(label);
         };}
     }
@@ -714,7 +718,7 @@ final class IntentFlow {
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
         if(sending)return new DirectActivity("Prüfe Startvoraussetzungen",true);
         if(ended&&("failed".equals(outcome)||"error".equals(outcome)))return new DirectActivity("Fehlgeschlagen",false);
-        if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Eingabe nötig",false);
+        if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Leerlauf",false);
         String state=field(run,"state");
         JSONObject project=find("projects",field(direct,"project_id"));
         if("pending".equals(state)&&project!=null&&project.optBoolean("paused"))return new DirectActivity("Projekt pausiert",false);
@@ -737,8 +741,9 @@ final class IntentFlow {
         if("pending".equals(state))return new DirectActivity("Warte auf Runner",true);
         if("prepare_workspace".equals(field(run,"kind"))&&"succeeded".equals(state))
             return new DirectActivity("Prüfe Startvoraussetzungen",true);
-        if("succeeded".equals(state)||ended||"waiting_input".equals(phase(run))&&questions(run).isEmpty())
+        if("accepted".equals(state)&&"waiting_input".equals(phase(run)))
             return new DirectActivity("Eingabe nötig",false);
+        if("succeeded".equals(state)||"succeeded".equals(phase(run)))return new DirectActivity("Leerlauf",false);
         String step="accepted".equals(state)&&"starting".equals(phase(run))?directStartupLabel(field(child(run,"agent_progress"),"summary")):null;
         return new DirectActivity(step!=null?step:directPromptReceived(run)?"Überlege …":"Lade Startstatus …",true);
     }
