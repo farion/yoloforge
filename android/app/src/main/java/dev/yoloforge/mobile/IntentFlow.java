@@ -734,7 +734,12 @@ final class IntentFlow {
         if("Fehlgeschlagen".equals(status))return new DirectActivity(status,false);
         if(!List.of("Wartet auf Start","Fertig","Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen").contains(status))
             return new DirectActivity(status,false);
-        if("pending".equals(state))return new DirectActivity("Warte auf Runner",true);
+        if("pending".equals(state)){
+            String summary=field(child(run,"agent_progress"),"summary");
+            if(summary.startsWith("direct-start:runner_wait:"))
+                return new DirectActivity(summary.substring("direct-start:runner_wait:".length()),false);
+            return new DirectActivity("Warte auf Runner",true);
+        }
         if("prepare_workspace".equals(field(run,"kind"))&&"succeeded".equals(state))
             return new DirectActivity("Prüfe Startvoraussetzungen",true);
         if("succeeded".equals(state)||ended||"waiting_input".equals(phase(run))&&questions(run).isEmpty())

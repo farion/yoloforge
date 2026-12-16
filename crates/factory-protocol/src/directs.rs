@@ -42,6 +42,10 @@ pub fn reports_agent_startup(command: &RunnerCommand) -> bool {
 
 /// Late cosmetic updates cannot replace a delivered prompt, an error, or a terminal result.
 pub fn accepts_startup_step(command: &RunnerCommand, step: &str) -> bool {
+    if command.state == CommandState::Pending && step == "runner_wait" {
+        return command.kind == CommandKind::PrepareWorkspace && startup_step(command.agent_progress.as_ref()).is_some()
+            || reports_agent_startup(command);
+    }
     if command.state != CommandState::Accepted { return false; }
     let current = command.agent_progress.as_ref();
     match command.kind {
@@ -67,6 +71,11 @@ mod startup_tests {
             "ownership_epoch": 1, "kind": "run_agent", "state": "accepted", "created_unix_ms": 1,
             "agent_spec": {"role": ROLE, "prompt": "", "profile": ExecutionProfile::default()}
         })).unwrap();
+        command.state = CommandState::Pending;
+        assert!(accepts_startup_step(&command, "runner_wait"));
+        assert!(!accepts_startup_step(&command, "session"));
+        command.state = CommandState::Accepted;
+        assert!(!accepts_startup_step(&command, "runner_wait"));
         assert!(accepts_startup_step(&command, "opencode"));
         assert!(!accepts_startup_step(&command, "clone"));
         command.agent_spec.as_mut().unwrap().role = "implementer".into();

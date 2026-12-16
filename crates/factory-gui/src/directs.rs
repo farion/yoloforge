@@ -112,7 +112,12 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     if command.kind == CommandKind::PrepareWorkspace && command.state == CommandState::Succeeded {
         return active(crate::tr!("Prüfe Startvoraussetzungen"));
     }
-    if command.state == CommandState::Pending { return active(crate::tr!("Warte auf Runner")); }
+    if command.state == CommandState::Pending {
+        if let Some(("runner_wait", detail)) = startup_step(command.agent_progress.as_ref()) {
+            return activity(detail.to_owned(), PURPLE, false);
+        }
+        return active(crate::tr!("Warte auf Runner"));
+    }
     if command.state == CommandState::Accepted && !ended {
         if let Some(label) = startup_label(command) {
             return activity(label, BLUE, true);

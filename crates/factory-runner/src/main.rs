@@ -43,6 +43,7 @@ mod releases;
 mod project_checks;
 mod setup;
 mod startup;
+mod dispatch;
 mod termination;
 mod target_git;
 mod workspace;
@@ -297,67 +298,21 @@ async fn commands(
     journal: &Journal,
     args: &Args,
     registration: RegistrationId,
-    next_command: &mut usize,
     known: &mut Vec<CommandId>,
     health: &health::Health,
-    startup_readiness: &startup::Readiness,
-    live_output: &mut std::collections::HashMap<CommandId, factory_opencode::LiveOutput>,
-    startup_followup: Option<StreamId>,
-) -> Result<(bool, Option<StreamId>)> {
-    // The Factory can queue the first agent in the workspace result transaction.
-    // Check once without waiting; if admission is blocked, resume normal polling.
-    let wait = if startup_followup.is_some() { 0 } else if known.is_empty() { 10 } else { 1 };
+    startup_readiness: &std::sync::Arc<startup::Readiness>,
+    lanes: &mut dispatch::Lanes,
+) -> Result<()> {
+    lanes.collect(health).await?;
+    let wait = if known.is_empty() && lanes.is_empty() { 10 } else { 1 };
     let pending = client.pending_channel(args.id, registration, wait, known).await?;
-    let new = pending.iter().position(|c| c.state == CommandState::Pending && !known.contains(&c.id));
-    *known = pending.iter().map(|command| command.id).collect();
     startup_readiness.retain(&pending);
-    live_output.retain(|id, _| pending.iter().any(|command| command.id == *id));
-    if !pending.is_empty() {
-        let index = startup_followup.and_then(|stream| startup_followup_index(&pending, stream)).or(new).unwrap_or_else(|| {
-            let index = *next_command % pending.len();
-            *next_command = next_command.wrapping_add(1);
-            index
-        });
-        let primary = &pending[index];
-        let secondary = parallel_peer(journal, &pending, index);
-        let preparing_startup = startup_followup.is_none() && primary.kind == CommandKind::PrepareWorkspace
-            && factory_protocol::directs::startup_step(primary.agent_progress.as_ref()).is_some();
-        let mut secondary_output = std::collections::HashMap::new();
-        if let Some(peer) = secondary {
-            if let Some(output) = live_output.remove(&peer.id) {
-                secondary_output.insert(peer.id, output);
-            }
-        }
-        let (first, second) = tokio::join!(
-            Box::pin(process_command(client, journal, args, registration, health, startup_readiness, live_output, primary.clone())),
-            async {
-                match secondary {
-                    Some(peer) => Box::pin(process_command(client, journal, args, registration, health, startup_readiness,
-                        &mut secondary_output, peer.clone())).await,
-                    None => Ok(false),
-                }
-            },
-        );
-        live_output.extend(secondary_output);
-        // All lanes finish even if one fails. A lease error from either lane
-        // must still reach the outer loop, rather than being hidden by a peer.
-        let dispatch = command_batch_result(first, second)?;
-        if preparing_startup {
-            if dispatch && tokio::task::block_in_place(|| journal.record(primary.id))?
-                .is_some_and(|record| record.reported && matches!(record.result, Some(CommandOutput::Workspace { .. })))
-            {
-                return Ok((true, Some(primary.stream_id)));
-            }
-        }
-        return Ok((dispatch, None));
+    for command in lanes.order(&pending, known) {
+        lanes.admit(client, journal, args, registration, health, startup_readiness, command)?;
     }
-    Ok((false, None))
-}
-
-fn startup_followup_index(pending: &[RunnerCommand], stream: StreamId) -> Option<usize> {
-    pending.iter().position(|command| command.stream_id == stream
-        && command.state == CommandState::Pending && factory_protocol::directs::reports_agent_startup(command)
-        && command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_none()))
+    *known = pending.iter().map(|command| command.id).collect();
+    lanes.retain(&pending);
+    Ok(())
 }
 
 async fn command_maintenance(client: &FactoryClient, journal: &Journal, args: &Args,
@@ -403,38 +358,8 @@ fn independent_sessions(left: &RunnerCommand, right: &RunnerCommand) -> bool {
     left.stream_id != right.stream_id && left.session_root() != right.session_root()
 }
 
-fn parallel_peer<'a>(journal: &Journal, pending: &'a [RunnerCommand], index: usize) -> Option<&'a RunnerCommand> {
-    // Only ordinary Directs and read-only agents on prepared, isolated
-    // repositories are opt-in. Git publishing and integration stay ordered.
-    // An unknown binding or a shared Git common directory stays on one lane.
-    fn binding(journal: &Journal, command: &RunnerCommand) -> Option<(ProjectId, workspace::Plan)> {
-        let spec = command.workspace_spec.as_ref()?;
-        let agent = command.agent_spec.as_ref()?;
-        if command.kind != CommandKind::RunAgent || command.requires_target_git()
-            || !(agent.role == factory_protocol::directs::ROLE || agent.read_only && matches!(agent.role.as_str(),
-                "orchestrator" | "orchestrator-question" | "orchestrator-memory" | "supervisor" | "memorizer"))
-        { return None; }
-        let plan = journal.workspace_plan(&workspace::key(command)).ok()??;
-        plan.ready.then_some((spec.project_id, plan))
-    }
-    let primary = &pending[index];
-    let (project, plan) = binding(journal, primary)?;
-    (1..pending.len()).map(|offset| &pending[(index + offset) % pending.len()])
-        .filter(|candidate| independent_sessions(primary, candidate))
-        .find(|candidate| binding(journal, candidate).is_some_and(|(other_project, other)|
-            project != other_project && [&plan.path, &plan.common_dir].into_iter().all(|left|
-                [&other.path, &other.common_dir].into_iter().all(|right| !paths_overlap(left, right)))))
-}
-
 fn paths_overlap(left: &std::path::Path, right: &std::path::Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
-}
-
-fn command_batch_result(first: Result<bool>, second: Result<bool>) -> Result<bool> {
-    if second.as_ref().is_err_and(|error| error.downcast_ref().is_some_and(heartbeat::registration_lost)) {
-        return second;
-    }
-    Ok(first? | second?)
 }
 
 fn continue_direct_start(command: &RunnerCommand, progress: &AgentProgress, already_continued: bool) -> bool {
@@ -500,24 +425,6 @@ mod dispatch_tests {
     }
 
     #[test]
-    fn workspace_followup_picks_only_a_starting_agent_in_that_stream() {
-        let agent = direct();
-        let stream = agent.stream_id;
-        let mut unrelated = direct();
-        let mut workspace = agent.clone();
-        workspace.kind = CommandKind::PrepareWorkspace;
-        let mut accepted = agent.clone();
-        accepted.state = CommandState::Accepted;
-        assert_eq!(startup_followup_index(&[unrelated.clone(), workspace.clone(), accepted.clone(), agent.clone()], stream), Some(3));
-        assert_eq!(startup_followup_index(&[unrelated.clone(), workspace, accepted], stream), None);
-        unrelated.stream_id = stream;
-        unrelated.agent_spec.as_mut().unwrap().role = "implementer".into();
-        assert_eq!(startup_followup_index(std::slice::from_ref(&unrelated), stream), Some(0));
-        unrelated.agent_spec.as_mut().unwrap().discussion = true;
-        assert_eq!(startup_followup_index(&[unrelated], stream), None);
-    }
-
-    #[test]
     fn overlapping_sessions_and_nested_workspace_paths_stay_ordered() {
         use std::path::Path;
         let first = direct();
@@ -534,15 +441,6 @@ mod dispatch_tests {
         assert!(!paths_overlap(Path::new("repo/first"), Path::new("repo/second")));
     }
 
-    #[test]
-    fn registration_loss_is_not_hidden_by_another_lane_error() {
-        let lost = ClientError::Http {
-            status: reqwest::StatusCode::NOT_FOUND, code: None, current_revision: None,
-        };
-        let result = command_batch_result(Err(anyhow::anyhow!("Unrelated command failure")), Err(lost.into()));
-        assert!(result.unwrap_err().downcast_ref().is_some_and(heartbeat::registration_lost));
-        assert!(command_batch_result(Ok(false), Ok(true)).unwrap());
-    }
 }
 
 async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
@@ -1365,10 +1263,8 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
     let instance_id = args.instance_id.unwrap_or_else(InstanceId::new);
     let mut registration: Option<heartbeat::Lease> = None;
     let health = health::Health::default();
-    let startup_readiness = startup::Readiness::default();
-    let mut live_output = std::collections::HashMap::new();
+    let startup_readiness = std::sync::Arc::new(startup::Readiness::default());
     let mut waiting_for_registration = false;
-    let mut next_command = 0;
     let mut release_listener = releases::Listener::default();
     loop {
         if let Some(child) = &mut managed_child {
@@ -1498,18 +1394,17 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     };
                     let dispatch = async {
                         let mut known = Vec::new();
-                        let mut startup_followup = None;
+                        let mut lanes = dispatch::Lanes::default();
                         loop {
                             if let Some(child) = &mut managed_child {
                                 anyhow::ensure!(child.try_wait()?.is_none(), "Verwaltetes OpenCode wurde beendet");
                             }
                             registration.as_mut().expect("active lease").ready().await?;
                             let result = commands(&client, &journal, &args, registration_id,
-                                &mut next_command, &mut known, &health, &startup_readiness,
-                                &mut live_output, startup_followup.take()).await;
+                                &mut known, &health, &startup_readiness, &mut lanes).await;
                             health.command("Command receive", &result);
                             match result {
-                                Ok((_, followup)) => startup_followup = followup,
+                                Ok(()) => (),
                                 Err(error) if matches!(error.downcast_ref::<ClientError>(), Some(ClientError::Http {
                                     code: Some(ErrorCode::WorkConflict), ..
                                 })) => (),

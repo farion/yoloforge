@@ -1050,7 +1050,15 @@ impl App {
                 use factory_protocol::desktop_reads::TabSessionStatus::*;
                 return match session {
                     Idle | Done | NeedsAnswer => crate::directs::activity(crate::tr!("Eingabe nötig"), AMBER, false),
-                    Queued => crate::directs::activity(crate::tr!("Warte auf Runner"), BLUE, true),
+                    Queued => {
+                        if let Some(command) = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
+                            .filter(|c| c.state == CommandState::Pending) {
+                            if let Some(("runner_wait", detail)) = factory_protocol::directs::startup_step(command.agent_progress.as_ref()) {
+                                return crate::directs::activity(detail.to_owned(), crate::app::PURPLE, false);
+                            }
+                        }
+                        crate::directs::activity(crate::tr!("Warte auf Runner"), BLUE, true)
+                    },
                     Working => crate::directs::activity(crate::tr!("Überlege …"), BLUE, true),
                     other => crate::tab_activity::session_status(other, true),
                 };
