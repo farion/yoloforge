@@ -897,6 +897,22 @@ async fn rpc_reply(mut response: reqwest::Response, id: u64) -> Option<serde_jso
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stateless_factory_mcp_tokens_survive_restart_but_remain_command_scoped() {
+        let temp=tempfile::tempdir().unwrap();
+        let path=temp.path().join("mcp-key");
+        let first=Gateway::open(&path,false).unwrap();
+        let second=Gateway::open(&path,true).unwrap();
+        let actor=store::factory_merger::actor();
+        let registration=RegistrationId(actor.0);
+        let one=path_for(actor,CommandId::new(),"docs");
+        let two=path_for(actor,CommandId::new(),"docs");
+        assert_eq!(first.token(&one,registration),second.token(&one,registration));
+        assert_ne!(first.token(&one,registration),second.token(&two,registration));
+        let runner=RegistrationId::new();
+        assert_ne!(first.token(&one,runner),second.token(&one,runner));
+    }
+
     use super::*;
 
     const KEY: &str = "test-secret-value-do-not-echo";
