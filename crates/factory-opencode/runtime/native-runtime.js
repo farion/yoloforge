@@ -124,11 +124,24 @@ export function nativePlugin(mode) {
               active:() => Effect.succeed(connection),resolve:() => current()}},
           provider:{...ctx.provider,
             get:() => ctx.provider.get({providerID:access.id}),
-            transform:callback => ctx.provider.transform(editor =>
-              callback(scopedProviderEditor(editor,access,canonical)))},
+             transform:callback => ctx.provider.transform(editor => {
+               callback(scopedProviderEditor(editor,access,canonical))
+               // update() runs the legacy settings rewrite. Re-add the native
+               // definition afterwards so false survives for every protocol,
+               // including Copilot's openai-compatible/responses transport.
+               const record = editor.get(access.id)
+               if (record) editor.add(nativeDefinition(access,{
+                 provider:record.provider,models:[...record.models.values()],
+               }))
+             })},
           model:{...ctx.model,
-            transform:callback => ctx.model.transform(editor =>
-              callback(scopedModelEditor(editor,access,canonical)))},
+             transform:callback => ctx.model.transform(editor => {
+               callback(scopedModelEditor(editor,access,canonical))
+               // list() yields mutable drafts without update()'s rewrite.
+               for (const model of editor.list(access.id)) {
+                 model.settings = {...model.settings,apiKey:false}
+               }
+             })},
           session:{...ctx.session,hook:(name,callback) =>
             ctx.session.hook(name,event => {
               const view = {...event,model:{...event.model,providerID:canonical}}

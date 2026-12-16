@@ -26,6 +26,9 @@ pub fn provider_for_access(id: &str, name: &str, models: impl IntoIterator<Item 
         "openrouter" => "@opencode/ai/providers/openrouter",
         _ => "@opencode/ai/providers/openai-compatible",
     };
+    // Config loading rewrites boolean apiKey to undefined in pinned OpenCode.
+    // The native plugin replaces this bootstrap entry using editor.add and
+    // apiKey:false before dispatch, without running that legacy rewrite.
     json!({"name":name,"canonical":canonical,"package":package,
         "activation":"enabled",
         "settings":{"apiKey":""},
