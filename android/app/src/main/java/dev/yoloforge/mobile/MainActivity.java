@@ -568,8 +568,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
         if(back!=null&&snapshot!=null){
             iconButton(header,R.drawable.ic_menu,"Navigation öffnen",this::openFlyout);
-        }else if(snapshot!=null&&!List.of("Anmeldung","Verbinden","Laden").contains(title)){
-            iconButton(header,R.drawable.ic_gear,"App-Einstellungen",this::appSettings);
         }
         divider(surface);
         loading=null;

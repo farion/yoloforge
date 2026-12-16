@@ -291,6 +291,7 @@ public final class AppFlowTest {
             waitView("Navigation öffnen",false);
             instrument.runOnMainSync(()->{
                 View decor=activity.getWindow().getDecorView();
+                assertNull(find(decor,"App-Einstellungen",false));
                 assertNull(findLabel(decor,"Verbunden"));
                 assertNull(findLabel(decor,"Verbunden · "+android.net.Uri.parse(factory.endpoint()).getAuthority()));
             });
