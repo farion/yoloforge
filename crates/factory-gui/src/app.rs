@@ -1348,7 +1348,9 @@ impl App {
                 || run.is_some_and(|c| c.state == CommandState::Failed) {
                 RED
             } else if direct.is_some() && prompt.native_message_id.is_none()
-                && run.is_some_and(crate::directs::prompt_received) {
+                && (run.is_some_and(crate::directs::prompt_received)
+                    || command == direct.and_then(|d| d.current_command_id)
+                        && crate::tab_activity::session(self, index) == Some(factory_protocol::desktop_reads::TabSessionStatus::Working)) {
                 BLUE
             } else {
                 crate::conversation::PENDING_PROMPT_MARKER

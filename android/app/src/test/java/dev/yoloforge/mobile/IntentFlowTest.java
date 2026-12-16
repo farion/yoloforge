@@ -328,10 +328,14 @@ public final class IntentFlowTest {
         assertEquals(new IntentFlow.DirectActivity("Überlege …",true),active);
         assertEquals(FactoryStyle.BLUE,active.color());
         assertTrue(IntentFlow.directPromptReceived(run));
+        assertEquals(new IntentFlow.DirectActivity("Sende Prompt an OpenCode",true),
+            IntentFlow.pendingDirectPrompt(active,true));
+        assertEquals(active,IntentFlow.pendingDirectPrompt(active,false));
         assertEquals(active,flow.directActivity(direct,run,true,false,ConversationHistory.currentTurnEnded(List.of(idle),"run")));
         run.getJSONObject("agent_progress").put("phase","waiting_input");
         var input=flow.directActivity(direct,run,true,false,true);
         assertEquals(new IntentFlow.DirectActivity("Eingabe nötig",false),input);
+        assertEquals(input,IntentFlow.pendingDirectPrompt(input,true));
         flow=new IntentFlow(new JSONObject().put("questions",new JSONArray().put(new JSONObject()
             .put("id","old-question").put("command_id","run").put("state","answered"))));
         assertEquals(input,flow.directActivity(direct,run,true,false,true));

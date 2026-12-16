@@ -1037,6 +1037,20 @@ impl App {
     }
 
     fn direct_current_activity(&self, s: &Snapshot, direct: &factory_protocol::directs::Direct, index: Option<usize>) -> design::SessionTabStatus {
+        let mut status = self.direct_current_activity_status(s, direct, index);
+        if status.label.as_deref() == Some(crate::tr!("Überlege …")) && index.is_some_and(|index| {
+            let tab = &self.tabs[index];
+            self.queued_session_prompts.iter().any(|((root, _), (_, execution, prompt))|
+                (*root == tab.root || Some(*root) == tab.direct_id)
+                    && *execution == direct.current_command_id
+                    && prompt.native_message_id.as_ref().is_some_and(|id| !tab.message_positions.contains_key(id)))
+        }) {
+            status.label = Some(crate::tr!("Sende Prompt an OpenCode").into());
+        }
+        status
+    }
+
+    fn direct_current_activity_status(&self, s: &Snapshot, direct: &factory_protocol::directs::Direct, index: Option<usize>) -> design::SessionTabStatus {
         let ended = index.is_some_and(|index| direct.current_command_id.and_then(|id|
             s.commands.iter().find(|c| c.id == id)).is_some_and(|c| self.session_turn_has_ended(index, c, true)));
         let sending = index.is_some_and(|index| self.tab_prompt_pending(index));
@@ -3869,7 +3883,10 @@ impl App {
                     || (tab.direct_id.is_some() && factory_protocol::directs::is_manual_role(&spec.role))) else { continue; };
                 let id = agent_message_id(cmd.id);
                 if !archived.contains(id.as_str()) {
-                    let marker = if tab.direct_id.is_some() && crate::directs::prompt_received(cmd) { BLUE }
+                    let marker = if tab.direct_id.is_some() && (crate::directs::prompt_received(cmd)
+                        || tab.direct_id.and_then(|id| snapshot.directs.iter().find(|d| d.id == id))
+                            .is_some_and(|d| d.current_command_id == Some(cmd.id))
+                            && crate::tab_activity::session(self, index) == Some(factory_protocol::desktop_reads::TabSessionStatus::Working)) { BLUE }
                         else { conversation::PENDING_PROMPT_MARKER };
                     result.push((conversation::SubmittedPrompt::from_agent(spec), marker));
                 }

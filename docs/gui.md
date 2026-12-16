@@ -471,6 +471,10 @@ OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns
 steht **Überlege …** mit laufender Animation. Antwortfragmente, Zwischentexte
 und Tool-Aufrufe erscheinen bereits während der Bearbeitung, auf Desktop und
 Android. Danach steht **Eingabe nötig** in Gelb.
+Solange ein Folgeprompt noch auf seine native Verlaufsnachricht wartet, bleibt
+sein Marker grau und der Status lautet **Sende Prompt an OpenCode** statt
+**Überlege …**. Meldet der aktuelle Serverstatus bereits laufende Bearbeitung,
+wird auch der Prompt blau, selbst wenn der lokale Startstatus noch älter ist.
 Auch im Implementer-Tab erscheinen zugestellte Folgeprompts, Antwortfragmente
 und laufende Tool-Aufrufe schon während des Turns, auf Desktop und Android.
 

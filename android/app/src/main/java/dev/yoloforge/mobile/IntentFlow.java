@@ -786,6 +786,11 @@ final class IntentFlow {
             &&List.of("running","waiting_input","finalizing","succeeded").contains(phase(command)));
     }
 
+    static DirectActivity pendingDirectPrompt(DirectActivity activity,boolean pending){
+        return pending&&"Überlege …".equals(activity.label())
+            ?new DirectActivity("Sende Prompt an OpenCode",true):activity;
+    }
+
     String implementationStartupLabel(JSONObject ticket){
         IntentState status=state(ticket);
         if(!List.of(IntentState.ImplementationPreparing,IntentState.ImplementationStarting,IntentState.InProgress).contains(status))return null;

@@ -388,9 +388,25 @@ mod tests {
         let running = command.agent_progress.take();
         command.agent_progress = Some(factory_protocol::directs::startup_progress(command, "mcp_wait", "GitHub"));
         check(&mut app, &crate::tr!("Warte auf MCP: {}", "GitHub"), true);
+        let request = ready_read(&mut app);
+        let active = target(&app, &app.tabs[0], server(&app));
+        receive(&mut app, request, vec![(active, TabStatus {
+            intent_status: None, awaiting_title: false, session: TabSessionStatus::Working,
+        })]);
+        check(&mut app, crate::tr!("Überlege …"), true);
+        assert_eq!(app.submitted_session_prompts(0)[&1].1, BLUE);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress = running;
         check(&mut app, crate::tr!("Überlege …"), true);
         assert_eq!(app.submitted_session_prompts(0)[&1].1, BLUE);
+        let mut queued = crate::conversation::SubmittedPrompt::new("Nächster Prompt", std::iter::empty());
+        queued.native_message_id = Some("msg_factory_queue_test".into());
+        app.queued_session_prompts.insert((root, 2), (None, Some(root), queued));
+        check(&mut app, crate::tr!("Sende Prompt an OpenCode"), true);
+        assert_eq!(app.submitted_session_prompts(0)[&2].1, crate::conversation::PENDING_PROMPT_MARKER);
+        app.tabs[0].message_positions.insert("msg_factory_queue_test".into(), 1);
+        check(&mut app, crate::tr!("Überlege …"), true);
+        app.queued_session_prompts.remove(&(root, 2));
+        app.tab_activity.statuses.clear();
         let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
         assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Überlege …")), BLUE, true));
         let message = |sequence, message| Arc::new(factory_core::ArchivedMessage {
