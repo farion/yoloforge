@@ -198,12 +198,13 @@ impl Store {
         }).collect()
     }
 
-    pub(crate) fn release_checkouts(&self, _runner: RunnerId) -> Result<Vec<Checkout>> {
+    pub(crate) fn release_checkouts(&self, runner: RunnerId) -> Result<Vec<Checkout>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted AND EXISTS(
-            SELECT 1 FROM project_sync s WHERE s.project_id=p.id AND s.head IS NOT NULL)
-            ORDER BY p.rowid",[])?;
-        Ok(projects.iter().map(release_checkout).collect())
+        let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted ORDER BY p.rowid",[])?;
+        // Existing Engineer sessions still publish from their original checkout.
+        // Keep servicing those sessions, but never discover releases from it.
+        Ok(projects.iter().flat_map(|p| std::iter::once(release_checkout(p))
+            .chain(checkout(p, runner))).collect())
     }
 
     pub(crate) fn release_overview(

@@ -74,6 +74,7 @@ async fn listen(client: FactoryClient, runner: RunnerId, registration: Registrat
             let observations = tokio::task::spawn_blocking(move || {
                 checkouts
                     .iter()
+                    .filter(|c| c.path == PROJECT_CHECKOUT)
                     .filter_map(|c| {
                         let (path, commit) = checked_source(c, &workspace_root).ok()?;
                         let config = definition(&path, &commit).unwrap_or(Configuration::Invalid);
