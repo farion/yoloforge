@@ -4131,7 +4131,7 @@ fn overview_navigation_requires_a_project_and_sits_below_intents() {
 }
 
 #[test]
-fn overview_navigation_gear_rotates_only_during_factory_activity() {
+fn overview_navigation_gear_rotates_blue_during_work_and_purple_while_waiting() {
     let mut app = fixture();
     // The canonical Intent state, not a stale native progress phase, drives the menu.
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
@@ -4148,11 +4148,10 @@ fn overview_navigation_gear_rotates_only_during_factory_activity() {
         let gear = output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX
                 && row.contains(t.pos) => {
-                assert_eq!(t.fallback_color, crate::app::BLUE);
                 let center = t.pos + egui::emath::Rot2::from_angle(t.angle) * t.galley.mesh_bounds.center().to_vec2();
                 assert!((center.x - (row.right() - 26.0)).abs() < 0.1);
                 assert!((center.y - row.center().y).abs() < 0.1);
-                Some(t.angle)
+                Some((t.angle, t.fallback_color))
             }
             _ => None,
         });
@@ -4173,16 +4172,23 @@ fn overview_navigation_gear_rotates_only_during_factory_activity() {
     let (working_row, first_angle) = draw(&mut app, 0.2);
     let (_, second_angle) = draw(&mut app, 0.4);
     assert_eq!(working_row, idle_row);
-    assert!(second_angle.unwrap() > first_angle.unwrap());
+    assert!(second_angle.unwrap().0 > first_angle.unwrap().0);
+    assert_eq!(first_angle.unwrap().1, crate::app::BLUE);
+    assert_eq!(second_angle.unwrap().1, crate::app::BLUE);
     app.factory_flow.motion = false;
-    assert_eq!(draw(&mut app, 0.6).1, Some(0.0));
+    assert_eq!(draw(&mut app, 0.6).1, Some((0.0, crate::app::BLUE)));
     app.factory_flow.motion = true;
     app.online = false;
     assert_eq!(draw(&mut app, 0.8).1, None);
     app.online = true;
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Pending;
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationQueued;
-    assert_eq!(draw(&mut app, 1.0).1, None);
+    let (waiting_row, waiting) = draw(&mut app, 1.0);
+    let (_, waiting_later) = draw(&mut app, 1.1);
+    assert_eq!(waiting_row, idle_row);
+    assert_eq!(waiting.unwrap().1, crate::app::PURPLE);
+    assert_eq!(waiting_later.unwrap().1, crate::app::PURPLE);
+    assert!(waiting_later.unwrap().0 > waiting.unwrap().0);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::TargetMainConfirmed;
     assert_eq!(draw(&mut app, 1.2).1, None);
@@ -4191,7 +4197,7 @@ fn overview_navigation_gear_rotates_only_during_factory_activity() {
 #[test]
 fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents() {
     use crate::app::{AMBER, PURPLE, RED};
-    use egui_phosphor::regular::{CLOCK, QUESTION, WARNING_CIRCLE};
+    use egui_phosphor::regular::{GEAR_SIX, QUESTION, WARNING_CIRCLE};
 
     let mut app = fixture();
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
@@ -4215,10 +4221,12 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         let row = overview_row();
         output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(text)
-                if matches!(text.galley.job.text.as_str(), CLOCK | QUESTION | WARNING_CIRCLE)
+                if matches!(text.galley.job.text.as_str(), GEAR_SIX | QUESTION | WARNING_CIRCLE)
                     && row.contains(text.pos) =>
             {
-                Some((text.galley.job.text.clone(), text.galley.job.sections[0].format.color))
+                let color = if text.galley.job.text == GEAR_SIX { text.fallback_color }
+                    else { text.galley.job.sections[0].format.color };
+                Some((text.galley.job.text.clone(), color))
             }
             _ => None,
         }).collect::<Vec<_>>()
@@ -4244,7 +4252,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     }
     s.tickets[0].status = TicketState::ImplementationQueued;
     s.commands[0].state = CommandState::Pending;
-    assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), PURPLE)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(GEAR_SIX.to_owned(), PURPLE)]);
 
     // A finished proposal still awaits the user's explicit decision.
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -4269,7 +4277,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     assert_hover_tooltip(&ctx, egui::pos2(row.right() - 26.0, row.center().y),
         crate::tr!("Antwort oder Entscheidung erforderlich"), |events| draw(&mut app, events));
 
-    // Another queued intent must not turn a visible request for a reply into a clock.
+    // Another queued intent must not turn a visible request for a reply into a gear.
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let mut queued = s.tickets[0].clone();
     queued.id = TicketId::new();
@@ -4288,7 +4296,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     command.state = CommandState::Pending;
     command.agent_progress = None;
     s.tickets[0].status = TicketState::DiscussionQueued;
-    assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), PURPLE)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(GEAR_SIX.to_owned(), PURPLE)]);
 }
 
 #[test]

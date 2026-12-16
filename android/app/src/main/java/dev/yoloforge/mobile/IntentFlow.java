@@ -917,7 +917,8 @@ final class IntentFlow {
         final int color;
         final String hint;
         OverviewAttention(int color,String hint){this.color=color;this.hint=hint;}
-        int icon(){return this==WAITING_ACCEPTANCE?R.drawable.ic_check_circle:statusIcon(color);}
+        int icon(){return this==WAITING?R.drawable.ic_gear_six:
+            this==WAITING_ACCEPTANCE?R.drawable.ic_check_circle:statusIcon(color);}
     }
     OverviewAttention overviewAttention(String project){
         if(project==null)return null;

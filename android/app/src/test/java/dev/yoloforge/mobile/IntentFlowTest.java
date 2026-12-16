@@ -754,11 +754,13 @@ public final class IntentFlowTest {
         JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket).put(other).put(blockedElsewhere));
         IntentFlow flow=new IntentFlow(snapshot);
         assertNull(flow.overviewAttention(null));
-        assertEquals(R.drawable.ic_clock,flow.overviewAttention("demo").icon());
+        assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+        assertEquals(PURPLE,flow.overviewAttention("demo").color);
         ticket.put("status","waiting_acceptance");
         assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("demo").icon());
         other.put("status","in_progress");
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+        assertEquals(BLUE,flow.overviewAttention("demo").color);
         ticket.put("status","implementation_needs_reply");
         assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
         ticket.put("status","waiting_acceptance");
@@ -776,6 +778,9 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_question,flow.overviewAttention("demo").icon());
         navigation.put("overview_attention","working");
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+        navigation.put("overview_attention","waiting");
+        assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+        assertEquals(PURPLE,flow.overviewAttention("demo").color);
 
         snapshot.put("tickets",new JSONArray());
         snapshot.put("_project_picker",new JSONObject()

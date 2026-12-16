@@ -3199,7 +3199,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ImageView status=icon(attention.icon(),attention.color);
         status.setTooltipText(attention.hint);row.setContentDescription(label+" · "+attention.hint);
         row.addView(status,new LinearLayout.LayoutParams(dp(18),dp(18)));
-        animateNavigationGear(status,attention==IntentFlow.OverviewAttention.WORKING);
+        animateNavigationGear(status,attention==IntentFlow.OverviewAttention.WORKING
+            ||attention==IntentFlow.OverviewAttention.WAITING);
     }
     private static void animateNavigationGear(ImageView icon,boolean working){
         icon.clearAnimation();
