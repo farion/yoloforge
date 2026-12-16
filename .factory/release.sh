@@ -37,6 +37,9 @@ done
 umask 077
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 if [[ $rs9tm == true ]]; then
     [[ -n $ssh_key ]] || die 'Factory-Secret SSH_RS9TM_KEY fehlt.'
     export YOLOFORGE_RELEASE_SSH_KEY_FILE="$scratch/rs9tm.key"
