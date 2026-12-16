@@ -282,12 +282,13 @@ final class Api {
                             return JSONObject.NULL;
                     }catch(Exception ignored){/* Keep the original HTTP failure. */}
                 }
-                if((status==400||status==409)&&"POST".equals(method)&&path.matches("/v1/commands/[^/]+/(queued|manual)-prompt")){
+                boolean projectUsage="GET".equals(method)&&path.matches("/v1/projects/[^/?]+/usage");
+                if(projectUsage||((status==400||status==409)&&"POST".equals(method)&&path.matches("/v1/commands/[^/]+/(queued|manual)-prompt"))){
                     String detail="";
                     try(InputStream error=connection.getErrorStream()){
                         if(error!=null)detail=new JSONObject(new String(read(error,4096),StandardCharsets.UTF_8)).optString("message");
                     }catch(Exception ignored){/* Keep the original HTTP failure. */}
-                    if(!detail.isBlank())throw new HttpFailure(status,detail);
+                    if(!detail.isBlank())throw new HttpFailure(status,projectUsage?"Factory HTTP "+status+": "+detail:detail);
                 }
                 throw new HttpFailure(status);
             }

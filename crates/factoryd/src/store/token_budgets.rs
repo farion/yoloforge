@@ -21,13 +21,18 @@ fn budget_row(row: &pg::Row) -> pg::Result<TokenBudget> {
 }
 
 pub(super) fn query(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<Vec<TokenBudget>> {
+    query_with_error(db,suffix,values,StoreError::from)
+}
+
+fn query_with_error(db: &Connection,suffix: &str,values: impl pg::Params,
+    error: fn(pg::Error)->StoreError) -> Result<Vec<TokenBudget>> {
     // Transport exact decimal scalars because the thin DB adapter's integer
     // decoder supports bigint, not PostgreSQL NUMERIC. Storage stays numeric;
     // there is no serialized record, floating-point conversion or text payload.
     let mut statement=db.prepare(&format!("SELECT project_id,revision::text AS revision,
         work_limit::text AS work_limit,orchestration_limit::text AS orchestration_limit,memory_limit::text AS memory_limit
-        FROM token_budgets {suffix}"))?;
-    Ok(statement.query_map(values,budget_row)?.collect::<pg::Result<Vec<_>>>()?)
+        FROM token_budgets {suffix}")).map_err(error)?;
+    statement.query_map(values,budget_row).map_err(error)?.collect::<pg::Result<Vec<_>>>().map_err(error)
 }
 
 fn save(tx: &Transaction<'_>,budget: &TokenBudget) -> Result<()> {
@@ -71,15 +76,20 @@ pub(super) fn budget_reason(reason: &str) -> bool {
 }
 
 pub(super) fn load(tx: &Transaction<'_>, id: ProjectId) -> Result<TokenBudget> {
+    load_with_error(tx,id,StoreError::from)
+}
+
+pub(super) fn load_with_error(tx: &Transaction<'_>, id: ProjectId,
+    error: fn(pg::Error)->StoreError) -> Result<TokenBudget> {
     let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
         [id.to_string()],
         |r| r.get(0),
-    )?;
+    ).map_err(error)?;
     if !exists {
         return Err(StoreError::NotFound);
     }
-    Ok(match query(tx,"WHERE project_id=$1",[id.to_string()])?.pop() {
+    Ok(match query_with_error(tx,"WHERE project_id=$1",[id.to_string()],error)?.pop() {
         Some(budget) => budget,
         None => TokenBudget {
             project_id: id,

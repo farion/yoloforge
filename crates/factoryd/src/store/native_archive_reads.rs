@@ -3,7 +3,11 @@
 use factory_core::native_archive::{ArchiveKind as K,TABLES};
 
 fn integer(name:&str)->String {
-    format!("COALESCE(n.{name}_signed::numeric,n.{name}_unsigned)")
+    // Native JSON numbers can be stored in any numeric slot (e.g. 42.0).
+    // Do not discard integral real values or round fractional counters.
+    format!("COALESCE(n.{name}_signed::numeric,n.{name}_unsigned,
+        CASE WHEN n.{name}_real=trunc(n.{name}_real)
+        THEN trunc(n.{name}_real::numeric,0) END)")
 }
 fn attachment_predicate()->String {
     let mut relations=vec![];
@@ -61,6 +65,25 @@ pub(super) fn query(sql:&str)->String {
         ({attachments}) AS has_inline_attachment
         FROM archive_messages h JOIN archive_native n ON n.sequence=h.sequence)");
     sql.replace("archive_messages",&source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stateless_usage_headers_read_all_native_number_slots_without_rounding() {
+        let sql=query("SELECT tokens_input,created_ms FROM archive_messages a");
+        for name in ["tokens_input","tokens_output","tokens_reasoning","tokens_cache_read",
+            "tokens_cache_write","time_created"] {
+            let expression=integer(name);
+            assert!(sql.contains(&expression));
+            assert!(expression.contains(&format!("n.{name}_real=trunc(n.{name}_real)")));
+            assert!(expression.contains(&format!("trunc(n.{name}_real::numeric,0)")));
+        }
+        assert!(sql.contains("BETWEEN 0 AND 18446744073709551615"));
+        assert!(sql.contains("JOIN archive_native n ON n.sequence=h.sequence"));
+    }
 }
 
 pub(super) fn file_reference_sql()->String {

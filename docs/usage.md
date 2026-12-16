@@ -35,6 +35,16 @@ Wiederholte Archivübertragung, Message-Versionen und vollständige
 Session-Snapshots bei Fortsetzungen erhöhen den Verbrauch nicht erneut.
 Die Herkunft bleibt im unveränderten Archiv nachprüfbar.
 
+Desktop und Android öffnen „Verbrauch“ für das ausgewählte Projekt und zeigen
+Input + Output insgesamt, das erste Erfassungsdatum und den gerundeten
+Tagesdurchschnitt (einschließlich des heutigen Tages). Ohne Erfassungsdatum wird,
+falls vorhanden, das Anlagedatum des Projekts verwendet.
+Ganzzahlige native Zahlen werden auch dann ausgewertet, wenn sie als `real`
+gespeichert sind, etwa `2400.0`; Bruchteile werden nicht zu Tokens gerundet.
+Ohne Tokenwerte erscheint „Noch kein Tokenverbrauch erfasst.“ Ein erfasster
+Nullverbrauch bleibt dagegen als 0 sichtbar. HTTP-, Datenbank- und Antwortfehler
+zeigen ihre Ursache im Inhalt; „Neu laden“ wiederholt die Anfrage.
+
 Fehlende oder ungültige Token-/Kostenangaben werden als fehlende Abdeckung gezählt,
 nicht als kostenlos. Angezeigte USD-Werte sind ausschließlich von OpenCode
 gemeldete Werte, keine Rechnung und keine Schätzung aus einer Preisliste.

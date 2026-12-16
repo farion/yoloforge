@@ -2,6 +2,22 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn stateless_usage_headers_cover_the_numeric_slots_written_for_native_floats() {
+    let columns=TABLES.iter().find(|table|table.name=="archive_native").unwrap().columns;
+    for (name,value) in [("tokens_input",json!(2400.0)),("tokens_output",json!(600.0)),
+        ("tokens_reasoning",json!(0.0)),("tokens_cache_read",json!(0.0)),("tokens_cache_write",json!(0.0))] {
+        let column=columns.iter().find(|column|column.name==name).unwrap();
+        let slots=encode(column,Some(&value));
+        assert_eq!(slots[0].as_deref(),Some("2"));
+        assert!(slots[1].is_none()&&slots[2].is_none());
+        assert!(slots[3].is_some(),"integral JSON floats are stored in the real slot");
+        let sql=super::super::archive_header_query("SELECT tokens_input FROM archive_messages a");
+        assert!(sql.contains(&format!("n.{name}_real=trunc(n.{name}_real)")));
+        assert!(sql.contains(&format!("THEN trunc(n.{name}_real::numeric,0) END")));
+    }
+}
+
+#[test]
 fn generic_upgrade_removes_adapter_relations_and_preserves_original_tool_data() {
     let mut db=legacy_database();
     let tx=db.transaction().unwrap();
