@@ -39,6 +39,20 @@ final class ProjectAutomation {
         TimelineEntry(String kind,JSONObject value,long time){this(kind,value,time,"");}
         TimelineEntry(String kind,JSONObject value,long time,String key){this.kind=kind;this.value=value;this.time=time;this.key=key;}
     }
+    static List<TimelineEntry> engineerTimeline(JSONObject view) {
+        List<TimelineEntry> entries=timeline(view);
+        entries.removeIf(entry->switch(entry.kind){
+            case "handoffs" -> !engineerHandoff(entry.value);
+            case "history" -> IntentFlow.records(view.optJSONArray("handoffs")).stream().noneMatch(handoff->
+                engineerHandoff(handoff)&&entry.value.optString("id").equals(handoff.optString("release")));
+            default -> true;
+        });
+        return entries;
+    }
+    private static boolean engineerHandoff(JSONObject handoff) {
+        return "engineer_release".equals(handoff.optString("reason"))
+            && !handoff.isNull("release") && handoff.isNull("integration");
+    }
     static List<TimelineEntry> timeline(JSONObject view) {
         List<TimelineEntry> entries=new ArrayList<>();
         for(String kind:new String[]{"git_operations","validations","integration_events","handoffs","history"}){

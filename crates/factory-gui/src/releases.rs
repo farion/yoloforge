@@ -409,12 +409,11 @@ pub(crate) fn open_engineer(app:&mut App,project:ProjectId) {
 }
 
 pub(crate) fn engineer_steps(app:&App,project:ProjectId) -> Vec<crate::project_merger_view::TimelineStep> {
-    use crate::project_merger_view::{TimelineStep, validation_steps};
+    use crate::project_merger_view::TimelineStep;
     let Some(overview)=app.releases.overviews.get(&project) else {return Vec::new();};
-    validation_steps(overview.validations.iter().cloned().map(std::sync::Arc::new))
-        .chain(overview.handoffs.iter().cloned().map(TimelineStep::Handoff))
-        .chain(overview.history.iter().filter(|run|overview.handoffs.iter().any(|event|
-            event.release==Some(run.id) && event.reason==factory_protocol::project_checks::HandoffReason::EngineerRelease))
+    let handoffs=|| overview.handoffs.iter().filter(|event|event.belongs_to_engineer());
+    handoffs().cloned().map(TimelineStep::Handoff)
+        .chain(overview.history.iter().filter(|run|handoffs().any(|event|event.release==Some(run.id)))
             .cloned().map(TimelineStep::Release)).collect()
 }
 
@@ -835,6 +834,44 @@ fn compact_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engineer_timeline_excludes_integrations_without_removing_integrator_records() {
+        use factory_protocol::project_checks::{Handoff, HandoffReason::*, Run};
+        use crate::project_merger_view::{TimelineStep, timeline_steps};
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let runner = app.snapshot.as_ref().unwrap().runners[0].id;
+        let release = |id| Release { id, project, runner, status: Status::Succeeded,
+            cancel_requested: false, started_unix_ms: 10, script: String::new(),
+            checkout_commit: None, checkout_dirty: None, tag: None, attributes: Default::default() };
+        let owned = RequestId::new();
+        let unrelated = RequestId::new();
+        let handoffs = [EngineerRelease, ReleaseFailed, ScriptChanges, ScriptConflict, ValidationRetry, ProductRepair]
+            .into_iter().enumerate().map(|(index, reason)| Handoff {
+                sequence: index as u64, at_ms: 10, reason, release: Some(owned),
+                integration: (reason != EngineerRelease).then_some(1),
+            }).collect::<Vec<_>>();
+        let validation = Run { id: RequestId::new(), integration: 1, project, commit: "abc".into(),
+            state: "failed".into(), runner: Some(runner), started_ms: 10, queued_ms: Some(5),
+            finished_ms: Some(20), exit_code: Some(1), log: "test failure".into(),
+            engineer: None, next_action: "repair_product".into() };
+        app.releases.overviews.insert(project, Overview { runners: vec![], busy: false,
+            history: vec![release(owned), release(unrelated)], handoffs: handoffs.clone(),
+            validations: vec![validation.clone()] });
+        let steps = engineer_steps(&app, project);
+        assert_eq!(steps.len(), 2);
+        assert!(matches!(&steps[0], TimelineStep::Handoff(event) if event.reason == EngineerRelease));
+        assert!(matches!(&steps[1], TimelineStep::Release(run) if run.id == owned));
+        let mut tab = App::new_session_tab(project, factory_core::CommandId::new(), "Integrator".into(), None);
+        tab.merger_handoffs = handoffs;
+        tab.merger_validations = vec![std::sync::Arc::new(validation)];
+        let integration = timeline_steps(&tab);
+        assert!(integration.iter().any(|step|matches!(step, TimelineStep::Validation(run) if run.log == "test failure")));
+        assert!(integration.iter().any(|step|matches!(step, TimelineStep::ValidationHandoff(_))));
+        assert_eq!(integration.iter().filter(|step|matches!(step, TimelineStep::Handoff(_))).count(), 6);
+        assert!(engineer_steps(&app, ProjectId::new()).is_empty());
+    }
 
     #[test]
     fn overview_poll_failure_is_inline_and_clears_after_recovery() {

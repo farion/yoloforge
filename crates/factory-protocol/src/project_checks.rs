@@ -41,6 +41,15 @@ pub struct Handoff {
     pub integration: Option<u64>,
 }
 
+impl Handoff {
+    /// Integration checks and repair transfers belong to the Integrator timeline,
+    /// even when older records mention the Engineer.
+    pub fn belongs_to_engineer(&self) -> bool {
+        self.reason == HandoffReason::EngineerRelease
+            && self.release.is_some() && self.integration.is_none()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HandoffReason {
@@ -84,6 +93,24 @@ pub fn release_request(text: &str) -> Option<crate::releases::Values> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn engineer_owns_only_release_handoffs_without_an_integration() {
+        use HandoffReason::*;
+        let mut event = Handoff { sequence: 1, at_ms: 10, reason: EngineerRelease,
+            release: Some(RequestId::new()), integration: None };
+        assert!(event.belongs_to_engineer());
+        for reason in [ReleaseFailed, ScriptChanges, ScriptConflict, ValidationRetry, ProductRepair] {
+            event.reason = reason;
+            assert!(!event.belongs_to_engineer(), "{reason:?}");
+        }
+        event.reason = EngineerRelease;
+        event.integration = Some(1);
+        assert!(!event.belongs_to_engineer());
+        event.integration = None;
+        event.release = None;
+        assert!(!event.belongs_to_engineer());
+    }
+
     #[test]
     fn engineer_instructions_require_fast_integration_and_complete_release_gates_for_every_project() {
         let instructions=crate::releases::AGENT_INSTRUCTIONS;
