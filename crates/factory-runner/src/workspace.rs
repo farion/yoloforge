@@ -95,10 +95,91 @@ fn checkout_probe_reports_fixed_categories_without_git_stderr() {
 }
 
 pub(crate) fn git_env(repository: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
-    // Fixture Git operations can exceed five seconds on loaded CI disks, also
-    // on Linux after a large bundle test. Keep production's timeout unchanged.
-    let timeout = if cfg!(test) { 30 } else { 5 };
-    git_with_timeout(repository, args, env, Duration::from_secs(timeout))
+    git_with_timeout(repository, args, env, local_git_budget(args))
+}
+
+fn local_git_budget(args: &[&str]) -> Duration {
+    // Index construction hashes the complete worktree; tree/object writes can
+    // wait on a busy disk. Ref/config probes should still fail promptly.
+    let operation = git_operation(args);
+    Duration::from_secs(match operation {
+        "add" | "read-tree" | "update-index" => 120,
+        "write-tree" | "commit-tree" => 30,
+        _ if cfg!(test) => 30,
+        _ => 5,
+    })
+}
+
+thread_local! {
+    static GIT_DEADLINE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    #[cfg(test)]
+    pub(crate) static SIMULATE_WRITE_TREE_TIMEOUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Bound the complete synchronous snapshot, not only each individual command.
+/// A Tokio timeout alone cannot cancel block_in_place or terminate its Git child.
+pub(crate) fn with_snapshot_git_budget<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
+    struct Restore(Option<Instant>);
+    impl Drop for Restore {
+        fn drop(&mut self) { GIT_DEADLINE.set(self.0); }
+    }
+    let deadline = Instant::now() + Duration::from_secs(SNAPSHOT_GIT_BUDGET_SECS);
+    let previous = GIT_DEADLINE.get();
+    let _restore = Restore(previous);
+    GIT_DEADLINE.set(Some(previous.map_or(deadline, |old| old.min(deadline))));
+    run()
+}
+
+fn remaining_git_budget(timeout: Duration, deadline: Option<Instant>, now: Instant) -> Result<Duration> {
+    match deadline {
+        Some(deadline) => {
+            let remaining = deadline.saturating_duration_since(now);
+            ensure!(!remaining.is_zero(), "Review-Snapshot: Git-Gesamtzeitbudget erreicht; automatischer Wiederholungsversuch folgt");
+            Ok(timeout.min(remaining))
+        }
+        None => Ok(timeout),
+    }
+}
+
+#[test]
+fn snapshot_git_budgets_allow_slow_disks_but_bound_the_entire_attempt() {
+    let secs = Duration::from_secs;
+    for args in [
+        vec!["write-tree"], vec!["-c", "core.splitIndex=false", "write-tree"],
+        vec!["commit-tree", "tree"],
+    ] {
+        assert_eq!(local_git_budget(&args), secs(30));
+        assert!(secs(6) < local_git_budget(&args));
+    }
+    assert_eq!(local_git_budget(&["add", "--all"]), secs(120));
+    assert_eq!(local_git_budget(&["read-tree", "HEAD"]), secs(120));
+    let now = Instant::now();
+    assert_eq!(remaining_git_budget(secs(120), Some(now + secs(7)), now).unwrap(), secs(7));
+    assert!(remaining_git_budget(secs(30), Some(now), now).is_err());
+    assert!(SNAPSHOT_GIT_BUDGET_SECS < SNAPSHOT_RECOVERY_BUDGET_SECS);
+    assert!(SNAPSHOT_RECOVERY_BUDGET_SECS * 1000 < SNAPSHOT_RECOVERY_CLAIM_MS);
+    with_snapshot_git_budget(|| {
+        let deadline = GIT_DEADLINE.get();
+        with_snapshot_git_budget(|| {
+            assert_eq!(GIT_DEADLINE.get(), deadline);
+            Ok(())
+        })?;
+        assert_eq!(GIT_DEADLINE.get(), deadline);
+        Ok(())
+    }).unwrap();
+    assert!(GIT_DEADLINE.get().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn hanging_git_and_helpers_are_stopped_at_the_command_deadline() {
+    let repository = tempfile::tempdir().unwrap();
+    let started = Instant::now();
+    let error = git_with_timeout(repository.path(),
+        &["-c", "alias.factory-hang=!sleep 30", "factory-hang"], &[],
+        Duration::from_millis(100)).unwrap_err();
+    assert!(error.to_string().contains("timed out"));
+    assert!(started.elapsed() < Duration::from_secs(3));
 }
 pub(crate) fn git_network(repository: &Path, args: &[&str]) -> Result<String> {
     git_with_timeout(repository, args, &[], Duration::from_secs(60))
@@ -229,17 +310,21 @@ fn git_status(
 fn git_timeout_message(repository: &Path, args: &[&str], timeout: Duration) -> String {
     // Include the operation and local path, never arguments such as remote
     // URLs, credentials, configuration values or commit messages.
+    let operation = git_operation(args);
+    format!("Git {operation} timed out after {}s in {}; automatic retry follows",
+        timeout.as_secs(), repository.display())
+}
+
+fn git_operation<'a>(args: &[&'a str]) -> &'a str {
     let mut args = args.iter().copied();
-    let operation = loop {
+    loop {
         match args.next() {
             Some("-c") => { args.next(); }
             Some(arg) if arg.starts_with('-') => {}
             Some(arg) if arg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => break arg,
             _ => break "operation",
         }
-    };
-    format!("Git {operation} timed out after {}s in {}; automatic retry follows",
-        timeout.as_secs(), repository.display())
+    }
 }
 
 #[test]
@@ -255,9 +340,14 @@ fn git_status_with_input(
     repository: &Path, args: &[&str], env: &[(&str, &str)], timeout: Duration,
     allow_conflict: bool, input: Stdio,
 ) -> Result<(bool, String)> {
+    let network = timeout == Duration::from_secs(60);
+    let timeout = remaining_git_budget(timeout, GIT_DEADLINE.get(), Instant::now())?;
+    #[cfg(test)]
+    if git_operation(args) == "write-tree" && SIMULATE_WRITE_TREE_TIMEOUT.replace(false) {
+        bail!("{}", git_timeout_message(repository, args, timeout));
+    }
     let out = tempfile::tempfile()?;
     let err = tempfile::tempfile()?;
-    let network = timeout == Duration::from_secs(60);
     let mut command = factory_platform::background_command("git");
     // Git for Windows rejects a long explicit GIT_DIR before core.longpaths
     // applies, and passes that value to helpers such as pack-objects. Address
@@ -322,6 +412,11 @@ fn git_status_with_input(
     if bare_init {
         command.arg(git_path(repository)?.as_ref());
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command.spawn()?;
     let deadline = Instant::now() + timeout;
     let success = loop {
@@ -363,6 +458,12 @@ fn git_status_with_input(
             break status.success();
         }
         if Instant::now() >= deadline {
+            // Stop filters/helpers as well as Git itself, then reap the child.
+            #[cfg(unix)]
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+            #[cfg(windows)]
+            let _ = factory_platform::background_command("taskkill")
+                .args(["/PID", &child.id().to_string(), "/T", "/F"]).status();
             let _ = child.kill();
             let _ = child.wait();
             bail!("{}", git_timeout_message(repository, args, timeout));

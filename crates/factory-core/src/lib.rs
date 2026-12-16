@@ -519,6 +519,11 @@ pub fn direct_merge_source(command: &RunnerCommand) -> Option<CommandId> {
         .prompt.strip_prefix(DIRECT_MERGE_PREFIX)?.parse().ok()
 }
 pub const SNAPSHOT_RETRY_NOTE: &str = "Review-Snapshot wird automatisch erneut gesichert.";
+// One bounded technical attempt, with room for reporting before its claim expires.
+pub const SNAPSHOT_GIT_BUDGET_SECS: u64 = 180;
+pub const SNAPSHOT_RECOVERY_BUDGET_SECS: u64 = 210;
+pub const SNAPSHOT_RECOVERY_CLAIM_MS: u64 = 240_000;
+pub const SNAPSHOT_RETRY_INTERVAL_MS: u64 = 30_000;
 pub const INTEGRATION_RETRY_NOTE: &str = "Geprüftes Ergebnis wird automatisch erneut integriert.";
 pub const INTEGRATION_WAITING_NOTE: &str = "Wartet auf Integration";
 pub const MERGER_HANDOFF_SUMMARY: &str = "Merger-Auftrag abgeschlossen – Ergebnis an Factory übergeben.";
@@ -550,6 +555,14 @@ pub fn implementer_needs_review_snapshot(command: &RunnerCommand) -> bool {
                     || setup.repository_source.starts_with('/') || setup.repository_source.starts_with("\\\\")
                     || (setup.repository_source.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
                         && matches!(setup.repository_source.as_bytes().get(1..3), Some(b":\\" | b":/")))))))
+}
+/// A successful implementation with a failed snapshot belongs to technical
+/// recovery, never to orchestration or another native implementation turn.
+pub fn review_snapshot_retry_pending(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Succeeded
+        && implementer_needs_review_snapshot(command)
+        && matches!(&command.result, Some(CommandOutput::Agent { agent })
+            if agent.phase == AgentPhase::Succeeded && publication_was_blocked(&agent.summary))
 }
 pub const MERGER_RECOVERY_PROMPT_MARKER: &str = "factory_merge_recovery=workspace-preflight";
 pub const WORKSPACE_IDENTITY_FAILURE: &str = "Prepared workspace identity could not be verified";

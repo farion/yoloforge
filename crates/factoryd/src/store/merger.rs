@@ -127,8 +127,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         super::delivery::defer(tx,ticket.id,"main-confirmation")?;
         if ticket.status == TicketState::MergerExhausted { continue; }
         let summary = match &latest.result { Some(CommandOutput::Agent { agent }) => agent.summary.as_str(), _ => "" };
-        if is_implementer(&latest)
-            && !latest.requires_target_git() && latest.state == CommandState::Succeeded && publication_was_blocked(summary)
+        if review_snapshot_retry_pending(&latest)
             && tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=$1 AND r.agent_id=$2)",
                 params![ticket.id.to_string(), latest.id.to_string()], |r| r.get::<_, bool>(0))?
         {

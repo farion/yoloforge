@@ -705,7 +705,7 @@ pub(crate) fn is_approved_publication(command: &RunnerCommand) -> bool {
 }
 
 pub(crate) fn prepare_for_review(j: &Journal, r: &Record, args: &Args, summary: &str) -> Result<Option<PathBuf>> {
-    publish_or_prepare(j, r, args, summary, true)
+    workspace::with_snapshot_git_budget(|| publish_or_prepare(j, r, args, summary, true))
 }
 
 pub(crate) fn integration_candidate(j: &Journal, r: &Record, args: &Args) -> Result<(PathBuf, String, Option<String>)> {
@@ -1381,6 +1381,12 @@ pub(crate) fn review_snapshot_candidate(journal: &Journal, position: usize) -> R
 pub(crate) fn recover_review_snapshot(
     journal: &Journal, id: CommandId, grant_id: RequestId, args: &Args,
 ) -> Result<factory_protocol::ReportRecoveredReviewSnapshot> {
+    workspace::with_snapshot_git_budget(|| recover_review_snapshot_in_budget(journal, id, grant_id, args))
+}
+
+fn recover_review_snapshot_in_budget(
+    journal: &Journal, id: CommandId, grant_id: RequestId, args: &Args,
+) -> Result<factory_protocol::ReportRecoveredReviewSnapshot> {
     let record = journal.record(id)?.context("Missing implementation record")?;
     ensure!(record.reported && !record.recovery_required && !record.command.requires_target_git()
         && is_implementer(&record.command)
@@ -1599,6 +1605,49 @@ mod tests {
             work,
             target,
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn write_tree_timeouts_retry_only_snapshot_and_survive_journal_restart() {
+        let mut f = fixture_with(|command| {
+            command.agent_spec = Some(serde_json::from_value(serde_json::json!({
+                "prompt":"Implement change", "profile":ExecutionProfile::default(), "defer_publication":true
+            })).unwrap());
+        }).await;
+        let id = f.record.command.id;
+        let before = git(&f.target, &["rev-parse", "HEAD"]).unwrap();
+        workspace::SIMULATE_WRITE_TREE_TIMEOUT.set(true);
+        let error = prepare_for_review(&f.journal, &f.record, &f.args, "Implemented once").unwrap_err();
+        assert!(format!("{error:#}").contains("Git write-tree timed out after 30s"));
+        f.record.reported = true;
+        f.record.recovery_required = false;
+        f.record.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            session_id: f.record.command.session_id(), message_id: agent_message_id(id),
+            phase: AgentPhase::Succeeded,
+            summary: format!("{PUBLICATION_BLOCKED_PREFIX}\n{error:#}\n\nAgentenergebnis:\nImplemented once"),
+        }});
+        f.journal.save(&f.record).unwrap();
+        drop(f.journal);
+        let journal = Journal::open(f.args.journal.as_deref().unwrap(), &f.args.server, f.args.id).unwrap();
+        assert_eq!(review_snapshot_candidate(&journal, 0).unwrap(), Some(id));
+        let preserved = journal.record(id).unwrap().unwrap().result;
+        for _ in 0..2 {
+            workspace::SIMULATE_WRITE_TREE_TIMEOUT.set(true);
+            assert!(recover_review_snapshot(&journal, id, RequestId::new(), &f.args).is_err());
+            assert_eq!(journal.record(id).unwrap().unwrap().result, preserved);
+            assert_eq!(review_snapshot_candidate(&journal, 0).unwrap(), Some(id));
+            assert_eq!(recovery_candidate(&journal, 0).unwrap(), None);
+        }
+        let proof = recover_review_snapshot(&journal, id, RequestId::new(), &f.args).unwrap();
+        let replay = recover_review_snapshot(&journal, id, RequestId::new(), &f.args).unwrap();
+        assert_eq!(proof.snapshot_commit, replay.snapshot_commit);
+        assert_eq!(git(&f.work, &["show", &format!("{}:result.txt", proof.snapshot_commit)]).unwrap(), "result");
+        assert_eq!(journal.record(id).unwrap().unwrap().result, preserved);
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), before);
+        assert!(published_commit(&journal, id).is_err());
+        acknowledge_recovery(&journal, id).unwrap();
+        acknowledge_recovery(&journal, id).unwrap();
+        assert_eq!(review_snapshot_candidate(&journal, 0).unwrap(), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]

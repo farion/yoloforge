@@ -321,7 +321,8 @@ impl Store {
         tx.execute("DELETE FROM publication_recovery_holds WHERE expires_ms<=$1", [now])?;
         let acquired = tx.execute("INSERT INTO publication_recovery_holds
             (project_id,command_id,runner_id,grant_id,expires_ms) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
-            params![owner.project_id.to_string(), id.to_string(), runner.to_string(), grant.to_string(), now.saturating_add(120_000)])? == 1;
+            params![owner.project_id.to_string(), id.to_string(), runner.to_string(), grant.to_string(),
+                now.saturating_add(if review_snapshot { SNAPSHOT_RECOVERY_CLAIM_MS } else { 120_000 })])? == 1;
         tx.commit()?;
         Ok(acquired)
     }
@@ -338,9 +339,24 @@ impl Store {
         }
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let released = tx.execute("DELETE FROM publication_recovery_holds WHERE command_id=$1 AND runner_id=$2 AND grant_id=$3",
-             params![id.to_string(), runner.to_string(), grant.to_string()])?;
+        // Retain a durable cooldown after failure, including across Runner
+        // restarts. Repeated releases cannot extend the original cooldown.
+        let released = if error.is_some() {
+            tx.execute("UPDATE publication_recovery_holds SET expires_ms=LEAST(expires_ms,$4)
+                WHERE command_id=$1 AND runner_id=$2 AND grant_id=$3",
+                params![id.to_string(), runner.to_string(), grant.to_string(),
+                    super::super::unix_ms().saturating_add(SNAPSHOT_RETRY_INTERVAL_MS)])?
+        } else {
+            tx.execute("DELETE FROM publication_recovery_holds WHERE command_id=$1 AND runner_id=$2 AND grant_id=$3",
+                params![id.to_string(), runner.to_string(), grant.to_string()])?
+        };
         if let Some(reason) = error.filter(|_| released == 1) {
+            let command = super::command_storage::load(&tx, id)?;
+            if review_snapshot_retry_pending(&command) {
+                let owner = super::work::stream(&tx, command.stream_id)?;
+                set_publication_state(&tx, &owner, id, TicketState::SnapshotRetry,
+                    &format!("{SNAPSHOT_RETRY_NOTE} Nächster Versuch frühestens in 30 Sekunden. {reason}"))?;
+            }
             // Persist each distinct failure, but do not flood both clients'
             // intent history with the same error every thirty seconds.
             let previous: Option<Vec<u8>> = tx.query_row(

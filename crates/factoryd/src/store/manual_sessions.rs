@@ -142,7 +142,10 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<
         JOIN commands c ON c.id=t.execution_command AND c.stream_id=m.stream_id
         JOIN command_agents a ON a.command_id=c.id
         JOIN archive_status ar ON ar.command_id=c.id
-        WHERE m.held=1 AND m.review_source IS NULL AND factory_intent_lifecycle(t.status)='in_progress'
+        WHERE m.held=1 AND m.review_source IS NULL
+          AND (factory_intent_lifecycle(t.status)='in_progress'
+               OR (factory_intent_lifecycle(t.status)='validating'
+                   AND EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=c.id AND e.kind='validation.snapshot_recovered')))
           AND NOT p.paused AND c.state IN ('succeeded','failed')
           AND a.manual_turn AND NOT a.discussion AND ar.final_scan_complete
           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
@@ -177,6 +180,12 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<
             ticket.routing_note.clear();
             super::scheduler::save_ticket(tx,&mut ticket)?;
             event(tx,"session.manual",root.to_string(),&false)?;
+        } else if review_snapshot_retry_pending(&command) {
+            if ticket.status!=TicketState::SnapshotRetry {
+                ticket.status=TicketState::SnapshotRetry;
+                ticket.routing_note=SNAPSHOT_RETRY_NOTE.into();
+                super::scheduler::save_ticket(tx,&mut ticket)?;
+            }
         } else {
             ticket.status=TicketState::RecoveryQueued;
             ticket.routing_note="Automatische Fortsetzung beendet, aber kein erfolgreicher Review-Snapshot vorhanden. Fehler im Session-Verlauf prüfen und die Session fortsetzen oder „Jetzt implementieren“ wählen.".into();
