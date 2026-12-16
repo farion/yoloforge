@@ -27,6 +27,40 @@ pub(super) fn checkout(project: &Project, runner: RunnerId) -> Option<Checkout> 
     })
 }
 
+fn release_checkout(project: &Project, runner: RunnerId) -> Option<Checkout> {
+    if managed_repository(&project.repository) {
+        project.runner_bindings.get(&runner)?;
+        return Some(Checkout {
+            project: project.id,
+            branch: project.base_branch.clone(),
+            path: MANAGED_CHECKOUT.into(),
+        });
+    }
+    checkout(project, runner)
+}
+
+#[test]
+fn stateless_managed_release_uses_factory_source_not_personal_mirrors() {
+    let runner = RunnerId::new();
+    let mut project: Project = serde_json::from_value(serde_json::json!({
+        "id": ProjectId::new(), "revision": 1, "name": "Managed",
+        "repository": "factory:managed", "base_branch": "main", "created_unix_ms": 0,
+        "runner_bindings": {runner.to_string(): {"repository_path": "", "service_registration": ""}},
+        "mirrors": {runner.to_string(): {"path": "/personal/checkout"}}
+    })).unwrap();
+    let observed = release_checkout(&project, runner).unwrap();
+    assert_eq!(observed.path, MANAGED_CHECKOUT);
+    assert_eq!(observed.branch, "main");
+    assert!(release_checkout(&project, RunnerId::new()).is_none());
+    assert!(checkout(&project, runner).is_none());
+    project.repository = "/legacy/source".into();
+    project.setup = Some(ProjectSetup {
+        repository_source: "/legacy/source".into(), runner_id: runner,
+        repository_path: String::new(), service_registration: String::new(), harness: None,
+    });
+    assert_eq!(release_checkout(&project, runner).unwrap().path, "/legacy/source");
+}
+
 pub(super) fn locked(db: &Connection, id: ProjectId) -> Result<bool> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM project_releases WHERE project_id=$1 AND active=1)",
@@ -169,7 +203,7 @@ impl Store {
         let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted AND EXISTS(
             SELECT 1 FROM project_runner_bindings r WHERE r.project_id=p.id AND r.runner_id=$1)
             ORDER BY p.rowid",[runner.to_string()])?;
-        Ok(projects.iter().filter_map(|p|checkout(p,runner)).collect())
+        Ok(projects.iter().filter_map(|p|release_checkout(p,runner)).collect())
     }
 
     pub(crate) fn release_overview(
@@ -191,7 +225,7 @@ impl Store {
             busy: p.paused || busy(&db, id)?,
             runners: runners
                 .into_iter()
-                .filter(|r| checkout(&p, r.id).as_ref() == Some(&r.checkout))
+                .filter(|r| release_checkout(&p, r.id).as_ref() == Some(&r.checkout))
                 .collect(),
             history: rows.into_iter().map(|(mut release, log, _)| {
                 release.tag = reported_tag(&log).map(str::to_owned);
@@ -229,7 +263,7 @@ impl Store {
                 if def.script != body.script || def.manifest_blob != body.manifest_blob
                     || def.manifest.runner_selection != body.runner.is_some()
                     || body.runner.is_some_and(|r| r != runner) { return None; }
-                let bound = checkout(&p, runner)?;
+                let bound = release_checkout(&p, runner)?;
                 if bound != candidate.checkout { return None; }
                 Some((runner, reg, def, bound,observed_commit))
             }).collect::<Vec<_>>();

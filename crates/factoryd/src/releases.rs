@@ -27,6 +27,10 @@ fn available(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<
                 .observations
                 .iter()
                 .find(|o| o.checkout.project == project)?;
+            if observation.checkout.path == MANAGED_CHECKOUT
+                && !entry.input.capabilities.iter().any(|c| c == MANAGED_CAPABILITY) {
+                return None;
+            }
             if matches!(&observation.configuration, Configuration::Ready(d) if
                 (!d.manifest.inputs.is_empty() || d.manifest.github_publish.is_some()) &&
                 !entry.input.capabilities.iter().any(|c| c == factory_protocol::settings_values::CAPABILITY)) { return None; }
