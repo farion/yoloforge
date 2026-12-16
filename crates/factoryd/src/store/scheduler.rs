@@ -714,6 +714,7 @@ mod automatic_runner_tests {
             repository: "/opt/repos/worldofai".into(), base_branch: "main".into(),
             runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
         }).unwrap();
+        bind_project_runner(&mut project, runner);
         store.observe_automatic_runner_location(runner, true, true, true, true).unwrap();
         let mut db = store.0.get().unwrap();
         let tx = db.transaction().unwrap();

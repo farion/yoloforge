@@ -300,7 +300,7 @@ fn a_local_project_gets_a_runner_only_when_automatic_setup_is_needed() {
 }
 
 #[test]
-fn project_runner_selection_persists_and_can_return_to_automatic() {
+fn legacy_project_runner_selection_is_ignored_on_create_and_update() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mapping.db");
     let store = Store::open_test(&path).unwrap();
@@ -312,34 +312,32 @@ fn project_runner_selection_persists_and_can_return_to_automatic() {
     let project = store.create_project(body).unwrap();
     store.create_ticket(ticket(project.id)).unwrap();
     store.autostart_runner(automatic).unwrap();
-    assert!(store.scheduler_policy(project.id).unwrap().is_none());
+    assert_eq!(store.scheduler_policy(project.id).unwrap().unwrap().runner_ids, [automatic]);
     store.autostart_runner(manual).unwrap();
-    assert_eq!(store.scheduler_policy(project.id).unwrap().unwrap().runner_ids, [manual]);
+    assert_eq!(store.scheduler_policy(project.id).unwrap().unwrap().runner_ids, [automatic]);
     drop(store);
 
     let store = Store::open_test(&path).unwrap();
-    assert_eq!(store.snapshot().unwrap().projects[0].runner_mapping, Some(ProjectRunnerMapping::Runner(manual)));
+    let restored = store.snapshot().unwrap().projects[0].clone();
+    assert_eq!(restored.runner_mapping, Some(ProjectRunnerMapping::Automatic));
     let change = UpdateProject {
         logo: None,
-        runner_mapping: Some(ProjectRunnerMapping::Automatic),
+        runner_mapping: Some(ProjectRunnerMapping::Runner(manual)),
         key: None,
         request_id: RequestId::new(),
-        expected_revision: project.revision,
+        expected_revision: restored.revision,
         name: None,
         repository: None,
         base_branch: None,
     };
     let edited = store.update_project(project.id, change.clone()).unwrap();
     assert_eq!(edited.runner_mapping, Some(ProjectRunnerMapping::Automatic));
-    assert!(store.scheduler_policy(project.id).unwrap().unwrap().runner_ids.is_empty());
-    store.scheduler_tick().unwrap();
-    store.autostart_runner(automatic).unwrap();
     let policy = store.scheduler_policy(project.id).unwrap().unwrap();
     assert_eq!(policy.runner_ids, [automatic]);
     let snapshot = store.snapshot().unwrap();
     let configured = &snapshot.projects[0];
     assert_eq!(configured.setup.as_ref().unwrap().runner_id, automatic);
-    assert!(configured.runner_bindings.contains_key(&manual));
+    assert!(!configured.runner_bindings.contains_key(&manual));
     assert!(snapshot.streams.is_empty());
     assert_eq!(store.update_project(project.id, change).unwrap(), edited);
 }
