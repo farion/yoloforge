@@ -10,13 +10,21 @@ COPY spikes/opencode/src ./spikes/opencode/src
 RUN cargo build --locked --release -p factory-runner
 
 FROM ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git openssh-client && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git openssh-client python3 && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 factory && useradd --uid 10001 --gid factory --create-home factory \
     && install -d -o factory -g factory -m 0700 /data
 COPY --from=build /src/target/release/factory-runner /usr/local/bin/factory-runner
 COPY deploy/install-opencode.sh /tmp/install-opencode.sh
 RUN sh /tmp/install-opencode.sh && rm /tmp/install-opencode.sh
+COPY scripts/install-rtk.py crates/factory-opencode/rtk-distribution.json /tmp/
+RUN python3 /tmp/install-rtk.py --manifest /tmp/rtk-distribution.json --directory /usr/local/bin \
+    && rm /tmp/install-rtk.py /tmp/rtk-distribution.json
+ENV FACTORY_RTK_BIN=/usr/local/bin/rtk
+COPY crates/factory-opencode/runtime/package.json crates/factory-opencode/runtime/bun.lock crates/factory-opencode/runtime/server.js crates/factory-opencode/runtime/scope.js crates/factory-opencode/runtime/bunfig.toml crates/factory-opencode/runtime/tsconfig.json /usr/local/lib/yoloforge-opencode/
+RUN BUN_BE_BUN=1 /usr/local/bin/opencode --no-env-file --config=/usr/local/lib/yoloforge-opencode/bunfig.toml install --cwd=/usr/local/lib/yoloforge-opencode --frozen-lockfile --ignore-scripts \
+    && BUN_BE_BUN=1 /usr/local/bin/opencode --no-env-file --no-install --config=/usr/local/lib/yoloforge-opencode/bunfig.toml --tsconfig-override=/usr/local/lib/yoloforge-opencode/tsconfig.json /usr/local/lib/yoloforge-opencode/server.js --check
 ENV FACTORY_OPENCODE_BIN=/usr/local/bin/opencode
+ENV FACTORY_OPENCODE_RUNTIME_DIR=/usr/local/lib/yoloforge-opencode
 ENV FACTORY_FILESYSTEM_SCOPE=container
 WORKDIR /data
 VOLUME ["/data"]

@@ -26,7 +26,7 @@ public final class OverviewLaneTest {
             lane.setCards(21,false,addCard,toggle);
             assertEquals(21,lane.cards.getChildCount());
             var more=(Button)lane.cards.getChildAt(20);
-            assertEquals(context.getString(R.string.overview_more_intents,1),more.getText().toString());
+            assertEquals(context.getResources().getQuantityString(R.plurals.overview_more_intents,1,1),more.getText().toString());
             more.performClick();
             assertTrue(expanded.get());
 

@@ -6,6 +6,7 @@ use factory_protocol::{client::FactoryClient, DraftReset};
 
 pub(crate) async fn step(client: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<()> {
     let Some(reset) = client.pending_draft_reset(args.id, registration).await? else { return Ok(()); };
+    let Some(_claim) = journal.claim(Some(reset.stream_id), reset.root_id) else { return Ok(()); };
     discard(journal, args, &reset).await?;
     client.confirm_draft_reset(args.id, registration, reset.request_id).await?;
     Ok(())

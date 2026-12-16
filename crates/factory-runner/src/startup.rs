@@ -29,7 +29,10 @@ pub(crate) fn unix_ms() -> u64 {
         .unwrap_or_default().as_millis() as u64
 }
 
-pub(crate) fn log_delivery(command: &RunnerCommand, message: &serde_json::Value) {
+pub(crate) async fn report_delivery(
+    command: &mut RunnerCommand, message: &serde_json::Value,
+    factory: Option<(&FactoryClient, RegistrationId)>,
+) -> anyhow::Result<()> {
     if command.agent_spec.as_ref().is_some_and(|s| directs::is_manual_role(&s.role))
         && !command.agent_progress.as_ref().is_some_and(|p|
             matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput | AgentPhase::Finalizing)) {
@@ -37,7 +40,20 @@ pub(crate) fn log_delivery(command: &RunnerCommand, message: &serde_json::Value)
             .filter(|value| *value > 0.0).map(|ms| ms as u64);
         eprintln!("direct_start event=delivered stream={} command={} observed_ms={} native_ms={}",
             command.stream_id, command.id, unix_ms(), native_ms.map_or_else(|| "-".into(), |ms| ms.to_string()));
+        // Publish the exact-message receipt before question reads, control
+        // checks or transcript uploads can stall the visible marker.
+        if let Some((client, registration)) = factory {
+            let updated = client.observe_agent(command.runner_id, registration, command.id, &ObserveAgent {
+                ownership_epoch: command.ownership_epoch,
+                progress: factory_core::AgentProgress {
+                    session_id: command.session_id(), message_id: factory_core::agent_message_id(command.id),
+                    phase: AgentPhase::Running, summary: "OpenCode received the prompt".into(),
+                },
+            }).await?;
+            command.agent_progress = updated.agent_progress;
+        }
     }
+    Ok(())
 }
 
 /// A separate, coalescing lane: slow or failed progress writes never hold up Git

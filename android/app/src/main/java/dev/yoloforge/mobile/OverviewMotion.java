@@ -177,6 +177,8 @@ final class OverviewMotion {
 
         @Override public void setAlpha(int alpha) {}
         @Override public void setColorFilter(ColorFilter filter) {}
+        // Still abstract on Drawable; required even though Android no longer uses it.
+        @SuppressWarnings("deprecation")
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 }

@@ -151,7 +151,9 @@ final class OverflowMenu {
         else{
             popup.setWidth(width);popup.setHeight(height);
             int[] position=new int[2];anchor.getLocationOnScreen(position);
-            int gravity=position[0]+anchor.getWidth()/2>=visible.centerX()?Gravity.RIGHT:Gravity.LEFT;
+            boolean alignRight=position[0]+anchor.getWidth()/2>=visible.centerX();
+            boolean rtl=anchor.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL;
+            int gravity=alignRight!=rtl?Gravity.END:Gravity.START;
             popup.showAsDropDown(anchor,0,-padding.top,gravity);
         }
     }

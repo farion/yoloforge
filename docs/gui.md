@@ -85,7 +85,11 @@ sind keine weiteren ausführbaren Dateien neben der GUI nötig. Die GUI
 entpackt die eingebettete Laufzeit in einen privaten Cache. Dafür sind weder
 Docker noch eine separate Installation oder ein OpenCode-Download nötig.
 Modellzugänge, externe Repositories und projektspezifische Tools werden bei
-Bedarf weiter separat eingerichtet.
+Bedarf weiter separat eingerichtet. Wird `YoloForge.app` aus Finder oder Dock gestartet,
+übernimmt die GUI beim Start einmal den `PATH` der Login-Shell (`$SHELL -ilc`,
+höchstens 5 s) und gibt ihn an Server, Runner und OpenCode weiter; so finden
+Agenten und Claude Agent Werkzeuge wie `claude` in `~/.local/bin` oder Homebrew.
+Aus einem Terminal gestartet bleibt dessen `PATH` unverändert.
 
 Der lokale Start verwendet einen eigenen Datenbestand im lokalen
 Benutzerdatenverzeichnis (`$XDG_DATA_HOME/yoloforge/local` bzw.

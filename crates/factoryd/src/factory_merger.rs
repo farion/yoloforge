@@ -123,6 +123,12 @@ fn model_configuration(profile: &ExecutionProfile, api: &str, claude: Option<&Pa
     ensure!(provider.starts_with("factory-")
         && provider.bytes().all(|c|c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'-'),
         "Merger requires a Factory provider");
+    if factory_opencode::native_access::integration(provider).is_some() {
+        return Ok(serde_json::json!({
+            "$schema":"https://opencode.ai/config.json",
+            "providers":{provider:factory_opencode::native_access::provider_for_access(provider,provider,[profile.model_id.clone()])}
+        }));
+    }
     let package=factory_protocol::models::KeyModelProvider::from_access_id(provider)
         .map_or("@opencode/ai/providers/openai-compatible/responses",|provider|provider.runtime_package());
     // Technical native-service configuration, outside the Git checkout. The
@@ -181,6 +187,7 @@ fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Pa
         write_config_file(&file,&serde_json::to_vec(&value)?)?;
     }
     config["plugins"]=serde_json::json!([plugin]);
+    factory_opencode::token_saving::configure(&mut config,parent,None)?;
     write_config_file(&parent.join("opencode.json"), &serde_json::to_vec(&config)?)
 }
 
@@ -195,7 +202,8 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str, claude: Option<&Path>) -> Result<()> {
+async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str, claude: Option<&Path>,
+    gateway: &factoryd::model_gateway::Gateway) -> Result<()> {
     let command=&execution.command;
     // Historical pages are recovered durably after publication as well. Never
     // deliver a prompt, execute Git or change a terminal result during backfill.
@@ -215,6 +223,9 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     }
     configure(store,execution,api,claude)?;
     let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
+    if factory_opencode::native_access::integration(&agent.profile.provider_id).is_some() {
+        gateway.prepare_native_merger(store.clone(),&agent.profile.provider_id,path).await?;
+    }
     if agent.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS {
         connect_claude_agent(client,&execution.directory.to_string_lossy(),&agent.profile.model_id,command.id).await?;
     }
@@ -362,7 +373,8 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
 }
 
 
-pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>, claude: Option<std::path::PathBuf>) {
+pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>, claude: Option<std::path::PathBuf>,
+    gateway: factoryd::model_gateway::Gateway) {
     let mut interval=tokio::time::interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut after=None;
@@ -388,7 +400,7 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
         after=jobs.last().map(|e|(e.rowid,e.command.id.to_string()));
         for execution in jobs {
             if stopping.load(Ordering::Relaxed) {break;}
-            if let Err(error)=run_command(&store,&client,&execution,&api,claude.as_deref()).await {
+            if let Err(error)=run_command(&store,&client,&execution,&api,claude.as_deref(),&gateway).await {
                 eprintln!("Factory Merger {}: {error:#}",execution.command.id);
                 if matches!(execution.command.state,CommandState::Succeeded|CommandState::Failed) {
                     // Retry archival without relabeling or reopening a completed
@@ -604,14 +616,36 @@ mod tests {
     }
 
     #[test]
+    fn merger_uses_direct_native_providers_for_every_supported_access() {
+        use factory_protocol::models::{KeyModelProvider,COPILOT_ACCESS_PREFIX};
+        let mut providers = KeyModelProvider::ALL.into_iter()
+            .filter(|provider| *provider != KeyModelProvider::OpenCodeConsole)
+            .map(|provider|provider.new_access_id()).collect::<Vec<_>>();
+        providers.push(format!("{COPILOT_ACCESS_PREFIX}{}",RequestId::new()));
+        for provider_id in providers {
+            let profile=ExecutionProfile {context_planning:None,toolchain:String::new(),
+                start_command:String::new(),test_command:String::new(),
+                provider_id:provider_id.clone(),model_id:"native-model".into()};
+            let config=model_configuration(&profile,"https://factory.example",None).unwrap();
+            let native=&config["providers"][&provider_id];
+            assert_eq!(native["canonical"],factory_opencode::native_access::integration(&provider_id).unwrap());
+            assert_eq!(native["settings"]["apiKey"],false);
+            assert!(native["settings"].get("baseURL").is_none());
+            assert_eq!(native["models"]["native-model"],serde_json::json!({}));
+            assert!(!config.to_string().contains("model-gateway"));
+        }
+    }
+
+    #[test]
     fn merger_configuration_uses_the_existing_factory_key_without_persisting_credentials() {
         let mut profile=ExecutionProfile {context_planning:None,toolchain:String::new(),
             start_command:String::new(),test_command:String::new(),
-            provider_id:"factory-openai-example".into(),model_id:"model".into()};
+            provider_id:format!("factory-openai-{}",RequestId::new()),model_id:"gpt-6.2-sol".into()};
         let config=model_configuration(&profile,"http://127.0.0.1:7432",None).unwrap();
-        assert_eq!(config["providers"][&profile.provider_id]["settings"]["apiKey"],"{env:FACTORY_MODEL_KEY}");
-        assert_eq!(config["providers"][&profile.provider_id]["settings"]["baseURL"],
-            "http://127.0.0.1:7432/v1/model-gateway/factory-openai-example");
+        assert_eq!(config["providers"][&profile.provider_id]["settings"]["apiKey"],false);
+        assert!(config["providers"][&profile.provider_id]["settings"].get("baseURL").is_none());
+        assert_eq!(config["providers"][&profile.provider_id]["canonical"],"openai");
+        assert_eq!(config["providers"][&profile.provider_id]["package"],"@opencode/ai/providers/openai/responses");
         profile.provider_id="opencode".into();
         let free=model_configuration(&profile,"http://127.0.0.1:7432",None).unwrap();
         assert!(free.get("providers").is_none(),"Signed-out free models must not acquire a proxy credential");

@@ -238,6 +238,60 @@ mod tests {
         assert_eq!(merge_tips(dir.path(), &left, &[right]).unwrap(), Some(merge));
     }
 
+    fn stateless_merge_fixture(normalization: bool) -> (tempfile::TempDir, String, String, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = directory.path();
+        checked(repo, &["init", "-b", "main"]).unwrap();
+        checked(repo, &["config", "core.autocrlf", "false"]).unwrap();
+        let commit = |contents: &[u8], attributes: bool, parent: Option<&str>| {
+            std::fs::write(repo.join("file.txt"), contents).unwrap();
+            if attributes {
+                std::fs::write(repo.join(".gitattributes"), b"file.txt text eol=lf\n").unwrap();
+            } else if repo.join(".gitattributes").exists() {
+                std::fs::remove_file(repo.join(".gitattributes")).unwrap();
+            }
+            checked(repo, &["add", "-A"]).unwrap();
+            let tree = checked(repo, &["write-tree"]).unwrap();
+            let mut args = vec!["commit-tree", &tree, "-m", "fixture"];
+            if let Some(parent) = parent { args.extend(["-p", parent]); }
+            checked(repo, &args).unwrap()
+        };
+        let root = commit(b"first\r\nmiddle\r\nlast\r\n", false, None);
+        checked(repo, &["update-ref", "refs/heads/main", &root]).unwrap();
+        let left = commit(if normalization { b"first\nmiddle\nlast\n" }
+            else { b"first\r\nleft\r\nlast\r\n" }, normalization, Some(&root));
+        let right = commit(b"first\r\nright\r\nlast\r\n", false, Some(&root));
+        (directory, root, left, right)
+    }
+
+    #[test]
+    fn stateless_git_retries_normalization_before_requesting_a_merger_agent() {
+        let (directory, root, left, right) = stateless_merge_fixture(true);
+        let repo = directory.path();
+        assert!(!git(repo, &["merge-tree", "--write-tree", &left, &right]).unwrap().0);
+        let original_file = std::fs::read(repo.join("file.txt")).unwrap();
+        let original_status = checked(repo, &["status", "--porcelain=v1"]).unwrap();
+        let merge = merge_tips(repo, &left, std::slice::from_ref(&right)).unwrap().unwrap();
+        assert!(ancestor(repo, &left, &merge).unwrap());
+        assert!(ancestor(repo, &right, &merge).unwrap());
+        assert_eq!(checked(repo, &["show", &format!("{merge}:file.txt")]).unwrap(), "first\nright\nlast");
+        assert_eq!(merge_tips(repo, &left, &[right]).unwrap(), Some(merge));
+        assert_eq!(checked(repo, &["rev-parse", "HEAD"]).unwrap(), root);
+        assert_eq!(std::fs::read(repo.join("file.txt")).unwrap(), original_file);
+        assert_eq!(checked(repo, &["status", "--porcelain=v1"]).unwrap(), original_status);
+        assert!(!std::fs::read_dir(repo).unwrap().any(|entry|
+            entry.unwrap().file_name().to_string_lossy().starts_with("factory-merge-")));
+    }
+
+    #[test]
+    fn stateless_git_never_forces_a_winner_for_real_content_conflicts() {
+        let (directory, root, left, right) = stateless_merge_fixture(false);
+        let repo = directory.path();
+        assert_eq!(merge_tips(repo, &left, &[right]).unwrap(), None);
+        assert_eq!(checked(repo, &["rev-parse", "HEAD"]).unwrap(), root);
+        assert_eq!(std::fs::read(repo.join("file.txt")).unwrap(), b"first\r\nright\r\nlast\r\n");
+    }
+
     fn validate_fixture_candidate(store:&Store,project:ProjectId,runner:RunnerId) {
         store.identify_runner(runner,"Validation fixture",None).unwrap();
         store.observe_automatic_runner_location(runner,true,false,false,false).unwrap();
@@ -760,20 +814,56 @@ pub(super) fn merge_tips(repo: &Path, base: &str, tips: &[String]) -> Result<Opt
         }
         let (clean, output) = git(repo, &["merge-tree", "--write-tree", &merged, tip])?;
         let tree = output.lines().next().unwrap_or_default();
-        if !clean || !valid_git_oid(tree) { return Ok(None); }
-        // A later conflicting tip may abort this reconciliation. Make clean
-        // intermediate merges reproducible so retries do not leak new objects.
-        let timestamp = [&merged, tip].into_iter().map(|parent| {
-            checked(repo, &["show", "-s", "--format=%ct", parent])?
-                .parse::<i64>().map_err(|_| StoreError::Internal)
-        }).collect::<Result<Vec<_>>>()?.into_iter().max().unwrap_or(0).saturating_add(1);
-        let date = format!("@{timestamp} +0000");
-        let (ok, commit) = git_env(repo, &["commit-tree", tree, "-p", &merged, "-p", tip,
-            "-m", "Merge Factory project bases"], &[("GIT_AUTHOR_DATE", &date), ("GIT_COMMITTER_DATE", &date)])?;
-        if !ok || !valid_git_oid(&commit) { return Err(StoreError::Internal); }
-        merged = commit;
+        if clean && valid_git_oid(tree) {
+            merged = merge_commit(repo, tree, &merged, tip)?;
+        } else if let Some(commit) = retry_merge(repo, &merged, tip)? {
+            merged = commit;
+        } else {
+            return Ok(None);
+        }
     }
     Ok(Some(merged))
+}
+
+fn merge_commit(repo: &Path, tree: &str, left: &str, right: &str) -> Result<String> {
+    // Reproducible commits also make retries after a stale DB claim harmless.
+    let timestamp = [left, right].into_iter().map(|parent| {
+        checked(repo, &["show", "-s", "--format=%ct", parent])?
+            .parse::<i64>().map_err(|_| StoreError::Internal)
+    }).collect::<Result<Vec<_>>>()?.into_iter().max().unwrap_or(0).saturating_add(1);
+    let date = format!("@{timestamp} +0000");
+    let (ok, commit) = git_env(repo, &["commit-tree", tree, "-p", left, "-p", right,
+        "-m", "Merge Factory project bases"], &[("GIT_AUTHOR_DATE", &date), ("GIT_COMMITTER_DATE", &date)])?;
+    if !ok || !valid_git_oid(&commit) { return Err(StoreError::Internal); }
+    Ok(commit)
+}
+
+fn retry_merge(repo: &Path, left: &str, right: &str) -> Result<Option<String>> {
+    // Git merge supports strategy options on older supported hosts where
+    // merge-tree does not. Each attempt owns an isolated disposable checkout;
+    // no user's worktree, branch, index or unresolved files are ever reset.
+    // Never use ours/theirs, ignore whitespace, or discard a parent's changes.
+    for algorithm in ["histogram", "patience", "minimal"] {
+        let attempt = tempfile::Builder::new().prefix("factory-merge-").tempdir_in(repo)
+            .map_err(|_| StoreError::Internal)?;
+        let workspace = attempt.path().join("checkout");
+        let source = repo.canonicalize().map_err(|_| StoreError::Internal)?;
+        let source = factory_platform::git_path(&source).map_err(|_| StoreError::Internal)?;
+        let target = factory_platform::git_path(&workspace).map_err(|_| StoreError::Internal)?;
+        checked(repo, &["clone", "--shared", "--no-checkout", "--no-hardlinks", "--", &source, &target])?;
+        checked(&workspace, &["checkout", "--detach", left, "--"])?;
+        let option = format!("diff-algorithm={algorithm}");
+        let (clean, _) = git(&workspace, &["merge", "--no-commit", "--no-ff", "--no-edit",
+            "-s", "ort", "-Xrenormalize", "-X", &option, "--", right])?;
+        if !clean { continue; }
+        let tree = checked(&workspace, &["write-tree"])?;
+        let commit = merge_commit(&workspace, &tree, left, right)?;
+        // Import objects only. main still advances solely after validation.
+        checked(repo, &["-c", "protocol.file.allow=always", "fetch", "--no-tags",
+            "--no-write-fetch-head", "--", &target, &commit])?;
+        return Ok(Some(commit));
+    }
+    Ok(None)
 }
 
 fn project(db: &Connection, id: ProjectId) -> Result<Project> {

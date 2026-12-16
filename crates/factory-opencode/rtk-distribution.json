@@ -1,0 +1,30 @@
+{
+  "version": "1.3.0",
+  "targets": {
+    "linux-x86_64": {
+      "asset": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
+      "archive_sha256": "e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a",
+      "binary_sha256": "910c6656f8a6e1d06cf9c23d1722b38e2fa384b2e131daf7003723644c17464f"
+    },
+    "linux-aarch64": {
+      "asset": "rtk-oss-aarch64-unknown-linux-musl.tar.gz",
+      "archive_sha256": "432098dc93120f5645c6e69c7b2b5bbd50f754fd0139fcac4faa35dcdd71b68e",
+      "binary_sha256": "d1f2f3c23bc27fed4bd1cb22ff8e50ca084a0333075dfd717824ab909b92eede"
+    },
+    "macos-x86_64": {
+      "asset": "rtk-oss-x86_64-apple-darwin.tar.gz",
+      "archive_sha256": "ba587b28643cdb883985b9546a8c919ca115f443c18d423549276f3211ae9fcb",
+      "binary_sha256": "a7f70fd0d8f06e265d5931744d56d02e6ab4fc9282febb0554a55d764e5ff8a3"
+    },
+    "macos-aarch64": {
+      "asset": "rtk-oss-aarch64-apple-darwin.tar.gz",
+      "archive_sha256": "a6c8188d84e0f412418748febb2fe9ae819bf79974d7822384b072a7f9de10fc",
+      "binary_sha256": "8bb7c5b5c51f95a88195f0fd5480940ff917a3049331459c87651a61fcf0cf90"
+    },
+    "windows-x86_64": {
+      "asset": "rtk-oss-x86_64-pc-windows-msvc.zip",
+      "archive_sha256": "dafffdafcaf7213a5ce125e5d1ffe17207ce93bbb7b69214199b0bef11dc1341",
+      "binary_sha256": "32f472f466b792232e763e420d3f8d07e82256ce4cf5aef7d832bc07be3a06ec"
+    }
+  }
+}

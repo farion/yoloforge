@@ -57,11 +57,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 
             // The Visual Studio generator selects its CRT through this
             // property, independently of the compiler flags passed by cc.
-            if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
-                && env::var("CARGO_CFG_TARGET_FEATURE")
-                    .is_ok_and(|features| features.split(',').any(|f| f == "crt-static"))
-            {
-                config.define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreaded");
+            if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+                let static_crt = env::var("CARGO_CFG_TARGET_FEATURE")
+                    .is_ok_and(|features| features.split(',').any(|f| f == "crt-static"));
+                // Rust's dev/test builds also use the non-debug CRT. Do not let
+                // CMake select MSVCRTD just because its configuration is Debug.
+                config.define("CMAKE_MSVC_RUNTIME_LIBRARY",
+                    if static_crt { "MultiThreaded" } else { "MultiThreadedDLL" });
             }
 
             if LINK_FRAMEWORK {

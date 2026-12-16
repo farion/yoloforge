@@ -57,8 +57,8 @@ final class ConnectionDetailsView {
         version.setText(serverVersion.isEmpty()?"Unbekannt":serverVersion);
         try{
             JSONObject record=vault.get("pending");
-            pending.setText(record!=null&&endpoint.equals(record.optString("base"))?"1":"0");
-        }catch(Exception failure){pending.setText("Unbekannt");}
+            pending.setText(context.getString(R.string.count_value,record!=null&&endpoint.equals(record.optString("base"))?1:0));
+        }catch(Exception failure){pending.setText(R.string.value_unknown);}
     }
 
     void showRole(String role){

@@ -1244,7 +1244,15 @@ fn append_event(tx: &Connection, kind: &str, id: &str, payload: &impl Serialize)
 }
 fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize) -> Result<()> {
     append_event(tx, kind, &id, payload)?;
+    tx.wake_events_on_commit();
+    if matches!(kind, "project.updated" | "project.session_limit") {
+        tx.wake_all_on_commit();
+    }
     Ok(())
+}
+
+impl Store {
+    pub(crate) fn events_changed(&self) -> &tokio::sync::Notify { &self.0.work_wakeups.events }
 }
 fn project_fields(name: &str, repository: &str, base_branch: &str) -> Result<()> {
     line(name, 120)?;

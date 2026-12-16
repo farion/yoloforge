@@ -12,6 +12,7 @@ pub(crate) async fn step(factory: &FactoryClient, journal: &Journal, args: &Args
         Ok(None) | Err(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, code: None, .. }) => return Ok(()),
         Err(error) => return Err(error.into()),
     };
+    let Some(_claim) = journal.claim(None, job.root) else { return Ok(()); };
     let outcome = delete(journal, args, &job).await;
     factory.report_agent_session_deletion(args.id, registration, job.root, &DeletionReport {
         error: outcome.err().map(|e| e.to_string()),

@@ -24,6 +24,10 @@ pub(super) struct KeyCredential {
     custom: bool,
 }
 
+pub(super) fn native_endpoint(credential: &KeyCredential) -> Option<String> {
+    credential.endpoint.as_ref().map(|endpoint| format!("{}/v1",endpoint.trim_end_matches('/')))
+}
+
 pub(super) async fn credential(
     gateway: &Gateway,
     provider: Provider,

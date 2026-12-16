@@ -57,6 +57,8 @@ final class SectionBackground {
 
         @Override public void setAlpha(int alpha){paint.setAlpha(alpha);invalidateSelf();}
         @Override public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);invalidateSelf();}
+        // Still abstract on Drawable; required even though Android no longer uses it.
+        @SuppressWarnings("deprecation")
         @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
 }

@@ -611,6 +611,24 @@ pub(crate) fn show_loading(ui: &mut egui::Ui) {
     });
 }
 
+fn missing_validation(app: &App, project: ProjectId) -> bool {
+    app.project_picker.get(&project).and_then(|entry| entry.validation_script) == Some(false)
+}
+
+fn validation_notice(ui: &mut egui::Ui) -> bool {
+    egui::Frame::new().fill(AMBER.gamma_multiply(0.12)).corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::Label::new(egui::RichText::new(crate::tr!("Kein Validate-Script vorhanden."))
+                    .color(AMBER)).wrap());
+                let link = ui.link(crate::tr!("Mit dem Project Engineer erstellen"));
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-validation-engineer-link"), link.rect));
+                link.clicked()
+            }).inner
+        }).inner
+}
+
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let Some(project) = app.settings.project else { return };
     let Some(s) = app.snapshot.clone() else {
@@ -628,6 +646,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     }
     let _right = ui.available_rect_before_wrap().right();
     let mut show_activity = !app.settings.hide_overview_session_activity;
+    let mut open_engineer = false;
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
         egui::Layout::right_to_left(egui::Align::Center),
@@ -639,6 +658,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 app.settings_dirty = true;
                 app.factory_flow.reset_card_positions();
             }
+            if missing_validation(app, project) {
+                open_engineer = ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    validation_notice,
+                ).inner;
+            }
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::new("test-flow-session-activity"), activity.rect);
@@ -646,6 +672,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             });
         },
     );
+    if open_engineer { crate::releases::open_engineer(app, project); }
     let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted)
         .map(|p| p.max_sessions);
     let project = Some(project);
@@ -1274,6 +1301,65 @@ mod tests {
     use super::*;
     use crate::{app::{AMBER, RED}, model::{Page, task_bucket, TaskBucket}};
     use std::sync::Arc;
+
+    #[test]
+    fn validation_notice_uses_the_factory_script_not_the_legacy_test_command() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].profile.test_command.clear();
+        assert!(!missing_validation(&app, project), "No warning before the Factory inspected the script");
+        app.project_picker.entry(project).or_default().validation_script = Some(true);
+        assert!(!missing_validation(&app, project), "An existing validate.sh needs no legacy test command");
+        app.project_picker.get_mut(&project).unwrap().validation_script = Some(false);
+        assert!(missing_validation(&app, project));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].profile.test_command = "cargo test".into();
+        assert!(missing_validation(&app, project), "A legacy test command does not create validate.sh");
+        assert!(!missing_validation(&app, ProjectId::new()));
+    }
+
+    #[test]
+    fn validation_notice_is_orange_and_wraps_inside_a_narrow_area() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 240.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, validation_notice);
+        });
+        let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text.starts_with("Kein Validate-Script") => Some(text),
+            _ => None,
+        }).unwrap();
+        assert!(text.pos.x + text.galley.size().x <= 320.0);
+        assert!(text.galley.job.sections.iter().all(|section| section.format.color == AMBER));
+        let link = ctx.data_mut(|data| data.get_temp::<Rect>(egui::Id::new("test-validation-engineer-link"))).unwrap();
+        assert!(link.right() <= 320.0);
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if rect.fill == AMBER.gamma_multiply(0.12)
+                && rect.rect.contains_rect(link))));
+    }
+
+    #[test]
+    fn validation_notice_engineer_link_is_clickable() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let render = |events| {
+            let mut clicked = false;
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(640.0, 240.0))),
+                events, ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    clicked |= validation_notice(ui);
+                });
+            });
+            clicked
+        };
+        for _ in 0..3 { assert!(!render(vec![])); }
+        let link = ctx.data_mut(|data| data.get_temp::<Rect>(egui::Id::new("test-validation-engineer-link"))).unwrap();
+        assert!(render(crate::tests::click_events(link.center())));
+    }
 
     #[test]
     fn intent_milestone_states_follow_the_current_workflow() {

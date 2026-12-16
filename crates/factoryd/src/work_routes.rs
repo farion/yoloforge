@@ -322,6 +322,8 @@ pub(super) async fn enqueue(
 pub(super) struct PollQuery {
     #[serde(default)]
     wait_seconds: u8,
+    #[serde(default)]
+    known: String,
 }
 pub(super) async fn pending_commands(
     State(app): State<App>,
@@ -330,7 +332,12 @@ pub(super) async fn pending_commands(
     Query(query): Query<PollQuery>,
     headers: HeaderMap,
 ) -> Response {
-    if query.wait_seconds > 20 {
+    let known = query.known.split(',').filter(|id| !id.is_empty()).map(str::parse::<CommandId>)
+        .collect::<Result<std::collections::BTreeSet<_>, _>>();
+    let Ok(known) = known else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid command IDs");
+    };
+    if query.wait_seconds > 20 || known.len() > 16 {
         return error(
             StatusCode::BAD_REQUEST,
             ErrorCode::InvalidRequest,
@@ -339,17 +346,18 @@ pub(super) async fn pending_commands(
     }
     let deadline =
         tokio::time::Instant::now() + std::time::Duration::from_secs(query.wait_seconds as u64);
-    loop {
+    let channel = app.store.command_wakeup(id);
+    let result = crate::work_wakeup::receive(&channel, deadline, || async {
         if app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
-            return error(
+            return Err(error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 ErrorCode::Internal,
                 "Server stopping",
-            );
+            ));
         }
         let guard = match runner_access(&app, id, &headers).await {
             Ok(g) => g,
-            Err(e) => return *e,
+            Err(e) => return Err(*e),
         };
         let store = app.store.clone();
         let identity = principal.clone();
@@ -440,19 +448,18 @@ pub(super) async fn pending_commands(
         .await;
         drop(guard);
         match result {
-            Ok(Ok(commands)) if !commands.is_empty() || tokio::time::Instant::now() >= deadline => {
-                return Json(commands).into_response()
-            }
-            Ok(Ok(_)) => {}
-            _ => {
-                return error(
+            Ok(Ok(commands)) => Ok(commands),
+            _ => Err(error(
                     StatusCode::UNAUTHORIZED,
                     ErrorCode::Unauthorized,
                     "Runner credential unavailable",
-                )
-            }
+                )),
         }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }, |commands, woken| commands.iter().any(|command| !known.contains(&command.id))
+        || (woken && !commands.is_empty())).await;
+    match result {
+        Ok(commands) => ([("x-factory-command-wakeup", "1")], Json(commands)).into_response(),
+        Err(response) => response,
     }
 }
 pub(super) async fn ack_command(

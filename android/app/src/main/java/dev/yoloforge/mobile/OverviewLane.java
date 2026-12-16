@@ -31,6 +31,10 @@ final class OverviewLane extends FrameLayout {
     private final boolean before, after;
     private final Paint connector = new Paint(Paint.ANTI_ALIAS_FLAG);
 
+    public OverviewLane(Context context) {
+        this(context,"",R.drawable.ic_pulse,false,false);
+    }
+
     OverviewLane(Context context, String title, int icon, boolean before, boolean after) {
         super(context);
         this.title = title;
@@ -72,7 +76,9 @@ final class OverviewLane extends FrameLayout {
     }
 
     void setCount(int count, int limit) {
-        heading.setText(title+" ("+count+(limit>0?"/"+limit:"")+")");
+        heading.setText(limit>0
+            ?getContext().getString(R.string.overview_lane_count_limit,title,count,limit)
+            :getContext().getString(R.string.overview_lane_count,title,count));
     }
 
     void setCards(int count, boolean expanded, IntConsumer addCard, Runnable toggle) {
@@ -82,7 +88,7 @@ final class OverviewLane extends FrameLayout {
         if (count>VISIBLE_CARDS) {
             Context context = getContext();
             String label = expanded ? context.getString(R.string.overview_show_less)
-                : context.getString(R.string.overview_more_intents,count-shown);
+                : context.getResources().getQuantityString(R.plurals.overview_more_intents,count-shown,count-shown);
             var button = button(context,label,false);
             button.setOnClickListener(v->toggle.run());
             cards.addView(button,new LinearLayout.LayoutParams(-1,-2));
