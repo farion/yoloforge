@@ -63,7 +63,7 @@ async fn listen(client: FactoryClient, runner: RunnerId, registration: Registrat
         }
         if let Ok(checkouts) = client.release_checkouts(runner, registration).await {
             for checkout in &checkouts {
-                if checkout.path == MANAGED_CHECKOUT { continue; }
+                if checkout.path == PROJECT_CHECKOUT { continue; }
                 if let Ok(Some(command))=client.engineer_publication(runner,registration,checkout.project).await {
                     if let Err(error)=crate::project_checks::publish_engineer(&client,runner,registration,checkout,command).await {
                         eprintln!("Project Engineer publication: {error:#}");
@@ -104,12 +104,12 @@ async fn listen(client: FactoryClient, runner: RunnerId, registration: Registrat
 }
 
 fn checked_source(checkout: &Checkout, workspace_root: &Path) -> Result<(PathBuf, String)> {
-    if checkout.path != MANAGED_CHECKOUT {
+    if checkout.path != PROJECT_CHECKOUT {
         return checked_checkout(checkout);
     }
     let path = crate::project_sync::repo(workspace_root, checkout.project);
     ensure!(git(&path, &["rev-parse", "--is-bare-repository"])? == "true",
-        "Managed release requires the Runner's project cache");
+        "Release requires the Runner's project cache");
     let commit = crate::project_sync::tip(&path, &format!("refs/heads/{}", checkout.branch))
         .context("Confirmed project branch is not synchronized on this Runner yet")?;
     ensure!(crate::project_sync::tip(&path, "refs/factory/synced-base").as_ref() == Some(&commit),
@@ -119,14 +119,16 @@ fn checked_source(checkout: &Checkout, workspace_root: &Path) -> Result<(PathBuf
 
 /// Keep each execution's checkout, including failed release tags and artifacts.
 /// A later release must never reset a previous execution or a personal workspace.
-fn managed_job(job: &Job, workspace_root: &Path) -> Result<Job> {
-    if job.checkout.path != MANAGED_CHECKOUT { return Ok(job.clone()); }
+fn snapshot_job(job: &Job, workspace_root: &Path) -> Result<Job> {
+    ensure!(job.checkout.path == PROJECT_CHECKOUT, "Release requires a confirmed Factory project snapshot");
     let (source, commit) = checked_source(&job.checkout, workspace_root)?;
     ensure!(job.run.checkout_commit.as_ref() == Some(&commit),
-        "Managed release differs from the verified project commit; start a new release");
+        "Release differs from the verified project commit; start a new release");
     ensure!(definition(&source, &commit)? == Configuration::Ready(job.definition.clone()),
         "Release configuration changed; confirm a new release");
-    let parent = workspace_root.join(".project-releases").join(job.run.project.to_string());
+    let releases = workspace_root.join(".project-releases");
+    factory_platform::private_dir(&releases)?;
+    let parent = releases.join(job.run.project.to_string());
     factory_platform::private_dir(&parent)?;
     let path = parent.join(job.run.id.to_string());
     ensure!(!path.exists(), "Release execution checkout already exists; inspect the previous execution before retrying");
@@ -311,7 +313,7 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
     };
     let inspect = job.clone();
     let workspace_root = cache_root.to_owned();
-    let prepared = tokio::task::spawn_blocking(move || managed_job(&inspect, &workspace_root)).await;
+    let prepared = tokio::task::spawn_blocking(move || snapshot_job(&inspect, &workspace_root)).await;
     let result = async {
         let job = prepared??;
         let cache = crate::project_checks::cache(cache_root, job.run.project)?;
@@ -510,7 +512,7 @@ mod tests {
     use std::sync::Mutex;
 
     #[tokio::test]
-    async fn managed_releases_discover_and_execute_the_confirmed_snapshot_without_personal_files() {
+    async fn releases_discover_and_execute_the_confirmed_snapshot_without_personal_files() {
         let dir = tempfile::tempdir().unwrap();
         let personal = dir.path().join("personal");
         std::fs::create_dir(&personal).unwrap();
@@ -520,7 +522,7 @@ mod tests {
             "test \"$(git symbolic-ref HEAD)\" = refs/heads/main\n\
              test ! -e personal-only\n\
              test -z \"$(git remote)\"\n\
-             printf 'managed snapshot\\n'\n").unwrap();
+             printf 'project snapshot\\n'\n").unwrap();
         git(&personal, &["add", "."]).unwrap();
         git(&personal, &["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "commit", "-m", "Fixture"]).unwrap();
@@ -530,7 +532,7 @@ mod tests {
         let source = crate::project_sync::repo(&workspace, project);
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         git(dir.path(), &["clone", "--bare", "--", personal.to_str().unwrap(), source.to_str().unwrap()]).unwrap();
-        let checkout = Checkout { project, branch: "main".into(), path: MANAGED_CHECKOUT.into() };
+        let checkout = Checkout { project, branch: "main".into(), path: PROJECT_CHECKOUT.into() };
         assert!(checked_source(&checkout, &workspace).is_err(), "wait for synchronization acknowledgement");
         git(&source, &["update-ref", "refs/factory/synced-base", &commit]).unwrap();
         let (path, observed) = checked_source(&checkout, &workspace).unwrap();
@@ -548,11 +550,14 @@ mod tests {
         };
         let mut stale = job.clone();
         stale.run.checkout_commit = Some("a".repeat(40));
-        assert!(managed_job(&stale, &workspace).is_err());
+        assert!(snapshot_job(&stale, &workspace).is_err());
         stale = job.clone();
         stale.definition.script = "b".repeat(40);
-        assert!(managed_job(&stale, &workspace).is_err());
-        let resolved = managed_job(&job, &workspace).unwrap();
+        assert!(snapshot_job(&stale, &workspace).is_err());
+        let mut personal_source = job.clone();
+        personal_source.checkout.path = personal.to_str().unwrap().into();
+        assert!(snapshot_job(&personal_source, &workspace).is_err());
+        let resolved = snapshot_job(&job, &workspace).unwrap();
         let updates = Mutex::new(Vec::new());
         execute_inner(&resolved, |update| {
             updates.lock().unwrap().push(update);
@@ -561,8 +566,8 @@ mod tests {
         let updates = updates.into_inner().unwrap();
         assert_eq!(updates[0].checkout, Some((commit, false)));
         assert_eq!(updates.last().unwrap().finish, Some(Status::Succeeded));
-        assert!(updates.iter().any(|u| u.log.contains("managed snapshot")));
-        assert!(managed_job(&job, &workspace).is_err(), "never overwrite an earlier release execution");
+        assert!(updates.iter().any(|u| u.log.contains("project snapshot")));
+        assert!(snapshot_job(&job, &workspace).is_err(), "never overwrite an earlier release execution");
         assert!(Path::new(&resolved.checkout.path).is_dir(), "retain execution checkout");
         assert_eq!(std::fs::read_to_string(personal.join(SCRIPT)).unwrap(), "exit 99\n");
         assert_eq!(std::fs::read_to_string(personal.join("personal-only")).unwrap(), "leave untouched");

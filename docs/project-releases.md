@@ -68,11 +68,13 @@ recreate or delete existing sessions.
 
 ## Releases
 
-Commit a Bash script at `.factory/release.sh` and, optionally, a manifest at `.factory/release.json`. The runner uses the committed script, not a modified working copy. It runs Bash with the existing checkout as the working directory, using the runner account's existing tools and Git credentials. Release scripts are trusted project code. The runner does not clean, stash, fetch or create a checkout on behalf of a release; the script decides how to handle local changes. A bare repository or a checkout on another branch is not eligible.
+Commit a Bash script at `.factory/release.sh` and, optionally, a manifest at
+`.factory/release.json`. Release scripts are trusted project code and use the
+Runner account's existing tools and credentials.
 
-Factory-managed projects do not require a personal checkout. Runners advertising
-`managed-project-releases-v1` discover scripts in their synchronized, confirmed
-project cache. Each release gets its own Runner-owned checkout on the project
+All projects use the same release path; there are no project modes. Runners advertising
+`project-release-snapshots-v1` discover committed scripts in their synchronized,
+confirmed project cache. Each release gets its own Runner-owned checkout on the project
 branch, pinned to the confirmed commit. Personal mirrors, their index and local
 changes are never used or modified. Execution checkouts are retained under
 `.project-releases/<project>/<release>` in the Runner workspace, including on
