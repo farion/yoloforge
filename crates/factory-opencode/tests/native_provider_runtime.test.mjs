@@ -20,13 +20,13 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
         await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)))
       }
       const {nativePlugin} = await import(pathToFileURL(path.join(directory,"native-runtime.js")).href)
-       const {Effect,Stream,Deferred,Schema,SchemaRepresentation,JsonSchema,Layer,Context} = await module("effect/dist/index.js")
-       const {AISDKNative} = await module("@opencode/core/dist/aisdk-native.js")
-       const {ModelResolver} = await module("@opencode/core/dist/model-resolver.js")
-       const Models = await module("@opencode/core/dist/model.js")
-       const {Integration} = await module("@opencode/core/dist/integration.js")
-       const {AISDK} = await module("@opencode/core/dist/aisdk.js")
-       const {Npm} = await module("@opencode/util/dist/npm.js")
+      const {Effect,Stream,Deferred,Schema,SchemaRepresentation,JsonSchema,Layer,Context} = await module("effect/dist/index.js")
+      const {AISDKNative} = await module("@opencode/core/dist/aisdk-native.js")
+      const {ModelResolver} = await module("@opencode/core/dist/model-resolver.js")
+      const Models = await module("@opencode/core/dist/model.js")
+      const {Integration} = await module("@opencode/core/dist/integration.js")
+      const {AISDK} = await module("@opencode/core/dist/aisdk.js")
+      const {Npm} = await module("@opencode/util/dist/npm.js")
       const {FetchHttpClient}=await module("effect/dist/http/index.js")
       const codec = schema => Schema.make(SchemaRepresentation.fromJsonSchemaDocument(
         JsonSchema.fromSchemaDraft2020_12(schema)).ast)
@@ -36,12 +36,12 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
       const modelID = providerID === "ollama" ? "local" : "gpt-6.2-sol"
       const packageID = ({google:"google",anthropic:"anthropic",openrouter:"openrouter"})[providerID] ??
         "openai-compatible"
-       const base = {...Model.Info.default(providerID,modelID),package:`@opencode/ai/providers/${packageID}`}
-       const rewrite = (value,provider) => AISDKNative.rewrite(value,{
-         builtins:new Set([base.package,value.package].filter(Boolean)),
-         specifier:value.package ?? provider.package,providerID:provider.id,
-         canonical:provider.canonical,modelID:value.modelID ?? value.id,
-       })
+      const base = {...Model.Info.default(providerID,modelID),package:`@opencode/ai/providers/${packageID}`}
+      const rewrite = (value,provider) => AISDKNative.rewrite(value,{
+        builtins:new Set([base.package,value.package].filter(Boolean)),
+        specifier:value.package ?? provider.package,providerID:provider.id,
+        canonical:provider.canonical,modelID:value.modelID ?? value.id,
+      })
       const template = {provider:{id:providerID,name:providerID,activation:"enabled",package:base.package},
         models:new Map([[modelID,base]])}
       const transforms = [], hooks = []
@@ -49,19 +49,19 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
       const cacheKeys = []
       const rebuild = () => {
         records = new Map([[providerID,structuredClone(template)]])
-         for (const callback of transforms) callback(editor)
-         for (const {provider,models} of records.values()) {
-           for (const model of models.values()) AISDKNative.mergeOverlay(provider.settings,model.settings)
-         }
+        for (const callback of transforms) callback(editor)
+        for (const {provider,models} of records.values()) {
+          for (const model of models.values()) AISDKNative.mergeOverlay(provider.settings,model.settings)
+        }
       }
       const editor = {
         get:id => records.get(id),
         list:() => [...records.values()],
         add:({info,models}) => records.set(info.id,{provider:info,models:new Map(models.map(model => [model.id,model]))}),
-         update:(id,callback) => {
-           const item=records.get(id)
-           if(item) {callback(item.provider);rewrite(item.provider,item.provider)}
-         },
+        update:(id,callback) => {
+          const item=records.get(id)
+          if(item) {callback(item.provider);rewrite(item.provider,item.provider)}
+        },
         remove:id => records.delete(id),
         models:{
           remove:(id,modelID) => records.get(id)?.models.delete(modelID),
@@ -69,11 +69,18 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
             const item=records.get(id)
             if (!item) return
             const model=item.models.get(modelID) ?? Model.Info.default(id,modelID)
-             callback(model)
-             rewrite(model,item.provider)
+            callback(model)
+            rewrite(model,item.provider)
             item.models.set(modelID,model)
           },
         },
+      }
+      const modelEditor = {
+        provider:editor,
+        list:id => [...records.get(id)?.models.values() ?? []],
+        get:(id,modelID) => records.get(id)?.models.get(modelID),
+        update:editor.models.update,
+        remove:editor.models.remove,
       }
       rebuild()
       const registration = callback => Effect.acquireRelease(Effect.sync(() => {
@@ -108,7 +115,7 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
         model:{
           list:() => Effect.succeed({data:[...records.values()].flatMap(item =>
             [...item.models.values()].map(model => ({...model,settings:{...item.provider.settings,...model.settings}})))}),
-          transform:() => Effect.succeed({dispose:Effect.void}),
+          transform:callback => registration(() => callback(modelEditor)),
         },
         session:{
           hook:(name,callback,options) => Effect.acquireRelease(Effect.sync(() => {
