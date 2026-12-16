@@ -1385,7 +1385,7 @@ impl Store {
                     SELECT 1 FROM scheduler_policy_runners r WHERE r.project_id=policy.project_id))))
             ORDER BY p.rowid",[])?;
         for mut p in projects {
-            let target = {
+            {
                 // A server registration cannot claim an unbound desktop path.
                 if server_runner && super::work::absolute_runner_path(&p.repository) {
                     continue;
@@ -1413,11 +1413,6 @@ impl Store {
                 p.revision.0 += 1;
                 super::relational::save_project(&tx,&p)?;
                 event(&tx, "project.automatic_setup", p.id.to_string(), &p)?;
-                runner
-            };
-            // The selected host must actually be present before new work is assigned.
-            if target != runner {
-                continue;
             }
             if let Some(mut existing) = policy(&tx, p.id)? {
                 existing.runner_ids = vec![runner];

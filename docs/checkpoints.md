@@ -2,8 +2,8 @@
 
 ## Automatischer Wechsel
 
-Für Projekte mit Runner-Zuordnung **Automatisch** sichert die Factory bei
-scheduler-gesteuerten Aufträgen nach der Workspace-Vorbereitung zunächst den
+Die Factory sichert bei scheduler-gesteuerten Aufträgen nach der
+Workspace-Vorbereitung zunächst den
 committeten Stand, wenn der Runner automatische Checkpoints unterstützt.
 Der Upload enthält Git-Historie, aber keine uncommitteten Arbeitsdateien.
 Wird dieser Runner danach unerreichbar, kann die Factory einen noch nicht
@@ -11,7 +11,7 @@ gestarteten Auftrag (auch nach Annahme) auf einen kompatiblen und für die gewä
 geeigneten Runner umstellen. Der Zielrunner erstellt aus dem bestätigten
 Bundle ein neues verwaltetes Repository; der Desktop-Pfad ist dort nicht nötig.
 
-Sobald der committete Stand übertragen ist, bevorzugt **Automatisch** für
+Sobald der committete Stand übertragen ist, bevorzugt die automatische Planung für
 einen neuen portablen Auftrag einen verfügbaren und kompatiblen **Server-Runner**,
 auch wenn der Laptop noch online ist. Der Desktop-Runner bereitet den Stand vor,
 startet aber nicht die schreibende Ausführung, wenn der Server übernehmen kann.

@@ -9,10 +9,10 @@ aktivieren auch eine zuvor konfigurierte Legacy-Planung.
 Ein freigegebener Intent weckt den Scheduler direkt nach dem Speichern.
 Entwürfe starten keine Planung. Der periodische Lauf bleibt für spätere
 Wiederholungen und Zustandswechsel erhalten.
-Bei automatischer Runner-Zuordnung kann Factory für neue Intents auf einen
-passenden Online-Runner wechseln. Für lokale Projektpfade braucht der Runner
+Factory kann für neue Intents auf einen passenden Online-Runner wechseln.
+Eine projektweite Runner-Zuordnung gibt es nicht. Für lokale Projektpfade braucht der Runner
 eine Projektbindung oder muss auf demselben Rechner laufen. Bestehende Sessions
-und manuelle Runner-Zuordnungen werden nicht verschoben.
+und ausdrücklich an einem Intent gewählte Runner werden nicht verschoben.
 Ein Projekt kann pausiert oder fortgesetzt werden.
 Die Pause verhindert neue Starts einschließlich noch nicht angenommener Aufträge;
 bereits angenommene Arbeit läuft weiter. Neue Prompts werden währenddessen gespeichert.

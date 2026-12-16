@@ -494,11 +494,11 @@ Runner-Pfade werden nicht auf dem GUI-Gerät geöffnet oder geprüft. Git-Zugän
 müssen auf dem ausführenden Runner vorhanden sein; Zugangsdaten gehören nicht
 in die Repository-URL.
 
-Die Runner-Zuordnung steht bei neuen Projekten auf **Automatisch** und lässt
-sich im Erstellungsdialog oder später unter **Projekteinstellungen →
-Runner-Zuordnung** ändern. Änderungen betreffen neue Zuweisungen; bestehende
-Arbeitsbereiche behalten ihren Runner. Die Projektquelle lässt sich ändern,
-solange das Projekt noch keine Arbeitsbereiche hat.
+Projekte haben keine feste Runner-Zuordnung. Neue Intents nutzen einen passenden
+Online-Runner, sofern am Intent kein bestimmter Runner gewählt wurde.
+Die Runner-Wahl eines Chats gilt für dessen Session; bestehende Arbeitsbereiche
+behalten ihren Runner. Die Projektquelle lässt sich ändern, solange das Projekt
+noch keine Arbeitsbereiche hat.
 
 Unter **Projektmenü → Lokale Kopie** erhält jedes GUI-Gerät pro Projekt einen
 eigenen Ordner, unabhängig von einem Runner. Ein leerer Ordner wird aus dem
