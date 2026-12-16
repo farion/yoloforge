@@ -37519,7 +37519,8 @@
         "enum": [
           "idle",
           "working",
-          "needs_input"
+          "needs_input",
+          "working_needs_input"
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },

@@ -783,9 +783,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void renderDirectsMenu(JSONObject navigation){
         if(directsMenuIndicator==null)return;
         var attention=new IntentFlow(snapshot).directsAttention(projectId,online,navigation);
-        if(directsMenuIndicator.getTag()==attention)return;
-        directsMenuIndicator.setTag(attention);
-        boolean visible=attention!=IntentFlow.DirectsAttention.IDLE;
+        boolean visible=online&&projectId!=null;
+        String state=attention.name()+visible;
+        if(state.equals(directsMenuIndicator.getTag()))return;
+        directsMenuIndicator.setTag(state);
         directsMenuIndicator.setVisibility(visible?View.VISIBLE:View.GONE);
         if(visible){
             directsMenuIndicator.setImageResource(attention.icon);
@@ -795,7 +796,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         View row=(View)directsMenuIndicator.getParent();
         if(android.os.Build.VERSION.SDK_INT>=30)row.setStateDescription(visible?attention.hint:null);
         else row.setContentDescription(visible?"Chats · "+attention.hint:"Chats");
-        animateNavigationGear(directsMenuIndicator,attention==IntentFlow.DirectsAttention.WORKING);
+        animateNavigationGear(directsMenuIndicator,visible&&(attention==IntentFlow.DirectsAttention.WORKING
+            ||attention==IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT));
     }
     private void refreshProjectMenu(TextView badge,String project){
         if(agentsMenuBadge!=badge||!Objects.equals(project,projectId)||isDestroyed())return;

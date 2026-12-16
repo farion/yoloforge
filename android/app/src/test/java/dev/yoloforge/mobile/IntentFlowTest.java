@@ -387,9 +387,31 @@ public final class IntentFlowTest {
         assertEquals(IntentFlow.DirectsAttention.WORKING,flow.directsAttention("demo",true,navigation));
         navigation.put("directs_attention","needs_input");
         assertEquals(IntentFlow.DirectsAttention.NEEDS_INPUT,flow.directsAttention("demo",true,navigation));
+        navigation.put("directs_attention","working_needs_input");
+        assertEquals(IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT,flow.directsAttention("demo",true,navigation));
+        assertEquals(FactoryStyle.AMBER,IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.color);
+        assertEquals(R.drawable.ic_gear_six,IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.icon);
+        assertEquals(FactoryStyle.BLUE,IntentFlow.DirectsAttention.IDLE.color);
+        assertEquals(R.drawable.ic_gear_six,IntentFlow.DirectsAttention.IDLE.icon);
         assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("other",true,navigation));
         assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("demo",false,navigation));
         assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("demo",true,null));
+    }
+
+    @Test public void legacyDirectsIndicatorKeepsWorkVisibleWithIdleChatsAndQuestions() throws Exception {
+        var running=new JSONObject("{\"id\":\"running\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"loading\"}");
+        var idle=new JSONObject("{\"id\":\"idle\",\"project_id\":\"demo\",\"state\":\"open\"}");
+        var question=new JSONObject("{\"id\":\"question\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"waiting\"}");
+        var directs=new JSONArray().put(idle).put(running);
+        var snapshot=new JSONObject().put("directs",directs).put("commands",new JSONArray().put(
+            new JSONObject("{\"id\":\"waiting\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_progress\":{\"phase\":\"waiting_input\"}}")));
+        assertEquals(IntentFlow.DirectsAttention.WORKING,new IntentFlow(snapshot).directsAttention("demo",true,null));
+        directs.put(question);
+        assertEquals(IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT,new IntentFlow(snapshot).directsAttention("demo",true,null));
+        snapshot.put("directs",new JSONArray().put(idle).put(question));
+        assertEquals(IntentFlow.DirectsAttention.NEEDS_INPUT,new IntentFlow(snapshot).directsAttention("demo",true,null));
+        snapshot.put("directs",new JSONArray().put(idle));
+        assertEquals(IntentFlow.DirectsAttention.IDLE,new IntentFlow(snapshot).directsAttention("demo",true,null));
     }
 
     @Test public void intentMenuCountsOnlyProjectDraftsAndDoesNotCountAPagedSnapshot() throws Exception {

@@ -732,10 +732,10 @@ fn stateless_directs_navigation_attention() {
     assert_eq!(empty.attention(), Idle);
     assert_eq!(finished.attention(), Idle);
     for turn in [question, DirectTurn { phase: Some("waiting_input".into()), ..running }] {
-        assert_eq!(DirectsAttention::summarize([Working, turn.attention()]), NeedsInput);
+        assert_eq!(DirectsAttention::summarize([Working, turn.attention()]), WorkingNeedsInput);
     }
     assert_eq!(DirectTurn { phase: Some("waiting_input".into()), ..Default::default() }.attention(), Idle);
-    assert_eq!(DirectsAttention::summarize([Working, Idle]), Idle);
+    assert_eq!(DirectsAttention::summarize([Working, Idle]), Working);
     assert_eq!(DirectTurn { state: Some("accepted".into()), ..Default::default() }.attention(), Idle);
     assert_eq!(DirectTurn { no_turn: true, blocked: true, ..Default::default() }.attention(), Idle);
 }
@@ -774,7 +774,7 @@ fn stateless_working_directs_are_selected_individually_even_when_others_need_inp
         make(DirectTurn { state: Some("accepted".into()), online: false, ..Default::default() }),
     ];
     assert_eq!(working_directs(&turns).map(|d| d.id).collect::<Vec<_>>(), [turns[0].0.id, turns[1].0.id]);
-    assert_eq!(DirectsAttention::summarize(turns.iter().map(|(_, attention)| *attention)), DirectsAttention::NeedsInput);
+    assert_eq!(DirectsAttention::summarize(turns.iter().map(|(_, attention)| *attention)), DirectsAttention::WorkingNeedsInput);
 }
 
 const OVERVIEW_ACCEPTANCE_RANK: i32 = 3;

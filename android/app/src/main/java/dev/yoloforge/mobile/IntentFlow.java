@@ -682,7 +682,8 @@ final class IntentFlow {
         ?"engineer-prompt-queue-v1":"direct-prompt-queue-v1");}
 
     enum DirectsAttention {
-        IDLE(0,MUTED,""), WORKING(R.drawable.ic_gear_six,BLUE,"Arbeitende Sessions"),
+        IDLE(R.drawable.ic_gear_six,BLUE,"Leerlauf"), WORKING(R.drawable.ic_gear_six,BLUE,"Arbeitende Sessions"),
+        WORKING_NEEDS_INPUT(R.drawable.ic_gear_six,AMBER,"Eingabe nötig"),
         NEEDS_INPUT(R.drawable.ic_question,AMBER,"Eingabe nötig");
         final int icon,color;
         final String hint;
@@ -696,17 +697,19 @@ final class IntentFlow {
             return switch(field(navigation,"directs_attention")){
                 case "working" -> DirectsAttention.WORKING;
                 case "needs_input" -> DirectsAttention.NEEDS_INPUT;
+                case "working_needs_input" -> DirectsAttention.WORKING_NEEDS_INPUT;
                 default -> DirectsAttention.IDLE;
             };
         }
-        boolean any=false,allWorking=true;
+        boolean working=false,needsInput=false;
         for(JSONObject direct:list("directs")){
             if(!project.equals(field(direct,"project_id"))||!directOpen(direct)||direct.optBoolean("release_agent"))continue;
             var status=directActivity(direct,find("commands",field(direct,"current_command_id")),true,false,false);
-            if("Eingabe nötig".equals(status.label()))return DirectsAttention.NEEDS_INPUT;
-            any=true;allWorking&=status.working();
+            needsInput|="Eingabe nötig".equals(status.label());
+            working|=status.working();
         }
-        return any&&allWorking?DirectsAttention.WORKING:DirectsAttention.IDLE;
+        return working?(needsInput?DirectsAttention.WORKING_NEEDS_INPUT:DirectsAttention.WORKING)
+            :(needsInput?DirectsAttention.NEEDS_INPUT:DirectsAttention.IDLE);
     }
 
     DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){

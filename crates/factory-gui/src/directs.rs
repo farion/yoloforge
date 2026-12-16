@@ -64,7 +64,8 @@ pub(crate) fn navigation_indicator(s: &Snapshot, project: ProjectId, online: boo
     match attention {
         DirectsAttention::NeedsInput => Some(design::RowIndicator::Status(egui_phosphor::regular::QUESTION, AMBER, crate::tr!("Eingabe nötig"))),
         DirectsAttention::Working => Some(design::RowIndicator::Activity(BLUE, crate::tr!("Arbeitende Sessions"))),
-        DirectsAttention::Idle => None,
+        DirectsAttention::WorkingNeedsInput => Some(design::RowIndicator::Activity(AMBER, crate::tr!("Eingabe nötig"))),
+        DirectsAttention::Idle => Some(design::RowIndicator::Status(egui_phosphor::regular::GEAR_SIX, BLUE, crate::tr!("Leerlauf"))),
     }
 }
 
@@ -785,13 +786,22 @@ mod tests {
         let indicator = |s: &Snapshot| navigation_indicator(s, project, true, None);
         assert!(matches!(indicator(s), Some(design::RowIndicator::Activity(BLUE, _))));
         s.directs.push(Direct { id: CommandId::new(), current_command_id: None, ..manual });
-        assert!(indicator(s).is_none(), "An empty idle chat must not request attention");
+        assert!(matches!(indicator(s), Some(design::RowIndicator::Activity(BLUE, _))),
+            "An idle chat must not mask another chat's work");
         s.directs.pop();
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
         assert!(matches!(indicator(s), Some(design::RowIndicator::Status(_, AMBER, _))));
+        let mut other = s.commands[0].clone();
+        other.id = CommandId::new();
+        other.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        s.directs.push(Direct { id: CommandId::new(), current_command_id: Some(other.id), ..s.directs[0].clone() });
+        s.commands.push(other);
+        assert!(matches!(indicator(s), Some(design::RowIndicator::Activity(AMBER, _))));
+        s.directs.pop();
+        s.commands.pop();
         s.commands[0].state = CommandState::Succeeded;
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-        assert!(indicator(s).is_none(), "An idle completion must not request attention");
+        assert!(matches!(indicator(s), Some(design::RowIndicator::Status(_, BLUE, _))));
         assert!(navigation_indicator(s, project, false, None).is_none());
     }
 
