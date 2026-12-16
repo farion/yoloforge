@@ -259,6 +259,22 @@ public final class IntentFlowTest {
         assertEquals(IntentFlow.PhaseStatus.APPROVED,flow.phaseStatus(ticket,tabs.get(2),review,false,c->false));
         assertEquals(IntentFlow.PhaseStatus.WAITING_REVIEW,
             flow.phaseStatus(new JSONObject("{\"id\":\"other\"}"),tabs.get(2),review,true,c->false));
+
+        // Stale integration data cannot override the current Intent workflow.
+        progress.put("status","proposed").put("working",true);
+        for(String intentState:List.of("target_main_confirmed","waiting_acceptance")){
+            ticket.put("status",intentState);
+            assertEquals(IntentFlow.PhaseStatus.ACCEPTANCE,status.apply(3));
+            assertEquals(FactoryStyle.AMBER,status.apply(3).color);
+            assertEquals(R.drawable.ic_check_circle,status.apply(3).icon);
+        }
+        ticket.put("status","accepted");
+        assertEquals(IntentFlow.PhaseStatus.FINISHED,status.apply(3));
+        ticket.put("status","integration_queued");
+        assertEquals(IntentFlow.PhaseStatus.WAITING_INTEGRATION,status.apply(3));
+        progress.put("status","integrated").put("working",false);
+        ticket.put("status","target_main_pending");
+        assertEquals(IntentFlow.PhaseStatus.WORKING,status.apply(3));
     }
 
     @Test public void directTitleUsesTheRootSessionAcrossTurnsAndWithoutACommandRow() throws Exception {

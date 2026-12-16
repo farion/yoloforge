@@ -2676,7 +2676,7 @@ impl App {
                     let active = if role == "Integrator" { tab.showing_intent_integrator(Some(snapshot)) }
                         else { crate::project_agents::log_role(self, tab_index) == Some(key) };
                     let status = group.last().map_or_else(|| if role == "Integrator" {
-                        self.integration_tab_status(ticket.id).unwrap_or(design::RunTabStatus::Idle)
+                        self.integration_tab_status(ticket).unwrap_or(design::RunTabStatus::Idle)
                     } else { design::RunTabStatus::Idle }, |run|
                         self.run_tab_status(snapshot, ticket, run, &group));
                     let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
@@ -2758,11 +2758,25 @@ impl App {
         (choice, log)
     }
 
-    fn integration_tab_status(&self, ticket: TicketId) -> Option<design::RunTabStatus> {
+    pub(crate) fn integration_tab_status(&self, ticket: &Ticket) -> Option<design::RunTabStatus> {
         use design::RunTabStatus::*;
         use egui_phosphor::regular::{CHECK, WARNING};
         use factory_protocol::project_sync::IntegrationStatus;
-        let progress = &self.intent_integrations.get(&ticket)?.progress;
+        // The Intent owns the current workflow state. A separately polled
+        // integration receipt must not keep an accepted/queued Intent running.
+        use factory_core::TicketState::*;
+        if matches!(ticket.status, IntegrationQueued | IntegrationRetry | IntegrationCheckoutBlocked
+            | IntegrationCheckoutResume | TargetMainPending | TargetMainConfirmed | WaitingAcceptance
+            | Accepted | Done | MergerExhausted | LegacyFactoryConfirmed | Cancelled) {
+            let color = intent_pill_color(ticket.status);
+            return Some(if color == BLUE {
+                if self.online { Working(BLUE) } else { Idle }
+            } else {
+                let label = crate::model::intent_status_label(ticket.status);
+                Glyph(design::labeled_status_icon(label, color), color, label)
+            });
+        }
+        let progress = &self.intent_integrations.get(&ticket.id)?.progress;
         Some(if progress.status == IntegrationStatus::Integrated {
             Glyph(CHECK, GREEN, crate::tr!("Abgeschlossen"))
         } else if self.online && progress.working {
@@ -2786,7 +2800,7 @@ impl App {
             return Glyph(QUESTION, AMBER, status);
         }
         if matches!(stage, "Integrator" | "Git Merge") {
-            if let Some(status) = self.integration_tab_status(ticket.id) {
+            if let Some(status) = self.integration_tab_status(ticket) {
                 return status;
             }
         }

@@ -8406,6 +8406,19 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         assert!(queued.shapes.iter().any(|s| matches!(&s.shape,
             egui::Shape::Text(t) if t.galley.job.text == CLOCK && header.contains(t.pos)
                 && t.galley.job.sections[0].format.color == crate::app::PURPLE)));
+
+        // A delayed progress poll must not leave the Integrator blue while
+        // Overview and the Intent header already await acceptance.
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::TargetMainConfirmed;
+        let progress = &mut Arc::make_mut(app.intent_integrations.get_mut(&intent).unwrap()).progress;
+        progress.status = factory_protocol::project_sync::IntegrationStatus::Proposed;
+        progress.working = true;
+        let acceptance = draw(&mut app, 1.3, vec![]);
+        assert!(icon(&acceptance, "Integrator", crate::design::ACCEPTANCE_ICON, crate::app::AMBER));
+        assert!(gear(&acceptance, rect("Integrator")).is_none());
+        let status = app.top_tab_status(app.active_tab - 1);
+        assert_eq!((status.glyph, status.color, status.working),
+            (crate::design::ACCEPTANCE_ICON, crate::app::AMBER, false));
     }
 }
 

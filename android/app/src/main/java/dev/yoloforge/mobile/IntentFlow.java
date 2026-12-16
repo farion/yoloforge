@@ -437,6 +437,7 @@ final class IntentFlow {
     }
     enum PhaseStatus {
         WORKING(R.drawable.ic_gear_six,BLUE,R.string.phase_working),
+        ACCEPTANCE(R.drawable.ic_check_circle,AMBER,R.string.phase_acceptance),
         FINISHED(R.drawable.ic_check_circle,GREEN,R.string.phase_finished),
         APPROVED(R.drawable.ic_check_circle,GREEN,R.string.phase_approved),
         NOT_APPROVED(R.drawable.ic_x,RED,R.string.phase_not_approved),
@@ -476,6 +477,18 @@ final class IntentFlow {
         JSONObject context=child(snapshot,"_intent_context");
         if(!field(ticket,"id").equals(field(child(context,"intent"),"id")))context=null;
         if(tab.phase()==RunPhase.MERGER){
+            // Intent state takes precedence over separately polled integration data.
+            PhaseStatus intentStatus=field(ticket,"status").isEmpty()?null:switch(state(ticket)){
+                case TargetMainConfirmed,WaitingAcceptance -> PhaseStatus.ACCEPTANCE;
+                case Accepted,Done -> PhaseStatus.FINISHED;
+                case IntegrationQueued -> PhaseStatus.WAITING_INTEGRATION;
+                case IntegrationRetry,IntegrationCheckoutBlocked,IntegrationCheckoutResume,TargetMainPending ->
+                    online?PhaseStatus.WORKING:PhaseStatus.IDLE;
+                case MergerExhausted,LegacyFactoryConfirmed -> PhaseStatus.QUESTION;
+                case Cancelled -> PhaseStatus.IDLE;
+                default -> null;
+            };
+            if(intentStatus!=null)return intentStatus;
             JSONObject progress=child(child(context,"integration"),"progress");
             if(progress!=null){
                 if("integrated".equals(field(progress,"status")))return PhaseStatus.FINISHED;
