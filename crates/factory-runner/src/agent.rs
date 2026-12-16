@@ -195,6 +195,26 @@ async fn steer_followup(client: &OpenCodeClient, session: &str, request: Request
     Ok(())
 }
 
+// Queue admission is not execution. OpenCode can stop with queued input still
+// in its durable inbox (including across either process restarting). Only wake
+// an idle session, and only its oldest Factory user item; never interrupt a turn.
+async fn resume_followups(client: &OpenCodeClient, session: &str, waiting: usize) -> Result<bool> {
+    let inbox = client.session_items(session, "inbox").await?;
+    let Some(item) = inbox.as_array().unwrap().iter().find(|item|
+        item["type"] == "user" && item["id"].as_str()
+            .is_some_and(|id| id.starts_with("msg_factory_queue_"))) else { return Ok(false) };
+    if waiting == 0 && !client.active(session).await? {
+        let id = item["id"].as_str().unwrap();
+        // Repeat even for an already-steered item: its earlier wake may have
+        // been lost in a process restart. PATCH retains the immutable message ID.
+        if !client.steer_inbox_prompt(session, id).await? {
+            ensure!(client.message(session, id).await?.is_some_and(|m| m["type"] == "user"),
+                "Queued OpenCode prompt disappeared before automatic continuation");
+        }
+    }
+    Ok(true)
+}
+
 async fn process_steering(
     factory: &FactoryClient, registration: RegistrationId, record: &Record,
     client: &OpenCodeClient, session: &str,
@@ -1210,7 +1230,11 @@ async fn advance(
                 record.agent.as_mut().unwrap().queued_input_prompt = Some((next.input.request_id, prompt.clone()));
                 tokio::task::block_in_place(|| journal.save(record))?;
                 record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverFollowup);
-                deliver_followup(client, &session_id, &next, &prompt).await?;
+                if let Err(error) = deliver_followup(client, &session_id, &next, &prompt).await {
+                    record_idle_observation(journal, record, false)?;
+                    return Ok(progress(&command, AgentPhase::Running,
+                        format!("OpenCode-Zwischenprompt wird erneut zugestellt: {error:#}")));
+                }
                 record.agent.as_mut().unwrap().recovery=None;
                 record.agent.as_mut().unwrap().queued_prompt = Some((next.sequence, next.input.request_id));
                 record_idle_observation(journal, record, false)?;
@@ -1219,6 +1243,25 @@ async fn advance(
                 return Ok(progress(&command, AgentPhase::Running, "Follow-up admitted to the OpenCode queue"));
             }
             process_steering(factory, registration, record, client, &session_id).await;
+        }
+    }
+    if execution.queued_prompt.is_some() {
+        record.agent.as_mut().unwrap().recovery = Some(factory_protocol::AgentRecoveryAction::DeliverFollowup);
+        match resume_followups(client, &session_id, waiting).await {
+            Ok(true) => {
+                record.agent.as_mut().unwrap().recovery = None;
+                record_idle_observation(journal, record, false)?;
+                let summary = if waiting > 0 {
+                    format!("Zwischenprompt wartet auf {waiting} offene OpenCode-Fragen/Berechtigungen")
+                } else { "Zwischenprompt wird automatisch in derselben OpenCode-Session fortgesetzt".into() };
+                return Ok(progress(&command, AgentPhase::Running, summary));
+            }
+            Ok(false) => record.agent.as_mut().unwrap().recovery = None,
+            Err(error) => {
+                record_idle_observation(journal, record, false)?;
+                return Ok(progress(&command, AgentPhase::Running,
+                    format!("OpenCode-Zwischenprompt wird erneut zugestellt: {error:#}")));
+            }
         }
     }
     if manual_session && prompt_queued {
@@ -1744,6 +1787,169 @@ mod tests {
             Arc,
         },
     };
+
+    #[tokio::test]
+    async fn followup_factory_queue_fences_completion_and_reuses_the_saved_cursor() {
+        use axum::{http::StatusCode, routing::post};
+        let next = QueuedSessionPrompt { sequence: 17, input: factory_protocol::PromptSession {
+            request_id: RequestId::new(), prompt: "Arrived at turn completion".into(),
+            images: vec![], files: vec![],
+        }};
+        let expected = next.clone();
+        let fail = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let fail_request = fail.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        let app = Router::new().route("/v1/runners/{runner}/commands/{command}/prompt-queue",
+            post(move |Json(poll): Json<SessionPromptQueuePoll>| {
+                let expected = expected.clone();
+                let failed = fail_request.swap(false, Ordering::SeqCst);
+                observed.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if failed { return StatusCode::SERVICE_UNAVAILABLE.into_response(); }
+                    assert_eq!(poll.ownership_epoch, 1);
+                    assert!(poll.after == 0 || poll.after == expected.sequence);
+                    // This is the transaction boundary: an arrival before the
+                    // seal must be returned even when sealing was requested.
+                    Json(if poll.after == 0 { Some(expected) } else { None }).into_response()
+                }
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let factory = FactoryClient::new(&format!("http://{}", listener.local_addr().unwrap()), &"t".repeat(32)).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut record: Record = serde_json::from_value(json!({
+            "command": {
+                "id":CommandId::new(), "stream_id":StreamId::new(), "runner_id":RunnerId::new(),
+                "ownership_epoch":1, "kind":"run_agent", "state":"accepted", "created_unix_ms":1,
+                "agent_spec":{"prompt":"Original request", "manual_turn":true, "profile":ExecutionProfile::default()}
+            },
+            "ack_request":RequestId::new(), "result_request":RequestId::new(), "result":null, "reported":false,
+            "agent": {
+                "workspace":{"path":"/prepared","branch":"factory/test","base_commit":"a".repeat(40)},
+                "endpoint":"http://localhost", "session_attempted":true, "prompt_attempted":true
+            }
+        })).unwrap();
+        let registration = RegistrationId::new();
+        assert!(seal_followups(&factory, registration, &record).await.is_err(),
+            "A failed poll must not authorize completion");
+        assert!(!seal_followups(&factory, registration, &record).await.unwrap(),
+            "An accepted prompt racing with completion keeps the command alive");
+        let queued = poll_followup(&factory, registration, &record, false).await.unwrap().unwrap();
+        assert_eq!(queued.input.request_id, next.input.request_id, "Retry returns the same request");
+        record.agent.as_mut().unwrap().queued_prompt = Some((queued.sequence, queued.input.request_id));
+        // The serialized execution is the journal's restart state. Inbox
+        // delivery remains independently recoverable by the native wake test.
+        let restarted: Record = serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(poll_followup(&factory, registration, &restarted, false).await.unwrap().is_none());
+        assert!(seal_followups(&factory, registration, &restarted).await.unwrap());
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn followup_resumes_after_turn_end_and_restart_without_resubmitting() {
+        use axum::{extract::Path, http::StatusCode, routing::{get, patch}};
+        #[derive(Default)]
+        struct Native {
+            active: bool,
+            inbox: Vec<serde_json::Value>,
+            delivered: Vec<serde_json::Value>,
+            patches: usize,
+            fail_before: bool,
+            fail_after: bool,
+            deliver_race: bool,
+        }
+        let first = queued_prompt_message_id(RequestId::new());
+        let second = queued_prompt_message_id(RequestId::new());
+        let native = Arc::new(std::sync::Mutex::new(Native {
+            active: true,
+            inbox: vec![
+                json!({"id":"msg_unrelated","type":"user","delivery":"queue"}),
+                json!({"id":first,"type":"user","delivery":"queue"}),
+                json!({"id":second,"type":"user","delivery":"queue"}),
+            ],
+            ..Default::default()
+        }));
+        let app = Router::new()
+            .route("/api/session/active", get({
+                let native = native.clone();
+                move || { let active = native.lock().unwrap().active; async move {
+                    Json(json!({"data":if active { json!({"ses_test":{}}) } else { json!({}) }}))
+                }}
+            }))
+            .route("/api/session/ses_test/inbox", get({
+                let native = native.clone();
+                move || { let inbox = native.lock().unwrap().inbox.clone(); async move {
+                    Json(json!({"data":inbox}))
+                }}
+            }))
+            .route("/api/session/ses_test/message/{id}", get({
+                let native = native.clone();
+                move |Path(id): Path<String>| { let item = native.lock().unwrap().delivered.iter()
+                    .find(|m| m["id"] == id).cloned(); async move {
+                    match item {
+                        Some(item) => Json(json!({"data":item})).into_response(),
+                        None => StatusCode::NOT_FOUND.into_response(),
+                    }
+                }}
+            }))
+            .route("/api/session/ses_test/inbox/{id}", patch({
+                let native = native.clone();
+                move |Path(id): Path<String>, Json(body): Json<serde_json::Value>| async move {
+                    assert_eq!(body, json!({"delivery":"steer"}));
+                    let mut state = native.lock().unwrap();
+                    assert!(!state.active, "Normal Send must not steer an active turn");
+                    state.patches += 1;
+                    if std::mem::take(&mut state.fail_before) { return StatusCode::SERVICE_UNAVAILABLE; }
+                    let index = state.inbox.iter().position(|m| m["id"] == id).unwrap();
+                    if std::mem::take(&mut state.deliver_race) {
+                        let item = state.inbox.remove(index);
+                        state.delivered.push(item);
+                        return StatusCode::NOT_FOUND;
+                    }
+                    state.inbox[index]["delivery"] = json!("steer");
+                    if std::mem::take(&mut state.fail_after) { return StatusCode::SERVICE_UNAVAILABLE; }
+                    state.active = true;
+                    StatusCode::NO_CONTENT
+                }
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let registration = dir.path().join("registration.json");
+        std::fs::write(&registration, json!({"url":format!("http://{}", listener.local_addr().unwrap()),
+            "password":"test"}).to_string()).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = OpenCodeClient::from_registration(&registration).unwrap();
+        assert!(resume_followups(&client, "ses_test", 0).await.unwrap());
+        assert_eq!(native.lock().unwrap().patches, 0, "Queue during the running turn");
+        // The turn finishes after admission. The durable inbox, not a local
+        // notification or the last assistant response, drives the next step.
+        native.lock().unwrap().active = false;
+        assert!(resume_followups(&client, "ses_test", 1).await.unwrap());
+        assert_eq!(native.lock().unwrap().patches, 0, "Expose real forms without bypassing them");
+        native.lock().unwrap().fail_before = true;
+        assert!(resume_followups(&client, "ses_test", 0).await.is_err());
+        native.lock().unwrap().fail_after = true;
+        assert!(resume_followups(&client, "ses_test", 0).await.is_err());
+        drop(client);
+        let client = OpenCodeClient::from_registration(&registration).unwrap();
+        assert!(resume_followups(&client, "ses_test", 0).await.unwrap());
+        {
+            let mut state = native.lock().unwrap();
+            assert_eq!(state.patches, 3, "Retry both failed delivery and lost wake acknowledgement");
+            assert_eq!(state.inbox[1]["id"], first);
+            assert_eq!(state.inbox[2]["delivery"], "queue", "Do not promote later prompts");
+            let item = state.inbox.remove(1);
+            state.delivered.push(item);
+            state.active = false;
+            state.deliver_race = true;
+        }
+        assert!(resume_followups(&client, "ses_test", 0).await.unwrap(),
+            "Delivery between inbox read and PATCH is reconciled by the same message ID");
+        assert!(!resume_followups(&client, "ses_test", 0).await.unwrap());
+        assert_eq!(native.lock().unwrap().delivered.len(), 2);
+        server.abort();
+    }
 
     #[tokio::test]
     async fn followup_queues_by_default_and_only_explicit_steering_promotes_it() {

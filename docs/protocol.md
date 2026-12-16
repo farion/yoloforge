@@ -68,6 +68,29 @@ Factory-Eventlog. Fehlgeschlagene Quellreads ersetzen keine gespeicherten Daten.
 OpenCode-Antworten über 8 MiB werden verworfen; Abrufzeit und Kürzungsmarker
 machen Staleness beziehungsweise unvollständige Darstellung sichtbar.
 
+## Zwischenprompts über die Factory-Queue
+
+Desktop und Android verwenden dieselbe persistente Factory-Queue. Der Runner
+übergibt jeden Prompt mit einer aus der Request-ID abgeleiteten OpenCode-ID.
+Bei verlorener Zustellantwort prüft er Inbox und Nachrichtenhistorie vor einem
+erneuten POST; der Queue-Cursor wird erst nach bestätigter Übernahme gespeichert.
+
+Die Übernahme in die OpenCode-Inbox ist noch keine Verarbeitung: Ein mit
+`delivery=queue` angenommener Prompt kann beim Turn-Ende dort liegen bleiben.
+Der Runner prüft deshalb vor „Eingabe nötig“ und vor dem Abschluss die Inbox.
+Ist die Session inaktiv und keine Frage/Berechtigung offen, aktiviert er nur den
+ältesten Factory-Nutzerprompt mittels `PATCH .../inbox/{id}` mit `delivery=steer`.
+Ein laufender Turn wird nicht unterbrochen. Auch ein bereits umgestellter Prompt
+wird nach einem verlorenen Wake-up erneut aktiviert, immer unter derselben ID.
+Diese Prüfung läuft nach Runner-Neustart genauso; sie benötigt keine flüchtige
+Benachrichtigung und keine zusätzliche Zustandskopie in der Factory-Datenbank.
+
+Wartende Prompts halten den Auftrag aktiv. Offene Fragen/Berechtigungen und
+konkrete Zustellfehler stehen im Fortschritt; Zustellfehler werden beim nächsten
+Runner-Durchlauf automatisch erneut versucht. Factory-Admission und Queue-Seal
+sind transaktional serialisiert: Ein kurz vor Abschluss angenommener Prompt
+verhindert das Seal, ein späterer Prompt nutzt den vorhandenen Fortsetzungspfad.
+
 ## Projekt-Metadaten bearbeiten
 
 `PATCH /v1/projects/{id}` akzeptiert `{request_id, expected_revision, name?,
