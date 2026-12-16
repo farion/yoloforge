@@ -235,12 +235,14 @@ impl Store {
             .query_map(params![project.to_string(),integration],|r|r.get(0))?.collect::<pg::Result<Vec<_>>>()?)
     }
 
-    pub(crate) fn engineer_release_request(&self,project: ProjectId,definition: &releases::Definition)
+    pub(crate) fn engineer_release_request(&self,project: ProjectId,definition: &releases::Definition,
+        release_runner: RunnerId)
         -> Result<Option<releases::Start>> {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
         let id=db.query_row("SELECT c.id FROM release_agents a JOIN directs d ON d.id=a.direct_id
-            JOIN commands c ON c.stream_id=d.stream_id
+            JOIN commands c ON c.stream_id=d.stream_id OR EXISTS(
+                SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
             JOIN project_engineer_release_requests q ON q.command_id=c.id
             WHERE a.project_id=$1 AND c.state='succeeded' AND NOT q.configuration_blocked
             AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.id=c.id)
@@ -261,7 +263,9 @@ impl Store {
         };
         let result=Some(releases::Start {request_id:id.parse().map_err(|_|StoreError::Internal)?,
             script:definition.script.clone(),manifest_blob:definition.manifest_blob.clone(),
-            runner:definition.manifest.runner_selection.then_some(command.runner_id),attributes:values});
+            runner:definition.manifest.runner_selection.then_some(
+                if command.runner_id==super::factory_merger::actor() {release_runner} else {command.runner_id}),
+            attributes:values});
         db.commit()?;
         Ok(result)
     }

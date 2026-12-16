@@ -248,13 +248,13 @@ async fn dispatch_engineer_release(app: &App,runner: RunnerId) {
         .map(|o|o.checkout.project).collect::<Vec<_>>()).unwrap_or_default();
     for project in projects {
         let choices=available(&registry,&listeners,project);
-        let Some(definition)=choices.iter().find_map(|r|match &r.configuration {
-            Configuration::Ready(definition)=>Some(definition.clone()),_=>None,
+        let Some((release_runner,definition))=choices.iter().find_map(|r|match &r.configuration {
+            Configuration::Ready(definition)=>Some((r.id,definition.clone())),_=>None,
         }) else {continue;};
         let candidates=choices.into_iter().filter_map(|r|Some((listeners.get(&r.id)?.registration,r))).collect();
         let store=app.store.clone();
         let result=tokio::task::spawn_blocking(move || {
-            let Some(request)=store.engineer_release_request(project,&definition)? else {return Ok(None);};
+            let Some(request)=store.engineer_release_request(project,&definition,release_runner)? else {return Ok(None);};
             store.start_release(project,&request,candidates).map(Some)
         }).await;
         if let Ok(Ok(Some((release,Some((_,job))))))=result {

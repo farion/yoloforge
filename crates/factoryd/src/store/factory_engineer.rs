@@ -33,7 +33,10 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
                 params![previous.id.to_string(),direct.id.to_string()])?;
         }
         let requested = body.and_then(|body|body.selection.as_ref()).or(direct.selection.as_ref());
-        let model = requested.and_then(|selection| selection.model.clone())
+        let prior_model=if body.is_none_or(|body|body.selection.is_none()) {
+            direct.root_command_id.map(|root|session_options::model(tx,root)).transpose()?.flatten()
+        } else {None};
+        let model = prior_model.or_else(||requested.and_then(|selection| selection.model.clone()))
             .or(models::role_selection(tx,project.id,"implementer")?)
             .unwrap_or(factory_protocol::models::ModelSelection {
                 access_id:project.profile.provider_id.clone(),model_id:project.profile.model_id.clone(),
