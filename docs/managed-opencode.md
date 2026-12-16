@@ -242,6 +242,14 @@ Ein fehlgeschlagener Turn, fehlender Snapshot oder unbestätigter Tool-Empfang
 führt zu einem konkreten Intent-Blocker mit Wiederaufnahmeaktion.
 
 Die bestehende Kopfmenü-Aktion „An Factory übergeben“ bleibt erhalten.
+Explizite Chat-Aufträge legen über `factory_create_intent` nach Einzelbestätigung
+einen Intent an (`enqueue=true`: einreihen; `enqueue=false`: gespeicherter Draft).
+Die Bestätigung und die normale Task-Submission werden in derselben Transaktion
+gespeichert. `direct_intents` verknüpft Rückfrage und Intent über Fremdschlüssel.
+Chat-Reads projizieren daraus `ticket_id` und `stage` (`draft`/`queued`) im
+Frage-Payload; diese Felder werden nicht in den nativen Request zurückgeschrieben.
+Desktop und Android zeigen erst mit dieser gespeicherten Relation einen Öffnen-Link.
+
 `factory_propose_follow_up_intent` in Directs bleibt separat und erhält dadurch keine
 Übergaberechte.
 

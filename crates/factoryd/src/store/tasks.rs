@@ -789,7 +789,22 @@ impl Store {
             None => Fingerprint::Extended(submission),
         });
          let operation = direct.map(|(id,source,with_changes)|format!("direct.convert/{id}/{}/{with_changes}",source.map_or_else(||"none".into(), |id|id.to_string())));
-         let result = self.mutate_with_legacy(b.request_id,operation.as_deref().unwrap_or(if legacy { "task.save" } else if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,legacy_fingerprint.as_ref(),|tx|{
+          let result = self.mutate_with_legacy(b.request_id,operation.as_deref().unwrap_or(if legacy { "task.save" } else if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,legacy_fingerprint.as_ref(),|tx|
+              submit_in_transaction(tx, &submission, legacy, implementer, requested_mcps, direct));
+         if result.is_ok() {
+             self.wake_scheduler();
+         }
+         result
+     }
+ }
+
+// Chat approvals use the same submission path, atomically with the answer.
+pub(super) fn submit_in_transaction(
+    tx: &Transaction<'_>, submission: &SubmitTask, legacy: bool,
+    implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>,
+    direct: Option<(CommandId, Option<CommandId>, bool)>,
+) -> Result<Ticket> {
+    let b = &submission.task;
               let chat = direct.map(|(id,source,with_changes)| {
                   super::directs::validate_conversion(tx,id,b.project_id,source,with_changes)
               }).transpose()?;
@@ -889,12 +904,6 @@ impl Store {
              }
               if let Some((chat, snapshot)) = chat { super::directs::finish_conversion(tx,chat,&t,snapshot)?; }
             Ok(t)
-        });
-        if result.is_ok() {
-            self.wake_scheduler();
-        }
-        result
-    }
 }
 
 fn submission_state(draft: bool) -> (TicketState, &'static str) {

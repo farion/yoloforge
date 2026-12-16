@@ -5675,6 +5675,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 .collect(java.util.stream.Collectors.toList());
             updateQuestionTool(flow,open);
             open.removeIf(q->OpenCodeQuestion.from(q)!=null);
+            Set<String> intentSources=new HashSet<>(ConversationHistory.sources(flow,run,ticket,integrator));
+            intentSources.add(IntentFlow.field(run,"id"));
+            for(JSONObject q:ChatIntent.savedResults(full,flow.list("questions"),intentSources)){
+                open.removeIf(row->row.optString("id").equals(q.optString("id")));
+                open.add(q);
+            }
             String key=open.toString();
             if(!key.equals(questionKey)){
                 questionKey=key;questionDrafts.forEach(Runnable::run);inlineDrafts.removeAll(questionDrafts);questionDrafts.clear();questions.removeAllViews();
@@ -6612,6 +6618,23 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(payload==null)return;
         LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);fields.setPadding(dp(12),dp(10),dp(12),dp(10));
         fields.setBackground(fill(this,CELL,6));addControl(target,fields,true);
+        ChatIntent intent=ChatIntent.from(question);
+        if(intent!=null){
+            if(!intent.title().isEmpty())sectionLabel(fields,intent.title());
+            if(!intent.prompt().isEmpty())fields.addView(label(this,intent.prompt(),14,TEXT));
+            if(!intent.ticket().isEmpty()){
+                Button saved=FactoryStyle.button(this,getString(intent.savedLabel()),false);
+                fields.addView(saved);
+                saved.setOnClickListener(v->{
+                    JSONObject ticket=find("tickets",intent.ticket());
+                    if(ticket!=null)openIntentCard(ticket);
+                    else selectedContext(intent.ticket(),null,()->{
+                        JSONObject loaded=find("tickets",intent.ticket());if(loaded!=null)openIntentCard(loaded);
+                    });
+                });
+                return;
+            }
+        }
         sectionLabel(fields,payload.optString("title",payload.optString("action","Rückfrage")));
         String description=IntentFlow.field(payload,"description");if(!description.isEmpty())fields.addView(label(this,description,14,TEXT));
         String note=IntentFlow.field(question,"orchestration_note");if(!note.isEmpty())fields.addView(label(this,note,14,MUTED));
@@ -6624,7 +6647,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if("permission".equals(external.optString("kind"))){
             JSONArray resources=payload.optJSONArray("resources");if(resources!=null)for(int i=0;i<resources.length();i++)fields.addView(label(this,resources.optString(i),14,TEXT));
             for(String decision:Arrays.asList("once","reject")){
-                Button action=FactoryStyle.button(this,decision.equals("once")?"Einmal erlauben":"Ablehnen",false);
+                Button action=FactoryStyle.button(this,decision.equals("once")
+                    ?intent==null?"Einmal erlauben":getString(intent.action()):"Ablehnen",false);
                 fields.addView(action);action.setOnClickListener(v->permission(question,decision));
             }return;
         }

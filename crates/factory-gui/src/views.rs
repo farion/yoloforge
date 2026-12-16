@@ -3651,6 +3651,13 @@ impl App {
                     }
                 });
             }
+            let created = self.snapshot.as_ref().map(|s| s.questions.iter()
+                .filter(|q| q.external.kind == QuestionKind::Permission && self.tabs[index].has_question(s, q))
+                .filter_map(|q| factory_protocol::directs::DirectIntent::saved_result(&q.external))
+                .collect::<Vec<_>>()).unwrap_or_default();
+            for (ticket, draft) in created {
+                crate::directs::saved_intent_link(ui, self, ticket, draft);
+            }
             if let Some((label, color)) = integration_result {
                 conversation::transcript_text(ui, |ui| ui.colored_label(color, label));
             } else if let Some(integration) = &intent_integration {

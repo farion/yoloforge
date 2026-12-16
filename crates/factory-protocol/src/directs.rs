@@ -1,4 +1,5 @@
 use crate::models::ModelSelection;
+use crate::{SaveTask, SubmitTask};
 use factory_core::*;
 use serde::{Deserialize, Serialize};
 
@@ -156,11 +157,79 @@ pub struct DirectIntent {
 }
 
 impl DirectIntent {
+    pub fn native_request(question: &ExternalQuestion) -> ExternalQuestion {
+        let mut native = question.clone();
+        if Self::from_permission(question).is_some() {
+            if let Some(payload) = native.payload.as_object_mut() {
+                payload.remove("ticket_id");
+                payload.remove("stage");
+            }
+        }
+        native
+    }
+
+    /// Factory projects these existing payload fields from direct_intents and
+    /// the current ticket row; they are not part of the native request.
+    pub fn saved_result(question: &ExternalQuestion) -> Option<(TicketId, bool)> {
+        if question.kind != QuestionKind::Permission { return None; }
+        let draft = match question.payload["stage"].as_str()? {
+            "draft" => true,
+            "queued" => false,
+            _ => return None,
+        };
+        Some((question.payload["ticket_id"].as_str()?.parse().ok()?, draft))
+    }
+
+    pub fn submission(&self, project_id: ProjectId, request_id: RequestId) -> SubmitTask {
+        SubmitTask {
+            task: SaveTask {
+                request_id, project_id, id: None, expected_revision: Revision(0),
+                requested_session: None, prompt: self.prompt.clone(), images: vec![],
+            },
+            draft: !self.enqueue, files: vec![], runner_selection: None,
+            include_project_knowledge: None, grill_me: None, edit_token: None,
+        }
+    }
+
     pub fn from_permission(question: &ExternalQuestion) -> Option<Self> {
         if question.kind != QuestionKind::Permission || question.payload["action"] != INTENT_APPROVAL {
             return None;
         }
         serde_json::from_value(question.payload["metadata"]["direct_intent"].clone()).ok()
+    }
+}
+
+#[test]
+fn chat_creation_submits_a_saved_draft_or_enqueued_intent() {
+    let project = ProjectId::new();
+    for enqueue in [false, true] {
+        let intent = DirectIntent { title: "Suche verbessern".into(),
+            prompt: "Suche verbessern\n\nNach Datum sortieren.".into(), enqueue };
+        let request = RequestId::new();
+        let submission = intent.submission(project, request);
+        assert_eq!(submission.draft, !enqueue);
+        assert_eq!(submission.task.prompt, intent.prompt);
+        assert_eq!(submission.task.project_id, project);
+        assert_eq!(submission.task.request_id, request);
+        assert_eq!(submission.task.expected_revision, Revision(0));
+        assert!(submission.task.id.is_none());
+        assert!(submission.task.requested_session.is_none(), "the Direct must remain independent");
+    }
+}
+
+#[test]
+fn chat_saved_links_require_a_factory_result_not_merely_approval() {
+    let ticket = TicketId::new();
+    let mut question = ExternalQuestion { kind: QuestionKind::Permission, external_id: "chat".into(),
+        payload: serde_json::json!({"action":INTENT_APPROVAL,
+            "metadata":{"direct_intent":{"title":"Title","prompt":"Brief","enqueue":false}}}) };
+    assert!(DirectIntent::saved_result(&question).is_none());
+    let original = question.clone();
+    for (stage, draft) in [("draft", true), ("queued", false)] {
+        question.payload["ticket_id"] = serde_json::json!(ticket);
+        question.payload["stage"] = stage.into();
+        assert_eq!(DirectIntent::saved_result(&question), Some((ticket, draft)));
+        assert_eq!(DirectIntent::native_request(&question), original, "saved links cannot change native request identity");
     }
 }
 

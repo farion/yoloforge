@@ -2048,6 +2048,10 @@ impl App {
     }
 
     fn finish_open_intent(&mut self, id: TicketId, execution: Option<CommandId>, details: bool) -> bool {
+        if self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t| t.id == id && t.draft)) {
+            self.edit_task(id);
+            return true;
+        }
         if self.select_intent_tab(id, execution) {
             if details {
                 self.tabs[self.active_tab - 1].phase_log = Some("intent");

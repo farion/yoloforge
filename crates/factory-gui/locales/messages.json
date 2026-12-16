@@ -1,4 +1,6 @@
 {
+  "Entwurf gespeichert. Öffnen": ["Entwurf gespeichert. Öffnen", "Draft saved. Open"],
+  "Intent gespeichert und eingereiht. Öffnen": ["Intent gespeichert und eingereiht. Öffnen", "Intent saved and enqueued. Open"],
   "Claude-Integration aktiv": ["Claude-Integration aktiv", "Claude integration active"],
   "Freigabe gespeichert; gilt für künftig gestartete OpenCode-Prozesse": ["Freigabe gespeichert; gilt für künftig gestartete OpenCode-Prozesse", "Permission saved; applies to OpenCode processes started in the future"],
   "Gilt für künftig gestartete OpenCode-Prozesse; laufende Sessions bleiben unverändert": ["Gilt für künftig gestartete OpenCode-Prozesse; laufende Sessions bleiben unverändert", "Applies to OpenCode processes started in the future; running sessions remain unchanged"],
