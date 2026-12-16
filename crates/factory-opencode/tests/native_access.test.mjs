@@ -197,7 +197,7 @@ test("native scoped transforms cannot add unapproved models, credentials or affe
   scope.add({info:{id:"github-copilot",settings:{apiKey:"native-key"}},
     models:[nativeModel,{...nativeModel,id:"unapproved"}],sourceConnection:{id:"another-account"}})
   assert.equal(added.info.id,accessA)
-  assert.equal(added.info.settings.apiKey,false)
+  assert.equal(added.info.settings.apiKey,"")
   assert.equal(added.models.length,1)
   assert.equal(added.sourceConnection,undefined)
   scope.update("github-copilot",provider => {provider.integrationID="github-copilot"})
@@ -349,7 +349,7 @@ test("native model registration preserves limits, freeform tools, variants and W
   assert.deepEqual(model.variants, nativeModel.variants)
   assert.equal(model.settings.transport, "websocket")
   assert.equal(model.settings.encoding, "zstd")
-  assert.equal(model.settings.apiKey, false)
+  assert.equal(model.settings.apiKey, "")
   assert.ok(!JSON.stringify(registered).includes("model-gateway"))
   f.cleanup()
 })

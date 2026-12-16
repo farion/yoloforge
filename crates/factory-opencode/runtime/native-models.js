@@ -10,13 +10,16 @@ export function nativeDefinition(access, value) {
     // OpenAI account. Only the bound dispatch hook supplies authorization.
     integrationID: access.id,
     activation: "enabled",
-    settings: { ...provider.settings, apiKey: false },
+    // The pinned compatibility loader turns boolean apiKey values into
+    // undefined. An enabled provider with an empty key uses native keyless
+    // dispatch; only our account-bound hook supplies authorization.
+    settings: { ...provider.settings, apiKey: "" },
   }, models: value.models.filter(model => allowed.has(model.id)).map(model => ({
     ...structuredClone(model), providerID: access.id, canonical: model.canonical ?? canonical,
     // Wait for native /api/show discovery rather than starting an intent with
     // a fabricated tool capability or context window for a local model.
     ...canonical === "ollama" ? {enabled:false} : {},
-    settings: { ...model.settings, apiKey: false },
+    settings: { ...model.settings, apiKey: "" },
   })) }
 }
 

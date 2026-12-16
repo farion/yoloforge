@@ -8,13 +8,13 @@ export function scopedProviderEditor(editor, access, canonical) {
   const models = {
     set: (_, values) => editor.models.set(access.id, values
       .filter(model => access.models.includes(model.id))
-      .map(model => ({...model,providerID:access.id,settings:{...model.settings,apiKey:false}}))),
+      .map(model => ({...model,providerID:access.id,settings:{...model.settings,apiKey:""}}))),
     update: (_, id, update) => {
       if (!access.models.includes(id)) return
       editor.models.update(access.id,id,draft => {
         update(draft)
         draft.providerID = access.id
-        draft.settings = {...draft.settings,apiKey:false}
+        draft.settings = {...draft.settings,apiKey:""}
       })
     },
     remove: (_, id) => editor.models.remove(access.id,id),
@@ -24,17 +24,17 @@ export function scopedProviderEditor(editor, access, canonical) {
     get: id => id === canonical ? record(editor.get(access.id)) : undefined,
     add: definition => editor.add({
       info: {...definition.info,id:access.id,integrationID:access.id,canonical,
-        activation:"enabled",settings:{...definition.info.settings,apiKey:false}},
+        activation:"enabled",settings:{...definition.info.settings,apiKey:""}},
       models: definition.models.filter(model => access.models.includes(model.id))
         .map(model => ({...model,providerID:access.id,
-          settings:{...model.settings,apiKey:false}})),
+          settings:{...model.settings,apiKey:""}})),
       // Delegated connections are deliberately not persisted/activated locally.
     }),
     update: (_, update) => editor.update(access.id,draft => {
       update(draft)
       draft.id = access.id
       draft.integrationID = access.id
-      draft.settings = {...draft.settings,apiKey:false}
+      draft.settings = {...draft.settings,apiKey:""}
     }),
     remove: () => editor.remove(access.id),
     models,

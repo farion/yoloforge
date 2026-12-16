@@ -629,7 +629,7 @@ mod tests {
             let config=model_configuration(&profile,"https://factory.example",None).unwrap();
             let native=&config["providers"][&provider_id];
             assert_eq!(native["canonical"],factory_opencode::native_access::integration(&provider_id).unwrap());
-            assert_eq!(native["settings"]["apiKey"],false);
+            assert_eq!(native["settings"]["apiKey"],"");
             assert!(native["settings"].get("baseURL").is_none());
             assert_eq!(native["models"]["native-model"],serde_json::json!({}));
             assert!(!config.to_string().contains("model-gateway"));
@@ -642,7 +642,7 @@ mod tests {
             start_command:String::new(),test_command:String::new(),
             provider_id:format!("factory-openai-{}",RequestId::new()),model_id:"gpt-6.2-sol".into()};
         let config=model_configuration(&profile,"http://127.0.0.1:7432",None).unwrap();
-        assert_eq!(config["providers"][&profile.provider_id]["settings"]["apiKey"],false);
+        assert_eq!(config["providers"][&profile.provider_id]["settings"]["apiKey"],"");
         assert!(config["providers"][&profile.provider_id]["settings"].get("baseURL").is_none());
         assert_eq!(config["providers"][&profile.provider_id]["canonical"],"openai");
         assert_eq!(config["providers"][&profile.provider_id]["package"],"@opencode/ai/providers/openai/responses");

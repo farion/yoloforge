@@ -27,7 +27,8 @@ pub fn provider_for_access(id: &str, name: &str, models: impl IntoIterator<Item 
         _ => "@opencode/ai/providers/openai-compatible",
     };
     json!({"name":name,"canonical":canonical,"package":package,
-        "settings":{"apiKey":false},
+        "activation":"enabled",
+        "settings":{"apiKey":""},
         "models":models.into_iter().map(|id|(id,json!({}))).collect::<serde_json::Map<_,_>>()})
 }
 
@@ -103,7 +104,7 @@ mod tests {
             assert_eq!(integration(&id),Some(canonical));
             let config = provider_for_access(&id,"Account",["native-model".into()]);
             assert_eq!(config["canonical"],canonical);
-            assert_eq!(config["settings"]["apiKey"],false);
+            assert_eq!(config["settings"]["apiKey"],"");
             assert!(config["settings"].get("baseURL").is_none());
             assert_eq!(config["models"]["native-model"],json!({}));
             let directory = tempfile::tempdir().unwrap();
@@ -126,7 +127,7 @@ mod tests {
         assert_eq!(value["canonical"],"openai");
         assert_eq!(value["package"],"@opencode/ai/providers/openai/responses");
         assert!(value["settings"].get("baseURL").is_none());
-        assert_eq!(value["settings"]["apiKey"],false);
+        assert_eq!(value["settings"]["apiKey"],"");
         assert_eq!(value["models"]["gpt-6.2-sol"],json!({}));
         let directory = tempfile::tempdir().unwrap();
         let mut config = json!({"providers":{id:value}});

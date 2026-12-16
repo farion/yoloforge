@@ -68,7 +68,7 @@ export function nativePlugin(mode) {
         const known = new Map([...template?.models.values() ?? [],...available].map(model => [model.id,model]))
         const info = structuredClone(template?.provider ?? {id:providerID,name:providerID,activation:"enabled"})
         info.package ||= packages[providerID]
-        info.settings = {...info.settings,apiKey:false,...endpoint ? {baseURL:endpoint} : {}}
+        info.settings = {...info.settings,apiKey:"",...endpoint ? {baseURL:endpoint} : {}}
         if (providerID === "github-copilot") info.settings.baseURL = copilotBaseURL(credential?.metadata)
         const module = await import(packages[providerID])
         // Resolve native default endpoints instead of maintaining another URL table.
@@ -78,7 +78,7 @@ export function nativePlugin(mode) {
           id,providerID,
           package:known.get(id)?.package ?? info.package,
           settings:{...info.settings,...known.get(id)?.settings,
-            ...endpoint ? {baseURL:endpoint} : {},apiKey:false},
+            ...endpoint ? {baseURL:endpoint} : {},apiKey:""},
           headers:{...info.headers,...known.get(id)?.headers},
         }))
         if (providerID === "litellm" && endpoint) {
