@@ -48,6 +48,11 @@ async fn archive_execution(store: &Store, client: &OpenCodeClient, execution: &E
 /// HTTP failure. OpenCode also deduplicates admission by this same ID.
 async fn deliver_missing(client: &OpenCodeClient, session: &str, message: &str,
     prompt: &str, queue: bool) -> Result<bool> {
+    deliver_missing_input(client,session,message,prompt,queue,&[],&[]).await
+}
+
+async fn deliver_missing_input(client: &OpenCodeClient, session: &str, message: &str,
+    prompt: &str, queue: bool, images: &[PromptImage], files: &[PromptFile]) -> Result<bool> {
     let projected=client.message(session,message).await?;
     let inbox=client.session_items(session,"inbox").await?;
     let pending=inbox.as_array().context("Invalid Merger inbox")?.iter().find(|item|item["id"]==message);
@@ -56,8 +61,8 @@ async fn deliver_missing(client: &OpenCodeClient, session: &str, message: &str,
         return Ok(true);
     }
     if client.active(session).await? {return Ok(false);}
-    if queue {client.queue_prompt_with_files(session,message,prompt,&[],&[]).await?;}
-    else {client.prompt(session,message,prompt).await?;}
+    if queue {client.queue_prompt_with_files(session,message,prompt,images,files).await?;}
+    else {client.prompt_with_files(session,message,prompt,images,files).await?;}
     Ok(true)
 }
 

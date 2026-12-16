@@ -39,6 +39,15 @@ struct Keys {
 }
 
 impl Gateway {
+    /// Command-scoped native Factory access; no fake Runner is registered.
+    pub fn factory_lease(&self, store: &store::Store, command: CommandId, id: &str)
+        -> store::Result<RemoteMcpLease> {
+        let actor=store::factory_merger::actor();
+        store.remote_for_command(actor,command,id)?;
+        let path=path_for(actor,command,id);
+        Ok(RemoteMcpLease {token:self.token(&path,RegistrationId(actor.0)),path})
+    }
+
     pub fn open(path: &FsPath, must_exist: bool) -> anyhow::Result<Self> {
         let rng = SystemRandom::new();
         let key = private_key(path, must_exist, "Remote MCP")?;
@@ -465,14 +474,16 @@ pub(super) async fn relay(
     else {
         return denied();
     };
-    let active = app
+    let active = if runner==store::factory_merger::actor() {
+        Some(RegistrationId(runner.0))
+    } else { app
         .registry
         .read()
         .await
         .entries
         .get(&runner)
         .filter(|e| e.connection() != ConnectionState::Unreachable)
-        .map(|e| e.registration);
+        .map(|e| e.registration) };
     if !active.is_some_and(|registration| {
         bool::from(
             token

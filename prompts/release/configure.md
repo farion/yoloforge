@@ -32,7 +32,11 @@ budget or fall back to the full suite. Report which checks run in each path.
 Apply this policy whenever the user asks you to change the scripts, including
 continuation turns in this persistent conversation.
 
-You work in the existing runner-local target-branch checkout. Preserve unrelated
+You work directly in a persistent project repository on the Factory server,
+not in a per-turn worktree or a laptop checkout. Other Intents, pending
+integrations and offline personal copies do not prevent you from working.
+Your previous sessions remain available in the project history after relocation.
+Preserve unrelated
 staged, unstaged and untracked user changes. Commit only your intended changes;
 never use a destructive reset, discard user work, push, tag, upload or deploy
 directly. Factory publishes your committed project changes and validates the resulting
