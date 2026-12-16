@@ -158,6 +158,11 @@ def verify_java():
 final class CheckIntentStates {
     public static void main(String[] args) throws java.io.UnsupportedEncodingException {
         java.io.PrintStream output = new java.io.PrintStream(System.out, true, "UTF-8");
+        IntentState queued = IntentState.IntegrationQueued;
+        if (!queued.de.equals("Wartet auf Integration")
+                || !queued.en.equals("Waiting for integration")
+                || !queued.pillStatus().equals("technical"))
+            throw new AssertionError("Integration queue must retain waiting labels and purple status");
         for(IntentState state:IntentState.values()) {
             if(IntentState.parse(state.code)!=state) throw new AssertionError();
             output.println(String.join("\\t",state.code,state.name(),state.lifecycle,

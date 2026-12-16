@@ -1104,8 +1104,8 @@ mod tests {
         ticket.routing_note=INTEGRATION_WAITING_NOTE.into();
         ticket.status = TicketState::IntegrationQueued;
         for runner in &mut snapshot.runners {runner.connection=ConnectionState::Unreachable;}
-        assert_eq!(crate::model::task_display_status(snapshot,&ticket),crate::tr!("Reintegrieren"));
-        assert_eq!(crate::overview::intent_status_label(snapshot,&ticket),crate::tr!("Reintegrieren"));
+        assert_eq!(crate::model::task_display_status(snapshot,&ticket),crate::tr!("Wartet auf Integration"));
+        assert_eq!(crate::overview::intent_status_label(snapshot,&ticket),crate::tr!("Wartet auf Integration"));
     }
 
     fn fixture() -> App {

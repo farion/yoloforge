@@ -92,7 +92,7 @@ ist sein Icon gelb und animiert nicht.
 | `validation_manual_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung | technical |
 | `validation_blocked` | Validierung blockiert | Validation blocked | Validierung | error |
 | `validation_exhausted` | Nacharbeit benötigt Entscheidung | Rework needs a decision | Validierung | user |
-| `integration_queued` | Reintegrieren | Reintegrating | Validierung | technical |
+| `integration_queued` | Wartet auf Integration | Waiting for integration | Validierung | technical |
 | `integration_retry` | Integration wird erneut versucht | Retrying integration | Validierung | working |
 | `integration_checkout_blocked` | Integrator wird fortgesetzt | Resuming Integrator | Validierung | working |
 | `integration_checkout_resume` | Git-Übernahme wird fortgesetzt | Resuming Git delivery | Validierung | working |

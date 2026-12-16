@@ -355,7 +355,7 @@
   "Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; automatischer Wiederholungsversuch folgt.": ["Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; automatischer Wiederholungsversuch folgt.", "Git integration failed. Check Factory logs and Git storage; an automatic retry follows."],
   "Projekt pausiert. Im Projektmenü die Verarbeitung fortsetzen.": ["Projekt pausiert. Im Projektmenü die Verarbeitung fortsetzen.", "Project paused. Resume processing in the project menu."],
   "Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot.": ["Der Integrator wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot.", "The Integrator is waiting for its workspace or an available merge slot."],
-  "Reintegrieren": ["Reintegrieren", "Reintegrating"],
+  "Wartet auf Integration": ["Wartet auf Integration", "Waiting for integration"],
   "Synchronisieren": ["Synchronisieren", "Synchronizing"],
   "Warte auf Sync": ["Warte auf Sync", "Waiting for sync"],
   "Warte auf Sync · GUI offline": ["Warte auf Sync · GUI offline", "Waiting for sync · GUI offline"],

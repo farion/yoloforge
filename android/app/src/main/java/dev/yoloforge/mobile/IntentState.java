@@ -53,7 +53,7 @@ enum IntentState {
     ValidationManualQueued("validation_manual_queued","validating","Validation","Wartet auf Reviewer","Waiting for Reviewer","manual,cancel",false,"warning","technical",2,false,-1),
     ValidationBlocked("validation_blocked","recovery_queued","Validation","Validierung blockiert","Validation blocked","prompt,manual,validate,approve,cancel",true,"error","error",2,false,2),
     ValidationExhausted("validation_exhausted","recovery_queued","Validation","Nacharbeit benötigt Entscheidung","Rework needs a decision","prompt,manual,validate,approve,cancel",true,"error","user",2,false,2),
-    IntegrationQueued("integration_queued","in_progress","Validation","Reintegrieren","Reintegrating","cancel",false,"info","technical",3,false,-1),
+    IntegrationQueued("integration_queued","in_progress","Validation","Wartet auf Integration","Waiting for integration","cancel",false,"info","technical",3,false,-1),
     IntegrationRetry("integration_retry","in_progress","Validation","Integration wird erneut versucht","Retrying integration","retry,cancel",false,"info","working",3,false,-1),
     IntegrationCheckoutBlocked("integration_checkout_blocked","in_progress","Validation","Integrator wird fortgesetzt","Resuming Integrator","cancel",false,"warning","working",3,false,-1),
     IntegrationCheckoutResume("integration_checkout_resume","in_progress","Validation","Git-Übernahme wird fortgesetzt","Resuming Git delivery","cancel",false,"info","working",3,true,-1),

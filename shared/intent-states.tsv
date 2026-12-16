@@ -74,7 +74,7 @@ snapshot_retry	SnapshotRetry	InProgress	Validation	Review-Snapshot wird erneut g
 validation_manual_queued	ValidationManualQueued	Validating	Validation	Wartet auf Reviewer	Waiting for Reviewer	manual,cancel
 validation_blocked	ValidationBlocked	RecoveryQueued	Validation	Validierung blockiert	Validation blocked	prompt,manual,validate,approve,cancel
 validation_exhausted	ValidationExhausted	RecoveryQueued	Validation	Nacharbeit benötigt Entscheidung	Rework needs a decision	prompt,manual,validate,approve,cancel
-integration_queued	IntegrationQueued	InProgress	Validation	Reintegrieren	Reintegrating	cancel
+integration_queued	IntegrationQueued	InProgress	Validation	Wartet auf Integration	Waiting for integration	cancel
 integration_retry	IntegrationRetry	InProgress	Validation	Integration wird erneut versucht	Retrying integration	retry,cancel
 integration_checkout_blocked	IntegrationCheckoutBlocked	InProgress	Validation	Integrator wird fortgesetzt	Resuming Integrator	cancel
 integration_checkout_resume	IntegrationCheckoutResume	InProgress	Validation	Git-Übernahme wird fortgesetzt	Resuming Git delivery	cancel

@@ -530,7 +530,7 @@ sofort anstoßen. Er umfasst neue, nicht ignorierte Dateien und Löschungen.
 Es gibt keine
 Einzelauswahl pro Commit und kein automatisches Stash, Reset oder Verwerfen.
 
-Nach dem Review zeigen Intents bis zur Integration **Reintegrieren** in Liste
+Nach dem Review zeigen Intents bis zur Integration **Wartet auf Integration** in Liste
 und Overview. Sie sind erledigt, sobald ihr Ergebnis im Factory-Stand liegt;
 offline Targets verzögern den Abschluss nicht. Laufende Integrationen und
 Target-Abgleiche sind auch am Menüpunkt Synchronisierung als blaues, drehendes

@@ -33108,8 +33108,8 @@
             "code": "integration_queued",
             "overview": "Validation",
             "labels": {
-              "de": "Reintegrieren",
-              "en": "Reintegrating"
+              "de": "Wartet auf Integration",
+              "en": "Waiting for integration"
             },
             "actions": [
               "cancel"
