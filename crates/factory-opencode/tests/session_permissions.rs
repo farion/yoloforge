@@ -18,6 +18,34 @@ struct NativeSession {
     missing: bool,
 }
 
+#[tokio::test]
+async fn cancel_inbox_prompt_only_removes_the_exact_pending_item() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let router = Router::new().route("/api/session/{session}/inbox/{message}", axum::routing::delete({
+        let requests = requests.clone();
+        move |Path((session, message)): Path<(String, String)>, headers: HeaderMap| {
+            let requests = requests.clone();
+            async move {
+                assert_eq!(headers["authorization"], "Basic b3BlbmNvZGU6dGVzdA==");
+                requests.lock().unwrap().push((session, message));
+                StatusCode::NO_CONTENT
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let registration = directory.path().join("registration.json");
+    std::fs::write(&registration, json!({
+        "url":format!("http://{}", listener.local_addr().unwrap()),"password":"test",
+    }).to_string()).unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = OpenCodeClient::from_registration(&registration).unwrap();
+    client.cancel_inbox_prompt("ses_test", "msg_failed").await.unwrap();
+    assert!(client.cancel_inbox_prompt("ses_test", "../another").await.is_err());
+    assert_eq!(*requests.lock().unwrap(), vec![("ses_test".to_owned(), "msg_failed".to_owned())]);
+    server.abort();
+}
+
 async fn read(
     State(state): State<NativeSession>,
     Path(id): Path<String>,

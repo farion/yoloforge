@@ -810,7 +810,21 @@ mod tests {
         let _ = draw(&mut app, crate::tests::click_events(confirm.center()));
         let deletion = app.settings.pending.iter().find(|r| r.method == "DELETE").unwrap();
         assert_eq!(deletion.path, format!("/v1/directs/{}", created.id));
+        let first_key = deletion.body["request_id"].clone();
         let deletion = deletion.id;
+        let reason = "Warte, bis der laufende OpenCode-Turn beendet ist.";
+        app.backend.emit_for_test(crate::backend::Event::Request(deletion, Err(crate::backend::Failure {
+            message: reason.into(), uncertain: false,
+        })));
+        app.receive();
+        assert!(app.notices.iter().any(|notice| notice.0 == reason && notice.2 == crate::app::ToastKind::Error));
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        assert!(matches!(app.dialog, Some(Dialog::Form(ref form)) if form.request.is_none()));
+        let confirm = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-direct-delete-confirm"))).unwrap();
+        let _ = draw(&mut app, crate::tests::click_events(confirm.center()));
+        let retry = app.settings.pending.iter().find(|r| r.method == "DELETE").unwrap();
+        assert_ne!(retry.body["request_id"], first_key);
+        let deletion = retry.id;
         app.backend.emit_for_test(crate::backend::Event::Request(deletion, Ok(json!(created))));
         app.receive();
         assert!(app.tabs.iter().all(|tab| tab.direct_id != Some(created.id)));

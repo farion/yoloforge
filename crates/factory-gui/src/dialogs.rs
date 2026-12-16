@@ -4144,6 +4144,12 @@ impl FormDialog {
         let direct_delete = self.method == "DELETE" && self.path.starts_with("/v1/directs/");
         let rejected = self.request.is_some_and(|id| app.responses.get(&id)
             .is_some_and(|r| r.as_ref().is_err_and(|error| !error.uncertain)));
+        if rejected && (direct_delete || self.direct_archive_target().is_some()) {
+            // A definite rejection is not an in-flight write. Keep the dialog
+            // usable; a deliberate retry needs a fresh idempotency key.
+            self.request = None;
+            self.body["request_id"] = json!(RequestId::new());
+        }
         let capability = if self.path.ends_with("/action") { Some(INTENT_ACTION_CAPABILITY) }
             else if self.method != "DELETE" { None }
             else if direct_delete { Some(factory_protocol::directs::DELETE_CAPABILITY) }
