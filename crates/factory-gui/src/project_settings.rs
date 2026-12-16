@@ -1264,7 +1264,7 @@ mod tests {
                 assert_eq!(text.iter().filter(|label| *label == crate::tr!("Speichern")).count(), 1);
                 assert_eq!(text.iter().filter(|label| *label == crate::tr!("Abbrechen")).count(), 1);
                 assert!(text.iter().any(|label| label == crate::tr!("Wert hinzufügen")));
-                assert!(text.iter().any(|label| label == crate::tr!("Hinzufügen")));
+                assert!(text.iter().any(|label| label == egui_phosphor::regular::PLUS));
                 assert!(text.iter().any(|label| label.contains("A–Z")));
                 assert!((value.left() - body.left()).abs() < 2.0);
                 assert!((value.right() - body.right()).abs() < 2.0, "{value:?} {body:?}");
@@ -1309,7 +1309,7 @@ mod tests {
                 let cancel: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-values-cancel"))).unwrap();
                 render(crate::tests::click_events(cancel.center()));
                 let text = render(vec![]);
-                assert!(text.iter().any(|label| label == crate::tr!("Hinzufügen")));
+                assert!(text.iter().any(|label| label == egui_phosphor::regular::PLUS));
                 assert!(!text.iter().any(|label| label == crate::tr!("Speichern")));
                 if fits {
                     for (button, title) in [
