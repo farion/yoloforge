@@ -53,7 +53,7 @@ impl Store {
         )?;
         if blocked {
             return Err(StoreError::Invalid(
-                "Runner hat laufende oder ungeklärte Aufträge; Neustart nicht sicher",
+                "Runner führt Aufträge aus, wartet auf Eingaben oder beendet eine Runtime; Neustart ist derzeit gesperrt",
             ));
         }
         tx.execute("INSERT INTO runner_restart_holds(runner_id,request_id,expires_ms) VALUES($1,$2,$3)
