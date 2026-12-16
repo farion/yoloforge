@@ -282,12 +282,16 @@ def check_commit(commit, scopes, target, env, *, release_build=False):
         return status
 
 
-def main():
+def configure_output():
     # Windows redirected streams otherwise use cp1252 and can crash while
     # printing Unicode test diagnostics, hiding the actual failing assertion.
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
+def main():
+    configure_output()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quick-worker", action="store_true", help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()

@@ -14,6 +14,14 @@ spec.loader.exec_module(preflight)
 
 
 class PreflightTests(unittest.TestCase):
+    def test_windows_output_preserves_unicode_diagnostics(self):
+        data = io.BytesIO()
+        stream = io.TextIOWrapper(data, encoding="cp1252")
+        with patch("sys.stdout", stream), patch("sys.stderr", io.StringIO()):
+            preflight.configure_output()
+            print("Projekt 界 – Überlege …", flush=True)
+        self.assertEqual(data.getvalue().decode("utf-8"), "Projekt 界 – Überlege …\n")
+
     def test_android_preflight_checks_the_release_signing_configuration(self):
         self.assertIn(
             (False, [preflight.sys.executable, "scripts/check-android-signing.py"]),
