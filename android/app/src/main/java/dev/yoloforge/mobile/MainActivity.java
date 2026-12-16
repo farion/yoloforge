@@ -677,6 +677,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         overviewIndicator(flow,overviewRow);
         LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_robot,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
         actionAvailability(agentsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Agenten");
+        LinearLayout usageRow=navigationRow(rows,R.drawable.ic_chart_line,"Verbrauch",false,0,BLUE,()->projectUsage(project));
+        actionAvailability(usageRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Verbrauch");
         if(project!=null){
             agentsMenuBadge=pill(this,"",BLUE);
             agentsMenuBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -975,6 +977,24 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             toast("Projekte konnten nicht geladen werden.");button("Erneut versuchen",()->projectPage(before));}});}});
     }
     private static String projectPath(JSONObject project){return "/v1/projects/"+project.optString("id");}
+    private void projectUsage(JSONObject project){
+        if(project==null)return;
+        closeFlyout();
+        screen("Verbrauch - "+project.optString("name"),this::returnToProjectMenu,project);
+        int started=generation;
+        TextView status=label(this,"Verbrauch wird geladen …",14,MUTED);
+        page.addView(status);
+        background(()->{
+            ProjectUsage.Read result=ProjectUsage.read(path->api().request("GET",path,null),
+                project.optString("id"),project.optLong("created_unix_ms"),java.time.LocalDate.now());
+            ui(()->{
+                if(generation!=started)return;
+                status.setText(result.error()==null?result.summary().text():result.error());
+                status.setTextColor(result.error()==null?TEXT:RED);
+                button("Neu laden",()->projectUsage(project));
+            });
+        });
+    }
     private void loadProjectDetail(JSONObject project,java.util.function.Consumer<JSONObject> render){
         screen("Projekt laden",this::showSection,null);int started=generation;
         background(()->{try{

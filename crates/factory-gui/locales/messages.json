@@ -1864,13 +1864,13 @@
     "Bildvorschau überschreitet die maximale Texturgröße des Geräts.",
     "Image preview exceeds the device's maximum texture size."
   ],
-  "Verbrauch konnte nicht geladen werden.": [
-    "Verbrauch konnte nicht geladen werden.",
-    "Could not load usage."
+  "Verbrauch konnte nicht geladen werden: {}": [
+    "Verbrauch konnte nicht geladen werden: {}",
+    "Could not load usage: {}"
   ],
-  "Keine Verbrauchsdaten verfügbar.": [
-    "Keine Verbrauchsdaten verfügbar.",
-    "No usage data available."
+  "Verbrauch konnte nicht ausgewertet werden: {}": [
+    "Verbrauch konnte nicht ausgewertet werden: {}",
+    "Could not evaluate usage: {}"
   ],
   "Noch kein Tokenverbrauch erfasst.": [
     "Noch kein Tokenverbrauch erfasst.",

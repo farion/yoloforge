@@ -1067,15 +1067,21 @@ impl Dialog {
                                     .map(|p| p.created_unix_ms);
                                 project_usage_summary(ui, &report, created, chrono::Local::now().date_naive());
                             }
-                            Err(_) => usage_load_failed(ui, app, modal_id),
+                            Err(error) => usage_load_failed(ui, &crate::tr!("Verbrauch konnte nicht ausgewertet werden: {}", error)),
                         },
-                        Some(Err(_)) => usage_load_failed(ui, app, modal_id),
+                        Some(Err(error)) => usage_load_failed(ui, &crate::tr!("Verbrauch konnte nicht geladen werden: {}", error.message)),
                         None => {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label(crate::tr!("Verbrauch wird geladen …"));
                             });
                         }
+                    }
+                    if ui.add_enabled(app.responses.contains_key(request),egui::Button::new(crate::tr!("Neu laden"))).clicked() {
+                        *request=app.next_request;
+                        app.next_request+=1;
+                        app.in_flight.insert(*request);
+                        app.backend.request(*request,"GET".into(),path.clone(),Value::Null);
                     }
                 }
                 Self::Read { request, path, .. } => {
@@ -1268,17 +1274,8 @@ fn is_project_usage(path: &str) -> bool {
         .is_some_and(|id| id.parse::<ProjectId>().is_ok())
 }
 
-fn usage_load_failed(ui: &mut egui::Ui, app: &mut App, modal_id: egui::Id) {
-    let first = ui.ctx().data_mut(|data| {
-        let key = modal_id.with("usage-error-notified");
-        let notified = data.get_temp::<bool>(key).unwrap_or(false);
-        data.insert_temp(key, true);
-        !notified
-    });
-    if first {
-        app.notice_error(crate::tr!("Verbrauch konnte nicht geladen werden."));
-    }
-    ui.label(crate::tr!("Keine Verbrauchsdaten verfügbar."));
+fn usage_load_failed(ui: &mut egui::Ui, message: &str) {
+    ui.colored_label(RED, message);
 }
 
 fn project_usage_summary(
@@ -5149,6 +5146,65 @@ fn current_revision(app: &App, path: &str, body: &Value) -> Option<(u64, Value)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_usage_errors_show_the_cause_and_never_the_empty_state() {
+        let ctx=egui::Context::default();
+        let error=serde_json::from_value::<ProjectUsage>(json!({"groups":[]})).unwrap_err();
+        let message=crate::tr!("Verbrauch konnte nicht ausgewertet werden: {}",error);
+        let output=ctx.run(egui::RawInput::default(),|ctx| {
+            egui::CentralPanel::default().show(ctx,|ui|usage_load_failed(ui,&message));
+        });
+        let mut text=Vec::new();
+        for shape in &output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+        assert!(text.iter().any(|text|text.contains("project_id")),"{text:?}");
+        assert!(!text.iter().any(|text|text.contains("Keine Verbrauchsdaten")||text.contains("Noch kein")));
+    }
+
+    #[test]
+    fn project_usage_dialog_distinguishes_loading_http_and_decode_errors() {
+        let project=ProjectId::new();
+        let request=789;
+        let mut app=crate::tests::fixture();
+        for (response,expected) in [
+            (None,crate::tr!("Verbrauch wird geladen …").to_string()),
+            (Some(Err(crate::backend::Failure {message:"HTTP 500: invalid column type for tokens_input".into(),
+                uncertain:false})),"invalid column type for tokens_input".into()),
+            (Some(Ok(json!({"groups":[]}))),"project_id".into()),
+        ] {
+            app.responses.remove(&request);
+            if let Some(response)=response {app.responses.insert(request,response);}
+            let ctx=egui::Context::default();
+            let mut dialog=Dialog::read("Verbrauch".into(),request,format!("/v1/projects/{project}/usage"));
+            let mut text=Vec::new();
+            for _ in 0..2 {
+                let output=ctx.run(egui::RawInput::default(),|ctx| {dialog.show(ctx,&mut app);});
+                text.clear();
+                for shape in &output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            }
+            assert!(text.iter().any(|text|text.contains(&expected)),"{text:?}");
+            assert!(!text.iter().any(|text|text.contains("Keine Verbrauchsdaten")||text.contains("Noch kein")));
+        }
+    }
+
+    #[test]
+    fn project_usage_empty_and_missing_tokens_are_not_recorded_zero() {
+        let ctx=egui::Context::default();
+        let today=chrono::Local::now().date_naive();
+        for groups in [vec![],vec![UsageGroup {assistant_messages:1,messages_missing_tokens:1,..Default::default()}],
+            vec![UsageGroup {assistant_messages:1,..Default::default()}]] {
+            let recorded=groups.iter().any(|g|g.assistant_messages>g.messages_missing_tokens);
+            let report=ProjectUsage {project_id:ProjectId::new(),groups,first_observed_unix_ms:None,
+                token_budget:None,source:String::new()};
+            let output=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui|project_usage_summary(ui,&report,None,today));
+            });
+            let mut text=Vec::new();
+            for shape in &output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            assert_eq!(text.contains(&crate::tr!("Noch kein Tokenverbrauch erfasst.").to_string()),!recorded,"{text:?}");
+            if recorded {assert!(text.contains(&"0".to_string()),"{text:?}");}
+        }
+    }
 
     #[test]
     fn project_usage_counts_input_and_output_across_all_days_since_first_sample() {

@@ -1408,6 +1408,10 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
 fn db_error(error: StoreError, request_id: RequestId) -> Response {
     let value_error;
     let (status, code, message, revision) = match error {
+        StoreError::UsageEvaluation(message) => {
+            value_error = message;
+            (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal, value_error.as_str(), None)
+        }
         StoreError::ValueInput(message) => {
             value_error = message;
             (StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, value_error.as_str(), None)

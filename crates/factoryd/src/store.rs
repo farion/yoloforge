@@ -24,6 +24,7 @@ pub enum StoreError {
     RequestConflict,
     RevisionConflict(Revision),
     Internal,
+    UsageEvaluation(String),
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
