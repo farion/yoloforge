@@ -57,14 +57,25 @@ async fn deliver_missing_input(client: &OpenCodeClient, session: &str, message: 
     let projected=client.message(session,message).await?;
     let inbox=client.session_items(session,"inbox").await?;
     let pending=inbox.as_array().context("Invalid Merger inbox")?.iter().find(|item|item["id"]==message);
-    if let Some(text)=projected.as_ref().map(|m|&m["text"]).or_else(||pending.map(|m|&m["payload"]["text"])) {
-        ensure!(text.as_str()==Some(prompt),"Merger prompt identity differs; no replay");
+    if let Some(value)=projected.as_ref().or_else(||pending.map(|m|&m["payload"])) {
+        validate_input(value,prompt,images,files)?;
         return Ok(true);
     }
     if client.active(session).await? {return Ok(false);}
     if queue {client.queue_prompt_with_files(session,message,prompt,images,files).await?;}
     else {client.prompt_with_files(session,message,prompt,images,files).await?;}
     Ok(true)
+}
+
+fn validate_input(value: &serde_json::Value, prompt: &str, images: &[PromptImage], files: &[PromptFile]) -> Result<()> {
+    ensure!(value["text"].as_str()==Some(prompt),"Factory prompt identity differs; no replay");
+    if !images.is_empty() || !files.is_empty() || value["metadata"].get("factory_images").is_some() {
+        ensure!(value["metadata"]["factory_images"]==image_digest(images),"Factory image identity differs; no replay");
+    }
+    if !files.is_empty() || value["metadata"].get("factory_files").is_some() {
+        ensure!(value["metadata"]["factory_files"]==files_digest(files),"Factory file identity differs; no replay");
+    }
+    Ok(())
 }
 
 fn git(store: &Store, project: ProjectId, path: &Path, args: &[&str]) -> Result<String> {
@@ -310,8 +321,8 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     let projected=client.message(&session,&message).await?;
     let inbox=client.session_items(&session,"inbox").await?;
     let queued=inbox.as_array().context("Invalid Merger inbox")?.iter().find(|m|m["id"]==message);
-    if let Some(text)=projected.as_ref().map(|m|&m["text"]).or_else(||queued.map(|m|&m["payload"]["text"])) {
-        ensure!(text.as_str()==Some(agent.prompt.as_str()),"Merger prompt identity differs; no replay");
+    if let Some(value)=projected.as_ref().or_else(||queued.map(|m|&m["payload"])) {
+        validate_input(value,&agent.prompt,&agent.images,&agent.files)?;
     } else {
         // A lost receipt is reconciled against history, inbox AND active state.
         // Never replay an admitted message or interrupt an active turn.
@@ -812,3 +823,14 @@ mod tests {
         assert!(claude["providers"]["claude-agent"].get("settings").and_then(|s|s.get("apiKey")).is_none());
     }
 }
+    #[test]
+    fn engineer_native_input_identity_includes_attachments() {
+        let files=vec![PromptFile {name:"note.txt".into(),mime:"text/plain".into(),data:"dGVzdA==".into()}];
+        let receipt=serde_json::json!({"text":"repair","metadata":{
+            "factory_images":image_digest(&[]),"factory_files":files_digest(&files),
+        }});
+        assert!(validate_input(&receipt,"repair",&[],&files).is_ok());
+        assert!(validate_input(&receipt,"repair",&[],&[]).is_err());
+        assert!(validate_input(&receipt,"other",&[],&files).is_err());
+        assert!(validate_input(&serde_json::json!({"text":"repair"}),"repair",&[],&files).is_err());
+    }
