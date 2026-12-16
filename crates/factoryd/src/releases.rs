@@ -142,16 +142,8 @@ pub(super) async fn cancel(
 }
 
 pub(super) async fn agent(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
-    let runners = app.releases.lock().await;
-    let registry = app.registry.read().await;
-    let candidates = available(&registry, &runners, project)
-        .into_iter()
-        .filter(|r| r.agent_ready)
-        .collect();
-    drop(registry);
-    drop(runners);
     db_call(RequestId::new(), move || {
-        app.store.release_agent(project, candidates)
+        app.store.release_agent(project, Vec::new())
     })
     .await
 }

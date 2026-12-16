@@ -435,8 +435,11 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             Ok(())
         })?;
         let (messages,_,_)=client.excerpt(&session,&message).await?;
-        let summary=messages.iter().rev().find(|m|m.kind=="assistant").map(|m|m.text.clone())
-            .unwrap_or_else(||if success {"Engineer-Auftrag beendet.".into()} else {"Engineer-Ausführung fehlgeschlagen; Arbeitsstand bleibt erhalten.".into()});
+        let summary=if let Some(message)=messages.iter().rev().find(|m|m.kind=="assistant") {
+            client.message(&session,&message.id).await?.and_then(|message|message["text"].as_str().map(str::to_owned))
+                .unwrap_or_else(||message.text.clone())
+        } else if success {"Engineer-Auftrag beendet.".into()}
+        else {"Engineer-Ausführung fehlgeschlagen; Arbeitsstand bleibt erhalten.".into()};
         store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
             session_id:session,message_id:message,phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
             summary,
@@ -524,8 +527,12 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
                     else if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
                 let _=store.factory_merger_receipt(execution.command.id,execution.prompt_admitted,
                     execution.archive_cursor.as_deref(),Some(blocker));
-                let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,
-                    "Factory-Merger blockiert. Verbindung, Modellzugang und Merger-Arbeitsstand prüfen; automatischer Wiederholungsversuch folgt.");
+                let summary=if is_engineer(&execution.command) {
+                    format!("Project Engineer: {error:#}. Der Zugriff auf dieselbe Ausführung wird automatisch erneut versucht; das Repository bleibt erhalten.")
+                } else {
+                    "Factory-Merger blockiert. Verbindung, Modellzugang und Merger-Arbeitsstand prüfen; automatischer Wiederholungsversuch folgt.".into()
+                };
+                let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,&summary);
             }
         }
     }

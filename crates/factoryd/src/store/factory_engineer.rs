@@ -71,7 +71,7 @@ pub(super) fn prompt(tx: &Transaction<'_>, direct: &mut Direct, body: &PromptDir
         } else {
             workflow_storage::save_direct_pending_turn(tx,direct.id,&incoming)?;
         }
-        event(tx,"engineer.factory",direct.id.to_string(),direct)?;
+        event(tx,"direct.state",direct.id.to_string(),direct)?;
     } else {
         queue(tx,direct,body)?;
         directs::advance(tx,direct)?;
