@@ -4293,7 +4293,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
 
 #[test]
 fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
-    use crate::app::{BLUE,MUTED};
+    use crate::app::{AMBER,BLUE,MUTED};
     use factory_protocol::desktop_reads::DirectsAttention;
     for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
         let mut app=fixture();
@@ -4312,9 +4312,15 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             (Page::Sessions,""),(Page::ProjectActivity,"")] {
             app.set_page(page);
             app.query=search.into();
-            let working = page == Page::Sessions;
-            app.navigation_counts.as_mut().unwrap().directs_attention = Some(
-                if working { DirectsAttention::Working } else { DirectsAttention::NeedsInput });
+            let attention = match page {
+                Page::Overview => DirectsAttention::Idle,
+                Page::Tasks => DirectsAttention::WorkingNeedsInput,
+                Page::Sessions => DirectsAttention::Working,
+                _ => DirectsAttention::NeedsInput,
+            };
+            let working = matches!(attention, DirectsAttention::Working | DirectsAttention::WorkingNeedsInput);
+            let needs_input = matches!(attention, DirectsAttention::NeedsInput | DirectsAttention::WorkingNeedsInput);
+            app.navigation_counts.as_mut().unwrap().directs_attention = Some(attention);
             let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
             // Deliberately unrelated list pages, including an empty search.
             if page!=Page::Overview {s.tickets.clear();s.commands.clear();s.questions.clear();}
@@ -4332,9 +4338,11 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
                 d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap(),
                 d.get_temp::<egui::Rect>(egui::Id::new(("test-navigation-action", crate::tr!("+ Chat")))).unwrap(),
             ));
-            let glyph = if working { egui_phosphor::regular::GEAR_SIX } else { egui_phosphor::regular::QUESTION };
+            let glyph = if attention == DirectsAttention::NeedsInput { egui_phosphor::regular::QUESTION } else { egui_phosphor::regular::GEAR_SIX };
+            let color = if needs_input { AMBER } else { BLUE };
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
                 if text.galley.job.text == glyph && (text.angle != 0.0) == working
+                    && text.galley.job.sections.iter().all(|section| section.format.color == color)
                     && row.contains_rect(text.visual_bounding_rect())
                     && text.visual_bounding_rect().right() < plus.left())));
             assert_eq!(badges(Page::ProjectActivity),vec![(5,BLUE)]);

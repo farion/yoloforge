@@ -390,18 +390,39 @@ pub enum DirectsAttention {
     Idle,
     Working,
     NeedsInput,
+    WorkingNeedsInput,
 }
 
 impl DirectsAttention {
     pub fn summarize(statuses: impl IntoIterator<Item = Self>) -> Self {
-        let mut any = false;
-        let mut all_working = true;
+        let mut working = false;
+        let mut needs_input = false;
         for status in statuses {
-            if status == Self::NeedsInput { return Self::NeedsInput; }
-            any = true;
-            all_working &= status == Self::Working;
+            working |= matches!(status, Self::Working | Self::WorkingNeedsInput);
+            needs_input |= matches!(status, Self::NeedsInput | Self::WorkingNeedsInput);
         }
-        if any && all_working { Self::Working } else { Self::Idle }
+        match (working, needs_input) {
+            (true, true) => Self::WorkingNeedsInput,
+            (true, false) => Self::Working,
+            (false, true) => Self::NeedsInput,
+            (false, false) => Self::Idle,
+        }
+    }
+}
+#[test]
+fn directs_attention_preserves_work_and_questions_independently() {
+    use DirectsAttention::*;
+    for (statuses, expected) in [
+        (vec![], Idle),
+        (vec![Idle], Idle),
+        (vec![Working, Idle], Working),
+        (vec![Idle, Working], Working),
+        (vec![NeedsInput, Idle], NeedsInput),
+        (vec![Working, NeedsInput], WorkingNeedsInput),
+        (vec![NeedsInput, Working, Idle], WorkingNeedsInput),
+        (vec![WorkingNeedsInput, Idle], WorkingNeedsInput),
+    ] {
+        assert_eq!(DirectsAttention::summarize(statuses), expected);
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
