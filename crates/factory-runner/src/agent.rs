@@ -1121,6 +1121,7 @@ async fn advance(
         .and_then(|m| m.pointer("/time/created"))
         .and_then(|v| v.as_f64());
     let mut prompt_queued = false;
+    let mut queued_created = None;
     let admitted = if let Some(message) = &message {
         validate_projected_prompt(message, execution.input_prompt.as_deref().unwrap_or(&spec.prompt), spec)?;
         crate::startup::report_delivery(&mut record.command, message, factory).await?;
@@ -1134,6 +1135,7 @@ async fn advance(
             .find(|m| m["id"] == message_id);
         if let Some(pending) = pending {
             prompt_queued = true;
+            queued_created = pending.pointer("/time/created").and_then(serde_json::Value::as_f64);
             ensure!(
                 pending["payload"]["text"] == execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
                 "Inbox prompt differs"
@@ -1152,6 +1154,33 @@ async fn advance(
         }
         false
     };
+    let cancelling = tokio::task::block_in_place(|| journal.failed_inbox_cancellation_requested(command.id))?;
+    if cancelling || execution.queued_prompt.is_none() && prompt_queued
+        && failed_prompt_outcome(&session, queued_created, false)
+        && !client.active(&session_id).await?
+    {
+        // Persist the cancellation outbox before touching native state. A crash
+        // after DELETE must still finish this same command, never replay it.
+        if !cancelling {
+            tokio::task::block_in_place(|| journal.request_failed_inbox_cancellation(command.id))?;
+        }
+        client.cancel_inbox_prompt(&session_id, &message_id).await?;
+        let inbox = client.session_items(&session_id, "inbox").await?;
+        let delivered = client.message(&session_id, &message_id).await?;
+        let queued = inbox.as_array().unwrap().iter().any(|item| item["id"] == message_id);
+        match failed_inbox_resolution(queued, delivered.is_some()) {
+            FailedInboxResolution::Delivered => {
+                validate_projected_prompt(delivered.as_ref().unwrap(),
+                    execution.input_prompt.as_deref().unwrap_or(&spec.prompt), spec)?;
+                tokio::task::block_in_place(|| journal.clear_failed_inbox_cancellation(command.id))?;
+                return Ok(progress(&command, AgentPhase::Running, "OpenCode delivered the prompt before inbox cancellation"));
+            }
+            FailedInboxResolution::Pending => return Ok(progress(&command, AgentPhase::Starting,
+                "OpenCode failed before prompt delivery; cancelling its pending inbox item")),
+            FailedInboxResolution::Cancelled => return Ok(progress(&command, AgentPhase::Failed,
+                "OpenCode failed before prompt delivery; pending inbox item cancelled; prompt and worktree retained")),
+        }
+    }
     let waiting = refresh_session_questions(client, record).await?;
     if admitted {
         if let Some((factory, registration)) = factory {
@@ -1419,6 +1448,27 @@ fn failed_prompt_outcome(session: &serde_json::Value, prompt_created: Option<f64
     let idle = session.pointer("/time/idle").and_then(serde_json::Value::as_f64);
     prompt_created.zip(idle).is_some_and(|(prompt, idle)| idle >= prompt
         && session.pointer("/time/busy").and_then(serde_json::Value::as_f64).is_none_or(|busy| busy <= idle))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FailedInboxResolution { Pending, Delivered, Cancelled }
+
+fn failed_inbox_resolution(queued: bool, delivered: bool) -> FailedInboxResolution {
+    if delivered { FailedInboxResolution::Delivered }
+    else if queued { FailedInboxResolution::Pending }
+    else { FailedInboxResolution::Cancelled }
+}
+
+#[test]
+fn failed_inbox_cancellation_reconciles_delivery_races_and_never_replays_the_prompt() {
+    assert_eq!(failed_inbox_resolution(true, false), FailedInboxResolution::Pending);
+    assert_eq!(failed_inbox_resolution(false, false), FailedInboxResolution::Cancelled);
+    for queued in [true, false] {
+        assert_eq!(failed_inbox_resolution(queued, true), FailedInboxResolution::Delivered);
+    }
+    let session = serde_json::json!({"outcome":"failed","time":{"busy":10,"idle":20}});
+    assert!(failed_prompt_outcome(&session, Some(11.0), false), "failure after inbox admission");
+    assert!(!failed_prompt_outcome(&session, Some(21.0), false), "a newer queued prompt must not inherit an older failure");
 }
 
 #[test]

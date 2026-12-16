@@ -3614,8 +3614,11 @@ impl App {
                                 }
                             }
                             Err(error) if session_prompt_target(&request).is_none() => {
-                                self.notice(if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
-                                    else { crate::tr!("Die Chat-Aktion wurde abgelehnt.") });
+                                if error.uncertain {
+                                    self.notice(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
+                                } else {
+                                    self.notice_error(error.message.clone());
+                                }
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                             }
                             Err(_) => {}

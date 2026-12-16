@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 29;
+pub(crate) const SCHEMA_VERSION: u32 = 30;
 
 mod storage;
 mod checkpoints;
@@ -221,6 +221,11 @@ impl Journal {
             archive_outbox::migrate_native_payload(&tx)?;
             tx.execute_batch("PRAGMA user_version=29")?;
         }
+        if version < 30 {
+            tx.execute_batch("CREATE TABLE failed_inbox_cancellations(
+                command_id TEXT PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE);
+                PRAGMA user_version=30")?;
+        }
         let json_artifacts: i64 = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",
             [],
@@ -330,6 +335,22 @@ impl Journal {
         let tx = self.db.unchecked_transaction()?;
         storage::save_record_in(&tx, record, true)?;
         tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn failed_inbox_cancellation_requested(&self, id: CommandId) -> Result<bool> {
+        Ok(self.db.query_row("SELECT EXISTS(SELECT 1 FROM failed_inbox_cancellations WHERE command_id=?1)",
+            [id.to_string()], |row| row.get(0))?)
+    }
+
+    pub(crate) fn request_failed_inbox_cancellation(&self, id: CommandId) -> Result<()> {
+        self.db.execute("INSERT INTO failed_inbox_cancellations(command_id) VALUES(?1) ON CONFLICT DO NOTHING",
+            [id.to_string()])?;
+        Ok(())
+    }
+
+    pub(crate) fn clear_failed_inbox_cancellation(&self, id: CommandId) -> Result<()> {
+        self.db.execute("DELETE FROM failed_inbox_cancellations WHERE command_id=?1", [id.to_string()])?;
         Ok(())
     }
 

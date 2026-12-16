@@ -1024,6 +1024,13 @@ impl OpenCodeClient {
             Some(serde_json::json!({"delivery":"steer"}))).await?.is_some())
     }
 
+    pub async fn cancel_inbox_prompt(&self, session: &str, id: &str) -> Result<()> {
+        safe_id(session)?;
+        safe_id(id)?;
+        self.request(Method::DELETE, &format!("/api/session/{session}/inbox/{id}"), None).await?;
+        Ok(())
+    }
+
     pub async fn message(&self, session: &str, id: &str) -> Result<Option<serde_json::Value>> {
         safe_id(session)?;
         safe_id(id)?;
