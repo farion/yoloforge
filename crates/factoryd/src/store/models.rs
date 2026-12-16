@@ -530,7 +530,7 @@ impl Store {
             FROM runner_identities i LEFT JOIN live_automatic_runners l ON l.runner_id=i.id
             LEFT JOIN automatic_runner_contacts a ON a.runner_id=i.id
             LEFT JOIN claude_runner_catalogs c ON c.runner_id=i.id
-            WHERE (NOT i.removed AND l.server_runner=0 AND l.seen_ms >= $1) OR i.id=$2
+            WHERE NOT i.removed OR i.id=$2
             ORDER BY lower(i.name),i.id")?;
         let rows = stmt.query_map(params![fresh_after(), selected_id], |r| Ok((r.get::<_, String>(0)?,
             r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
@@ -539,7 +539,8 @@ impl Store {
             let id = id.parse().map_err(|_| StoreError::Internal)?;
             runners.push(ClaudeRunner { id, name, online, catalog_ready: online && catalog_ready, models: claude_models(&db, id)? });
         }
-        Ok(ClaudeRunnerOptions { selected, runners })
+        Ok(ClaudeRunnerOptions { selected, runners,
+            factory_granted: FACTORY_CLAUDE_AGENT.load(std::sync::atomic::Ordering::Relaxed) })
     }
 
     pub(crate) fn selected_claude_runner(&self) -> Result<Option<RunnerId>> {

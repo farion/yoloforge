@@ -27,6 +27,7 @@ mod runner_logs;
 mod log_view;
 mod model;
 mod model_settings;
+mod claude_consent;
 mod mcp_settings;
 mod native;
 mod operations;

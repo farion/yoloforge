@@ -1,0 +1,188 @@
+//! Per-host consent, never credentials. Opening the form has no side effects.
+use crate::{app::{App, MUTED}, design};
+use factory_core::RunnerId;
+use factory_protocol::models::ClaudeRunnerOptions;
+use std::{collections::BTreeMap, path::PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Target {
+    Factory,
+    Runner(RunnerId),
+}
+
+pub(crate) struct Row {
+    pub target: Target,
+    pub name: String,
+    pub granted: bool,
+    pub local: bool,
+    pub blocked: Option<&'static str>,
+}
+
+impl Row {
+    pub fn selectable(&self) -> bool {
+        self.local && !self.granted && self.blocked.is_none()
+    }
+
+    fn status(&self) -> &'static str {
+        if self.granted {
+            crate::tr!("Bereits freigegeben")
+        } else if !self.local {
+            crate::tr!("Auf dem jeweiligen Rechner freigeben")
+        } else if let Some(reason) = self.blocked {
+            reason
+        } else if self.target == Target::Factory {
+            crate::tr!("Wirkt nach einem Neustart von YoloForge")
+        } else {
+            crate::tr!("Wird beim Speichern neu gestartet")
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Selection {
+    choices: BTreeMap<Target, bool>,
+}
+
+impl Selection {
+    pub fn checked(&mut self, row: &Row) -> bool {
+        if row.granted { return true; }
+        if !row.selectable() { return false; }
+        *self.choices.entry(row.target).or_insert(true)
+    }
+
+    pub fn selected(&mut self, rows: &[Row]) -> Vec<Target> {
+        rows.iter().filter(|row| row.selectable() && self.checked(row))
+            .map(|row| row.target).collect()
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, rows: &[Row]) {
+        for row in rows {
+            ui.push_id(row.target, |ui| {
+                let mut checked = self.checked(row);
+                // Every service has the same full-width row, including long names.
+                ui.vertical(|ui| {
+                    let response = ui.add_enabled(row.selectable(),
+                        egui::Checkbox::new(&mut checked, &row.name));
+                    if response.changed() {
+                        self.choices.insert(row.target, checked);
+                    }
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| data.insert_temp(
+                        egui::Id::new(("test-claude-consent", row.target)),
+                        (response.rect, response.enabled(), checked)));
+                    ui.indent("status", |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(row.status()).color(MUTED)).wrap());
+                    });
+                    ui.set_min_width(ui.available_width());
+                });
+                ui.add_space(8.0);
+            });
+        }
+    }
+}
+
+pub(crate) fn login_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).filter(|dir| dir.is_absolute())
+        .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".claude")))
+        .filter(|dir| dir.is_dir())
+}
+
+pub(crate) fn rows(app: &App, options: Option<&ClaudeRunnerOptions>, login: Option<&std::path::Path>) -> Vec<Row> {
+    let missing_login = login.is_none().then_some(crate::tr!("Zuerst lokal claude auth login ausführen"));
+    let mut rows = vec![Row {
+        target: Target::Factory,
+        name: crate::tr!("Factory – Integrator und Default-Modell").into(),
+        local: app.server == crate::persistence::LOCAL_FACTORY_URL,
+        granted: options.is_some_and(|options| options.factory_granted)
+            || (app.server == crate::persistence::LOCAL_FACTORY_URL
+                && app.settings.local_factory_claude_login.is_some()),
+        blocked: missing_login,
+    }];
+    let mut runners = BTreeMap::new();
+    if let Some(options) = options {
+        for runner in &options.runners {
+            runners.insert(runner.id, (runner.name.clone(), runner.catalog_ready && !runner.models.is_empty()));
+        }
+    }
+    if let Some(snapshot) = &app.snapshot {
+        for runner in &snapshot.runners {
+            runners.entry(runner.id).or_insert((runner.name.clone(), false));
+        }
+    }
+    for runner in app.local_runners.iter().filter(|runner| runner.visible(&app.server)) {
+        runners.entry(runner.id).or_insert((runner.name.clone(), false));
+    }
+    for (id, (name, catalog_granted)) in runners {
+        let local = app.local_runners.iter().find(|runner| runner.id == id && runner.visible(&app.server));
+        let granted = local.and_then(|runner| runner.root().ok())
+            .and_then(|root| std::fs::read(root.join("managed-opencode.json")).ok())
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .is_some_and(|value| value["claude_agent_config_dir"].is_string());
+        let blocked = missing_login
+            .or(local.is_some_and(|runner| runner.removing).then_some(crate::tr!("Dieser Runner wird gerade entfernt")))
+            .or(app.snapshot.as_ref().is_none_or(|snapshot| crate::local_runners::restart_blocked(snapshot, id))
+                .then_some(crate::tr!("Vor dem Neustart müssen die Aufträge dieses Runners abgeschlossen oder beendet werden.")))
+            .or(app.snapshot.as_deref().is_some_and(|snapshot|
+                !crate::model::server_supports(snapshot, factory_core::RUNNER_RESTART_CAPABILITY))
+                .then_some(crate::tr!("Factory für Runner-Neustarts aktualisieren")));
+        rows.push(Row { target: Target::Runner(id), name, local: local.is_some(),
+            granted: granted || (local.is_none() && catalog_granted), blocked });
+    }
+    rows[1..].sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.target.cmp(&b.target)));
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_select_only_possible_grants_and_refresh_keeps_deselection() {
+        let mut selection = Selection::default();
+        let mut row = Row { target: Target::Factory, name: "Factory".into(),
+            granted: false, local: true, blocked: None };
+        assert!(selection.checked(&row));
+        selection.choices.insert(row.target, false);
+        assert!(!selection.checked(&row));
+        assert!(selection.selected(std::slice::from_ref(&row)).is_empty());
+        row.granted = true;
+        assert!(selection.checked(&row));
+        assert!(!row.selectable());
+        row.local = false;
+        assert!(selection.checked(&row)); // Remote can already have consent, too.
+        row.granted = false;
+        assert!(!selection.checked(&row));
+        row.local = true;
+        row.blocked = Some("busy");
+        assert!(!selection.checked(&row));
+    }
+
+    #[test]
+    fn checkboxes_are_interactive_only_for_new_local_grants() {
+        let ctx = egui::Context::default();
+        let rows = vec![
+            Row { target: Target::Factory, name: "Factory".into(), granted: false, local: true, blocked: None },
+            Row { target: Target::Runner(RunnerId::new()), name: "Already granted".into(), granted: true, local: true, blocked: None },
+            Row { target: Target::Runner(RunnerId::new()), name: "Remote".into(), granted: false, local: false, blocked: None },
+        ];
+        let mut selection = Selection::default();
+        let mut frame = |events| { let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| selection.show(ui, &rows));
+        }); };
+        frame(vec![]);
+        for (row, enabled, checked) in [(&rows[0], true, true), (&rows[1], false, true), (&rows[2], false, false)] {
+            let (_, actual_enabled, actual_checked) = ctx.data(|data| data.get_temp::<(egui::Rect, bool, bool)>(
+                egui::Id::new(("test-claude-consent", row.target))).unwrap());
+            assert_eq!((actual_enabled, actual_checked), (enabled, checked));
+        }
+        let (rect, _, _) = ctx.data(|data| data.get_temp::<(egui::Rect, bool, bool)>(
+            egui::Id::new(("test-claude-consent", Target::Factory))).unwrap());
+        for pressed in [true, false] {
+            frame(vec![egui::Event::PointerMoved(rect.center()), egui::Event::PointerButton {
+                pos: rect.center(), button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+            }]);
+        }
+        drop(frame);
+        assert!(!selection.checked(&rows[0]));
+    }
+}

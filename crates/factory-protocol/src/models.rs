@@ -68,6 +68,9 @@ pub struct ClaudeRunner {
 pub struct ClaudeRunnerOptions {
     pub selected: Option<factory_core::RunnerId>,
     pub runners: Vec<ClaudeRunner>,
+    /// Factory process has been started with consent to use its host's Claude Code login.
+    #[serde(default)]
+    pub factory_granted: bool,
 }
 
 pub fn is_copilot_access(id: &str) -> bool {

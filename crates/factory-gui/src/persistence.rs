@@ -21,6 +21,8 @@ pub struct Settings {
     pub task_keep_open: bool,
     pub task_as_draft: bool,
     pub hide_overview_session_activity: bool,
+    /// Explicit consent for this desktop's Factory; only a path, never a token.
+    pub local_factory_claude_login: Option<PathBuf>,
     pub cached_projects: Vec<CachedProjects>,
     pub offline_tasks: Vec<OfflineTask>,
     pub session_prompts: Vec<SessionPromptDraft>,
@@ -695,6 +697,15 @@ impl Drop for LocalStartup {
     }
 }
 
+fn factoryd_arguments(root: &Path, claude_login: Option<&Path>) -> Vec<String> {
+    let mut arguments = vec!["--listen".into(), "127.0.0.1:17433".into(),
+        "--database".into(), root.join("factory.sqlite3").display().to_string()];
+    if let Some(login) = claude_login.filter(|login| login.is_absolute()).and_then(Path::to_str) {
+        arguments.extend(["--claude-agent-config-dir".into(), login.into()]);
+    }
+    arguments
+}
+
 #[cfg(not(test))]
 pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Result<LocalConnection> {
     use crate::local_startup::Step;
@@ -758,7 +769,8 @@ pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Resul
         // Do not adopt a standalone server or leave it running on GUI exit.
         std::net::TcpListener::bind(("127.0.0.1", 17433)).context(
             crate::tr!("Port 17433 ist bereits belegt. Eine ältere lokale Factory bitte gezielt beenden; fremde Prozesse werden nicht verändert."))?;
-        start("factoryd", &["--listen".into(), "127.0.0.1:17433".into(), "--database".into(), root.join("factory.sqlite3").display().to_string()])?;
+        let settings = load_settings()?;
+        start("factoryd", &factoryd_arguments(&root, settings.local_factory_claude_login.as_deref()))?;
         startup.0 = true;
         let mut ready = false;
         for _ in 0..30 {
@@ -792,6 +804,17 @@ pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Resul
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn factory_claude_consent_is_opt_in_and_only_passes_an_absolute_path() {
+        use super::*;
+        let root = tempfile::tempdir().unwrap();
+        assert!(Settings::default().local_factory_claude_login.is_none());
+        assert_eq!(factoryd_arguments(root.path(), None).len(), 4);
+        assert_eq!(factoryd_arguments(root.path(), Some(Path::new("relative"))).len(), 4);
+        let login = root.path().join(".claude");
+        assert_eq!(factoryd_arguments(root.path(), Some(&login))[4..],
+            ["--claude-agent-config-dir", login.to_str().unwrap()]);
+    }
     use super::*;
     #[test]
     fn embedded_runtime_extracts_privately_and_repairs_damaged_cache() {
