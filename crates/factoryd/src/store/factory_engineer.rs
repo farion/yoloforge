@@ -133,3 +133,20 @@ fn stateless_factory_engineer_is_not_an_external_runner_or_an_intent_worktree() 
     command.workspace_spec.as_mut().unwrap().branch="intent/worktree".into();
     assert!(!is_factory(&command));
 }
+
+#[test]
+fn stateless_engineer_relocation_preserves_legacy_execution_and_unsent_queue() {
+    let migration=include_str!("../../postgres/130_factory_engineer.sql");
+    assert!(migration.contains("previous_command_id"));
+    for destructive in ["UPDATE commands","DELETE","UPDATE streams","UPDATE directs"] {
+        assert!(!migration.contains(destructive));
+    }
+    let source=include_str!("factory_engineer.rs").split("#[test]").next().unwrap();
+    assert!(source.contains("load_direct_pending_turn"));
+    assert!(source.contains("next_direct_prompt"));
+    assert!(source.contains("save_direct_pending_turn"));
+    assert!(!source.contains("project_sync::ready"));
+    assert!(!source.contains("project_integrations"));
+    assert!(!source.contains("live_automatic_runners"));
+    assert!(!source.contains("interrupt"));
+}

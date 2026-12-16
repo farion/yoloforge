@@ -578,6 +578,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn engineer_uses_one_persistent_repository_and_preserves_dirty_work_without_sync_gates() {
+        let temp=tempfile::tempdir().unwrap();
+        let source=temp.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        test_git(&source,&["init","--initial-branch=main"]).unwrap();
+        std::fs::write(source.join("tracked.txt"),"base\n").unwrap();
+        test_git(&source,&["add","tracked.txt"]).unwrap();
+        test_git(&source,&["commit","-m","base"]).unwrap();
+        let base=test_git(&source,&["rev-parse","HEAD"]).unwrap();
+        let directory=temp.path().join("factory-engineer").join("project").join("repository");
+        let mut spec=WorkspaceSpec {
+            project_id:ProjectId::new(),branch:factory_protocol::releases::AGENT_WORKSPACE.into(),
+            base_branch:"main".into(),checkpoint:None,target_git:None,
+            setup:Some(ProjectSetup {repository_source:format!("{SYNC_REPOSITORY_PREFIX}{base}"),
+                runner_id:FACTORY_EXECUTOR_ID.parse().unwrap(),repository_path:String::new(),
+                service_registration:String::new(),harness:None}),
+        };
+        let first=prepare_engineer_with(&spec,&source,&directory,test_git).unwrap();
+        assert_eq!(first.base_commit,base);
+        assert!(directory.join(".git").is_dir(),"This is a repository, not a linked worktree");
+        std::fs::write(directory.join("tracked.txt"),"staged\n").unwrap();
+        test_git(&directory,&["add","tracked.txt"]).unwrap();
+        std::fs::write(directory.join("tracked.txt"),"unstaged\n").unwrap();
+        std::fs::write(directory.join("untracked.txt"),"preserve\n").unwrap();
+        let staged=test_git(&directory,&["diff","--cached"]).unwrap();
+        let unstaged=test_git(&directory,&["diff"]).unwrap();
+        // Even a new Factory base never resets an existing Engineer repository.
+        spec.setup.as_mut().unwrap().repository_source=format!("{SYNC_REPOSITORY_PREFIX}{}","f".repeat(40));
+        assert_eq!(prepare_engineer_with(&spec,&source,&directory,test_git).unwrap(),first);
+        assert_eq!(test_git(&directory,&["diff","--cached"]).unwrap(),staged);
+        assert_eq!(test_git(&directory,&["diff"]).unwrap(),unstaged);
+        assert_eq!(std::fs::read_to_string(directory.join("untracked.txt")).unwrap(),"preserve\n");
+    }
+
+    #[test]
     fn stateless_completed_merger_publishes_without_waiting_for_archive_pages() {
         for stalled in [false,true] {
             for waiting in [false,true] {
