@@ -304,10 +304,9 @@ mod tests {
             selection: None, preparation_failed: false, release_agent: false };
         s.directs.push(direct.clone());
         app.open_direct(&direct);
-        let request = ready_read(&mut app);
-        let key = target(&app, &app.tabs[0], server(&app));
-        receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
-            awaiting_title: false, session: TabSessionStatus::Working })]);
+        // Exercise the snapshot/archive fallback without an indexed status
+        // response. Indexed servers own their current-turn status; a cached
+        // Working response must not be used to simulate changing snapshots.
 
         let ctx = app.backend.context().clone();
         let check = |app: &mut App, label: &str, working| {

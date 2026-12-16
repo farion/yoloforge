@@ -83,15 +83,19 @@ fn legacy_fingerprint_v19_upgrade_defaults_to_absent_without_changing_records() 
     let dir=tempfile::tempdir().unwrap();
     let path=dir.path().join("journal.db");
     let runner=RunnerId::new();
-    let journal=Journal::open(&path,"http://test",runner).unwrap();
     let input=command(runner);
-    let mut record=journal.receive(input).unwrap();
+    let mut record=Record::new(input);
     record.agent=Some(execution(record.command.stream_id));
-    journal.save(&record).unwrap();
-    // Reconstruct the genuine v19 shape by removing both new v20 columns.
-    journal.db.execute_batch("ALTER TABLE agent_executions DROP COLUMN legacy_idle_result_fingerprint_value;
+    let tree=serde_json::to_value(&record).unwrap();
+    let mut db=super::legacy_fixtures_tests::legacy_journal(&path,18,"http://test",&record,&tree).unwrap();
+    let tx=db.transaction().unwrap();
+    super::records::migrate(&tx).unwrap();
+    // records::migrate writes the current execution columns; remove only the
+    // v20 addition, leaving a genuine v19 baseline with no later tables.
+    tx.execute_batch("ALTER TABLE agent_executions DROP COLUMN legacy_idle_result_fingerprint_value;
         ALTER TABLE agent_executions DROP COLUMN legacy_idle_result_fingerprint_present; PRAGMA user_version=19;").unwrap();
-    drop(journal);
+    tx.commit().unwrap();
+    drop(db);
     for _ in 0..2 {
         let journal=Journal::open(&path,"http://test",runner).unwrap();
         let restored=journal.record(record.command.id).unwrap().unwrap();
