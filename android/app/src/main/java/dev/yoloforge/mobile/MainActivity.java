@@ -693,8 +693,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         navigationRow(rows,R.drawable.ic_hard_drives,"Infrastructure",selectedSection==Section.INFRASTRUCTURE,0,this::infrastructure);
         navigationRow(rows,R.drawable.ic_chart_line,"Log",selectedSection==Section.LOG,0,this::showLog);
         View providerSpace=new View(this);rows.addView(providerSpace,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
-        sectionLabel(rows,"AI Provider");
+        sectionLabel(rows,"AI PROVIDER");
         providerUsageMenuRows=new LinearLayout(this);providerUsageMenuRows.setOrientation(LinearLayout.VERTICAL);
+        // Match navigation labels (marker + icon + margins) and trailing content.
+        providerUsageMenuRows.setPaddingRelative(dp(42),0,dp(10),0);
         rows.addView(providerUsageMenuRows,new LinearLayout.LayoutParams(-1,-2));
         renderProviderUsage();refreshProviderUsage();
         View appSpace=new View(this);rows.addView(appSpace,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
