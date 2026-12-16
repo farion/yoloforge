@@ -701,11 +701,9 @@ pub(super) fn save_project(tx: &Transaction<'_>, project: &Project) -> Result<()
             params![digest, bytes],
         )?;
     }
-    let (mapping_kind, mapping_runner) = match project.runner_mapping {
-        None => (None, None),
-        Some(ProjectRunnerMapping::Automatic) => (Some("automatic"), None),
-        Some(ProjectRunnerMapping::Runner(runner)) => (Some("runner"), Some(runner.to_string())),
-    };
+    // Legacy clients may still send runner_mapping. It is not placement policy.
+    let mapping_kind = Some("automatic");
+    let mapping_runner: Option<String> = None;
     tx.execute("INSERT INTO projects(id,revision,key,name,repository,base_branch,created_ms,deleted,
         paused,max_sessions,mapping_kind,mapping_runner,logo_digest,profile_toolchain,
         profile_start_command,profile_test_command,profile_provider_id,profile_model_id,
@@ -789,16 +787,6 @@ pub(super) fn query_projects(
     ))?;
     let mut projects = statement
         .query_map(values, |r| {
-            let mapping = match r.get::<_, Option<String>>("mapping_kind")?.as_deref() {
-                None => None,
-                Some("automatic") => Some(ProjectRunnerMapping::Automatic),
-                Some("runner") => Some(ProjectRunnerMapping::Runner(
-                    r.get::<_, String>("mapping_runner")?
-                        .parse()
-                        .map_err(|_| pg::Error::Conversion)?,
-                )),
-                _ => return Err(pg::Error::Conversion),
-            };
             let context_planning = match r.get::<_, Option<String>>("context_tokenizer")? {
                 Some(kind) => Some(ContextPlanning {
                     tokenizer: read_tokenizer(&kind).map_err(|_| pg::Error::Conversion)?,
@@ -820,7 +808,7 @@ pub(super) fn query_projects(
                 deleted: r.get("deleted")?,
                 paused: r.get("paused")?,
                 max_sessions: r.get("max_sessions")?,
-                runner_mapping: mapping,
+                runner_mapping: Some(ProjectRunnerMapping::Automatic),
                 logo: r
                     .get::<_, Option<Vec<u8>>>("logo_bytes")?
                     .map(|bytes| ProjectLogo {

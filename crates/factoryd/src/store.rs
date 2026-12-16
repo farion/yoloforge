@@ -27,7 +27,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 128;
+pub const SCHEMA_VERSION: u32 = 129;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -510,6 +510,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=128")?;
             version=128;
         }
+        if version == 128 {
+            tx.execute_batch(include_str!("../postgres/129_retire_project_runner_mapping.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=129")?;
+            version=129;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
@@ -605,7 +610,7 @@ impl Store {
             }
             let mut project = Project {
                 logo: body.logo.clone(),
-                runner_mapping: None,
+                runner_mapping: Some(ProjectRunnerMapping::Automatic),
                 key: numbering::project_key(tx,&body.name,body.key.as_deref(),None)?,
                 deleted: false,
                 max_sessions: default_session_limit(),
@@ -621,9 +626,6 @@ impl Store {
                 created_unix_ms: super::unix_ms(),
                 profile: ExecutionProfile::default(),
             };
-            if let Some(mapping) = body.runner_mapping {
-                scheduler::map_project_runner(tx, &mut project, mapping)?;
-            }
             relational::save_project(tx,&project)?;
             event(tx, "project.created", project.id.to_string(), &project)?;
             numbering::reserve_key(tx,project.id,&project.key)?;
@@ -743,9 +745,6 @@ impl Store {
                     return Err(StoreError::WorkConflict);
                 }
                 project_fields(&project.name, &project.repository, &project.base_branch)?;
-                if let Some(mapping) = body.runner_mapping {
-                    scheduler::map_project_runner(tx, &mut project, mapping)?;
-                }
                 project.revision.0 = project
                     .revision
                     .0

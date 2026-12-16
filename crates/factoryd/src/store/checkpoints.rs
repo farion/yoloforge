@@ -174,8 +174,7 @@ pub(super) fn portable_result_origin(
     }
     let project=super::relational::load_project(tx,owner.project_id)?;
     let Some(source) = &project.setup else { return Ok(None); };
-    if project.runner_mapping != Some(ProjectRunnerMapping::Automatic)
-        || offline_project_seed_except(tx, &project, source, Some(completed.id))?.as_ref() != Some(&base)
+    if offline_project_seed_except(tx, &project, source, Some(completed.id))?.as_ref() != Some(&base)
     {
         return Ok(None);
     }
@@ -215,8 +214,7 @@ pub(super) fn offline_seed_is_current(tx: &Transaction<'_>, owner: &Workstream) 
     };
     let project=super::relational::load_project(tx,owner.project_id)?;
     let Some(source) = &project.setup else { return Ok(false); };
-    Ok(project.runner_mapping == Some(ProjectRunnerMapping::Automatic)
-        && offline_project_seed(tx, &project, source)?.as_ref() == Some(seed))
+    Ok(offline_project_seed(tx, &project, source)?.as_ref() == Some(seed))
 }
 
 pub(super) fn portable_return_is_current(tx: &Transaction<'_>, owner: &Workstream, path: &str) -> Result<bool> {
@@ -347,9 +345,7 @@ impl Store {
         let command = super::work::command(&tx, id, runner, epoch)?;
         if native_reboot_stopped(&tx, &command)? {
             let owner = super::work::stream(&tx, command.stream_id)?;
-            let automatic_project: bool = tx.query_row("SELECT COALESCE(mapping_kind='automatic',false)
-                FROM active_projects WHERE id=$1", [owner.project_id.to_string()], |row| row.get(0))?;
-            if automatic_project && automatic_baseline(&tx, &owner)?.is_some() {
+            if automatic_baseline(&tx, &owner)?.is_some() {
                 return Err(StoreError::WorkConflict);
             }
         }

@@ -234,7 +234,6 @@ impl Store {
                 Some((runner, reg, def, bound,observed_commit))
             }).collect::<Vec<_>>();
             candidates.sort_by_key(|(runner, _, _, _,_)| (
-                !matches!(p.runner_mapping, Some(ProjectRunnerMapping::Runner(id)) if id == *runner),
                 p.setup.as_ref().is_none_or(|s| s.runner_id != *runner), *runner,
             ));
             for (runner, registration, definition, checkout,observed_commit) in candidates {

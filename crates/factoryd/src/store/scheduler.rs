@@ -315,31 +315,6 @@ fn bind_project_runner(project: &mut Project, runner: RunnerId) {
     });
 }
 
-pub(super) fn map_project_runner(
-    tx: &Transaction<'_>,
-    project: &mut Project,
-    mapping: ProjectRunnerMapping,
-) -> Result<()> {
-    if project.runner_mapping == Some(mapping) {
-        return Ok(());
-    }
-    project.runner_mapping = Some(mapping);
-    let runners = match mapping {
-        ProjectRunnerMapping::Runner(runner) => {
-            bind_project_runner(project, runner);
-            vec![runner]
-        }
-        ProjectRunnerMapping::Automatic => Vec::new(),
-    };
-    if let Some(mut policy) = policy(tx, project.id)? {
-        if policy.runner_ids != runners {
-            policy.runner_ids = runners;
-            policy.revision.0 += 1;
-            save_policy(tx, &policy)?;
-        }
-    }
-    Ok(())
-}
 pub(super) fn activate_prompts(tx: &Transaction<'_>, id: ProjectId) -> Result<()> {
     if let Some(mut p) = policy(tx, id)? {
         if !p.enabled {
@@ -685,12 +660,6 @@ pub(super) fn has_runner_repository_source(
 fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy,
     live: &BTreeMap<RunnerId, (logic::Hardware, bool)>) -> Result<()> {
     let mut project=super::relational::load_project(tx,policy.project_id)?;
-    match project.runner_mapping {
-        Some(ProjectRunnerMapping::Runner(_)) => return Ok(()),
-        // Legacy projects displayed as Automatic retained their initial host in setup.
-        None if !project.setup.as_ref().is_some_and(|setup| policy.runner_ids == [setup.runner_id]) => return Ok(()),
-        _ => {}
-    }
     let mut candidates = Vec::new();
     for &id in live.keys() {
         if !has_runner_repository_source(tx, &project, id)? { continue; }
@@ -703,7 +672,6 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy,
     }
     let Some(id) = strongest_runner(candidates, live, &BTreeMap::new()) else { return Ok(()); };
     bind_project_runner(&mut project, id);
-    project.runner_mapping = Some(ProjectRunnerMapping::Automatic);
     project.revision.0 += 1;
     super::relational::save_project(tx,&project)?;
     event(tx, "project.automatic_setup", project.id.to_string(), &project)?;
@@ -1412,16 +1380,12 @@ impl Store {
         if super::runner_identities::is_removed(&tx, runner)? { return Ok(()); }
         let projects=super::relational::query_projects(&tx,"WHERE NOT p.deleted AND (
             NOT EXISTS(SELECT 1 FROM scheduler_policies policy WHERE policy.project_id=p.id)
-            OR (p.mapping_kind='automatic' AND EXISTS(SELECT 1 FROM scheduler_policies policy
+            OR (EXISTS(SELECT 1 FROM scheduler_policies policy
                 WHERE policy.project_id=p.id AND NOT EXISTS(
                     SELECT 1 FROM scheduler_policy_runners r WHERE r.project_id=policy.project_id))))
             ORDER BY p.rowid",[])?;
         for mut p in projects {
-            let target = if let Some(ProjectRunnerMapping::Runner(target)) = p.runner_mapping {
-                target
-            } else if let (None, Some(setup)) = (p.runner_mapping, &p.setup) {
-                setup.runner_id
-            } else {
+            let target = {
                 // A server registration cannot claim an unbound desktop path.
                 if server_runner && super::work::absolute_runner_path(&p.repository) {
                     continue;
