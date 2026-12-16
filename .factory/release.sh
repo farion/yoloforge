@@ -100,8 +100,7 @@ if [[ $play == true ]]; then
         --json_key "$play_key" --package_name com.trigonmedia.yoloforge \
         --aab "$scratch/source/dist/yoloforge-android-$tag.aab" --track internal --release_status completed \
         --skip_upload_apk true --skip_upload_metadata true --skip_upload_changelogs true \
-        --metadata_path "$scratch/source/android/fastlane/metadata/android" \
-        --skip_upload_images false --skip_upload_screenshots true
+        --skip_upload_images true --skip_upload_screenshots true
     printf 'Google-Play-Upload für Internal Testing abgeschlossen.\n'
 fi
 

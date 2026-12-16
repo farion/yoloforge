@@ -109,8 +109,12 @@ For example, add these fields to the committed release manifest:
 }
 ```
 
-Grant the `release` workflow access to all three keys. The script receives
-only `FACTORY_INPUT_DEPLOY_CHANNEL`; `github_publish` is a separate step, run
+Grant the `release` workflow access to all three keys. Manifest `inputs` may
+declare normal values or secrets; only those granted inputs are passed to the
+selected runner as `FACTORY_INPUT_<key>` for the committed script. Use a
+trusted runner, keep secrets out of command arguments and logs, and remove any
+temporary credential files. The script in this example receives only
+`FACTORY_INPUT_DEPLOY_CHANNEL`; `github_publish` is a separate step, run
 by Factory after the script succeeds. It publishes an existing draft for the
 configured `vX.Y.Z` tag, in the project's configured GitHub repository. The
 tag must be pushed and the draft prepared first. Use a token scoped to the

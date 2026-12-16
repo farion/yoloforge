@@ -152,34 +152,40 @@ Release-Prüfung erfolgen vor dem Tag; Workspace-Build und signierte Android-APK
 und -AAB bleiben für alle Ziele Pflicht. Der Runner braucht Cargo, Python ≥ 3.11
 sowie das [Android-SDK, JDK und den Release-Schlüssel](android.md#stabile-release-signierung).
 
-- **Push to GitHub** pusht `main` und genau den Release-Tag atomar und ohne
-  Force-Push nach `origin` (`farion/yoloforge`). Der Runner braucht GitHub-Schreibrechte.
-  Der Tag stößt den separaten GitHub-Release-Workflow an; das Skript wartet nicht darauf.
-- **Deploy to Google Play Internal Testing** lädt nur das signierte AAB aus
-  `dist/` für `com.trigonmedia.yoloforge` in den Track `internal`. Der Runner
-  braucht Fastlane und eine Service-Account-JSON mit Zugriff auf diese App und
-  den Test-Track. Die private Datei liegt standardmäßig unter
-  `${XDG_DATA_HOME:-$HOME/.local/share}/yoloforge/signing/android/play-service-account.json`.
-  Alternativ `YOLOFORGE_PLAY_SERVICE_ACCOUNT_JSON` im Runner auf den Dateipfad
-  setzen. Zugangsdaten nicht einchecken oder als Release-Eingabe hinterlegen.
-- **Deploy to rs9tm** baut und überträgt die geprüften Server- und Runner-Pakete
-  und plant `ansible-playbook -i inventory.ini playbook.yml -t yoloforge` als
-  letzten externen Schritt in `/opt/install/ansible` ein. Dafür braucht der
-  Runner Docker und SSH mit den unten beschriebenen Staging-Rechten.
+- **Deploy factory and runner on rs9tm** baut und überträgt die geprüften
+  Server- und Runner-Pakete und plant `ansible-playbook -i inventory.ini
+  playbook.yml -t yoloforge` in `/opt/install/ansible` ein. SSH und SCP verwenden
+  ausschließlich `SSH_RS9TM_HOST`, `SSH_RS9TM_USER`, `SSH_RS9TM_PORT` und
+  `SSH_RS9TM_KEY` aus Factory. Der Runner braucht Docker und einen vertrauenswürdig
+  hinterlegten Hostschlüssel in `known_hosts`; lokale SSH-Identitäten, Agent und
+  Host-Aliasse werden nicht verwendet.
+- **Deploy runner local** baut den optimierten Runner aus dem Release-Commit,
+  ersetzt das Binary atomar und startet den ausführenden Linux-Runner neu.
+  Unterstützt werden die systemd-Benutzer-Unit aus `deploy/factory-runner@.service`
+  und direkt gestartete Runner mit beschreibbarem Binary-Verzeichnis und
+  Linux-PID-FDs. Es wird kein anderer Runner ausgewählt oder neu gestartet.
+- **Deploy android app to google play** lädt ausschließlich das signierte AAB
+  für `com.trigonmedia.yoloforge` in den Track `internal`. Fastlane verwendet
+  die Service-Account-JSON aus `ANDROID_PLAY_PUBLISHING`. Dieses Secret ersetzt
+  nicht den bestehenden Android-Signaturschlüssel.
+
+Alle fünf Schlüssel müssen dem Workflow `release` für YoloForge freigegeben
+sein: Die Factory löst die Manifest-Eingaben vor der Zielausführung auf. Diese
+drei Optionen pushen nichts zu GitHub.
 
 Auf `rs9tm` muss der SSH-Benutzer den Timer mit `sudo -n systemd-run` einplanen
 können. Ansible läuft mit der UID und GID des SSH-Benutzers. Sobald systemd
 die Übergabe bestätigt, endet das Skript erfolgreich. Ansible startet nach
 30 Sekunden, damit der Runner das Ergebnis vor dem Factory-Neustart melden
-kann. Das Skript startet keinen lokalen Runner neu. Ein erfolgreicher
-Factory-Release-Status bedeutet hier **Rollout eingeplant**, nicht **Rollout
-abgeschlossen**. Den tatsächlichen Rollout auf `rs9tm` im Journal prüfen:
+kann. Das lokale Update startet ebenfalls erst nach 30 Sekunden. Ein
+erfolgreicher Factory-Release-Status bedeutet für diese beiden Ziele
+**Rollout eingeplant**, nicht **Rollout abgeschlossen**. Den tatsächlichen Rollout
+auf `rs9tm` im Journal prüfen:
 `journalctl -u yoloforge-release-vX.Y.Z.service`.
 
 Bei einem Fehler nach dem Tag den Blocker beheben und dasselbe Release mit dem
 angebotenen Feld für den vorhandenen Tag erneut starten. Der Tag muss weiterhin
-auf `HEAD` von `main` zeigen. Falls ein Android-Artefakt aus dem vorigen Versuch
-abweicht, die Artefakte samt Prüfsummen separat sichern und erneut bauen lassen.
+auf `HEAD` von `main` zeigen.
 Nach einer unterbrochenen Übergabe oder einem Ansible-Fehler zuerst Timer und
 Journal auf `rs9tm` prüfen, bevor derselbe Tag erneut eingeplant wird.
 Bei einem Teilfehler nur die noch offenen Ziele auswählen und vor einem Retry
