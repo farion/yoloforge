@@ -5,6 +5,43 @@ fn assert_exact(actual: &V, expected: &V) {
     assert!(native_value_exact_eq(actual,expected),"{actual:?} != {expected:?}");
 }
 
+#[test]
+fn stateless_direct_follow_up_receipt_replays_exactly() {
+    use factory_protocol::directs::DirectFollowUpRun;
+    let response = DirectFollowUpRun { command_id: CommandId::new() };
+    let original = serde_json::to_value(&response).unwrap();
+    let hint = std::any::type_name::<DirectFollowUpRun>();
+    let schema = request_schema("direct.follow-up", &original, Some(hint)).unwrap();
+    assert_eq!(schema.name, "DirectFollowUpRun");
+    assert_eq!(request_variant("legacy-follow-up", &original, None).unwrap(), schema.name);
+    assert_eq!(receipt_scopes(schema.name, &original).unwrap(),
+        [response.command_id.to_string()].into_iter().collect());
+
+    // Exercise the same typed cells used to save and load a mutation receipt,
+    // without starting a database or Factory service.
+    let mut groups = prepare(schema, &original).unwrap();
+    for (offset, rows) in groups.iter_mut().enumerate() {
+        for row in rows {
+            let source = std::mem::replace(&mut row.value, V::Null);
+            for column in TABLES[schema.start + offset].columns {
+                if let Some(value) = decode(column, &encode(column, at(&source, column.path)).unwrap()).unwrap() {
+                    put(&mut row.value, column.path, value);
+                }
+            }
+        }
+    }
+    let mut replayed = reassemble(schema, groups).unwrap().remove(&0).unwrap();
+    denormalize(schema, &mut replayed).unwrap();
+    assert_exact(&replayed, &original);
+    assert_eq!(serde_json::from_value::<DirectFollowUpRun>(replayed).unwrap().command_id, response.command_id);
+
+    for malformed in [json!({}), json!({"command_id": 42}),
+        json!({"command_id": "not-a-command-id"}),
+        json!({"command_id": response.command_id, "unexpected": true})] {
+        assert!(request_schema("direct.follow-up", &malformed, Some(hint)).is_err());
+    }
+}
+
 fn base(db: &Connection) {
     db.execute_batch("CREATE TABLE events(sequence bigserial PRIMARY KEY,kind text NOT NULL,aggregate_id text NOT NULL DEFAULT '');
         CREATE TABLE requests(id text COLLATE \"C\" PRIMARY KEY,fingerprint text NOT NULL DEFAULT 'original');").unwrap();

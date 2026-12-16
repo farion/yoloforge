@@ -525,7 +525,7 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
 const REQUEST_VARIANTS: &[&str] = &[
     "Project","Ticket","RunnerCommand","Workstream","Question","StreamControl","QueuedPromptReceipt",
     "SteerSessionPrompt","RuntimeTermination","FactoryModelSettings","ProjectModelSettings",
-    "ProjectSetupResult","HostedReview","Direct","Compaction","DraftReset","TaskEdit","SessionClosure",
+    "ProjectSetupResult","HostedReview","Direct","DirectFollowUpRun","Compaction","DraftReset","TaskEdit","SessionClosure",
     "Release","SchedulerPolicy","ManualPromptReceipt","TokenBudget","ProjectSkills","SupervisorPolicy",
     "LocalMcpCatalog","ProjectLocalMcps","KnowledgeNote","FactorySkillSummary","ProjectSyncState","bool","Unit",
 ];
@@ -552,6 +552,7 @@ fn request_wire_accepts(name: &str, value: &V) -> bool {
         "ProjectSetupResult"=>accepts::<ProjectSetupResult>(value),
         "HostedReview"=>accepts::<HostedReview>(value),
         "Direct"=>accepts::<factory_protocol::directs::Direct>(value),
+        "DirectFollowUpRun"=>accepts::<factory_protocol::directs::DirectFollowUpRun>(value),
         "Compaction"=>accepts::<Compaction>(value),
         "DraftReset"=>accepts::<DraftReset>(value),
         "TaskEdit"=>accepts::<TaskEdit>(value),

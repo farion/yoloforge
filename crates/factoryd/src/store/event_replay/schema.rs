@@ -1918,6 +1918,10 @@ Column { path:&[],name:"record_root",kind:Kind::Boolean,source:None,scope:false 
 Table { name:"history_unit", parent:None, path:&[],depth:0, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Unit,source:None,scope:false },
 ]},
+Table { name:"history_direct_follow_up_run", parent:None, path:&[],depth:0, named:false, columns:&[
+Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
+Column { path:&["command_id"],name:"command_id",kind:Kind::Text,source:None,scope:true },
+]},
 ];
 pub(super) const SCHEMAS: &[Schema] = &[
 Schema {name:"Project",start:0,end:4},
@@ -1993,4 +1997,5 @@ Schema {name:"Revision",start:189,end:190},
 Schema {name:"String",start:190,end:191},
 Schema {name:"bool",start:191,end:192},
 Schema {name:"Unit",start:192,end:193},
+Schema {name:"DirectFollowUpRun",start:193,end:194},
 ];
