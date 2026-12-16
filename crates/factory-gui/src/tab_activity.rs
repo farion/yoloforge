@@ -438,7 +438,8 @@ mod tests {
         check(&mut app, crate::tr!("Leerlauf"), false);
         let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
         assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Leerlauf")), MUTED, false));
-        assert!(crate::directs::navigation_indicator(app.snapshot.as_ref().unwrap(),
-            direct.project_id, true, None).is_none());
+        assert!(matches!(crate::directs::navigation_indicator(app.snapshot.as_ref().unwrap(),
+            direct.project_id, true, None),
+            Some(design::RowIndicator::Status(egui_phosphor::regular::GEAR_SIX, BLUE, _))));
     }
 }
