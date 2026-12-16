@@ -764,6 +764,81 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
 }
 
 impl FactoryPane {
+    fn claude_source(&self) -> Option<RunnerId> {
+        let options = self.claude_options.value.as_ref()?;
+        // Keep the existing catalogue source stable; consent is independent of it.
+        options.selected.or_else(|| options.runners.iter()
+            .find(|runner| runner.online && runner.catalog_ready && !runner.models.is_empty())
+            .map(|runner| runner.id))
+    }
+
+    fn begin_claude_save(&mut self, app: &mut App) -> anyhow::Result<()> {
+        let login = crate::claude_consent::login_dir();
+        let rows = crate::claude_consent::rows(app, self.claude_options.value.as_ref(), login.as_deref());
+        let selected = self.claude_consent.selected(&rows);
+        let factory_changed = selected.contains(&crate::claude_consent::Target::Factory);
+        if factory_changed {
+            let mut settings = app.settings.clone();
+            settings.local_factory_claude_login = login.clone();
+            // Persist before announcing success or launching any runner restart.
+            crate::persistence::save_settings(&settings)?;
+            app.settings.local_factory_claude_login = login.clone();
+            app.notice(crate::tr!("Factory-Freigabe gespeichert. Sie wirkt nach einem Neustart von YoloForge; laufende Aufträge werden nicht unterbrochen."));
+        }
+        let runners = selected.into_iter().filter_map(|target| match target {
+            crate::claude_consent::Target::Runner(id) => Some(id),
+            crate::claude_consent::Target::Factory => None,
+        }).collect();
+        self.claude_save = Some(ClaudeSave { server: app.server.clone(), name: self.name.trim().into(),
+            login, runners, awaiting_runner: false, started: Instant::now(), factory_changed });
+        self.advance_claude_save(app);
+        Ok(())
+    }
+
+    fn advance_claude_save(&mut self, app: &mut App) {
+        let Some(mut saving) = self.claude_save.take() else { return };
+        if saving.server != app.server {
+            app.notice_error(crate::tr!("Claude-Freigabe gestoppt: Die verbundene Factory wurde gewechselt."));
+            return;
+        }
+        if saving.awaiting_runner {
+            self.claude_save = Some(saving);
+            return;
+        }
+        if !app.online || app.local_runners_busy || !app.backend.is_connected() {
+            self.claude_save = Some(saving);
+            return;
+        }
+        if let Some(id) = saving.runners.front().copied() {
+            // Recheck the live snapshot before each restart; the server also fences new work.
+            if app.snapshot.as_deref().is_none_or(|snapshot| crate::local_runners::restart_blocked(snapshot, id)) {
+                app.notice_error(crate::tr!("Claude-Freigabe wartet auf freie Runner. Laufende Aufträge zuerst abschließen oder beenden; danach erneut speichern."));
+                return;
+            }
+            app.manage_local_runners(crate::local_runners::Action::Restart {
+                id, recovery_start: false, claude_login: saving.login.clone(),
+            });
+            saving.awaiting_runner = true;
+            self.claude_save = Some(saving);
+            return;
+        }
+        self.refresh_claude_runners(app);
+        if let Some(runner) = self.claude_source() {
+            self.claude_runner = Some(runner);
+            self.key_request = Some(ephemeral(app, "POST", "/v1/model-settings/claude-agent".into(),
+                json!({"name":saving.name,"runner_id":runner})));
+        } else if saving.factory_changed {
+            // Factory-only consent is useful even without an available runner catalogue.
+            // No empty or invented model catalogue is registered.
+            self.naming = false;
+        } else if saving.started.elapsed() >= Duration::from_secs(90) {
+            app.notice_error(crate::tr!("Die freigegebenen Runner melden keine Claude-Modelle. Auf dem Runner-Rechner claude auth login ausführen und factory-runner.log prüfen."));
+        } else {
+            app.backend.context().request_repaint_after(Duration::from_secs(1));
+            self.claude_save = Some(saving);
+        }
+    }
+
     fn refresh_claude_runners(&mut self, app: &mut App) {
         self.claude_options.settle(app);
         let now = Instant::now();
@@ -853,7 +928,7 @@ impl FactoryPane {
                     else { crate::tr!("{} hinzufügen", self.provider.label()) };
                 close = design::dialog_header(ui, &title).clicked();
                 ui.separator();
-                let pending = self.key_request.is_some();
+                let pending = self.key_request.is_some() || self.claude_save.is_some();
                 let max_height = design::settings_body_height(ui, max_bottom).max(24.0);
                 let body = egui::ScrollArea::vertical().id_salt("provider-fields")
                     .max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
@@ -899,36 +974,19 @@ impl FactoryPane {
                                  ui.colored_label(MUTED, crate::tr!("Die Nutzung wird über das Guthaben in der OpenCode Console abgerechnet."));
                              }
                          });
-                     } else if claude {
-                         design::settings_field(ui, crate::tr!("Lokaler Runner"), |ui| {
-                             let options = self.claude_options.value.as_ref();
-                             let selected = options.and_then(|o| o.runners.iter().find(|r| Some(r.id) == self.claude_runner));
-                             let runners = options.map_or(&[][..], |o| o.runners.as_slice());
-                             ui.add_enabled_ui(!runners.is_empty(), |ui| {
-                                 egui::ComboBox::from_id_salt("claude-runner")
-                                     .selected_text(selected.map_or(crate::tr!("Runner auswählen"), |r| r.name.as_str()))
-                                     .width(ui.available_width())
-                                     .show_ui(ui, |ui| {
-                                         for runner in runners {
-                                             if design::picker_row(ui, &runner.name, Some(runner.id) == self.claude_runner).clicked() {
-                                                 self.claude_runner = Some(runner.id);
-                                                 ui.close();
-                                             }
-                                         }
-                                     }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                             });
-                             if let Some(error) = &self.claude_options.error {
-                                 ui.colored_label(RED, error);
-                             } else if options.is_none() {
-                                 ui.colored_label(MUTED, crate::tr!("Lokale Runner werden geladen …"));
-                             } else if runners.is_empty() {
-                                 ui.colored_label(MUTED, crate::tr!("Kein lokaler Runner mit OpenCode erreichbar."));
-                             } else if let Some(runner) = runners.iter().find(|r| Some(r.id) == self.claude_runner) {
-                                 ui.colored_label(MUTED, claude_runner_state(runner));
-                                 if !runner.models.is_empty() { ui.label(runner.models.join(", ")); }
-                                 else if runner.online && runner.catalog_ready { claude_setup_hint(ui, app, runner.id); }
-                             }
-                         });
+                      } else if claude {
+                          ui.add(egui::Label::new(crate::tr!("Claude braucht Zugriff auf deine bestehende Claude-Code-Anmeldung. Wähle aus, wer sie verwenden darf. Alle ausgewählten Dienste nutzen dein Claude-Abo.")).wrap());
+                          ui.add_space(8.0);
+                          let login = crate::claude_consent::login_dir();
+                          let rows = crate::claude_consent::rows(app, self.claude_options.value.as_ref(), login.as_deref());
+                          self.claude_consent.show(ui, &rows);
+                          if let Some(error) = &self.claude_options.error {
+                              ui.colored_label(RED, error);
+                          } else if self.claude_options.value.is_none() {
+                              ui.colored_label(MUTED, crate::tr!("Factory und Runner werden geladen …"));
+                          }
+                          let link = ui.hyperlink_to(crate::tr!("Anleitung: Claude Agent einrichten"), CLAUDE_AGENT_GUIDE);
+                          design::action_tooltip(ui, link, None);
                      } else {
                          ui.colored_label(MUTED, crate::tr!("Keine Anmeldung und kein API-Schlüssel nötig. Manche Modelle speichern Eingaben zur Modellverbesserung."));
                      }
@@ -952,11 +1010,14 @@ impl FactoryPane {
                 let name = self.name.trim();
                 let key = self.api_key.trim();
                 let endpoint = self.endpoint.trim();
-                let runner_can_save = self.claude_options.value.as_ref().is_some_and(|o|
-                    o.runners.iter().any(|r| Some(r.id) == self.claude_runner
-                        && (o.selected == self.claude_runner || (r.catalog_ready && !r.models.is_empty()))));
+                let login = crate::claude_consent::login_dir();
+                let rows = crate::claude_consent::rows(app, self.claude_options.value.as_ref(), login.as_deref());
+                let claude_can_save = self.claude_source().is_some() || !self.claude_consent.selected(&rows).is_empty();
                 let blocked = design::offline(app.online).or(design::saving(pending)).or(name_blocked(name, body.inner))
-                    .or((claude && !runner_can_save).then_some(crate::tr!("Wähle einen lokalen Runner, der Claude-Agent-Modelle meldet.")))
+                    .or((claude && !app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin))
+                        .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
+                    .or((claude && app.local_runners_busy).then_some(crate::tr!("Lokale Runner werden bereits verwaltet.")))
+                    .or((claude && !claude_can_save).then_some(crate::tr!("Wähle eine mögliche lokale Freigabe oder richte Claude auf einem Runner ein.")))
                     .or((provider.is_some_and(|p| !p.key_optional()) && key.is_empty()).then_some(crate::tr!("Gib den API-Schlüssel ein.")))
                     .or((!endpoint.is_empty() && !endpoint.starts_with("https://") && !endpoint.starts_with("http://"))
                         .then_some(crate::tr!("Der Endpunkt muss mit http:// oder https:// beginnen.")))
@@ -965,6 +1026,8 @@ impl FactoryPane {
                 let bottom = ui.cursor().top();
                 let (save, cancel) = design::settings_footer(ui, bottom, |ui| {
                     let save = design::settings_save_button(ui, blocked);
+                    #[cfg(test)]
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-provider-form-save"), (save.rect, save.enabled())));
                     let cancel = design::button(ui, egui::Button::new(crate::tr!("Abbrechen")), design::saving(pending));
                     #[cfg(test)]
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-provider-form-cancel"), cancel.rect));
@@ -979,6 +1042,12 @@ impl FactoryPane {
                 });
                 close |= cancel;
                 if save && !close {
+                    if claude {
+                        if let Err(error) = self.begin_claude_save(app) {
+                            app.notice_error(format!("{error:#}"));
+                        }
+                        return;
+                    }
                     let (_, path) = self.provider.new_access();
                     let payload = if let Some(provider) = provider {
                         let url = (provider.endpoint_env().is_some() && !endpoint.is_empty()).then_some(endpoint);
@@ -991,7 +1060,8 @@ impl FactoryPane {
                     self.key_request = Some(ephemeral(app, "POST", path, payload));
                 }
             });
-        self.naming = !(close || response.should_close());
+        // Closing the window never cancels a consent operation already being applied.
+        if close || response.should_close() { self.naming = false; }
     }
 
     fn show(&mut self, ui: &mut egui::Ui, app: &mut App, defaults_bottom: Option<f32>) {
@@ -1102,6 +1172,7 @@ impl FactoryPane {
                     self.focus_name = true;
                     self.editing_claude = false;
                     self.claude_runner = None;
+                    self.claude_consent = Default::default();
                     self.claude_refresh = None;
                 }
             });
@@ -1136,6 +1207,7 @@ impl FactoryPane {
                             self.endpoint.clear();
                             self.api_key.clear();
                             self.claude_runner = self.claude_options.value.as_ref().and_then(|o| o.selected);
+                            self.claude_consent = Default::default();
                             self.claude_refresh = None;
                             self.editing_claude = true;
                             self.naming = true;
