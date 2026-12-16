@@ -1799,6 +1799,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private JSONObject loadSnapshot(Api client,JSONObject query,boolean fullIntent)throws Exception{
         if(!query.has("view"))query.put("view","metadata");
         JSONObject fresh=client.view(query);
+        try{
+            JSONObject settings=client.optionalObject("/v1/model-settings");
+            if(settings!=null)fresh.put("_model_accesses",settings.optJSONArray("accesses"));
+        }catch(InterruptedException cancelled){throw cancelled;}
+        catch(Exception failure){
+            android.util.Log.w("YoloForge","Model provider names could not be refreshed",failure);
+        }
         String intent=query.optString("intent","");
         if(!intent.isEmpty()){
             JSONObject ticket=new IntentFlow(fresh).find("tickets",intent);
@@ -2557,10 +2564,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String description=ticket.optString("description","");
         return description.trim().isEmpty()?ticket.optString("title",""):description;
     }
-    static String intentModel(JSONObject selection,String providerKey){
-        if(selection==null)return "";
-        String model=selection.optString("model_id",""),provider=selection.optString(providerKey,"");
-        return model.isEmpty()||provider.isEmpty()?model:model+" / "+provider;
+    private String intentModel(JSONObject selection,String providerKey){
+        return ModelLabels.label(selection,providerKey,snapshot==null?null:snapshot.optJSONArray("_model_accesses"));
     }
     private static boolean isAgentRun(JSONObject command){
         return command!=null&&"run_agent".equals(command.optString("kind"));
@@ -4736,7 +4741,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(composeModel!=null){
                         selected=-1;
                         for(int i=1;i<models.size();i++)
-                            if(intentModel(composeModel,"access_id").equals(intentModel(models.get(i).value(),"access_id")))selected=i;
+                            if(ModelLabels.sameSelection(composeModel,models.get(i).value()))selected=i;
                         if(selected<0){models.add(new DirectOptions.Model(intentModel(composeModel,"access_id"),composeModel));selected=models.size()-1;}
                     }
                     new AlertDialog.Builder(this).setTitle("Modell")
@@ -5062,7 +5067,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 active=-1;
                 for(int i=0;i<models.size();i++)if(Objects.equals(IntentFlow.field(models.get(i).value(),"access_id"),IntentFlow.field(selected,"access_id"))
                     &&Objects.equals(IntentFlow.field(models.get(i).value(),"model_id"),IntentFlow.field(selected,"model_id")))active=i;
-                if(active<0){models.add(0,new DirectOptions.Model(IntentFlow.field(selected,"model_id")+" / "+IntentFlow.field(selected,"access_id"),selected));active=0;}
+                if(active<0){models.add(0,new DirectOptions.Model(intentModel(selected,"access_id"),selected));active=0;}
             }
             Spinner picker=spinner(fields,"Modell",models.stream().map(DirectOptions.Model::label).collect(java.util.stream.Collectors.toList()));
             picker.setSelection(active);
