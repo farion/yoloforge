@@ -1118,6 +1118,7 @@ fn runner_registration_capabilities(managed: bool, contained: bool) -> Vec<Strin
     if !contained {
         capabilities.extend([
             factory_protocol::releases::CAPABILITY,
+            factory_protocol::releases::MANAGED_CAPABILITY,
             factory_protocol::project_checks::CAPABILITY,
         ].map(str::to_owned));
     }

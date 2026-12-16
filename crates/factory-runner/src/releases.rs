@@ -63,17 +63,19 @@ async fn listen(client: FactoryClient, runner: RunnerId, registration: Registrat
         }
         if let Ok(checkouts) = client.release_checkouts(runner, registration).await {
             for checkout in &checkouts {
+                if checkout.path == MANAGED_CHECKOUT { continue; }
                 if let Ok(Some(command))=client.engineer_publication(runner,registration,checkout.project).await {
                     if let Err(error)=crate::project_checks::publish_engineer(&client,runner,registration,checkout,command).await {
                         eprintln!("Project Engineer publication: {error:#}");
                     }
                 }
             }
+            let workspace_root = cache_root.clone();
             let observations = tokio::task::spawn_blocking(move || {
                 checkouts
                     .iter()
                     .filter_map(|c| {
-                        let (path, commit) = checked_checkout(c).ok()?;
+                        let (path, commit) = checked_source(c, &workspace_root).ok()?;
                         let config = definition(&path, &commit).unwrap_or(Configuration::Invalid);
                         Some(Observation {
                             checkout: c.clone(),
@@ -99,6 +101,43 @@ async fn listen(client: FactoryClient, runner: RunnerId, registration: Registrat
         // Also covers rolling upgrades against servers without the endpoint.
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
+}
+
+fn checked_source(checkout: &Checkout, workspace_root: &Path) -> Result<(PathBuf, String)> {
+    if checkout.path != MANAGED_CHECKOUT {
+        return checked_checkout(checkout);
+    }
+    let path = crate::project_sync::repo(workspace_root, checkout.project);
+    ensure!(git(&path, &["rev-parse", "--is-bare-repository"])? == "true",
+        "Managed release requires the Runner's project cache");
+    let commit = crate::project_sync::tip(&path, &format!("refs/heads/{}", checkout.branch))
+        .context("Confirmed project branch is not synchronized on this Runner yet")?;
+    ensure!(crate::project_sync::tip(&path, "refs/factory/synced-base").as_ref() == Some(&commit),
+        "Project synchronization is applying the confirmed branch; release discovery will retry");
+    Ok((path, commit))
+}
+
+/// Keep each execution's checkout, including failed release tags and artifacts.
+/// A later release must never reset a previous execution or a personal workspace.
+fn managed_job(job: &Job, workspace_root: &Path) -> Result<Job> {
+    if job.checkout.path != MANAGED_CHECKOUT { return Ok(job.clone()); }
+    let (source, commit) = checked_source(&job.checkout, workspace_root)?;
+    ensure!(job.run.checkout_commit.as_ref() == Some(&commit),
+        "Managed release differs from the verified project commit; start a new release");
+    ensure!(definition(&source, &commit)? == Configuration::Ready(job.definition.clone()),
+        "Release configuration changed; confirm a new release");
+    let parent = workspace_root.join(".project-releases").join(job.run.project.to_string());
+    factory_platform::private_dir(&parent)?;
+    let path = parent.join(job.run.id.to_string());
+    ensure!(!path.exists(), "Release execution checkout already exists; inspect the previous execution before retrying");
+    git(&parent, &["clone", "--no-checkout", "--no-hardlinks", "--",
+        git_path(&source)?.as_ref(), git_path(&path)?.as_ref()])?;
+    // The local cache is an object source, never a publication destination.
+    git(&path, &["remote", "remove", "origin"])?;
+    git(&path, &["checkout", "-B", &job.checkout.branch, &commit])?;
+    let mut resolved = job.clone();
+    resolved.checkout.path = git_path(&path.canonicalize()?)?.into_owned();
+    Ok(resolved)
 }
 
 pub(crate) fn checked_checkout(checkout: &Checkout) -> Result<(PathBuf, String)> {
@@ -270,10 +309,14 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
             .update_release(runner, registration, id, &update)
             .await
     };
-    let result = match crate::project_checks::cache(cache_root,job.run.project) {
-        Ok(cache)=>execute_inner_in(&job,report,Some(&cache)).await,
-        Err(error)=>Err(error),
-    };
+    let inspect = job.clone();
+    let workspace_root = cache_root.to_owned();
+    let prepared = tokio::task::spawn_blocking(move || managed_job(&inspect, &workspace_root)).await;
+    let result = async {
+        let job = prepared??;
+        let cache = crate::project_checks::cache(cache_root, job.run.project)?;
+        execute_inner_in(&job, report, Some(&cache)).await
+    }.await;
     if let Err(error) = result {
         eprintln!("Release {id}: {error:#}");
         let log = format!("\nRelease failed: {error}\n");
