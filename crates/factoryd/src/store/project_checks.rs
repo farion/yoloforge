@@ -302,7 +302,7 @@ impl Store {
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
             let command=super::command_storage::load(&db,id)?;
             if !super::factory_engineer::is_factory(&command) {return Err(StoreError::WorkConflict);}
-            super::work::stream(&db,command.stream_id)?.project_id
+            super::relational::load_stream(&db,command.stream_id)?.project_id
         };
         self.record_engineer_publication(super::factory_merger::actor(),project,
             wire::Publish {command:id,oid:oid.into()},&self.2.join(project.to_string()),true)

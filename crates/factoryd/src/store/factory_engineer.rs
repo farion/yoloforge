@@ -84,7 +84,7 @@ pub(super) fn prompt(tx: &Transaction<'_>, direct: &mut Direct, body: &PromptDir
 fn queue(tx: &Transaction<'_>, direct: &Direct, body: &PromptDirect) -> Result<()> {
     workflow_storage::insert_queued_prompt(tx,direct.current_command_id.ok_or(StoreError::Internal)?,
         &PromptSession {request_id:body.request_id,prompt:body.prompt.clone(),
-            images:body.images.clone(),files:body.files.clone()},Some(direct.id))
+            images:body.images.clone(),files:body.files.clone()},Some(direct.id)).map(|_|())
 }
 
 #[test]
