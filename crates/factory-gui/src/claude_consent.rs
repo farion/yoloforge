@@ -147,6 +147,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rows_include_factory_offline_remote_and_all_local_runners_without_writing_consent() {
+        let mut app = crate::tests::fixture();
+        app.server = crate::persistence::LOCAL_FACTORY_URL.into();
+        let login = tempfile::tempdir().unwrap();
+        let local = RunnerId::new();
+        let remote = RunnerId::new();
+        let offline = RunnerId::new();
+        app.local_runners = vec![serde_json::from_value(serde_json::json!({
+            "id":local,"server":app.server,"name":"Laptop","device":null
+        })).unwrap()];
+        let options = ClaudeRunnerOptions {
+            selected: None, factory_granted: false,
+            runners: vec![
+                factory_protocol::models::ClaudeRunner { id: remote, name: "Remote".into(),
+                    online: true, catalog_ready: true, models: vec!["opus".into()] },
+                factory_protocol::models::ClaudeRunner { id: offline, name: "Offline".into(),
+                    online: false, catalog_ready: false, models: vec![] },
+            ],
+        };
+        let mut selection = Selection::default();
+        let items = rows(&app, Some(&options), Some(login.path()));
+        assert_eq!(items.len(), 5); // Factory, local, two options, snapshot-only runner.
+        assert!(items.iter().find(|row| row.target == Target::Runner(offline)).is_some());
+        assert_eq!(selection.selected(&items), [Target::Factory, Target::Runner(local)]);
+        let remote = items.iter().find(|row| row.target == Target::Runner(remote)).unwrap();
+        assert!(remote.granted && !remote.selectable() && selection.checked(remote));
+        assert!(app.settings.local_factory_claude_login.is_none());
+        app.settings.local_factory_claude_login = Some(login.path().to_path_buf());
+        let items = rows(&app, Some(&options), Some(login.path()));
+        assert!(items[0].granted && !items[0].selectable());
+        assert_eq!(items[0].status(), crate::tr!("Wirkt nach einem Neustart von YoloForge"));
+        app.server = "https://remote.example".into();
+        let items = rows(&app, Some(&options), Some(login.path()));
+        assert!(!items[0].granted && !items[0].local && !selection.checked(&items[0]));
+    }
+
+    #[test]
     fn defaults_select_only_possible_grants_and_refresh_keeps_deselection() {
         let mut selection = Selection::default();
         let mut row = Row { target: Target::Factory, name: "Factory".into(),

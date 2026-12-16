@@ -330,6 +330,7 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
                 pane.focus_name = true;
                 pane.editing_claude = false;
                 pane.claude_runner = None;
+                pane.claude_consent = Default::default();
                 pane.claude_refresh = None;
             }
         }
@@ -954,9 +955,11 @@ impl FactoryPane {
                         let input = ui.add(design::singleline(&mut self.name)
                             .hint_text(design::input_hint(crate::tr!("z. B. Arbeit")))
                             .desired_width(f32::INFINITY));
-                        if std::mem::take(&mut self.focus_name) {
-                            input.request_focus();
-                        }
+                         if std::mem::take(&mut self.focus_name) {
+                             input.request_focus();
+                         }
+                         #[cfg(test)]
+                         ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-provider-form-name"), input.rect));
                     });
                      if provider.and_then(KeyModelProvider::endpoint_env).is_some() {
                          let example = if provider == Some(KeyModelProvider::Ollama) {
@@ -992,11 +995,24 @@ impl FactoryPane {
                              }
                          });
                       } else if claude {
-                          ui.add(egui::Label::new(crate::tr!("Claude braucht Zugriff auf deine bestehende Claude-Code-Anmeldung. Wähle aus, wer sie verwenden darf. Alle ausgewählten Dienste nutzen dein Claude-Abo.")).wrap());
+                          let explanation = ui.add(egui::Label::new(crate::tr!("Claude braucht Zugriff auf deine bestehende Claude-Code-Anmeldung. Wähle aus, wer sie verwenden darf. Alle ausgewählten Dienste nutzen dein Claude-Abo.")).wrap());
+                          #[cfg(not(test))]
+                          let _ = explanation;
+                          #[cfg(test)]
+                          ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-claude-explanation"), explanation.rect));
                           ui.add_space(8.0);
                           let login = crate::claude_consent::login_dir();
                           let rows = crate::claude_consent::rows(app, self.claude_options.value.as_ref(), login.as_deref());
                           self.claude_consent.show(ui, &rows);
+                          if let Some(saving) = &self.claude_save {
+                              ui.add(egui::Label::new(if !app.online {
+                                  crate::tr!("Wartet auf Verbindung zu dieser Factory.")
+                              } else if !saving.runners.is_empty() {
+                                  crate::tr!("Claude-Freigaben werden angewendet; lokale Runner werden nacheinander neu gestartet …")
+                              } else {
+                                  crate::tr!("Modelle werden geladen …")
+                              }).wrap());
+                          }
                           if let Some(error) = &self.claude_options.error {
                               ui.colored_label(RED, error);
                           } else if self.claude_options.value.is_none() {
@@ -1071,8 +1087,6 @@ impl FactoryPane {
                     let payload = if let Some(provider) = provider {
                         let url = (provider.endpoint_env().is_some() && !endpoint.is_empty()).then_some(endpoint);
                         json!({"name":name,"key":key,"url":url})
-                    } else if self.provider == Provider::ClaudeAgent {
-                        json!({"name":name,"runner_id":self.claude_runner})
                     } else {
                         json!({"name":name})
                     };
