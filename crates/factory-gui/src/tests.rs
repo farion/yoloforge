@@ -4573,6 +4573,29 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
 }
 
 #[test]
+fn engineer_cleanup_snapshot_switches_the_open_tab_to_an_empty_session() {
+    use factory_protocol::directs::{Direct, DirectState};
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let root = CommandId::new();
+    let mut direct = Direct { id: CommandId::new(), reference: None, project_id: project,
+        release_agent: true, state: DirectState::Open, created_unix_ms: 10,
+        stream_id: None, selection: None, root_command_id: Some(root),
+        current_command_id: Some(root), preparation_failed: false };
+    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
+    app.open_direct(&direct);
+    assert_eq!(app.tabs[app.active_tab - 1].root, root);
+    direct.root_command_id = None;
+    direct.current_command_id = None;
+    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs = vec![direct.clone()];
+    let ctx = app.backend.context().clone();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| app.update(ctx));
+    let tab = &app.tabs[0];
+    assert_eq!(tab.direct_id, Some(direct.id));
+    assert_eq!(tab.root, direct.id, "the old archive must no longer be displayed");
+}
+
+#[test]
 fn agent_session_actions_are_in_the_top_right_header() {
     use factory_protocol::project_agents::{AgentSession, ProjectAgents};
     let mut app = fixture();
@@ -4626,7 +4649,7 @@ fn agent_session_actions_are_in_the_top_right_header() {
     let _ = draw(&mut app, 1100.0, vec![]);
     let _ = draw(&mut app, 1100.0, click_events(delete().0.center()));
     assert!(text(draw(&mut app, 1100.0, vec![])).iter().any(|label| {
-        label == crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.")
+        label == crate::tr!("Alle beendeten Engineer-Sessions einschließlich der aktuellen werden dauerhaft gelöscht. Laufende Arbeit, ausstehende Eingaben oder Veröffentlichungen und Intent-Logs bleiben erhalten.")
     }));
     let path = format!("/v1/projects/{}/agents/engineer/cleanup", app.tabs[app.active_tab - 1].project);
     assert!(!app.settings.pending.iter().any(|r| r.path == path));

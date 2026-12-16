@@ -447,6 +447,10 @@ pub(crate) fn session_actions(app: &mut App, ui: &egui::Ui, index: usize) -> Opt
     Some(role)
 }
 
+pub(crate) fn cleanup_title(role: &str) -> &'static str {
+    if role == "engineer" { crate::tr!("Engineer-Verlauf leeren") } else { crate::tr!("Alte Sessions löschen") }
+}
+
 pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, role: &'static str,
     choose: egui::Response, delete: egui::Response) {
     let (project, root) = (app.tabs[index].project, app.tabs[index].root);
@@ -467,8 +471,12 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
     if delete.clicked() { app.agents.confirm_cleanup = true; }
     if app.agents.confirm_cleanup {
         let modal = egui::Modal::new(egui::Id::new("project-agent-session-cleanup")).show(ui.ctx(), |ui| {
-            ui.heading(crate::tr!("Alte Sessions löschen"));
-            ui.label(crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."));
+            ui.heading(cleanup_title(role));
+            if role == "engineer" {
+                ui.label(crate::tr!("Alle beendeten Engineer-Sessions einschließlich der aktuellen werden dauerhaft gelöscht. Laufende Arbeit, ausstehende Eingaben oder Veröffentlichungen und Intent-Logs bleiben erhalten."));
+            } else {
+                ui.label(crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."));
+            }
             if role == "engineer" {
                 ui.label(crate::tr!("Frühere Factory-Schritte werden aus dem Engineer-Verlauf entfernt. Die Prüf- und Release-Protokolle bleiben gespeichert."));
             }
@@ -482,7 +490,7 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
         });
         if modal.should_close() || modal.inner.0 || modal.inner.1 { app.agents.confirm_cleanup = false; }
         if modal.inner.1 {
-            app.write(crate::tr!("Alte Sessions löschen"), "POST", format!("/v1/projects/{project}/agents/{role}/cleanup"),
+            app.write(cleanup_title(role), "POST", format!("/v1/projects/{project}/agents/{role}/cleanup"),
                 serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
             if role != "engineer" { app.agents.refresh = None; }
         }

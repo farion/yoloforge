@@ -1,4 +1,6 @@
 {
+  "Engineer-Verlauf leeren": ["Engineer-Verlauf leeren", "Clear Engineer history"],
+  "Alle beendeten Engineer-Sessions einschließlich der aktuellen werden dauerhaft gelöscht. Laufende Arbeit, ausstehende Eingaben oder Veröffentlichungen und Intent-Logs bleiben erhalten.": ["Alle beendeten Engineer-Sessions einschließlich der aktuellen werden dauerhaft gelöscht. Laufende Arbeit, ausstehende Eingaben oder Veröffentlichungen und Intent-Logs bleiben erhalten.", "All completed Engineer sessions, including the current one, will be permanently deleted. Running work, pending input or publications, and Intent logs are preserved."],
   "Bereits freigegeben": ["Bereits freigegeben", "Already allowed"],
   "Kein Zugriff, muss vor Ort manuell freigegeben werden.": ["Kein Zugriff, muss vor Ort manuell freigegeben werden.", "No access, must be manually allowed on-site."],
   "Wirkt nach einem Neustart von YoloForge": ["Wirkt nach einem Neustart von YoloForge", "Takes effect after restarting YoloForge"],
