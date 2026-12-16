@@ -454,6 +454,45 @@ fn save(tx: &Transaction<'_>, direct: &Direct) -> Result<()> {
     super::workflow_storage::save_direct(tx, direct)
 }
 
+pub(super) fn reset_deleted_engineer(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
+    for mut direct in list(tx, Some(project))? {
+        if !direct.release_agent { continue; }
+        let Some(root) = direct.root_command_id else { continue; };
+        if !super::project_agents::deleting(tx, root)? { continue; }
+        reset_engineer_session(&mut direct);
+        save(tx, &direct)?;
+        event(tx, "direct.state", direct.id.to_string(), &direct)?;
+    }
+    Ok(())
+}
+
+fn reset_engineer_session(direct: &mut Direct) {
+    direct.root_command_id = None;
+    direct.current_command_id = None;
+    direct.stream_id = None;
+    direct.selection = None;
+    direct.preparation_failed = false;
+    direct.state = DirectState::Open;
+}
+
+#[test]
+fn stateless_engineer_cleanup_resets_session_without_replacing_the_direct() {
+    let mut direct = Direct { id: CommandId::new(), reference: None, project_id: ProjectId::new(),
+        release_agent: true, state: DirectState::Archived, created_unix_ms: 10,
+        stream_id: Some(StreamId::new()),
+        selection: Some(DirectSelection { runner_id: RunnerId::new(), model: None, optional_mcps: None }),
+        root_command_id: Some(CommandId::new()),
+        current_command_id: Some(CommandId::new()), preparation_failed: true };
+    let identity = (direct.id, direct.project_id, direct.created_unix_ms);
+    reset_engineer_session(&mut direct);
+    assert_eq!((direct.id, direct.project_id, direct.created_unix_ms), identity);
+    assert!(direct.release_agent);
+    assert_eq!(direct.state, DirectState::Open);
+    assert!(direct.root_command_id.is_none() && direct.current_command_id.is_none());
+    assert!(direct.stream_id.is_none() && direct.selection.is_none());
+    assert!(!direct.preparation_failed);
+}
+
 fn busy(tx: &Transaction<'_>, direct: &Direct) -> Result<bool> {
     if let Some(stream) = direct.stream_id {
         return Ok(tx.query_row(

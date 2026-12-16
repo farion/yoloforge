@@ -4604,9 +4604,7 @@ impl App {
                 })
                 {
                     tab.direct_id = Some(direct.id);
-                    if let Some(root) = direct.root_command_id {
-                        tab.root = root;
-                    }
+                    tab.root = direct.root_command_id.unwrap_or(direct.id);
                     tab.title = crate::directs::title(snapshot, direct);
                 } else if let Some(command) = snapshot
                     .commands

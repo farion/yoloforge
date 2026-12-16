@@ -2832,8 +2832,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             .setNegativeButton("Schließen",null).show();
     }
     private ImageButton addAgentSessionCleanup(LinearLayout header,String project,String role){
-        ImageButton delete=iconButton(header,R.drawable.ic_trash,"Alte Sessions löschen",()->compactConfirmation("Alte Sessions löschen",
-            "Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."
+        String title="engineer".equals(role)?"Engineer-Verlauf leeren":"Alte Sessions löschen";
+        ImageButton delete=iconButton(header,R.drawable.ic_trash,title,()->compactConfirmation(title,
+            ("engineer".equals(role)
+                ?"Alle beendeten Engineer-Sessions einschließlich der aktuellen werden dauerhaft gelöscht. Laufende Arbeit, ausstehende Eingaben oder Veröffentlichungen und Intent-Logs bleiben erhalten."
+                :"Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.")
                 +("engineer".equals(role)?" Frühere Factory-Schritte werden aus dem Engineer-Verlauf entfernt. Die Prüf- und Release-Protokolle bleiben gespeichert.":""),"Löschen",()->{
                 try{write("/v1/projects/"+project+"/agents/"+role+"/cleanup",newRequest());}
                 catch(Exception failure){toast("Löschauftrag konnte nicht gespeichert werden.");}
@@ -5348,7 +5351,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                              JSONObject previous=snapshot;setSnapshot(fresh);updateSnapshotEvents(fresh,previous);showReleaseFailures(client.base,fresh);
                             if(!online){setOnline(true);toast("Wieder mit Factory verbunden.");}
                         }
-                        if(direct!=null&&direct.isNull("selection")&&observedDirect!=null&&!observedDirect.isNull("selection")){
+                         if(direct!=null&&observedDirect!=null
+                             &&direct.isNull("selection")!=observedDirect.isNull("selection")){
                             directSession(observedDirect);return;
                         }
                         if(restartRevision>0&&reopeningRevision==restartRevision
